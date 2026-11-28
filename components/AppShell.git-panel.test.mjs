@@ -42,17 +42,21 @@ test("the Git view has one way in: its tab in the panel's bar, not a second butt
     "the strip's second Git button is gone");
   assert.match(appShell, /file-workbench-icon-button file-tree-toggle/,
     "the file list's toggle stays");
-  assert.match(appShell, /const gitPanelTab: Tab \|\| null = visibleProjectCwd && !isChatWorkspaceActive/,
+  assert.match(appShell, /const gitPanelTab: Tab \| null = visibleProjectCwd && !isChatWorkspaceActive/,
     "the Git tab is built in AppShell, guarded by the project's cwd and the chat workspace flag");
   assert.match(appShell, /id: GIT_PANEL_TAB_ID,[\s\S]{0,220}?label: translate\("gitPanel\.title"\)/,
     "the tab names the view");
   assert.match(appShell, /badge: changesCount/,
     "and carries the number of files the working tree changed — the number the old button wore");
-  assert.match(appShell, /aria-controls="git-panel"/, "the view names itself for the panel's aria");
+  // The view names the region its control points at. The control moved into the panel's
+  // tab strip (TabBar draws the tab), so what AppShell can be held to is the tab; the
+  // region itself is the view's own promise, and it is checked where it is made.
+  assert.match(panel, /className="git-panel" id="git-panel" role="region"/,
+    "the view names itself for the panel's aria");
 });
 
 test("a chat's panel has no Git tab, and no view", () => {
-  assert.match(appShell, /const gitPanelTab: Tab \|\| null = visibleProjectCwd && !isChatWorkspaceActive/,
+  assert.match(appShell, /const gitPanelTab: Tab \| null = visibleProjectCwd && !isChatWorkspaceActive/,
     "the tab is guarded by the project's cwd and the chat workspace flag");
   const view = appShell.slice(appShell.indexOf("{visibleProjectCwd && rightPanelOpen ? ("));
   assert.ok(view.length > 200, "the content area's branch is in AppShell");
@@ -240,4 +244,16 @@ test("the panel names its repository, and switches between the ones the folder c
   assert.match(api, /\/api\/git\/repos\?\$\{query\}/, "the route is the panel's only way to the list");
   assert.match(api, /cwd=\$\{encodeURIComponent\(cwd\)\}/, "the folder is named in the query");
   assert.match(api, /&projects=1/, "and the app's projects are asked for with it");
+
+  // The switcher's menu is placed in the window, not inside the panel. The panel
+  // and the right panel above it are both clipping boxes, and a 280px menu
+  // clipped at the panel's own edge cut every project name to a stem
+  // (“auto…”, “pi-desk-br…”): a list whose rows the reader cannot name is not a
+  // project list. Its width is the rows' width, its cap is the screen.
+  assert.match(panel, /repoMenuAt/, "the menu's box is computed, not left to the panel");
+  assert.match(panel, /repoButtonRef[\s\S]{0,400}getBoundingClientRect\(\)/, "from the button's own box");
+  assert.match(panel, /window\.innerWidth - box\.width - margin/, "and pulled back into the window once its box is measured");
+  assert.match(cssSection, /\.git-repo-menu \{[^}]*position: fixed/, "the menu is a window-level popover, so no panel clips it");
+  assert.match(cssSection, /\.git-repo-menu \{[^}]*width: max-content/, "as wide as its rows, so a name is read whole");
+  assert.match(cssSection, /\.git-repo-menu \{[^}]*max-width: calc\(100vw - 16px\)/, "capped by the screen");
 });

@@ -419,7 +419,7 @@ function CommitTab({
                     <GitRowMenuButton
                       label={t("git.rowMenu")}
                       items={fileMenu(file)}
-                      onOpen={(anchor) => open(anchor, fileMenu(file))}
+                      onOpen={(anchor, _items, point) => open(anchor, fileMenu(file), point)}
                     />
                   </div>
                 );
@@ -638,7 +638,7 @@ function ShelfTab({
               <GitRowMenuButton
                 label={t("git.rowMenu")}
                 items={menuFor(entry)}
-                onOpen={(anchor) => open(anchor, menuFor(entry))}
+                onOpen={(anchor, _items, point) => open(anchor, menuFor(entry), point)}
               />
             </div>
             {expanded === entry.id ? (
@@ -656,7 +656,7 @@ function ShelfTab({
                     <GitRowMenuButton
                       label={t("git.rowMenu")}
                       items={fileMenuFor(entry, filePath)}
-                      onOpen={(anchor) => open(anchor, fileMenuFor(entry, filePath))}
+                      onOpen={(anchor, _items, point) => open(anchor, fileMenuFor(entry, filePath), point)}
                     />
                   </div>
                 ))}

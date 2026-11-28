@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { BranchInfo, CherryPickState, MergeState, RemoteBranchGroup } from "@/lib/git/types";
 import { BranchSidebar, type GitRefIdentity } from "./git/branch/BranchSidebar";
@@ -9,7 +9,8 @@ import { LogPanel } from "./git/log/LogPanel";
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog, ConflictDialog, PushDialog } from "./git/dialogs/GitDialogs";
 import { fetchGitRepos, gitCommand, useGitEvents, useGitQuery, type GitRepoList, type GitTarget } from "./git/git-api";
-import { GitIconButton, GitState, GitTabs } from "./git/git-ui";
+import { MENU_GAP } from "@/lib/menu-placement";
+import { GitIconButton, GitState, GitTabs, type Anchored } from "./git/git-ui";
 
 /**
  * The right panel's Git view: Branchshift's two surfaces, in pi-desk's panel.
@@ -91,6 +92,64 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const [split, setSplit] = useState(() => readStoredSplit());
   const [isNarrow, setIsNarrow] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+
+  /**
+   * The switcher's menu, placed in the window's pixels.
+   *
+   * The panel is a clipping box (`overflow: hidden`, and the right panel above it
+   * clips too), so a menu positioned inside it is cut at the panel's edge: the
+   * project names ran off, and a list whose rows the reader cannot name is not a
+   * project list. The menu is a fixed popover — the same escape the row menus use
+   * — placed under the button, as wide as its own rows and no wider than the
+   * screen.
+   */
+  const repoButtonRef = useRef<HTMLButtonElement | null>(null);
+  const repoMenuRef = useRef<HTMLDivElement | null>(null);
+  const [repoMenuAt, setRepoMenuAt] = useState<Anchored | null>(null);
+
+  const toggleRepoMenu = useCallback(() => {
+    const rect = repoButtonRef.current?.getBoundingClientRect();
+    if (rect) setRepoMenuAt({ top: rect.bottom + MENU_GAP, left: rect.left });
+    setReposOpen((value) => !value);
+  }, []);
+
+  // Pull the menu back into the window once its own box is known: the width is
+  // the rows' width, so a switcher near the window's right edge would otherwise
+  // run the names off the screen.
+  useLayoutEffect(() => {
+    const menu = repoMenuRef.current;
+    if (!menu || !repoMenuAt) return;
+    const box = menu.getBoundingClientRect();
+    const margin = MENU_GAP;
+    const left = Math.max(margin, Math.min(repoMenuAt.left, window.innerWidth - box.width - margin));
+    const top = Math.max(margin, Math.min(repoMenuAt.top, window.innerHeight - box.height - margin));
+    if (Math.abs(left - repoMenuAt.left) > 0.5 || Math.abs(top - repoMenuAt.top) > 0.5) {
+      setRepoMenuAt({ top, left });
+    }
+  }, [repoMenuAt, reposOpen]);
+
+  // The menu floats over the app now, so it leaves the way the app's other
+  // anchored menus do: a choice, Escape, or a press anywhere outside it.
+  useEffect(() => {
+    if (!reposOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Element)) return;
+      if (event.target.closest(".git-repo-switcher")) return;
+      setReposOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setReposOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [reposOpen]);
 
   const target: GitTarget = useMemo(() => ({ cwd: activeCwd }), [activeCwd]);
   const branches = useGitQuery<BranchInfo[]>(target, "getBranches", {}, { deps: [refreshToken] });
@@ -238,11 +297,12 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       <div className="git-panel-header">
         <div className="git-repo-switcher">
           <button
+            ref={repoButtonRef}
             type="button"
             className="git-repo-button"
             aria-haspopup="menu"
             aria-expanded={reposOpen}
-            onClick={() => setReposOpen((value) => !value)}
+            onClick={toggleRepoMenu}
             title={activeCwd}
           >
             <span className="git-repo-name">{(activeCwd.split("/").pop() ?? activeCwd)}</span>
@@ -250,7 +310,13 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             <ChevronIcon open={reposOpen} />
           </button>
           {reposOpen ? (
-            <div className="native-popover app-menu git-repo-menu" role="menu" aria-label={t("git.repoSwitcher")}>
+            <div
+              ref={repoMenuRef}
+              className="native-popover app-menu git-repo-menu"
+              role="menu"
+              aria-label={t("git.repoSwitcher")}
+              style={repoMenuAt ? { top: repoMenuAt.top, left: repoMenuAt.left } : undefined}
+            >
               <div className="git-repo-menu-header">
                 <span>{t("git.repoSwitcher")}</span>
                 <button type="button" className="git-inline-button" onClick={() => void loadRepos(true)}>

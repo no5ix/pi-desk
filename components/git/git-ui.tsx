@@ -35,24 +35,47 @@ export interface Anchored {
   left: number;
 }
 
+/** Where the pointer was when a menu was opened. */
+export type GitMenuPoint = { x: number; y: number };
+
 const MENU_MARGIN = 8;
 export const MENU_WIDTH = 244;
 const MENU_MAX_HEIGHT = 420;
 
 /**
- * The row a menu belongs to. A menu opened from the small button at a row's
- * right edge is a menu about the row, so it opens under the row's left edge —
- * the way a native context menu does. Anchored to the button, it hung in the
- * middle of the list, and in a narrow panel the button's own x pushed it off
- * the row it described.
+ * The row a menu belongs to. A menu opened from a row's button with the KEYBOARD
+ * has no pointer to follow, so it opens under the row's left edge — the way a
+ * native context menu does. Anchored to the button, it hung in the middle of the
+ * list, and in a narrow panel the button's own x pushed it off the row it
+ * described.
  */
 const MENU_ROW_SELECTOR = ".git-branch-row, .git-log-row, .git-shelf-row, .git-change-row, [data-git-menu-row]";
 
-/** Place a menu at a point or beside an element, inside the viewport.
+/**
+ * Place a menu at a point or beside an element, inside the viewport.
  *
- * Exported for the browser-side check: the row's left edge is the rule, and a
- * check that cannot call the placement code can only measure a screenshot. */
-export function anchorTo(anchor: { x: number; y: number } | Element, width = MENU_WIDTH): Anchored {
+ * A mouse menu opens under the pointer: the eye is already there, and a menu that
+ * lands a hand's width away — at a row's other end, at a far window edge — makes
+ * the reader hunt for the thing they just clicked. `point` is the pointer; with
+ * one, the menu's corner goes to it and is pulled back into the window. Without
+ * one (a keyboard opening), the row's left edge is the rule.
+ *
+ * Exported for the browser-side check: the pointer and the row's left edge are
+ * the rules, and a check that cannot call the placement code can only measure a
+ * screenshot.
+ */
+export function anchorTo(
+  anchor: GitMenuPoint | Element,
+  width = MENU_WIDTH,
+  point?: GitMenuPoint,
+): Anchored {
+  if (point) {
+    // The pointer is the anchor: the menu's top-left corner goes to it, clamped
+    // so a menu opened near an edge still shows all of itself.
+    const left = Math.max(MENU_MARGIN, Math.min(point.x, window.innerWidth - width - MENU_MARGIN));
+    const top = Math.max(MENU_MARGIN, Math.min(point.y, window.innerHeight - MENU_MARGIN - 40));
+    return { top, left };
+  }
   const rect = anchor instanceof Element ? anchor.getBoundingClientRect() : { left: anchor.x, top: anchor.y, bottom: anchor.y + 1, right: anchor.x };
   const row = anchor instanceof Element ? anchor.closest(MENU_ROW_SELECTOR) : null;
   const leftEdge = row ? row.getBoundingClientRect().left : rect.left;
@@ -83,16 +106,16 @@ export function useGitMenu() {
   const [menu, setMenu] = useState<GitMenuState | null>(null);
   const close = useCallback(() => setMenu(null), []);
 
-  const open = useCallback((anchor: Element | { x: number; y: number }, items: GitMenuItem[]) => {
+  const open = useCallback((anchor: Element | GitMenuPoint, items: GitMenuItem[], point?: GitMenuPoint) => {
     setMenu({
       items,
-      position: anchorTo(anchor),
+      position: anchorTo(anchor, MENU_WIDTH, point),
       anchor: anchor instanceof Element ? anchor : null,
     });
   }, []);
 
-  const openAtPointer = useCallback((event: { currentTarget: Element }, items: GitMenuItem[]) => {
-    open(event.currentTarget, items);
+  const openAtPointer = useCallback((event: { currentTarget: Element; clientX: number; clientY: number; detail: number }, items: GitMenuItem[]) => {
+    open(event.currentTarget, items, pointerFrom(event));
   }, [open]);
 
   useEffect(() => {
@@ -197,6 +220,17 @@ export function GitMenu({ menu, onDone }: { menu: GitMenuState; onDone: () => vo
   );
 }
 
+/**
+ * The pointer's position for a menu, or nothing when the control was opened by
+ * the keyboard: a click React synthesises from Enter or Space carries `detail: 0`
+ * and a clientX of 0, and a menu aimed at the window's top-left corner is worse
+ * than the row's own edge. `useGitMenu` keeps the row rule for that case.
+ */
+export function pointerFrom(event: { clientX: number; clientY: number; detail: number }): GitMenuPoint | undefined {
+  if (!event.detail) return undefined;
+  return { x: event.clientX, y: event.clientY };
+}
+
 /** A row's kebab button: a pointer target for a menu, with the label for a
  *  screen reader (the app's rule: no bare icon). */
 export function GitRowMenuButton({
@@ -207,7 +241,9 @@ export function GitRowMenuButton({
 }: {
   label: string;
   items: GitMenuItem[];
-  onOpen: (anchor: Element, items: GitMenuItem[]) => void;
+  /** `point` is where the pointer was, for a menu that opens under it; it is
+   *  undefined for a keyboard opening, where the row's left edge is the rule. */
+  onOpen: (anchor: Element, items: GitMenuItem[], point?: GitMenuPoint) => void;
   disabled?: boolean;
 }) {
   return (
@@ -220,12 +256,12 @@ export function GitRowMenuButton({
       disabled={disabled}
       onClick={(event) => {
         event.stopPropagation();
-        onOpen(event.currentTarget, items);
+        onOpen(event.currentTarget, items, pointerFrom(event));
       }}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        onOpen(event.currentTarget, items);
+        onOpen(event.currentTarget, items, pointerFrom(event));
       }}
     >
       <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">

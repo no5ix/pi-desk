@@ -15846,13 +15846,16 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   max-width: 92px;
 }
 
+/* The switcher's menu is a window-level popover, not a box inside the panel. The
+   panel and the right panel above it both clip, and a 280px menu clipped at the
+   panel's own edge cut every project name to a stem ("auto…", "pi-desk-br…"). Its
+   width is the rows' width and its cap is the screen, so a name reads whole. */
 .git-repo-menu {
-  position: absolute;
-  z-index: 40;
-  top: calc(100% + 4px);
-  left: 0;
-  width: 280px;
-  max-height: 320px;
+  position: fixed;
+  z-index: 70;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: min(70vh, 420px);
   overflow-y: auto;
   padding: 4px;
 }

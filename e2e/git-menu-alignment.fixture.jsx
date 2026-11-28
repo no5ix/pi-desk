@@ -4,11 +4,14 @@ import { GitMenu, GitRowMenuButton, MENU_WIDTH, useGitMenu } from "@/components/
 /**
  * The Git panel's row menus, mounted for measurement.
  *
- * A menu opened from the kebab at a row's right edge is a menu about the row, so
- * it opens at the row's left edge. Anchored to the button it hung in the middle
+ * A menu opened with the mouse opens under the pointer — the eye is already
+ * there. Opened from the keyboard (a `click()` React synthesises with no pointer
+ * behind it) there is no pointer to follow, so it opens at the row's left edge,
+ * the way a native context menu does: anchored to the kebab it hung in the middle
  * of the list, and in a narrow panel the button's own x pushed it off the row it
  * described. `?unfixed=1` reproduces the pre-fix placement (the menu placed at
- * the button) so the check can prove it measures the difference it was written for.
+ * the button) so the check can prove it measures the difference it was written
+ * for.
  */
 
 const params = new URLSearchParams(window.location.search);
@@ -33,9 +36,9 @@ const commitItems = [
 function GitMenuFixture() {
   const { menu, open, close } = useGitMenu();
 
-  const openFrom = (anchor, items) => {
+  const openFrom = (anchor, items, point) => {
     if (!unfixed) {
-      open(anchor, items);
+      open(anchor, items, point);
       return;
     }
     // Pre-fix: the placement is computed from the kebab, not from the row.

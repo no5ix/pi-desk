@@ -175,6 +175,65 @@ for (const spec of cases) {
   }
 }
 
+// A real mouse on a row's kebab: the menu opens under the pointer. The rows
+// above are opened with a DOM `click()`, which carries no pointer, so they
+// measure the keyboard rule (the row's left edge). This pass measures the mouse
+// rule, at a desktop panel and in a window no wider than the panel, where the
+// clamp — not the pointer — is the answer.
+const pointerCases = [
+  { label: "panel 380px", query: "width=380", viewport: { width: 900, height: 720 } },
+  // The pointer is over the kebab at the panel's right edge: the menu cannot
+  // open whole there, so the clamp takes it back inside the window.
+  { label: "window 340px, panel 320px flush right", query: "width=320&edge=flush", viewport: { width: 340, height: 720 } },
+];
+for (const spec of pointerCases) {
+  const page = await browser.newPage({ viewport: spec.viewport });
+  const notes = [];
+  page.on("pageerror", (e) => notes.push(`[pageerror] ${e.message}`));
+  await page.goto(`http://127.0.0.1:${port}/?${spec.query}`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".git-branch-row .git-row-menu-button", { timeout: 15000 });
+  const kebab = await page.locator(".git-branch-row .git-row-menu-button").nth(1).boundingBox();
+  const row = await page.locator(".git-branch-row").nth(1).boundingBox();
+  if (!kebab || !row) {
+    failures.push(`${spec.label}: the pointer pass found no kebab to aim at`);
+    await page.close();
+    continue;
+  }
+  const point = { x: Math.round(kebab.x + kebab.width / 2), y: Math.round(kebab.y + kebab.height / 2) };
+  await page.mouse.click(point.x, point.y);
+  await page.waitForSelector(".git-menu", { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(320);
+  const at = await page.evaluate(() => {
+    const box = document.querySelector(".git-menu")?.getBoundingClientRect();
+    return box
+      ? { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width, height: box.height, innerWidth: innerWidth, innerHeight: innerHeight }
+      : null;
+  });
+  await page.close();
+  if (!at) {
+    failures.push(`${spec.label}: the pointer pass opened no menu. ${notes.join("; ")}`);
+    continue;
+  }
+  // The corner goes to the pointer, pulled back into the window when the pointer
+  // sits where the menu does not fit.
+  const expectedLeft = Math.max(MENU_MARGIN, Math.min(point.x, at.innerWidth - at.width - MENU_MARGIN));
+  if (Math.abs(at.left - expectedLeft) > 1.5) {
+    failures.push(`${spec.label}: a menu opened at x=${point.x} landed at ${at.left.toFixed(1)}, expected ${expectedLeft.toFixed(1)} (the menu is ${at.width.toFixed(0)}px, the window ${at.innerWidth}px)`);
+  }
+  if (Math.abs(at.top - point.y) > 1.5) {
+    failures.push(`${spec.label}: a menu opened at y=${point.y} landed at ${at.top.toFixed(1)}`);
+  }
+  if (at.right > at.innerWidth - 7.5 || at.left < 7.5 || at.bottom > at.innerHeight - 7.5 || at.top < 7.5) {
+    failures.push(`${spec.label}: the pointer menu left the window (${JSON.stringify(at)})`);
+  }
+  // The pass must be able to see the rule it replaced: with the kebab at the
+  // row's left edge, a pointer menu and a row-anchored one land in the same
+  // place and the measurement would prove nothing.
+  if (Math.abs(point.x - row.left) < 40) {
+    failures.push(`${spec.label}: the kebab is ${Math.round(point.x - row.left)}px from the row's left edge, so this pass cannot tell a pointer menu from a row-anchored one`);
+  }
+}
+
 // The check must be able to see the bug it was written for: the placement
 // computed from the kebab, not from the row.
 {
@@ -254,4 +313,4 @@ if (!centredSeen) {
   console.error("the centred pass never reproduced the centred labels");
   process.exit(1);
 }
-console.log("e2e/git-menu-alignment.mjs: every branch and commit menu opens at its row's left edge, inside the window, with its labels left-aligned, and the probe sees the kebab-anchored placement");
+console.log("e2e/git-menu-alignment.mjs: a keyboard menu opens at its row's left edge and a mouse menu under the pointer, both inside the window, with labels left-aligned; the probe sees the kebab-anchored placement");

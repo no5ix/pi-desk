@@ -677,7 +677,7 @@ export function LogPanel({
                 <GitRowMenuButton
                   label={t("git.rowMenu")}
                   items={commitMenu(commit)}
-                  onOpen={(anchor) => open(anchor, commitMenu(commit))}
+                  onOpen={(anchor, _items, point) => open(anchor, commitMenu(commit), point)}
                 />
               </div>
             );
