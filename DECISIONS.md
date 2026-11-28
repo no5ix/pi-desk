@@ -906,3 +906,46 @@ and `peakRss` stay in the report, `scripts/memory-bench.mjs` measures RSS and
 "given back" as its headline, and `lib/server-memory.ts` names the buckets that
 carry the external stores. A valve that fires on pages it cannot free is noise, and
 noise is what trains an operator to ignore the one line that matters.
+
+## A build does not type check a build directory it did not write (2026-11)
+
+`npm run build` died in "Running TypeScript" with seven `TS2307` errors, every one of them
+inside `.next-desktop` — a gitignored directory the build never touched. tsconfig listed
+`.next-desktop/types/**/*.ts` and `.next-desktop/dev/types/**/*.ts` in `include` (added with
+the macOS desktop app), so every web build type checks the *desktop* build's generated route
+validators, and that generated list is only as fresh as the last desktop build. This
+checkout's came from a tree that still had `app/api/cache-miss-notices` and
+`app/api/composer-draft`; those routes are `notices` and `composer-copies` now, so the build
+failed on a directory that was simply behind the source.
+
+Deleting the directory fixes one machine. The fix is the config: the two globs leave
+`include`, and `.next-desktop` goes into `exclude`. `include` alone would not hold —
+`next/dist/lib/typescript/type-paths.js` adds `<distDir>/types/**/*.ts` and
+`<distDir>/dev/types/**/*.ts` for the distDir of the run that is executing and rewrites
+tsconfig.json while it is at it, so a desktop run re-adds its own globs. `exclude` is what
+survives that, because `writeConfigurationDefaults.js` fills `exclude` only when the key is
+missing entirely. The cost, written down: the desktop build's generated validators are now
+out of the TS program in both modes. What those files check — a route handler's exported
+`config` and params signature — is checked by the same generated validators in `.next/types`
+of the web build, over the identical route set; the desktop build compiles the same routes in
+its own run. No app route's types are checked in only one mode any more.
+`scripts/next-build-config.test.mjs` pins the include list, the exclude entry, and the shape
+of the two webpack rules below.
+
+## A dynamic-dependency warning is silenced by the module that means it (2026-11)
+
+The same build printed `module.createRequire failed parsing argument` four times. The call is
+the behaviour: `createRequire(join(process.cwd(), "package.json"))` finds the
+`pi-background-tasks` copy this checkout ships, and the resolution has to be relative to the
+app's cwd, because a linked worktree's bundle location has no copy of its own. webpack's
+parser takes `createRequire(...)` calls over and warns on an argument it cannot evaluate.
+`parser: { createRequire: false }` scoped to `lib/background-tasks/extension.ts` leaves the
+call to Node, exactly as written. Measured in this tree's webpack: the shorthand form works,
+the nested `parser: { javascript: { … } }` form does not reach this module.
+`app/api/sessions/[id]/export/route.ts` is the same story one level up — it imports pi's
+exporter from a `pathToFileURL()` of the installed pi package, so "the request of a dependency
+is an expression" is true of that module by design and gets `exprContextCritical: false`.
+
+Both switches stay per module. Never `config.module.parser`: those two warnings are how a
+bundle that cannot see a real dependency reaches a build log, and turning them off app-wide
+would trade the signal for four quieter lines.

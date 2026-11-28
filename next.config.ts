@@ -101,6 +101,31 @@ const nextConfig: NextConfig = {
       test: /[\\/]mdast-util-gfm-autolink-literal[\\/]lib[\\/]index\.js$/,
       loader: gfmAutolinkEmailLoader,
     });
+    // Two modules resolve a dependency at runtime on purpose, and webpack warns
+    // about the shape it cannot see at build time. Both switches are per module, so
+    // every other module keeps webpack's full "the request of a dependency is an
+    // expression" critical warning and its createRequire parsing.
+    //
+    // - `lib/background-tasks/extension.ts` finds the `pi-background-tasks` copy
+    //   this checkout ships with `createRequire(join(process.cwd(), "package.json"))`.
+    //   The call has to stay relative to the app's cwd — a linked worktree's bundle
+    //   location has no copy of its own — so webpack cannot evaluate the argument
+    //   ("module.createRequire failed parsing argument"). `createRequire: false`
+    //   stops webpack's parser from taking the call over: Node runs it as written.
+    // - `app/api/sessions/[id]/export/route.ts` imports pi's HTML exporter from a
+    //   `pathToFileURL()` of the installed pi package, so the request is an
+    //   expression by design; `exprContextCritical: false` keeps that one route's
+    //   notice out of the build log.
+    config.module.rules.push(
+      {
+        test: /[\\/]lib[\\/]background-tasks[\\/]extension\.ts$/,
+        parser: { createRequire: false },
+      },
+      {
+        test: /[\\/]app[\\/]api[\\/]sessions[\\/]\[id\][\\/]export[\\/]route\.ts$/,
+        parser: { exprContextCritical: false },
+      },
+    );
     return config;
   },
   // Node modules keep the syntax they ship unless listed here, and mermaid's

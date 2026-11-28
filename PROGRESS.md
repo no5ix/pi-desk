@@ -1,3 +1,80 @@
+# PROGRESS — `npm run build`: the desktop build directory's route types (2026-11-29)
+
+Base: `fbb0b0ba1b757382776cc3319213eec873a45d44` on `bak/25fix-agent-stream-readiness-liveness`
+(no upstream on `origin`). The sections below this one are history: the merge, this
+branch's stream readiness work, and the branches that merged into it.
+
+## The failure, as reported
+
+`npm run build` (`next build --webpack`) compiled, then died in "Running TypeScript":
+
+```
+.next-desktop/dev/types/validator.ts(332,39): error TS2307: Cannot find module '../../../app/api/cache-miss-notices/route.js' …
+.next-desktop/types/app/api/composer-draft/route.ts(2,24): error TS2307: Cannot find module '../../../../../app/api/composer-draft/route.js' …
+Failed to type check.
+```
+
+Seven errors, all inside `.next-desktop` — a gitignored directory that this build never
+wrote. `node_modules/.bin/tsc --noEmit` reproduced them exactly, so it was the config, not
+a webpack-only quirk.
+
+## Root cause
+
+tsconfig listed `.next-desktop/types/**/*.ts` and `.next-desktop/dev/types/**/*.ts` in
+`include` (added with the macOS desktop app). Those are Next's *generated route validators*
+for the **desktop** build, and that generated list is only as fresh as the last desktop
+build: this checkout's came from 2026-11-25, when `app/api/cache-miss-notices` and
+`app/api/composer-draft` existed. Both routes are `notices` and `composer-copies` now, so
+every web build of any later source died on a stale build directory.
+
+## Changes
+
+- `tsconfig.json` — the two `.next-desktop` globs leave `include`; `.next-desktop` joins
+  `exclude`. `include` alone would not hold: Next adds `<distDir>/types/**/*.ts` for the
+  distDir of the run that is executing and rewrites tsconfig.json, so a desktop run re-adds
+  its globs. `exclude` survives because Next fills that key only when it is missing.
+- `next.config.ts` — the build log's remaining noise is scoped to the two modules that mean
+  it: `parser: { createRequire: false }` on `lib/background-tasks/extension.ts` (the shipped
+  copy of `pi-background-tasks` is found from the app's cwd on purpose), `parser:
+  { exprContextCritical: false }` on `app/api/sessions/[id]/export/route.ts` (pi's exporter
+  is imported from a `pathToFileURL()` of the installed package). No global parser switch.
+- `scripts/next-build-config.test.mjs` (new) — pins the include list, the `exclude` entry,
+  and the shape and count of the two scoped webpack rules.
+- `DECISIONS.md` — two entries: the distDir rule and the per-module warning rule.
+
+No source behaviour changed: the `createRequire` call and the exporter import are untouched.
+
+## Acceptance criteria, as measured
+
+1. `npm run build` exits 0 — **verified**: `✓ Compiled successfully in 28.1s`, `Finished
+   TypeScript in 12.3s`, `BUILD_EXIT=0`.
+2. The build log carries no new silence and no old noise — **verified**: 0
+   `module.createRequire` blocks (was 4) and 0 `Critical dependency` blocks (was 1) in
+   `/tmp/pi-build.log`; the log says `Compiled successfully`, not `Compiled with warnings`.
+3. `node_modules/.bin/tsc --noEmit` → **rc 0** (was 7 `TS2307`).
+4. `node --test scripts/next-build-config.test.mjs` → **2/2**; the same assertions fail on
+   `git show HEAD:tsconfig.json` (2 include globs naming `.next-desktop`, no `exclude`
+   entry), so the guard is able to fail.
+5. Focused unit sweep `lib/background-tasks/extension.test.mjs
+   scripts/next-launch.test.mjs scripts/home-tracing.test.mjs` → **19/19**;
+   `eslint next.config.ts scripts/next-build-config.test.mjs` → **0 problems**.
+6. The dev server on 30141 kept running through the build (`.next/dev/lock` held); it still
+   listens.
+
+## Left unverified
+
+- The desktop build (`PI_WEB_DESKTOP_BUILD=1 … next build --webpack`, distDir
+  `.next-desktop`) was not run. "A desktop run re-adds its include globs and a web typecheck
+  stays clean" rests on Next's source and the guard's `exclude` assertion, not on a
+  measurement of that build.
+- `BLOCKERS.md`'s three pre-existing unit failures were not re-run: unrelated to build config.
+
+## Not touched
+
+- `package-lock.json` was already modified before this task started; it stays unstaged and
+  uncommitted.
+
+
 # PROGRESS — merged: `wt/ui-enhancement` into `fix/agent-stream-readiness-liveness`
 
 Merge of `371140dd` into `f1ce6d12` (the two branches met at `bd7202b1`: 7 commits in,
