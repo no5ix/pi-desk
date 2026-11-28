@@ -407,7 +407,7 @@ function useFileWatch(
   sourceSessionId: string | null | undefined,
   enabled: boolean,
   handlers: {
-    onConnected: () => void;
+    onConnected: (info: { changed: boolean }) => void;
     onChange: (info: { mtime?: string; size?: number }) => void;
     onDisconnected: () => void;
   },
@@ -420,7 +420,7 @@ function useFileWatch(
     return subscribeFileWatch(
       { filePath, sourceSessionId },
       {
-        onConnected: () => handlersRef.current.onConnected(),
+        onConnected: (info) => handlersRef.current.onConnected(info),
         onChange: (info) => handlersRef.current.onChange(info),
         // A file that is gone is a change to nothing: the viewer's own read reports it.
         onRemoved: () => handlersRef.current.onChange({ size: 0 }),
@@ -801,9 +801,12 @@ function ImageViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
   };
 
   useFileWatch(filePath, sourceSessionId, watchEnabled, {
-    onConnected: () => {
+    onConnected: ({ changed }) => {
       setWatching(true);
-      synchronize();
+      // The watchers exist now. A stream that reconnects is not a file that
+      // changed: the viewer re-reads only when the signature the stream reports
+      // is not the one this page last saw.
+      if (changed) synchronize();
     },
     onChange: (info) => {
       syncRequestRef.current += 1;
@@ -909,9 +912,12 @@ function AudioViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
   }, [filePath, sourceSessionId, watchEnabled]);
 
   useFileWatch(filePath, sourceSessionId, watchEnabled, {
-    onConnected: () => {
+    onConnected: ({ changed }) => {
       setWatching(true);
-      synchronize();
+      // The watchers exist now. A stream that reconnects is not a file that
+      // changed: the viewer re-reads only when the signature the stream reports
+      // is not the one this page last saw.
+      if (changed) synchronize();
     },
     onChange: (info) => {
       if (typeof info.size === "number") setSize(info.size);
@@ -1002,9 +1008,12 @@ function VideoViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
   };
 
   useFileWatch(filePath, sourceSessionId, watchEnabled, {
-    onConnected: () => {
+    onConnected: ({ changed }) => {
       setWatching(true);
-      synchronize();
+      // The watchers exist now. A stream that reconnects is not a file that
+      // changed: the viewer re-reads only when the signature the stream reports
+      // is not the one this page last saw.
+      if (changed) synchronize();
     },
     onChange: (info) => {
       syncRequestRef.current += 1;
@@ -1131,9 +1140,12 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
   }, [filePath, isPdf, sourceSessionId, watchEnabled]);
 
   useFileWatch(filePath, sourceSessionId, watchEnabled, {
-    onConnected: () => {
+    onConnected: ({ changed }) => {
       setWatching(true);
-      synchronize();
+      // The watchers exist now. A stream that reconnects is not a file that
+      // changed: the viewer re-reads only when the signature the stream reports
+      // is not the one this page last saw.
+      if (changed) synchronize();
     },
     onChange: (info) => {
       if (typeof info.size === "number") {
@@ -1690,11 +1702,17 @@ function TextFileViewer({
   };
 
   useFileWatch(filePath, sourceSessionId, watchEnabled && !untitled, {
-    onConnected: () => {
+    onConnected: ({ changed }) => {
       setWatching(true);
-      // The stream opens only after the server's watchers exist. Reading now closes the
-      // gap between the last snapshot and live events.
-      synchronize();
+      // The stream opens only after the server's watchers exist. Reading now closes
+      // the gap between the last snapshot and live events — and only for a file
+      // whose signature is not what this viewer last read. A reconnect of the
+      // shared stream is not a modification of every open file: the old shape
+      // re-read the content, the git diff and the session diff of each of them,
+      // for every tab, on every reconnect, on a page whose six HTTP/1.1
+      // connections are already held by the session's stream, the terminals and
+      // the git watchers.
+      if (changed) synchronize();
     },
     onChange: () => {
       // Unsaved edits win over a disk write the editor has not seen: the bar

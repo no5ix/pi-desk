@@ -31,10 +31,30 @@ export interface FileWatchEntry {
 export const MAX_WATCHED_FILES_PER_STREAM = 64;
 
 export type FileWatchFrame =
-  | { type: "connected"; paths: string[] }
-  | { type: "change"; filePath: string; sessionId: string | null; mtime: string; size: number }
+  | { type: "connected"; paths: string[]; files?: FileWatchSignatureEntry[] }
+  | { type: "change"; filePath: string; sessionId: string | null; mtime: string; size: number; mtimeMs?: number; ctimeMs?: number; ino?: number }
   | { type: "removed"; filePath: string; sessionId: string | null }
   | { type: "error"; message: string };
+
+/**
+ * What one watched file looked like when the watcher was installed.
+ *
+ * The `connected` frame used to name the paths and nothing else, so the client
+ * answered a reconnect by re-reading every open file — its content, its git
+ * diff, its session diff — on a page that also holds the session's stream, the
+ * app's live set, the terminals and the git watchers, all queued behind the six
+ * HTTP/1.1 connections. The signature is the same one the watcher compares
+ * against, so a reconnect can say "nothing moved" and a tab can stay put.
+ */
+export interface FileWatchSignatureEntry {
+  filePath: string;
+  sessionId: string | null;
+  exists: boolean;
+  mtimeMs: number;
+  ctimeMs: number;
+  ino: number;
+  size: number;
+}
 
 const SSE_HEADERS = {
   "Content-Type": "text/event-stream",
@@ -115,9 +135,17 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
         }
       };
 
+      /**
+       * The signature each watcher is comparing against, keyed like the watchers.
+       * The `connected` frame answers with these, so the client compares what it
+       * last saw against exactly the baseline the watcher will report changes from.
+       */
+      const seen = new Map<string, FileSignature>();
+
       for (const entry of entries) {
         const watchedDirectory = path.dirname(entry.filePath);
         let last = signatureOf(entry.filePath);
+        seen.set(watchKey(entry), last);
         let watcher: fs.FSWatcher;
         try {
           watcher = fs.watch(watchedDirectory, (_eventType, changedName) => {
@@ -131,6 +159,7 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
             if (!current.exists) {
               if (!last.exists) return;
               last = ABSENT;
+              seen.set(watchKey(entry), ABSENT);
               send({ type: "removed", filePath: entry.filePath, sessionId: entry.sessionId });
               return;
             }
@@ -146,12 +175,16 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
               return;
             }
             last = current;
+            seen.set(watchKey(entry), current);
             send({
               type: "change",
               filePath: entry.filePath,
               sessionId: entry.sessionId,
               mtime: new Date(current.mtimeMs).toISOString(),
               size: current.size,
+              mtimeMs: current.mtimeMs,
+              ctimeMs: current.ctimeMs,
+              ino: current.ino,
             });
           });
         } catch (error) {
@@ -178,8 +211,24 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
       }
 
       // After the watchers exist, as the per-file stream does: the client snapshots
-      // between the two steps, and a change in that gap must not be dropped.
-      send({ type: "connected", paths: entries.map((entry) => entry.filePath) });
+      // between the two steps, and a change in that gap must not be dropped. The
+      // signatures ride along so a client can tell a reconnect from a modification.
+      send({
+        type: "connected",
+        paths: entries.map((entry) => entry.filePath),
+        files: entries.map((entry) => {
+          const signature = seen.get(watchKey(entry)) ?? ABSENT;
+          return {
+            filePath: entry.filePath,
+            sessionId: entry.sessionId,
+            exists: signature.exists,
+            mtimeMs: signature.mtimeMs,
+            ctimeMs: signature.ctimeMs,
+            ino: signature.ino,
+            size: signature.size,
+          };
+        }),
+      });
 
       if (request.signal.aborted) {
         release();

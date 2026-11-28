@@ -15,9 +15,11 @@ import { openSharedEventStream } from "./scheduled-tasks/shared-stream";
  * BroadcastChannel. Two file tabs of the same file share one subscription, as do ten.
  *
  * The URL carries the whole watched set, so opening a file tab reopens the stream. The
- * leader's reconnect costs a resync per file (the same read the `connected` event already
- * triggered per file before), and a short debounce keeps a burst of opens, closes and
- * re-renders to one reopen.
+ * frames carry each file's signature (the watcher's own `mtime`/`ctime`/inode/size), and a
+ * tab compares them with what it last saw: a reconnect of the shared stream is a reconnect,
+ * not a modification of every open file, so a tab re-reads only a file that actually moved —
+ * which is also how a change lost during a disconnection is caught. A short debounce keeps a
+ * burst of opens, closes and re-renders to one reopen.
  */
 
 export const FILE_WATCH_STREAM_NAME = "pi-web:file-watch";
@@ -35,8 +37,15 @@ export interface FileWatchTarget {
 }
 
 export interface FileWatchHandlers {
-  /** The stream is open (this tab leads, or the leader of the browser reconnected). */
-  onConnected?: () => void;
+  /**
+   * The stream is open (this tab leads, or the leader of the browser reconnected).
+   *
+   * `changed` says whether the file itself moved. A reconnect of a stream that
+   * watches forty files is not forty modifications: the viewers of the files that
+   * did not move get `changed: false` and stay put, and only a file whose
+   * signature differs from what this tab last saw re-reads.
+   */
+  onConnected?: (info: { changed: boolean }) => void;
   onChange?: (info: { mtime?: string; size?: number }) => void;
   /** The file is gone. */
   onRemoved?: () => void;
@@ -45,10 +54,40 @@ export interface FileWatchHandlers {
 }
 
 type FileWatchFrame =
-  | { type: "connected"; paths: string[] }
-  | { type: "change"; filePath: string; sessionId: string | null; mtime: string; size: number }
+  | {
+      type: "connected";
+      paths: string[];
+      files?: Array<{
+        filePath: string;
+        sessionId: string | null;
+        exists: boolean;
+        mtimeMs: number;
+        ctimeMs: number;
+        ino: number;
+        size: number;
+      }>;
+    }
+  | { type: "change"; filePath: string; sessionId: string | null; mtime: string; size: number; mtimeMs?: number; ctimeMs?: number; ino?: number }
   | { type: "removed"; filePath: string; sessionId: string | null }
   | { type: "error"; message: string };
+
+/** What a watched file looked like the last time this tab was told about it. */
+interface Signature {
+  exists: boolean;
+  mtimeMs: number;
+  ctimeMs: number;
+  ino: number;
+  size: number;
+}
+
+const ABSENT: Signature = { exists: false, mtimeMs: 0, ctimeMs: 0, ino: 0, size: 0 };
+
+const sameSignature = (left: Signature, right: Signature): boolean =>
+  left.exists === right.exists
+  && left.mtimeMs === right.mtimeMs
+  && left.ctimeMs === right.ctimeMs
+  && left.ino === right.ino
+  && left.size === right.size;
 
 export interface FileWatchChannelEnv {
   openStream?: typeof openSharedEventStream;
@@ -73,6 +112,11 @@ export function createFileWatchChannel(env: FileWatchChannelEnv = {}): FileWatch
   const debounceMs = env.debounceMs ?? 300;
   const subscribers = new Map<string, Set<FileWatchHandlers>>();
   const targets = new Map<string, FileWatchTarget>();
+  /**
+   * What each watched file looked like the last time this tab was told about it.
+   * A reconnect is compared against this: same signature, nothing to re-read.
+   */
+  const signatures = new Map<string, Signature>();
   let stopShared: (() => void) | null = null;
   let liveUrl: string | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -104,18 +148,59 @@ export function createFileWatchChannel(env: FileWatchChannelEnv = {}): FileWatch
 
   const dispatch = (frame: FileWatchFrame) => {
     if (frame.type === "connected") {
-      // The leader resnapshots every file it watches; so do the tabs that only listen.
-      notifyEverywhere((handlers) => handlers.onConnected?.());
+      // The watchers now exist and the frame carries the signature each one is
+      // comparing against. A viewer re-reads only a file whose signature is not
+      // what it last saw — which is also what a change lost during a
+      // disconnection looks like, so nothing is dropped by the reconnect.
+      if (!Array.isArray(frame.files)) {
+        // An answer with no signatures (a server of the older shape): the old
+        // rule, snapshot everything.
+        notifyEverywhere((handlers) => handlers.onConnected?.({ changed: true }));
+        return;
+      }
+      const named = new Set<string>();
+      for (const file of frame.files) {
+        const key = keyOf({ filePath: file.filePath, sourceSessionId: file.sessionId });
+        if (!subscribers.has(key)) continue;
+        named.add(key);
+        const now: Signature = {
+          exists: file.exists,
+          mtimeMs: file.mtimeMs,
+          ctimeMs: file.ctimeMs,
+          ino: file.ino,
+          size: file.size,
+        };
+        const known = signatures.get(key);
+        const changed = known === undefined || !sameSignature(known, now);
+        signatures.set(key, now);
+        notify(key, (handlers) => handlers.onConnected?.({ changed }));
+      }
+      // A file this tab asked for that the answer does not name (the stream was
+      // built before it was watched) has never been signed: its viewer snapshots.
+      for (const key of subscribers.keys()) {
+        if (named.has(key) || signatures.has(key)) continue;
+        signatures.set(key, ABSENT);
+        notify(key, (handlers) => handlers.onConnected?.({ changed: true }));
+      }
       return;
     }
     if (frame.type === "change") {
-      notify(keyOf({ filePath: frame.filePath, sourceSessionId: frame.sessionId }),
-        (handlers) => handlers.onChange?.({ mtime: frame.mtime, size: frame.size }));
+      const key = keyOf({ filePath: frame.filePath, sourceSessionId: frame.sessionId });
+      // Keep the signature current, so the next reconnect is measured from here.
+      signatures.set(key, {
+        exists: true,
+        mtimeMs: frame.mtimeMs ?? (frame.mtime ? Date.parse(frame.mtime) : 0),
+        ctimeMs: frame.ctimeMs ?? 0,
+        ino: frame.ino ?? 0,
+        size: frame.size ?? 0,
+      });
+      notify(key, (handlers) => handlers.onChange?.({ mtime: frame.mtime, size: frame.size }));
       return;
     }
     if (frame.type === "removed") {
-      notify(keyOf({ filePath: frame.filePath, sourceSessionId: frame.sessionId }),
-        (handlers) => handlers.onRemoved?.());
+      const key = keyOf({ filePath: frame.filePath, sourceSessionId: frame.sessionId });
+      signatures.set(key, ABSENT);
+      notify(key, (handlers) => handlers.onRemoved?.());
       return;
     }
     if (frame.type === "error") {
@@ -183,6 +268,9 @@ export function createFileWatchChannel(env: FileWatchChannelEnv = {}): FileWatch
         if (current.size === 0) {
           subscribers.delete(key);
           targets.delete(key);
+          // The tab's memory of that file goes with its last viewer: the next
+          // mount reads the file on its own and starts a fresh baseline.
+          signatures.delete(key);
         }
         refresh(false);
       };
@@ -200,6 +288,7 @@ export function createFileWatchChannel(env: FileWatchChannelEnv = {}): FileWatch
       }
       subscribers.clear();
       targets.clear();
+      signatures.clear();
       const previous = stopShared;
       stopShared = null;
       liveUrl = null;
