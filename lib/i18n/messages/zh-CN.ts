@@ -762,6 +762,7 @@ export const zhCNLocale: LocalePlugin = {
     "files.dismissUploadResults": "关闭上传结果",
     "files.loading": "正在加载文件...",
     "files.noFiles": "未找到文件",
+    "files.listTimeout": "文件列表读取时间过长。请重试。",
     "files.changedCount": "{count} 个文件",
     "files.changeStats": "{count} 个变更文件，新增 {additions} 行，删除 {deletions} 行",
     "files.viewAsTree": "树状视图",

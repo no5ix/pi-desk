@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { scheduledApi } from "@/lib/scheduled-tasks/client";
 import type { SchedulerOwnerInfo } from "@/lib/scheduled-tasks/client";
-import { openSharedEventStream } from "@/lib/scheduled-tasks/shared-stream";
+import { subscribeAppEvent } from "@/lib/app-events/bus";
 import type { ScheduledTaskEvent, ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { errorMessage } from "@/lib/errors";
 
@@ -29,9 +29,11 @@ const INITIAL: ScheduledTasksState = {
 };
 
 /**
- * One store and one EventSource shared by the sidebar badge and the Scheduled
- * view. The stream only says that something changed; the list is refetched
- * (debounced) rather than patched from event payloads.
+ * One store shared by the sidebar badge and the Scheduled view. Its stream only says
+ * that something changed, so the list is refetched (debounced) rather than patched from
+ * event payloads. The frames arrive on the browser's one shared app-events stream
+ * (lib/app-events/bus.ts), whose tabs elect a leader: this store costs the page no
+ * connection of its own.
  */
 let state = INITIAL;
 const listeners = new Set<() => void>();
@@ -100,10 +102,11 @@ function handleEvent(event: ScheduledTaskEvent): void {
 
 function connect(): void {
   if (stopStream) return;
-  stopStream = openSharedEventStream<ScheduledTaskEvent>({
-    url: "/api/scheduled-tasks/events",
-    name: "pi-web:scheduled-events",
-    onEvent: handleEvent,
+  // The scheduled topic rides the browser's one shared app-events stream
+  // (lib/app-events/bus.ts): the tabs of a browser share the connection, and a
+  // reconnect re-reads the list, exactly as the stream that ran on its own did.
+  stopStream = subscribeAppEvent("scheduled", {
+    onEvent: (frame) => handleEvent(frame as unknown as ScheduledTaskEvent),
     onOpen: () => { void refreshScheduledTasks(); },
   });
 }

@@ -286,7 +286,7 @@ export function GitState({
     <div className={`git-state git-state-${kind}`} role={kind === "error" ? "alert" : "status"} aria-live={kind === "error" ? "assertive" : "polite"}>
       {kind === "loading" ? <span className="git-panel-spin" aria-hidden="true" /> : null}
       <span>{text}</span>
-      {kind === "error" && onRetry ? (
+      {kind !== "empty" && onRetry ? (
         <button type="button" className="git-inline-button" onClick={onRetry}>
           {t("gitPanel.reload")}
         </button>

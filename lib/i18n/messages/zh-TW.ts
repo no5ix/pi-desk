@@ -762,6 +762,7 @@ export const zhTWLocale: LocalePlugin = {
     "files.dismissUploadResults": "關閉上傳結果",
     "files.loading": "正在載入檔案...",
     "files.noFiles": "找不到檔案",
+    "files.listTimeout": "檔案清單讀取時間過長。請重試。",
     "files.changedCount": "{count} 個檔案",
     "files.changeStats": "{count} 個變更檔案，新增 {additions} 行，刪除 {deletions} 行",
     "files.viewAsTree": "樹狀檢視",

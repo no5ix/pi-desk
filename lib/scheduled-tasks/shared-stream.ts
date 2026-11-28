@@ -15,6 +15,8 @@ interface SourceLike {
   onopen: ((event: unknown) => void) | null;
   onmessage: ((event: { data: string }) => void) | null;
   onerror: ((event: unknown) => void) | null;
+  /** Only for a stream that names its events (the Git watcher's); see `eventNames`. */
+  addEventListener?(name: string, listener: (event: { data: string }) => void): void;
   readonly readyState: number;
   close(): void;
 }
@@ -54,6 +56,13 @@ export interface SharedStreamOptions<T> {
    * a follower hears nothing until the leader reconnects and forwards what it missed.
    */
   onError?: (event: unknown) => void;
+  /** Event names to listen for, instead of the unnamed `message` events.
+   *
+   * A stream that names its events (`event: gitStateChanged`) reaches an `EventSource`
+   * through `addEventListener`, not through `onmessage`, so a shared stream that wants
+   * one has to say which names it listens for. Each frame is forwarded to the other tabs
+   * on the channel exactly as an unnamed one is. */
+  eventNames?: readonly string[];
   env?: SharedStreamEnv;
 }
 
@@ -103,12 +112,17 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
     const stream = env.createSource(options.url);
     source = stream;
     stream.onopen = () => { options.onOpen?.(); };
-    stream.onmessage = (message) => {
+    const deliver = (message: { data: string }) => {
       let event: T;
       try { event = JSON.parse(message.data) as T; } catch { return; /* a malformed frame */ }
       options.onEvent(event);
       channel?.postMessage(event);
     };
+    if (options.eventNames?.length) {
+      for (const name of options.eventNames) stream.addEventListener?.(name, deliver);
+    } else {
+      stream.onmessage = deliver;
+    }
     stream.onerror = (event) => {
       // A hiccup is a hiccup for the viewer of this stream: the browser reconnects, and
       // the onOpen that follows tells the page to reload what it missed.

@@ -135,17 +135,23 @@ export function buildDebugSnapshot(
 
   // Each page with its streams of every kind, labelled by the first one's request.
   const pages = new Map<string | null, DebugServerPage>();
-  const countFor = (holder: string | null, address: string | null | undefined, client: string | null | undefined, kind: "agent" | "terminal" | "fileWatch") => {
+  const countFor = (holder: string | null, address: string | null | undefined, client: string | null | undefined, kind: "agent" | "terminal" | "fileWatch" | "appEvents" | "git") => {
     let page = pages.get(holder);
     if (!page) {
-      page = { holder, address: address ?? null, client: client ?? null, agent: 0, terminal: 0, fileWatch: 0 };
+      page = { holder, address: address ?? null, client: client ?? null, agent: 0, terminal: 0, fileWatch: 0, appEvents: 0, git: 0 };
       pages.set(holder, page);
     }
     page[kind] += 1;
   };
   for (const stream of streams) countFor(stream.holder, stream.address, stream.client, "agent");
-  for (const stream of read(() => listPageStreams(), [])) {
-    countFor(stream.holder, stream.address, stream.client, stream.kind === "terminal" ? "terminal" : "fileWatch");
+  const pageStreams = read(() => listPageStreams(), []);
+  for (const stream of pageStreams) {
+    countFor(
+      stream.holder,
+      stream.address,
+      stream.client,
+      stream.kind === "terminal" ? "terminal" : stream.kind === "file-watch" ? "fileWatch" : stream.kind === "git" ? "git" : "appEvents",
+    );
   }
   const agentTotal = read(() => countAgentEventStreams(), streams.length);
   const fileWatches = read(() => countFileWatches(), 0);
@@ -166,7 +172,14 @@ export function buildDebugSnapshot(
       total: agentTotal,
     },
     // The counters, not the page list: they also hold streams opened without a page id.
-    sseTotal: agentTotal + terminals.listeners + fileWatches,
+    // `fileWatches` is the file-watch registry (the shared fan-in stream registers its
+    // watchers there), and the two page-stream kinds it does not cover — the app's one
+    // shared app-events stream and a Git panel's stream — are counted here, because
+    // every one of these is a connection of the browser's HTTP/1.1 pool.
+    sseTotal:
+      agentTotal + terminals.listeners + fileWatches
+      + pageStreams.filter((stream) => stream.kind === "app-events").length
+      + pageStreams.filter((stream) => stream.kind === "git").length,
     pages: [...pages.values()],
     fileWatches,
     terminals,

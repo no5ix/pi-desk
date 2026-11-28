@@ -1,3 +1,47 @@
+
+## The app's page-wide news rides one stream, and one repository's Git watchers share one
+
+A browser gives a page about six connections per origin over HTTP/1.1, and the app held
+six to seven long-lived SSE streams, so the panels' ordinary requests queued inside the
+browser for minutes with no client-side deadline. The fix is the pool, not the server:
+`app/api/app-events/route.ts` publishes the running set, the scheduled changes and the
+background-task counts on one response (`lib/app-events/topics.ts` keeps each topic's
+publisher, snapshot and frame, and stamps `topic` on every frame), and
+`components/git/git-api.ts` puts a repository's watchers on the shared
+`pi-web:git-events:<cwd>\0<repoId>` channel.
+
+The trade-offs, in the open:
+
+- **The shared URL is fixed, not keyed by page.** A shared stream is led by one tab, and a
+  follower only receives what its leader subscribed to, so the query cannot vary per page;
+  the three app topics are always the three. A client that wants one topic uses the
+  individual route, which stays (`e2e/relay.mjs`, the phone's shell).
+- **One response carries three topics, so one disconnect drops three subscriptions.** The
+  bus owns the reconnect for all of them (`visibilitychange`, `online`), which is what the
+  per-topic clients each did before.
+- **The Git channel is keyed by `cwd` and `repoId`.** Two checkouts of the same project are
+  different repositories and must not share a channel; two panels of one repository must.
+- **A finished task still announces nothing** (AGENTS.md): merging the streams changed
+  which connection carries the counts, never what a completion means.
+
+## The deadline goes into `lib/fetch-timeout.ts`, and the reader's words come from the caller
+
+The app already had `lib/fetch-timeout.ts` for exactly this defect class ("a request that
+hangs is worse than one that fails… the app holds several long-lived SSE streams"). It was
+extended rather than a second helper added: the deadline now rejects the race itself with a
+`RequestTimeoutError` (`isRequestTimeout`), forwards the caller's `signal` by hand
+(`AbortSignal.any()` is Safari 17.4+, this app supports 16.2), aborts the queued request at
+the deadline so the starved socket returns, and takes the caller's translated `message`.
+The default message stays `Request timed out after Nms` — the existing test pins it and the
+chat's load-failure panel prints it verbatim.
+
+20 s for a panel read (`PANEL_READ_TIMEOUT_MS`) and 8 s for the Git panel's "taking a long
+time" notice, because a warm listing is 12–26 ms and a git command tens of milliseconds: a
+read that needs twenty seconds is a queue, not work. The slow timer lives in
+`useGitQuery` (the transport), not in the panel's views, which `components/git/hook-order.test.mjs`
+pins to run none.
+
+
 ## The write API refuses project-local secrets, not only the home-folder ones
 
 `lib/credential-paths.ts` is anchored at the home folders, which is right for the

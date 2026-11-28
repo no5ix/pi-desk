@@ -21,8 +21,7 @@ import {
   subscribeExpandedSubagentRows,
 } from "@/lib/sidebar-subagent-expansion";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
-import { openSharedEventStreamHandle } from "@/lib/scheduled-tasks/shared-stream";
-import { RUNNING_SESSIONS_STREAM_NAME } from "@/lib/running-sessions-stream";
+import { subscribeAppEvent } from "@/lib/app-events/bus";
 import { skillExpansionToCommand } from "@/lib/slash-display";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
 import { useSidebarPins } from "@/hooks/useSidebarPins";
@@ -739,11 +738,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }, [projectSessionPages]);
 
   useEffect(() => {
-    // Live running status via SSE — no polling. The server pushes the current set of
-    // running session ids whenever any session starts/stops working, and the whole browser
-    // reads it from ONE stream: the tabs elect a leader
-    // (lib/scheduled-tasks/shared-stream.ts), because the browser's handful of HTTP/1.1
-    // connections per host is what a page load competes with (e2e/offline-navigation.mjs).
+    // Live running status, pushed — no polling: the server sends the current set of
+    // running session ids whenever any session starts or stops working.
     type RunningFrame = { type?: string; runningSessionIds?: string[]; sessionListVersion?: number; sessionUiStateRevision?: number | null };
     const applyFrame = async (data: RunningFrame) => {
       // A pin, an archive or a project move is no run, so it comes as its own
@@ -767,26 +763,20 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       }
     };
 
-    const stream = openSharedEventStreamHandle<RunningFrame>({
-      url: "/api/agent/running/events",
-      name: RUNNING_SESSIONS_STREAM_NAME,
-      onEvent: (data) => { void applyFrame(data); },
+    // This topic rides the browser's one shared app-events stream
+    // (lib/app-events/bus.ts), together with the scheduled changes and the
+    // background-task counts: the tabs elect a leader and the frames fan out over a
+    // BroadcastChannel, so three streams of the same news no longer cost the page three
+    // of the six HTTP/1.1 connections a browser allows per host — the file tree's and
+    // the Git view's requests are what get queued behind them
+    // (e2e/offline-navigation.mjs). The bus owns the leader election and the reconnect
+    // on return/online; a stalled leader is retried by the shared stream itself.
+    const release = subscribeAppEvent("running", {
+      onEvent: (frame) => { void applyFrame(frame as unknown as RunningFrame); },
     });
 
-    // Force a fresh connection after prolonged failures: an EventSource alone can stall
-    // after local server restarts in the desktop shell. Only the leader has a connection
-    // to reopen; a stalled leader is retried by the shared stream itself.
-    const onVisible = () => {
-      if (document.visibilityState === "visible") stream.reconnect();
-    };
-    const onOnline = () => stream.reconnect();
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("online", onOnline);
-
     return () => {
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("online", onOnline);
-      stream.stop();
+      release();
     };
   }, [loadSessions, noteRevision]);
 

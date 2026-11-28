@@ -1,5 +1,14 @@
 # BLOCKERS
 
+## A side-chat integration test fails only under the suite's concurrency (observation)
+
+`lib/rpc-manager-side.integration.test.mjs` → "a side chat of a Read-only parent has no
+shell" failed in the 5 642-test run at `--test-concurrency=4`, and passes when the file
+runs alone (7/7). None of the files this branch changes (streams, `lib/fetch-timeout.ts`,
+the panel reads, i18n, docs) is read by that test's subject. Recorded as an observation
+for the next run, not as a blocker of this work; the baseline run at `6d17757c` did not
+show it, so it is timing-sensitive rather than absent.
+
 ## The reported `ready_timeout` is not reproduced (open)
 
 The report: `npm run dev` healthy, and
@@ -175,6 +184,21 @@ red there, unchanged by the batch, and both are source/fixture drift, not the ap
 - **`app/globals.css stays byte-identical to pi-web f130910a` fails on clean
   `pi-desk-main`** (reproduced in a detached worktree at HEAD). Not from this
   work; the CSS baseline needs `node scripts/upstream-css-baseline.mjs update`.
+- **`e2e/git-panel.mjs` fails on the phone tier: the Git tab's touch plate is 132×28, the floor
+  is 36** (`.right-panel-tab-strip .file-tab--git`, `panel` line 123 → `touchPlates` line 87).
+  Reproduced in a detached worktree at `bd7202b1`, the branch tip before
+  `fix/panel-connection-budget-streams` was merged: the tab strip's plate, not the merge. The
+  strip's CSS is `app/native-theme.css`'s `.right-panel-tab-strip` / `.file-tab` block.
+- **`e2e/offline-navigation.mjs` cannot reach its starved-refresh scenario on the merged
+  connection model.** On the pre-merge tip `saturate` times out — 8 hog streams, and 12, never
+  reach 4 open + 2 queued in 30 s, because the old page's own streams hold the six sockets. On
+  the merged tree `saturate` succeeds and "a refresh with every connection taken cannot load
+  the app" is false: the refresh loads. The spec asks the page to be simultaneously light
+  enough for a second tab to open streams and heavy enough to starve its own navigation; with
+  the app's page-wide news on one shared stream and one Git stream per repository, the scenario
+  must be rebuilt on the new model. That is the production navigation policy
+  (AGENTS.md's offline / unavailable rules, `public/sw.js`), so it stays open. The hog bump to
+  12 was measured and reverted — it does not make the spec green.
 - **`hooks/useAgentSession.test.mjs` → "keeps the compaction control reachable
   while a turn is auto-compacting" fails at HEAD** (ChatInput's source assert,
   reproduced in a detached worktree). Not from this work.

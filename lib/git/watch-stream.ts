@@ -1,6 +1,7 @@
 import { type FSWatcher, watch as fsWatch } from "node:fs";
 import path from "node:path";
 import { registerFileWatch } from "../file-watch-registry";
+import { pageStreamLabel, registerPageStream } from "../page-stream-registry";
 import { buildGitWatchSpecs, type GitChangeScope, type GitEvent, subscribeGitEvents } from "./events";
 import type { RepositoryPaths } from "./repo-registry";
 
@@ -64,6 +65,10 @@ export function gitWatchTargets(paths: RepositoryPaths): WatchTarget[] {
 export function createGitWatchResponse(options: GitWatchStreamOptions, request: Request): Response {
   const encoder = new TextEncoder();
   const targets = gitWatchTargets(options.paths).slice(0, MAX_WATCHERS_PER_STREAM);
+  // One of the page's long-lived connections (the panel shares it across the tabs of a
+  // browser): the Debug panel counts these per page with the agent's, because the
+  // browser's HTTP/1.1 pool is what the panel's own reads compete with.
+  const releasePageStream = registerPageStream(pageStreamLabel("git", request));
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -107,6 +112,7 @@ export function createGitWatchResponse(options: GitWatchStreamOptions, request: 
         for (const release of releases) release();
         releases.length = 0;
         unsubscribe();
+        releasePageStream();
         clearInterval(keepAlive);
         try {
           controller.close();

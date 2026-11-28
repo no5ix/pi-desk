@@ -325,6 +325,8 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "git.branchesTitle": "Branches",
       "git.branchesLoading": "Reading the branches…",
       "git.branchesEmpty": "This repository has no branches.",
+      "git.readSlow": "This is taking a long time. Retry.",
+      "git.readTimedOut": "Git is taking a long time ({seconds}s). Retry.",
       "git.searchBranches": "Search branches",
       "git.sectionLocal": "Local",
       "git.sectionRemote": "Remote",
@@ -510,6 +512,10 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "fileMenu.revealInFinder": "Reveal in Finder",
       "fileMenu.revealInExplorer": "Show in Explorer",
       "fileMenu.revealInFileManager": "Show in file manager",
+      // The listing's own words for a read that never came back: with the page's streams
+      // holding the browser's six HTTP/1.1 connections, the tree's listing sat queued for
+      // 1–3 minutes, and the panel said "No files found" the whole time.
+      "files.listTimeout": "The file list is taking a long time. Retry.",
       // The file tree's row menu: every file and folder carries one.
       "files.rowMenu": "Menu",
       "files.searchInFolder": "in {name}",
@@ -1554,6 +1560,8 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "git.branchesTitle": "分支",
       "git.branchesLoading": "正在读取分支…",
       "git.branchesEmpty": "这个仓库没有分支。",
+      "git.readSlow": "读取时间过长。请重试。",
+      "git.readTimedOut": "Git 读取时间过长（{seconds} 秒）。请重试。",
       "git.searchBranches": "搜索分支",
       "git.sectionLocal": "本地",
       "git.sectionRemote": "远程",
@@ -1740,6 +1748,7 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "fileMenu.revealInFinder": "在访达中显示",
       "fileMenu.revealInExplorer": "在资源管理器中显示",
       "fileMenu.revealInFileManager": "在文件管理器中显示",
+      "files.listTimeout": "文件列表读取时间过长。请重试。",
       "files.rowMenu": "菜单",
       "files.searchInFolder": "在 {name} 中",
       "files.clearSearchScope": "重新搜索整个项目",
@@ -2674,6 +2683,7 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "fileMenu.revealInFinder": "在 Finder 中顯示",
       "fileMenu.revealInExplorer": "在檔案總管中顯示",
       "fileMenu.revealInFileManager": "在檔案管理員中顯示",
+      "files.listTimeout": "檔案列表讀取時間過長。請重試。",
       "files.rowMenu": "選單",
       "files.searchInFolder": "在 {name} 中",
       "files.clearSearchScope": "重新搜尋整個專案",
@@ -3049,6 +3059,8 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "git.branchesTitle": "分支",
       "git.branchesLoading": "正在讀取分支…",
       "git.branchesEmpty": "這個倉庫沒有分支。",
+      "git.readSlow": "讀取時間過長。請重試。",
+      "git.readTimedOut": "Git 讀取時間過長（{seconds} 秒）。請重試。",
       "git.searchBranches": "搜尋分支",
       "git.sectionLocal": "本機",
       "git.sectionRemote": "遠端",

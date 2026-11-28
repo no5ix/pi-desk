@@ -1,3 +1,50 @@
+# PLAN — the right sidebar's connection budget
+
+Branch `fix/panel-connection-budget-streams`, from `6d17757c`
+(`fix/agent-stream-readiveness-liveness`'s tip: "docs: the readiness and valve fixes").
+(The sections below are the earlier tasks' plans, kept as history.)
+
+The report, in the user's words: opening the file list and the git view in the right
+sidebar shows them empty, and they take one to three minutes to load. The screenshot:
+the tree said **No files found**, the Git panel said **Reading the branches…** and
+stayed there.
+
+The measured cause is not the server. A warm directory listing answers in 12–26 ms and a
+git command in tens of milliseconds, with the sidebar's streams open. A browser keeps about
+six connections per origin over HTTP/1.1, and a page with a session, the app's news, the
+scheduled stream, the background-task stream, a terminal and a file watcher held six to
+seven of them. The tree's `GET /api/files/<dir>?type=list` and the Git view's
+`POST /api/git/execute` queued **inside the browser**, with no client-side deadline, for as
+long as the streams stayed open — and the empty/reading wording made a queue look like an
+empty project.
+
+## Acceptance criteria
+
+1. **Implemented.** The app-wide news — the running set, the scheduled changes, the
+   background-task counts — arrives over **one** SSE connection per browser
+   (`/api/app-events?topics=…`, `lib/app-events/bus.ts`), keeping each topic's snapshot,
+   frame shape and consumers.
+2. **Implemented.** One repository's Git watchers share one connection
+   (`pi-web:git-events:<cwd>\0<repoId>`), so the branch, commit and changes panels of the
+   same repository open one stream, and named server events reach the panels that listen
+   for them.
+3. **Implemented.** Every read that drives a visible loading state has a deadline
+   (`lib/fetch-timeout.ts`, `PANEL_READ_TIMEOUT_MS`) and reports itself in the reader's
+   language with a retry: the tree never shows "No files found" for a request that never
+   ran, and the Git panel says the read is slow, then timed out, and offers the retry.
+4. **Verified.** A real browser measures it, WebKit and Chromium: the app's page-wide news is
+   exactly **one** stream for the whole browser, each panel costs one connection, the tree
+   (56 rows), the branch list (141 rows) and the commit list (23 rows) paint, and a listing
+   fetched with every stream open answers in **38 ms / 54 ms**
+   (`e2e/panel-connection-budget.mjs`, numbers in `PROGRESS.md`).
+5. **Verified.** `tsc --noEmit` clean; `eslint` on every changed and new file: 0 errors; the
+   broad `node --test` suite's failure set is **identical** to the base commit's
+   (39 = 39, same titles), and the fork's stream-touching assertions (session sidebar,
+   background-task card, Git panel, file-tree cache, i18n packs) pass.
+6. **Implemented.** `GET /api/agent/debug` counts the shared streams per page
+   (`sseTotal`, the page's row), so the pool is readable without a browser.
+7. **Implemented.** The docs name the streams and the deadline; AGENTS.md carries the rule.
+
 # PLAN — the stream's readiness timeout, and the valve's trigger
 
 Branch `fix/agent-stream-readiness-liveness`, from
