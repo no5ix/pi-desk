@@ -1,3 +1,67 @@
+# PROGRESS
+
+## 2026-11-28 — five UI fixes from the screenshots (wt/ui-enhancement, base bd7202b1)
+
+**What is done.**
+
+1. **The repo switcher's menu is the window's.** `components/GitPanel.tsx` places the
+   menu `position: fixed` from the header's repo button, `width: max-content`,
+   `max-width: calc(100vw - 16px)`, clamped into the viewport, closed by Escape and by
+   a pointerdown outside. `.git-repo-menu` in `app/native-theme.css` lost the panel-wide
+   `width: 280px` / `max-height: 320px` box.
+2. **Row menus follow the pointer.** `pointerFrom(event)` and a pointer argument on
+   `anchorTo(...)` (`components/git/git-ui.tsx`); `BranchSidebar`, `CommitPanel`,
+   `LogPanel`, `CommitDetail` pass the click's point. A click the keyboard synthesised
+   (`detail === 0`) keeps the row's left edge.
+3. **A thinking card's 404 is a retry, then words.** `components/MessageView.tsx`:
+   `requestThinkingContent` + `ThinkingEntryMissingError`, one retry after
+   `THINKING_RETRY_DELAY_MS` (400 ms), `i18n.thinkingUnavailable` for a 404 that
+   stays, `HTTP <status>` kept for every other status.
+4. **The composer band lets the wheel through.** `.chat-composer-overlay`,
+   `.chat-live-files`, `.chat-input-shell` are `pointer-events: none` in
+   `app/native-theme.css`; `.chat-composer-overlay > *`, `.chat-live-files-inner`,
+   `.chat-input-shell > *` take the pointer back.
+5. **The `Edit` panel's markdown ink.** `scripts/build-ayu-monokai.mjs` adds
+   `variable.md` (the Source panel's code green) and `string.target.md` (the link
+   blue); `lib/editor/markdown-headings.ts` reads the heading levels from the text
+   (ATX 1–6, setext 1, fenced blocks skipped); `components/CodeEditor.tsx` paints them
+   as line decorations `.editor-heading-1…6`; `--heading-level-1…6` in both theme
+   blocks of `app/native-theme.css` drive the editor lines and the outline rows
+   (`.file-toc-row.is-level-N .file-toc-text`).
+
+**New checks** (all registered in `package.json`'s `test:e2e`, except the parser):
+`e2e/composer-wheel-passthrough.mjs`, `e2e/markdown-editor-ink.mjs`,
+`e2e/thinking-deferred-404.mjs`, `lib/editor/markdown-headings.test.mjs`
+(run with `--experimental-strip-types`, which `npm test` already passes).
+
+**Evidence (commands run, from this worktree):**
+
+- `node_modules/.bin/tsc --noEmit` → rc 0.
+- `npm run lint` → 1 error, 46 warnings repo-wide; the one error is
+  `bin/worktree-port.js:3:26` (`require()`), which is not a file this task touched.
+  `npx eslint` over the changed files: 0 errors.
+- `node e2e/composer-wheel-passthrough.mjs` → pass. Its last pass hands the pointer
+  back to the bands and requires all four margins to be dead.
+- `node e2e/markdown-editor-ink.mjs` → pass (six heading colours, the fence's `#`
+  excluded, inline code `rgb(170, 217, 76)`, the outline's six rows on the same inks;
+  the flattening pass paints one colour everywhere).
+- `node e2e/thinking-deferred-404.mjs` → pass (404-then-200 shows the reasoning after
+  2 requests; 404 forever shows "Thinking content unavailable" and no code; 500 keeps
+  "HTTP 500").
+- `node e2e/git-menu-alignment.mjs`, `node e2e/git-tab.mjs`, `node e2e/ayu-theme.mjs`,
+  `node e2e/chat-scroll-anchor.mjs`, `node e2e/turn-files-animation.mjs` → pass.
+- `node --test components/AppShell.git-panel.test.mjs` → 12/12.
+- `node --test lib/ayu-palette.test.mjs` → 6/6.
+- `node --experimental-strip-types --test lib/editor/markdown-headings.test.mjs` → pass.
+- Against the dev server (`http://127.0.0.1:30146`): a wheel at the composer band's
+  left and right margins moved `.chat-scroll-container` −300px at each; the composer
+  still took the click and the typing.
+
+**Six e2e failures are baseline, not this batch** — each reproduces identically at
+`bd7202b1` (a detached worktree at the base SHA with this tree's `node_modules`):
+`composer-expand`, `composer-ios`, `scroll-to-bottom-disc`, `composer-outbox`,
+`composer-device-copies`, `git-panel`. Details in BLOCKERS.md.
+
 # PROGRESS — the stream's readiness timeout, and the valve's trigger
 
 Branch `fix/agent-stream-readiness-liveness`, from
