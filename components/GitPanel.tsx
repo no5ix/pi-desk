@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import type { BranchInfo, CherryPickState, MergeState, RemoteBranchGroup } from "@/lib/git/types";
+import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState, RemoteBranchGroup } from "@/lib/git/types";
 import { BranchSidebar, type GitRefIdentity } from "./git/branch/BranchSidebar";
 import { remoteBranchNames } from "./git/branch/remote-rows";
 import { LogPanel } from "./git/log/LogPanel";
@@ -61,6 +61,12 @@ interface Props {
   onGitFileRequestDone?: () => void;
   /** The shell's busy line: a git operation the panel started. */
   onBusyChange?: (label: string | null) => void;
+  /**
+   * A branch's `AI Merge`: git has run (or tried) the merge in `cwd`. A clean
+   * merge is news; a conflicted checkout is handed to the shell, which starts
+   * the session that resolves it. The panel knows git, not sessions.
+   */
+  onAiMerge?: (cwd: string, outcome: AgentMergeOutcome, displayRef: string) => void;
 }
 
 type PanelTab = "log" | "commit";
@@ -71,7 +77,7 @@ const SPLIT_STORAGE_KEY = "pi-git-split";
 const SPLIT_MIN = 170;
 const SPLIT_MAX = 420;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, onToggleFullWidth, fullWidth = false }: Props) {
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, onToggleFullWidth, fullWidth = false, onAiMerge }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   const [tab, setTab] = useState<PanelTab>("log");
@@ -464,6 +470,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                     onBusy={setBusy}
                     onChanged={refresh}
                     onCompare={(ref) => current && ref && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
+                    onAiMerge={onAiMerge ? (outcome, displayRef) => onAiMerge(activeCwd, outcome, displayRef) : undefined}
                     onOpenWorktree={(path) => {
                       setActiveCwd(path);
                       onSwitchRepository?.(path);
@@ -501,6 +508,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   onBusy={setBusy}
                   onChanged={refresh}
                   onCompare={(ref) => current && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
+                  onAiMerge={onAiMerge ? (outcome, displayRef) => onAiMerge(activeCwd, outcome, displayRef) : undefined}
                   onOpenWorktree={(path) => {
                     setActiveCwd(path);
                     onSwitchRepository?.(path);

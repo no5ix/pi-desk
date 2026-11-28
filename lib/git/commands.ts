@@ -39,6 +39,7 @@ const MUTATION_SCOPES: Record<string, "all" | "branches" | "status" | "mergeStat
   deleteBranch: "branches",
   renameBranch: "branches",
   mergeBranch: "all",
+  mergeBranchForAgent: "all",
   mergeAction: "all",
   rebaseBranch: "all",
   rebaseAction: "all",
@@ -512,6 +513,13 @@ const COMMANDS: Record<string, CommandHandler> = {
   async mergeBranch(params, context) {
     await context.git.merge(refName(params, "branch"));
     return null;
+  },
+  async mergeBranchForAgent(params, context) {
+    // `AI Merge` from the branch menu: git's own merge first. When git stops on
+    // conflicts the checkout is left mid-merge and the conflicted paths come
+    // back, because the reader that finishes the merge is an agent session the
+    // client starts — nothing here knows about sessions.
+    return context.git.mergeWithAgentHandoff(refName(params, "branch"));
   },
   async mergeAction(params, context) {
     if (params.action === "abort") await context.git.mergeAbort();

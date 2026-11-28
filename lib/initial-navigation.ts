@@ -6,6 +6,13 @@ export interface InitialNavigation {
   /** `sessionId` is this tab's memory (`withTabOpen`), not the URL's `?session=`. */
   sessionFromTab?: boolean;
   sidebarCollapsed: boolean;
+  /**
+   * `?files=1`: open the project's file list with this page. The web's "Open
+   * Folder" opens a new browser tab at `?cwd=…&files=1`, because a project per
+   * tab is what a browser can do; the flag is read once and leaves the URL, so
+   * that tab's own reload restores the layout the user left.
+   */
+  fileListOpen: boolean;
 }
 
 export function getInitialNavigation(
@@ -17,6 +24,7 @@ export function getInitialNavigation(
     requestedCwd,
     sessionId: requestedCwd ? null : (searchParams.get("session") || null),
     sidebarCollapsed: searchParams.get("sidebar") === "collapsed",
+    fileListOpen: searchParams.get("files") === "1",
   };
 }
 

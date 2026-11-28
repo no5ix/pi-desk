@@ -122,3 +122,77 @@ and the viewer's normal missing-file handling remain authoritative.
 - `fetchEntries(cwd, showHidden, true)` runs **force**: the tree's refresh must not be answered from the window. A row-menu operation (`runFileOp`) calls `invalidate(target)` + `invalidateTree(target)` — a directory, its subtree and every listing above it, because a new file changes the parent's listing — and an upload invalidates the folder it wrote into. `showHidden` is part of the key: generated files on and off are different answers.
 - Prefetch bounds are the tree's, not the cache's: `PREFETCH_CHILD_DIRS` 6 for a big folder, `PREFETCH_ALL_UNDER` 12 to take a small one whole. A home directory (this app opens one as a workspace) is a hundred folders and the reader opens one; measured at 25 prefetched requests the open got slower, which is why the caps are small.
 - Checks: `lib/file-listing-cache.test.mjs` (coalescing, the window and its end, `force`, a failure not cached, prefetch bound and its courtesy, invalidation of a folder and its ancestors, `invalidateTree` leaving a sibling alone) and `components/FileExplorer.listing-cache.test.mjs` (the wiring, the caps, the invalidation points, the URL and shape unchanged).
+
+## Opening this computer from the panel (`components/AppPopoverMenu.tsx`, `hooks/useAnchoredMenu.ts`, `lib/untitled-tab.ts`, `app/api/desktop/open-path`)
+
+The panel has two ways in, both of them menus, and both of them **the shell's
+actions on the panel's own button**: `components/AppPopoverMenu.tsx` draws the
+rows, `AppShell` owns what they do, and `TabBar`/the file-list toolbar only place
+the button. `hooks/useAnchoredMenu.ts` is the shared half a toolbar menu needs —
+the spot from `lib/menu-placement.ts`, a close on an outside pointer, Escape, a
+resize, and a scroll that carries the **button** away (`scrollMovesAnchor`: a
+chat that scrolls itself on a streamed chunk is not news for a menu in a
+toolbar) — and `hooks/usePopTransition.ts` + `.app-menu`/`.native-popover` are
+the appear/disappear every other popup already has. The menu is portalled to
+`document.body`: the tab bar and the file-list toolbar sit in columns that clip
+(`overflow: hidden`), and a menu left inside one is cut in half.
+
+- **The tab strip's `+`** (`tabBar.openMenu*`) offers `Open Terminal`,
+  `Open File…`, `Open Folder…` and `New Temp File`. The strip renders the `+`
+  from the menu's rows, never from the tabs, so a strip holding no tabs still
+  shows it — that is the moment a temp file is asked for. The terminal row is
+  `handleOpenTerminal(cwd, { newTab: true })`: a `+` creates a shell, it never
+  adopts the one that is there (`components/AppShell.terminal-plus.test.mjs`).
+- **The file list's row** replaces the old generated-folders eye button with
+  `Open Project/Folder` (`files.openProjectFolder*`): `Open Folder`, then every
+  project the app knows under a caption, with the current one checked, then the
+  tree's own generated-folders switch. A project row replaces the folder the list
+  shows, through the same `adoptProjectFolder` a picked folder goes through.
+- **A folder is adopted, not just shown.** `adoptProjectFolder` restores the
+  sidebar's archived-project case first, moves the composer to the folder with a
+  clean task (`handleNewSession(..., cwd, "project")`), opens the right panel and
+  the file list (the point of the gesture), and refreshes the tree. Both doors —
+  the OS panel and the app's folder window — end at `/api/cwd/validate`, the
+  route that probes permissions and grants file access; nothing is adopted on a
+  dialog's say-so ("Add project", "Adding a project folder" above).
+- **Web and desktop answer the same ask differently.** A browser cannot swap the
+  project under the page it has open, so the web's `Open Folder` opens a **tab of
+  its own** at `?cwd=…&files=1` (`buildProjectTabUrl`); `files=1` is read by
+  `lib/initial-navigation.ts` (`fileListOpen`), applied once, then **removed from
+  the URL** (`stripFileListParam`) so that tab's own reload restores the layout
+  the user left rather than forcing the panel open. A browser also has no panel
+  that answers with a path: folders get the app's own `DirectoryPicker` window
+  (the one "Add project" uses, with its busy state and its refusal shown in the
+  window), and `Open File…` is declined with the words that name the desktop app.
+- **A path from the native open panel is authorized by a route**
+  (`app/api/desktop/open-path`, `authorizePickedPath` in `lib/desktop-native.ts`).
+  The panel chose the path with the user's own hand, which is exactly why it is
+  not a permission: the route is desktop-only in the same way `/api/desktop/save`
+  is (`isDesktopApiRequestAllowed`: API request checks, loopback host, no relay
+  mark, the per-process token), takes absolute paths only, proves the target can
+  be read (a real `readdir`/`open` probe, because `accessSync` only reads mode
+  bits and TCC denies Desktop/Documents/Downloads at the mode bits' level), grants
+  **only the folder containing what was picked** (`allowFileRoot`), and answers a
+  refusal with `directoryPermissionMessage` — the sentence `/api/cwd/validate`
+  uses — instead of a bare "Access denied".
+- **The temp file (`Untitled-1`) is VS Code's, in the app's own dialogs.** No path
+  exists on the way in, so nothing is asked for: the tab is `{ kind: "untitled" }`
+  with the id `untitled:<n>`, numbered past every temp tab open
+  (`nextUntitledIndex` — closing `Untitled-1` while `Untitled-2` is open must not
+  hand one name to two tabs). `FileViewer` takes an `untitled` prop: it fetches
+  nothing, watches nothing (`watchEnabled && !untitled`), auto-saves nothing (a
+  nameless buffer's first save is a decision), opens straight in the editor, and
+  is editable with no extension to refuse it. The buffer rides the tab's existing
+  `draft` mirror, so switching tabs keeps it. `Cmd/S+S` hands the save to the
+  shell: desktop opens the OS **save** panel (`selectSavePathNative`, pre-named
+  for the buffer) and writes through `/api/desktop/save`, then the temp tab
+  becomes the **file tab** for the file that now exists; the web writes a download
+  (`saveTextThroughBrowser`). A cancel keeps the buffer and leaves the tab dirty —
+  a document that empties itself when a dialog is dismissed is a lost afternoon.
+- **Tests.** `lib/untitled-tab.test.mjs` (numbering, tab ids, the tab URL, the
+  flag leaving the URL), `app/api/desktop/open-path/route.test.mjs` (token,
+  loopback, relative paths, the grant's width, an unreadable folder, a device
+  path), `components/TabBar.open-menu.test.mjs` (the `+`, the shared surface and
+  pop, the shared 44px rows), `components/AppShell.open-anything.test.mjs`
+  (the four rows, the temp file's three doors, the authorization, the project
+  switch, the file list's menu).

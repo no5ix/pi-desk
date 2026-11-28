@@ -33,7 +33,12 @@ await test("the switch for the folders the app hides by convention is in the tre
   assert.match(prefs, /fileTreeShowGenerated: "pi-web:file-tree-show-generated"/, "the choice is remembered");
   assert.match(shell, /getPrefBool\(APP_PREF_KEYS\.fileTreeShowGenerated, false\)/, "read on open");
   assert.match(shell, /setPref\(APP_PREF_KEYS\.fileTreeShowGenerated, fileTreeShowGenerated \? "1" : "0"\)/, "and saved");
-  assert.match(shell, /aria-pressed=\{fileTreeShowGenerated\}/, "the button states the mode it is in");
+  // The switch left the toolbar's eye button and rides in the toolbar's
+  // `Open Project/Folder` menu, where the tree's other choices live: the button
+  // states the menu it opens, the row states the mode it is in.
+  assert.match(shell, /aria-haspopup="menu"/, "the toolbar button says it opens a menu");
+  assert.match(shell, /aria-expanded=\{filesProjectMenu\.open\}/, "and says when it is open");
+  assert.match(shell, /label: translate\("files\.showGenerated"\),\n\s*checked: fileTreeShowGenerated,/, "the row carries the mode as a checked `menuitemcheckbox`");
   assert.match(shell, /showHidden=\{fileTreeShowGenerated\}/, "and the tree is the one that asks for them");
   assert.match(explorer, /fetchEntries\(node\.fullPath, showHidden, false, \{ deadlineMessage: t\("files\.listTimeout"\) \}\)/, "an opened folder is listed with the same mode as the root");
   // The root is listed with the same mode, and a forced refresh (the tree's own

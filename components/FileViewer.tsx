@@ -171,6 +171,17 @@ interface Props {
    */
   initialDraft?: string | null;
   onDraftChange?: (draft: string | null) => void;
+  /**
+   * A buffer with no path on disk (the `Untitled-1` tab). Nothing is read,
+   * watched, diffed or auto-saved: the buffer **is** the document, the view
+   * opens in the editor, and Cmd/S+S asks the shell to write the buffer where
+   * the user points — the OS save panel, like the editor the tab imitates.
+   */
+  untitled?: boolean;
+  /** The tab's own name (`Untitled-1`), shown where a file shows its path. */
+  untitledName?: string;
+  /** The shell's "Save As": native panel, write, tell us whether it happened. */
+  onSaveAs?: () => Promise<boolean>;
 }
 
 interface FileData {
@@ -1189,7 +1200,29 @@ export function FileViewer({
   onDirtyChange,
   initialDraft,
   onDraftChange,
+  untitled = false,
+  untitledName,
+  onSaveAs,
 }: Props) {
+  // A temp file has no path, so no extension picks the viewer and no fetch
+  // starts: the editor owns the buffer, and Cmd+S is the way onto disk.
+  if (untitled) {
+    return (
+      <TextFileViewer
+        filePath={filePath}
+        cwd={cwd}
+        sourceSessionId={sourceSessionId}
+        onAtMention={onAtMention}
+        initialDraft={initialDraft}
+        onDraftChange={onDraftChange}
+        onDirtyChange={onDirtyChange}
+        onStateChange={onStateChange}
+        untitled
+        untitledName={untitledName}
+        onSaveAs={onSaveAs}
+      />
+    );
+  }
   if (isImagePath(filePath)) {
     return <ImageViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} watchEnabled={watchEnabled} />;
   }
@@ -1223,6 +1256,9 @@ function TextFileViewer({
   onDirtyChange,
   initialDraft,
   onDraftChange,
+  untitled = false,
+  untitledName,
+  onSaveAs,
 }: Props) {
   const { t } = useI18n();
   const [data, setData] = useState<FileData | null>(null);
@@ -1250,7 +1286,11 @@ function TextFileViewer({
   // The path default is resolved here, before the first fetch, so a markdown or
   // HTML file renders its preview as the first thing painted. Deciding it after
   // the contents load painted the source view for a frame first.
-  const requestedInitialDisplayMode = resolveInitialFileDisplayMode(initialState, initialDisplayMode, filePath);
+  const requestedInitialDisplayMode: DisplayMode = untitled
+    // A buffer with no path has no source, preview, or diff to read: it is a
+    // document being written, so the editor is the view it opens in.
+    ? "edit"
+    : resolveInitialFileDisplayMode(initialState, initialDisplayMode, filePath);
   // Prose (Markdown, plain text) wraps by default; code keeps its columns. A saved choice wins.
   const initialWrapLines = resolveInitialWrapLines(initialState, filePath);
   const initialScrollTop = initialState?.scrollTop ?? 0;
@@ -1426,6 +1466,30 @@ function TextFileViewer({
     void fetchContent(filePath);
   }, [filePath, fetchContent, setDraftAndDirty]);
 
+  /**
+   * The temp file's save: the shell opens the OS panel and writes the buffer
+   * (it owns the tabs, and a saved temp file becomes a file tab). The buffer
+   * stays on a cancel — nothing was written, and a document that empties
+   * itself when the dialog is dismissed is a lost afternoon.
+   */
+  const saveUntitled = useCallback(async () => {
+    if (!onSaveAs) return;
+    setSaveState("saving");
+    setSaveMessage(null);
+    try {
+      const saved = await onSaveAs();
+      if (saved) {
+        setDraftAndDirty(null);
+        setSaveState("saved");
+      } else {
+        setSaveState(dirty ? "dirty" : "clean");
+      }
+    } catch (saveError) {
+      setSaveState("error");
+      setSaveMessage(saveError instanceof Error ? saveError.message : String(saveError));
+    }
+  }, [dirty, onSaveAs, setDraftAndDirty]);
+
   // Cmd/Ctrl+S saves from anywhere in the viewer, including the editor itself
   // (which binds it too, for a save started inside the buffer).
   useEffect(() => {
@@ -1434,11 +1498,17 @@ function TextFileViewer({
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
       event.preventDefault();
       event.stopPropagation();
+      // A temp file has no path to save to, so the gesture asks for one: the OS
+      // save panel writes the buffer, and the shell turns the tab into a file.
+      if (untitled) {
+        void saveUntitled();
+        return;
+      }
       void saveDraft();
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [saveDraft, displayMode]);
+  }, [saveDraft, saveUntitled, displayMode, untitled]);
 
   // The editor saves itself, one second after the typing stops. A Save button in a
   // row of its own asked the reader to press it for every keystroke they made; the
@@ -1446,11 +1516,12 @@ function TextFileViewer({
   // save that was refused (the file changed under us, a write that failed) stops
   // the loop and is stated in the toolbar with its Revert / Overwrite.
   useEffect(() => {
+    if (untitled) return;
     if (displayMode !== "edit" || !dirty) return;
     if (saveState === "conflict" || saveState === "error") return;
     const timer = setTimeout(() => { void saveDraft(); }, AUTO_SAVE_MS);
     return () => clearTimeout(timer);
-  }, [displayMode, dirty, saveState, saveDraft]);
+  }, [displayMode, dirty, saveState, saveDraft, untitled]);
 
   const fetchGitDiff = useCallback(async (targetPath: string) => {
     const requestId = ++gitDiffRequestRef.current;
@@ -1530,6 +1601,20 @@ function TextFileViewer({
   // Reset and load the file itself when its identity changes. Live watching is
   // managed separately so pausing it never clears the displayed content.
   useEffect(() => {
+    // A temp file has nothing on disk to read: the buffer is the document, and
+    // an empty buffer is an empty document — a real one, not a missing file.
+    if (untitled) {
+      setError(null);
+      setData({ content: "", language: "plaintext", size: 0, nextOffset: 0, truncated: false });
+      setGitDiff(null);
+      setGitDiffResolved(true);
+      setSessionDiff(null);
+      setSessionDiffResolved(true);
+      setPreferGitDiff(false);
+      setWatching(false);
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     setError(null);
@@ -1548,7 +1633,7 @@ function TextFileViewer({
     return () => {
       active = false;
     };
-  }, [filePath, fetchContent, sourceSessionId, diffSessionId]);
+  }, [filePath, fetchContent, sourceSessionId, diffSessionId, untitled]);
 
   const synchronize = () => {
     void fetchContent(filePath);
@@ -1556,7 +1641,7 @@ function TextFileViewer({
     if (diffSessionId) void fetchSessionDiff(filePath, diffSessionId);
   };
 
-  useFileWatch(filePath, sourceSessionId, watchEnabled, {
+  useFileWatch(filePath, sourceSessionId, watchEnabled && !untitled, {
     onConnected: () => {
       setWatching(true);
       // The stream opens only after the server's watchers exist. Reading now closes the
@@ -1901,20 +1986,25 @@ function TextFileViewer({
 
   const content = viewerContent;
   const lines = sourceLines;
-  const canEdit = !isBinary && !isDeletedDiff && isEditableExtension(filePath);
-  const displayModes: DisplayMode[] = isDeletedDiff
-    ? ["diff"]
-    : [
-        "source",
-        ...(hasPreview ? ["preview" as const] : []),
-        ...(hasDiff ? ["diff" as const] : []),
-        ...(canEdit ? ["edit" as const] : []),
-      ];
-  const metadata = isDeletedDiff
-    ? t("files.deleted")
-    : isBinary
-      ? `${t("files.binary")} · ${formatSize(data!.size)}`
-      : `${language} · ${lines.length} lines · ${formatSize(data!.size)}`;
+  const canEdit = untitled || (!isBinary && !isDeletedDiff && isEditableExtension(filePath));
+  const displayModes: DisplayMode[] = untitled
+    // A buffer with no path: nothing to read as source, preview, or diff.
+    ? ["edit"]
+    : isDeletedDiff
+      ? ["diff"]
+      : [
+          "source",
+          ...(hasPreview ? ["preview" as const] : []),
+          ...(hasDiff ? ["diff" as const] : []),
+          ...(canEdit ? ["edit" as const] : []),
+        ];
+  const metadata = untitled
+    ? t("files.untitledTitle")
+    : isDeletedDiff
+      ? t("files.deleted")
+      : isBinary
+        ? `${t("files.binary")} · ${formatSize(data!.size)}`
+        : `${language} · ${lines.length} lines · ${formatSize(data!.size)}`;
 
   return (
     <div className="file-viewer-shell" style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", position: "relative" }}>
@@ -1932,8 +2022,10 @@ function TextFileViewer({
           flexShrink: 0,
         }}
       >
-        <span className="file-viewer-path" style={{ fontFamily: "var(--font-mono)" }} title={filePath}>
-          {(() => {
+        <span className="file-viewer-path" style={{ fontFamily: "var(--font-mono)" }} title={untitled ? t("files.untitledTitle") : filePath}>
+          {untitled ? (
+            <span className="file-viewer-path-name">{untitledName ?? t("files.untitledTab", { index: 1 })}</span>
+          ) : (() => {
             const parts = getPathNameAndDir(filePath, cwd);
             return (
               <>
@@ -1945,7 +2037,7 @@ function TextFileViewer({
         </span>
 
         <span className="file-viewer-meta" title={metadata}>{metadata}</span>
-        {!isDeletedDiff && (
+        {!isDeletedDiff && !untitled && (
           <span
             title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
             aria-label={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
@@ -1983,7 +2075,22 @@ function TextFileViewer({
               typing stops, so there is no Save button to press. What stays in
               reach is the decision that has no safe default — a file that changed
               under us — and the way back from a mistake. */}
-          {effectiveDisplayMode === "edit" && (dirty || externalChange || saveState !== "clean") ? (
+          {effectiveDisplayMode === "edit" && untitled ? (
+            <span className="file-editor-status" role="status" aria-live="polite">
+              <span className="file-editor-status-text">
+                {saveState === "saving"
+                  ? t("files.editorSaving")
+                  : saveState === "error"
+                    ? t("files.saveFailed", { message: saveMessage ?? "" })
+                    : dirty
+                      ? t("files.untitledTitle")
+                      : t("files.editorSaved")}
+              </span>
+              <button type="button" className="file-viewer-mode-button" onClick={() => void saveUntitled()}>
+                {t("files.saveAs")}
+              </button>
+            </span>
+          ) : effectiveDisplayMode === "edit" && (dirty || externalChange || saveState !== "clean") ? (
             <span
               className={`file-editor-status${saveState === "conflict" || saveState === "error" ? " is-error" : ""}`}
               role="status"

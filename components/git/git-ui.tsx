@@ -23,6 +23,8 @@ export interface GitMenuItem {
   id: string;
   label: string;
   hint?: string;
+  /** The row's tooltip: the words a one-line label cannot carry. */
+  title?: string;
   disabled?: boolean;
   checked?: boolean;
   danger?: boolean;
@@ -206,6 +208,7 @@ export function GitMenu({ menu, onDone }: { menu: GitMenuState; onDone: () => vo
             aria-checked={item.checked}
             className={`git-menu-item${item.danger ? " is-danger" : ""}`}
             disabled={item.disabled}
+            title={item.title}
             onClick={() => {
               onDone();
               item.onSelect?.();

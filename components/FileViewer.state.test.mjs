@@ -31,7 +31,14 @@ for (const [name, nextName] of [
     const synchronize = block.indexOf("synchronize();", connected);
 
     assert.ok(watch >= 0, "the shared watcher is missing");
-    assert.match(block, /useFileWatch\(filePath, sourceSessionId, watchEnabled, \{/);
+    if (name === "TextFileViewer") {
+      // A temp file has no file to watch: the text viewer is the one opened with
+      // `untitled` (the tab bar's `+` makes a buffer with no path), and the
+      // watcher stays shut for it. Every other viewer still watches its file.
+      assert.match(block, /useFileWatch\(filePath, sourceSessionId, watchEnabled && !untitled, \{/);
+    } else {
+      assert.match(block, /useFileWatch\(filePath, sourceSessionId, watchEnabled, \{/);
+    }
     assert.ok(synchronize > connected, "the connected synchronization is missing");
     assert.match(block, /onDisconnected: \(\) => setWatching\(false\)/);
   });

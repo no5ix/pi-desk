@@ -44,8 +44,14 @@ test("opening a chat closes and guards every project workbench entry point", () 
   // its options; the chat's guard is the first line either way.
   assert.match(source, /const handleOpenTerminal = useCallback\(\(cwd: string, options\?: \{ newTab\?: boolean \}\) => \{\s*if \(isChatWorkspaceActive\) return;/);
   assert.match(source, /setArtifactOpener\(\(request\) => \{\s*if \(isChatWorkspaceActive\) return;/);
-  // No project, no `onNewTerminal`: a chat's panel is offered no terminal at all.
-  assert.match(source, /onNewTerminal=\{visibleProjectCwd \? \(\) => handleOpenTerminal\(visibleProjectCwd, \{ newTab: true \}\) : undefined\}/);
+  // The tab strip's `+` is a menu now (a terminal, a file, a folder, a temp
+  // file), and a chat is excluded from the three rows it cannot honour: no shell
+  // (the terminal row), and it never switches into a project (the folder row),
+  // while `handleOpenFile` refuses any path outside the chat's own folder (the
+  // file row). What is left is the temp file, which belongs to the panel and to
+  // no folder at all.
+  assert.match(source, /const isChat = isChatWorkspaceActive;[\s\S]*?if \(cwd && !isChat\) \{[\s\S]*?id: "terminal",/);
+  assert.match(source, /if \(!isChat\) \{[\s\S]*?id: "open-file",[\s\S]*?id: "open-folder",/);
 });
 
 test("chat composer and project picker cannot switch back into a project", () => {
@@ -61,8 +67,10 @@ test("a chat with a folder shows that folder in the right panel, but never a ter
   assert.match(source, /const workbenchCwd = visibleProjectCwd \?\? chatFolderCwd;/);
   assert.match(source, /\{workbenchCwd && fileTreeShown && \(/);
   assert.match(source, /cwd=\{workbenchCwd\}\s*onOpenFile=\{handleOpenFile\}/);
-  // No project, no `onNewTerminal`: a chat's panel is offered no terminal at all.
-  assert.match(source, /onNewTerminal=\{visibleProjectCwd \? \(\) => handleOpenTerminal\(visibleProjectCwd, \{ newTab: true \}\) : undefined\}/);
+  // The `+` menu's rows are the chat's guard now: no terminal, no folder, no
+  // outside file — the chat's panel is offered nothing it would refuse.
+  assert.match(source, /if \(cwd && !isChat\) \{[\s\S]*?id: "terminal",/);
+  assert.match(source, /if \(!isChat\) \{[\s\S]*?id: "open-folder",/);
   // The composer's @ completion is off in chats, so the panel offers no @mention either.
   assert.match(source, /onAtMention=\{isChatWorkspaceActive \? undefined : handleAtMention\}/);
   assert.match(source, /onOpenFile=\{handleOpenLinkedFile\}/);

@@ -1,3 +1,94 @@
+# PROGRESS — merged: `wt/md-aimerge-anyfile` into `fix/agent-stream-readiness-liveness`
+
+Merge of `b43746f8` into `fbb0b0ba`. The two branches met at `284bdb5e`: 3 commits in,
+14 out; 41 files, 2663 insertions. Level **1 — Routine** (`docs/merge-verification.md`):
+an additive feature set whose files this branch had not restructured, with one journal
+conflict and no shared-runtime, persistence, dependency or security-boundary change.
+Every section below is history.
+
+## What came in
+
+`wt/md-aimerge-anyfile` (its own base `284bdb5e`) ships four features: `AI Merge` on a
+branch row (git first, an agent session for the conflicts), the `Untitled-N` temp file
+with the native Save As, the tab bar's `+` open menu (terminal / file / folder / temp
+file), and the file list's `Open Project/Folder` menu. `components/AppPopoverMenu.tsx`
+and `hooks/useAnchoredMenu.ts` are its shared menu surface. 32 of the 41 files are the
+incoming's alone.
+
+## The one conflict, and what the merge review found
+
+- **`PROGRESS.md` is the only conflict.** This branch had pruned the deep inherited
+  history (base lines 217–1648 → 71 lines); the incoming side carried that pruned block
+  and appended its task section after it. The resolution keeps this branch's pruned
+  history and appends the incoming section (`# Task: branch wt/md-aimerge-anyfile`)
+  verbatim — 799 lines, no markers. The dropped block is this checkout's own base
+  history, readable at `284bdb5e:PROGRESS.md`; none of the incoming's notes were cut.
+  `DECISIONS.md` merged clean and keeps both sides' sections.
+- **The code merged clean**, including the six files both branches edited
+  (`app/native-theme.css`, `components/AppShell.tsx`, `components/FileViewer.tsx`,
+  `components/GitPanel.tsx`, `components/git/branch/BranchSidebar.tsx`,
+  `components/git/git-ui.tsx`). The review checked the places a clean merge can still
+  get wrong:
+  - `git-ui.tsx`: the incoming's `item.title` row tooltip landed on this branch's
+    reworked `.app-menu git-menu` popover, not on the inline menu this branch deleted.
+  - `FileViewer.tsx`: `loading={loading && draft === null}` — the blank-editor fix of
+    `25f1c67b`, at line 2306 — is intact among the incoming's untitled-tab edits.
+  - `AppShell.tsx`: the incoming extends the `initialPrompt` the quote box uses with a
+    `pendingAutoPrompt` for a merge session and clears both on consume; the quote
+    path (`pendingQuotePrompt`) is unchanged, and `ChatWindow`'s side-chat
+    `initialPrompt` is untouched.
+  - `app/native-theme.css`: braces balance (depth ends 0); the incoming's
+    `.app-popover-menu*` rows and this branch's `--heading-level-*` / `--code-*` ink
+    coexist, and `AppPopoverMenu` wears `native-popover app-menu` and places through
+    `lib/menu-placement.ts`, so the shared-menu rule and
+    `scripts/ui-menu-consistency.test.mjs` hold.
+  - `app/api/desktop/open-path/route.ts` guards with `isDesktopApiRequestAllowed` —
+    the per-process desktop token, loopback host, and the relay mark refused — the same
+    helper as `/api/desktop/save`, and it grants only the picked file's folder
+    (`allowFileRoot(dirname)`), after a real read probe. No new Tauri command: the
+    native side reuses `selectFilesNative` and `/api/desktop/save`.
+  - The four locale keys the incoming removed (`files.saveNeedsDesktop`,
+    `tabBar.openFileFolder`, `files.currentProject`, `files.openFolderNeedsDesktop`)
+    have no reference left anywhere in the merged tree.
+  - No e2e spec came in, so nothing needed re-pointing at a control this branch
+    deleted (the failure mode the last merge caught).
+
+## Verification of this merge (measured, Level 1)
+
+- `node_modules/.bin/tsc --noEmit` → **rc 0**.
+- `npm run lint` → **46 problems (0 errors, 46 warnings)**; `check:branding` 2/2. The
+  baseline at `fbb0b0ba` (detached worktree `/tmp/pi-desk-base-fbb0b0ba`, this tree's
+  `node_modules` symlinked) reports the same **46 problems, 0 errors** — the merge's
+  lint delta is zero.
+- Focused sweep — the incoming's own suites (`lib/ai-merge`, `lib/untitled-tab`,
+  `lib/git/git-service-ai-merge` → the real-repository TypeScript suite, `app/api/desktop/open-path/route`,
+  `AppShell.open-anything`, `TabBar.open-menu`, `BranchSidebar.ai-merge`), the files both
+  sides touched (`components/AppShell.*`, `components/FileViewer.*`, `components/git/**`,
+  `FileExplorer.hidden-tree`), the shared surfaces (`hooks/*`, `lib/menu-placement`,
+  `lib/ayu-palette`, `lib/i18n/*`, `lib/desktop-api-contract`, `lib/initial-navigation`,
+  `lib/workspace-state`) and the structural sentinels (`scripts/ui-menu-consistency`,
+  `scripts/upstream-css-baseline`, `scripts/fork-extractions` via `components/*`) —
+  **413 tests, 411 pass, 2 fail**.
+- Wider sweep — `components/**`, `lib/git/*.test.mjs`, `lib/i18n/*.test.mjs`,
+  `components/fork-extractions.test.mjs`: merged **1404 tests, 1370 pass, 34 fail**;
+  the same command at `fbb0b0ba` is **1391, 1357, 34**. The failing-name sets are
+  **identical** (35 names, none new, none fixed); the +13 tests are the incoming's new
+  component suites, all green. `fork-extractions` passes, so no fork-owned code moved
+  back to its origin.
+- The two failures in the focused sweep — "the bar opens from the toolbar's corner, and
+  closes from its own" (`components/FileViewer.toc.test.mjs:77`) and "the popups route
+  through the hook, and keep their node only while closing"
+  (`hooks/usePopTransition.test.mjs:84`) — fail with the same names at `fbb0b0ba`, and
+  both are already in `BLOCKERS.md` (the `bd7202b1` trio, and the composer's
+  source-shape guards). **Pre-existing; the merge introduces no unit failure and
+  repairs none.**
+- Not run, and why: the full unit suite and a fresh baseline (Level 1 does not ask, and
+  the `fbb0b0ba` runs above are the matching baseline for the swept surface), the e2e
+  suite and any `next build` (no e2e spec came in; the merge adds no runtime wiring the
+  browser checks cover, and `next build` from this shell needs the `__NEXT_PRIVATE_*`
+  cleanup). Nothing in the merge touches `package.json`/`package-lock.json`, so
+  `npm run check:deps` and the lockfile rules are unaffected.
+
 # PROGRESS — merged: `wt/ui-enhancement` into `fix/agent-stream-readiness-liveness`
 
 Merge of `371140dd` into `f1ce6d12` (the two branches met at `bd7202b1`: 7 commits in,
@@ -637,3 +728,163 @@ whole of the `npm run dev` versus `npm start` difference.
   flow, inside the bar's band, in its right corner, and a tap at its centre lands on
   the button) and `e2e/editor-layout.mjs` (the row, the outline's share, the
   document's column, the Monaco box, and the editor's text).
+
+---
+
+# Task: branch `wt/md-aimerge-anyfile` — AI Merge, temp file, "open anything", project switch
+
+Base: `284bdb5e548ac29e78383022421e2701a361bbe6` (branch created from it; recorded
+before any edit). Anything above this line is inherited from earlier tasks in this
+worktree's history and is labelled by them.
+
+## Acceptance criteria and their state
+
+| # | Criterion | State |
+|---|---|---|
+| 1 | `AI Merge` on a branch row: `git merge` first; on conflicts a new agent session in the current project resolves, verifies, commits, pushes | implemented, verified (unit + real-git tests, typecheck) |
+| 2 | VS Code-style temp file: `Untitled-1`, `Cmd/Ctrl+S` → OS native save dialog → the file is written | implemented, verified (pure rules + source contract tests; the native dialog itself is desktop-only and not exercised headless) |
+| 3 | Tab bar `+` menu: `Open Terminal`, `Open File/Folder` (file → file tab; folder → project; web opens a browser tab with the right sidebar and the file list; desktop replaces the current project) | implemented, verified (source contract + URL/param unit tests; no browser session driven) |
+| 4 | File panel: `Show generated folders` becomes `Open Project/Folder` with `Open Folder` + every added project, each replacing the folder the list shows | implemented, verified (source contract tests) |
+
+## What was built (files)
+
+- **AI Merge**: `lib/git/git-service.ts` (`mergeWithAgentHandoff`), `lib/git/types.ts`
+  (`AgentMergeOutcome`), `lib/git/commands.ts` (`mergeBranchForAgent`, mutation scope
+  `all`), `components/git/branch/BranchSidebar.tsx` (row item + `aiMerge`),
+  `components/GitPanel.tsx` (forwards the repository, local *and* remote lists),
+  `lib/ai-merge.ts` (`planAiMerge`, `isAlreadyUpToDate`, `formatConflictList` — pure),
+  `components/AppShell.tsx` (`handleAiMerge` → notice + `handleNewSession` +
+  `pendingAutoPrompt` → the new session's `initialPrompt`), prompt text in all three
+  locale packs.
+- **Temp file**: `components/TabBar.tsx` (`kind: "untitled"` tabs, the `+` menu),
+  `components/FileViewer.tsx` (`untitled`/`untitledName`/`onSaveAs`: no fetch, no
+  watcher, no auto-save, editor-first, `Cmd/S+S` → Save As), `lib/untitled-tab.ts`
+  (numbering, tab ids, the project-tab URL, the `?files=1` strip, the browser
+  download), `lib/desktop-native.ts` (`selectFileNative`, `writeTextFileNative`,
+  `authorizePickedPath`).
+- **Open anything**: `components/AppPopoverMenu.tsx` + `hooks/useAnchoredMenu.ts`
+  (the app's `.app-menu` surface, the shared pop, `lib/menu-placement.ts`, Escape,
+  outside click, a scroll that moves the anchor), `app/api/desktop/open-path/route.ts`
+  (desktop-token + loopback + no relay mark, absolute paths only, read probe, grants
+  the containing folder), `lib/initial-navigation.ts` (`fileListOpen`),
+  `lib/workspace-state.ts`.
+- **Project switch from the file list**: `AppShell` `adoptProjectFolder` /
+  `handleOpenFolderFromComputer` / `handleWebFolderSelect` + the `filesProjectMenuItems`
+  menu on the toolbar (`files.openProjectFolder*`), the web's `DirectoryPicker` window,
+  the generated-folders switch moved into the menu.
+- **CSS**: `.app-popover-menu*` rows added to `app/native-theme.css` on the shared
+  context-menu surface (no new palette, no inline styles).
+- **i18n**: the new keys in en / zh / zh-Hant; `git.aiMergeFailedNoReason` added for
+  the reasonless refusal; four unused keys removed
+  (`files.saveNeedsDesktop`, `tabBar.openFileFolder`, `files.currentProject`,
+  `files.openFolderNeedsDesktop`).
+
+## Verification evidence
+
+- `node --experimental-strip-types --test` over the 12 touched/new suites: **59 pass,
+  0 fail** — including `lib/git/tests/git-service-ai-merge.test.ts` (a real repository:
+  clean merge, conflicted merge left mid-merge with `MERGE_HEAD`, refused merge with the
+  user's uncommitted work intact, "Already up to date.") and
+  `app/api/desktop/open-path/route.test.mjs` (8 cases: token, LAN host, relative paths,
+  the grant's width, unreadable folder, device path).
+- `node_modules/.bin/tsc --noEmit`: exit 0 after the two AppShell fixes (`??`/`||`
+  parentheses, optional chaining on the auto-prompt ternary). Re-run after the last
+  source edits is the open item below.
+- `lib/i18n/registry.test.mjs` + `usage.test.mjs`: pass. The usage gate **found a real
+  bug** — `planAiMerge` used `t("git.aiMergeFailed")` as a fallback, which would have
+  rendered `{branch} … {message}` literally — fixed with a dedicated key.
+- `lib/desktop-api-contract.test.mjs` now lists `app/api/desktop/open-path/route.ts`
+  among the native-dialog filesystem routes that must require desktop authorization.
+- `npm run lint`: 45 warnings + 1 error; the warning set matches the pre-existing
+  pattern (unused vars in files this task did not author). The error was triaged in the
+  follow-up run (`/tmp/lint-new.txt`).
+
+## Open items
+
+- Full `npm test` and the lint triage results (running when this section was written).
+- Manual desktop/web checks nobody has driven yet: the native open/save panels on a real
+  Mac, the web "Open Folder" tab (`?cwd=…&files=1`), the AI Merge session's live run.
+- Then: commit and `git push -u origin wt/md-aimerge-anyfile`.
+
+## Baseline failures (measured, not assumed)
+
+Measured by stashing this task's tracked changes (`git stash push -- $(git diff
+--name-only)`, i.e. the tree at `284bdb5e`) and running the same suites, then
+`git stash pop`:
+
+- `node --experimental-strip-types --test components/AppShell.chat-workspace.test.mjs
+  components/AppShell.file-viewer-state.test.mjs components/AppShell.git-panel.test.mjs
+  components/AppShell.right-panel-row.test.mjs components/FileExplorer.hidden-tree.test.mjs
+  components/FileViewer.editor.test.mjs components/FileViewer.state.test.mjs
+  components/FileViewer.toc.test.mjs hooks/usePopTransition.test.mjs`
+  - **baseline: 64 tests, 60 pass, 4 fail.** The four, failing at the base commit:
+    `AppShell.git-panel.test.mjs:33` (the strip slice looks for `<FileTabs`, a marker
+    that is no longer in AppShell), `AppShell.git-panel.test.mjs:54` (looks for
+    `{visibleProjectCwd && rightPanelOpen ? (`), `FileViewer.toc.test.mjs:77`,
+    `usePopTransition.test.mjs:84` (`ChatInput.tsx` no longer calls the hook).
+    Left as they are: they are upstream/branch drift in files this task does not
+    touch, and weakening them is not this task's call.
+  - **with this task's code: 11 fail** → seven of them were this task's regressions,
+    all fixed (below); the remaining four are the baseline four.
+- Full `npm test` on this branch, before the contract updates: **5681 tests, 5630
+  pass, 49 fail** — of which seven were this task's (the contract list below).
+  After the updates: **5682 tests, 5638 pass, 42 fail**.
+- Those 42 were then measured **at the base commit**: `git worktree add
+  /tmp/baseline-284bdb5e 284bdb5e` (with this worktree's `node_modules` linked in)
+  and the same 20 failing files run there — **42 failures, the same set**
+  (`ChatInput.*` 25, `lib/composer-panel-placement` 2, `MobilePwaLayout` 2,
+  `AppShell.git-panel` 2, `SessionSidebar*` 2, `scripts/web-logging`,
+  `scripts/prod-server-flags`, `lib/browser-open`, `hooks/usePopTransition`,
+  `SideChatIcon`, `ModelSelector`, `FileViewer.toc`, `CostRouting.wiring`,
+  `ChatInput.mobile-thinking-menu`). Environment-dependent families among them —
+  the provider-credential and launcher-path cases the notes describe. None of them
+  names a file this task authored, and none of this branch's suites fails.
+  The temp worktree was removed afterwards.
+- `npm run lint`: **1 error, 45 warnings** — the error is
+  `bin/worktree-port.js:3:26  require() style import is forbidden` (commit
+  `2bd25c42`, untouched here). Targeted `npx eslint` over every file this task
+  authored: **0 errors**, 7 warnings, all in pre-existing regions
+  (`gitPanelTab` memo, a `translate` dep, `baseMtime`, `diffCommitSha`,
+  `network`/`context`/`_refs`). The one warning this task introduced
+  (`tabOpenMenu` unused in AppShell) was removed.
+
+## Contract assertions this task updated (and why)
+
+Each kept its rule and re-states it in the new shape — none was deleted:
+
+- `AppShell.chat-workspace.test.mjs` — the chat's "no terminal" rule was pinned on
+  `onNewTerminal={visibleProjectCwd ? …}`. The `+` is a menu now, so the rule is
+  pinned on the menu: a chat gets **no terminal row, no file row and no folder
+  row** (a chat has no shell, never switches into a project, and `handleOpenFile`
+  refuses paths outside its own folder). AppShell's `tabOpenMenuItems` honours it.
+- `AppShell.file-viewer-state.test.mjs` — the FileViewer gate is
+  `activeFileTab?.filePath || activeFileTab?.kind === "untitled"`: a temp tab has
+  no path by definition, and it is still only ever the active tab that mounts.
+- `FileExplorer.hidden-tree.test.mjs` — the generated-folders switch moved from the
+  toolbar's eye button into the `Open Project/Folder` menu; the button now states
+  the menu (`aria-haspopup`/`aria-expanded`) and the row states the mode
+  (`checked`, a `menuitemcheckbox`).
+- `FileViewer.editor.test.mjs` — `canEdit` is `untitled || (…extension rule…)`: the
+  extension rule needs a path, and refusing to edit an empty `Untitled-1` is the bug.
+- `FileViewer.state.test.mjs` — the shared watcher call is
+  `watchEnabled && !untitled` for the text viewer (a temp file has no file to
+  watch); every other viewer keeps `watchEnabled`, asserted per viewer.
+- `AppShell.terminal-plus.test.mjs` — the strip's "new shell, never adopt the
+  existing one" rule moved into the menu's terminal row.
+- `usePopTransition.test.mjs` — `AppPopoverMenu.tsx` added to the panel list: it
+  takes `closing` from its owner and plays the shared exit through `popClass`.
+- `desktop-api-contract.test.mjs` — `app/api/desktop/open-path/route.ts` added to
+  the native-dialog routes that must require desktop authorization.
+
+## Real bugs the gates caught (fixed, not worked around)
+
+- `planAiMerge` used `t("git.aiMergeFailed")` with no params as the fallback for a
+  refusal with no message → the UI would print `{branch} … {message}`. Added
+  `git.aiMergeFailedNoReason` (three packs) and branched on the message.
+  `lib/i18n/usage.test.mjs` is what found it.
+- Temp-file numbering counted **labels**; labels are translated (`未命名-1`), so a
+  second temp file in a Chinese UI would reuse `Untitled-1`. Numbering counts tab
+  ids (`untitled:<n>`) now, pinned by `lib/untitled-tab.test.mjs`.
+- `files.openFolderNeedsDesktop` was defined in zero packs while referenced in
+  docs; four keys were added with no call site. The unused ones were removed and
+  the registry/usage gates re-run.

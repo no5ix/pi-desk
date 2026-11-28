@@ -12,6 +12,7 @@ import type { GitOperationResult } from "./core/operation-result";
 import { BranchShiftError, BranchShiftErrorCode } from "./errors";
 import { computeGraphLayout } from "./graph-layout";
 import type {
+  AgentMergeOutcome,
   BranchInfo,
   CherryPickState,
   CommitNode,
@@ -810,6 +811,41 @@ export class GitService {
     // --no-edit: a server has no editor to open for the merge message.
     await this.execGit(["merge", "--no-edit", branchName]);
     this.invalidateCache();
+  }
+
+  /**
+   * The merge the branch menu's `AI Merge` asks for: git's own merge first, and
+   * when git stops on conflicts the repository is **left mid-merge** and the
+   * state is handed back, because the reader who finishes it is an agent
+   * session, not this request.
+   *
+   * A merge that git refuses for another reason (an unstaged change, a detached
+   * HEAD, an unknown ref) reports `failed` with git's own words and leaves
+   * nothing behind: no `MERGE_HEAD`, so there is nothing for anyone to finish.
+   */
+  async mergeWithAgentHandoff(branchName: string): Promise<AgentMergeOutcome> {
+    const currentBranch = await this.getCurrentBranch();
+    try {
+      // The same merge the menu's plain item runs (`--no-edit`: a server has no
+      // editor for the merge message). git's own words come back, so the shell
+      // can tell "Already up to date." from a merge commit it made.
+      const output = await this.execGit(["merge", "--no-edit", branchName]);
+      this.invalidateCache();
+      return { status: "merged", currentBranch, targetBranch: branchName, conflicts: [], message: output.trim() };
+    } catch (error) {
+      const message = error instanceof GitCommandError
+        ? (error.stderr.trim() || error.message)
+        : (error instanceof Error ? error.message : String(error));
+      // git exits non-zero for a conflicted merge *and* for a merge it refused.
+      // `MERGE_HEAD` is what separates them: it exists only while a merge is
+      // in progress, so the conflicted branch is the one worth handing over.
+      const merging = await this.getMergeState().catch(() => ({ isMerging: false } as MergeState));
+      if (!merging.isMerging) {
+        return { status: "failed", currentBranch, targetBranch: branchName, conflicts: [], message };
+      }
+      const conflicts = await this.getConflictFiles().catch(() => []);
+      return { status: "conflicts", currentBranch, targetBranch: branchName, conflicts, message };
+    }
   }
 
   async rebase(onto: string): Promise<void> {

@@ -104,7 +104,7 @@ test("the popups route through the hook, and keep their node only while closing"
       `${owners[index]} puts the closing state on the popup`,
     );
   }
-  for (const name of ["ProjectContextMenu.tsx", "ProjectViewMenu.tsx", "ChatsSectionMenu.tsx"]) {
+  for (const name of ["ProjectContextMenu.tsx", "ProjectViewMenu.tsx", "ChatsSectionMenu.tsx", "AppPopoverMenu.tsx"]) {
     const panel = await readFile(new URL(`../components/${name}`, import.meta.url), "utf8");
     assert.match(panel, /closing\??\s*:\s*boolean/, `${name} takes the closing flag from its owner`);
     assert.match(panel, /is-closing|popClass\(/, `${name} plays the shared exit`);
