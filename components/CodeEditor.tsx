@@ -14,6 +14,7 @@ import {
   ayuMonokaiMonacoRules,
 } from "@/lib/editor/ayu-monokai";
 import { completeWords, collectDocumentWords, prefixAtCaret } from "@/lib/editor/word-completions";
+import { markdownHeadingLevelsOfText } from "@/lib/editor/markdown-headings";
 import { languageForPath } from "@/lib/editor/language";
 
 /** The one theme name this app registers, built from the vendored theme file. */
@@ -374,6 +375,42 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     if (!editor) return;
     editor.updateOptions({ readOnly, wordWrap: wordWrap ? "on" : "off" } as never);
   }, [readOnly, wordWrap]);
+
+  /**
+   * Markdown headings, painted by level.
+   *
+   * Monaco's Markdown tokenizer spells a `#` heading at every level one
+   * `keyword.md`, so its tokens cannot tell an h1 from an h4 and the editor put
+   * all six levels in the keyword's ink — while the outline beside it drew them
+   * in six. The level is read from the model's own lines and painted with the
+   * outline's per-level ink (`--heading-level-N`), so one document reads the same
+   * in the outline, in the Source view and here. A fenced block's `#` is text and
+   * stays text; the scanner is the one that says so.
+   */
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco || !ready) return;
+    if (language !== "markdown") return;
+    const model = editor.getModel();
+    if (!model || modelFileRef.current !== filePath) return;
+    const collection = editor.createDecorationsCollection([]);
+    const paint = () => {
+      const levels = markdownHeadingLevelsOfText(model.getValue());
+      collection.set([...levels].map(([line, level]) => ({
+        range: new monaco.Range(line, 1, line, model.getLineMaxColumn(line)),
+        options: { inlineClassName: `editor-heading-${level}` },
+      })));
+    };
+    paint();
+    const changed = model.onDidChangeContent(paint);
+    return () => {
+      changed.dispose();
+      // The collection owns the decorations it made; clearing it takes them off the
+      // model. A re-render of the same file builds a fresh collection.
+      collection.clear();
+    };
+  }, [ready, filePath, language]);
 
   useImperativeHandle(ref, () => ({
     focus() {
