@@ -17,6 +17,26 @@
  *  - **A prefetch is a courtesy.** Prefetched children fill the same cache at a
  *    bounded concurrency, and a folder the reader opens mid-prefetch joins the
  *    request already running rather than starting a second one.
+ *
+ * A fourth rule, added the hard way: **an answer is only valid for the world it
+ * was read from.** A listing is a photograph of a directory, and the disk does not
+ * hold still while the request is in flight. Without a generation stamp, three
+ * races put a stale photograph on the screen:
+ *
+ *  - A file is created, renamed or deleted while the listing is in flight. The
+ *    tree invalidates the directory, and the answer that was already on its way
+ *    lands in the cache *afterwards* and is served for the whole window.
+ *  - The reader presses refresh while a listing is in flight. Two requests run
+ *    for one directory, and whichever finishes last wins — the refresh's fresh
+ *    answer is routinely overwritten by the older request that started first.
+ *  - A directory is listed, the reader navigates away and back, and the request
+ *    from the first visit answers the second visit.
+ *
+ * Every key carries an invalidation revision, bumped the moment anything
+ * invalidates it. A fetch records the revision it started at and may only publish
+ * its answer while that revision is still current; a superseded answer is counted
+ * as rejected and dropped. That is the whole mechanism, and it is the reason a
+ * forced refresh cannot be answered by a request that started before the refresh.
  */
 
 /**
@@ -37,6 +57,10 @@ interface Inflight<T> {
   promise: Promise<T[]>;
   /** Callers that asked for the same directory and must not each start a request. */
   count: number;
+  /** The invalidation revision this request was read at; see the file's fourth rule. */
+  revision: number;
+  /** True when this request was started by a force, so a second force may join it. */
+  forced: boolean;
 }
 
 interface Cached<T> {
@@ -44,11 +68,23 @@ interface Cached<T> {
   expiresAt: number;
 }
 
+export interface DirectoryCacheStats {
+  hits: number;
+  fetches: number;
+  inflightJoins: number;
+  prefetched: number;
+  /** Answers dropped because the directory was invalidated, refreshed or forced while they ran. */
+  staleRejected: number;
+  /** Keys invalidated, counted per key (one write in a folder is several keys). */
+  invalidations: number;
+}
+
 export interface DirectoryCache {
   /**
    * `dirPath`'s entries. `fetch` runs at most once per window per directory: a
    * second caller joins the running request, and a caller inside the window gets
-   * the answer without a request. `force` asks again (the tree's refresh).
+   * the answer without a request. `force` asks again (the tree's refresh) and
+   * retires an answer that was already on its way.
    */
   list<T>(dirPath: string, showHidden: boolean, fetch: () => Promise<T[]>, opts?: { force?: boolean; ttlMs?: number }): Promise<T[]>;
   /** Fill the cache for many directories, at a bounded concurrency. Errors are swallowed: a courtesy. */
@@ -60,7 +96,7 @@ export interface DirectoryCache {
   /** Everything. */
   clear(): void;
   /** What the cache saved, for the checks and the debug panel. */
-  stats(): { hits: number; fetches: number; inflightJoins: number; prefetched: number };
+  stats(): DirectoryCacheStats;
   resetStats(): void;
 }
 
@@ -77,39 +113,102 @@ export function ancestorDirectories(dirPath: string): string[] {
   return out;
 }
 
+/** Every key one directory is named under: the hidden switch is part of the key. */
+const keysOf = (dirPath: string) => [keyFor(dirPath, false), keyFor(dirPath, true)];
+
 export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCache {
   const cache = new Map<string, Cached<unknown>>();
   const inflight = new Map<string, Inflight<unknown>>();
+  /** Per-key invalidation revision. A fetch may only publish at the revision it read at. */
+  const revisions = new Map<string, number>();
+  /** Raised by `clear()`, so an in-flight answer from before the clear is rejected too. */
+  let epoch = 0;
   let hits = 0;
   let fetches = 0;
   let inflightJoins = 0;
   let prefetched = 0;
+  let staleRejected = 0;
+  let invalidations = 0;
+
+  const revisionOf = (key: string) => epoch + (revisions.get(key) ?? 0);
+
+  /** Retire a key: its cached answer, and every answer on its way to it. */
+  const retire = (dirPath: string) => {
+    for (const key of keysOf(dirPath)) {
+      cache.delete(key);
+      revisions.set(key, (revisions.get(key) ?? 0) + 1);
+      invalidations += 1;
+      // Nothing in flight means nothing can publish, so the stamp is garbage.
+      if (!inflight.has(key)) revisions.delete(key);
+    }
+  };
+
+  /** Retire a directory and everything under it: the listings a change inside it spoils. */
+  const retireTree = (dirPath: string) => {
+    // Exactly the cache's own predicate, widened to the requests in flight: a
+    // change inside the folder spoils the folder's listing and every listing
+    // below it. A listing *above* it is not spoiled — the entries it shows are
+    // the folder's name, not its contents.
+    const affected = new Set<string>([dirPath]);
+    for (const key of [...cache.keys(), ...inflight.keys()]) {
+      const dir = key.slice(2);
+      if (dir === dirPath || dir.startsWith(`${dirPath}/`)) affected.add(dir);
+    }
+    for (const dir of affected) retire(dir);
+  };
 
   return {
     list<T>(dirPath: string, showHidden: boolean, fetch: () => Promise<T[]>, opts: { force?: boolean; ttlMs?: number } = {}): Promise<T[]> {
       const key = keyFor(dirPath, showHidden);
+      const force = opts.force === true;
       const cached = cache.get(key) as Cached<T> | undefined;
-      if (!opts.force && cached && cached.expiresAt > Date.now()) {
+      if (!force && cached && cached.expiresAt > Date.now()) {
         hits += 1;
         return Promise.resolve(cached.entries);
       }
       const running = inflight.get(key) as Inflight<T> | undefined;
-      if (running && !opts.force) {
+      if (running && !force) {
         inflightJoins += 1;
         running.count += 1;
         return running.promise;
       }
+      if (running && running.forced) {
+        // Two refreshes in a row are one refresh: the request already started
+        // after the first force, so the second force joins it. (A plain request
+        // may not be joined by a force: it read the directory before the refresh.)
+        inflightJoins += 1;
+        running.count += 1;
+        return running.promise;
+      }
+      if (running) {
+        // The refresh retires the answer that is on its way: it was read before
+        // the reader asked to refresh, so it must not be what lands in the cache.
+        for (const k of keysOf(dirPath)) {
+          revisions.set(k, (revisions.get(k) ?? 0) + 1);
+          invalidations += 1;
+        }
+      }
+
+      const revision = revisionOf(key);
       fetches += 1;
       const promise = fetch().then((entries) => {
-        cache.set(key, { entries, expiresAt: Date.now() + (opts.ttlMs ?? defaultTtlMs) });
-        inflight.delete(key);
+        // Only an answer from the current world gets published.
+        if (revisionOf(key) === revision) {
+          cache.set(key, { entries, expiresAt: Date.now() + (opts.ttlMs ?? defaultTtlMs) });
+        } else {
+          staleRejected += 1;
+        }
+        // A forced request owns the slot now; the retired one must not delete it.
+        if (inflight.get(key)?.promise === promise) inflight.delete(key);
+        if (!inflight.has(key) && !cache.has(key)) revisions.delete(key);
         return entries;
       }, (error: unknown) => {
         // A refused or failing listing is not an answer: the next caller asks again.
-        inflight.delete(key);
+        if (inflight.get(key)?.promise === promise) inflight.delete(key);
+        if (!inflight.has(key) && !cache.has(key)) revisions.delete(key);
         throw error;
       });
-      inflight.set(key, { promise, count: 1 });
+      inflight.set(key, { promise, count: 1, revision, forced: force });
       return promise;
     },
 
@@ -120,7 +219,8 @@ export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCa
         for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
           try {
             // The prefetch does not care what a listing holds, only that the
-            // directory gets an entry in the cache.
+            // directory gets an entry in the cache. A folder with a valid answer
+            // costs nothing here: `list` answers it from the cache.
             await this.list(next, showHidden, () => fetch(next) as Promise<unknown[]>, opts);
             prefetched += 1;
           } catch {
@@ -133,29 +233,26 @@ export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCa
     },
 
     invalidate(dirPath) {
-      for (const hidden of [false, true]) cache.delete(keyFor(dirPath, hidden));
-      for (const ancestor of ancestorDirectories(dirPath)) {
-        for (const hidden of [false, true]) cache.delete(keyFor(ancestor, hidden));
-      }
+      for (const dir of [dirPath, ...ancestorDirectories(dirPath)]) retire(dir);
     },
 
     invalidateTree(dirPath) {
       // A change inside a folder changes the folder, its listings, and every
       // listing above it that shows it.
-      for (const key of [...cache.keys()]) {
-        const dir = key.slice(2);
-        if (dir === dirPath || dir.startsWith(`${dirPath}/`) || ancestorDirectories(dir).includes(dirPath)) {
-          cache.delete(key);
-        }
-      }
+      retireTree(dirPath);
     },
 
     clear() {
       cache.clear();
+      // The stamps move by a whole epoch, so an in-flight answer from before the
+      // clear is as good as retired.
+      epoch += 1;
+      revisions.clear();
+      invalidations += 1;
     },
 
     stats() {
-      return { hits, fetches, inflightJoins, prefetched };
+      return { hits, fetches, inflightJoins, prefetched, staleRejected, invalidations };
     },
 
     resetStats() {
@@ -163,6 +260,8 @@ export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCa
       fetches = 0;
       inflightJoins = 0;
       prefetched = 0;
+      staleRejected = 0;
+      invalidations = 0;
     },
   };
 }
