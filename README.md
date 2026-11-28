@@ -138,7 +138,7 @@ npm install
 npm run dev
 ```
 
-The dev server tries port `30141` first and automatically increments to the next available port when it is occupied; check the startup output for the actual address. It does not open a browser. `npm run web` starts the same loopback server and opens the selected port in the desktop browser after it is ready. From WSL that is the Windows browser. You can request a specific port with `npm run dev --port 30146` or `npm start --port 30146`. See [Web profile](./docs/web-profile.md).
+Every way of starting the server - `npm run dev`, `npm run web`, `npm start`, the LAN scripts and the published `pi-web` command - tries port `30141` first and automatically increments to the next available port when it is occupied; check the startup output for the actual address. `npm run dev` does not open a browser. `npm run web` starts the same loopback server and opens the selected port in the desktop browser after it is ready. From WSL that is the Windows browser. To request a specific port, use any of `npm run dev -p 30146`, `npm run dev -port 30146`, `npm run dev --port 30146`, `npm run start -p 30146`, or `PI_WEB_PORT=30146 npm run dev`; an explicitly requested port is used as asked, and an occupied one stops with a message that says so. The glued `-p30146` is the one spelling npm swallows, so keep the space. See [Web profile](./docs/web-profile.md) and [Worktrees](./docs/worktrees.md).
 
 Do not run `next build` or `npm run build` during normal development. They write into `.next/` and can disrupt a running dev server; production builds are done by the desktop preparation script or by CI.
 

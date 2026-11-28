@@ -40,7 +40,8 @@ function getHelpText() {
 Start the Pi Web UI server.
 
 Options:
-  -p, --port <port>          Server port (default: 30141 for start; worktree-aware in dev; PI_WEB_PORT or PORT overrides)
+  -p, --port <port>          Server port. As asked when given (an occupied one fails); with nothing
+                             given the server takes the first free port from 30141 (default). PI_WEB_PORT or PORT overrides.
   -H, --hostname <host>      Bind hostname (default: 127.0.0.1, or PI_WEB_HOSTNAME)
       --no-open              Do not open a browser automatically
   -v, --verbose              Show detailed terminal diagnostics (no payloads)
@@ -88,9 +89,14 @@ function parseLaunchOptions(args = process.argv.slice(2), env = process.env) {
     );
   }
 
+  // A port the user asked for and the 30141 default are not the same thing: an explicit port
+  // is used as asked, while the default is the first free port from 30141 (bin/worktree-port.js).
+  const requestedPort = values.port ?? env.PI_WEB_PORT ?? env.PORT;
+
   return {
     help: false,
-    port: normalizePort(values.port ?? env.PI_WEB_PORT ?? env.PORT ?? "30141"),
+    port: requestedPort === undefined ? undefined : normalizePort(requestedPort),
+    portRequested: requestedPort !== undefined,
     hostname: values.hostname ?? env.PI_WEB_HOSTNAME ?? "127.0.0.1",
     openBrowser: !values["no-open"] && !isEnabled(env.PI_WEB_NO_OPEN),
     verbose: Boolean(values.verbose) || isVerboseLogging(env),

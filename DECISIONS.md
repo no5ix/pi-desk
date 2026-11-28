@@ -41,6 +41,46 @@ read that needs twenty seconds is a queue, not work. The slow timer lives in
 `useGitQuery` (the transport), not in the panel's views, which `components/git/hook-order.test.mjs`
 pins to run none.
 
+## A requested port is used as asked; only an unrequested port walks up
+
+`npm run dev -p 30166` on an occupied 30166 stops with
+`Port 30166 is already in use. Start on another with --port/-p, PI_WEB_PORT, or with no port at
+all to take the first free port from 30141.` It never quietly lands on 30167. A bookmark, a
+phone's pairing URL and an e2e harness all name a port because they mean that port; finding the
+server somewhere else is worse than a failed start. Walking up from 30141 is the *default's*
+behaviour, which is what makes N concurrent checkouts work with no configuration at all.
+`bin/worktree-port.js` is the one resolver; all five entry points call it.
+
+## npm owns the port spelling; the launcher reads what npm forwards
+
+`npm run dev --port 30143` is an npm option, not an argument for `next dev`: npm keeps the flag
+and forwards the value as a bare positional, and `-port 30166` sets `npm_config_port=true` (a
+boolean) on top. `readPortArgument` therefore reads numbers only — a literal `true` is never a
+port — and `stripPortArguments` removes every spelling before Next sees the arguments, because a
+bare number in `next dev`'s argv is a project directory. The glued `-p30166` is accepted as
+unfixable: npm consumes the whole token and forwards nothing, so the launcher cannot know a port
+was asked for; the docs name the spellings that work. `scripts/web-port-spellings.test.mjs`
+measures this against a real npm instead of trusting the assumption, and prints the argv it got.
+
+## A launcher that cannot find Next names the cause and the fix
+
+The chain `require.resolve("next/dist/bin/next")` → package-root → a hand-built
+`node_modules/next/dist/bin/next` produced a path that did not exist in a checkout with no
+`node_modules`, and the launcher spawned it. `bin/next-launch.js` resolves the candidates,
+checks that the file is there, and throws one paragraph: the checkout, what it looked for,
+`this checkout has no node_modules`, and `npm ci` (with the warning that a dev server in that
+checkout has to stop first, because `npm ci` removes `node_modules` under it). `npm install` is
+not run automatically: it rewrites `node_modules` under a running server and its dependency
+scripts need the per-version `allowScripts` approvals, so an unrequested install is a side effect
+bigger than the missing one.
+
+## The launcher prints the address Next serves, not the one it asked for
+
+The allocator probes a free port, then Next binds it minutes later in the dev case, and Next
+moves on its own when something took the port in between. `lib/browser-open.js` reads the port
+out of Next's banner (`- Local: http://localhost:30142`,
+`Port 30141 is in use, trying 30142 instead.`) and opens the browser there, printing the move.
+The probed port stays the fallback for output that names no port.
 
 ## The write API refuses project-local secrets, not only the home-folder ones
 

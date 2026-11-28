@@ -7,8 +7,10 @@
 // refresh works (e2e/offline-navigation.mjs). The server's window has to outlast the
 // browser's reuse window, so it is minutes, not seconds.
 //
-// The same number is written into package.json's `start` script; scripts/prod-server-flags.test.mjs
-// fails when the two drift.
+// Every production entry point takes the pair from this module - `npm start` runs
+// scripts/start-server.mjs, `npm run start:lan` runs scripts/lan-server.mjs, and the published
+// `pi-web` command builds its own argv - so PI_WEB_KEEP_ALIVE_TIMEOUT_MS reaches all three.
+// scripts/prod-server-flags.test.mjs fails when one of them stops passing it.
 
 const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 65000;
 const MIN_KEEP_ALIVE_TIMEOUT_MS = 5000;

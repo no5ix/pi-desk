@@ -124,7 +124,7 @@ npm install
 npm run dev
 ```
 
-开发服务器运行在 [http://localhost:30141](http://localhost:30141)，不会自动打开浏览器。`npm run web` 启动同一个 loopback 服务器，并在就绪后用桌面浏览器打开 `http://127.0.0.1:30141`。在 WSL 中打开的是 Windows 浏览器。见 [Web profile](./docs/web-profile.md)。
+开发服务器默认从端口 `30141` 开始，若已被占用会自动向上取第一个可用端口；启动输出会打印实际地址，`npm run dev` 不会自动打开浏览器。`npm run web` 启动同一个 loopback 服务器，并在就绪后用桌面浏览器打开该地址。在 WSL 中打开的是 Windows 浏览器。可用 `npm run dev -p 30146`、`npm run dev -port 30146`、`npm run dev --port 30146`、`npm start -p 30146` 或 `PI_WEB_PORT=30146 npm run dev` 指定端口：指定的端口会被原样使用，若被占用则直接报错；`-p30146` 这种连写会被 npm 吞掉，请保留空格。见 [Web profile](./docs/web-profile.md)。
 
 日常开发期间不要运行 `next build` 或 `npm run build`。这些命令会写入 `.next/`，可能干扰正在运行的开发服务器；正式构建由桌面准备脚本或 CI 完成。
 

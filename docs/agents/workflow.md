@@ -64,7 +64,7 @@ At the current base commit, the Pi package family is pinned to 1.6.1. This is a 
 
 ## Worktree-aware development
 
-Each linked Git worktree is a separate checkout and may run its own development server. `npm run dev` and `npm run web` resolve a deterministic port from the worktree path and move to another candidate if that port is already occupied. The main checkout retains 30141 when available.
+Each linked Git worktree is a separate checkout and may run its own development server. Every launcher (`npm run dev`, `npm run web`, `npm start`, the LAN scripts, the published `pi-web`) resolves one port sequentially: it tries 30141 and walks up to the first free port, so the checkout that started first keeps 30141 and the next takes 30142. A checkout with no `npm ci` yet stops with one line that names the fix; a port the developer named (`-p`, `-port`, `--port`, `PI_WEB_PORT`) is used as asked and an occupied one fails loudly.
 
 Port precedence:
 1. CLI `--port` / `-p`.

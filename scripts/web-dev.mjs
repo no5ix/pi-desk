@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { getHelpText, parseLaunchOptions } = require("../bin/pi-web-options.js");
 const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
-const { readPortArgument, resolveDevPort } = require("../bin/worktree-port.js");
+const { readPortArgument, stripPortArguments, resolveServerPort } = require("../bin/worktree-port.js");
+const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
 const { attachReadyHandoff, shouldOpenBrowser } = require("../lib/browser-open.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
@@ -14,9 +15,16 @@ const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-fla
 const pkgDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
+const scriptArgs = process.argv.slice(2);
+// npm rewrites the port spellings (`-p 30166`, `-port 30166`, `--port 30143` all arrive as the
+// bare number), and a bare number is a positional this strict parser would reject. Consume the
+// port first, then parse what is left.
+const requestedPort = readPortArgument(scriptArgs, process.env);
+const launchArgs = stripPortArguments(scriptArgs);
+
 let launchOptions;
 try {
-  launchOptions = parseLaunchOptions(process.argv.slice(2));
+  launchOptions = parseLaunchOptions(launchArgs, process.env);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
@@ -32,22 +40,31 @@ if (!loopbackHosts.has(launchOptions.hostname)) {
   process.exit(1);
 }
 
-function resolveNextBin() {
-  try {
-    return require.resolve("next/dist/bin/next", { paths: [pkgDir] });
-  } catch {
-    try {
-      const nextPkg = require.resolve("next/package.json", { paths: [pkgDir] });
-      return path.join(path.dirname(nextPkg), "dist", "bin", "next");
-    } catch {
-      return path.join(pkgDir, "node_modules", "next", "dist", "bin", "next");
-    }
-  }
+/** A launcher's own problem is one line with the fix, never a Node stack. */
+function fail(message) {
+  console.error(`[pi-web] ${message}`);
+  process.exit(1);
 }
 
-const nextBin = resolveNextBin();
-const port = await resolveDevPort({ cwd: pkgDir, env: process.env, explicitPort: readPortArgument(process.argv.slice(2)) });
-console.log(`[pi-web] dev server port: ${port} · PI_WEB_PORT / --port override`);
+let nextBin;
+try {
+  nextBin = resolveNextBin(pkgDir);
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
+}
+
+let port;
+try {
+  port = await resolveServerPort({ env: process.env, explicitPort: requestedPort });
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
+}
+console.log(
+  `[pi-web] dev server port: ${port} · `
+  + (requestedPort ? "as requested" : "first free port from 30141")
+  + " · -p / --port / PI_WEB_PORT override",
+);
+
 const child = spawn(
   process.execPath,
   getNextNodeArgs(nextBin, ["dev", "-H", "127.0.0.1", "-p", port]),

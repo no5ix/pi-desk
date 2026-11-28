@@ -1,5 +1,22 @@
 "use strict";
 
+// The port every way of starting the server settles on, dev and production alike.
+//
+// Two rules:
+//   - No port asked for: start at DEFAULT_PORT and walk up one port at a time. A linked
+//     worktree is a full checkout, so several servers run at once on one machine, and the
+//     checkout that got there first keeps 30141 while the next one takes 30142.
+//   - A port asked for: that port or an honest failure. A developer who typed
+//     `--port 30166` (a bookmark, a phone's pairing URL, an e2e harness) has to learn the
+//     port was taken, not find a server on a port they never asked for.
+//
+// The spellings are npm's, not ours: `npm run dev --port 30143` is an *npm* option, so npm
+// keeps the flag and forwards only its value as a positional argument, and
+// `npm run dev -port 30166` sets `npm_config_port=true` (the boolean, not the number).
+// readPortArgument consumes all of it; scripts/web-port-spellings.test.mjs measures the
+// spellings against a real npm.
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createServer } = require("node:net");
 
 const DEFAULT_PORT = 30141;
@@ -18,23 +35,68 @@ function normalizePort(value) {
   return String(port);
 }
 
+function asPort(value) {
+  return typeof value === "string" && /^\d+$/.test(value.trim()) ? value.trim() : undefined;
+}
+
+/**
+ * The port the user asked for, from any spelling that reaches a lifecycle script.
+ *
+ * npm 11 hands `npm run dev -p 30166`, `npm run dev -port 30166` and
+ * `npm run dev --port 30143` to the script as the bare positional `30166`/`30143`, and
+ * `--port=30166` only as `npm_config_port=30166`. A bare `-port`/`--port` with no value
+ * leaves `npm_config_port=true`: that is npm's boolean, not a port, so the env port is
+ * read only when it is a number (`asPort`).
+ */
 function readPortArgument(args = [], env = process.env) {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === "--port" || arg === "-p") return args[index + 1];
-    if (arg.startsWith("--port=")) return arg.slice("--port=".length);
-    if (arg.startsWith("-p=")) return arg.slice("-p=".length);
+    if (arg === "--port" || arg === "-p" || arg === "-port") {
+      const value = asPort(args[index + 1]);
+      if (value) return value;
+      continue;
+    }
+    if (arg.startsWith("--port=") || arg.startsWith("-port=")) {
+      const value = asPort(arg.slice(arg.indexOf("=") + 1));
+      if (value) return value;
+      continue;
+    }
+    if (arg.startsWith("-p=")) {
+      const value = asPort(arg.slice("-p=".length));
+      if (value) return value;
+      continue;
+    }
     if (/^-p\d+$/.test(arg)) return arg.slice(2);
+    if (/^\d+$/.test(arg)) return arg;
   }
 
-  // npm 11 treats `npm run dev --port 30146` as an npm option and
-  // forwards only the value to the lifecycle script as a positional argument.
-  const positionalPort = args.find((arg) => /^\d+$/.test(arg));
-  if (positionalPort !== undefined) return positionalPort;
+  return asPort(env.npm_config_port) ?? asPort(env.PI_WEB_PORT) ?? asPort(env.PORT);
+}
 
-  return typeof env.npm_config_port === "string" && env.npm_config_port.trim()
-    ? env.npm_config_port
-    : undefined;
+/**
+ * The arguments to hand to Next with every port spelling removed, so Next never reads a
+ * port as the project directory. The launcher passes the resolved port once, itself.
+ */
+function stripPortArguments(args = []) {
+  const kept = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--port" || arg === "-p" || arg === "-port") {
+      index += 1;
+      continue;
+    }
+    if (
+      arg.startsWith("--port=")
+      || arg.startsWith("-port=")
+      || arg.startsWith("-p=")
+      || /^-p\d+$/.test(arg)
+      || /^\d+$/.test(arg)
+    ) {
+      continue;
+    }
+    kept.push(arg);
+  }
+  return kept;
 }
 
 function getPortCandidates(startPort = DEFAULT_PORT) {
@@ -72,19 +134,22 @@ function reserveEphemeralPort(host) {
   });
 }
 
-async function resolveDevPort({ env = process.env, explicitPort, host = "127.0.0.1" } = {}) {
-  const envPort = typeof env.PI_WEB_PORT === "string" && env.PI_WEB_PORT.trim()
-    ? env.PI_WEB_PORT
-    : typeof env.PORT === "string" && env.PORT.trim()
-      ? env.PORT
-      : undefined;
-  const requested = explicitPort ?? envPort;
+/**
+ * The port to start on. `explicitPort` (or `PI_WEB_PORT`/`PORT`) is used as asked and an
+ * occupied one fails loudly; with nothing requested, the scan starts at DEFAULT_PORT.
+ */
+async function resolveServerPort({ env = process.env, explicitPort, host = "127.0.0.1" } = {}) {
+  const envPort = asPort(env.PI_WEB_PORT) ?? asPort(env.PORT);
+  const requested = explicitPort !== undefined ? asPort(String(explicitPort)) ?? String(explicitPort) : envPort;
 
   if (requested !== undefined && requested !== null) {
     const port = normalizePort(requested);
     if (port === "0") return reserveEphemeralPort(host);
     if (!(await canListen(port, host))) {
-      throw new Error("Requested port " + port + " is already in use. Choose another with --port or PI_WEB_PORT.");
+      throw new Error(
+        `Port ${port} is already in use. `
+        + `Start on another with --port/-p, PI_WEB_PORT, or with no port at all to take the first free port from ${DEFAULT_PORT}.`,
+      );
     }
     return port;
   }
@@ -103,6 +168,9 @@ module.exports = {
   MAX_PORT_PROBES,
   normalizePort,
   readPortArgument,
+  stripPortArguments,
   getPortCandidates,
-  resolveDevPort,
+  resolveServerPort,
+  // The name the first launchers called; kept so older call sites and tests read the same.
+  resolveDevPort: resolveServerPort,
 };
