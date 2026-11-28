@@ -13294,9 +13294,39 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   color: var(--text-muted);
 }
 
-/* Prose scrolling under the composer fades out instead of being cut. */
+/* Prose scrolling under the composer fades out instead of being cut.
+
+   The band is an overlay: it spans the chat column's whole width, from the
+   composer up over the live "Edited files" card. A wheel is not a click, and a
+   reader whose pointer sits in the empty margin beside those cards is aiming at
+   the conversation — a band that keeps the wheel leaves a dead zone as tall as
+   itself, where nothing moves. The band's own box holds nothing to press: every
+   control is a child of it, and the children keep the pointer. */
 .chat-composer-overlay {
   background: var(--bg);
+  pointer-events: none;
+}
+.chat-composer-overlay > * {
+  pointer-events: auto;
+}
+
+/* The live card's row spans the column and centres the card; the margin beside
+   the card belongs to the chat, as the space beside a message row does. */
+.chat-live-files {
+  pointer-events: none;
+}
+.chat-live-files-inner {
+  pointer-events: auto;
+}
+
+/* The composer's shell is the same full-width band and paints the band's
+   background; the card, the rows and the menus under it take the pointer, the
+   margins under them scroll the chat. */
+.chat-input-shell {
+  pointer-events: none;
+}
+.chat-input-shell > * {
+  pointer-events: auto;
 }
 
 .chat-composer-overlay::before {

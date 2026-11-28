@@ -292,6 +292,21 @@ the user is watching arrived painted over. `.chat-scroll-container`'s `padding-b
 is what lifts it clear; being scroll content, it only exists at the tail. The same test that
 owns `overflow-anchor: none` pins it (`components/ChatWindow.scroll-anchor.test.mjs`).
 
+The band the composer floats in — `.chat-composer-overlay`, with the live "Edited files" card
+(`.chat-live-files`) above it and the composer's own shell (`.chat-input-shell`) — is the
+chat column's full width, and both cards are centred, so a wide window has empty margins at
+each side of them. Those margins belong to the conversation: a wheel is not a click, and a
+pointer out there is the reader asking the chat to move. With the band taking the pointer,
+nothing in the app moved at all in a strip as tall as the composer — the wheel found the band,
+the band does not scroll, and no ancestor takes the scroll because the band is not scrollable.
+So the band itself is `pointer-events: none` and its children take the pointer back; the
+full-width rows inside them (`.chat-live-files`, `.chat-input-shell`) do the same, leaving the
+centred card, the composer, the rows and the `+`'s menus live. `e2e/composer-wheel-passthrough.mjs`
+measures a wheel at each of the four margins at two widths, checks the composer still takes a
+click and typing and the live card's header still takes a press (the band is not simply
+disabled), and ends with a pass that hands the pointer back to the bands and expects the wheel
+to do nothing.
+
 The row under the card (`.composer-context-row`) is the composer's second line on every
 tier: the project a new session picks, the branch of it, and the model a routed request
 went to. Its left padding is `--composer-ink-inset` (`app/native-theme.css`, declared on
