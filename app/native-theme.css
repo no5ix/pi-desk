@@ -2067,8 +2067,7 @@ html.dark .conversation-navigator-preview {
   transition: color var(--dur-fast) var(--ease-native), background var(--dur-fast) var(--ease-native), border-color var(--dur-fast) var(--ease-native);
 }
 
-.file-workbench-icon-button > svg,
-.right-panel-toggle-button > svg {
+.file-workbench-icon-button > svg {
   display: block;
   width: 16px;
   height: 16px;
@@ -2128,16 +2127,6 @@ html.dark .conversation-navigator-preview {
 
 
 
-.file-workbench-icon-button > svg,
-.right-panel-toggle-button > svg {
-  display: block;
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
-}
-
-
-
 
 
 .file-add-menu button:hover:not(:disabled) {
@@ -2181,55 +2170,21 @@ html.dark .conversation-navigator-preview {
 
 
 
-/* Mobile-only floating panel toggle, overlapping the topbar's right edge. Desktop
-   renders the topbar chip (.main-file-toggle) instead; both share the same
-   aria-label, so e2e picks whichever the viewport shows. The rules below are the
-   only definition — do not add a second copy further down the file. */
-.right-panel-toggle-button {
-  position: fixed;
-  top: 10px;
-  right: 10px;
-  z-index: var(--z-dropdown);
-  display: inline-flex;
-  width: 34px !important;
-  min-width: 34px !important;
-  max-width: 34px !important;
-  height: var(--control-h-md);
-  min-height: var(--control-h-md);
-  padding: 0;
-  align-items: center;
-  justify-content: center;
-  border: var(--hairline) solid transparent;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-native), background var(--dur-fast) var(--ease-native);
-}
-
-.right-panel-toggle-button.is-open,
-.right-panel-toggle-button:hover {
-  border-color: transparent;
-  background: var(--bg-hover);
-  color: var(--text);
-}
-
-/* The single fixed panel toggle needs its own lane while the panel is hidden. */
-/* Mobile keeps the floating panel toggle overlapping the topbar's right edge;
-   desktop renders the toggle inside the topbar, so the reserved gap is dead
-   space there. */
-@media (max-width: 640px) {
-  .app-topbar.app-topbar--panel-closed {
-    padding-right: 52px !important;
-  }
-}
+/* The panel's way in is the topbar's own `.main-file-toggle` at every width, phone
+   included. It used to be a `position: fixed` control (`right-panel-toggle-button`)
+   pinned over the topbar's right edge, and on a phone it was invisible: `.app-topbar`
+   is `z-index: 200` (its cards hang over the conversation's floating controls) with an
+   opaque background, the fixed control sits at `--z-dropdown` (120) inside the topbar's
+   48px band, so the topbar painted over it — measured, `elementFromPoint` at its centre
+   returned the topbar. A control laid out inside the band that shows it cannot be
+   covered by that band, and no JS/CSS breakpoint disagreement can leave a narrow window
+   with no way to open the workspace. */
 
 @media (max-width: 640px) {
   .right-panel-tab-strip {
     height: 48px !important;
     min-height: 48px !important;
     flex-basis: 48px !important;
-    padding-right: 52px !important;
   }
 
   .file-tab {
@@ -3106,13 +3061,12 @@ html.dark .sidebar-view-switcher-thumb {
   /* Room for the two 44px project actions that stay visible without hover. */
   .app-sidebar .sidebar-project-tree-row .sidebar-project-tree-row-main { padding-right: 92px; }
   .app-topbar .native-toolbar-button { min-width: 44px; min-height: 44px; }
-  /* Fixed over the 48px topbar: 44px tall, still centred on it. */
-  .right-panel-toggle-button {
-    top: 2px;
-    right: 6px;
-    width: 44px !important;
-    min-width: 44px !important;
-    max-width: 44px !important;
+  /* The workspace toggle is a topbar control on a phone too, so a finger gets the
+     same 44px plate the topbar's other chips get. It is in flow, so the topbar's
+     stacking order cannot cover it. */
+  .app-topbar .main-file-toggle {
+    width: 44px;
+    min-width: 44px;
     height: 44px;
     min-height: 44px;
   }
@@ -14467,18 +14421,13 @@ html[data-standalone-safe-area] .app-shell {
 }
 
 /* Fixed chrome the shell's padding cannot reach, all of it pinned to a viewport
-   edge: the phone's floating workspace toggle (the coarse-pointer block pins it
-   to `top: 2px; right: 6px`) and the notice shelf (`top: calc(60px +
-   env(safe-area-inset-top))`, so 60px here) sit under the notch, and the
-   full-screen image dialog and the calendar's bottom sheet sit on the home
-   indicator. The offsets below repeat each rule's own offset, so the installed
-   app sits exactly where the tab does, one inset lower. The settings dialog
-   needs none of this: settings.css already floors its own padding at 59px. */
-html[data-standalone-safe-area] .right-panel-toggle-button {
-  top: calc(2px + var(--app-safe-area-top));
-  right: calc(6px + env(safe-area-inset-right, 0px));
-}
-
+   edge: the notice shelf (`top: calc(60px + env(safe-area-inset-top))`, so 60px
+   here) sits under the notch, and the full-screen image dialog and the calendar's
+   bottom sheet sit on the home indicator. The offsets below repeat each rule's own
+   offset, so the installed app sits exactly where the tab does, one inset lower.
+   The workspace toggle needs none of this: it is a topbar control, and the topbar
+   rule above grows by the inset. The settings dialog needs none of this:
+   settings.css already floors its own padding at 59px. */
 html[data-standalone-safe-area] .app-notice-shelf {
   top: calc(60px + var(--app-safe-area-top));
 }
@@ -17441,6 +17390,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: flex;
   flex-direction: column;
   width: 268px;
+  /* The outline is a guest in the document's row: it takes its 268px when the row can
+     pay, and never more than 45% of it. A fixed `flex: none` column in a narrow panel
+     took the row's whole 240px and left the document 0 wide, and an editor mounted at
+     0 width lays every character on a line of its own — a file that reads as empty. */
+  max-width: 45%;
   min-height: 0;
   border-left: var(--hairline) solid var(--separator);
   background: var(--bg-panel);

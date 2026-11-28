@@ -1,3 +1,30 @@
+# PLAN — merged: the phone's panel control into the stream readiness branch
+
+Branch `fix/agent-stream-readiness-liveness`, merged from `wt/rightsidebaricon-emptyfile`
+(`318f35d3`) onto `c0c2f513`. The sections below are the merged branches' plans, kept as
+history: this branch's connection budget and the port-picking launchers, then the merged
+branch's phone panel control and empty-file editor.
+
+## Acceptance criteria for this merge
+
+1. **Implemented.** Every conflict is resolved by keeping both branches' behaviour: the
+   phone's panel toggle lives in the topbar, the panels' reads keep their one shared stream
+   and their deadlines, and the launchers keep the port rules.
+2. **Verified.** No conflict marker remains (`git diff --check` clean), `tsc --noEmit` is
+   clean, eslint on the 13 merged JS/TS files adds 0 errors (4 pre-existing warnings), and the
+   focused assertions for the merged areas pass: **263 tests, 255 pass, 6 fail** over the
+   panel's row, the closed panels inert, the phone layout, the editor's loading, the Git panel,
+   the outline, the app-events bus, the fetch deadline, the port launchers, the menu
+   consistency, the upstream CSS baseline and the fork-extractions merge guard. Those 6 are the
+   union of both parents' failures, each parent measured in a detached worktree over the same
+   `node_modules`; the merge repairs the merged branch's 3 launcher failures and introduces no
+   failure of its own. Details in `PROGRESS.md`.
+3. **Verified.** The merge is committed and pushed to `origin/fix/agent-stream-readiness-liveness`.
+
+The full `node --test` suite was not run for this merge, at the user's request. Each branch
+had recorded its own full-suite result — 39 failures, the identical 39 names at `6d17757c` —
+before the merge; see the two `Verification` sections in `PROGRESS.md`.
+
 # PLAN — the right sidebar's connection budget
 
 Branch `fix/panel-connection-budget-streams`, from `6d17757c`
@@ -103,6 +130,35 @@ Branch `wt/anyport`, base commit `6d17757c` (recorded before the first edit).
 
 No e2e run (needs a production build; the dev server owns `.next/`). No change to how
 `src-tauri` starts the packaged server.
+
+# PLAN — the phone's panel control, and the editor that showed an empty file
+
+Branch `wt/rightsidebaricon-emptyfile`, from `6d17757c`. The sections below are the
+previous task on this checkout (the stream's readiness timeout), kept as history.
+
+The asks, in the user's words: the right sidebar's collapse control in the
+screenshot's upper-right corner is missing on a phone, and the fix has to be reliable
+rather than another fragile tweak; and starting with `npm run dev`, a file opened in
+the panel's editor is very likely empty, while `npm start` is usually fine.
+
+## Acceptance criteria
+
+1. **Verified.** The workspace panel has one open/closed control, in the topbar's
+   upper-right corner at every width, and a browser at phone width can press it:
+   `document.elementFromPoint` at its centre returns the button. The `position: fixed`
+   phone overlay the topbar painted over is deleted, together with the two reserved
+   52px lanes that used to keep its square empty.
+2. **Verified.** The panel's columns are measured before they are trusted: an
+   unmeasured panel is not a wide panel, and the Markdown outline never takes more
+   than 45% of the document's row. In dev, a file in the panel's editor reads as
+   words — not as one character per line.
+3. **Verified.** A read that has not answered never writes the viewer's empty
+   placeholder into the editor's buffer, which would be a blank that is also dirty.
+4. **Verified.** `tsc --noEmit` clean; `npm run lint` adds nothing; `npm test` fails
+   39 tests, the identical 39 names at `6d17757c`, none new;
+   `E2E_SERVER_MODE=dev node e2e/run.mjs` exits 0 with the two new checks in it.
+
+Evidence, including the measured boxes, is in `PROGRESS.md`.
 
 # PLAN — the stream's readiness timeout, and the valve's trigger
 
