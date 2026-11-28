@@ -195,26 +195,53 @@ function SafeMarkdownBody({ children, className, ...props }: React.ComponentProp
 // shorter than it would scroll the bubble instead of the text.
 const USER_BUBBLE_MAX_HEIGHT = 900;
 
+/** A 404 says the entry is not where the row says it is, and one window explains
+ * that without the row being wrong: the flush. A session the server holds open
+ * answers from its in-memory manager, and a brand-new session's file appears only
+ * when pi flushes it — so a card the stream painted a moment ago can name an entry
+ * the file does not carry yet. One short retry crosses that gap. */
+const THINKING_RETRY_DELAY_MS = 400;
+
+class ThinkingEntryMissingError extends Error {
+  constructor() {
+    super("thinking entry not found");
+  }
+}
+
+function requestThinkingContent(sessionId: string, entryId: string, blockIndex: number): Promise<string> {
+  return fetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/entries/${encodeURIComponent(entryId)}/thinking?blockIndex=${blockIndex}`,
+  ).then(async (response) => {
+    // 404 is its own kind of news, and the card must not wear the code: a number
+    // from the plumbing is what the user sees where an answer should be. Words come
+    // from the app's own string; the status stays in the console.
+    if (response.status === 404) throw new ThinkingEntryMissingError();
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json() as { thinking?: unknown };
+    if (typeof data.thinking !== "string") throw new Error("Invalid thinking response");
+    return data.thinking;
+  });
+}
+
 function loadThinkingContent(sessionId: string, entryId: string, blockIndex: number): Promise<string> {
   const key = `${sessionId}:${entryId}:${blockIndex}`;
   const cached = thinkingContentCache.get(key);
   if (cached) return cached;
 
-  const request = fetch(
-    `/api/sessions/${encodeURIComponent(sessionId)}/entries/${encodeURIComponent(entryId)}/thinking?blockIndex=${blockIndex}`,
-  ).then(async (response) => {
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json() as { thinking?: unknown };
-    if (typeof data.thinking !== "string") throw new Error("Invalid thinking response");
-    return data.thinking;
-  }).then((thinking) => {
-    // The bytes are known now: account for them, so the byte cap can evict.
-    thinkingContentCache.set(key, Promise.resolve(thinking), thinking.length);
-    return thinking;
-  }).catch((error) => {
-    thinkingContentCache.delete(key);
-    throw error;
-  });
+  const request = requestThinkingContent(sessionId, entryId, blockIndex)
+    .catch((error) => {
+      if (!(error instanceof ThinkingEntryMissingError)) throw error;
+      return new Promise<void>((resolve) => setTimeout(resolve, THINKING_RETRY_DELAY_MS))
+        .then(() => requestThinkingContent(sessionId, entryId, blockIndex));
+    })
+    .then((thinking) => {
+      // The bytes are known now: account for them, so the byte cap can evict.
+      thinkingContentCache.set(key, Promise.resolve(thinking), thinking.length);
+      return thinking;
+    }).catch((error) => {
+      thinkingContentCache.delete(key);
+      throw error;
+    });
 
   // In flight the entry must already be in the cache, so a second expand of the
   // same block does not fire a second request.
@@ -1199,7 +1226,11 @@ export function ThinkingBlock({ block, duration, sessionId, entryId, blockIndex,
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(errorMessage(err));
+          // The missing entry is said in the app's words; every other failure keeps
+          // the status the server gave, because a 500 is a fact the reader can act on.
+          setError(err instanceof ThinkingEntryMissingError
+            ? tRef.current("i18n.thinkingUnavailable")
+            : errorMessage(err));
           setLoading(false);
         }
       });
