@@ -16,6 +16,7 @@ const shell = fs.readFileSync("components/AppShell.tsx", "utf8");
 const tabs = fs.readFileSync("components/TabBar.tsx", "utf8");
 const editor = fs.readFileSync("components/CodeEditor.tsx", "utf8");
 const state = fs.readFileSync("lib/file-viewer-state.ts", "utf8");
+const autoSave = fs.readFileSync("lib/editor/auto-save.ts", "utf8");
 const theme = fs.readFileSync("app/native-theme.css", "utf8");
 
 await test("Edit is a display mode, offered only for a text file that is not binary", () => {
@@ -36,16 +37,19 @@ await test("the editor is mounted over the file, and its buffer is the source of
 
 await test("the save is a PUT to the file API, against the disk time the file was read at", () => {
   assert.match(viewer, /method: "PUT"/);
-  assert.match(viewer, /body: JSON\.stringify\(\{ content: buffer, baseMtime: baseMtimeRef\.current, allowOverwrite: options\.overwrite === true \}\)/);
+  // The shape moved into the machine's `write` (lib/editor/auto-save.ts) when the
+  // auto-save stopped being an effect. The load-bearing parts are unchanged: the
+  // buffer, the disk time it was read at, and the explicit overwrite.
+  assert.match(viewer, /body: JSON\.stringify\(\{ content: buffer, baseMtime: baseMtimeRef\.current, allowOverwrite: overwrite \}\)/);
   // A save states the disk's new content before the draft is cleared. Clearing
   // the draft first gave the editor one render in which its value was the older
   // read-view text; the value sync replaced the model, and a full-model flush
   // discards the undo history — Cmd+Z did nothing after a save.
-  assert.match(viewer, /setData\(\(current\) => \(current\s*\? \{ \.\.\.current, content: buffer, mtime: payload\.mtime \?\? current\.mtime \}\s*: current\)\);\s*setDraftAndDirty\(null\);/,
+  assert.match(viewer, /setData\(\(current\) => \(current\s*\? \{ \.\.\.current, content, mtime: mtime \?\? current\.mtime \}\s*: current\)\);\s*setDraftAndDirty\(null\);/,
     "the base content and the draft change in one pass");
   // The refusal codes drive the save bar; the client does not guess.
-  assert.match(viewer, /const code = payload\.code \?\? String\(response\.status\);/);
-  assert.match(viewer, /code === "CONFLICT" \? "conflict" : "error"/);
+  assert.match(viewer, /code: payload\.code \?\? String\(response\.status\)/);
+  assert.match(autoSave, /result\.code === "CONFLICT"/, "the route's CONFLICT is the bar's conflict row");
   // The read follows a save, so a formatter that rewrote the file is visible.
   assert.match(viewer, /void fetchContent\(filePath\);/, "the buffer is re-read after a save");
 });

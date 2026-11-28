@@ -9,6 +9,7 @@ import { SyntaxHighlighter } from "@/lib/syntax-highlighting";
 import { calmCodeTheme, markdownCodeTheme } from "@/lib/code-theme";
 import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
 import { isEditableExtension } from "@/lib/editor/language";
+import { createAutoSave, type AutoSaveDocument, type AutoSaveWriteResult } from "@/lib/editor/auto-save";
 import ReactMarkdown from "react-markdown";
 import {
   DOCX_PREVIEW_MAX_BYTES,
@@ -1315,6 +1316,12 @@ function TextFileViewer({
   const [externalChange, setExternalChange] = useState(false);
   const draftRef = useRef<string | null>(null);
   const baseMtimeRef = useRef<string | null>(null);
+  /** The auto-save machine for this document identity (see `lib/editor/auto-save.ts`). */
+  const autoSaveRef = useRef<AutoSaveDocument | null>(null);
+  /** Read by the machine's gates without re-creating the machine. */
+  const untitledRef = useRef(untitled);
+  const displayModeRef = useRef<DisplayMode>(requestedInitialDisplayMode);
+  untitledRef.current = untitled;
   const editorRef = useRef<CodeEditorHandle | null>(null);
   const contentRequestRef = useRef(0);
   const gitDiffRequestRef = useRef(0);
@@ -1335,6 +1342,7 @@ function TextFileViewer({
 
   const updateDisplayMode = useCallback((nextDisplayMode: DisplayMode) => {
     viewerStateRef.current.displayMode = nextDisplayMode;
+    displayModeRef.current = nextDisplayMode;
     setDisplayMode(nextDisplayMode);
   }, []);
 
@@ -1352,7 +1360,36 @@ function TextFileViewer({
     setSaveState(value === null ? "clean" : "dirty");
     if (value === null) setSaveMessage(null);
     onDraftChange?.(value);
+    autoSaveRef.current?.setContent(value);
   }, [onDraftChange]);
+
+  /** The disk time the buffer's text came from, in the two places that read it. */
+  const applyBase = useCallback((mtime: string | null) => {
+    baseMtimeRef.current = mtime;
+    setBaseMtime(mtime);
+    autoSaveRef.current?.setBase(mtime);
+  }, []);
+
+  /**
+   * The write itself: the same PUT, the same base modification time, the same
+   * refusals. The route answers `CONFLICT` when the file moved on disk since the
+   * time this buffer was read, and the machine below turns that into the bar's
+   * Reload / Overwrite row rather than a write over somebody else's work.
+   */
+  const writeBuffer = useCallback(async (buffer: string, overwrite: boolean): Promise<AutoSaveWriteResult> => {
+    const response = await fetch(getFileApiUrl(filePath, "read", sourceSessionId), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: buffer, baseMtime: baseMtimeRef.current, allowOverwrite: overwrite }),
+    });
+    const payload = (await response.json().catch(() => ({}))) as {
+      mtime?: string; error?: string; code?: string;
+    };
+    if (!response.ok) {
+      return { ok: false, code: payload.code ?? String(response.status), message: payload.error ?? `HTTP ${response.status}` };
+    }
+    return { ok: true, mtime: payload.mtime ?? null };
+  }, [filePath, sourceSessionId]);
 
   const toggleWrapLines = useCallback(() => {
     setWrapLines((current) => {
@@ -1373,6 +1410,7 @@ function TextFileViewer({
     viewerStateRef.current = nextState;
     scrollRestorePendingRef.current = true;
     autoDiffAppliedRef.current = false;
+    displayModeRef.current = requestedInitialDisplayMode;
     setDisplayMode(requestedInitialDisplayMode);
     setWrapLines(initialWrapLines);
 
@@ -1402,8 +1440,7 @@ function TextFileViewer({
         setData((current) => offset && current
           ? { ...d, content: current.content + d.content }
           : d);
-        baseMtimeRef.current = d.mtime ?? null;
-        setBaseMtime(d.mtime ?? null);
+        applyBase(d.mtime ?? null);
         setExternalChange((current) => (draftRef.current === null ? false : current));
         return d;
       })
@@ -1414,50 +1451,65 @@ function TextFileViewer({
       });
   }, [sourceSessionId]);
 
-  const saveDraft = useCallback(async (options: { overwrite?: boolean } = {}) => {
-    const buffer = draftRef.current;
-    if (buffer === null) return false;
-    setSaveState("saving");
-    setSaveMessage(null);
-    try {
-      const response = await fetch(getFileApiUrl(filePath, "read", sourceSessionId), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: buffer, baseMtime: baseMtimeRef.current, allowOverwrite: options.overwrite === true }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
-        mtime?: string; error?: string; code?: string;
-      };
-      if (!response.ok) {
-        const code = payload.code ?? String(response.status);
-        setSaveState(code === "CONFLICT" ? "conflict" : "error");
-        setSaveMessage(payload.error ?? `HTTP ${response.status}`);
-        return false;
-      }
-      baseMtimeRef.current = payload.mtime ?? null;
-      setBaseMtime(payload.mtime ?? null);
-      // The disk now holds what the buffer holds, so say so *before* the draft is
-      // cleared. Clearing the draft first left one render in which the editor's
-      // value was the older read-view text while the model carried the typed
-      // words; the value sync replaced the model, and a full-model flush drops
-      // the undo history — Cmd+Z did nothing after a save. One state pass keeps
-      // the buffer, the base and the chip agreeing at every frame.
+  /**
+   * The auto-save machine, one per document identity.
+   *
+   * It owns the quiet period, the one-write-per-file rule, and the answers it
+   * refuses to act on. The race it exists for: a save of `a` is in flight, the
+   * reader types `ab`, and the response for `a` used to clear the draft — which
+   * is how a keystroke typed during a save disappeared. Now a response names the
+   * buffer revision it wrote: the disk holding `a` never makes the buffer `a`.
+   */
+  const autoSave = useMemo(() => createAutoSave({
+    delayMs: AUTO_SAVE_MS,
+    // A temp file has no path to write (its Save asks for one), and a buffer is
+    // only saved by itself while the editor owns it — the same two gates the
+    // toolbar's own save loop had.
+    enabled: () => !untitledRef.current && displayModeRef.current === "edit",
+    write: (buffer, _baseMtime, opts) => writeBuffer(buffer, opts.overwrite),
+    onSettled: (content, mtime) => {
+      // The disk holds exactly what the buffer held, and the buffer has not moved
+      // since. Say so *before* the draft is cleared: clearing first left one
+      // render in which the editor's value was the older read-view text while the
+      // model carried the typed words, and the value sync replaced the model — a
+      // full-model flush, which drops the undo history (Cmd+Z did nothing after a
+      // save). One state pass keeps the buffer, the base and the chip agreeing.
+      applyBase(mtime);
       setData((current) => (current
-        ? { ...current, content: buffer, mtime: payload.mtime ?? current.mtime }
+        ? { ...current, content, mtime: mtime ?? current.mtime }
         : current));
       setDraftAndDirty(null);
       setExternalChange(false);
-      setSaveState("saved");
-      // The read is the disk's answer: a formatter that rewrote the file on
-      // save shows up in the buffer as it does in the read view.
+      // The read is the disk's answer: a formatter that rewrote the file on save
+      // shows up in the buffer as it does in the read view. Safe to re-read: this
+      // branch means the buffer is clean, so the read can only confirm it.
       void fetchContent(filePath);
-      return true;
-    } catch (saveError) {
-      setSaveState("error");
-      setSaveMessage((saveError as Error).message);
-      return false;
-    }
-  }, [filePath, sourceSessionId, fetchContent, setDraftAndDirty]);
+    },
+    onStaleSave: (_content, mtime) => {
+      // The disk has the text that was written; the buffer is newer. Re-base the
+      // next write, keep the buffer, keep the unsaved mark, and do not re-read:
+      // the read of a file the machine is about to overwrite is the stale answer
+      // that used to arrive with this save.
+      applyBase(mtime);
+    },
+    onPhase: (phase, message) => {
+      setSaveState(phase);
+      setSaveMessage(message);
+    },
+  }), [filePath, sourceSessionId, writeBuffer, applyBase, fetchContent, setDraftAndDirty]);
+  autoSaveRef.current = autoSave;
+
+  // The document identity is over: a tab switch, a close, an unmount. Write what
+  // the buffer is holding, and drop any answer still on its way — a response for
+  // the old document must not touch the buffer that replaced it.
+  useEffect(() => () => {
+    void autoSave.stop({ flush: !untitledRef.current });
+  }, [autoSave]);
+
+  const saveDraft = useCallback(async (options: { overwrite?: boolean } = {}) => {
+    if (draftRef.current === null) return false;
+    return autoSave.save(options);
+  }, [autoSave]);
 
   const reloadDraft = useCallback(() => {
     setDraftAndDirty(null);
@@ -1514,14 +1566,10 @@ function TextFileViewer({
   // row of its own asked the reader to press it for every keystroke they made; the
   // buffer is the document, and the document is saved. Cmd+S keeps working, and a
   // save that was refused (the file changed under us, a write that failed) stops
-  // the loop and is stated in the toolbar with its Revert / Overwrite.
-  useEffect(() => {
-    if (untitled) return;
-    if (displayMode !== "edit" || !dirty) return;
-    if (saveState === "conflict" || saveState === "error") return;
-    const timer = setTimeout(() => { void saveDraft(); }, AUTO_SAVE_MS);
-    return () => clearTimeout(timer);
-  }, [displayMode, dirty, saveState, saveDraft, untitled]);
+  // the loop and is stated in the toolbar with its Revert / Overwrite. The quiet
+  // period, the serialization and the follow-up live in the machine, not in an
+  // effect here: an effect keyed on `saveState` re-armed on the saving→saved
+  // transition, which is the shape that lost the keystroke typed mid-save.
 
   const fetchGitDiff = useCallback(async (targetPath: string) => {
     const requestId = ++gitDiffRequestRef.current;
