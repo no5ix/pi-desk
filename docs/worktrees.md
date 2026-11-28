@@ -74,16 +74,24 @@ Each session still remembers the working directory it was created with. That mea
 
 Every checkout uses the same sequential development-port allocation. The launcher tries 30141 first, then 30142, 30143, 30144, and continues upward until it finds an available port. This applies equally to the main checkout and every linked worktree, so concurrent servers naturally move to the next free port instead of relying on path-derived port numbers.
 
-Both `npm run dev`, `npm run web`, and `npm start` use the same resolver. The launcher prints the selected port; use that address rather than assuming a fixed one.
+Both `npm run dev`, `npm run web`, `npm start`, `npm run dev:lan`, `npm run start:lan` and the published `pi-web` command use the same resolver. The launcher prints the selected port; use that address rather than assuming a fixed one. When Next itself moves (a server took the port between the probe and the bind), the launcher prints the address Next is serving, not the one it asked for.
 
 To choose a specific port, either pass the npm option directly or set `PI_WEB_PORT`:
 
 ```bash
+npm run dev -p 30146
+npm run dev -port 30146
 npm run dev --port 30146
+npm run dev -- --port 30146   # npm forwards the flag verbatim
+npm run start -p 30146
 PI_WEB_PORT=30155 npm run dev
 ```
 
-An explicit `--port` / `-p` option takes precedence over `PI_WEB_PORT`; `PORT` remains supported as a compatibility fallback. An explicitly requested port is never silently changed: if it is occupied, startup fails with an actionable error. E2E harnesses that start isolated servers continue to use an OS-assigned ephemeral port.
+npm rewrites these: `--port 30146`, `-port 30146` and `-p 30146` reach the launcher as the bare number `30146`, and `--port=30146` reaches it only as `npm_config_port=30146`. `bin/worktree-port.js` reads every shape, and `scripts/web-port-spellings.test.mjs` measures them against a real npm. The one spelling that cannot work is the glued `-p30166`: npm consumes the whole token and forwards nothing, so ask for `-p 30166`, `-p=30166`, `--port=30166` or `-- -p 30166`.
+
+An explicit `-p` / `-port` / `--port` option takes precedence over `PI_WEB_PORT`; `PORT` remains supported as a compatibility fallback. An explicitly requested port is never silently changed: if it is occupied, startup fails with an actionable error. E2E harnesses that start isolated servers continue to use an OS-assigned ephemeral port (`-p 0`).
+
+A checkout whose dependencies are not installed says so in one line (`npm ci` in that checkout) instead of Node's `Cannot find module '…/node_modules/next/dist/bin/next'`. `bin/next-launch.js` is the single place Next's CLI is located.
 
 ## Troubleshooting
 

@@ -42,7 +42,7 @@ For multi-step work, keep task-specific `PLAN.md`, `PROGRESS.md`, `DECISIONS.md`
 
 - Create the requested branch from the exact requested base ref; record and verify the starting SHA before editing.
 - Never reset, clean, overwrite, or stage unrelated user changes. Stage only files this task changed; never use `git add -A` unless the entire working tree is known to be authored by this task.
-- Treat each Git worktree as an independent checkout. Dev servers in every checkout try port 30141 first and increment until an available port is found; set `PI_WEB_PORT` or pass `--port` to request a specific port.
+- Treat each Git worktree as an independent checkout: it needs its own `npm ci`, and the launchers say so in one line when `node_modules` is missing (never a `Cannot find module` loader stack). Dev servers in every checkout try port 30141 first and walk up to the first free port; set `PI_WEB_PORT` or pass `-p` / `-port` / `--port` (with a space: npm swallows the glued `-p30141`) to request a specific port, which is then used as asked and fails loudly when occupied.
 - Do not rebase or rewrite a shared branch. Never force-push a branch you did not create, and never push `main` / `master` directly.
 
 ### 6. Commit and push verified work
@@ -66,7 +66,7 @@ Read metadata from Git, never memory: `git log --format=fuller`, `git show --sta
 ## Quick Start
 
 ```bash
-npm run dev   # worktree-aware port; PI_WEB_PORT overrides
+npm run dev   # first free port from 30141; -p / --port / PI_WEB_PORT override
 ```
 
 Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`

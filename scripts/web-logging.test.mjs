@@ -56,7 +56,7 @@ test("launchers propagate verbosity and retain startup, diagnostics and unknown 
   const dir = await mkdtemp(path.join(tmpdir(), "pi-web-logging-"));
   try {
     for (const directory of ["bin", "lib", "scripts", ".next", "node_modules/next/dist/bin"]) await mkdir(path.join(dir, directory), { recursive: true });
-    for (const file of ["bin/pi-web-options.js", "bin/pi-web-node-args.js", "bin/process-lifecycle.js", "bin/pi-web.js", "bin/rotate-preview-secrets.js", "bin/node-version.js", "bin/network-exposure-warning.js", "bin/keep-alive.js", "bin/server-flags.js", "lib/browser-open.js", "scripts/web-dev.mjs", "next.config.ts"]) {
+    for (const file of ["bin/pi-web-options.js", "bin/pi-web-node-args.js", "bin/process-lifecycle.js", "bin/pi-web.js", "bin/rotate-preview-secrets.js", "bin/node-version.js", "bin/network-exposure-warning.js", "bin/keep-alive.js", "bin/server-flags.js", "bin/worktree-port.js", "bin/next-launch.js", "lib/browser-open.js", "scripts/web-dev.mjs", "next.config.ts"]) {
       await cp(new URL(`../${file}`, import.meta.url), path.join(dir, file));
     }
     await writeFile(path.join(dir, "package.json"), JSON.stringify({ scripts: { web: "node scripts/web-dev.mjs" } }));
@@ -74,10 +74,14 @@ test("launchers propagate verbosity and retain startup, diagnostics and unknown 
         process.exitCode = 7;
       })().catch(error => { console.error(error); process.exitCode = 1; });
     `);
-    for (const mode of ["quiet", "flag", "short", "env", "production-quiet", "production-verbose"]) {
-      const verbose = !["quiet", "production-quiet"].includes(mode);
+    for (const mode of ["quiet", "flag", "short", "env", "positional", "production-quiet", "production-verbose"]) {
+      const verbose = !["quiet", "production-quiet", "positional"].includes(mode);
       const production = mode.startsWith("production");
-      const flags = ["--no-open", "-p", "0", ...(["flag", "production-verbose"].includes(mode) ? ["--verbose"] : mode === "short" ? ["-v"] : [])];
+      const flags = mode === "positional"
+        // `npm run web -p 0` reaches the launcher as the bare number `0`: npm keeps its own
+        // `--port`/`-p` flag. The launcher must read the port and not call it a stray argument.
+        ? ["--no-open", "0"]
+        : ["--no-open", "-p", "0", ...(["flag", "production-verbose"].includes(mode) ? ["--verbose"] : mode === "short" ? ["-v"] : [])];
       const command = production ? process.execPath : process.platform === "win32" ? "npm.cmd" : "npm";
       const args = production ? ["bin/pi-web.js", ...flags] : ["run", "web", "--", ...flags];
       const result = spawnSync(command, args, {
@@ -87,7 +91,9 @@ test("launchers propagate verbosity and retain startup, diagnostics and unknown 
       });
       assert.equal(result.status, 7, result.stderr);
       assert.match(result.stdout, /Ready in 1s/);
-      assert.match(result.stdout, /pi-web: http:\/\/127\.0\.0\.1:0/);
+      // The launcher prints the address it is serving. `-p 0` asks for an ephemeral port, so
+      // the dev launcher resolves it to a real number before the handoff (bin/worktree-port.js).
+      assert.match(result.stdout, /pi-web: http:\/\/127\.0\.0\.1:\d+/);
       assert.equal(result.stdout.includes("GET /api/models"), verbose);
       assert.match(result.stdout, /Warning: diagnostic example\n GET \/example 200 in 1ms\n    at example.js:1:1/);
       assert.match(result.stdout, /partial warning without a newline/);

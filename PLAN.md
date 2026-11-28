@@ -1,3 +1,62 @@
+# PLAN — every way of starting the server picks a port, and a fresh worktree says why it cannot
+
+Branch `wt/anyport`, base commit `6d17757c` (recorded before the first edit).
+
+## The ask, in the user's words
+
+1. `npm run dev -p 30166` / `npm run dev -port 30166` / `npm start -p 30166` /
+   `npm start -port 30166` choose the port. Reported failure for
+   `npm run dev --port 30143`: the port line printed, then
+   `Error: Cannot find module '<worktree>/node_modules/next/dist/bin/next'`.
+2. `npm run dev` / `npm start` with no port start on 30141 and, when it is occupied, walk up
+   to 30142, 30143 … until the server starts.
+
+## What was actually wrong
+
+- The port parsing already worked for all four spellings under npm 11 — measured, not assumed
+  (`scripts/web-port-spellings.test.mjs`). The crash was the second half of the report: a
+  launcher resolves Next's CLI, and every launcher's last fallback returned
+  `path.join(pkgDir, "node_modules", "next", "dist", "bin", "next")` **whether or not it
+  existed**, then spawned it. A linked worktree with no `npm ci` (the reported checkout) died
+  in Node's loader, naming neither the cause nor the fix.
+- `npm run dev -port 30166` also leaves `npm_config_port=true` behind; the old reader accepted
+  any non-empty string there, so `npm run dev --port` (no value) died on
+  `Port must be a non-negative integer.`
+- `npm run web -p 30166` reached the strict option parser as the bare positional `30166` and
+  was rejected as `Unexpected argument(s)`.
+- `npm run dev:lan` / `npm run start:lan` hardcoded `-p 30141` and ignored every port spelling.
+- The published `pi-web` command pinned 30141: no scan, and an occupied port was `next start`'s
+  problem.
+- Three source assertions the port work left behind were red at the base commit
+  (`lib/browser-open.test.mjs`, `scripts/prod-server-flags.test.mjs`,
+  `scripts/web-logging.test.mjs`): a pinned `-p 30141` literal, the keep-alive flag asserted on
+  the package script text, and a launcher fixture that copied none of the launcher's new modules.
+- The launcher printed the port it *probed*. Next moves on its own when a server takes the port
+  between probe and bind, and `npm run web` then opened the browser at somebody else's address.
+
+## Acceptance criteria
+
+1. `npm run dev -p N`, `-port N`, `--port N`, `--port=N`, `-p=N`, `-- -p N`, bare `N`, and
+   `PI_WEB_PORT` all start on N, measured through real npm, and Next receives exactly one `-p`.
+   (scripts/web-port-spellings.test.mjs, scripts/server-port-launch.test.mjs) — implemented.
+2. `npm start -p N` / `npm start -port N` do the same for the production server, keep-alive flag
+   included. (scripts/server-port-launch.test.mjs) — implemented.
+3. No port requested: 30141, else 30142, 30143 … for **every** entry point — dev, web, start,
+   the LAN scripts, the published `pi-web`. (bin/worktree-port.js + all five launchers) — implemented.
+4. A requested port is used as asked; occupied → one line naming the port and the way out, no
+   stack. (scripts/server-port-launch.test.mjs) — implemented.
+5. A checkout with no dependencies says `npm ci`, never `Cannot find module`.
+   (scripts/next-launch.test.mjs, scripts/server-port-launch.test.mjs) — implemented.
+6. The address the launcher prints and the browser opens is the address Next serves.
+   (lib/browser-open.js `portFromNextOutput`) — implemented.
+7. `tsc --noEmit`, `npm run lint`, the unit suite: green, with baseline failures recorded and
+   repaired where they belonged to this area. — see PROGRESS for the run.
+
+## Out of scope
+
+No e2e run (needs a production build; the dev server owns `.next/`). No change to how
+`src-tauri` starts the packaged server.
+
 # PLAN — the stream's readiness timeout, and the valve's trigger
 
 Branch `fix/agent-stream-readiness-liveness`, from

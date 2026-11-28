@@ -9,13 +9,15 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { checkNetworkExposure } = require("../bin/network-exposure-warning.js");
 const { keepAliveArgs } = require("../bin/keep-alive.js");
+const { readPortArgument, stripPortArguments, resolveServerPort } = require("../bin/worktree-port.js");
+const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
 
 const HOSTNAME = "0.0.0.0";
 const mode = process.argv[2];
 if (mode !== "dev" && mode !== "start") {
-  console.error("Usage: node scripts/lan-server.mjs <dev|start>");
+  console.error("Usage: node scripts/lan-server.mjs <dev|start> [-p <port>]");
   process.exit(1);
 }
 
@@ -23,8 +25,36 @@ const exposure = checkNetworkExposure(HOSTNAME);
 if (exposure) console.warn(exposure.message);
 if (exposure?.fatal) process.exit(1);
 
+function fail(message) {
+  console.error(`[pi-web] ${message}`);
+  process.exit(1);
+}
+
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const nextBin = path.join(root, "node_modules", "next", "dist", "bin", "next");
+const scriptArgs = process.argv.slice(3);
+const requestedPort = readPortArgument(scriptArgs, process.env);
+
+let nextBin;
+try {
+  nextBin = resolveNextBin(root);
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
+}
+
+let port;
+try {
+  // The same allocation as the loopback launchers, probed on the host this one binds, so a
+  // second checkout on an exposed port walks up from 30141 too.
+  port = await resolveServerPort({ env: process.env, explicitPort: requestedPort, host: HOSTNAME });
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
+}
+console.log(
+  `[pi-web] LAN ${mode} server port: ${port} · `
+  + (requestedPort ? "as requested" : "first free port from 30141")
+  + " · -p / --port / PI_WEB_PORT override",
+);
+
 // Next's production server retires an idle keep-alive connection after five seconds, and a
 // browser happily reuses a socket the server closed at the same moment: the request is
 // refused, and the service worker answers that with a fallback page (e2e/offline-navigation.mjs).
@@ -35,7 +65,7 @@ const keepAlive = mode === "start" ? keepAliveArgs(process.env) : [];
 const env = { ...process.env, PI_WEB_HOSTNAME: HOSTNAME };
 applyServerMemoryEnv(env, mode);
 if (mode === "dev") applyDevEnvDefaults(env);
-const child = spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, "-p", "30141", ...keepAlive], {
+const child = spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, ...stripPortArguments(scriptArgs), ...keepAlive, "-p", port], {
   cwd: root,
   stdio: "inherit",
   env,

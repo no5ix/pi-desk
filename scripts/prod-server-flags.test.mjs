@@ -32,11 +32,14 @@ test("the keep-alive window outlasts a browser's socket reuse window", async () 
 
 test("every production entry point passes the flag to next start", async () => {
   const pkg = JSON.parse(await read("../package.json"));
-  const flag = `--keepAliveTimeout ${DEFAULT_KEEP_ALIVE_TIMEOUT_MS}`;
 
   // `npm start`, `npm run start:lan`, and the published `pi-web` command are three
   // different ways to run the production server. The bug is only closed on all three.
-  assert.match(pkg.scripts.start, new RegExp(flag.replace("$", "\\$")), "npm start");
+  // `npm start` runs a launcher, so the flag lives in that launcher's source; asserting on
+  // the package script text here would pin a number the launcher is free to derive.
+  assert.equal(pkg.scripts.start, "node scripts/start-server.mjs", "npm start");
+  const start = await read("./start-server.mjs");
+  assert.match(start, /keepAliveArgs\(process\.env\)/, "npm start");
   const lan = await read("./lan-server.mjs");
   assert.match(lan, /keepAliveArgs\(process\.env\)/, "npm run start:lan");
   assert.match(lan, /mode === "start" \? keepAliveArgs/, "the flag is a production-server flag");

@@ -1,6 +1,6 @@
 # Web profile
 
-`npm run web` starts the dev server on `127.0.0.1` and opens `http://127.0.0.1:<port>` in the desktop browser after Next prints `Ready`. The default port is `30141`.
+`npm run web` starts the dev server on `127.0.0.1` and opens `http://127.0.0.1:<port>` in the desktop browser after Next prints `Ready`. The default port is `30141`, and the launcher takes the first free port upward from it when that one is occupied (see [Worktrees](./worktrees.md)). It prints the address it is serving, and the browser opens at that address.
 
 From WSL, the helper opens the Windows default browser with `powershell.exe -NoProfile -Command Start-Process '<url>'`. On macOS it uses `open`. On other Linux hosts it uses `xdg-open`.
 

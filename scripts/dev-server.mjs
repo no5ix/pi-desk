@@ -1,4 +1,4 @@
-// `npm run dev`: `next dev` with the server's heap ceiling set.
+// `npm run dev`: `next dev` with the server's heap ceiling set and a free port chosen.
 //
 // This launcher exists for one line of Next. When nothing set a heap ceiling,
 // `next dev` forks the real server as a child with `--max-old-space-size` set to
@@ -21,23 +21,17 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
-const { readPortArgument, resolveDevPort } = require("../bin/worktree-port.js");
+const { readPortArgument, stripPortArguments, resolveServerPort } = require("../bin/worktree-port.js");
+const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv, maxOldSpaceMb } = require("../bin/server-flags.js");
 
 const pkgDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-function resolveNextBin() {
-  try {
-    return require.resolve("next/dist/bin/next", { paths: [pkgDir] });
-  } catch {
-    try {
-      const nextPkg = require.resolve("next/package.json", { paths: [pkgDir] });
-      return path.join(path.dirname(nextPkg), "dist", "bin", "next");
-    } catch {
-      return path.join(pkgDir, "node_modules", "next", "dist", "bin", "next");
-    }
-  }
+/** A launcher's own problem is one line with the fix, never a Node stack. */
+function fail(message) {
+  console.error(`[pi-web] ${message}`);
+  process.exit(1);
 }
 
 const env = applyDevEnvDefaults(applyServerMemoryEnv({ ...process.env }, "dev"));
@@ -50,29 +44,39 @@ console.log(
   + " · PI_WEB_MAX_OLD_SPACE_SIZE / PI_WEB_IDLE_TIMEOUT_MS override",
 );
 
-const scriptArgs = process.argv.slice(2);
-const port = await resolveDevPort({ cwd: pkgDir, env: process.env, explicitPort: readPortArgument(scriptArgs) });
-console.log(`[pi-web] dev server port: ${port} · PI_WEB_PORT / --port override`);
-
-// npm 11 may forward `npm run dev --port 30146` as the bare argument `30146`.
-// Consume all supported port spellings here so Next never mistakes the value
-// for a project directory; the resolved port is passed once below.
-const nextArgs = [];
-for (let index = 0; index < scriptArgs.length; index += 1) {
-  const arg = scriptArgs[index];
-  if (arg === "--port" || arg === "-p") {
-    index += 1;
-    continue;
-  }
-  if (arg.startsWith("--port=") || arg.startsWith("-p=") || /^-p\d+$/.test(arg) || /^\d+$/.test(arg)) {
-    continue;
-  }
-  nextArgs.push(arg);
+// Resolve Next's CLI before a port is allocated: a checkout with no dependencies must not
+// take a port (and print a port line) on its way out. bin/next-launch.js.
+let nextBin;
+try {
+  nextBin = resolveNextBin(pkgDir);
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
 }
+
+// Every port spelling npm can hand a lifecycle script (`-p 30166`, `-port 30166`,
+// `--port 30143`, `--port=30166`, `-- -p 30166`, PI_WEB_PORT) resolves here: with nothing
+// asked for, the scan starts at 30141 and walks up to the first free port.
+const scriptArgs = process.argv.slice(2);
+const requestedPort = readPortArgument(scriptArgs, process.env);
+let port;
+try {
+  port = await resolveServerPort({ env: process.env, explicitPort: requestedPort });
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
+}
+console.log(
+  `[pi-web] dev server port: ${port} · `
+  + (requestedPort ? "as requested" : "first free port from 30141")
+  + " · -p / --port / PI_WEB_PORT override",
+);
+
+// The port spellings are consumed above, so Next never reads the value as a project
+// directory; the resolved port is passed once, here.
+const nextArgs = ["dev", "-H", "127.0.0.1", ...stripPortArguments(scriptArgs), "-p", port];
 
 const child = spawn(
   process.execPath,
-  getNextNodeArgs(resolveNextBin(), ["dev", "-H", "127.0.0.1", ...nextArgs, "-p", port]),
+  getNextNodeArgs(nextBin, nextArgs),
   {
     cwd: pkgDir,
     // Inherited, not piped: `next dev` writes its ready line, its progress and

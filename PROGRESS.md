@@ -1,3 +1,121 @@
+# PROGRESS — every way of starting the server picks a port, and a fresh worktree says why it cannot
+
+Branch `wt/anyport`, base `6d17757c`. Report: `npm run dev --port 30143` in the
+`wt-editor-bug-fix` worktree printed the port line and then died in Node's loader.
+
+## Done and verified
+
+**The port spellings were already right; the crash was not.** Measured against real npm 11.19
+(`scripts/web-port-spellings.test.mjs`): `npm run dev -p 30166`, `-port 30166`, `--port 30143`,
+`-p=30166` and a bare `30166` all reach the lifecycle script as the **bare positional** `30166`,
+`--port=30166` arrives only as `npm_config_port=30166`, and `-- -p 30166` arrives verbatim. The
+reported command printed `dev server port: 30143`, so the port was read; the process then spawned
+`<checkout>/node_modules/next/dist/bin/next`, which does not exist in a checkout that never ran
+`npm ci`. Every launcher's last resolution fallback built that path out of strings and returned it
+whether or not it existed.
+
+**`bin/next-launch.js` is now the one place Next's CLI is located** (all five launchers and the
+published `pi-web` command use it). It checks that the candidate is a file and throws one
+paragraph: the checkout, every path it looked at, `this checkout has no node_modules. Every
+checkout, linked worktrees included, needs its own install.`, and
+`fix: npm ci (stop any dev server in this checkout first - npm ci removes node_modules under it)`.
+It accepts both real bin spellings, the published extensionless `dist/bin/next` and a `.js`.
+Launchers print their own failures through `fail()`: one `[pi-web] …` line on stderr, exit 1 — for
+a missing Next, and for an occupied requested port.
+
+**The port allocation now covers every entry point.** `bin/worktree-port.js` exports
+`resolveServerPort` (with `resolveDevPort` as its first name) and `stripPortArguments`. Unrequested
+→ 30141, then 30142, 30143 … Requested → used as asked, occupied → one line
+(`Port N is already in use. Start on another with --port/-p, PI_WEB_PORT, or with no port at all to
+take the first free port from 30141.`). Newly wired: `npm run dev:lan` / `npm run start:lan`
+(hardcoded `-p 30141` before, port flags ignored) and the published `pi-web` command (pinned 30141,
+no scan). `npm start`'s keep-alive flag now comes from `keepAliveArgs(process.env)`, so
+`PI_WEB_KEEP_ALIVE_TIMEOUT_MS` reaches it as it already reached the other two production paths.
+
+**`npm run web -p 30166` no longer dies on its own strict parser.** npm forwards `-p 30166` as the
+bare number, and `parseLaunchOptions` answers a positional with `Unexpected argument(s): 30166`.
+`scripts/web-dev.mjs` consumes the port spellings first and parses what is left
+(`scripts/web-logging.test.mjs` gained a `positional` mode that runs exactly that shape).
+
+**npm's boolean is not a port.** `-port 30166` and a valueless `--port` leave
+`npm_config_port=true`; the old reader accepted any non-empty string there, so
+`npm run dev --port` crashed on `Port must be a non-negative integer.` `readPortArgument` now reads
+numbers only, in argv and in the env.
+
+**The launcher prints and opens the address Next serves.** `lib/browser-open.js` reads the port out
+of Next's banner (`- Local: http://localhost:30142`, `Port 30141 is in use, trying 30142 instead.`)
+and uses it for the URL and the browser handoff, printing
+`pi-web: Next moved off port 30141 and is serving http://127.0.0.1:30142`. A banner split across
+chunks is handled (bounded rolling tail).
+
+## Three red assertions the port work left behind, repaired
+
+They failed at the base commit and belong to this area, so they are fixed rather than skipped:
+
+- `lib/browser-open.test.mjs` asserted the literal `"dev", "-H", "127.0.0.1", "-p", "30141"` in
+  `scripts/dev-server.mjs`. A pinned port is the collision the allocator exists to prevent, so the
+  assertion now demands `resolveServerPort` + `stripPortArguments` + `"-p", port` and forbids a
+  `"30141"` literal in the launcher.
+- `scripts/prod-server-flags.test.mjs` asserted `--keepAliveTimeout 65000` inside
+  `package.json`'s `start` string; the flag moved into the launcher. It now asserts the launcher
+  passes `keepAliveArgs(process.env)`, as it already did for the LAN script and `bin/pi-web.js`.
+- `scripts/web-logging.test.mjs` copied a launcher tree without the modules the launcher had
+  started to require, so the fixture died on `Cannot find module '../bin/worktree-port.js'`. The
+  fixture now copies them; its `-p 0` expectation became `http://127.0.0.1:\d+`, because `-p 0`
+  asks for an ephemeral port and the launcher resolves it to a real number (the old expectation
+  only matched the dev launcher's bug).
+
+## Tests added
+
+- `scripts/web-port-spellings.test.mjs` — the npm shapes, measured through real npm (7 spellings ×
+  `dev` and `start`), the swallowed glued `-p30166`, and a valueless `--port`.
+- `scripts/server-port-launch.test.mjs` — real `npm run dev` / `npm start` / LAN runs in a
+  throwaway checkout whose Next is a stand-in that prints its argv: one `-p` with the requested
+  port, no leftover bare number, keep-alive flag on `start` and LAN `start`, first free port from
+  30141 with and without 30141 taken, occupied requested port → one line, no dependencies →
+  `npm ci` and no `Cannot find module`.
+- `scripts/next-launch.test.mjs` — resolution and the failure text; `next` and `next.js` bins; an
+  incomplete install; the real installed Next in this checkout.
+- `lib/worktree-port.test.mjs` — npm's forwarded shapes, `stripPortArguments`, the failure text.
+- `lib/browser-open.test.mjs` — the banner-driven port, a split banner, the no-extra-noise case,
+  `portFromNextOutput`, and the source assertion that every launcher resolves Next through
+  `bin/next-launch.js`.
+- `lib/pi-web-options.test.mjs` — `portRequested`: no port asked for is not port 30141.
+
+## Verification
+
+- Focused suites, 61 tests, 0 fail, 2 skip (`30141 is held by another process on this machine`):
+  `node --test scripts/server-port-launch.test.mjs scripts/lan-server.test.mjs
+  scripts/next-launch.test.mjs scripts/web-logging.test.mjs lib/browser-open.test.mjs
+  lib/worktree-port.test.mjs lib/pi-web-options.test.mjs scripts/prod-server-flags.test.mjs`
+- `node_modules/.bin/tsc --noEmit` — clean.
+- `npm run lint` — 0 errors, 46 warnings (the base commit carried an error on
+  `bin/worktree-port.js:3`, a `require` with no disable comment; it is gone). The LAN launcher's
+  keep-alive args had been dropped in the rewrite and eslint's `keepAlive is assigned a value but
+  never used` warning caught it; restored, and the LAN argv assertion pins it.
+- **Live, on this machine, with 30141 occupied by another checkout's server:** `npm run dev`
+  printed `dev server port: 30142 · first free port from 30141`, Next printed
+  `- Local: http://127.0.0.1:30142` / `✓ Ready in 211ms`, and
+  `GET http://127.0.0.1:30142/api/home` answered `200 {"home":"/Users/lynx"}`.
+Full unit suite (`npm test` = `check:deps`, then `node --test` over app/lib/scripts/components/hooks/relay/public): five tests failed, none in this area.
+
+- Four are pre-existing on the base commit, reproduced on a detached checkout of `6d17757c` with this checkout's `node_modules`: `components/SideChatIcon.test.mjs` (one side-chat glyph), `hooks/usePopTransition.test.mjs` (the popups route through the hook), `lib/composer-panel-placement.test.mjs` (every composer menu goes through the helper; a server render falls back to the plain anchoring).
+- The fifth, `lib/rpc-manager-side.integration.test.mjs` "a side chat's tools stay fixed and it cannot be forked", failed with `ENOTEMPTY: directory not empty, rmdir '<tmp>/agent'` - the temp cleanup racing the parallel runner - and passes alone (7/7).
+- No port, launcher, browser-open, options, keep-alive, LAN, logging, or branding test failed.
+- Honest limit: that run's exit code was not captured (`$?` measured `tail`, not `npm test`), so the evidence is the failure list, not a green summary line.
+- Not run: the e2e harness (`node e2e/run.mjs`) — it needs a production build, and the dev server
+  owns `.next/`; the LAN/dev/web/start argv is measured by the launcher fixtures instead.
+
+## Notes for the next session
+
+- `-p30166` (glued, no space) cannot be supported: npm consumes the whole token and forwards
+  nothing, so no launcher code can see the request. The docs name the spellings that work.
+- The reported crash came from `wt-editor-bug-fix`. This work is on `wt/anyport`; that branch needs
+  a cherry-pick (or a merge) to stop crashing there. A worktree with no `node_modules` cannot start
+  the server at all — that is the honest outcome, and the one line now says so.
+- `npm_config_port` is npm's namespace, not ours: a numeric value is honoured, a boolean is
+  ignored, and a CLI/`PI_WEB_PORT` port wins over it.
+
 # PROGRESS — the stream's readiness timeout, and the valve's trigger
 
 Branch `fix/agent-stream-readiness-liveness`, from
