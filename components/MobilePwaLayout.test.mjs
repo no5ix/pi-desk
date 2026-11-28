@@ -103,12 +103,15 @@ test("keeps the installed web app's chrome clear of the notch", () => {
   assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] \.app-shell \{[\s\S]*?padding-bottom: var\(--app-safe-area-bottom\) !important;/);
   // Landscape: the notch is on a side, as in settings.css's own landscape block.
   assert.match(nativeThemeSource, /@media \(orientation: landscape\) \{[\s\S]*?html\[data-standalone-safe-area\] \.app-shell \{[\s\S]*?padding-left: max\(59px, env\(safe-area-inset-left, 0px\)\) !important;[\s\S]*?padding-right: max\(59px, env\(safe-area-inset-right, 0px\)\) !important;/);
-  // Fixed chrome pinned to a viewport edge: the phone's floating workspace
-  // toggle and the notice shelf are pinned to the top, and the shell's padding
-  // (and the bar's new height) never reaches them.
-  // Each rule repeats the offset of the rule it moves, so the installed app
-  // keeps a tab's placement, one inset lower.
-  assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] \.right-panel-toggle-button \{[\s\S]*?top: calc\(2px \+ var\(--app-safe-area-top\)\);[\s\S]*?right: calc\(6px \+ env\(safe-area-inset-right, 0px\)\);/);
+  // Fixed chrome pinned to a viewport edge: the notice shelf is pinned to the top,
+  // and the shell's padding (and the bar's new height) never reaches it. Each rule
+  // repeats the offset of the rule it moves, so the installed app keeps a tab's
+  // placement, one inset lower.
+  // The workspace toggle must NOT be one of them: it is a topbar control, and the
+  // topbar's rule above grows by the inset. It used to be a fixed plate over the
+  // topbar's right edge, where the topbar's own z-index (200) and opaque background
+  // painted over it, and a phone got no way to open the workspace at all.
+  assert.doesNotMatch(nativeThemeSource, /\.right-panel-toggle-button/);
   assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] \.app-notice-shelf \{[\s\S]*?top: calc\(60px \+ var\(--app-safe-area-top\)\);/);
   assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] \.image-preview-dialog \{[\s\S]*?padding-top: var\(--app-safe-area-top\);/);
   // The two fixed overlays end at the window's bottom edge, where the shell's

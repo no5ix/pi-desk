@@ -92,10 +92,11 @@ try {
       if (await button.count()) await button.click();
     };
     // The fork has no dedicated "Show file panel" button: the panel opens from the
-    // topbar chip on desktop and the fixed floating button on a phone.
+    // topbar's own chip, at every width. The click is JS: a fresh desktop profile
+    // restores a panel the width of a border, so the visible target is not the one
+    // that opens the panel.
     const showPanel = () => page.evaluate(() => {
-      (document.querySelector("button.right-panel-toggle-button")
-        ?? document.querySelector('button[aria-label="Show workspace"]'))?.click();
+      document.querySelector('button[aria-label="Show workspace"]')?.click();
     });
     // The fork opens terminals from the file panel's "+" (the sidebar's project menu
     // offers "Open terminal here"); upstream's dedicated topbar button is gone.
@@ -103,13 +104,10 @@ try {
       // On mobile the sidebar is a modal overlay whose backdrop covers the toggle.
       const backdrop = page.locator(".sidebar-overlay-backdrop:visible");
       if (await backdrop.count()) await backdrop.click({ position: { x: 380, y: 400 } });
-      // Desktop: topbar toggle. Mobile: the fixed floating toggle outside the topbar.
-      // Both are JS-clicked: a phone's viewport emulation puts the topbar chip off
-      // screen, and a fresh desktop profile restores a panel the width of a border,
-      // so the visible hit target is not the one that opens the panel.
+      // The topbar's own toggle, on a desktop and on a phone. JS-clicked for the
+      // same reason as above.
       await page.evaluate(() => {
-        (document.querySelector("button.right-panel-toggle-button")
-          ?? document.querySelector('button[aria-label="Show workspace"]'))?.click();
+        document.querySelector('button[aria-label="Show workspace"]')?.click();
       });
       await page.locator("#file-panel").getByRole("button", { name: "New terminal", exact: true }).click();
     };

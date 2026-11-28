@@ -29,6 +29,6 @@ test("sidebar rows and icon buttons are finger-sized on a coarse pointer", () =>
     /\.app-sidebar \.session-item \{ --session-row-height: 44px; \}/,
     /\.app-sidebar \.sidebar-header-row \{ height: 44px; \}/,
     /\.app-sidebar \.sidebar-project-tree-action,[\s\S]*?width: 44px;\s*height: 44px;/,
-    /\.right-panel-toggle-button \{[\s\S]*?width: 44px !important;[\s\S]*?height: 44px;/,
+    /\.app-topbar \.main-file-toggle \{[\s\S]*?width: 44px;[\s\S]*?height: 44px;/,
   ]) assert.match(block, rule);
 });

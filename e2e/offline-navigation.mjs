@@ -263,8 +263,7 @@ try {
    */
   const openFileFromTree = async (filePath) => {
     // The explorer lives in the panel's own column; the panel's toggle is the topbar's
-    // button on a desktop and the floating `.right-panel-toggle-button` on a phone, and
-    // both are labelled "Show workspace" (components/AppShell.tsx).
+    // control at every width, labelled "Show workspace" (components/AppShell.tsx).
     const panel = page.locator("#file-panel");
     if (!(await panel.evaluate((element) => element.classList.contains("right-panel-open")))) {
       await page.locator('button[aria-label="Show workspace"]').first().click();

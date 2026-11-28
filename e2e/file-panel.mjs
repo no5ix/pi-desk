@@ -18,9 +18,11 @@ export async function checkFilePanel(page, filePath) {
     await hideSidebar.click();
   }
   const panel = page.locator("#file-panel");
-  const showPanel = page.viewportSize().width <= 640
-    ? page.locator('.right-panel-toggle-button[aria-label="Show workspace"]')
-    : page.locator('.app-topbar button[aria-label="Show workspace"]');
+  // The panel's way in is the topbar's own control at every width (a phone included:
+  // the fixed plate it used to have was painted under the topbar and unclickable).
+  // The way out on a phone is the strip's own ×, because the panel overlay covers the
+  // topbar there.
+  const showPanel = page.locator('.app-topbar button[aria-label="Show workspace"]');
   const hidePanel = page.viewportSize().width <= 640
     ? page.locator('#file-panel [aria-label="Hide workspace"]')
     : page.locator('.app-topbar button[aria-label="Hide workspace"]');
@@ -70,8 +72,7 @@ export async function checkFilePanel(page, filePath) {
     const originalSidebarInert = await sidebarInert();
     // The fork keeps session stats in the topbar's More menu (upstream had a
     // dedicated "Session info" button); the strip's hide-panel chip is gone
-    // too — the topbar panel toggle owns closing on desktop, the fixed
-    // floating toggle on mobile.
+    // too — the topbar's panel toggle owns closing at every width.
     const moreTrigger = page.getByRole("button", { name: "More session actions", exact: true });
     const statsItem = page.locator(".app-topbar-more-menu .app-topbar-more-item").last();
     const sessionPopover = page.locator(".session-info-popover");

@@ -2137,6 +2137,14 @@ function TextFileViewer({
               ref={editorRef}
               filePath={filePath}
               value={draft ?? content}
+              // The buffer the editor must show. While the file's read is in flight
+              // `content` is the viewer's placeholder (""), not the file's text, and a
+              // remount (a tab switch, a panel reopened, a dev-mode double mount) is
+              // exactly when that placeholder is live. Writing it into the model blanked
+              // the editor for as long as the read took — seconds on a dev server, whose
+              // first read of a route pays the on-demand compile — and the blank buffer
+              // typed over is the file's content lost on save.
+              loading={loading && draft === null}
               wordWrap={wrapLines}
               onChange={(value) => {
                 if (value === (draftRef.current ?? content)) return;

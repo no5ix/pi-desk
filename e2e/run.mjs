@@ -10,6 +10,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { checkFilePanel, filePanelFixture, filePanelStylesheet } from "./file-panel.mjs";
+import { checkPanelCollapse } from "./panel-collapse.mjs";
+import { checkEditorLayout } from "./editor-layout.mjs";
 import { checkExtensionDialogs, extensionSource } from "./extension-dialog.mjs";
 import { checkChatAppearance } from "./chat-appearance.mjs";
 import { checkSidebarBreakpoint } from "./sidebar-breakpoint.mjs";
@@ -31,6 +33,17 @@ const sessionDir = join(agentDir, "sessions", "e2e");
 mkdirSync(project);
 const previewFile = join(project, "preview.html");
 writeFileSync(previewFile, filePanelFixture);
+// A markdown file for the panel's editor-layout check: the outline column exists for
+// markdown only, and it is the column that can starve the document of width.
+const layoutMarkdownFile = join(project, "layout-notes.md");
+writeFileSync(layoutMarkdownFile, [
+  "# Layout notes",
+  "",
+  "LAYOUT_MARKER_line",
+  "",
+  "A paragraph long enough to be worth reading in a column, with words that wrap when the column is narrow, and a sentence more to fill the measure.",
+  "",
+].join("\n"));
 writeFileSync(join(project, "preview.css"), filePanelStylesheet);
 mkdirSync(sessionDir, { recursive: true });
 const timestamp = "2026-08-23T00:00:00.000Z";
@@ -530,6 +543,9 @@ try {
     await page.goto(`${base}/?session=${RICH}`, { waitUntil: "domcontentloaded" });
     await page.locator(".markdown-code-block pre").waitFor();
     await checkFilePanel(page, previewFile);
+    // The workspace panel's control, measured in the shell: in flow, in the topbar's
+    // upper-right corner, topmost at its centre, and its panel collapses again.
+    await checkPanelCollapse(page, { label: `${viewport.width}px` });
     await checkExtensionDialogs(page, artifacts, viewport.width);
     await page.goto(`${base}/?session=${CODE_BACKGROUND}`, { waitUntil: "domcontentloaded" });
     await page.locator(".markdown-code-block pre").waitFor();
@@ -537,6 +553,9 @@ try {
     if (viewport.width > 600) {
       await page.goto(`${base}/?session=${RICH}`, { waitUntil: "domcontentloaded" });
       await page.locator(".markdown-code-block pre").waitFor();
+      // The panel's editor box, with the file tree and the Markdown outline beside it:
+      // the combination that once mounted Monaco 0 wide, which reads as an empty file.
+      await checkEditorLayout(page, layoutMarkdownFile);
       await checkChatAppearance(page);
       await checkSettingsExit(page);
       await checkSidebarBreakpoint(page);

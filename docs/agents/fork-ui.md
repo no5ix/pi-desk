@@ -1379,3 +1379,42 @@ worktree 的分支菜单列的是**仓库的**分支：`fetchProjectBranchMenu(c
 `lib/git-log.test.mjs`、两个路由测试、`lib/patch.test.mjs`，量在 `e2e/git-panel.mjs`（fixture，390 与
 1280）与 `e2e/git-panel-live.mjs`（对着共享 dev server 量真实仓库，需要 dev server 在跑）。
 fork 的 CSS 只追加在 `app/native-theme.css` 末尾一节，全部使用 token。
+
+**The workspace panel's open/closed control is the topbar's, at every width.** The
+phone used to get its own `position: fixed` `.right-panel-toggle-button` parked in the
+topbar's corner square. The topbar is `position: relative` at `--z-chrome` (measured
+`200`) and the toggle sat at `--z-dropdown` (`120`) — inside the topbar's own box, the
+opaque bar paints *above* it, so on a phone the collapse button in the screenshot's
+corner existed in the DOM, was measured on screen, and was painted over: nothing to
+press. A control the user is told to press has to live in the layer that owns that
+corner, so the topbar renders `renderMainFileToggle()` unconditionally
+(`{showFilePanelToggle && renderMainFileToggle()}`, no `!isMobile &&`), the overlay is
+deleted from the sheet, and the two reserved lanes that used to keep its square clear —
+`.app-topbar--panel-closed { padding-right: 52px }` and the tab strip's
+`padding-right: 52px` — are gone with it. A coarse pointer gets a 44px box on
+`.app-topbar .main-file-toggle`; the installed-PWA safe-area inset moves the *bar*, and
+the control rides with it. `e2e/panel-collapse.mjs` measures it at 390 and 1280: the
+button is in the bar, in flow, inside the bar's vertical band, in its right corner, and
+`document.elementFromPoint` at its centre comes back as the button (that is the
+paint-order regression, caught where it happened). The panel's own `Hide workspace` in
+`.right-panel-tab-strip` is the close control while the panel covers the bar.
+
+**The panel's columns are measured before they are trusted.** The narrow-panel rule
+(`fileTreeNarrow`, auto-collapsing the file tree while a file is being viewed) read
+`panelBodyWidth > 0 && …` — and a dev-mode mount answers that test with `0`:
+`panelBodyRef` is a callback ref, StrictMode runs its cleanup (which disconnects the
+`ResizeObserver` and never re-fires it at the same size), and the width stays at the
+initial `0`. An unmeasured panel read as a wide one, the tree kept its 300px column of
+a 538px panel, the Markdown outline's fixed 268px `flex: none` column took the
+remaining 240px, the document's column fell to **0**, and Monaco mounted 0 wide — every
+character on a line of its own, in an editor that never re-lays out because its box
+never changes size again. That is the user's "`npm run dev` shows an empty file,
+`npm start` is fine": the dev server's first route compile keeps the file's read (and
+the panel's layout) in that unmeasured window, a production build answers it in
+milliseconds. Two rules, both pinned: `panelMeasuredWidth = panelBodyWidth ||
+rightPanelWidth` (the resizer's width is known at the first render, so the test never
+answers from a measurement that has not happened), and `.file-toc { max-width: 45% }`
+(the outline is a guest in the document's row and can never own it).
+`e2e/editor-layout.mjs` measures the row, the outline's share, the document's column,
+the Monaco box, and the editor's own text — a file whose words read as words is the
+proof the layout is not collapsed.

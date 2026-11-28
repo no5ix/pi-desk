@@ -2359,7 +2359,18 @@ export function AppShell() {
   // A narrow panel collapses the tree only while something is being viewed;
   // with nothing open the tree is the panel's whole content. The preference
   // (fileTreeOpen) is untouched, so a wider panel brings the tree back.
-  const fileTreeNarrow = panelBodyWidth > 0 && panelBodyWidth < FILE_TREE_AUTO_COLLAPSE_WIDTH;
+  //
+  // An unmeasured panel is not a wide one. The measurement comes from a
+  // ResizeObserver on the panel body, and a dev-mode mount runs the ref's cleanup
+  // (which disconnects the observer and leaves the width at 0) before its second
+  // effect re-attaches it. With the width read as 0 the tree kept its 300px column in
+  // a 538px panel, the document's column fell to 240px, the Markdown outline's fixed
+  // 268px column took all of that, and Monaco mounted 0 wide — every character on a
+  // line of its own, which reads as an empty file, in an editor that never re-lays
+  // out because its box never changes size again. The panel's own resizer width is
+  // known at the first render, so the narrow test answers before any measurement.
+  const panelMeasuredWidth = panelBodyWidth || rightPanelWidth;
+  const fileTreeNarrow = panelMeasuredWidth > 0 && panelMeasuredWidth < FILE_TREE_AUTO_COLLAPSE_WIDTH;
   const [fileTreeNarrowSeen, setFileTreeNarrowSeen] = useState(fileTreeNarrow);
   if (fileTreeNarrowSeen !== fileTreeNarrow) {
     setFileTreeNarrowSeen(fileTreeNarrow);
@@ -3291,7 +3302,20 @@ export function AppShell() {
             </div>
           )}
           {!isMobile && renderProjectTrustWarning(false)}
-          {!isMobile && showFilePanelToggle && renderMainFileToggle()}
+          {/*
+           * The workspace toggle is one in-flow topbar control on every width, phone
+           * included. The phone used to get a `position: fixed` toggle of its own,
+           * parked in this band's square: `.app-topbar` is z-index 200 (its cards hang
+           * over the conversation's floating controls) with an opaque background, while
+           * that control sat at `--z-dropdown` (120) inside the topbar's 48px band, so
+           * the reserved 52px lane was empty and the control was unclickable — measured:
+           * `elementFromPoint` at its centre returned the topbar, on a phone, in the
+           * corner the user is told to press.
+           * In flow, the control is laid out by the band that shows it, so no stacking
+           * context can hide it, and a CSS breakpoint can never disagree with a JS one
+           * about which control exists.
+           */}
+          {showFilePanelToggle && renderMainFileToggle()}
           {/* Top panel dropdown — shared, only one active at a time */}
           {topPanelPop.mounted && shownTopPanel && topPanelPos && (
             <div
@@ -3756,27 +3780,13 @@ export function AppShell() {
         </div>
       </div>
 
-      {/* Mobile keeps this fixed toggle (the desktop topbar renders its own);
-          rendering both on desktop stacks two overlapping icons whose clicks
-          intercept each other. Scheduled keeps it available because closing
-          that page must not strand an open mobile overlay. */}
-      {isMobile && showFilePanelToggle && (
-        <button
-          type="button"
-          className={`right-panel-toggle-button${rightPanelOpen ? " is-open" : ""}`}
-          onClick={handleRightPanelToggle}
-          aria-controls="file-panel"
-          aria-expanded={rightPanelOpen}
-          title={rightPanelOpen ? translate("workspace.hidePanel") : translate("workspace.showPanel")}
-          aria-label={rightPanelOpen ? translate("workspace.hidePanel") : translate("workspace.showPanel")}
-          aria-pressed={rightPanelOpen}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3" y="3" width="18" height="18" rx="2" />
-            <line x1="15" y1="3" x2="15" y2="21" />
-          </svg>
-        </button>
-      )}
+      {/*
+        The panel's way in is the topbar's own control (see `renderMainFileToggle`),
+        on a phone as on a desktop. The strip's `×` (`right-panel-close-button`) stays
+        the way out whenever the panel covers the topbar: full width on a desktop, and
+        on a phone the panel overlay always covers it. Scheduled keeps the toggle
+        available because closing that page must not strand an open mobile overlay.
+      */}
 
       <div
         aria-hidden="true"

@@ -197,6 +197,12 @@ interface Props {
   onSave?: () => void;
   readOnly?: boolean;
   wordWrap?: boolean;
+  /** True while the file's first read is in flight, so its text is not known yet. The
+   * viewer's placeholder is an empty string in that window; copying it over a buffer
+   * that already had the file shows a blank editor, and the copy is dirty by this
+   * component's own rule — an unsaved mark on text nobody typed, with a Save that would
+   * write an empty file over the real one. */
+  loading?: boolean;
   /** Line to reveal and focus, for a blame jump. */
   revealLine?: number;
   /** Keeps the panel's scroll position across a tab switch. */
@@ -211,6 +217,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   onSave,
   readOnly = false,
   wordWrap = false,
+  loading = false,
   revealLine,
   onScroll,
   minHeight = 240,
@@ -225,6 +232,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const [ready, setReady] = useState(false);
   onChangeRef.current = onChange;
   onSaveRef.current = onSave;
+  // Read by effects that must not write the buffer, without those effects re-running
+  // when the flag changes.
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
 
   const language = useMemo(() => languageForPath(filePath), [filePath]);
 
@@ -354,6 +365,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     const editor = editorRef.current;
     const model = editor?.getModel();
     if (!editor || !model || modelFileRef.current !== filePath) return;
+    if (loadingRef.current) {
+      // The file's text has not arrived: `value` is the viewer's placeholder, not the
+      // file. Monaco's model keeps what it has — usually nothing, because the model was
+      // made from the same placeholder — and the read's answer re-runs this effect.
+      return;
+    }
     const current = model.getValue();
     if (current === value) return;
     const position = editor.getPosition();

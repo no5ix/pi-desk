@@ -77,6 +77,33 @@ generated theme alone does not win that element.
 Regenerate after touching the script:
 `node scripts/build-ayu-monokai.mjs`.
 
+### The editor's box, and a read that has not answered
+
+Monaco measures the box it is mounted in, and re-measures only when that box
+changes. Two rules keep the editor from being handed a box that shows no file.
+
+- **The box has a width.** Every column of the right panel is a measured quantity,
+  and a measurement that has not happened is not a width. `app/native-theme.css`
+  caps the Markdown outline at 45% of the document's row, and `AppShell.tsx`
+  answers the narrow-panel test with `panelBodyWidth || rightPanelWidth` — the
+  resizer's width exists at the first render, while the panel body's
+  `ResizeObserver` can be a frame late (a dev-mode mount runs the callback ref's
+  cleanup, which disconnects it). Left as `0`, the panel read as wide: the file tree
+  kept its 300px column of a 538px panel, the outline's fixed 268px column took the
+  remaining 240px, the document's column fell to nothing, and Monaco mounted 0 wide
+  — every character on a line of its own, which reads as a file with no content in
+  it, in an editor that never re-lays out because its box never changes size again.
+  A dev server's first compile of a route keeps a file's read inside exactly that
+  window, which is why `npm run dev` showed empty files and `npm start` did not.
+  `e2e/editor-layout.mjs` measures the row, the outline's share, the document's
+  column, the Monaco box, and the editor's own text: words that read as words.
+- **A read in flight writes nothing.** While a file's first read is in flight the
+  viewer's content is an empty placeholder, and `CodeEditor`'s `loading` prop says
+  so. Copying that placeholder over a buffer is a blank editor for a file that has
+  content — and by the buffer-diffing rule a blank that *dirty*: the tab wears an
+  unsaved mark for text nobody typed, and Save would write an empty file over the
+  real one. `components/code-editor-loading.test.mjs` pins it.
+
 ## Light theme
 
 Ayu Monokai is a dark theme; the light palette is derived on the same roles
