@@ -9,6 +9,64 @@ the panel reads, i18n, docs) is read by that test's subject. Recorded as an obse
 for the next run, not as a blocker of this work; the baseline run at `6d17757c` did not
 show it, so it is timing-sensitive rather than absent.
 
+## 2026-11-28 — the reported thinking `HTTP 404` is not reproduced (open)
+
+The report: clicking a thinking block in the chat sometimes shows `HTTP 404` in the
+card. The card's text is `components/MessageView.tsx`'s `HTTP ${response.status}` from
+the entry route, so the request went out with a session id and an entry id and the
+route answered "no such entry".
+
+What was measured, and what it showed:
+
+- Every deferred thinking block of 60 session files was fetched through the real route
+  with `?deferThinking=1`: **1582 blocks, 0 non-200**.
+- A live run started through `POST /api/agent/new` (`type: "prompt"`, thinking high) and
+  polled with `GET /api/sessions/[id]` + the entry route: all 200; the run finished
+  before the polling path had thinking blocks to read, so the live window was not
+  covered. A browser run that sends a prompt through the composer and clicks every
+  thinking card (streaming, after the run, after a reload) reached **0 thinking cards**
+  with the configured local model, so that path is not covered either.
+- The client's invariant (`entryIds[i]` parallel to `messages[i]`, an unknown id is
+  `""`, and the sliding window drops ids with their rows, `hooks/useAgentSession.ts`)
+  holds in the code that owns it, and the route reads the live wrapper before the file
+  (`lib/session-entry-read.ts`), so the not-yet-flushed session is already on the
+  wrapper's side of that boundary.
+
+What was done without the reproduction, and why it is defensible: a 404 is now retried
+once after 400 ms — the flush of a brand-new session is the one window that explains a
+404 against an entry the stream named — and a card that stays empty says
+"Thinking content unavailable" in words. `e2e/thinking-deferred-404.mjs` pins all three
+shapes. The code the user photographed is gone from that card; the cause is not proven.
+The next step, if it comes back: a machine where it happens, with the card's
+`sessionId`/`entryId` (the DevTools request line names both) and the session file open
+beside it.
+
+## 2026-11-28 — six e2e checks fail at the base commit (not this batch)
+
+`git worktree add --detach /tmp/pi-wt-base bd7202b1`, this tree's `node_modules`
+symlinked, then `node e2e/<name>.mjs` — each fails at `bd7202b1` with the same message
+as in the working tree, so none is a regression of this batch:
+
+| check | the assertion, at the base SHA |
+|---|---|
+| `e2e/composer-expand.mjs`, `e2e/composer-ios.mjs` | "the composer ships `flexDirection: compact ? "column" : "row",`; the fixture must mirror it" — the fixture mirrors a literal that left `ChatInput.tsx` |
+| `e2e/scroll-to-bottom-disc.mjs` | "webkit dark: the disc reads what is behind it (over ink 37 vs over the page 31)" |
+| `e2e/composer-outbox.mjs`, `e2e/composer-device-copies.mjs` | "Reasoning and tools are in the row at 12px: []" — the row has carried no such control since the `+` hub took them |
+| `e2e/git-panel.mjs` | "phone: a finger gets 132×28 on `.right-panel-tab-strip .file-tab--git` (36 required)" |
+| `e2e/thinking-latest.mjs` | "B took over: A closed itself and B is open" — `{"0":"0","1":"01","2":"0"}`, expected `{"0":"0","1":"00","2":"1"}` |
+
+Three unit checks fail at `bd7202b1` by name and are left as they were:
+"the bar opens from the toolbar's corner, and closes from its own"
+(`components/FileViewer.toc.test.mjs`), "every composer menu goes through the helper"
+and "a server render falls back to the plain anchoring"
+(`lib/composer-panel-placement.test.mjs`).
+
+`components/AppShell.git-panel.test.mjs` had the same kind of staleness and is fixed in
+this batch: the assertion asked for `Tab \|\| null` where `AppShell.tsx` writes
+`Tab \| null`, and for `aria-controls="git-panel"` in `AppShell.tsx` after the control
+moved into the panel's tab strip — the region's own promise (`id="git-panel"
+role="region"`) is now checked in `GitPanel.tsx`, where it is made. 12/12.
+
 ## The reported `ready_timeout` is not reproduced (open)
 
 The report: `npm run dev` healthy, and

@@ -110,6 +110,34 @@ Ayu Monokai is a dark theme; the light palette is derived on the same roles
 (paper, ink, and the accents darkened for the light surface). Roles that have no
 light equivalent keep their names, so nothing in the app branches on the theme.
 
+## Markdown in the `Edit` panel
+
+The `Edit` panel shows the same document as `Source` and `Preview`, so the reading
+aids must carry over. Two of them cannot come from token colours:
+
+- **The heading ladder.** Monaco gives every markdown heading the same token
+  (`keyword.md`), so a per-level colour has to be drawn from the text.
+  `lib/editor/markdown-headings.ts` reads the levels off the model — ATX `#` to
+  `######`, one setext level one — and skips fenced blocks, where a `#` is shell
+  comment, not a heading. `components/CodeEditor.tsx` paints the lines with Monaco
+  line decorations (`.editor-heading-1` … `.editor-heading-6`) and repaints on
+  every content change.
+- **Inline code.** In markdown, Monaco reports a `` `code` `` span in the `variable`
+  scope, and the palette paints `variable` in the default ink (that is right for a
+  program's variables). Markdown gets its own rules in the generator: `variable.md`
+  takes `--code-code`'s green — the ink the Source panel's Prism sheet and the
+  Preview give `code` — and `string.target.md` takes the link blue. A fenced block's
+  body stays `string`, as it is in the other views.
+- **The outline is the same ladder.** The six inks are `--heading-level-1` …
+  `--heading-level-6`, declared in both theme blocks of `app/native-theme.css`, and
+  the outline's rows (`.file-toc-row.is-level-N .file-toc-text`) and the editor's
+  heading lines read them from the same place. A reader who follows an outline entry
+  into the editor finds the same colour on the heading.
+
+A browser check has one trap here: the app's Monaco build names token classes a hash
+(`mtk16` today, not `variable.md`), so ink is selected by the painted text, never by a
+token class that moves between builds.
+
 ## Checking it
 
 - `node --test lib/ayu-palette.test.mjs` — the structure: role tokens declared
@@ -122,6 +150,14 @@ light equivalent keep their names, so nothing in the app branches on the theme.
   real `FileViewer` in preview / source / Monaco modes for Markdown, TypeScript,
   JSON, CSS and HTML, measures the ink a browser paints, and writes screenshots
   and a report to `test-results/e2e-theme/`.
+- `node --experimental-strip-types --test lib/editor/markdown-headings.test.mjs` —
+  the ladder's reader: six ATX levels, the setext one, a fence's `#` left out, a
+  fence reopened after a `#` inside it.
+- `node e2e/markdown-editor-ink.mjs` (in `npm run test:e2e`) — the real `FileViewer`
+  in the `Edit` view with real Monaco: the six heading levels painted in the six
+  palette inks, the fence's `#` not among them, an inline code span in the code
+  green, the outline's six rows in the same six inks. A flattening pass (one ink
+  everywhere) must show one colour, so the check is known to see the ladder.
 
 ```
 app/native-theme.css                      palette blocks + .markdown-body + the file panel's scope
@@ -131,6 +167,10 @@ scripts/build-ayu-monokai.mjs             the generator
 vendor/ayu-monokai/Ayu Monokai-color-theme.json  the vendored theme (license: public/THIRD_PARTY_NOTICES.txt)
 components/FileViewer.tsx                 CodeReadView picks the Markdown sheet; the diff rows paint by class
 components/MermaidBlock.tsx               CodeBlock, the fenced block in chat and the preview
+components/CodeEditor.tsx                the Edit view's heading decorations
+lib/editor/markdown-headings.ts           the heading levels, read from the text
 lib/ayu-palette.test.mjs                  the palette as a system
+lib/editor/markdown-headings.test.mjs     the ladder's reader
+e2e/markdown-editor-ink.mjs / .fixture.jsx  the ladder and inline code, painted
 e2e/ayu-theme.mjs / e2e/ayu-theme.fixture.jsx  the palette as a picture
 ```

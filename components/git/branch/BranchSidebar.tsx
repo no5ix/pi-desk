@@ -16,6 +16,7 @@ import {
   GitTextInput,
   useGitMenu,
   type GitMenuItem,
+  type GitMenuPoint,
   type GitMenuState,
 } from "../git-ui";
 import {
@@ -387,7 +388,7 @@ export function BranchSidebar({
                 worktreePaths={worktreePaths}
                 onOpen={() => onSelect(identity(item.row as GitBranchRow, (item.row as GitBranchRow).info.fullRef))}
                 onFavorite={() => toggleFavorite("local", item.row.name)}
-                onMenu={(anchor) => open(anchor, branchMenu(item.row as GitBranchRow, anchor))}
+                onMenu={(anchor, point) => open(anchor, branchMenu(item.row as GitBranchRow, anchor), point)}
               />
             ),
           )}
@@ -418,7 +419,7 @@ export function BranchSidebar({
                 worktreePaths={worktreePaths}
                 onOpen={() => onSelect(identity(item.row as GitBranchRow, (item.row as GitBranchRow).info.fullRef))}
                 onFavorite={() => toggleFavorite("remote", item.row.name)}
-                onMenu={(anchor) => open(anchor, branchMenu(item.row as GitBranchRow, anchor))}
+                onMenu={(anchor, point) => open(anchor, branchMenu(item.row as GitBranchRow, anchor), point)}
               />
             ),
           )}
@@ -454,7 +455,7 @@ export function BranchSidebar({
                 <GitRowMenuButton
                   label={t("git.rowMenu")}
                   items={tagMenu(tag.name, tag.targetCommitHash)}
-                  onOpen={(anchor) => open(anchor, tagMenu(tag.name, tag.targetCommitHash))}
+                  onOpen={(anchor, _items, point) => open(anchor, tagMenu(tag.name, tag.targetCommitHash), point)}
                 />
               </div>
             ))}
@@ -571,7 +572,7 @@ function BranchRowView({
   worktreePaths: string[];
   onOpen: () => void;
   onFavorite: () => void;
-  onMenu: (anchor: Element) => void;
+  onMenu: (anchor: Element, point?: GitMenuPoint) => void;
 }) {
   const { t } = useI18n();
   const info = row.info;
@@ -623,7 +624,7 @@ function BranchRowView({
         label={t("git.rowMenu")}
         disabled={busy}
         items={[]}
-        onOpen={(anchor) => onMenu(anchor)}
+        onOpen={(anchor, _items, point) => onMenu(anchor, point)}
       />
     </div>
   );

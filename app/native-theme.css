@@ -1342,6 +1342,17 @@
   --heading-4: var(--md-heading);
   --heading-5: var(--md-heading);
   --heading-6: var(--md-heading);
+  /* The heading's LEVEL, as an ink. The reading surfaces above keep one ink,
+     because a long document read at six hues is tiring. The surfaces that name
+     a level — the outline's rows, the editor's heading lines — carry these,
+     where the hue is the level and the row is one line long. One palette for
+     both themes, darkened here for a light page. */
+  --heading-level-1: #b25e00;
+  --heading-level-2: #b300b4;
+  --heading-level-3: #1f8a1f;
+  --heading-level-4: #3b3bbf;
+  --heading-level-5: #c81e38;
+  --heading-level-6: #7a6f3a;
   --scroll-thumb: rgba(110, 110, 110, 0.3);
   /* Syntax colours (lib/code-theme.ts). Every entry is the Ayu Monokai hue of
      the role, darkened for a light page: the same seven roles as the dark
@@ -1513,6 +1524,16 @@ html.dark {
   --heading-4: var(--md-heading);
   --heading-5: var(--md-heading);
   --heading-6: var(--md-heading);
+  /* The heading's LEVEL, as an ink — see the light block: one ink for the
+     reading surfaces, the level's own hue wherever a row names the level.
+     The measured hues of the six-level scale, with the indigo lifted so the
+     level 4 ink carries its weight on the dark canvas. */
+  --heading-level-1: #f5a005;
+  --heading-level-2: #ec11ed;
+  --heading-level-3: #1dc61c;
+  --heading-level-4: #6f6fe8;
+  --heading-level-5: #ec2644;
+  --heading-level-6: #9a8d56;
   --scroll-thumb: rgba(169, 169, 169, 0.3);
   /* Syntax colours (lib/code-theme.ts), the Ayu Monokai palette exactly as
      vendor/ayu-monokai/Ayu Monokai-color-theme.json names it, and as
@@ -13248,9 +13269,39 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   color: var(--text-muted);
 }
 
-/* Prose scrolling under the composer fades out instead of being cut. */
+/* Prose scrolling under the composer fades out instead of being cut.
+
+   The band is an overlay: it spans the chat column's whole width, from the
+   composer up over the live "Edited files" card. A wheel is not a click, and a
+   reader whose pointer sits in the empty margin beside those cards is aiming at
+   the conversation — a band that keeps the wheel leaves a dead zone as tall as
+   itself, where nothing moves. The band's own box holds nothing to press: every
+   control is a child of it, and the children keep the pointer. */
 .chat-composer-overlay {
   background: var(--bg);
+  pointer-events: none;
+}
+.chat-composer-overlay > * {
+  pointer-events: auto;
+}
+
+/* The live card's row spans the column and centres the card; the margin beside
+   the card belongs to the chat, as the space beside a message row does. */
+.chat-live-files {
+  pointer-events: none;
+}
+.chat-live-files-inner {
+  pointer-events: auto;
+}
+
+/* The composer's shell is the same full-width band and paints the band's
+   background; the card, the rows and the menus under it take the pointer, the
+   margins under them scroll the chat. */
+.chat-input-shell {
+  pointer-events: none;
+}
+.chat-input-shell > * {
+  pointer-events: auto;
 }
 
 .chat-composer-overlay::before {
@@ -15795,13 +15846,16 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   max-width: 92px;
 }
 
+/* The switcher's menu is a window-level popover, not a box inside the panel. The
+   panel and the right panel above it both clip, and a 280px menu clipped at the
+   panel's own edge cut every project name to a stem ("auto…", "pi-desk-br…"). Its
+   width is the rows' width and its cap is the screen, so a name reads whole. */
 .git-repo-menu {
-  position: absolute;
-  z-index: 40;
-  top: calc(100% + 4px);
-  left: 0;
-  width: 280px;
-  max-height: 320px;
+  position: fixed;
+  z-index: 70;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: min(70vh, 420px);
   overflow-y: auto;
   padding: 4px;
 }
@@ -17507,12 +17561,32 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 .file-toc-row.is-level-1 .file-toc-text {
-  color: var(--text);
+  color: var(--heading-level-1);
   font-weight: var(--fw-medium);
 }
 
+/* The outline names a heading's level in two ways: its indentation, and its
+   ink. Six rows a screen, one line each — the hue the reading surfaces refuse
+   is what tells the levels apart here, and it is the same ink the editor's own
+   heading lines wear. */
+.file-toc-row.is-level-2 .file-toc-text { color: var(--heading-level-2); }
+.file-toc-row.is-level-3 .file-toc-text { color: var(--heading-level-3); }
+.file-toc-row.is-level-4 .file-toc-text { color: var(--heading-level-4); }
+.file-toc-row.is-level-5 .file-toc-text { color: var(--heading-level-5); }
+.file-toc-row.is-level-6 .file-toc-text { color: var(--heading-level-6); }
+
 /* The depth of a heading is its indentation: the outline is read as a tree. */
 .file-toc-row.is-level-2 { padding-left: 20px; }
+/* The Edit panel's headings. Monaco's Markdown tokenizer names every `#` heading
+   `keyword.md`, so the level cannot come from a token rule and `CodeEditor`
+   paints it as a decoration over the line. The theme's own ink rides on a `mtk*`
+   class injected after this sheet, so the level's ink has to outrank it. */
+.editor-heading-1 { color: var(--heading-level-1) !important; }
+.editor-heading-2 { color: var(--heading-level-2) !important; }
+.editor-heading-3 { color: var(--heading-level-3) !important; }
+.editor-heading-4 { color: var(--heading-level-4) !important; }
+.editor-heading-5 { color: var(--heading-level-5) !important; }
+.editor-heading-6 { color: var(--heading-level-6) !important; }
 .file-toc-row.is-level-3 { padding-left: 30px; }
 .file-toc-row.is-level-4 { padding-left: 40px; }
 .file-toc-row.is-level-5 { padding-left: 50px; }

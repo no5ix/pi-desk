@@ -1,3 +1,143 @@
+# PROGRESS — merged: `wt/ui-enhancement` into `fix/agent-stream-readiness-liveness`
+
+Merge of `371140dd` into `f1ce6d12` (the two branches met at `bd7202b1`: 7 commits in,
+9 out). All sections below are kept as history: the merged branch's five UI fixes, then
+this branch's phone panel control, the port-picking launchers and the panel's
+connection budget, then the stream's readiness work.
+
+## What the merge touched
+
+- **Conflicts: the four journals only** (`PLAN.md`, `PROGRESS.md`, `DECISIONS.md`,
+  `BLOCKERS.md`), each a "new section at the top of the file" on both sides. Every entry
+  from both branches is kept; the merged branch's sections are labelled with their branch
+  and base SHA.
+- **The code merged clean**, including the twelve files both branches edited
+  (`app/native-theme.css`, `components/CodeEditor.tsx`, `components/git/git-ui.tsx`,
+  `components/git/branch/BranchSidebar.tsx`, `components/AppShell.git-panel.test.mjs`,
+  the docs). Git resolved them; the checks below re-measure the result.
+
+## Verification of this merge (measured on the merged tree)
+
+- `node_modules/.bin/tsc --noEmit` → **rc 0**.
+- `npx eslint` over the nine merged JS/TS sources (`CodeEditor`, `GitPanel`,
+  `MessageView`, `git-ui`, `BranchSidebar`, `CommitPanel`, `CommitDetail`, `LogPanel`,
+  `lib/editor/markdown-headings.ts`) → **0 errors**, 16 warnings, all of them the
+  pre-existing `react-hooks/incompatible-library` note on TanStack's `useVirtualizer`.
+- The focused unit sweep — `components/AppShell*.test.mjs`, `components/git/*.test.mjs`,
+  `components/FileViewer.toc.test.mjs`, `components/ChatWindow.scroll-anchor.test.mjs`,
+  `lib/ayu-palette.test.mjs`, `lib/deferred-message-content.test.mjs`,
+  `lib/composer-panel-placement.test.mjs`, `lib/app-events/bus.test.mjs`,
+  `lib/fetch-timeout.test.mjs`, `lib/agent-event-connection.test.mjs`,
+  `scripts/ui-menu-consistency.test.mjs`, `scripts/fork-extractions.test.mjs`,
+  `scripts/upstream-css-baseline.test.mjs` — **201 tests, 198 pass, 3 fail**. The three
+  names are identical at the pre-merge tip `f1ce6d12` (detached worktree at that SHA,
+  this tree's `node_modules` symlinked: 15 pass, 3 fail): "the bar opens from the
+  toolbar's corner, and closes from its own", "every composer menu goes through the
+  helper", "a server render falls back to the plain anchoring". Pre-existing on both
+  parents, recorded in `BLOCKERS.md`; the merge introduces no unit failure and repairs
+  none.
+- `node --experimental-strip-types --test lib/editor/*.test.mjs` → **15/15**.
+- The merged areas' browser checks — `e2e/git-menu-alignment.mjs`,
+  `e2e/markdown-editor-ink.mjs`, `e2e/composer-wheel-passthrough.mjs`,
+  `e2e/thinking-deferred-404.mjs`, `e2e/ayu-theme.mjs`, `e2e/git-tab.mjs` — all
+  **exit 0**.
+- Structural checks on the merged tree: no conflict marker anywhere
+  (`git diff --check` clean); `app/native-theme.css` braces balance (depth ends 0,
+  never negative) with both branches' rules present and no property re-declared; the
+  twelve overlap files carry both sides' hunks (each verified against both parents with
+  `git diff HEAD` / `git diff MERGE_HEAD`); `package.json` parses and its `test:e2e`
+  list is the union of both parents' checks — 45 entries, none lost from either side.
+- The full `node --test` suite was not run: this is a Level 1 routine merge (docs plus
+  five self-contained UI fixes, no SDK, dependency, security, stream-protocol, or
+  fork-ownership boundary crossed). Both parents had recorded their own suite results
+  before the merge.
+
+# PROGRESS — merged from `wt/ui-enhancement` (base `bd7202b1`)
+
+## 2026-11-28 — five UI fixes from the screenshots (wt/ui-enhancement, base bd7202b1)
+
+**What is done.**
+
+1. **The repo switcher's menu is the window's.** `components/GitPanel.tsx` places the
+   menu `position: fixed` from the header's repo button, `width: max-content`,
+   `max-width: calc(100vw - 16px)`, clamped into the viewport, closed by Escape and by
+   a pointerdown outside. `.git-repo-menu` in `app/native-theme.css` lost the panel-wide
+   `width: 280px` / `max-height: 320px` box.
+2. **Row menus follow the pointer.** `pointerFrom(event)` and a pointer argument on
+   `anchorTo(...)` (`components/git/git-ui.tsx`); `BranchSidebar`, `CommitPanel`,
+   `LogPanel`, `CommitDetail` pass the click's point. A click the keyboard synthesised
+   (`detail === 0`) keeps the row's left edge.
+3. **A thinking card's 404 is a retry, then words.** `components/MessageView.tsx`:
+   `requestThinkingContent` + `ThinkingEntryMissingError`, one retry after
+   `THINKING_RETRY_DELAY_MS` (400 ms), `i18n.thinkingUnavailable` for a 404 that
+   stays, `HTTP <status>` kept for every other status.
+4. **The composer band lets the wheel through.** `.chat-composer-overlay`,
+   `.chat-live-files`, `.chat-input-shell` are `pointer-events: none` in
+   `app/native-theme.css`; `.chat-composer-overlay > *`, `.chat-live-files-inner`,
+   `.chat-input-shell > *` take the pointer back.
+5. **The `Edit` panel's markdown ink.** `scripts/build-ayu-monokai.mjs` adds
+   `variable.md` (the Source panel's code green) and `string.target.md` (the link
+   blue); `lib/editor/markdown-headings.ts` reads the heading levels from the text
+   (ATX 1–6, setext 1, fenced blocks skipped); `components/CodeEditor.tsx` paints them
+   as line decorations `.editor-heading-1…6`; `--heading-level-1…6` in both theme
+   blocks of `app/native-theme.css` drive the editor lines and the outline rows
+   (`.file-toc-row.is-level-N .file-toc-text`).
+
+**New checks** (all registered in `package.json`'s `test:e2e`, except the parser):
+`e2e/composer-wheel-passthrough.mjs`, `e2e/markdown-editor-ink.mjs`,
+`e2e/thinking-deferred-404.mjs`, `lib/editor/markdown-headings.test.mjs`
+(run with `--experimental-strip-types`, which `npm test` already passes).
+
+**Evidence (commands run, from this worktree):**
+
+- `node_modules/.bin/tsc --noEmit` → rc 0.
+- `npm run lint` → 1 error, 46 warnings repo-wide; the one error is
+  `bin/worktree-port.js:3:26` (`require()`), which is not a file this task touched.
+  `npx eslint` over the changed files: 0 errors.
+- `node e2e/composer-wheel-passthrough.mjs` → pass. Its last pass hands the pointer
+  back to the bands and requires all four margins to be dead.
+- `node e2e/markdown-editor-ink.mjs` → pass (six heading colours, the fence's `#`
+  excluded, inline code `rgb(170, 217, 76)`, the outline's six rows on the same inks;
+  the flattening pass paints one colour everywhere).
+- `node e2e/thinking-deferred-404.mjs` → pass (404-then-200 shows the reasoning after
+  2 requests; 404 forever shows "Thinking content unavailable" and no code; 500 keeps
+  "HTTP 500").
+- `node e2e/git-menu-alignment.mjs`, `node e2e/git-tab.mjs`, `node e2e/ayu-theme.mjs`,
+  `node e2e/chat-scroll-anchor.mjs`, `node e2e/turn-files-animation.mjs` → pass.
+- `node --test components/AppShell.git-panel.test.mjs` → 12/12.
+- `node --test lib/ayu-palette.test.mjs` → 6/6.
+- `node --experimental-strip-types --test lib/editor/markdown-headings.test.mjs` → pass.
+- Against the dev server (`http://127.0.0.1:30146`): a wheel at the composer band's
+  left and right margins moved `.chat-scroll-container` −300px at each; the composer
+  still took the click and the typing.
+
+**Six e2e failures are baseline, not this batch** — each reproduces identically at
+`bd7202b1` (a detached worktree at the base SHA with this tree's `node_modules`):
+`composer-expand`, `composer-ios`, `scroll-to-bottom-disc`, `composer-outbox`,
+`composer-device-copies`, `git-panel`; `e2e/thinking-latest.mjs`'s handover assertion
+is baseline the same way. Details in BLOCKERS.md.
+
+**The last sweep, on the committed tree** (`b79ea49b`):
+`composer-wheel-passthrough`, `markdown-editor-ink`, `thinking-deferred-404`,
+`git-menu-alignment`, `git-tab`, `ayu-theme`, `chat-scroll-anchor`,
+`turn-files-animation` — all exit 0; `AppShell.git-panel.test.mjs`,
+`lib/editor/markdown-headings.test.mjs`, `lib/ayu-palette.test.mjs` — 24 tests, 0
+failures. `components/git/panel-reports.test.mjs` (9/9) was fixed after that sweep
+and measured on its own at `510fb568`.
+
+**The unit sweep over the touched areas** — `components/AppShell*.test.mjs`,
+`components/git/panel-reports.test.mjs`, `components/FileViewer.toc.test.mjs`,
+`components/ChatWindow.scroll-anchor.test.mjs`, `lib/editor/*.test.mjs`,
+`lib/ayu-palette.test.mjs`, `lib/deferred-message-content.test.mjs`,
+`lib/composer-panel-placement.test.mjs`, `scripts/ui-menu-consistency.test.mjs`,
+`scripts/fork-extractions.test.mjs` — ends 73 tests, 3 failures, all of them at the
+base SHA by name: "the bar opens from the toolbar's corner, and closes from its own",
+"every composer menu goes through the helper", "a server render falls back to the
+plain anchoring". A fourth, `panel-reports` (6) "a row's right click belongs to the
+browser", was this batch's: it pinned the branch row's ⋮ by a literal of the call
+that now carries a point, and it is updated with the signature (9/9).
+`AppShell.git-panel.test.mjs` went 10/12 at the base SHA and is 12/12 here.
+
 # PROGRESS — merged: `wt/rightsidebaricon-emptyfile` into `fix/agent-stream-readiness-liveness`
 
 Merge of `318f35d3` into `c0c2f513`. All three sections below are kept as history: this
@@ -429,7 +569,6 @@ test, not in a comment:
 - `scripts/web-logging.test.mjs` — its temp copy of the launchers cannot require
   `../bin/worktree-port.js`. Same: those paths are untouched.
 
-
 # PROGRESS — the phone's panel control, and the editor that showed an empty file
 
 Branch `wt/rightsidebaricon-emptyfile`, from `6d17757c`. The sections below are the
@@ -498,4 +637,3 @@ whole of the `npm run dev` versus `npm start` difference.
   flow, inside the bar's band, in its right corner, and a tap at its centre lands on
   the button) and `e2e/editor-layout.mjs` (the row, the outline's share, the
   document's column, the Monaco box, and the editor's text).
-

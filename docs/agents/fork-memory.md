@@ -156,6 +156,21 @@ Retrieval is the routes the collapsed cards already call:
 message: attachments are user entries), and the new
 `…/tool-result-content?blockIndex=N` for a tool result the payload budget cut.
 
+A collapsed card that fetches is a promise the page can lose, in one window. A session
+the server holds open answers from the wrapper's in-memory `SessionManager`
+(`readSessionEntryById`), and a brand-new session's file exists only once pi flushes
+it — so a card the stream painted a moment ago can name an entry that the file does not
+carry yet, and the route answers 404. The card used to print `HTTP 404`, which is the
+app quoting its own plumbing where the reader asked for reasoning. So
+`components/MessageView.tsx` treats a 404 as its own kind of news: the request is
+retried once after `THINKING_RETRY_DELAY_MS`, which crosses the flush, and a card that
+stays empty says `i18n.thinkingUnavailable` ("Thinking content unavailable") in the
+three languages. Any other status keeps its number — a 500 is a fact the reader can act
+on, and hiding it is the other way to lie. `e2e/thinking-deferred-404.mjs` drives the
+fixture's stub of the entry route in all three shapes (404-then-200, 404 forever, 500).
+The same shape lives beside it — `…/tool-result-image` and `…/tool-result-content` are
+read the same way and still surface their status; the thinking card is the one measured.
+
 ## A tool update is the growth, not the snapshot (Phase 7)
 
 A long shell command is the same string, re-sent, growing: at 20 updates a second

@@ -315,7 +315,7 @@ export function CommitDetail({
                     <GitRowMenuButton
                       label={t("git.rowMenu")}
                       items={fileMenu(file)}
-                      onOpen={(anchor) => open(anchor, fileMenu(file))}
+                      onOpen={(anchor, _items, point) => open(anchor, fileMenu(file), point)}
                     />
                   </div>
                 );

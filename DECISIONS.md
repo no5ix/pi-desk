@@ -1,3 +1,47 @@
+# DECISIONS
+
+## 2026-11-28 — five UI fixes from the screenshots (wt/ui-enhancement)
+
+- **The repo switcher's menu is a window-level popover, not a box inside the panel.**
+  The panel is a side card, roughly a third of a wide window; the menu's rows are project
+  and branch names, which are longer than that. The alternative — widening the panel, or
+  ellipsising names with a tooltip — keeps the list unreadable, and a tooltip is a second
+  gesture for information a list should carry. The cost is that the menu is now placed in
+  JS from the button and clamped by hand (`max-width: calc(100vw - 16px)`), the same
+  trade the composer's menus already make (`lib/composer-panel-placement.ts`).
+- **A mouse menu opens at the pointer; a keyboard menu opens at the row.** The row is the
+  right anchor when a key opened the menu, because the reader is reading the row. Under a
+  mouse the pointer is the anchor, because the hand is at the row's right end and a menu
+  400px away makes the eye hunt. Keyboard-synthesised clicks (`detail === 0`) are treated
+  as keys, so Enter on a focused row does not jump the menu to the cursor's stale
+  coordinates.
+- **The composer band is transparent to the wheel; its children keep the pointer.** The
+  band is the full width of the chat column with centred cards, so most of its area is
+  empty margin. `pointer-events: none` on the band and `auto` on the children is the
+  narrow fix; a JS wheel handler on the band was rejected (it would have to forward
+  inertial scrolling and would fight the composer's own drag targets), and shrinking the
+  band was rejected (its background paints the fade under the composer). The cost: a click
+  in the band's padding no longer reaches the composer's field.
+- **Per-level heading colour is a line decoration, not a token colour.** Monaco tokenizes
+  every markdown heading as `keyword.md`, so the token layer cannot know the level; the
+  level is read from the text (`lib/editor/markdown-headings.ts`) and painted with
+  decorations. The cost is a second pass over the document on every content change (the
+  model's own lines, fenced blocks tracked), and decorations that must out-rank Monaco's
+  injected token CSS — measured, not assumed, in `e2e/markdown-editor-ink.mjs`.
+- **The heading ladder's colours are named tokens (`--heading-level-1…6`), not six
+  literals in three places.** The editor, the outline and any later view read one pair of
+  theme blocks, in the palette's own rule that a component paints no colour.
+- **A 404 on the entry route is retried once, then spoken in words.** The alternative —
+  reproducing first — was tried (1582 route fetches, a live run, a browser run) and did
+  not produce the report. Retrying once crosses the one window that explains a 404
+  against an entry the stream named (a new session's flush); printing `HTTP 404` prints
+  plumbing. A 500 keeps its number, because that number is news.
+- **The baseline e2e failures are recorded, not repaired.** Six checks fail at the base
+  SHA with the same messages; fixing them means deciding, for each, whether the app moved
+  and the check is stale (the composer's `flexDirection` literal, the composer row's
+  Reasoning/tools) or the app regressed (the phone's Git tab height, the disc's
+  translucency, the thinking handover). That is a task of its own; this batch's rule is
+  that none of them is caused by this batch, and BLOCKERS.md carries the evidence.
 
 ## The app's page-wide news rides one stream, and one repository's Git watchers share one
 
@@ -564,7 +608,6 @@ strokes reference them. One palette, in the fork's stylesheet, per both themes.
   copy that reports itself incomplete is honest; the mirror's silently trimmed
   copy was what repainted a composer without the screenshots the user had just
   added.
-
 
 ## A finished run's title is read from the session that ran (missing notifications)
 

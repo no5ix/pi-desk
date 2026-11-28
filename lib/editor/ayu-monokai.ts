@@ -250,6 +250,14 @@ export const ayuMonokaiMonacoRules: EditorTokenRule[] = [
   {
     "token": "string.deleted",
     "foreground": "#F04747"
+  },
+  {
+    "token": "variable.md",
+    "foreground": "#AAD94C"
+  },
+  {
+    "token": "string.target.md",
+    "foreground": "#59C2FF"
   }
 ];
 

@@ -222,6 +222,31 @@ for (const [token, foreground] of Object.entries(ROLE_OVERRIDES)) {
   if (rule) rule.foreground = foreground;
 }
 
+/**
+ * Markdown, in the editor's own tokens.
+ *
+ * Monaco's Markdown tokenizer paints inline code (`npm ci`, a path in backticks)
+ * as `variable`, the scope every language shares — and the palette paints
+ * `variable` in the default ink. So the Edit panel showed a path or a command as
+ * plain text while the Source panel and the preview painted it in the palette's
+ * code green. The `.md` scope is the narrow fix: only Markdown's inline code
+ * moves, and the language's own variables stay the default ink.
+ *
+ * A heading is not in this table on purpose: Monarch spells every `#` heading,
+ * at every level, one `keyword.md`, so the level cannot come from a token rule.
+ * `lib/editor/markdown-headings.ts` reads the levels from the model and
+ * `CodeEditor` paints them with the palette's `--heading-level-N` ink.
+ */
+const MARKDOWN_ROLES = {
+  "variable.md": "#AAD94C",         // --md-inline-code: the Source panel's green
+  "string.target.md": "#59C2FF",    // --md-link: a {label} reference
+};
+for (const [token, foreground] of Object.entries(MARKDOWN_ROLES)) {
+  const rule = syntaxRules.get(token);
+  if (rule) rule.foreground = foreground;
+  else syntaxRules.set(token, { token, foreground });
+}
+
 /** Syntax colours for the token classes the read view (Prism/react-syntax-
  *  highlighter) and any CSS-only fallback use. Keyed by the token class name. */
 function scopeColor(scope) {

@@ -1,3 +1,67 @@
+# PLAN — merged: `wt/ui-enhancement` into the stream readiness branch
+
+Branch `fix/agent-stream-readiness-liveness`, merged from `wt/ui-enhancement`
+(`371140dd`, base `bd7202b1`) onto `f1ce6d12`. The sections below are the merged
+branches' plans, kept as history: the merged branch's five UI fixes from the
+screenshots, then this branch's phone panel control, the panel's connection budget
+and the port-picking launchers, then the stream's readiness plan.
+
+## Acceptance criteria for this merge
+
+1. **Implemented.** Every conflict is resolved by keeping both branches' content. The
+   code merged without conflict (the five fixes touch the Git panel, `git-ui`,
+   `MessageView`, `CodeEditor`, `native-theme.css`, the editor theme build); only the
+   four journals (`PLAN.md`, `PROGRESS.md`, `DECISIONS.md`, `BLOCKERS.md`) conflicted,
+   and each keeps both branches' entries.
+2. **Verified.** No conflict marker remains (`git diff --check` clean) and
+   `tsc --noEmit` is clean (rc 0). `npx eslint` over the nine merged JS/TS sources: 0
+   errors (16 pre-existing `useVirtualizer` warnings). The focused checks for the merged
+   areas pass: `e2e/git-menu-alignment`, `e2e/markdown-editor-ink`,
+   `e2e/composer-wheel-passthrough`, `e2e/thinking-deferred-404`, `e2e/ayu-theme`,
+   `e2e/git-tab` all exit 0; `lib/editor/*.test.mjs` 15/15; the wider unit sweep over the
+   merged and neighbouring areas is **201 tests, 198 pass, 3 fail** — the identical 3
+   names at the pre-merge tip `f1ce6d12`, measured in a detached worktree over the same
+   `node_modules`, so the merge introduces no failure. Evidence in `PROGRESS.md`.
+3. **Verified.** The merge is committed and pushed to
+   `origin/fix/agent-stream-readiness-liveness`.
+
+Selected verification level: **Level 1 — Routine** (docs plus five self-contained UI
+fixes; no dependency, SDK/API, security-boundary, stream-protocol, or fork-ownership
+change; the fork-ownership guard `scripts/fork-extractions.test.mjs` and the upstream CSS
+baseline both pass on the merged tree). Focused tests and the merged areas' e2e checks,
+not the full suite.
+
+# PLAN — five UI fixes from the screenshots (turns 6–15)
+
+Branch `wt/ui-enhancement`, base `bd7202b1` (verified with `git log -1` before the
+first edit). Worktree `/Users/lynx/Documents/github/pi-desk-worktrees/wt-ui-enhancement`.
+`node_modules` was hardlinked from `wt-editor-bug-fix` (the checkout had none).
+
+The ask, in the user's words, five items:
+
+1. The Git view's branch/repo picker: the panel's max width is the screen's; branch
+   and project names were cut off.
+2. The branch and commit context menus open near the mouse pointer.
+3. Clicking a chat "thinking" block sometimes shows `HTTP 404` instead of the thinking.
+4. In the chat, the wheel in the empty margins beside the "Edited files" panel does
+   nothing; it must scroll the conversation.
+5. In the file viewer's `Edit` panel: inline code (`/Users/…/desktop`, `npm ci`)
+   highlighted like `Source`/`Preview`; heading levels coloured per level, in the
+   editor and in the outline.
+
+Acceptance criteria (each marked as implemented / verified):
+
+| # | criterion | status |
+|---|---|---|
+| 1 | the repo menu is as wide as its rows need, never wider than the window; names unreadable nowhere; Escape and an outside click close it | implemented, verified by `components/AppShell.git-panel.test.mjs` (12) |
+| 2 | a mouse-opened row menu lands under the pointer and inside the window; a keyboard-opened one stays at the row's left edge | implemented, verified by `e2e/git-menu-alignment.mjs` |
+| 3 | a thinking card shows its reasoning; where the entry genuinely is not there, the card says so in words, never `HTTP 404` | implemented; the retry and the words are verified by `e2e/thinking-deferred-404.mjs`. The reported 404's root cause is **not reproduced** — see BLOCKERS.md |
+| 4 | the wheel in the composer band's margins scrolls the conversation; the composer, the live card and the `+`'s menus still take the pointer | implemented, verified by `e2e/composer-wheel-passthrough.mjs` and against the dev server |
+| 5 | the `Edit` panel paints inline code in the palette's code colour and the six heading levels in six colours, the outline repeats them, a fence's `#` is not a heading | implemented, verified by `e2e/markdown-editor-ink.mjs` and `lib/editor/markdown-headings.test.mjs` |
+
+Verification planned: the new checks, the surrounding e2e sweep, `tsc --noEmit`,
+`npm run lint`, and the baseline comparison of every failure at `bd7202b1`.
+
 # PLAN — merged: the phone's panel control into the stream readiness branch
 
 Branch `fix/agent-stream-readiness-liveness`, merged from `wt/rightsidebaricon-emptyfile`
