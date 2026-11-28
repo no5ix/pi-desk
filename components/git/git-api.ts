@@ -4,6 +4,24 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { openSharedEventStream } from "@/lib/scheduled-tasks/shared-stream";
 import { fetchWithDeadline, isRequestTimeout } from "@/lib/fetch-timeout";
 import { useI18n } from "@/hooks/useI18n";
+import type { BranchInfo, CherryPickState, MergeState, RemoteBranchGroup } from "@/lib/git/types";
+
+/**
+ * One slice of the server's initial snapshot: an answer, or git's own words
+ * about why not. `lib/git/commands.ts` builds these; the panel turns a failed
+ * slice into the view's own failure row.
+ */
+export type GitSliceResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { code: string; message: string; recovery?: string } };
+
+/** `getRebaseState`'s answer, as the panel and the banner read it. */
+export type GitRebaseState = {
+  isRebasing: boolean;
+  branchName?: string;
+  step?: number;
+  totalSteps?: number;
+};
 
 /**
  * The panel's transport: Branchshift's webview posted `{command, params,
@@ -210,7 +228,7 @@ export function useGitQuery<T>(
   target: GitTarget | null,
   command: string,
   params: Record<string, unknown> = {},
-  options: { enabled?: boolean; deps?: readonly unknown[] } = {},
+  options: { enabled?: boolean; deps?: readonly unknown[]; seed?: T | null } = {},
 ): {
   data: T | null;
   error: GitRequestError | null;
@@ -222,12 +240,14 @@ export function useGitQuery<T>(
 } {
   const { t } = useI18n();
   const [state, setState] = useState<{ data: T | null; error: GitRequestError | null; loading: boolean }>({
-    data: null,
+    data: options.seed ?? null,
     error: null,
-    loading: Boolean(options.enabled !== false && target),
+    loading: options.seed == null && options.enabled !== false && Boolean(target),
   });
   const [slow, setSlow] = useState(false);
   const requestRef = useRef(0);
+  /** A read the panel's snapshot already answered, per target + command + params. */
+  const seededRef = useRef<Set<string>>(new Set());
   const [tick, setTick] = useState(0);
   const paramsKey = JSON.stringify(params);
   const enabled = options.enabled !== false && Boolean(target);
@@ -244,6 +264,17 @@ export function useGitQuery<T>(
       return;
     }
     const request = ++requestRef.current;
+    const seedKey = `${target.cwd}\u0000${target.repoId ?? ""}\u0000${command}\u0000${paramsKey}`;
+    if (options.seed != null && !seededRef.current.has(seedKey)) {
+      // The panel's opening snapshot already answered this read. Taking it is the
+      // point: a view that mounts under the panel would otherwise ask for the
+      // same git answer a second time, in the same tick, behind the same six
+      // connections. A later refresh is a real read.
+      seededRef.current.add(seedKey);
+      setState({ data: options.seed, error: null, loading: false });
+      setSlow(false);
+      return;
+    }
     setState((current) => ({ ...current, loading: true }));
     setSlow(false);
     const timeoutMs = defaultGitCommandDeadlineMs(command);
@@ -271,6 +302,129 @@ export function useGitQuery<T>(
   const reload = useCallback(() => setTick((value) => value + 1), []);
   const setData = useCallback((value: T) => setState((current) => ({ ...current, data: value, error: null, loading: false })), []);
   return { ...state, slow, reload, setData };
+}
+
+/**
+ * One answer for everything the panel shows before the reader touches anything.
+ *
+ * The panel used to fire six `POST /api/git/execute` requests on mount, each of
+ * them resolving the repository again on the server. The snapshot is one request,
+ * local git only — no `fetch`, no remote — and each slice keeps its own failure
+ * row and its own retry, because one unreadable read is not a panel that shows
+ * nothing. The history, the tags, the worktrees and the working-tree changes stay
+ * with the view that asks for them: the header must not wait on a graph walk.
+ */
+export interface GitInitialState {
+  at: number;
+  repoId: string;
+  branches: GitSliceResult<BranchInfo[]>;
+  remoteBranches: GitSliceResult<RemoteBranchGroup[]>;
+  mergeState: GitSliceResult<MergeState>;
+  rebaseState: GitSliceResult<GitRebaseState>;
+  cherryPickState: GitSliceResult<CherryPickState>;
+  conflicts: GitSliceResult<string[]>;
+}
+
+export interface GitSliceView<T> {
+  data: T | null;
+  error: GitRequestError | null;
+  loading: boolean;
+  /** The panel's own refresh; a slice has no request of its own to retry. */
+  reload: () => void;
+  setData: (value: T) => void;
+}
+
+function sliceView<T>(slice: GitSliceResult<T> | undefined, loading: boolean, reload: () => void): GitSliceView<T> {
+  if (!slice) return { data: null, error: null, loading, reload, setData: () => undefined };
+  if (slice.ok) {
+    return { data: slice.data, error: null, loading: false, reload, setData: () => undefined };
+  }
+  return {
+    data: null,
+    error: new GitRequestError(slice.error.code, slice.error.message, slice.error.recovery),
+    loading: false,
+    reload,
+    setData: () => undefined,
+  };
+}
+
+export function useGitInitialState(
+  target: GitTarget | null,
+  options: { deps?: readonly unknown[] } = {},
+): {
+  data: GitInitialState | null;
+  error: GitRequestError | null;
+  loading: boolean;
+  /** The read is still running and has been for longer than `GIT_SLOW_READ_MS`. */
+  slow: boolean;
+  reload: () => void;
+  branches: GitSliceView<BranchInfo[]>;
+  remoteBranches: GitSliceView<RemoteBranchGroup[]>;
+  mergeState: GitSliceView<MergeState>;
+  rebaseState: GitSliceView<GitRebaseState>;
+  cherryPickState: GitSliceView<CherryPickState>;
+  conflicts: GitSliceView<string[]>;
+} {
+  const { t } = useI18n();
+  const [data, setData] = useState<GitInitialState | null>(null);
+  const [error, setError] = useState<GitRequestError | null>(null);
+  const [loading, setLoading] = useState(Boolean(target));
+  const [slow, setSlow] = useState(false);
+  const [tick, setTick] = useState(0);
+  const requestRef = useRef(0);
+  const deps = options.deps ?? [];
+  const translateRef = useRef(t);
+  translateRef.current = t;
+  const reload = useCallback(() => setTick((value) => value + 1), []);
+
+  useEffect(() => {
+    if (!target) {
+      setData(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    const request = ++requestRef.current;
+    setLoading(true);
+    setSlow(false);
+    setError(null);
+    const timeoutMs = defaultGitCommandDeadlineMs("getBranches");
+    const slowTimer = setTimeout(() => setSlow(true), GIT_SLOW_READ_MS);
+    const deadlineMessage = translateRef.current("git.readTimedOut", { seconds: Math.round(timeoutMs / 1000) });
+    void gitCommand<GitInitialState>(target, "getGitInitialState", {}, undefined, { timeoutMs, deadlineMessage })
+      .then((snapshot) => {
+        if (request !== requestRef.current) return;
+        setData(snapshot);
+        setError(null);
+        setLoading(false);
+        setSlow(false);
+      })
+      .catch((snapshotError: unknown) => {
+        if (request !== requestRef.current) return;
+        setData(null);
+        setError(snapshotError instanceof GitRequestError
+          ? snapshotError
+          : new GitRequestError("UNKNOWN", String(snapshotError)));
+        setLoading(false);
+        setSlow(false);
+      });
+    return () => clearTimeout(slowTimer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target?.cwd, target?.repoId, tick, ...deps]);
+
+  return {
+    data,
+    error,
+    loading,
+    slow,
+    reload,
+    branches: sliceView<BranchInfo[]>(data?.branches, loading, reload),
+    remoteBranches: sliceView<RemoteBranchGroup[]>(data?.remoteBranches, loading, reload),
+    mergeState: sliceView<MergeState>(data?.mergeState, loading, reload),
+    rebaseState: sliceView<GitRebaseState>(data?.rebaseState, loading, reload),
+    cherryPickState: sliceView<CherryPickState>(data?.cherryPickState, loading, reload),
+    conflicts: sliceView<string[]>(data?.conflicts, loading, reload),
+  };
 }
 
 /** A mutation: busy flag, git's own words on failure, and a reload hook. */
@@ -329,11 +483,21 @@ export interface GitProjectEntry {
 export interface GitRepoList {
   repos: GitRepoDescriptor[];
   activeId: string;
-  /** The app's projects, asked for with `?projects=1`. */
+  /** The app's projects, asked for with `?projects=1`. Absent until they are asked for. */
   projects?: GitProjectEntry[];
 }
 
-export async function fetchGitRepos(cwd: string, refresh = false, projects = true): Promise<GitRepoList> {
+/**
+ * The switcher's list.
+ *
+ * `projects` is opt-in on purpose. The full project list means reading every
+ * session record and probing every project folder for a repository — work the
+ * panel has no use for until the reader opens the switcher, and the shell
+ * already passes the sidebar's own project list as a prop. The panel's opening
+ * request asks for this folder's checkouts, and the projects come with the
+ * switcher.
+ */
+export async function fetchGitRepos(cwd: string, refresh = false, projects = false): Promise<GitRepoList> {
   const query = `cwd=${encodeURIComponent(cwd)}${refresh ? "&refresh=1" : ""}${projects ? "&projects=1" : ""}`;
   const response = await fetch(`/api/git/repos?${query}`);
   const payload = await response.json().catch(() => null);

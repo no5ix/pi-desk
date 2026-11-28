@@ -87,6 +87,15 @@ const MUTATION_SCOPES: Record<string, "all" | "branches" | "status" | "mergeStat
 
 type CommandHandler = (params: Record<string, unknown>, context: CommandContext) => Promise<unknown>;
 
+/**
+ * One piece of the initial snapshot: an answer, or git's own words about why not.
+ * A slice that failed is reported by the view that reads it, with its own retry;
+ * one broken read is not a panel that shows nothing.
+ */
+export type GitSlice<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { code: string; message: string; recovery?: string } };
+
 interface CommandContext {
   cwd: string;
   runtime: RepoRuntime;
@@ -345,6 +354,56 @@ const COMMANDS: Record<string, CommandHandler> = {
   },
 
   // Log and graph --------------------------------------------------------
+  /**
+   * The panel's opening state, in one answer.
+   *
+   * The panel used to ask for its six pieces of state in six `POST
+   * /api/git/execute` requests, and every one of them went through the same
+   * repository resolution — a `realpath` and a `git rev-parse` each, times six,
+   * times two in React's development double effect — on a page whose six
+   * HTTP/1.1 connections are already held by the session's stream, the app's
+   * live set, the terminals and the repository's git watcher.
+   *
+   * What is in here is what the panel shows before the reader touches anything:
+   * the branch list with its ahead/behind, the remote groups, and the four
+   * pieces of work-tree state (merge, rebase, cherry-pick, conflicts). Nothing
+   * in it touches the network: no `git fetch`, no remote round trip. The history
+   * (`getGraphData`), the tags, the worktrees and the working-tree changes belong
+   * to the view that asks for them, and stay there — a snapshot that waited on
+   * a 5 000-commit graph walk would make the header slower, not faster.
+   *
+   * Each slice answers for itself. A slice that failed carries git's own words,
+   * and the view that reads it shows its own failure row with its own retry, as
+   * it did with six requests.
+   */
+  async getGitInitialState(_params, context) {
+    const slice = async <T,>(read: () => Promise<T>): Promise<GitSlice<T>> => {
+      try {
+        return { ok: true, data: await read() };
+      } catch (error) {
+        const failure = normalizeCommandError(error);
+        return { ok: false, error: { code: failure.code, message: failure.message, recovery: failure.recovery } };
+      }
+    };
+    const [branches, remoteBranches, mergeState, rebaseState, cherryPickState, conflicts] = await Promise.all([
+      slice(() => context.git.getBranches()),
+      slice(() => context.git.getRemoteBranches()),
+      slice(() => context.git.getMergeState()),
+      slice(() => context.git.getRebaseState()),
+      slice(() => context.git.getCherryPickState()),
+      slice(() => context.git.getConflictFiles()),
+    ]);
+    return {
+      at: Date.now(),
+      repoId: context.runtime.descriptor.id,
+      branches,
+      remoteBranches,
+      mergeState,
+      rebaseState,
+      cherryPickState,
+      conflicts,
+    };
+  },
   async getGraphData(params, context) {
     return queryGraphPage(context.git, params as LogQueryParams, "first");
   },

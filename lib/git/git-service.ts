@@ -374,6 +374,12 @@ export class GitService {
   }
 
   async getRemoteBranches(): Promise<RemoteBranchGroup[]> {
+    const cacheKey = "remoteBranches";
+    const cached = this.cache.get<RemoteBranchGroup[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     // Get the actual configured remotes (not inferred from tracking branches)
     const remoteOutput = await this.execGit(["remote"]).catch(() => "");
     const configuredRemotes = new Set(
@@ -385,6 +391,7 @@ export class GitService {
     );
 
     if (configuredRemotes.size === 0) {
+      this.cache.set(cacheKey, []);
       return [];
     }
 
@@ -421,6 +428,7 @@ export class GitService {
       result.push({ remote, branches: branchList });
     }
 
+    this.cache.set(cacheKey, result);
     return result;
   }
 

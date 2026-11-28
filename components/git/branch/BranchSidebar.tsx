@@ -48,6 +48,16 @@ type GitBranchRow = BranchRow & { info: import("@/lib/git/types").BranchInfo };
 interface Props {
   target: GitTarget;
   refreshToken: number;
+  /**
+   * The panel's opening snapshot, taken on the tree's behalf.
+   *
+   * The tree mounts under the panel, and the panel has already asked git for the
+   * branch list and the remote groups in the same tick. Taking the answer is what
+   * keeps a second read of the same answer off the browser's six connections; a
+   * refresh, or a tree that opens later, is a real read.
+   */
+  branchesSeed?: import("@/lib/git/types").BranchInfo[] | null;
+  remoteBranchesSeed?: import("@/lib/git/types").RemoteBranchGroup[] | null;
   selected: GitRefIdentity | null;
   onSelect: (ref: GitRefIdentity | null) => void;
   onBusy: (label: string | null) => void;
@@ -80,6 +90,8 @@ function identity(row: BranchRow, fullRef: string): GitRefIdentity {
 export function BranchSidebar({
   target,
   refreshToken,
+  branchesSeed,
+  remoteBranchesSeed,
   selected,
   onSelect,
   onBusy,
@@ -96,11 +108,11 @@ export function BranchSidebar({
   const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({});
   const [dialog, setDialog] = useState<null | { kind: "create"; from: string } | { kind: "rename"; name: string } | { kind: "tag"; from: string }>(null);
   const { run, busy, error, clearError } = useGitMutation(target);
-  const branches = useGitQuery<import("@/lib/git/types").BranchInfo[]>(target, "getBranches", {}, { deps: [refreshToken] });
+  const branches = useGitQuery<import("@/lib/git/types").BranchInfo[]>(target, "getBranches", {}, { deps: [refreshToken], seed: branchesSeed });
   // The answer is per remote — `{ remote, branches }` — not a list of
   // `BranchInfo`. `remoteBranchRows` is what turns it into rows; reading the
   // groups directly leaves `name` undefined and the branch tree crashes on it.
-  const remoteBranches = useGitQuery<import("@/lib/git/types").RemoteBranchGroup[]>(target, "getRemoteBranches", {}, { deps: [refreshToken] });
+  const remoteBranches = useGitQuery<import("@/lib/git/types").RemoteBranchGroup[]>(target, "getRemoteBranches", {}, { deps: [refreshToken], seed: remoteBranchesSeed });
   const tags = useGitQuery<import("@/lib/git/types").TagInfo[]>(target, "getTags", {}, { deps: [refreshToken] });
   const dashboard = useGitQuery<BranchDashboardState>(target, "getBranchDashboardPreferences", {}, { deps: [refreshToken] });
 

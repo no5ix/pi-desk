@@ -231,6 +231,22 @@ const COMMANDS = {
   }),
   getBranches: () => LOCAL_BRANCHES,
   getRemoteBranches: () => REMOTE_BRANCHES,
+  /**
+   * The panel's opening state, as the server answers it: one request, six
+   * slices, each answering for itself. The harness must answer the real shape —
+   * a fixture that answered a shape only the component wished for is how the
+   * `BranchInfo` bug survived its own test.
+   */
+  getGitInitialState: () => ({
+    at: Date.now(),
+    repoId: "/repo",
+    branches: { ok: true, data: LOCAL_BRANCHES },
+    remoteBranches: { ok: true, data: REMOTE_BRANCHES },
+    mergeState: { ok: true, data: { isMerging: false } },
+    rebaseState: { ok: true, data: { isRebasing: false } },
+    cherryPickState: { ok: true, data: { isCherryPicking: false } },
+    conflicts: { ok: true, data: [] },
+  }),
   getTags: () => TAGS,
   getBranchDashboardPreferences: () => ({ preferences: { showTags: true, singleClickAction: "filter" }, favorites: {} }),
   getGraphData: (params) => {

@@ -82,12 +82,22 @@ await test("the components do not claim BranchInfo for this answer again", async
   // the query believed a group had a `name`. The guard is the same one the repo
   // uses for moves a merge can undo — the source, read.
   const { readFile } = await import("node:fs/promises")
-  for (const file of ["components/GitPanel.tsx", "components/git/branch/BranchSidebar.tsx"]) {
-    const source = await readFile(new URL(`../../../${file}`, import.meta.url), "utf8")
-    const query = source.match(/useGitQuery<[^>]*>\(target, "getRemoteBranches"/)
-    assert.ok(query, `${file} asks for the remote branches`)
-    assert.match(query[0], /RemoteBranchGroup/, `${file} types the answer as the groups the server sends`)
-  }
+
+  const sidebar = await readFile(new URL("../../../components/git/branch/BranchSidebar.tsx", import.meta.url), "utf8")
+  const query = sidebar.match(/useGitQuery<[^>]*>\(target, "getRemoteBranches"/)
+  assert.ok(query, "the branch tree asks for the remote branches")
+  assert.match(query[0], /RemoteBranchGroup/, "the tree types the answer as the groups the server sends")
+
+  // The panel's own read is no longer a query of its own: it is a slice of the
+  // panel's opening snapshot (`useGitInitialState`). The contract moved with it,
+  // so the guard follows it — a slice that says `BranchInfo[]` leaves every
+  // reader of the groups reading a `name` git never sent.
+  const gitApi = await readFile(new URL("../../../components/git/git-api.ts", import.meta.url), "utf8")
+  const slice = gitApi.match(/remoteBranches: GitSliceResult<[^>]*>;/)
+  assert.ok(slice, "the panel's snapshot answers getRemoteBranches")
+  assert.match(slice[0], /RemoteBranchGroup/, "typed as the groups the server sends")
+  const panel = await readFile(new URL("../../../components/GitPanel.tsx", import.meta.url), "utf8")
+  assert.match(panel, /snapshot\.remoteBranches/, "and the panel reads it out of the snapshot")
 })
 
 await test("the panel's e2e fixture answers the server's shape, not the component's wish", async () => {

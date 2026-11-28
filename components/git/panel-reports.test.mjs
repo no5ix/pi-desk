@@ -117,7 +117,10 @@ await test("10. the switcher lists the app's projects, not just this folder's ch
   assert.match(workspace, /isRepo: false/, "a project with no repository stays in the list, marked as one");
   assert.match(workspace, /getProjectDisplayNames\(roots\)/, "under the sidebar's display names, so the two lists say the same word");
   assert.match(route, /url\.searchParams\.get\("projects"\) === "1" \? await listProjectRepos\(\) : \[\]/, "the route answers ?projects=1");
-  assert.match(gitApi, /projects = true/, "the client asks for them");
+  assert.match(gitApi, /projects = false/, "and the client asks for them only when the switcher opens: the list is a scan of every session record and a probe per project folder");
+  assert.match(gitPanel, /fetchGitRepos\(cwd, refresh\)/, "the panel's opening names this folder's checkouts, nothing more");
+  assert.match(gitPanel, /fetchGitRepos\(cwd, false, true\)/, "the projects ride with the switcher");
+  assert.match(gitPanel, /if \(!value\) loadProjects\(\);/, "opening the menu is what asks");
   assert.match(gitPanel, /\{t\("git\.repoProjects"\)\}/, "the switcher has the Projects section");
   assert.equal(messages.git.repoProjects, "Projects");
   assert.deepEqual(["en", "zh-CN", "zh-TW"].map((locale) => message("git.repoProjects", locale)), ["Projects", "项目", "專案"]);
@@ -130,8 +133,10 @@ await test("10b. the Projects group is the app's whole project list, with names 
   assert.match(appShell, /const appProjectList = useMemo\(/,
     "built from the sidebar's roots, in the sidebar's order");
   assert.match(gitPanel, /const projectRows = useMemo\(/, "the panel owns the group as a list of its own");
-  assert.match(gitPanel, /projects\?\.length \? projects : \(repos\?\.projects \?\? \[\]\)/,
+  assert.match(gitPanel, /projects\?\.length \? projects : \(serverProjects \?\? \[\]\)/,
     "the shell's list first, the server's answer as the fallback");
+  assert.match(gitPanel, /const \[serverProjects, setServerProjects\] = useState/,
+    "the server's answer arrives on its own, after the panel has painted");
   assert.match(gitPanel, /\{projectRows\.map\(\(project\) => \(/, "and every row of it is rendered, not a capped page");
 
   // A row of the Projects group, cut out of the panel's source: the name and

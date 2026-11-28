@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState, RemoteBranchGroup } from "@/lib/git/types";
+import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState } from "@/lib/git/types";
 import { BranchSidebar, type GitRefIdentity } from "./git/branch/BranchSidebar";
 import { remoteBranchNames } from "./git/branch/remote-rows";
 import { LogPanel } from "./git/log/LogPanel";
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog, ConflictDialog, PushDialog } from "./git/dialogs/GitDialogs";
-import { fetchGitRepos, gitCommand, useGitEvents, useGitQuery, type GitRepoList, type GitTarget } from "./git/git-api";
+import { fetchGitRepos, gitCommand, useGitEvents, useGitInitialState, type GitRepoList, type GitTarget } from "./git/git-api";
 import { MENU_GAP } from "@/lib/menu-placement";
 import { GitIconButton, GitState, GitTabs, type Anchored } from "./git/git-ui";
 
@@ -95,6 +95,29 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   >(null);
   const [repos, setRepos] = useState<GitRepoList | null>(null);
   const [reposOpen, setReposOpen] = useState(false);
+
+  /**
+   * The server's copy of the project list, read when the switcher opens.
+   *
+   * Reading it means the session scanner over every session record and a
+   * repository probe per project folder — work the panel has no use for until
+   * the reader asks "which project?", and the shell already passes the
+   * sidebar's own list as a prop. The panel's opening request therefore names
+   * this folder's checkouts only.
+   */
+  const [serverProjects, setServerProjects] = useState<{ path: string; name: string }[] | null>(null);
+  const projectsAskedRef = useRef(false);
+  const loadProjects = useCallback(() => {
+    if (projects?.length) return;
+    if (projectsAskedRef.current) return;
+    projectsAskedRef.current = true;
+    void fetchGitRepos(cwd, false, true)
+      .then((listed) => setServerProjects(listed.projects ?? []))
+      .catch(() => {
+        projectsAskedRef.current = false;
+      });
+  }, [cwd, projects]);
+
   const [split, setSplit] = useState(() => readStoredSplit());
   const [isNarrow, setIsNarrow] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -116,8 +139,11 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const toggleRepoMenu = useCallback(() => {
     const rect = repoButtonRef.current?.getBoundingClientRect();
     if (rect) setRepoMenuAt({ top: rect.bottom + MENU_GAP, left: rect.left });
-    setReposOpen((value) => !value);
-  }, []);
+    setReposOpen((value) => {
+      if (!value) loadProjects();
+      return !value;
+    });
+  }, [loadProjects]);
 
   // Pull the menu back into the window once its own box is known: the width is
   // the rows' width, so a switcher near the window's right edge would otherwise
@@ -158,19 +184,29 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   }, [reposOpen]);
 
   const target: GitTarget = useMemo(() => ({ cwd: activeCwd }), [activeCwd]);
-  const branches = useGitQuery<BranchInfo[]>(target, "getBranches", {}, { deps: [refreshToken] });
-  // Per remote: `{ remote, branches: string[] }`. See
-  // `components/git/branch/remote-rows.ts`.
-  const remoteBranches = useGitQuery<RemoteBranchGroup[]>(target, "getRemoteBranches", {}, { deps: [refreshToken] });
-  const mergeState = useGitQuery<MergeState>(target, "getMergeState", {}, { deps: [refreshToken] });
-  const rebaseState = useGitQuery<{ isRebasing: boolean; branchName?: string; step?: number; totalSteps?: number }>(
-    target,
-    "getRebaseState",
-    {},
-    { deps: [refreshToken] },
-  );
-  const cherryPickState = useGitQuery<CherryPickState>(target, "getCherryPickState", {}, { deps: [refreshToken] });
-  const conflicts = useGitQuery<string[]>(target, "getConflictFiles", {}, { deps: [refreshToken] });
+  /**
+   * The panel's opening state is one request, not six.
+   *
+   * The branch list, the remote groups and the four pieces of work-tree state
+   * all resolve the same repository on the server, and six requests fired at
+   * once sit behind the browser's six HTTP/1.1 connections — held by the open
+   * session's stream, the app's live set, the terminals and this repository's
+   * git watcher. The snapshot is local git only: no `fetch`, no remote. What the
+   * reader asks for next — the history, the tags, the worktrees, the working
+   * tree — stays with the view that asks for it, so the header never waits on a
+   * 5 000-commit graph walk.
+   *
+   * A slice that failed carries git's own words and shows its own failure row
+   * with the panel's retry, as it did with six requests: one unreadable read is
+   * not a panel that shows nothing.
+   */
+  const snapshot = useGitInitialState(target, { deps: [refreshToken] });
+  const branches = snapshot.branches;
+  const remoteBranches = snapshot.remoteBranches;
+  const mergeState = snapshot.mergeState;
+  const rebaseState = snapshot.rebaseState;
+  const cherryPickState = snapshot.cherryPickState;
+  const conflicts = snapshot.conflicts;
 
   const current = branches.data?.find((branch) => branch.isCurrent) ?? null;
   const ahead = current?.ahead ?? 0;
@@ -233,10 +269,10 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    * list whose rows the reader cannot name is not a project list.
    */
   const projectRows = useMemo(() => {
-    const source = projects?.length ? projects : (repos?.projects ?? []);
+    const source = projects?.length ? projects : (serverProjects ?? []);
     const listed = new Set((repos?.repos ?? []).map((repo) => repo.rootPath));
     return source.filter((project) => !listed.has(project.path));
-  }, [projects, repos]);
+  }, [projects, serverProjects, repos]);
 
   /**
    * A path the panel reads from git — repo-relative, as git names it — as the
@@ -462,6 +498,10 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   <BranchSidebar
                     target={target}
                     refreshToken={refreshToken}
+                    // The panel's snapshot already answers these two; the tree
+                    // takes them and stays quiet until a refresh.
+                    branchesSeed={branches.data}
+                    remoteBranchesSeed={remoteBranches.data}
                     selected={selectedRef}
                     onSelect={(ref) => {
                       setSelectedRef(ref);
@@ -503,6 +543,10 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                 <BranchSidebar
                   target={target}
                   refreshToken={refreshToken}
+                  // The panel's snapshot already answers these two; the tree
+                  // takes them and stays quiet until a refresh.
+                  branchesSeed={branches.data}
+                  remoteBranchesSeed={remoteBranches.data}
                   selected={selectedRef}
                   onSelect={setSelectedRef}
                   onBusy={setBusy}
