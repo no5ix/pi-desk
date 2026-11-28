@@ -1744,10 +1744,20 @@ Measured by stashing this task's tracked changes (`git stash push -- $(git diff
     touch, and weakening them is not this task's call.
   - **with this task's code: 11 fail** → seven of them were this task's regressions,
     all fixed (below); the remaining four are the baseline four.
-- Full `npm test` on the working tree: 5681 tests, 5630 pass, 49 fail — of which the
-  same seven. The other 42 are the suite's baseline set (ChatInput/ModelSelector/
-  MobilePwaLayout/scripts families, provider-env and environment-dependent suites
-  among them); none of them names a file this task authored.
+- Full `npm test` on this branch, before the contract updates: **5681 tests, 5630
+  pass, 49 fail** — of which seven were this task's (the contract list below).
+  After the updates: **5682 tests, 5638 pass, 42 fail**.
+- Those 42 were then measured **at the base commit**: `git worktree add
+  /tmp/baseline-284bdb5e 284bdb5e` (with this worktree's `node_modules` linked in)
+  and the same 20 failing files run there — **42 failures, the same set**
+  (`ChatInput.*` 25, `lib/composer-panel-placement` 2, `MobilePwaLayout` 2,
+  `AppShell.git-panel` 2, `SessionSidebar*` 2, `scripts/web-logging`,
+  `scripts/prod-server-flags`, `lib/browser-open`, `hooks/usePopTransition`,
+  `SideChatIcon`, `ModelSelector`, `FileViewer.toc`, `CostRouting.wiring`,
+  `ChatInput.mobile-thinking-menu`). Environment-dependent families among them —
+  the provider-credential and launcher-path cases the notes describe. None of them
+  names a file this task authored, and none of this branch's suites fails.
+  The temp worktree was removed afterwards.
 - `npm run lint`: **1 error, 45 warnings** — the error is
   `bin/worktree-port.js:3:26  require() style import is forbidden` (commit
   `2bd25c42`, untouched here). Targeted `npx eslint` over every file this task
