@@ -1,3 +1,123 @@
+# PROGRESS — merged: `bak/25fix-agent-stream-readiness-liveness` into `fix/agent-stream-readiness-liveness`
+
+Merge of `eedb40b2` into `c79ccb53`. The two branches met at `fbb0b0ba`: 1 commit in,
+4 out; 5 files, 222 insertions. Level **1 — Routine** (`docs/merge-verification.md`):
+the incoming is build configuration — `tsconfig.json`, `next.config.ts`, a new guard
+spec — with no source behaviour, runtime wiring, persistence, dependency, locale or
+security-boundary change. Every section below is history.
+
+## The two conflicts, and what the merge review found
+
+- **`DECISIONS.md`** — both sides appended at the end of the file: this branch's
+  `wt/md-aimerge-anyfile` feature entries and the incoming's two build rules (the
+  distDir include/exclude rule, the per-module warning rule). The resolution keeps both
+  sides in full, this branch's section first. Nothing was cut and no rule was merged
+  into a paraphrase.
+- **`PROGRESS.md`** — both sides added a section at the **top**, where this file's
+  convention puts the newest work, so the two headings collided. The resolution keeps
+  this merge's section, then the incoming's `npm run build` section, then this branch's
+  `wt/md-aimerge-anyfile` merge section, then the inherited history below unchanged. No
+  section from either side was dropped.
+- **The code merged clean and is the incoming's verbatim.** This branch had not touched
+  `tsconfig.json`, `next.config.ts` or `scripts/next-build-config.test.mjs` since
+  `fbb0b0ba`, and in the merged tree all three are byte-identical to
+  `bak/25fix-agent-stream-readiness-liveness` (`git diff` on those paths is empty). So
+  the merged tree ships exactly the `include`/`exclude` pair and the two scoped webpack
+  rules that branch measured, and this branch's build config is untouched.
+- Nothing in the incoming touches `package.json`/`package-lock.json`, so
+  `npm run check:deps` and the tauri lockfile pairing are unaffected; no locale keys were
+  added or removed; no e2e spec came in, so nothing needs re-pointing at a control this
+  branch deleted; no fork-owned region moved, so `components/fork-extractions.test.mjs`
+  has nothing new to catch.
+
+## Verification of this merge
+
+- **Not run, by instruction.** The task was to resolve the conflict, commit and push; no
+  `tsc --noEmit`, lint, unit sweep, e2e run, or `next build` was executed on the merged
+  tree. The merge's acceptance evidence is therefore the review above plus the file
+  comparisons, and it is **not** a measurement of the merged build.
+- The incoming's own numbers stand as recorded in its section below (`npm run build`
+  exit 0, `tsc --noEmit` rc 0, `scripts/next-build-config.test.mjs` 2/2) — measured at
+  `eedb40b2`, not re-measured here.
+- `BLOCKERS.md`'s three pre-existing unit failures were not re-run; the incoming's
+  section records the same.
+
+# PROGRESS — `npm run build`: the desktop build directory's route types (2026-11-29)
+
+Base: `fbb0b0ba1b757382776cc3319213eec873a45d44` on `bak/25fix-agent-stream-readiness-liveness`
+(no upstream on `origin`). The sections below this one are history: the merge, this
+branch's stream readiness work, and the branches that merged into it.
+
+## The failure, as reported
+
+`npm run build` (`next build --webpack`) compiled, then died in "Running TypeScript":
+
+```
+.next-desktop/dev/types/validator.ts(332,39): error TS2307: Cannot find module '../../../app/api/cache-miss-notices/route.js' …
+.next-desktop/types/app/api/composer-draft/route.ts(2,24): error TS2307: Cannot find module '../../../../../app/api/composer-draft/route.js' …
+Failed to type check.
+```
+
+Seven errors, all inside `.next-desktop` — a gitignored directory that this build never
+wrote. `node_modules/.bin/tsc --noEmit` reproduced them exactly, so it was the config, not
+a webpack-only quirk.
+
+## Root cause
+
+tsconfig listed `.next-desktop/types/**/*.ts` and `.next-desktop/dev/types/**/*.ts` in
+`include` (added with the macOS desktop app). Those are Next's *generated route validators*
+for the **desktop** build, and that generated list is only as fresh as the last desktop
+build: this checkout's came from 2026-11-25, when `app/api/cache-miss-notices` and
+`app/api/composer-draft` existed. Both routes are `notices` and `composer-copies` now, so
+every web build of any later source died on a stale build directory.
+
+## Changes
+
+- `tsconfig.json` — the two `.next-desktop` globs leave `include`; `.next-desktop` joins
+  `exclude`. `include` alone would not hold: Next adds `<distDir>/types/**/*.ts` for the
+  distDir of the run that is executing and rewrites tsconfig.json, so a desktop run re-adds
+  its globs. `exclude` survives because Next fills that key only when it is missing.
+- `next.config.ts` — the build log's remaining noise is scoped to the two modules that mean
+  it: `parser: { createRequire: false }` on `lib/background-tasks/extension.ts` (the shipped
+  copy of `pi-background-tasks` is found from the app's cwd on purpose), `parser:
+  { exprContextCritical: false }` on `app/api/sessions/[id]/export/route.ts` (pi's exporter
+  is imported from a `pathToFileURL()` of the installed package). No global parser switch.
+- `scripts/next-build-config.test.mjs` (new) — pins the include list, the `exclude` entry,
+  and the shape and count of the two scoped webpack rules.
+- `DECISIONS.md` — two entries: the distDir rule and the per-module warning rule.
+
+No source behaviour changed: the `createRequire` call and the exporter import are untouched.
+
+## Acceptance criteria, as measured
+
+1. `npm run build` exits 0 — **verified**: `✓ Compiled successfully in 28.1s`, `Finished
+   TypeScript in 12.3s`, `BUILD_EXIT=0`.
+2. The build log carries no new silence and no old noise — **verified**: 0
+   `module.createRequire` blocks (was 4) and 0 `Critical dependency` blocks (was 1) in
+   `/tmp/pi-build.log`; the log says `Compiled successfully`, not `Compiled with warnings`.
+3. `node_modules/.bin/tsc --noEmit` → **rc 0** (was 7 `TS2307`).
+4. `node --test scripts/next-build-config.test.mjs` → **2/2**; the same assertions fail on
+   `git show HEAD:tsconfig.json` (2 include globs naming `.next-desktop`, no `exclude`
+   entry), so the guard is able to fail.
+5. Focused unit sweep `lib/background-tasks/extension.test.mjs
+   scripts/next-launch.test.mjs scripts/home-tracing.test.mjs` → **19/19**;
+   `eslint next.config.ts scripts/next-build-config.test.mjs` → **0 problems**.
+6. The dev server on 30141 kept running through the build (`.next/dev/lock` held); it still
+   listens.
+
+## Left unverified
+
+- The desktop build (`PI_WEB_DESKTOP_BUILD=1 … next build --webpack`, distDir
+  `.next-desktop`) was not run. "A desktop run re-adds its include globs and a web typecheck
+  stays clean" rests on Next's source and the guard's `exclude` assertion, not on a
+  measurement of that build.
+- `BLOCKERS.md`'s three pre-existing unit failures were not re-run: unrelated to build config.
+
+## Not touched
+
+- `package-lock.json` was already modified before this task started; it stays unstaged and
+  uncommitted.
+
 # PROGRESS — merged: `wt/md-aimerge-anyfile` into `fix/agent-stream-readiness-liveness`
 
 Merge of `b43746f8` into `fbb0b0ba`. The two branches met at `284bdb5e`: 3 commits in,
