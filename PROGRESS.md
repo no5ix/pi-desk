@@ -63,6 +63,14 @@
 `composer-device-copies`, `git-panel`; `e2e/thinking-latest.mjs`'s handover assertion
 is baseline the same way. Details in BLOCKERS.md.
 
+**The last sweep, on the committed tree** (`b79ea49b`):
+`composer-wheel-passthrough`, `markdown-editor-ink`, `thinking-deferred-404`,
+`git-menu-alignment`, `git-tab`, `ayu-theme`, `chat-scroll-anchor`,
+`turn-files-animation` — all exit 0; `AppShell.git-panel.test.mjs`,
+`lib/editor/markdown-headings.test.mjs`, `lib/ayu-palette.test.mjs` — 24 tests, 0
+failures. `components/git/panel-reports.test.mjs` (9/9) was fixed after that sweep
+and measured on its own at `510fb568`.
+
 **The unit sweep over the touched areas** — `components/AppShell*.test.mjs`,
 `components/git/panel-reports.test.mjs`, `components/FileViewer.toc.test.mjs`,
 `components/ChatWindow.scroll-anchor.test.mjs`, `lib/editor/*.test.mjs`,
