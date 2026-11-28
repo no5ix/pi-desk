@@ -6,6 +6,11 @@ import { isVerboseLogging } from "./bin/pi-web-options.js";
 const configDir = dirname(fileURLToPath(import.meta.url));
 
 const isDesktopBuild = process.env.PI_WEB_DESKTOP_BUILD === "1";
+// Multiple development servers in one checkout need independent locks and caches.
+// Launchers set this to a port-scoped directory; production builds keep the default .next.
+const devDistDir = process.env.NODE_ENV === "development"
+  ? process.env.PI_WEB_DEV_DIST_DIR
+  : undefined;
 
 // mdast-util-gfm-autolink-literal (remark-gfm) ships a RegExp lookbehind that
 // Safari parses only from 16.4, which blanked `/` on iOS 16.2 (#753). The loader
@@ -35,7 +40,9 @@ const nextConfig: NextConfig = {
   // Windows paths on another drive and enumerate the user's profile.
   ...(isDesktopBuild
     ? { output: "standalone" as const, distDir: ".next-desktop" }
-    : {}),
+    : devDistDir
+      ? { distDir: devDistDir }
+      : {}),
   outputFileTracingRoot: configDir,
   // Keep build output and this checkout's tool configuration out of the
   // standalone trace. `lib/branding.ts` imports a JSON file from `src-tauri/`, so
@@ -58,6 +65,7 @@ const nextConfig: NextConfig = {
     "/*": [
       ".next/**",
       ".next-desktop/**",
+      ".next-dev-*/**",
       ".pi/**",
       "src-tauri/target/**",
       "src-tauri/resources/server/**",

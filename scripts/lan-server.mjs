@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { checkNetworkExposure } = require("../bin/network-exposure-warning.js");
 const { keepAliveArgs } = require("../bin/keep-alive.js");
-const { readPortArgument, stripPortArguments, resolveServerPort } = require("../bin/worktree-port.js");
+const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir } = require("../bin/worktree-port.js");
 const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
@@ -64,7 +64,10 @@ const keepAlive = mode === "start" ? keepAliveArgs(process.env) : [];
 // `next dev` on its own gives the server child half of physical RAM.
 const env = { ...process.env, PI_WEB_HOSTNAME: HOSTNAME };
 applyServerMemoryEnv(env, mode);
-if (mode === "dev") applyDevEnvDefaults(env);
+if (mode === "dev") {
+  applyDevEnvDefaults(env);
+  applyDevDistDir(env, port);
+}
 const child = spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, ...stripPortArguments(scriptArgs), ...keepAlive, "-p", port], {
   cwd: root,
   stdio: "inherit",

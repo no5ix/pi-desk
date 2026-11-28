@@ -105,6 +105,20 @@ function getPortCandidates(startPort = DEFAULT_PORT) {
   return Array.from({ length: MAX_PORT - start + 1 }, (_, index) => start + index);
 }
 
+/**
+ * Give every concurrently running Next dev server its own output directory. Next stores
+ * its dev-server lock under <distDir>/dev/lock, so changing only the TCP port is not enough
+ * when another next dev is already running from this same checkout.
+ */
+function applyDevDistDir(env, port) {
+  const normalized = normalizePort(port);
+  if (normalized === "0") {
+    throw new Error("A resolved development port must be between 1 and 65535.");
+  }
+  env.PI_WEB_DEV_DIST_DIR = `.next-dev-${normalized}`;
+  return env;
+}
+
 function canListen(port, host) {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -170,6 +184,7 @@ module.exports = {
   readPortArgument,
   stripPortArguments,
   getPortCandidates,
+  applyDevDistDir,
   resolveServerPort,
   // The name the first launchers called; kept so older call sites and tests read the same.
   resolveDevPort: resolveServerPort,

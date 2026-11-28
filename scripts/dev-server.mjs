@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
-const { readPortArgument, stripPortArguments, resolveServerPort } = require("../bin/worktree-port.js");
+const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir } = require("../bin/worktree-port.js");
 const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv, maxOldSpaceMb } = require("../bin/server-flags.js");
@@ -64,9 +64,11 @@ try {
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
+applyDevDistDir(env, port);
 console.log(
   `[pi-web] dev server port: ${port} · `
   + (requestedPort ? "as requested" : "first free port from 30141")
+  + ` · Next output: ${env.PI_WEB_DEV_DIST_DIR}`
   + " · -p / --port / PI_WEB_PORT override",
 );
 
