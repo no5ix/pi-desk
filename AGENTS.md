@@ -25,8 +25,12 @@ For multi-step work, keep task-specific `PLAN.md`, `PROGRESS.md`, `DECISIONS.md`
 ### 3. Handle tests and baseline failures honestly
 
 - Inspect relevant tests and existing CI results before changing code when practical.
-- Run focused tests during implementation, then the broadest relevant suite before completion.
-- Distinguish regressions introduced by this branch from failures already present on the base commit. Capture the command and evidence for baseline failures; do not weaken or delete tests to make a report green.
+- During implementation, run focused tests for the changed behavior. Before completion, select the verification level from [Merge Verification](docs/merge-verification.md); do not mechanically run the full suite on both the target baseline and merged result.
+- Prefer a trustworthy CI result or cached baseline report for the exact target commit and equivalent test environment. A baseline is reusable only when its target SHA, Node version, dependency-lockfile hash, test command, and relevant environment match.
+- Run a fresh full baseline suite only when no trustworthy matching result exists, the target commit or test environment changed, or reproducing an existing failure is necessary to classify a suspected regression.
+- For a merge, run the full unit suite at most once by default, against the final merged tree, when the selected risk level requires it. Run focused tests for routine/isolated changes. Never skip relevant tests solely to make verification faster.
+- Compare merged results with the recorded baseline and classify failures as pre-existing, newly introduced, fixed, flaky/environment-dependent, or infrastructure failures. Preserve command output and evidence; do not weaken or delete tests to make a report green.
+- Run independent checks concurrently only when resource use permits; avoid launching duplicate full suites that contend for CPU, memory, or disk.
 - If a test cannot run because of an external dependency or environment limitation, try a meaningful alternative and state exactly what remains unverified.
 - Do not claim a build, test, lint, typecheck, browser check, or benchmark passed unless it actually ran and passed.
 
