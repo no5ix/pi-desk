@@ -1,3 +1,85 @@
+# PROGRESS — right sidebar: the Git view and the File list stay in memory
+
+Branch `wt/dont-auto-reload-filelist-gitview`, base `f1ce6d12`. Request: a Git view or File
+list that has been opened once must not reload when it is opened again; they stay in memory,
+and the only automatic reload is a session of a *different* project chosen on the left sidebar
+while the right sidebar is open.
+
+## The rule, and where it lives
+
+- `components/AppShell.tsx` keeps both views mounted: the Git view for `visibleProjectCwd`
+  inside `.git-panel-keepalive` hidden by `hidden={!rightPanelOpen || !gitPanelOpen}`, the file
+  tree for `workbenchCwd` hidden by `hidden={!fileTreeShown}`. Each gets
+  `active={rightPanelOpen && …Open}` — the answer to "am I on screen".
+- `components/git/git-api.ts`: `GitPanelActiveContext` + `useGitActive()`. `useGitQuery` reads
+  on a request signature (repository · command · params · refresh bumps · `reload()`) and never
+  on a look, keeps its data while hidden, lets an in-flight read land. `useGitEvents` closes the
+  watcher's SSE while hidden, so the stream is held only by a reader who is looking.
+- `lib/panel-read-rule.ts` (`panelReadSignature`, `needsPanelRead`, `panelReadFolderChanged`) is
+  the request/look test and the folder-change test, written once for both panels.
+- `components/GitPanel.tsx` publishes `active`, reads the switcher's repository list once per
+  folder (`reposReadForRef`), and `measure()` ignores a 0-width box: answering it folded the
+  columns and remounted the branch list and the log, which read the repository again.
+- `components/git/log/LogPanel.tsx` carries the same rule for its direct `gitCommand` graph read
+  (`active` + `graphSignature` / `graphReadRef`).
+- `components/FileExplorer.tsx` gates its root listing and its git-status read on `active`,
+  records the listing signature, keeps expanded folders across a hide, resets them on a folder
+  change, and exposes `refresh()` on `FileExplorerHandle`. The tree no longer takes
+  `explorerRefreshKey` — a finished run refreshes the open file's diff, not the folder.
+- `app/native-theme.css`: `.file-tree-panel[hidden]`, `.file-tree-resize-handle[hidden]` (the
+  panel's `display: flex` outranks the `hidden` attribute, so the tree stayed in the layout).
+- `lib/i18n/messages/{en,zh-CN,zh-TW}.ts`: `files.refreshList`.
+- Docs: "When the panel reads, and when it keeps what it read" in
+  [docs/agents/branchshift-git.md](docs/agents/branchshift-git.md), the File-list rule in
+  [docs/agents/files-and-access.md](docs/agents/files-and-access.md), the File Map line in
+  `AGENTS.md`.
+
+## Verification
+
+- `node_modules/.bin/tsc --noEmit` — clean.
+- `eslint` over `AppShell.tsx`, `GitPanel.tsx`, `FileExplorer.tsx`, `git/git-api.ts`,
+  `git/log/LogPanel.tsx` — **0 errors, 9 warnings**, all of them the categories the parents
+  already carried (`react-hooks/exhaustive-deps`, the portal rule, TanStack `incompatible-library`).
+- Focused `node --test` over the 15 files that cover the shell, the tab, the tree, the panel and
+  the two new rules — **56 tests, 56 pass.** Files: `components/panel-keepalive.test.mjs`,
+  `lib/panel-read-rule.test.mjs`, `AppShell.git-panel`, `TabBar.git-tab`, `restored-wiring`,
+  `FileTreeResizer`, `AppShell.chat-workspace`, `AppShell.right-panel-row`,
+  `AppShell.files-placement`, `tab-bar-main-panels`, `git/hook-order`, `git/git-projects-state`,
+  `git/git-log-graph`, `git/git-panel-i18n`, `FileExplorer.search-query`.
+- `e2e/panel-connection-budget.mjs` against the dev server at `http://127.0.0.1:30142` — passes:
+  the page's streams stay `{appEvents:1, git:1, session:1, terminal:2}` with the file list, the
+  Git view and two terminals open.
+- A live Chromium run (`test-results/verify-keepalive.mjs`, throwaway) counted the panel's
+  requests through the real interface: opening the Git view reads 15 requests once; closing the
+  right sidebar, reopening it, and switching to a file tab add **0** git requests, **0**
+  `/api/git/repos`, and the branch list comes back with the same current branch. Showing the
+  file list reads its folder once; hiding and showing it again add **0** folder listings and
+  **0** git-status reads, with the same rows.
+- Measured alongside: the file-listing cache prefetches child directories (`PREFETCH_CONCURRENCY`
+  3, `LISTING_TTL_MS` 15 s). Opening the tree costs 1 folder read + 3 prefetches (7 total, the
+  last 3 landing as the cache fills) where the same page at base `f1ce6d12` costs 8 at once. The
+  prefetch is not a panel read and is left alone.
+
+## Full suite, against the base
+
+- Current tree, final: **5613 tests, 5574 pass, 38 fail** (`/tmp/pi-final.log`, the tracked
+  `lib/** components/** hooks/** app/** scripts/**` suites minus `lib/pi-packages.test.mjs`,
+  which needs a publish-time install).
+- The 38 failures are in 17 files, none of them touched here: `ChatInput.*` (25),
+  `MobilePwaLayout` (2), `lib/composer-panel-placement` (2), `ModelSelector`,
+  `CostRouting.wiring`, `FileViewer.toc`, `SessionSidebar` (2 files), `SideChatIcon`,
+  `hooks/usePopTransition`, `lib/background-tasks/integration`.
+- Baseline `f1ce6d12` in a detached worktree over the same `node_modules`, on those exact 17
+  files: **179 tests, 142 pass, 37 fail**. The current tree on the same files: **179 / 142 / 37**
+  — identical, so every one of them is pre-existing at the base commit, not introduced here.
+  The 38th line of the full run is the background-tasks notification test, which passes in
+  isolation and in this focused pair (flaky under the full run's load).
+- The earlier full baseline run of the base tree (`5673 tests, 5630 pass, 40 fail`) carried the
+  same long tail; the two Git tab assertions it failed are the tests this branch updated, and
+  they are green now.
+
+---
+
 # PROGRESS — merged: `wt/rightsidebaricon-emptyfile` into `fix/agent-stream-readiness-liveness`
 
 Merge of `318f35d3` into `c0c2f513`. All three sections below are kept as history: this

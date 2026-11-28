@@ -8,7 +8,7 @@ import { remoteBranchNames } from "./git/branch/remote-rows";
 import { LogPanel } from "./git/log/LogPanel";
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog, ConflictDialog, PushDialog } from "./git/dialogs/GitDialogs";
-import { fetchGitRepos, gitCommand, useGitEvents, useGitQuery, type GitRepoList, type GitTarget } from "./git/git-api";
+import { fetchGitRepos, gitCommand, GitPanelActiveContext, useGitEvents, useGitQuery, type GitRepoList, type GitTarget } from "./git/git-api";
 import { GitIconButton, GitState, GitTabs } from "./git/git-ui";
 
 /**
@@ -24,6 +24,12 @@ import { GitIconButton, GitState, GitTabs } from "./git/git-ui";
  * The columns split with a drag and stack when the panel is too narrow, so the
  * view is usable at a phone width without a sideways page scroll.
  *
+ * **When it reads.** The shell keeps this view mounted, so opening it is a look at
+ * the repository it already read. It reads the first time it is shown, and after
+ * that only on its own refresh buttons, the watcher stream (open while it is
+ * shown), and the repository it was handed: a `cwd` of another project remounts
+ * it. `active` is the view's eyes — hidden, it reads nothing and forgets nothing.
+ *
  * The repository is the project folder the panel was opened with; the switcher
  * lists that checkout's worktrees and the repositories nested in it, and the
  * server honours a selection only when discovery reached it.
@@ -32,6 +38,14 @@ import { GitIconButton, GitState, GitTabs } from "./git/git-ui";
 interface Props {
   /** The project folder the panel reads: a main checkout or a linked worktree. */
   cwd: string;
+  /**
+   * Whether the view is on screen. The shell keeps the panel mounted while the right
+   * sidebar is open — and now also while it is closed — so that reopening the view is a
+   * look at the repository it already read, not a re-read. `active` is how the view
+   * learns it is hidden: a hidden view reads nothing (its queries, its repository list
+   * and its watcher stream are all quiet) and keeps what it has.
+   */
+  active?: boolean;
   /** A file, opened as a panel tab (the shell's `handleOpenFile`). The path is the
    *  file's own — an absolute path, which is what a tab is keyed by. */
   onOpenFile: (filePath: string, fileName: string) => void;
@@ -70,7 +84,7 @@ const SPLIT_STORAGE_KEY = "pi-git-split";
 const SPLIT_MIN = 170;
 const SPLIT_MAX = 420;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, onToggleFullWidth, fullWidth = false }: Props) {
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, onToggleFullWidth, fullWidth = false, active = true }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   const [tab, setTab] = useState<PanelTab>("log");
@@ -117,7 +131,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
 
   // The event stream says "the repository moved", and the panel re-reads. The
   // batching (one read per watcher burst) lives in `useGitEvents`: this view
-  // owns no timer, so nothing here reads git on a schedule.
+  // owns no timer, so nothing here reads git on a schedule. The hook closes the
+  // stream while the view is hidden (the panel's `active` in the context).
   useGitEvents(target, () => setRefreshToken((value) => value + 1));
 
   useEffect(() => {
@@ -133,7 +148,15 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   useEffect(() => {
     const host = bodyRef.current;
     if (!host) return;
-    const measure = () => setIsNarrow(host.clientWidth < NARROW_BREAKPOINT);
+    const measure = () => {
+      // A hidden panel measures 0 wide, and answering it would fold the columns into the
+      // phone's stacked layout: the branch sidebar and the log remount, and a remounted
+      // view has fresh hooks, so reopening the sidebar read the repository again. A
+      // closed panel keeps the layout the reader left it in.
+      const width = host.clientWidth;
+      if (width === 0) return;
+      setIsNarrow(width < NARROW_BREAKPOINT);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(host);
@@ -148,9 +171,16 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     }
   }, [cwd]);
 
+  // The switcher's repository list follows the same rule as the panel's reads: it is read
+  // for a folder once, on the first time the view is shown, and re-read by the switcher's
+  // own reload. Showing the view again is not a new discovery of the worktrees.
+  const reposReadForRef = useRef<string | null>(null);
   useEffect(() => {
+    if (!active) return;
+    if (reposReadForRef.current === cwd) return;
+    reposReadForRef.current = cwd;
     void loadRepos(false);
-  }, [loadRepos]);
+  }, [active, cwd, loadRepos]);
 
   /**
    * The Projects group: the app's project list, all of it, in the sidebar's order.
@@ -234,6 +264,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const branchList = remoteBranchNames(remoteBranches.data ?? []);
 
   return (
+    <GitPanelActiveContext.Provider value={active}>
     <div className="git-panel" id="git-panel" role="region" aria-label={t("gitPanel.title")}>
       <div className="git-panel-header">
         <div className="git-repo-switcher">
@@ -554,6 +585,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         />
       ) : null}
     </div>
+    </GitPanelActiveContext.Provider>
   );
 }
 

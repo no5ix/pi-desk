@@ -152,6 +152,46 @@ host, the browser does it here.
   menu on a branch, commit, shelf row or file row is a DOM menu, not a native one.
 - Every string goes through `useI18n`/`translate` with `en`, `zh-CN`, `zh-TW`.
 
+## When the panel reads, and when it keeps what it read
+
+The report was that opening the Git view read the repository from disk **every time**:
+the panel went empty, re-walked the graph, and the reader watched it rebuild what they had
+just been looking at. The view is now kept mounted, and the rule is small:
+
+- **Opened once, kept.** `components/AppShell.tsx` mounts the view for its project folder
+  (`{visibleProjectCwd ? …`) and hides it with `hidden={!rightPanelOpen || !gitPanelOpen}`.
+  Closing the view's tab, moving to a file tab, and closing the whole right sidebar are
+  all *looks away*: the component is not unmounted, so its branches, its commit page, its
+  selected commit and its scroll are what the reader comes back to.
+- **Hidden means silent.** The shell passes `active={rightPanelOpen && gitPanelOpen}` and
+  `GitPanel` publishes it as `GitPanelActiveContext` (`components/git/git-api.ts`).
+  `useGitQuery` then answers nothing while the view is hidden — and keeps the answer it
+  has, so hiding is not a reset — and `useGitEvents` closes the watcher's SSE, which is a
+  long-lived connection in the browser's six (`docs/agents/client-platform.md`). A read
+  already in flight when the view hides still lands.
+- **A look is not a request.** `useGitQuery` records the signature it answered
+  (repository · command · parameters · refresh bumps · `reload()`), and an effect that
+  re-runs only because the view was shown again keeps the answer. `LogPanel` reads the
+  commit page through `gitCommand`, so it carries the same rule by hand
+  (`graphReadRef`, `graphSignature`).
+- **The one automatic reload is the project.** The view is keyed by `visibleProjectCwd`:
+  picking a session of a *different project* on the left sidebar, with the right sidebar
+  open, hands the panel a new repository, and that remounts it and reads. Nothing else
+  reloads it by itself.
+- **Two measurements hide in it.** A hidden panel measures **0 wide**, and answering that
+  folds the columns into the phone's stacked layout: the branch sidebar and the log remount,
+  and a remounted view has fresh hooks, so reopening the sidebar read the repository again.
+  `measure()` ignores a 0 width and keeps the layout the reader left. The switcher's
+  repository list follows the same rule (`reposReadForRef`): read for a folder on its first
+  show, re-read by the switcher's own reload, never by a look.
+- **What does move its data:** the panel's refresh buttons, a filter / ref / page change,
+  and the git watcher's bursts (`useGitEvents`, one read per burst) while the view is on
+  screen. The panel owns no timer — `components/git/hook-order.test.mjs` keeps it that way.
+
+Pinned by `components/panel-keepalive.test.mjs` (the shell, the transport and the tree
+together), `components/TabBar.git-tab.test.mjs` (a tab switch is not a read) and
+`components/AppShell.git-panel.test.mjs` (the keepalive's `hidden` and `active`).
+
 ## The Log's commit row: one line, and a graph the width of its lanes
 
 `components/git/log/LogPanel.tsx` draws the graph as one absolutely placed SVG

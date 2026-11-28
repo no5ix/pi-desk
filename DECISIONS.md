@@ -1,5 +1,48 @@
 
-## The app's page-wide news rides one stream, and one repository's Git watchers share one
+## The right sidebar's two long reads are kept in memory, and read only on a request
+
+The Git view and the file list were mounted on their panel's open state, so opening them
+read everything again — the repository for the Git view, the folder for the tree, and the
+tree again on every finished run. They are kept mounted now, and the read is gated on a
+request. In the open:
+
+- **Keep mounted, gate the read — not "cache the data and unmount".** The state a reader
+  comes back to is deeper than the data: the selected commit, the log's scroll, the branch
+  filter chip, the staged checkboxes, which folders of the tree were opened. A module
+  cache (the tree has one, `lib/file-listing-cache.ts`) answers a listing, not that. So the
+  view stays mounted and says whether it is on screen — `GitPanelActiveContext` for the Git
+  panel's transport, an `active` prop for the tree. The rule is one rule, at the door each
+  read already goes through.
+- **A look is not a request.** A gate that re-reads when the view becomes visible would
+  restore the report, because flipping `active` re-runs every effect. `useGitQuery`
+  therefore records the signature it answered (repository, command, parameters, refresh
+  bumps, `reload()`) and refuses to read a signature it already answered; the tree does the
+  same with `lib/panel-read-rule.ts`. `LogPanel`'s graph page is read through `gitCommand`,
+  so it carries the same pair of lines by hand — the one place the rule is written twice,
+  and it is pinned by `components/panel-keepalive.test.mjs`.
+- **A hidden view closes its watcher stream.** The Git watcher is a long-lived SSE, and the
+  browser's pool is about six connections per origin (AGENTS.md's hard rule). A hidden view
+  keeps no stream, so it also **misses** what moved while it was closed: a commit made in a
+  terminal, a branch switched elsewhere. The panel then shows a stale picture until its
+  refresh button, and that is the cost of "do not reload automatically", taken on purpose.
+- **The file list leaves the finished-run channel, and gains a refresh button.** The tree
+  used to re-list on every `handleAgentEnd`. The reader asked for no automatic reload, so
+  the channel now feeds only `FileViewer`'s `gitRefreshKey` — a diff a run moved stays live,
+  the tree does not. Without a replacement the tree would have no manual read at all, so
+  the toolbar gained the refresh button (`files.refreshList`, `FileExplorerHandle.refresh()`).
+  Consequence: after a run, the tree's changed-files badge is as of the last read.
+- **The one automatic reload is the project.** `key={visibleProjectCwd}` for the Git view,
+  and the `cwd` in the tree's read signature. A session of a different project with the
+  sidebar open reloads both, and the tree drops the folders that belonged to the old
+  project. A project switch with the sidebar *closed* reads nothing at all; the view is
+  fresh when it is next shown.
+- **Two stale assertions were repaired, not deleted.** `components/AppShell.git-panel.test.mjs`
+  failed at the base commit: its type pattern asked for `Tab || null` (an escaped-pipe typo
+  in a regex literal), its strip marker named a removed `<FileTabs`, and it looked for an
+  `aria-controls="git-panel"` the shell never had. Each now asserts the real thing, so the
+  guard the new rule leans on is checked again.
+
+# The app's page-wide news rides one stream, and one repository's Git watchers share one
 
 A browser gives a page about six connections per origin over HTTP/1.1, and the app held
 six to seven long-lived SSE streams, so the panels' ordinary requests queued inside the

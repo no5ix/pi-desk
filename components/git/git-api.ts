@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { openSharedEventStream } from "@/lib/scheduled-tasks/shared-stream";
 import { fetchWithDeadline, isRequestTimeout } from "@/lib/fetch-timeout";
 import { useI18n } from "@/hooks/useI18n";
@@ -165,8 +165,12 @@ export function useGitEvents(
   handlerRef.current = onEvent;
   const key = target ? `${target.cwd}\u0000${target.repoId ?? ""}` : null;
   const batchMs = options.batchMs ?? 220;
+  const active = useGitActive();
   useEffect(() => {
-    if (!key) return;
+    // Hidden: the stream is released, not left open. It is a long-lived connection in
+    // the browser's six, and a watcher burst that wakes a read behind a closed panel is
+    // work nobody sees. What the panel already read stays on screen.
+    if (!key || !active) return;
     const url = `/api/git/events?cwd=${encodeURIComponent(target!.cwd)}${target!.repoId ? `&repoId=${encodeURIComponent(target!.repoId)}` : ""}`;
     let pending: GitEvent[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -193,9 +197,30 @@ export function useGitEvents(
       if (timer) clearTimeout(timer);
       release();
     };
-    // `target` is rebuilt per render; `key` is the identity that matters.
+    // `target` is rebuilt per render; `key` is the identity that matters, plus `active`
+    // (the panel opening and closing is the stream's own open and close).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, active]);
+}
+
+/**
+ * Whether the Git view is on screen.
+ *
+ * The view is kept mounted while the right sidebar is open, and hidden when its tab is
+ * off, so a reopen is a look at the same repository and not a re-read (the report: every
+ * open of the panel read the repository from disk again). Hiding must not stop the read
+ * that was already made, and must not leave a watcher burning a connection, so the
+ * mounted tree says "I am on screen" through this context and the transport obeys:
+ * a query for a hidden view answers nothing and keeps the answer it had, and the event
+ * stream closes.
+ *
+ * Default `true`, so a surface that never names one (a dialog, a test) reads as it did.
+ * `components/GitPanel.tsx` owns the value; the panel's views never set it.
+ */
+export const GitPanelActiveContext = createContext(true);
+
+export function useGitActive(): boolean {
+  return useContext(GitPanelActiveContext);
 }
 
 /**
@@ -205,6 +230,11 @@ export function useGitEvents(
  * `slow` flag that turns "Reading the branches…" into words that name a read which has
  * been sitting too long, with a retry. The timer lives here, in the transport, exactly
  * as the event burst's does — the panel's views run none (`components/git/hook-order.test.mjs`).
+ *
+ * The `active` context adds the panel's keep-in-memory rule: a read happens for a new
+ * signature (repository, command, parameters, refresh bumps, `reload()`), never because
+ * the view was merely shown again, and never while the view is hidden. A read that was
+ * in flight when the view hid still lands, so coming back shows it.
  */
 export function useGitQuery<T>(
   target: GitTarget | null,
@@ -230,8 +260,18 @@ export function useGitQuery<T>(
   const requestRef = useRef(0);
   const [tick, setTick] = useState(0);
   const paramsKey = JSON.stringify(params);
-  const enabled = options.enabled !== false && Boolean(target);
+  // Is the Git view on screen? The shell keeps it mounted while it is hidden, so a
+  // hidden view must read nothing: `GitPanelActiveContext`, owned by
+  // `components/GitPanel.tsx`.
+  const active = useGitActive();
+  const enabled = options.enabled !== false;
   const deps = options.deps ?? [];
+  // What the last read answered — the repository, the command, its parameters, the
+  // caller's refresh bumps, the explicit reloads. `readSignatureRef` remembers it, so an
+  // effect that re-runs only because the view came back on screen keeps the answer it
+  // has instead of reading the repository a second time.
+  const readSignatureRef = useRef<string | null>(null);
+  const readSignature = `${target?.cwd ?? ""}\u0000${target?.repoId ?? ""}\u0000${command}\u0000${paramsKey}\u0000${JSON.stringify(deps)}\u0000${tick}`;
   // The translated deadline words, read through a ref so a language change never
   // restarts a read.
   const translateRef = useRef(t);
@@ -243,6 +283,15 @@ export function useGitQuery<T>(
       setSlow(false);
       return;
     }
+    if (!active) {
+      // The view is hidden. Its answer stays on the shelf: closing the right sidebar,
+      // or the panel's tab moving to a file, is not a reason to read the repository
+      // again — and not a reason to forget what it read.
+      setSlow(false);
+      return;
+    }
+    if (readSignatureRef.current === readSignature) return;
+    readSignatureRef.current = readSignature;
     const request = ++requestRef.current;
     setState((current) => ({ ...current, loading: true }));
     setSlow(false);
@@ -266,7 +315,7 @@ export function useGitQuery<T>(
       });
     return () => clearTimeout(slowTimer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target?.cwd, target?.repoId, command, paramsKey, enabled, tick, ...deps]);
+  }, [active, target?.cwd, target?.repoId, command, paramsKey, enabled, readSignature, tick, ...deps]);
 
   const reload = useCallback(() => setTick((value) => value + 1), []);
   const setData = useCallback((value: T) => setState((current) => ({ ...current, data: value, error: null, loading: false })), []);

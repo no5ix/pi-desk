@@ -55,11 +55,18 @@ test("long user messages scroll inside a height-capped bubble (#419)", async () 
   );
 });
 
-test("the right-panel file tree refreshes when a run ends", async () => {
+test("a finished run refreshes the panel's file tabs, and not the file tree", async () => {
   const shell = await read("./AppShell.tsx");
   const explorer = shell.slice(shell.indexOf("<FileExplorer\n"));
-  assert.match(explorer.slice(0, 400), /refreshKey=\{explorerRefreshKey\}/);
-  assert.match(shell, /const handleAgentEnd = useCallback\(\((?:end\?: AgentEndInfo)?\) => \{[\s\S]{0,120}setExplorerRefreshKey\(/);
+  // The tree used to ride this channel: every finished run re-listed the folder, which is
+  // the automatic reload the reader asked to stop. The tree keeps what it listed and
+  // answers its folder, its switches and its own refresh button.
+  assert.doesNotMatch(explorer.slice(0, 500), /refreshKey=\{explorerRefreshKey\}/,
+    "a finished run does not list the tree again");
+  assert.match(shell, /const handleAgentEnd = useCallback\(\((?:end\?: AgentEndInfo)?\) => \{[\s\S]{0,120}setExplorerRefreshKey\(/,
+    "the finished-run channel stays");
+  assert.match(shell, /gitRefreshKey=\{explorerRefreshKey\}/,
+    "and it belongs to the open file's diff");
 });
 
 test("the sidebar scrollbar hides again and a failed list load is reported", async () => {

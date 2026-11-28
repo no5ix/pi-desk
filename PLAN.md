@@ -1,3 +1,44 @@
+# PLAN — the right sidebar's Git view and file list stay in memory
+
+Branch `wt/dont-auto-reload-filelist-gitview`, base `f1ce6d12` ("docs: define risk-based
+merge verification"). Sections below are earlier tasks on this branch, kept as history.
+
+The report, in the user's words: *"when i opened the right sidebar Git view or File list
+once, don't automatically reload it, they should stay in memory. only when the right
+sidebar is open and i switch to a session in a different project on the left sidebar, they
+should automatically reload"*
+
+What was happening:
+
+- The Git view was mounted on `visibleProjectCwd && rightPanelOpen`. Closing the right
+  sidebar unmounted it, so every open re-read the repository (branches, remotes, merge /
+  rebase / cherry-pick state, conflicts, the repository list, the 200-commit graph page).
+- The file list was mounted on `workbenchCwd && fileTreeShown`, so its toggle unmounted the
+  tree: the listing, the folders the reader opened and the changed-files list were gone, and
+  the remount forced a fresh root listing.
+- On top of that, every finished agent run bumped `explorerRefreshKey`, which forced the
+  root listing, the changed-files list and every open folder to re-read — a reload the
+  reader never asked for.
+
+## Acceptance criteria
+
+1. **Implemented.** Opening the Git view, the file list, or the right sidebar shows what
+   was already there. Neither view is unmounted by its own toggle, by a panel tab switch,
+   nor by closing the right sidebar.
+2. **Implemented.** A hidden view reads nothing: no git command, no directory listing, no
+   changed-files read, and no long-lived Git watcher stream. Data it already has is kept.
+3. **Implemented.** With the right sidebar open, choosing a session of a **different
+   project** in the left sidebar reloads both views (the repository / folder changed).
+   Nothing else reloads them by itself — not a finished run, not a tab switch, not an open.
+4. **Implemented.** The reader keeps a way to ask for a read: the Git panel's own refresh
+   buttons, and a new refresh button in the file list's toolbar (`files.refreshList`,
+   `FileExplorerHandle.refresh()`).
+5. **Implemented.** A finished run still refreshes the open file's diff
+   (`FileViewer`'s `gitRefreshKey`); only the tree leaves that channel.
+6. **In progress → verified.** Typecheck, lint, the focused unit tests, and the full unit
+   suite compared against the base commit `f1ce6d12` in the same tree. Evidence in
+   `PROGRESS.md`.
+
 # PLAN — merged: the phone's panel control into the stream readiness branch
 
 Branch `fix/agent-stream-readiness-liveness`, merged from `wt/rightsidebaricon-emptyfile`

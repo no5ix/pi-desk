@@ -22,9 +22,13 @@ test("the tree sits on the panel's left and grows rightward", () => {
 });
 
 test("a narrow panel collapses the tree only while something is viewed", () => {
-  // Rendering is gated on the derived visibility, never the bare preference,
-  // or a narrow panel squeezes the viewer until its toolbar clips.
-  assert.match(appShellSource, /\{workbenchCwd && fileTreeShown && \(/);
+  // Visibility is the derived flag, never the bare preference, or a narrow panel
+  // squeezes the viewer until its toolbar clips. The column is hidden by the `hidden`
+  // attribute and not unmounted: the tree keeps its listing between the toggles
+  // (components/panel-keepalive.test.mjs).
+  assert.match(appShellSource, /\{workbenchCwd && \(/);
+  assert.match(appShellSource, /className="file-tree-panel",?\s*hidden=\{!fileTreeShown\}/);
+  assert.match(appShellSource, /data-resize-handle="file-tree"\s*hidden=\{!fileTreeShown\}|hidden=\{!fileTreeShown\}[\s\S]{0,200}?data-resize-handle="file-tree"/);
   assert.doesNotMatch(appShellSource, /\{visibleProjectCwd && fileTreeOpen && \(/);
   assert.match(appShellSource, /const fileTreeAutoCollapsed = fileTreeNarrow && panelHasViewer && !fileTreeNarrowOverride;/);
   assert.match(appShellSource, /ref=\{panelBodyRef\} className="right-panel-body"/);
