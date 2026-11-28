@@ -22,7 +22,10 @@ function fileContentBlock() {
 
 test("only the active file tab mounts a FileViewer", () => {
   const block = fileContentBlock();
-  assert.match(block, /activeFileTab\?\.filePath \? \(/);
+  // The gate is a tab with a path — or a tab that is a temp file, whose whole
+  // point is that it has no path yet (the tab bar's `+` makes one). Anything
+  // reaching the viewer is the active tab; the strip never mounts them all.
+  assert.match(block, /\(activeFileTab\?\.filePath \|\| activeFileTab\?\.kind === "untitled"\) \? \(/);
   assert.doesNotMatch(block, /fileTabs\.map\(/);
   assert.equal(block.match(/<FileViewer/g)?.length, 1);
 });

@@ -126,6 +126,19 @@ import { useProjectBranch, useProjectIdentity, invalidateProjectBranch } from "@
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { ToolEntry } from "@/lib/tool-presets";
+import { planAiMerge } from "@/lib/ai-merge";
+import type { AgentMergeOutcome } from "@/lib/git/types";
+import {
+  buildProjectTabUrl,
+  nextUntitledIndex,
+  saveTextThroughBrowser,
+  stripFileListParam,
+  untitledTabId,
+} from "@/lib/untitled-tab";
+import { chooseProjectDirectory } from "@/lib/project-directory-pick";
+import { AppPopoverMenu, type AppPopoverMenuItem } from "./AppPopoverMenu";
+import { DirectoryPicker } from "./DirectoryPicker";
+import { useAnchoredMenu } from "@/hooks/useAnchoredMenu";
 import { getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
 import { createSideChat, deleteSideChat } from "@/lib/side-chat-client";
 import { addSideTab, pruneSideTabs, readSideTabs, SIDE_TABS_KEY, writeSideTabs, type SideTab } from "@/lib/side-tabs";
@@ -181,6 +194,56 @@ const SETTINGS_EXIT_MS = 180;
  * strip's glyph, the file tabs and the keepalive already share.
  */
 const GIT_PANEL_TAB_ID = "git:panel";
+
+/** The `+` menu's glyphs: a terminal, a file, a folder, a blank document. */
+const MENU_ICON = {
+  width: 14,
+  height: 14,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.75,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+  "aria-hidden": true,
+};
+
+function OpenMenuTerminalIcon() {
+  return (
+    <svg {...MENU_ICON}>
+      <polyline points="4 17 10 11 4 5" />
+      <line x1="12" y1="19" x2="20" y2="19" />
+    </svg>
+  );
+}
+
+function OpenMenuFileIcon() {
+  return (
+    <svg {...MENU_ICON}>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 3v5h5" />
+    </svg>
+  );
+}
+
+function OpenMenuFolderIcon() {
+  return (
+    <svg {...MENU_ICON}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+    </svg>
+  );
+}
+
+function OpenMenuTempFileIcon() {
+  return (
+    <svg {...MENU_ICON}>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 3v5h5" />
+      <path d="M12 12v5" />
+      <path d="M9.5 14.5h5" />
+    </svg>
+  );
+}
 
 function parkedNewSessionDraftKey(cwd: string): string {
   return `parked-new:${cwd}`;
@@ -582,6 +645,26 @@ export function AppShell() {
   }, [reclampFileTreeWidth, reclampRightPanelWidth, reclampSidebarWidth, rightPanelOpen, rightPanelWidth]);
   const chatInputRef = useRef<ChatInputHandle | null>(null);
   const [pendingQuotePrompt, setPendingQuotePrompt] = useState<{ sessionId: string; text: string } | null>(null);
+  /**
+   * A prompt a panel asked the shell to send as the **first** message of a new
+   * session in a project (`AI Merge`). The chat sends it once, through the same
+   * one-shot `initialPrompt` the quote and the side chat use, and it is cleared
+   * when the send starts, so a tab switch never re-sends it.
+   */
+  const [pendingAutoPrompt, setPendingAutoPrompt] = useState<{ cwd: string; text: string } | null>(null);
+  /** The file list's `Open Project/Folder` menu: a folder, then the projects. */
+  const filesProjectMenu = useAnchoredMenu({ minWidth: 292 });
+  /**
+   * The web's folder window. A browser has no OS panel, so the app's own
+   * folder window (`components/DirectoryPicker`, the one "Add project" uses)
+   * answers for it, and the path goes through `/api/cwd/validate` before it is
+   * adopted. `newTab` is the tab bar's gesture — the web opens the new project
+   * in a tab of its own — while the file list's row replaces this project.
+   */
+  const [webFolder, setWebFolder] = useState<{ newTab: boolean } | null>(null);
+  const [webFolderPickBusy, setWebFolderPickBusy] = useState(false);
+  const [webFolderPickError, setWebFolderPickError] = useState<string | null>(null);
+  const fileListParamAppliedRef = useRef(false);
   const topBarRef = useRef<HTMLDivElement>(null);
   // The header's subagent count, which opens the Agents panel. The card is placed under
   // this chip, so the shell has to know where it is; it is null when the family is empty
@@ -1221,6 +1304,17 @@ export function AppShell() {
           setNewSessionWorkspaceKind("chat");
         }
         setInitialCwdStatus("ready");
+        // `?files=1` (the web's "Open Folder" opens the new project in a tab of
+        // its own, at this URL): the file list is the point of that tab, so it
+        // opens with it. The flag then leaves the URL, so the tab's own reload
+        // restores the layout the user left rather than forcing the panel open.
+        if (initialNavigation.fileListOpen && !fileListParamAppliedRef.current) {
+          fileListParamAppliedRef.current = true;
+          setFileTreeOpen(true);
+          setRightPanelOpen(true);
+          const nextSearch = stripFileListParam(window.location.search);
+          router.replace(nextSearch ? `${window.location.pathname}${nextSearch}` : window.location.pathname, { scroll: false });
+        }
         if (!new URLSearchParams(window.location.search).get("cwd")) {
           router.replace(`?cwd=${encodeURIComponent(data.cwd)}`, { scroll: false });
         }
@@ -2427,6 +2521,274 @@ export function AppShell() {
     setGitPanelOpen(false);
     handleOpenFile(filePath, fileName, { modeHint: "diff", diffCommitSha: commitSha ?? null });
   }, [handleOpenFile]);
+  /**
+   * `AI Merge` from a branch row (components/git/branch/BranchSidebar.tsx).
+   * git has already run by the time this is called: a clean merge is news, a
+   * refused merge is git's own words, and a checkout git left **mid-merge**
+   * becomes a new session in the same project, whose prompt names the
+   * conflicted paths and the rules for finishing the merge — resolve both
+   * sides, verify, commit, push. The plan is pure (`lib/ai-merge.ts`).
+   */
+  const handleAiMerge = useCallback((cwd: string, outcome: AgentMergeOutcome, displayRef: string) => {
+    const plan = planAiMerge({ outcome, displayRef, cwd, t: translate });
+    const message = translate(plan.notice.key, plan.notice.params);
+    if (plan.notice.kind === "success") appNotify.success({ message });
+    else if (plan.notice.kind === "warning") appNotify.warning({ message });
+    else appNotify.info({ message });
+    if (!plan.session) return;
+    handleNewSession(`ai-merge-${Date.now()}`, plan.session.cwd, "project");
+    setPendingAutoPrompt({ cwd: plan.session.cwd, text: plan.session.prompt });
+  }, [handleNewSession, translate]);
+
+  // ── the tab bar's `+`: a terminal, a file, a folder, a temp file ─────────
+
+  /**
+   * A temp file (`Untitled-1`): a buffer with no path, opened in the editor,
+   * that `Cmd/S+S` writes where the OS panel points. Nothing is asked for on
+   * the way in — naming a file before it has a single character is the part of
+   * the old "New File…" flow that made it a save dialog, not a scratch pad.
+   */
+  const handleNewUntitledFile = useCallback(() => {
+    // Counted by tab **id**, not by label: the label is translated (`未命名-1`), and a
+    // counter that only reads English labels hands "Untitled-1" to a second buffer.
+    const index = nextUntitledIndex(fileTabs.filter((tab) => tab.kind === "untitled").map((tab) => tab.id));
+    const id = untitledTabId(index);
+    setFileTabs((prev) => (prev.some((tab) => tab.id === id)
+      ? prev
+      : [...prev, { id, label: translate("files.untitledTab", { index }), filePath: "", kind: "untitled" as const }]));
+    setActiveFileTabId(id);
+    setGitPanelOpen(false);
+    setRightPanelOpen(true);
+    if (isMobile) setSidebarOpen(false);
+  }, [fileTabs, isMobile, translate]);
+
+  /**
+   * The temp file's `Cmd/S+S`. Desktop: the OS **save** panel, then a write of
+   * the buffer (`/api/desktop/save`, desktop-token gated) — and the temp tab
+   * becomes the file tab for the file that now exists, so the tab bar, the
+   * dirty dot and the reader all follow the file. Web: the browser's downloads,
+   * because a web page cannot choose a folder. A cancel keeps the buffer: a
+   * document that empties itself when a dialog is dismissed is a lost afternoon.
+   */
+  const handleSaveUntitledAs = useCallback(async (tabId: string): Promise<boolean> => {
+    const tab = fileTabs.find((item) => item.id === tabId);
+    if (tab?.kind !== "untitled") return false;
+    const buffer = tab.draft ?? "";
+    if (!desktopMode) {
+      // A web page cannot pick a folder, so the buffer goes out through the
+      // browser's downloads — and the notice says so, because "Saved" pointing
+      // at a file the user cannot find in a panel is a smaller version of the
+      // same bug as losing the buffer.
+      saveTextThroughBrowser(tab.label, buffer);
+      appNotify.success({ message: translate("files.downloadedTo", { name: tab.label }) });
+      return true;
+    }
+    try {
+      const { selectSavePathNative, writeTextFileNative } = await import("@/lib/desktop-native");
+      const destPath = await selectSavePathNative({ defaultPath: tab.label });
+      if (!destPath) return false;
+      await writeTextFileNative(destPath, buffer);
+      setFileTabs((prev) => prev.filter((item) => item.id !== tabId));
+      setActiveFileTabId((current) => (current === tabId ? null : current));
+      handleOpenFile(destPath, getFileName(destPath) || destPath, { modeHint: "edit" });
+      appNotify.success({ message: translate("files.savedTo", { name: getFileName(destPath) || destPath }) });
+      return true;
+    } catch (error) {
+      appNotify.error({ message: translate("files.saveFailed", { message: errorMessage(error) }) });
+      return false;
+    }
+  }, [desktopMode, fileTabs, handleOpenFile, translate]);
+
+  /**
+   * The active tab's Save As, with a stable identity. An inline arrow here is a
+   * new function every render of the shell, and the viewer keeps `Cmd/S+S` on a
+   * window listener: a listener re-registered per render is a listener that can
+   * miss the keystroke between two of them.
+   */
+  const saveActiveUntitledTab = useCallback(
+    () => handleSaveUntitledAs(activeFileTabId ?? ""),
+    [activeFileTabId, handleSaveUntitledAs],
+  );
+
+  /**
+   * "Open File…": the OS **open** panel, for a file that is not in this
+   * project. The panel's answer is a path on this computer, so it goes through
+   * `/api/desktop/open-path`, which grants the file routes access to it and
+   * reports what macOS refused in its own words. A browser has no panel that
+   * answers with a path, so it is told what the desktop app does here.
+   */
+  const handleOpenFileFromComputer = useCallback(async () => {
+    if (!desktopMode) {
+      appNotify.info({ message: translate("tabBar.openFileNeedsDesktop") });
+      return;
+    }
+    try {
+      const { authorizePickedPath, selectFileNative } = await import("@/lib/desktop-native");
+      const picked = await selectFileNative({
+        multiple: false,
+        title: translate("tabBar.openFile"),
+        defaultPath: projectPickerStartCwd ?? undefined,
+      });
+      if (!picked) return;
+      const authorized = await authorizePickedPath(picked);
+      handleOpenFile(authorized.path, getFileName(authorized.path) || authorized.path);
+    } catch (error) {
+      appNotify.error({ message: errorMessage(error) });
+    }
+  }, [desktopMode, handleOpenFile, projectPickerStartCwd, translate]);
+
+  /**
+   * A folder becomes the project the file list shows: the archived case is
+   * restored first (the sidebar's rule), the composer moves to the folder with
+   * a clean task, and the panel opens with the file list — the point of the
+   * gesture. `newTab` is the web's shape of the same ask: a browser tab per
+   * project, opened at `?cwd=…&files=1`.
+   */
+  const adoptProjectFolder = useCallback((cwd: string, options: { newTab?: boolean } = {}) => {
+    const archivedRoot = archivedProjectRootFor(cwd, sessionCatalog);
+    if (archivedRoot) restoreProjectRoot(archivedRoot);
+    if (options.newTab) {
+      window.open(buildProjectTabUrl(cwd), "_blank", "noopener,noreferrer");
+      return;
+    }
+    handleNewSession(`project-${Date.now()}`, cwd, "project");
+    setFileTreeOpen(true);
+    setRightPanelOpen(true);
+    setRefreshKey((key) => key + 1);
+    appNotify.success({
+      message: translate("files.openedProject", { name: getProjectDisplayName(cwd, availableProjectRoots) ?? (getFileName(cwd) || cwd) }),
+    });
+  }, [availableProjectRoots, handleNewSession, sessionCatalog, translate]);
+
+  /**
+   * "Open Folder…": desktop asks the OS panel (and `/api/cwd/validate` grants
+   * and checks the folder); the web opens the app's own folder window, whose
+   * answer is validated the same way before anything is adopted.
+   */
+  const handleOpenFolderFromComputer = useCallback(async (options: { newTab?: boolean } = {}) => {
+    if (!desktopMode) {
+      setWebFolderPickError(null);
+      setWebFolder({ newTab: options.newTab === true });
+      return;
+    }
+    try {
+      const cwd = await selectProjectDirectoryNative(projectPickerStartCwd, "");
+      if (!cwd) return;
+      adoptProjectFolder(cwd, { newTab: options.newTab === true });
+    } catch (error) {
+      appNotify.error({ message: translate("files.openProjectFailed", { message: errorMessage(error) }) });
+    }
+  }, [adoptProjectFolder, desktopMode, projectPickerStartCwd, translate]);
+
+  /** The web folder window's answer: validate, then adopt (in a tab, or here). */
+  const handleWebFolderSelect = useCallback(async (cwd: string) => {
+    setWebFolderPickBusy(true);
+    setWebFolderPickError(null);
+    const picked = await chooseProjectDirectory(cwd);
+    setWebFolderPickBusy(false);
+    if (picked.status !== "picked") {
+      setWebFolderPickError(picked.reason);
+      return;
+    }
+    const newTab = webFolder?.newTab === true;
+    setWebFolder(null);
+    adoptProjectFolder(picked.cwd, { newTab });
+  }, [adoptProjectFolder, webFolder]);
+
+  /**
+   * The `+` menu's rows. The shell owns the actions; TabBar only draws them.
+   *
+   * A chat is the exception, and it is the policy, not a filter: a chat has no
+   * shell, and it never switches into a project (`lib/chat-workspace-policy.ts`,
+   * the composer's own project guards), so its menu carries the one row a chat
+   * can honour — a temp file, which belongs to the panel and to no folder. The
+   * file row is dropped for the same reason: `handleOpenFile` refuses a path
+   * outside the chat's own folder, and a row that is always refused is a lie.
+   */
+  const tabOpenMenuItems = useMemo<readonly AppPopoverMenuItem[]>(() => {
+    const cwd = visibleProjectCwd;
+    const isChat = isChatWorkspaceActive;
+    const items: AppPopoverMenuItem[] = [];
+    if (cwd && !isChat) {
+      items.push({
+        id: "terminal",
+        label: translate("tabBar.openTerminal"),
+        icon: <OpenMenuTerminalIcon />,
+        onSelect: () => handleOpenTerminal(cwd, { newTab: true }),
+      });
+    }
+    if (!isChat) {
+      items.push({
+        id: "open-file",
+        label: translate("tabBar.openFile"),
+        title: desktopMode ? undefined : translate("tabBar.openFileNeedsDesktop"),
+        icon: <OpenMenuFileIcon />,
+        onSelect: () => void handleOpenFileFromComputer(),
+      });
+      items.push({
+        id: "open-folder",
+        label: translate("tabBar.openFolder"),
+        icon: <OpenMenuFolderIcon />,
+        onSelect: () => void handleOpenFolderFromComputer({ newTab: !desktopMode }),
+      });
+    }
+    if (items.length > 0) items.push({ id: "temp-sep", label: "", separator: true });
+    items.push({
+      id: "new-temp",
+      label: translate("files.newTempFile"),
+      title: translate("files.newTempFileTitle"),
+      icon: <OpenMenuTempFileIcon />,
+      onSelect: handleNewUntitledFile,
+    });
+    return items;
+  }, [
+    desktopMode,
+    handleNewUntitledFile,
+    handleOpenFileFromComputer,
+    handleOpenFolderFromComputer,
+    handleOpenTerminal,
+    isChatWorkspaceActive,
+    translate,
+    visibleProjectCwd,
+  ]);
+
+  /**
+   * The file list's `Open Project/Folder` menu: a folder from this computer,
+   * then every project the app knows (the current one carries the check), then
+   * the tree's own filter switch. The rows replace the project the file list
+   * shows, which is what the button is for.
+   */
+  const filesProjectMenuItems = useMemo<readonly AppPopoverMenuItem[]>(() => [
+    {
+      id: "open-folder",
+      label: translate("files.openFolderMenu"),
+      icon: <OpenMenuFolderIcon />,
+      onSelect: () => void handleOpenFolderFromComputer({ newTab: !desktopMode }),
+    },
+    { id: "projects", label: "", heading: translate("files.projectsMenu") },
+    ...availableProjectRoots.map((root) => ({
+      id: `project:${root}`,
+      label: getProjectDisplayName(root, availableProjectRoots) ?? getFileName(root) ?? root,
+      title: root,
+      checked: root === workbenchCwd,
+      onSelect: () => adoptProjectFolder(root),
+    })),
+    { id: "tree-sep", label: "", separator: true },
+    {
+      id: "generated",
+      label: translate("files.showGenerated"),
+      checked: fileTreeShowGenerated,
+      onSelect: () => setFileTreeShowGenerated((value) => !value),
+    },
+  ], [
+    adoptProjectFolder,
+    availableProjectRoots,
+    desktopMode,
+    fileTreeShowGenerated,
+    handleOpenFolderFromComputer,
+    translate,
+    workbenchCwd,
+  ]);
   /**
    * A file menu that asks the Git panel something ("Show File Git History",
    * "Git Blame"). It opens the panel and names the file; the panel consumes the
@@ -3667,8 +4029,15 @@ export function AppShell() {
               onOpenSession={handleOpenSession}
               onSideSession={isChatWorkspaceActive ? undefined : handleSideSession}
               quoteSelectionEnabled={quoteSelectionEnabled}
-              initialPrompt={pendingQuotePrompt?.sessionId === selectedSession?.id ? pendingQuotePrompt?.text : undefined}
-              onInitialPromptConsumed={() => setPendingQuotePrompt(null)}
+              initialPrompt={pendingQuotePrompt?.sessionId === selectedSession?.id
+                ? pendingQuotePrompt?.text
+                : selectedSession === null && pendingAutoPrompt?.cwd === effectiveNewSessionCwd
+                  ? pendingAutoPrompt?.text
+                  : undefined}
+              onInitialPromptConsumed={() => {
+                setPendingQuotePrompt(null);
+                setPendingAutoPrompt(null);
+              }}
               soundEnabled={soundEnabled}
               playDoneSound={playDoneSound}
               unlockAudio={unlockAudio}
@@ -3916,7 +4285,7 @@ export function AppShell() {
               activeTabId={gitPanelOpen ? GIT_PANEL_TAB_ID : activeFileTabId ?? ""}
               onSelectTab={handleSelectPanelTab}
               onCloseTab={handleClosePanelTab}
-              onNewTerminal={visibleProjectCwd ? () => handleOpenTerminal(visibleProjectCwd, { newTab: true }) : undefined}
+              openMenuItems={tabOpenMenuItems}
               onReorderTab={(source, target, after) => setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after))}
             />
           </div>
@@ -4000,6 +4369,7 @@ export function AppShell() {
                 onGitFileRequestDone={() => setGitFileRequest(null)}
                 fullWidth={rightPanelFullWidth}
                 onToggleFullWidth={handleRightPanelExpandToggle}
+                onAiMerge={handleAiMerge}
               />
             </div>
           ) : null}
@@ -4036,10 +4406,13 @@ export function AppShell() {
               title={activeArtifactTab.title}
               versionRequest={activeArtifactTab.versionRequest}
             />
-          ) : activeFileTab?.filePath ? (
+          ) : (activeFileTab?.filePath || activeFileTab?.kind === "untitled") ? (
             <FileViewer
               key={`${activeFileTab.id}:${activeFileTab.viewerRevision ?? 0}`}
               filePath={activeFileTab.filePath}
+              untitled={activeFileTab.kind === "untitled"}
+              untitledName={activeFileTab.kind === "untitled" ? activeFileTab.label : undefined}
+              onSaveAs={activeFileTab.kind === "untitled" ? saveActiveUntitledTab : undefined}
               cwd={workbenchCwd ?? undefined}
               sourceSessionId={activeFileTab.sourceSessionId}
               diffSessionId={activeFileTab.diffSessionId}
@@ -4140,19 +4513,34 @@ export function AppShell() {
                     </svg>
                   </button>
                 )}
+                {/* The project's own way in: a folder from this computer, or one
+                    of the projects the app knows, becomes the folder this list
+                    shows. The tree's generated-folders switch rides in the same
+                    menu, where the rows that name the tree live. */}
                 <button
                   type="button"
-                  onClick={() => setFileTreeShowGenerated((value) => !value)}
-                  title={translate("files.showGenerated")}
-                  aria-label={translate("files.showGenerated")}
-                  aria-pressed={fileTreeShowGenerated}
-                  className={`context-panel-files-action${fileTreeShowGenerated ? " is-active" : ""}`}
+                  onClick={(event) => filesProjectMenu.toggle(event.currentTarget)}
+                  title={translate("files.openProjectFolder")}
+                  aria-label={translate("files.openProjectFolder")}
+                  aria-haspopup="menu"
+                  aria-expanded={filesProjectMenu.open}
+                  className={`context-panel-files-action${filesProjectMenu.open ? " is-active" : ""}`}
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z" />
-                    <circle cx="12" cy="12" r="2.6" />
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
                   </svg>
                 </button>
+                {filesProjectMenu.mounted && filesProjectMenu.pos && (
+                  <AppPopoverMenu
+                    menuRef={filesProjectMenu.menuRef}
+                    pos={filesProjectMenu.pos}
+                    closing={filesProjectMenu.closing}
+                    label={translate("files.openProjectFolderTitle")}
+                    items={filesProjectMenuItems}
+                    width={filesProjectMenu.width}
+                    onClose={filesProjectMenu.close}
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => fileExplorerRef.current?.openUploadPicker()}
@@ -4233,6 +4621,24 @@ export function AppShell() {
         }}
         onConfirm={() => void handleTrustProject()}
         onStatus={setProjectTrust}
+      />
+    )}
+    {/* The web's folder window (the tab bar's "Open Folder…" and the file list's
+        `Open Project/Folder`): the app's own overlay, folders only, and its answer
+        goes through `/api/cwd/validate` before anything is adopted. Mounted last of
+        the overlays, and never between the panel and the rows that close it — the
+        layout tail is pinned by `AppShell.right-panel-row.test.mjs`. */}
+    {webFolder && (
+      <DirectoryPicker
+        title={translate("sidebar.chooseFolderTitle")}
+        initialPath={projectPickerStartCwd ?? undefined}
+        busy={webFolderPickBusy}
+        error={webFolderPickError}
+        onSelect={(cwd) => void handleWebFolderSelect(cwd)}
+        onCancel={() => {
+          setWebFolder(null);
+          setWebFolderPickError(null);
+        }}
       />
     )}
     <UpdateReminder onOpenSettings={() => openSettings("general")} />

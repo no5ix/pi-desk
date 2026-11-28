@@ -21,7 +21,9 @@ const theme = fs.readFileSync("app/native-theme.css", "utf8");
 await test("Edit is a display mode, offered only for a text file that is not binary", () => {
   assert.match(state, /export type FileViewerDisplayMode = "source" \| "preview" \| "diff" \| "edit"/);
   assert.match(viewer, /edit: "Edit",/, "the mode switch names it");
-  assert.match(viewer, /const canEdit = !isBinary && !isDeletedDiff && isEditableExtension\(filePath\);/);
+  // The extension rule is for a file; a temp file has no path, so no extension
+  // can qualify it — and refusing to edit an empty `Untitled-1` is the bug.
+  assert.match(viewer, /const canEdit = untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\);/);
   assert.match(viewer, /\.\.\.\(canEdit \? \["edit" as const\] : \[\]\)/, "the button appears with the mode");
 });
 

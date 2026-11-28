@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { getFileIcon } from "./FileIcons";
 import { SideChatIcon } from "./SideChatIcon";
+import { AppPopoverMenu, type AppPopoverMenuItem } from "./AppPopoverMenu";
+import { useAnchoredMenu } from "@/hooks/useAnchoredMenu";
 import { useI18n } from "@/hooks/useI18n";
 import type { FileViewerDisplayMode, FileViewerState } from "@/lib/file-viewer-state";
 
@@ -11,8 +13,10 @@ export interface Tab {
   label: string;
   filePath: string;
   /** "side": a side chat opened beside the main chat (C1). "git": the panel's
-   * Git view — a pinned tab, so closing it hides the view and the tab stays. */
-  kind?: "terminal" | "artifact" | "side" | "git";
+   * Git view — a pinned tab, so closing it hides the view and the tab stays.
+   * "untitled": a buffer with no path on disk (the `Untitled-1` tab): nothing
+   * is read, watched, diffed or auto-saved, and Cmd/S+S asks where to write it. */
+  kind?: "terminal" | "artifact" | "side" | "git" | "untitled";
   /** A count the tab carries beside its label: the Git view wears the number of
    * files the working tree changed, because that is what decides opening it. */
   badge?: number | null;
@@ -40,16 +44,23 @@ interface Props {
   activeTabId: string;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
-  onNewTerminal?: () => void;
+  /**
+   * The `+` menu's rows. The shell owns the actions and the words, because the
+   * rows reach outside the tab bar: a terminal, a file picked in the OS panel,
+   * a folder adopted as a project, a temp file with no path yet. The `+`
+   * renders only when there is at least one row.
+   */
+  openMenuItems?: readonly AppPopoverMenuItem[];
   /** A2: drop `source` before or after `target`; tabs drag only when it is set. */
   onReorderTab?: (source: string, target: string, after: boolean) => void;
 }
 
-export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onNewTerminal, onReorderTab }: Props) {
+export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuItems, onReorderTab }: Props) {
   const { t } = useI18n();
   const barRef = useRef<HTMLDivElement>(null);
   const draggedId = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null);
+  const openMenu = useAnchoredMenu({ minWidth: 260 });
 
   // Flag which edges have tabs scrolled past them; the CSS turns each flag
   // into a fade, so a tab sliding under the chips beside the bar dissolves
@@ -111,7 +122,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onNewTermin
             aria-controls={tab.kind === "git" ? "git-panel" : undefined}
             tabIndex={isActive || (!activeTabId && tabs[0].id === tab.id) ? 0 : -1}
             data-tab-id={tab.id}
-            title={tab.kind === "git" && tab.badge ? `${tab.filePath} — ${t("sidebar.changedFiles", { count: tab.badge })}` : tab.filePath}
+            title={tab.kind === "git" && tab.badge ? `${tab.filePath} — ${t("sidebar.changedFiles", { count: tab.badge })}` : tab.kind === "untitled" ? t("files.untitledTitle") : tab.filePath}
             draggable={Boolean(onReorderTab)}
             onDragStart={(event) => {
               if (!onReorderTab) return;
@@ -184,6 +195,12 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onNewTermin
                   <circle cx="6" cy="18" r="2.6" />
                   <path d="M18 9a9 9 0 0 1-9 9" />
                 </svg>
+              ) : tab.kind === "untitled" ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+                  <path d="M14 3v5h5" />
+                  <path d="M12 12v5" /><path d="M9.5 14.5h5" />
+                </svg>
               ) : getFileIcon(tab.label, 13)}
             </span>
             <span className="file-tab-label" title={tab.filePath}>
@@ -224,14 +241,16 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onNewTermin
           </div>
         );
       })}
-      {onNewTerminal && (
+      {openMenuItems && openMenuItems.length > 0 && (
         <div className="file-tab-add-anchor">
           <button
             type="button"
             className="file-tab-add"
-            onClick={onNewTerminal}
-            title={t("terminal.newTerminal")}
-            aria-label={t("terminal.newTerminal")}
+            title={t("tabBar.openMenuTitle")}
+            aria-label={t("tabBar.openMenu")}
+            aria-haspopup="menu"
+            aria-expanded={openMenu.open}
+            onClick={(event) => openMenu.toggle(event.currentTarget)}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <line x1="12" y1="5" x2="12" y2="19" />
@@ -239,6 +258,17 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onNewTermin
             </svg>
           </button>
         </div>
+      )}
+      {openMenu.mounted && openMenu.pos && (
+        <AppPopoverMenu
+          menuRef={openMenu.menuRef}
+          pos={openMenu.pos}
+          closing={openMenu.closing}
+          label={t("tabBar.openMenuTitle")}
+          items={openMenuItems ?? []}
+          width={openMenu.width}
+          onClose={openMenu.close}
+        />
       )}
     </div>
   );

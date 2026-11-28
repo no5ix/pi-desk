@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { buildBranchTree, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
+import type { AgentMergeOutcome } from "@/lib/git/types";
 import { filterBranchRows } from "../../ProjectContextMenu";
 import { remoteBranchRows } from "./remote-rows";
 import { BranchIcon, WorktreeIcon } from "../../GitIcons";
@@ -53,6 +54,13 @@ interface Props {
   onCompare?: (ref: GitRefIdentity) => void;
   onOpenWorktree?: (path: string) => void;
   worktreePaths?: string[];
+  /**
+   * `AI Merge` finished its git half: the merge is in, the checkout is
+   * **mid-merge**, or git refused. The shell owns what follows — a conflicted
+   * checkout becomes a new session in this project that resolves, verifies,
+   * commits and pushes (`components/AppShell.tsx`).
+   */
+  onAiMerge?: (outcome: AgentMergeOutcome, displayRef: string) => void;
 }
 
 interface BranchDashboardState {
@@ -78,6 +86,7 @@ export function BranchSidebar({
   onCompare,
   onOpenWorktree,
   worktreePaths = [],
+  onAiMerge,
 }: Props) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
@@ -95,6 +104,8 @@ export function BranchSidebar({
   const dashboard = useGitQuery<BranchDashboardState>(target, "getBranchDashboardPreferences", {}, { deps: [refreshToken] });
 
   const favorites = dashboard.data?.favorites ?? {};
+  /** The branch the merge goes into: the row's menu words it in its tooltip. */
+  const currentBranchName = (branches.data ?? []).find((branch) => branch.isCurrent)?.name ?? null;
   const isFavorite = (type: string, name: string) => (favorites[type] ?? []).includes(name);
   const query = filter.trim();
 
@@ -144,6 +155,27 @@ export function BranchSidebar({
 
   const toggleFavorite = (type: "local" | "remote" | "tag", name: string) =>
     void run("setFavorite", { name, type, favorite: !isFavorite(type, name) }).then(() => dashboard.reload());
+
+  /**
+   * `AI Merge`: git's own merge first, and when git stops on conflicts the
+   * checkout is left mid-merge and handed to the shell, which starts the
+   * session that finishes it. A remote row merges its remote-tracking ref
+   * (`refs/remotes/origin/feature`) — merging a *branch* by its short name
+   * would let git's DWIM create a local one, which is not the question.
+   */
+  const aiMerge = async (row: GitBranchRow) => {
+    const branch = row.remote ? row.info.fullRef : row.name;
+    const displayRef = row.remote
+      ? row.info.fullRef.replace(/^refs\/remotes\//, "")
+      : row.name;
+    onBusy(t("git.branchAiMerge"));
+    const outcome = await run<AgentMergeOutcome>("mergeBranchForAgent", { branch });
+    onBusy(null);
+    await gitCommand(target, "refreshGitState").catch(() => null);
+    refreshAll();
+    onChanged();
+    if (outcome) onAiMerge?.(outcome, displayRef);
+  };
 
   const branchMenu = (row: GitBranchRow, anchor: Element): GitMenuItem[] => {
     const current = row.info.isCurrent;
@@ -203,6 +235,18 @@ export function BranchSidebar({
         label: t("git.branchMerge"),
         disabled: current || row.remote || !row.info.lastCommitHash || Boolean(busy),
         onSelect: () => void act(t("git.branchMerge"), "mergeBranch", { branch: row.name }),
+      },
+      {
+        // The merge git cannot finish is finished by a session, so a remote
+        // branch is fair game here even though the plain merge is not.
+        id: "ai-merge",
+        label: t("git.branchAiMerge"),
+        title: t("git.branchAiMergeTitle", {
+          branch: row.remote ? row.info.fullRef.replace(/^refs\/remotes\//, "") : row.name,
+          current: currentBranchName ?? "HEAD",
+        }),
+        disabled: current || Boolean(busy),
+        onSelect: () => void aiMerge(row),
       },
       {
         id: "rebase",

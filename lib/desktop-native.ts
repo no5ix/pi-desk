@@ -150,6 +150,68 @@ export async function selectSavePathNative(options: SelectSavePathOptions = {}):
   return typeof selection === "string" ? selection : null;
 }
 
+/**
+ * One path from the native open panel — a file, with the folder pickers own
+ * `selectDirectoryNative` beside it.
+ *
+ * One panel that takes **either** a file or a folder is not in the desktop
+ * shell's dialog API: Tauri's `open` sets `canChooseFiles` *or*
+ * `canChooseDirectories` per call, and the Rust file dialog under it (rfd) only
+ * exposes `pick_file` / `pick_folder`. So the two gestures are two rows of the
+ * same menu, and each gets a real OS panel rather than one that greys out what
+ * the user came for.
+ */
+export async function selectFileNative(options: SelectFilesOptions = {}): Promise<string | null> {
+  const picked = await selectFilesNative({ ...options, multiple: false });
+  return picked[0] ?? null;
+}
+
+/**
+ * Tell the server about a path the native panel chose, so the file routes are
+ * allowed to read it (`/api/desktop/open-path` — the desktop token is what
+ * authorizes it). Answers `{ path, kind }`: `file` for a file tab, `directory`
+ * for a folder to adopt as a project. Throws with the server's sentence when
+ * the path is refused, macOS TCC included.
+ */
+export async function authorizePickedPath(nativePath: string): Promise<{ path: string; kind: "file" | "directory" }> {
+  const response = await fetch("/api/desktop/open-path", {
+    method: "POST",
+    headers: await desktopApiHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ path: nativePath }),
+  });
+  const data = await response.json().catch(() => ({}) as unknown) as { path?: string; kind?: string; error?: string };
+  if (!response.ok || !data.path || (data.kind !== "file" && data.kind !== "directory")) {
+    throw new Error(data.error || `Opening that path was refused (HTTP ${response.status})`);
+  }
+  return { path: data.path, kind: data.kind };
+}
+
+/**
+ * Write text to a path the native **save** panel chose: the panel's answer is a
+ * path on this computer, and `/api/desktop/save` writes bytes there (its own
+ * desktop-token check, its own size cap). This is what `Cmd/S+S` on a temp file
+ * does — the VS Code gesture, in the app's own native dialog.
+ */
+export async function writeTextFileNative(destPath: string, text: string): Promise<void> {
+  const body = new TextEncoder().encode(text);
+  const buffer = body.buffer.slice(
+    body.byteOffset,
+    body.byteOffset + body.byteLength,
+  ) as ArrayBuffer;
+  const response = await fetch("/api/desktop/save", {
+    method: "POST",
+    headers: await desktopApiHeaders({
+      "Content-Type": "application/octet-stream",
+      "X-Pi-Dest-Path": encodeURIComponent(destPath),
+    }),
+    body: buffer,
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}) as unknown) as { error?: string };
+    throw new Error(data.error || `Save failed (HTTP ${response.status})`);
+  }
+}
+
 /** Open http(s)/mailto URLs in the system handler; fall back to window.open on web. */
 export async function openExternal(url: string): Promise<void> {
   const trimmed = url.trim();

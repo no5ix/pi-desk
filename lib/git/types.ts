@@ -198,3 +198,24 @@ export interface IdeaShelfEntry {
   patchPath: string;
   files: string[];
 }
+
+/**
+ * The answer the branch menu's `AI Merge` gets back from git.
+ *
+ * `merged` is a working tree with the merge commit in it. `conflicts` is a
+ * repository left **mid-merge** (`MERGE_HEAD` present) with the conflicted paths
+ * listed — the state an agent session is started to finish. `failed` is git
+ * refusing to merge at all, with its own words in `message` and nothing left
+ * behind to finish.
+ */
+export interface AgentMergeOutcome {
+  status: "merged" | "conflicts" | "failed";
+  /** The branch checked out when the merge was asked for. */
+  currentBranch: string | null;
+  /** The branch that was asked to come in. */
+  targetBranch: string;
+  /** The conflicted paths, repository-relative. Empty unless `conflicts`. */
+  conflicts: string[];
+  /** git's own words, when it had any. */
+  message: string;
+}

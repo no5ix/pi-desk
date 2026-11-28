@@ -19,8 +19,11 @@ test("the strip's `+` opens a shell, it does not reopen the one that is there", 
   assert.ok(handler.length > 300, "the handler is in AppShell");
   assert.match(handler, /cwd: string, options\?: \{ newTab\?: boolean \}/, "the caller says what it wants");
   assert.match(handler, /const existing = options\?\.newTab \? undefined : terminalTabs\.find/, "a `+` creates a tab, it never adopts one");
-  assert.match(appShell, /onNewTerminal=\{visibleProjectCwd \? \(\) => handleOpenTerminal\(visibleProjectCwd, \{ newTab: true \}\) : undefined\}/,
-    "the strip's button is that caller");
+  assert.match(appShell, /openMenuItems=\{tabOpenMenuItems\}/,
+    "the strip's `+` is a menu now: a terminal, a file, a folder, a temp file");
+  assert.match(appShell, /id: "terminal",[\s\S]*?handleOpenTerminal\(cwd, \{ newTab: true \}\)/,
+    "the menu's terminal row is that caller: a new shell, never a focus move into the shell that is there");
+  assert.doesNotMatch(appShell, /onNewTerminal=\{/, "the row no longer hands TabBar a single action");
   // Opening the panel is the other caller, and it keeps the project's existing shell.
   const toggle = appShell.slice(appShell.indexOf("const handleRightPanelToggle = useCallback"), appShell.indexOf("}, [activeFileTabId, isMobile, panelTabs"));
   assert.match(toggle, /handleOpenTerminal\(visibleProjectCwd\)/, "the panel toggle keeps the reuse, and says nothing about a new tab");
