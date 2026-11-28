@@ -823,3 +823,42 @@ and `peakRss` stay in the report, `scripts/memory-bench.mjs` measures RSS and
 "given back" as its headline, and `lib/server-memory.ts` names the buckets that
 carry the external stores. A valve that fires on pages it cannot free is noise, and
 noise is what trains an operator to ignore the one line that matters.
+
+## This branch (`wt/md-aimerge-anyfile`) — the four features
+
+- **A conflicted merge is left mid-merge, and one session finishes it.**
+  `merge --abort` on the way past would destroy the exact state the session is
+  prompted to read (`MERGE_HEAD`, `git diff --diff-filter=U`). Trade-off: the
+  working tree is dirty until the session commits, and the panel shows the merge
+  state honestly. The alternative (abort and hand the reader a *described*
+  conflict) loses the base/stage information that makes a resolution correct.
+- **Only a conflicted merge starts a session.** A clean merge is a notice, and a
+  refused merge is git's own words. Opening an agent session for either would
+  cost the user a run and a bill for news they can read in one line.
+- **The web opens a folder as a new browser tab; the desktop swaps in place.**
+  A browser has no way to change the project under a page that has a session,
+  file tabs and streams open, and a project per tab is what its model supports.
+  `?files=1` opens that tab's file list, then leaves the URL, so the tab's own
+  reload restores the layout the user left (a permanent flag would fight them).
+- **The panel's menus are the shell's actions on the panel's button.**
+  `AppPopoverMenu` draws rows, `useAnchoredMenu` places and closes them,
+  `AppShell` owns what they do; `TabBar` and the file-list toolbar gained no
+  behaviour. Rejected: giving `TabBar` an `onNewTerminal`-shaped callback per
+  row, which would scatter the same decisions (chat policy, desktop/web, project
+  guards) across the components that only draw them.
+- **A temp file's tab is `{ kind: "untitled" }`, and its Save As belongs to the
+  shell.** The viewer owns a buffer; the shell owns tabs, paths and native
+  dialogs, so `onSaveAs` crosses that boundary once and the tab becomes the file
+  tab for the file that now exists. Rejected: a path allocated on disk at
+  creation (a hidden temp file the user never asked for, and "Save As" that
+  renames a file they never named) and a download-only flow on desktop (the OS
+  panel is the point of the desktop app).
+- **A path from the native open panel is authorized by a route, granting the
+  containing folder only.** `allowFileRoot(dirname)` — enough for the tab to read
+  the file and its relative links, not enough to read the disk above it. The web
+  has no such door at all (no panel answers with a path), so it declines in the
+  app's words.
+- **The generated-folders switch moved into the project menu** rather than
+  keeping a second eye button in the toolbar: the toolbar row is out of width on
+  a phone, and the switch is a choice about the tree, which is what the menu
+  names.
