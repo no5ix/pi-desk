@@ -9,14 +9,15 @@
 // written by the extensions' own change frames — so a task that starts in pi's CLI with `/bg`
 // moves the composer's disc and the sidebar's mark within a frame, with no polling.
 //
-// One shared stream for the whole browser (the app's rule for a stream every tab wants:
-// `openSharedEventStreamHandle`, a `pi-web:*` name, one leader per browser), a fetch for the
-// first paint, and a reconnect when the tab returns or the network does.
+// One topic of the browser's one shared app-events stream (lib/app-events/bus.ts):
+// `openSharedEventStreamHandle` under the hood, a `pi-web:*` name, one leader per
+// browser — together with the running set and the scheduled changes, so the three
+// streams that carry app-wide news no longer take three of the six HTTP/1.1 connections
+// a browser allows per host. A fetch for the first paint, and a reconnect when the tab
+// returns or the network does (the bus registers those).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { openSharedEventStreamHandle } from "@/lib/scheduled-tasks/shared-stream";
-
-export const BACKGROUND_TASKS_RUNNING_STREAM_NAME = "pi-web:background-tasks-running";
+import { subscribeAppEvent } from "@/lib/app-events/bus";
 
 interface RunningFrame {
   type?: string;
@@ -59,25 +60,16 @@ export function useBackgroundTasksRunning(): {
       .catch(() => {
         // The first paint is a nicety; the stream is the truth.
       });
-    const stream = openSharedEventStreamHandle<RunningFrame>({
-      url: "/api/background-tasks/running/events",
-      name: BACKGROUND_TASKS_RUNNING_STREAM_NAME,
-      onEvent: (data) => {
+    const release = subscribeAppEvent("backgroundTasks", {
+      onEvent: (frame) => {
+        const data = frame as RunningFrame;
         if (!mounted || data?.type !== "running" || !data.sessions) return;
         setCounts(toCounts(data.sessions));
       },
     });
-    const onVisible = () => {
-      if (document.visibilityState === "visible") stream.reconnect();
-    };
-    const onOnline = () => stream.reconnect();
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("online", onOnline);
     return () => {
       mounted = false;
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("online", onOnline);
-      stream.stop();
+      release();
     };
   }, []);
 

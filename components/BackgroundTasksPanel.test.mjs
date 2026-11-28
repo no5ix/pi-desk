@@ -331,10 +331,13 @@ test("the extension's running counts drive the composer's disc and the sidebar's
   // The row's mark asks for its own conversation only.
   assert.match(sidebar, /useBackgroundTasksRunningFor\(session\.id\)/);
   assert.match(sidebar, /className="session-item-bg-tasks"/);
-  // The feed is one shared stream per browser plus a first paint, and it is closed on unmount.
-  assert.match(hook, /openSharedEventStreamHandle/);
-  assert.match(hook, /name: BACKGROUND_TASKS_RUNNING_STREAM_NAME/);
-  assert.match(hook, /stream\.stop\(\)/);
+  // The feed rides the browser's one shared app-events stream (one connection for the
+  // running set, the scheduled changes and these counts) plus a first paint, and the
+  // subscription is released on unmount.
+  assert.match(hook, /subscribeAppEvent\("backgroundTasks"/);
+  assert.match(hook, /const release = subscribeAppEvent/);
+  assert.match(hook, /\n\s*release\(\);\n/);
+  assert.doesNotMatch(hook, /import \{ openSharedEventStreamHandle|openSharedEventStreamHandle[<(]/, "the hook opens no stream of its own");
 });
 
 test("a running task's glyph breathes: the header's chip and the sidebar's row", () => {

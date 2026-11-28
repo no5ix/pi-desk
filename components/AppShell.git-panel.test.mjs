@@ -112,8 +112,11 @@ test("one diff renderer, one patch parser, and git read through the panel's one 
   assert.match(fileViewer, /export function DiffView\(/, "the file viewer exports its diff view — one renderer");
   assert.match(detail, /import \{ patchForFile \} from "@\/lib\/patch"/, "one file's section is cut by the shared patch parser");
   assert.match(detail, /fetch\(`\/api\/git\/commit-diff\?\$\{query\}`/, "a commit's patch comes from the app's route");
-  // Every git read and write in the panel is a command name on one envelope.
-  assert.match(api, /fetch\("\/api\/git\/execute"/, "the bridge replacement is one POST");
+  // Every git read and write in the panel is a command name on one envelope, and the
+  // envelope's one POST carries the panel's deadline (lib/fetch-timeout.ts): a request
+  // queued behind the page's streams must not leave the panel reading forever.
+  assert.match(api, /fetchWithDeadline\(\s*"\/api\/git\/execute",\s*timeoutMs,/, "the bridge replacement is one POST, with a deadline");
+  assert.doesNotMatch(api, /fetch\("\/api\/git\/execute"/, "no bare fetch on the panel's one door");
   for (const source of [panel, branch, log, detail, commit]) {
     assert.doesNotMatch(source, /fetch\("\/api\/git\/execute|new WebSocket|child_process/,
       "a view never talks to the transport around the hook");
@@ -152,7 +155,10 @@ test("nothing reads git on a timer, and the live refresh is the stream's", () =>
   ]) {
     assert.doesNotMatch(source, /setInterval|setTimeout|requestAnimationFrame/, `${name} runs no timer`);
   }
-  assert.match(api, /new EventSource\(`\/api\/git\/events/, "the watcher arrives as the server's own stream");
+  assert.match(api, /openSharedEventStream<GitEvent>\(\{/, "the watcher arrives as the server's own stream, shared by the tabs that show this repository");
+  assert.match(api, /name: gitEventsStreamName\(target!\)/, "one stream per repository per browser: the panel's own reads compete with it for the browser's six HTTP/1.1 connections");
+  assert.match(api, /eventNames: GIT_EVENT_NAMES/, "the server names its events (lib/git/events.ts) and the client listens for those names — a listener for a name the server never sends leaves the panel silent");
+  assert.doesNotMatch(api, /new EventSource\(/, "no raw per-panel stream: a second tab on the same repository shares the connection");
   assert.match(api, /timer = setTimeout\(flush, batchMs\)/,
     "the burst batching lives in the transport, where the watcher's dozen events arrive");
   assert.match(api, /clearTimeout\(timer\)/, "and the timer is released with the stream");

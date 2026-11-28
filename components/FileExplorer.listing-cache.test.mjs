@@ -22,15 +22,15 @@ test("every listing goes through the cache, and the raw request lives in one pla
   const explorer = await read("./FileExplorer.tsx");
   assert.match(explorer, /import \{ childDirectoriesOf, directoryCache \} from "@\/lib\/file-listing-cache";/,
     "the tree uses the fork-owned cache, not an upstream file");
-  assert.match(explorer, /const entries = await directoryCache\.list\(dirPath, showHidden, \(\) => fetchRawEntries\(dirPath, showHidden\), \{ force \}\);/,
+  assert.match(explorer, /const entries = await directoryCache\.list\(dirPath, showHidden, \(\) => fetchRawEntries\(dirPath, showHidden, options\), \{ force \}\);/,
     "one request per directory per window, and the fetcher is the raw listing");
-  assert.match(explorer, /async function fetchRawEntries\(dirPath: string, showHidden: boolean\): Promise<FileEntry\[\]> \{\s*const res = await fetch\(`\/api\/files\/\$\{encodeFilePathForApi\(dirPath\)\}\?type=list/,
-    "the URL and the shape the route answers are unchanged: this is a queue, not a new endpoint");
+  assert.match(explorer, /const res = await fetchWithDeadline\(\s*`\/api\/files\/\$\{encodeFilePathForApi\(dirPath\)\}\?type=list[\s\S]{0,400}PANEL_READ_TIMEOUT_MS/,
+    "the tree's one raw listing carries the panel deadline");
 });
 
 test("the tree's refresh asks again; the opening pair is one request", async () => {
   const explorer = await read("./FileExplorer.tsx");
-  assert.match(explorer, /fetchEntries\(cwd, showHidden, true\)/,
+  assert.match(explorer, /fetchEntries\(cwd, showHidden, true, \{ deadlineMessage: t\("files\.listTimeout"\) \}\)/,
     "the root listing runs force: the cache window never hides a refresh, and the development double effect joins one request");
 });
 
@@ -40,7 +40,7 @@ test("a folder's children are prefetched, within a bound", async () => {
   assert.match(explorer, /const PREFETCH_ALL_UNDER = 12;/, "a small one is prefetched whole");
   assert.match(explorer, /children\.length <= PREFETCH_ALL_UNDER \? children : children\.slice\(0, PREFETCH_CHILD_DIRS\)/,
     "a home directory with a hundred folders is not prefetched hundred-wide: the reader opens one");
-  assert.match(explorer, /void directoryCache\.prefetch\(prefetchable, showHidden, \(child\) => fetchRawEntries\(child, showHidden\)\);/,
+  assert.match(explorer, /void directoryCache\.prefetch\(prefetchable, showHidden, \(child\) => fetchRawEntries\(child, showHidden, options\)\);/,
     "the prefetch runs behind the listing, and it fetches raw (the cache joins it, it does not recurse)");
 });
 

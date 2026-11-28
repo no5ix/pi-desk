@@ -208,9 +208,12 @@ sidebar's running mark. They read an index of the extension's counts, not a task
   commands, no ids, no rows.
 - `app/api/background-tasks/running/route.ts` and `.../running/events/route.ts` publish it (a
   snapshot and an SSE of the whole map per change).
-- `hooks/useBackgroundTasksRunning.ts` is the client: one shared stream per browser
-  (`openSharedEventStreamHandle`, `pi-web:background-tasks-running`), a fetch for the first paint,
-  a reconnect on return to the tab or to the network.
+- `hooks/useBackgroundTasksRunning.ts` is the client: the topic rides the browser's one
+  shared app-events stream (`lib/app-events/bus.ts`, `pi-web:app-events` — the running set
+  and the scheduled changes share that connection, because the browser's six HTTP/1.1
+  connections per host are what the file tree's and the Git view's reads compete with),
+  a fetch for the first paint, and a reconnect on return to the tab or to the network
+  (registered by the bus, once, for all its topics).
 - `components/BackgroundTasksRunningContext.tsx` hands the map to the sidebar's rows — the row is
   five layers under the sidebar, and a row asks for its own conversation. A row with running tasks
   and no live run wears the task glyph in the running green; a live run keeps its spinner.

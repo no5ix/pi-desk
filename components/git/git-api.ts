@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { openSharedEventStream } from "@/lib/scheduled-tasks/shared-stream";
+import { fetchWithDeadline, isRequestTimeout } from "@/lib/fetch-timeout";
+import { useI18n } from "@/hooks/useI18n";
 
 /**
  * The panel's transport: Branchshift's webview posted `{command, params,
@@ -38,23 +41,72 @@ export interface GitTarget {
   repoId?: string | null;
 }
 
+/**
+ * A read of the repository gets a deadline.
+ *
+ * Every panel read goes through this one envelope, and a browser gives a page about six
+ * open connections per host over HTTP/1.1: a queued `fetch` — behind the session's
+ * stream, the app's live set, a terminal, a file watcher, the Git watcher — never
+ * answers, and the panel sits on "Reading the branches…" for minutes (measured: one to
+ * three) while the server answers the same command in tens of milliseconds. A deadline
+ * turns that silence into the panel's own failure row: named, with a retry.
+ *
+ * The classes are measured on a checkout with 98 branches and a real graph
+ * (`POST /api/git/execute`, this project): `getBranches` 1.4 s, `refreshGitState` 0.75 s,
+ * `getGraphData` 651 ms cold and 26 ms warm. Twenty seconds is fifteen times the slowest
+ * of them, so a read that reaches it is a queue or a dead server, never work.
+ */
+export const GIT_COMMAND_DEADLINE_MS = 20_000;
+/** The graph walk and a wide diff: the reads that legitimately touch the most history. */
+export const GIT_LOG_DEADLINE_MS = 30_000;
+/** A refresh signal needs no answer; it is fire-and-forget, so it must not hold a socket. */
+export const GIT_STATE_DEADLINE_MS = 5_000;
+/** Past this, the loading row says so: a read that answers in a second never shows it. */
+export const GIT_SLOW_READ_MS = 8_000;
+
+const SLOW_GIT_READS = new Set(["getGraphData", "loadMoreLog", "getLog", "getDiff", "getFileHistory", "getCommitFiles"]);
+
+export function defaultGitCommandDeadlineMs(command: string): number {
+  // The commit list's first page is `getGraphData` (components/git/log/LogPanel.tsx), not
+  // `getLog`; naming only the latter would leave the panel's own longest read on the
+  // default, and a 5 000-commit first page is real work.
+  if (SLOW_GIT_READS.has(command)) return GIT_LOG_DEADLINE_MS;
+  if (command === "refreshGitState") return GIT_STATE_DEADLINE_MS;
+  return GIT_COMMAND_DEADLINE_MS;
+}
+
 export async function gitCommand<T>(
   target: GitTarget,
   command: string,
   params: Record<string, unknown> = {},
   signal?: AbortSignal,
+  options: { timeoutMs?: number; deadlineMessage?: string } = {},
 ): Promise<T> {
-  const response = await fetch("/api/git/execute", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      cwd: target.cwd,
-      ...(target.repoId ? { repoId: target.repoId } : {}),
-      command,
-      params,
-    }),
-    signal,
-  });
+  const timeoutMs = options.timeoutMs ?? defaultGitCommandDeadlineMs(command);
+  let response: Response;
+  try {
+    response = await fetchWithDeadline(
+      "/api/git/execute",
+      timeoutMs,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          cwd: target.cwd,
+          ...(target.repoId ? { repoId: target.repoId } : {}),
+          command,
+          params,
+        }),
+      },
+      { signal, message: options.deadlineMessage },
+    );
+  } catch (error) {
+    // The reader sees a named failure with a retry, not a panel that is forever reading.
+    if (isRequestTimeout(error)) {
+      throw new GitRequestError("TIMEOUT", (error as Error).message, undefined, 0);
+    }
+    throw error;
+  }
   const payload = (await response.json().catch(() => null)) as
     | { ok?: boolean; data?: T; error?: GitCommandFailureBody }
     | null;
@@ -82,6 +134,28 @@ export interface GitEvent {
  * and streams the same scopes. A scope event means "read it again", never "the
  * answer is this" — the panel always re-reads through the command table.
  */
+/**
+ * The event names the server's Git watcher sends (`lib/git/events.ts`): a scope that
+ * moved, and the repository list that changed. An `EventSource` delivers a named event
+ * only to a listener for that name — listening for a name the server never sends leaves
+ * the panel silent, and its own refresh button looking like the only way to see a commit.
+ */
+export const GIT_EVENT_NAMES = ["gitStateChanged", "reposChanged"] as const;
+
+/**
+ * One Git event stream per repository, per browser.
+ *
+ * The panel's stream is long-lived, and a browser allows about six open connections to
+ * one host over HTTP/1.1: a Git panel, a terminal, an open session, a file watcher and
+ * the app's own live set fill the pool, and the panel's own reads
+ * (`POST /api/git/execute`) and the file tree's listing queue behind them with no
+ * client-side deadline. So the tabs that show the same repository share one connection
+ * (lib/scheduled-tasks/shared-stream.ts), the way the app's other page-wide streams do.
+ */
+export function gitEventsStreamName(target: GitTarget): string {
+  return `pi-web:git-events:${target.cwd}\u0000${target.repoId ?? ""}`;
+}
+
 export function useGitEvents(
   target: GitTarget | null,
   onEvent: (event: GitEvent) => void,
@@ -93,10 +167,7 @@ export function useGitEvents(
   const batchMs = options.batchMs ?? 220;
   useEffect(() => {
     if (!key) return;
-    const source = new EventSource(`/api/git/events?cwd=${encodeURIComponent(target!.cwd)}${target!.repoId ? `&repoId=${encodeURIComponent(target!.repoId)}` : ""}`);
-    // A `git commit` touches a dozen files, and the watcher reports each of
-    // them. One read per burst: the panel never polls, and it never re-reads
-    // the repository a dozen times for one operation.
+    const url = `/api/git/events?cwd=${encodeURIComponent(target!.cwd)}${target!.repoId ? `&repoId=${encodeURIComponent(target!.repoId)}` : ""}`;
     let pending: GitEvent[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
     const flush = () => {
@@ -105,20 +176,22 @@ export function useGitEvents(
       pending = [];
       for (const event of burst) handlerRef.current(event);
     };
-    source.addEventListener("git", (raw) => {
-      const event = raw as MessageEvent<string>;
-      try {
-        pending.push(JSON.parse(event.data) as GitEvent);
-      } catch {
-        // A malformed frame is a missed refresh at worst; the panel re-reads on
-        // any interaction, so there is nothing to recover.
-      }
-      if (timer) return;
-      timer = setTimeout(flush, batchMs);
+    const release = openSharedEventStream<GitEvent>({
+      url,
+      name: gitEventsStreamName(target!),
+      eventNames: GIT_EVENT_NAMES,
+      // A `git commit` touches a dozen files, and the watcher reports each of
+      // them. One read per burst: the panel never polls, and it never re-reads
+      // the repository a dozen times for one operation.
+      onEvent: (event) => {
+        pending.push(event);
+        if (timer) return;
+        timer = setTimeout(flush, batchMs);
+      },
     });
     return () => {
       if (timer) clearTimeout(timer);
-      source.close();
+      release();
     };
     // `target` is rebuilt per render; `key` is the identity that matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -127,8 +200,11 @@ export function useGitEvents(
 
 /**
  * A read, with the panel's rules: one request in flight per key, a stale answer
- * dropped, no timers (the app's rule for this panel — the refresh comes from
- * the event stream and from an explicit reload).
+ * dropped, no polling (the app's rule for this panel — the refresh comes from the event
+ * stream and from an explicit reload), a deadline on the request, and one timer: the
+ * `slow` flag that turns "Reading the branches…" into words that name a read which has
+ * been sitting too long, with a retry. The timer lives here, in the transport, exactly
+ * as the event burst's does — the panel's views run none (`components/git/hook-order.test.mjs`).
  */
 export function useGitQuery<T>(
   target: GitTarget | null,
@@ -139,31 +215,45 @@ export function useGitQuery<T>(
   data: T | null;
   error: GitRequestError | null;
   loading: boolean;
+  /** The read is still running and has been for longer than `GIT_SLOW_READ_MS`. */
+  slow: boolean;
   reload: () => void;
   setData: (value: T) => void;
 } {
+  const { t } = useI18n();
   const [state, setState] = useState<{ data: T | null; error: GitRequestError | null; loading: boolean }>({
     data: null,
     error: null,
     loading: Boolean(options.enabled !== false && target),
   });
+  const [slow, setSlow] = useState(false);
   const requestRef = useRef(0);
   const [tick, setTick] = useState(0);
   const paramsKey = JSON.stringify(params);
   const enabled = options.enabled !== false && Boolean(target);
   const deps = options.deps ?? [];
+  // The translated deadline words, read through a ref so a language change never
+  // restarts a read.
+  const translateRef = useRef(t);
+  translateRef.current = t;
 
   useEffect(() => {
     if (!target || !enabled) {
       setState({ data: null, error: null, loading: false });
+      setSlow(false);
       return;
     }
     const request = ++requestRef.current;
     setState((current) => ({ ...current, loading: true }));
-    void gitCommand<T>(target, command, JSON.parse(paramsKey) as Record<string, unknown>)
+    setSlow(false);
+    const timeoutMs = defaultGitCommandDeadlineMs(command);
+    const slowTimer = setTimeout(() => setSlow(true), GIT_SLOW_READ_MS);
+    const deadlineMessage = translateRef.current("git.readTimedOut", { seconds: Math.round(timeoutMs / 1000) });
+    void gitCommand<T>(target, command, JSON.parse(paramsKey) as Record<string, unknown>, undefined, { timeoutMs, deadlineMessage })
       .then((data) => {
         if (request !== requestRef.current) return;
         setState({ data, error: null, loading: false });
+        setSlow(false);
       })
       .catch((error: unknown) => {
         if (request !== requestRef.current) return;
@@ -172,13 +262,15 @@ export function useGitQuery<T>(
           error: error instanceof GitRequestError ? error : new GitRequestError("UNKNOWN", String(error)),
           loading: false,
         });
+        setSlow(false);
       });
+    return () => clearTimeout(slowTimer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target?.cwd, target?.repoId, command, paramsKey, enabled, tick, ...deps]);
 
   const reload = useCallback(() => setTick((value) => value + 1), []);
   const setData = useCallback((value: T) => setState((current) => ({ ...current, data: value, error: null, loading: false })), []);
-  return { ...state, reload, setData };
+  return { ...state, slow, reload, setData };
 }
 
 /** A mutation: busy flag, git's own words on failure, and a reload hook. */

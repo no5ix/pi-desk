@@ -349,7 +349,15 @@ export function BranchSidebar({
       </div>
 
       {branches.error ? <GitState kind="error" text={branches.error.message} onRetry={branches.reload} /> : null}
-      {loading ? <GitState kind="loading" text={t("git.branchesLoading")} /> : null}
+      {/* A read that has been sitting for `GIT_SLOW_READ_MS` is a connection queue, not a
+          disk: say so, and give the reader the move (the deadline ends it with a retry). */}
+      {loading ? (
+        <GitState
+          kind="loading"
+          text={branches.slow ? t("git.readSlow") : t("git.branchesLoading")}
+          onRetry={branches.slow ? branches.reload : undefined}
+        />
+      ) : null}
       {isEmpty ? <GitState kind="empty" text={t("git.branchesEmpty")} /> : null}
       {error ? <GitState kind="error" text={error.message} onRetry={clearError} /> : null}
 

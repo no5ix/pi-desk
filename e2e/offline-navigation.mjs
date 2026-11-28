@@ -341,25 +341,26 @@ try {
   step("three refreshes with four file tabs, a session and the keep-alive streams open all load the app");
 
   // 6. A second tab of the same browser shares what is the same for every tab. The running
-  // set is browser chrome, so the tabs elect one leader over `pi-web:running-sessions`
-  // (lib/running-sessions-stream.ts, lib/scheduled-tasks/shared-stream.ts) and the second
-  // tab spends no connection on it — the fan-out to a tab that does not lead is what
+  // set, the scheduled changes and the background-task counts are browser chrome, so the
+  // tabs elect one leader over `pi-web:app-events` (lib/app-events/bus.ts,
+  // lib/scheduled-tasks/shared-stream.ts) and the second tab spends no connection on them
+  // — the fan-out to a tab that does not lead is what
   // lib/scheduled-tasks/shared-stream.test.mjs and the shared file-watch stream above cover.
   const secondTab = await context.newPage();
-  const runningStreams = [];
+  const appStreams = [];
   secondTab.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/agent/running/events") runningStreams.push(request.url());
+    if (new URL(request.url()).pathname === "/api/app-events") appStreams.push(request.url());
   });
   await secondTab.goto(`${origin}/?session=${session}`, { waitUntil: "domcontentloaded" });
   await secondTab.waitForFunction(appIsLoaded, null, { timeout: 30_000 });
   await secondTab.waitForTimeout(2_000);
   assert.equal(await secondTab.evaluate(pageKind), "app", "the second tab loads the app");
   assert.equal(
-    runningStreams.length,
+    appStreams.length,
     0,
-    `the first tab leads the running-sessions stream; this tab opened ${runningStreams.length}`,
+    `the first tab leads the app-events stream; this tab opened ${appStreams.length}`,
   );
-  step("a second tab shares the running-sessions stream");
+  step("a second tab shares the app-events stream");
 
   await secondTab.close();
   await hog.close();

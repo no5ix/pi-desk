@@ -1,4 +1,133 @@
 # PROGRESS — the stream's readiness timeout, and the valve's trigger
+# PROGRESS — the right sidebar's connection budget
+
+Branch `fix/panel-connection-budget-streams`, base `6d17757c`. Sections below are the
+earlier tasks' history.
+
+## Measured before touching anything
+
+The report is a screenshot: the file tree said **No files found**, the Git panel said
+**Reading the branches…**. The numbers behind it (dev server, this project, the right
+sidebar open):
+
+- The page held **six to seven long-lived SSE streams**: the session's events, the running
+  set, the scheduled changes, the background-task counts, the file watchers, the Git
+  watcher, and a terminal when one was open. A browser allows about six open connections
+  per origin over HTTP/1.1.
+- Server-side, the reads the panels make are fast with every stream open:
+  `GET /api/files/<dir>?type=list` **12–26 ms** warm, `POST /api/git/execute`
+  **30–700 ms**. The queue is not the server's; it is the browser's, and the client had no
+  deadline and no abort on those requests.
+- The empty and reading wordings are what the panels render *while* a read is queued, so a
+  starved request looks exactly like a project with no files, no branches and no commits.
+
+## What changed
+
+1. **One stream for the app's page-wide news.** `app/api/app-events/route.ts` publishes the
+   running set, the scheduled changes and the background-task counts on one SSE response;
+   `lib/app-events/topics.ts` keeps each topic's publisher, snapshot rule and frame shape
+   and stamps `topic` on every frame; `lib/app-events/bus.ts` is the client — one
+   `openSharedEventStreamHandle` per browser on the fixed URL
+   `?topics=backgroundTasks,scheduled,running`, dispatching to the topic's consumers and
+   owning the `visibilitychange`/`online` reconnect for all three. `components/SessionSidebar.tsx`,
+   `hooks/useScheduledTasks.ts` and `hooks/useBackgroundTasksRunning.ts` are its subscribers.
+   The individual routes stay for a client that wants one stream (`e2e/relay.mjs`, the phone).
+2. **One stream per repository for the Git panels.** `useGitEvents` goes through
+   `openSharedEventStream` on `pi-web:git-events:<cwd>\0<repoId>`, so the branch, commit and
+   changes panels of one repository share a connection and two checkouts never share one.
+   `lib/scheduled-tasks/shared-stream.ts` grew `eventNames`, because the Git watcher sends
+   **named** events; the client listened for `git`, a name the server never sends, so the
+   panel never heard a change — an external `git commit` left it showing a stale branch
+   until reload, with its refresh button looking like the only way to see the commit. It
+   now listens for `gitStateChanged` and `reposChanged`.
+3. **A panel read answers in its deadline or says so.** `lib/fetch-timeout.ts` (the app's
+   existing deadline helper, extended rather than duplicated) rejects with a
+   `RequestTimeoutError`, forwards the caller's signal, aborts the queued request at the
+   deadline, and takes the caller's translated message. `PANEL_READ_TIMEOUT_MS` = 20 s;
+   `useGitQuery` also flags a read as `slow` at 8 s. `FileExplorer` shows the slow-list
+   sentence with a retry and keeps `files.noFiles` behind `!error` for a folder that really
+   is empty; the Git panel names a slow read, then a timed-out one, with a retry.
+4. **The pool is readable without a browser.** `lib/page-stream-registry.ts` labels
+   `app-events` and `git` streams with their page, `lib/debug-snapshot.ts` counts them in
+   `sseTotal` and in the page's row.
+5. **The measurement is a test**: `e2e/panel-connection-budget.mjs` (WebKit + Chromium)
+   asserts opening the file list, the Git view and a terminal costs one connection each
+   (three in all), that the app's page-wide news is exactly one stream for the browser, that
+   the tree and the branch and commit lists paint, and that a listing fetched with every
+   stream open answers in seconds. `e2e/offline-navigation.mjs` step 6 now proves the
+   second tab of a browser opens no `/api/app-events` request.
+
+## Verification
+
+- `node_modules/.bin/tsc --noEmit` — clean.
+- `eslint` on every changed and new file — 0 errors; the 6 warnings are the pre-existing
+  unused-symbol and `aria-selected` ones in `FileExplorer.tsx` and `BranchSidebar.tsx`
+  (verified against `git show HEAD:` for the same names).
+- Focused: `lib/fetch-timeout.test.mjs`, `lib/app-events/bus.test.mjs`,
+  `app/api/app-events/route.integration.test.mjs` 4, `lib/debug-snapshot.test.mjs`,
+  `lib/i18n/*.test.mjs` 12, `components/git/hook-order|panel-reports|panel-reports-2` and
+  `components/AppShell.git-panel.test.mjs` 30, `components/SessionSidebar.test.mjs`,
+  `components/BackgroundTasksPanel.test.mjs` — all pass.
+- Broad suite, twice, same command, same machine:
+
+  ```bash
+  node --experimental-strip-types --test --test-concurrency=4 --test-reporter=tap \
+    "app/**/*.test.mjs" "lib/**/*.test.mjs" "scripts/**/*.test.mjs" \
+    "components/**/*.test.mjs" "hooks/**/*.test.mjs" "relay/**/*.test.mjs" \
+    "relay-shell/**/*.test.mjs" "public/**/*.test.mjs"
+  ```
+
+  - this branch: **5 645 tests, 5 604 pass, 39 fail, 2 skipped**
+  - the base commit `6d17757c`, in a detached worktree at `/tmp/pi-desk-base` (its
+    `node_modules` symlinked to this checkout, so the runs compare like for like):
+    **5 631 tests, 5 590 pass, 39 fail**
+  - `comm` over the sorted `not ok` titles shows the two failure sets are **identical**: no
+    test this branch breaks, none it fixes by accident. The 39 are the fork's own baseline
+    (the composer/`ChatInput` source assertions, the composer-menu anchoring family,
+    `scripts/prod-server-flags`, `scripts/web-logging`, the side-chat and pinned-project
+    integration tests, and the rest), and they fail at the base commit too.
+  - One test that failed in an earlier run of this branch —
+    `lib/rpc-manager-side.integration.test.mjs` → "a side chat of a Read-only parent has no
+    shell" — passes alone and did not recur in this run: recorded in `BLOCKERS.md` as a
+    concurrency observation, not as this work's defect.
+
+### The live measurement (`e2e/panel-connection-budget.mjs`, this worktree's dev server)
+
+Both browsers pass. The numbers, WebKit / Chromium:
+
+| what | WebKit | Chromium |
+| --- | --- | --- |
+| the file tree's first paint | 8.6 s, 56 rows | 6.3 s, 56 rows |
+| the branch list | 7.4 s, 141 rows | 6.0 s, 141 rows |
+| the commit list (from the current branch's row) | 1.9 s, 23 rows | 0.8 s, 23 rows |
+| **a directory listing with every stream open** | **38 ms** | **54 ms** |
+| the page's streams: app news / git / session / terminal | 1 / 1 / 1 / 2 | 1 / 1 / 1 / 2 |
+
+The last row is the point: the app's page-wide news is **one** connection for the whole
+browser (three streams before), one repository's Git panels share **one** watcher, and the
+listing that used to sit queued for one to three minutes answers in tens of milliseconds
+while the session, the app news, the Git watcher and two terminals stay open.
+
+The e2e learned three things about the app while it was written, and they are now in the
+test, not in a comment:
+
+- The right panel is ~335 px wide, which is the Git panel's **narrow view**: it shows the
+  branches *or* the log, and the commit list opens from a branch row. An expectation that
+  the commits paint the moment the panel opens is not the app's flow.
+- The panel's terminal control is `TabBar`'s **New terminal** (`aria-label`
+  `terminal.newTerminal`), and the tab strip overflows its box, so its toggles are clicked
+  through the DOM, not through actionability.
+- A commit list's first page is `getGraphData`, not `getLog` — so the deadline classes, the
+  test's budget, and this file all name `getGraphData`.
+
+## Baseline failures that are not from this work
+
+- `scripts/prod-server-flags.test.mjs` — asserts `npm start` carries `--keepAliveTimeout 65000`;
+  `package.json` says `node scripts/start-server.mjs`. `package.json`, `scripts/` and `bin/`
+  are untouched by this branch (`git status --porcelain` on those paths is empty).
+- `scripts/web-logging.test.mjs` — its temp copy of the launchers cannot require
+  `../bin/worktree-port.js`. Same: those paths are untouched.
+
 
 Branch `fix/agent-stream-readiness-liveness`, from
 `test-merge/test-merge-pi-desk-main` (`40f85b09`). Sections below are the merged

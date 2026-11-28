@@ -31,6 +31,7 @@ import {
 } from "./FileTreeMenu";
 import { getDesktopPlatform } from "@/lib/desktop-window";
 import { childDirectoriesOf, directoryCache } from "@/lib/file-listing-cache";
+import { fetchWithDeadline, isRequestTimeout, PANEL_READ_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import { revealItemInDirNative } from "@/lib/desktop-native";
 import { revealLabelKey } from "@/lib/file-context-menu";
 import { copyText } from "@/lib/clipboard";
@@ -157,8 +158,21 @@ const PREFETCH_CHILD_DIRS = 6;
  * folders, and the reader opens one. */
 const PREFETCH_ALL_UNDER = 12;
 
-async function fetchRawEntries(dirPath: string, showHidden: boolean): Promise<FileEntry[]> {
-  const res = await fetch(`/api/files/${encodeFilePathForApi(dirPath)}?type=list${showHidden ? "&hidden=1" : ""}`);
+/** A listing read gets the tree's deadline, and the caller's words for missing it. */
+interface ListingRequestOptions {
+  deadlineMessage?: string;
+}
+
+async function fetchRawEntries(dirPath: string, showHidden: boolean, options: ListingRequestOptions = {}): Promise<FileEntry[]> {
+  // The deadline is the tree's, not the server's: with the page's streams holding the
+  // browser's six HTTP/1.1 connections, this listing sat queued for 1–3 minutes (measured
+  // with the right sidebar open), and the panel said "No files found" the whole time.
+  const res = await fetchWithDeadline(
+    `/api/files/${encodeFilePathForApi(dirPath)}?type=list${showHidden ? "&hidden=1" : ""}`,
+    PANEL_READ_TIMEOUT_MS,
+    {},
+    { message: options.deadlineMessage },
+  );
   if (!res.ok) throw await responseError(res, "Failed to load files");
   const data = await res.json() as { entries?: FileEntry[] };
   return data.entries ?? [];
@@ -174,14 +188,14 @@ async function fetchRawEntries(dirPath: string, showHidden: boolean): Promise<Fi
  * a folder's child directories are prefetched behind it, so the next click is
  * answered from the cache instead of waiting on a request and a git spawn.
  */
-async function fetchEntries(dirPath: string, showHidden = false, force = false): Promise<FileNode[]> {
-  const entries = await directoryCache.list(dirPath, showHidden, () => fetchRawEntries(dirPath, showHidden), { force });
+async function fetchEntries(dirPath: string, showHidden = false, force = false, options: ListingRequestOptions = {}): Promise<FileNode[]> {
+  const entries = await directoryCache.list(dirPath, showHidden, () => fetchRawEntries(dirPath, showHidden, options), { force });
   const children = childDirectoriesOf(entries, dirPath, (entry) => entry.name, (entry) => entry.isDir);
   // A small folder is worth having whole; a big one (a home directory, a
   // workspace root) is prefetched only at its top, so the tree never spends the
   // browser's connection budget on folders nobody will open.
   const prefetchable = children.length <= PREFETCH_ALL_UNDER ? children : children.slice(0, PREFETCH_CHILD_DIRS);
-  if (prefetchable.length > 0) void directoryCache.prefetch(prefetchable, showHidden, (child) => fetchRawEntries(child, showHidden));
+  if (prefetchable.length > 0) void directoryCache.prefetch(prefetchable, showHidden, (child) => fetchRawEntries(child, showHidden, options));
   return entries.map((e) => ({
     name: e.name,
     fullPath: joinFilePath(dirPath, e.name),
@@ -208,7 +222,9 @@ async function allowOutsideLink(linkPath: string, target: string): Promise<void>
 
 async function fetchGitStatus(cwd: string): Promise<GitStatusResponse> {
   const params = new URLSearchParams({ cwd });
-  const res = await fetch(`/api/git/status?${params.toString()}`);
+  // Same queue as the listing: a starved git status is a change list that never arrives,
+  // so it gets the same deadline rather than an empty "no changes" group.
+  const res = await fetchWithDeadline(`/api/git/status?${params.toString()}`, PANEL_READ_TIMEOUT_MS);
   if (!res.ok) throw new Error(`Failed to load Git status (HTTP ${res.status})`);
   return res.json() as Promise<GitStatusResponse>;
 }
@@ -360,7 +376,7 @@ export function TreeNode({
     setLoading(true);
     setLoadError(null);
     try {
-      const entries = await fetchEntries(node.fullPath, showHidden);
+      const entries = await fetchEntries(node.fullPath, showHidden, false, { deadlineMessage: t("files.listTimeout") });
       setChildren(entries);
       setLoaded(true);
     } catch (error) {
@@ -1589,12 +1605,18 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     setLoading(cwdChanged);
     setError(null);
     let cancelled = false;
-    fetchEntries(cwd, showHidden, true)
+    fetchEntries(cwd, showHidden, true, { deadlineMessage: t("files.listTimeout") })
       .then((entries) => { if (!cancelled) setRoots(entries); })
-      .catch((e) => { if (!cancelled) setError(errorMessage(e)); })
+      .catch((e) => {
+        if (cancelled) return;
+        // A listing that hit its deadline is a request the browser never sent, not an
+        // empty folder: the panel says the list is slow and offers the retry, in the
+        // reader's own words. `files.noFiles` is left for a folder that really is empty.
+        setError(isRequestTimeout(e) ? t("files.listTimeout") : errorMessage(e));
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [cwd, refreshKey, treeRefreshKey, showHidden]);
+  }, [cwd, refreshKey, treeRefreshKey, showHidden, t]);
 
   useEffect(() => {
     let cancelled = false;

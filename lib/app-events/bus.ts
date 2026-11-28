@@ -1,0 +1,147 @@
+"use client";
+
+import { openSharedEventStreamHandle, type SharedStreamHandle } from "@/lib/scheduled-tasks/shared-stream";
+
+/**
+ * One connection for the frames every tab of the app wants.
+ *
+ * A browser allows about six open connections to one host over HTTP/1.1. Three of them
+ * used to go to streams whose frames are the same for every tab — the running set, the
+ * scheduled changes, the background-task counts — and each of those already shared one
+ * connection across a browser through lib/scheduled-tasks/shared-stream.ts. Three
+ * connections for three streams that carry the same news is three times the budget the
+ * page has left for the requests it actually asks for: with the pool full, the file
+ * tree's `GET /api/files/<dir>?type=list` and the Git view's `POST /api/git/execute`
+ * sit in the browser's queue, and both panels sit in their neutral state while they
+ * wait. So the three topics ride one stream (`app/api/app-events/route.ts`), and one
+ * leader per browser holds it.
+ *
+ * The URL is fixed, and so are the topics: a shared stream is led by one tab, and a
+ * follower only hears what its leader subscribes to. A page that wants a subset asks
+ * the bus for that topic; the connection carries the whole app-wide set for the browser.
+ */
+
+export type AppEventTopic = "running" | "scheduled" | "backgroundTasks";
+
+export interface AppEventFrame {
+  topic: AppEventTopic;
+  type?: string;
+  [key: string]: unknown;
+}
+
+export interface AppEventHandlers {
+  onEvent: (frame: AppEventFrame) => void;
+  /**
+   * The stream (re)connected, so anything missed while it was down must be re-read.
+   * Leader only, as in lib/scheduled-tasks/shared-stream.ts: a follower hears nothing
+   * until its leader reconnects and forwards what it missed.
+   */
+  onOpen?: () => void;
+}
+
+export const APP_EVENTS_STREAM_NAME = "pi-web:app-events";
+
+/** The topics the route publishes, in a fixed order so every tab asks for the same URL. */
+export const APP_EVENTS_URL = "/api/app-events?topics=backgroundTasks,scheduled,running";
+
+export interface AppEventBusEnv {
+  openStream?: typeof openSharedEventStreamHandle;
+}
+
+const handlers = new Map<AppEventTopic, Set<AppEventHandlers>>();
+let stream: SharedStreamHandle | null = null;
+let pageListeners: (() => void) | null = null;
+
+function dispatch(topic: AppEventTopic, frame: AppEventFrame): void {
+  const subscribers = handlers.get(topic);
+  if (!subscribers) return;
+  for (const handler of [...subscribers]) {
+    try {
+      handler.onEvent(frame);
+    } catch {
+      // One consumer's frame must not stop the others; the stream is not theirs to break.
+    }
+  }
+}
+
+function notifyOpen(): void {
+  for (const subscribers of handlers.values()) {
+    for (const handler of [...subscribers]) {
+      try {
+        handler.onOpen?.();
+      } catch {
+        // A consumer that cannot re-read now will be told again by the next frame.
+      }
+    }
+  }
+}
+
+/** The frame's topic, when the bus knows it. A frame from an older server has none. */
+function frameTopic(frame: unknown): AppEventTopic | null {
+  const topic = (frame as AppEventFrame | null)?.topic;
+  return topic === "running" || topic === "scheduled" || topic === "backgroundTasks" ? topic : null;
+}
+
+function connect(env: AppEventBusEnv): void {
+  if (stream) return;
+  const open = env.openStream ?? openSharedEventStreamHandle;
+  stream = open<AppEventFrame>({
+    url: APP_EVENTS_URL,
+    name: APP_EVENTS_STREAM_NAME,
+    onEvent: (frame) => {
+      const topic = frameTopic(frame);
+      if (topic) dispatch(topic, frame);
+    },
+    onOpen: notifyOpen,
+  });
+  // A tab that was in the background, or offline, must not trust what it missed: force a
+  // fresh connection (only the leader owns one) and let its `onOpen` re-read. The three
+  // consumers used to register these listeners themselves; with one connection they
+  // belong here, once.
+  if (typeof document === "undefined" && typeof window === "undefined") return;
+  const onVisible = () => {
+    if (document.visibilityState === "visible") stream?.reconnect();
+  };
+  const onOnline = () => stream?.reconnect();
+  document.addEventListener?.("visibilitychange", onVisible);
+  window.addEventListener?.("online", onOnline);
+  pageListeners = () => {
+    document.removeEventListener?.("visibilitychange", onVisible);
+    window.removeEventListener?.("online", onOnline);
+  };
+}
+
+function disconnect(): void {
+  pageListeners?.();
+  pageListeners = null;
+  stream?.stop();
+  stream = null;
+}
+
+/**
+ * Receive one topic's frames. The first subscriber in the tab opens the shared stream,
+ * the last one closes it; every tab of a browser shares the leader's connection.
+ */
+export function subscribeAppEvent(topic: AppEventTopic, handlersForTopic: AppEventHandlers, env: AppEventBusEnv = {}): () => void {
+  let set = handlers.get(topic);
+  if (!set) {
+    set = new Set();
+    handlers.set(topic, set);
+  }
+  set.add(handlersForTopic);
+  connect(env);
+  return () => {
+    const current = handlers.get(topic);
+    if (!current) return;
+    current.delete(handlersForTopic);
+    if (current.size === 0) {
+      handlers.delete(topic);
+      if (handlers.size === 0) disconnect();
+    }
+  };
+}
+
+/** The bus's own state, for the Debug panel and the tests. */
+export function appEventBusStats(): { subscribed: AppEventTopic[]; connected: boolean } {
+  return { subscribed: [...handlers.keys()], connected: stream !== null };
+}

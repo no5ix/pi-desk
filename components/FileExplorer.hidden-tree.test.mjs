@@ -35,7 +35,7 @@ await test("the switch for the folders the app hides by convention is in the tre
   assert.match(shell, /setPref\(APP_PREF_KEYS\.fileTreeShowGenerated, fileTreeShowGenerated \? "1" : "0"\)/, "and saved");
   assert.match(shell, /aria-pressed=\{fileTreeShowGenerated\}/, "the button states the mode it is in");
   assert.match(shell, /showHidden=\{fileTreeShowGenerated\}/, "and the tree is the one that asks for them");
-  assert.match(explorer, /fetchEntries\(node\.fullPath, showHidden\)/, "an opened folder is listed with the same mode as the root");
+  assert.match(explorer, /fetchEntries\(node\.fullPath, showHidden, false, \{ deadlineMessage: t\("files\.listTimeout"\) \}\)/, "an opened folder is listed with the same mode as the root");
   // The root is listed with the same mode, and a forced refresh (the tree's own
   // listing cache answers a warm directory, so the opening request asks again).
   assert.match(explorer, /fetchEntries\(cwd, showHidden[,)]/, "and the root with it");

@@ -37,15 +37,16 @@ test("the sidebar tree supports row-level keyboard navigation", () => {
   assert.match(sessionItemSource, /rename: startRename/);
 });
 
-test("streams running sessions and reconnects after visibility or network changes", () => {
-  // One stream for the whole browser, not one per tab: the browser's handful of HTTP/1.1
-  // connections per host is what a page load competes with (e2e/offline-navigation.mjs).
-  assert.match(source, /openSharedEventStreamHandle<RunningFrame>\(\{\s*url: "\/api\/agent\/running\/events",\s*name: RUNNING_SESSIONS_STREAM_NAME,/);
+test("streams running sessions on the browser's one shared app-events stream", () => {
+  // One connection for the app's page-wide live set, shared by the tabs of a browser:
+  // the browser's handful of HTTP/1.1 connections per host is what the file tree's and
+  // the Git view's requests compete with (e2e/offline-navigation.mjs, lib/app-events/bus.ts).
+  assert.match(source, /subscribeAppEvent\("running",/);
   assert.doesNotMatch(source, /new EventSource\("\/api\/agent\/running\/events"\)/);
-  assert.match(source, /document\.addEventListener\("visibilitychange", onVisible\)/);
-  assert.match(source, /window\.addEventListener\("online", onOnline\)/);
-  assert.match(source, /const onVisible = \(\) => \{\n\s*if \(document\.visibilityState === "visible"\) stream\.reconnect\(\);/);
-  assert.match(source, /stream\.stop\(\);/);
+  assert.doesNotMatch(source, /openSharedEventStream/, "the sidebar opens no stream of its own any more");
+  assert.doesNotMatch(source, /stream\.reconnect\(\)/, "the bus owns the reconnect on return/online");
+  assert.match(source, /const release = subscribeAppEvent/);
+  assert.match(source, /return \(\) => \{\n\s*release\(\);\n\s*\};/);
   // The frames drive the running set and the cross-window list invalidation, as before.
   assert.match(source, /sseAuthoritativeRef\.current = true;/);
   assert.match(source, /setRunningSessionIds\(new Set\(data\.runningSessionIds \?\? \[\]\)\)/);

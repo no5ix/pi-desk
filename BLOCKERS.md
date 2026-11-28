@@ -1,5 +1,14 @@
 # BLOCKERS
 
+## A side-chat integration test fails only under the suite's concurrency (observation)
+
+`lib/rpc-manager-side.integration.test.mjs` → "a side chat of a Read-only parent has no
+shell" failed in the 5 642-test run at `--test-concurrency=4`, and passes when the file
+runs alone (7/7). None of the files this branch changes (streams, `lib/fetch-timeout.ts`,
+the panel reads, i18n, docs) is read by that test's subject. Recorded as an observation
+for the next run, not as a blocker of this work; the baseline run at `6d17757c` did not
+show it, so it is timing-sensitive rather than absent.
+
 ## The reported `ready_timeout` is not reproduced (open)
 
 The report: `npm run dev` healthy, and

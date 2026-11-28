@@ -762,6 +762,7 @@ export const enLocale: LocalePlugin = {
     "files.dismissUploadResults": "Dismiss upload results",
     "files.loading": "Loading files...",
     "files.noFiles": "No files found",
+    "files.listTimeout": "The file list is taking a long time. Retry.",
     "files.changedCount": "{count} files",
     "files.changeStats": "{count} changed files, {additions} lines added, {deletions} lines deleted",
     "files.viewAsTree": "View as Tree",

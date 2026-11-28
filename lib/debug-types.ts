@@ -122,6 +122,14 @@ export interface DebugServerPage {
   agent: number;
   terminal: number;
   fileWatch: number;
+  /** The browser's one shared app-events stream (lib/app-events/bus.ts), when this page leads it. */
+  appEvents: number;
+  /**
+   * The page's Git watcher streams. One per repository per browser: the shared
+   * `pi-web:git-events:<cwd>` channel (components/git/git-api.ts) means the branch,
+   * commit and changes panels watching the same repository count once here.
+   */
+  git: number;
 }
 
 export interface DebugSubagentRun {
@@ -218,7 +226,7 @@ export interface DebugServerGlobal {
     /** Every open agent event stream, from all pages and browsers. */
     total: number;
   };
-  /** Every open SSE response, each a connection of its browser's pool: agent, terminal, file watch. */
+  /** Every open SSE response, each a connection of its browser's pool: agent, terminal, file watch, app events. */
   sseTotal: number;
   /** The pages holding them (opened with `?holder=`; null: without one), by kind. */
   pages: DebugServerPage[];
