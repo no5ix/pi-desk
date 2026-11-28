@@ -46,6 +46,12 @@ as in the working tree, so none is a regression of this batch:
 | `e2e/git-panel.mjs` | "phone: a finger gets 132×28 on `.right-panel-tab-strip .file-tab--git` (36 required)" |
 | `e2e/thinking-latest.mjs` | "B took over: A closed itself and B is open" — `{"0":"0","1":"01","2":"0"}`, expected `{"0":"0","1":"00","2":"1"}` |
 
+Three unit checks fail at `bd7202b1` by name and are left as they were:
+"the bar opens from the toolbar's corner, and closes from its own"
+(`components/FileViewer.toc.test.mjs`), "every composer menu goes through the helper"
+and "a server render falls back to the plain anchoring"
+(`lib/composer-panel-placement.test.mjs`).
+
 `components/AppShell.git-panel.test.mjs` had the same kind of staleness and is fixed in
 this batch: the assertion asked for `Tab \|\| null` where `AppShell.tsx` writes
 `Tab \| null`, and for `aria-controls="git-panel"` in `AppShell.tsx` after the control

@@ -70,7 +70,11 @@ await test("6. a row's right click belongs to the browser", () => {
       assert.ok(!handler.includes("preventDefault"), `${file}: a row's right click does not take the browser's menu away`);
     }
   }
-  assert.match(sidebar, /onOpen=\{\(anchor\) => onMenu\(anchor\)\}/, "the branch row's ⋮ still opens the git menu");
+  // The kebab's handler carries a point beside the anchor now (a mouse opens the menu
+  // under the pointer, a keyboard keeps the row's edge). What this line keeps is the
+  // rule: the row's ⋮ is the git menu, while the right click stays the browser's.
+  assert.match(sidebar, /onOpen=\{\(anchor, _items, point\) => onMenu\(anchor, point\)\}/,
+    "the branch row's ⋮ still opens the git menu");
   assert.match(logPanel, /GitRowMenuButton/, "the commit row's ⋮ still opens the git menu");
 });
 

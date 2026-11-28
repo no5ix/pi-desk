@@ -60,7 +60,21 @@
 **Six e2e failures are baseline, not this batch** — each reproduces identically at
 `bd7202b1` (a detached worktree at the base SHA with this tree's `node_modules`):
 `composer-expand`, `composer-ios`, `scroll-to-bottom-disc`, `composer-outbox`,
-`composer-device-copies`, `git-panel`. Details in BLOCKERS.md.
+`composer-device-copies`, `git-panel`; `e2e/thinking-latest.mjs`'s handover assertion
+is baseline the same way. Details in BLOCKERS.md.
+
+**The unit sweep over the touched areas** — `components/AppShell*.test.mjs`,
+`components/git/panel-reports.test.mjs`, `components/FileViewer.toc.test.mjs`,
+`components/ChatWindow.scroll-anchor.test.mjs`, `lib/editor/*.test.mjs`,
+`lib/ayu-palette.test.mjs`, `lib/deferred-message-content.test.mjs`,
+`lib/composer-panel-placement.test.mjs`, `scripts/ui-menu-consistency.test.mjs`,
+`scripts/fork-extractions.test.mjs` — ends 73 tests, 3 failures, all of them at the
+base SHA by name: "the bar opens from the toolbar's corner, and closes from its own",
+"every composer menu goes through the helper", "a server render falls back to the
+plain anchoring". A fourth, `panel-reports` (6) "a row's right click belongs to the
+browser", was this batch's: it pinned the branch row's ⋮ by a literal of the call
+that now carries a point, and it is updated with the signature (9/9).
+`AppShell.git-panel.test.mjs` went 10/12 at the base SHA and is 12/12 here.
 
 # PROGRESS — the stream's readiness timeout, and the valve's trigger
 
