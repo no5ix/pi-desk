@@ -3524,3 +3524,39 @@ it is deliberate.
   of mine was wrong while writing them — I put the caret on the second item and
   asserted the split of the first — and the E2E caught it, which is the point of
   running the pure layer's result through real Monaco.
+
+---
+
+## Follow-up on the merged tree: a toolbar list click dropped a bottom-up selection
+
+Reported on `wt/fix-md-list` (base `384ca2ef`, the Markdown All in One merge). Selecting from the
+bottom up and clicking the toolbar's bulleted/numbered list left a bare caret where the selection
+was; selecting from the top down kept it.
+
+**Cause.** `components/CodeEditor.tsx` built the cursors a Markdown answer asks for as
+`new monaco.Selection(start.line, start.column, active.line, active.column)`. Monaco's
+`Selection` is `(selectionStart*, position*)` — an anchor and the caret, with no
+`inverseCursor` normalizing parameter (checked against
+`node_modules/monaco-editor/esm/vs/editor/common/core/selection.js` in a tree that has
+`node_modules`). The layer's `CursorState.selection` is ordered and the caret is `active`, so a
+bottom-up drag has `active === selection.start`: the two arguments named one place, the range came
+out empty, and the editor answered with a caret at the range's start — which is exactly where
+the report's screenshot put it. A top-down drag has `active === selection.end` and passed by
+accident.
+
+**Fix.** The anchor is the end `active` is not: `caretIsEnd ? start : end` goes first, `active`
+second. One file, ten lines.
+
+### Verification
+
+- `node_modules` is absent in this worktree, so `tsc --noEmit`, `npm run lint` and `npm test`
+  **did not run** here, and `node --test components/MarkdownEditorIntegration.test.mjs` cannot
+  start (`Cannot find package 'typescript'`) — the file imports `typescript` and `jiti`. Stated
+  rather than skipped.
+- The two expectations added to that file are source patterns; their regexes were evaluated
+  directly against `components/CodeEditor.tsx` — all three match.
+- The factory's arithmetic, and Monaco's own `(anchor, caret)` plus `Range` normalization, were
+  reproduced in plain Node for the three states (caret at end, caret at start, caret only): the
+  two drags both yield the full range, `LTR` and `RTL`; the caret-only state stays empty.
+- Not measured in real Monaco: `node e2e/markdown-commands.mjs` needs a production build and a
+  `node_modules` in this checkout. It is the check to run next in a tree that has them.
