@@ -113,7 +113,14 @@ export async function findRepositoryRoot(cwd: string): Promise<string | null> {
   } catch {
     root = null;
   }
-  memo.set(key, { value: root, expiresAt: Date.now() + REPO_ROOT_MEMO_MS });
+  // A "yes" is memoised; a "no" never is. The answer to "is this folder in a work
+  // tree" moves in the direction that matters — a checkout appears, a folder is
+  // added to the allowed roots, `git init` runs — and a cached "no" is a silence
+  // about a repository that exists. The app-write, upload and Git-mutation
+  // invalidations can only clear a memo that was written, so the negative case is
+  // left to be asked again: one `git rev-parse` for a folder that is not a
+  // repository, which is what it cost before the memo existed.
+  if (root) memo.set(key, { value: root, expiresAt: Date.now() + REPO_ROOT_MEMO_MS });
   return root;
 }
 

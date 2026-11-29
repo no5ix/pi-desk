@@ -326,7 +326,16 @@ export async function discoverWorkspaceRepos(cwd: string): Promise<WorkspaceRepo
   }
 
   const value: WorkspaceRepos = { cwd: cacheKey, currentId, repos };
-  workspaceCache().set(cacheKey, { value, expiresAt: Date.now() + WORKSPACE_TTL_MS });
+  // The memo keeps a discovery that found something. An answer of "no repository
+  // here" is never stored: a checkout appears in a folder the app cannot see —
+  // `git init` in a terminal, a worktree added, a folder moved into the allowed
+  // roots — and a memoised "no repositories" is a panel that keeps answering
+  // `REPO_NOT_FOUND` about a checkout sitting in front of it, for the whole
+  // window. Re-reading a plain folder costs the one `git rev-parse` it cost before
+  // the memo existed; the win is the warm repository, which is the answer kept.
+  if (currentId !== null || repos.length > 0) {
+    workspaceCache().set(cacheKey, { value, expiresAt: Date.now() + WORKSPACE_TTL_MS });
+  }
   return value;
 }
 
@@ -340,7 +349,12 @@ export async function resolveRepoRuntime(
   if (memo && memo.expiresAt > Date.now()) return memo.value;
 
   const resolved = await resolveRepoRuntimeUncached(cwd, repoId);
-  resolvedRepoCache().set(cacheKey, { value: resolved, expiresAt: Date.now() + WORKSPACE_TTL_MS });
+  // Only a resolution is memoised, never a refusal. A folder becomes a repository
+  // the app cannot see — `git init` in a terminal, a project added, a folder moved
+  // into the allowed roots — and a memoised `null` is a `REPO_NOT_FOUND` that
+  // outlives the reason: the panel keeps answering "not a repository" for a
+  // checkout that is sitting right there, for the whole window.
+  if (resolved) resolvedRepoCache().set(cacheKey, { value: resolved, expiresAt: Date.now() + WORKSPACE_TTL_MS });
   return resolved;
 }
 
