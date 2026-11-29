@@ -30,7 +30,16 @@ await test("Edit is a display mode, offered only for a text file that is not bin
 
 await test("the editor is mounted over the file, and its buffer is the source of truth", () => {
   assert.match(viewer, /effectiveDisplayMode === "edit" \? \(\s*<div className="file-editor-host">/);
-  assert.match(viewer, /<CodeEditor[\s\S]{0,400}value=\{draft \?\? content\}/);
+  // The element grew a document identity and the document's own settings (language,
+  // indentation, the callbacks the menus drive), so the window is wide; the load-bearing
+  // part is that the value is the buffer when there is one.
+  assert.match(viewer, /<CodeEditor[\s\S]{0,1400}value=\{draft \?\? content\}/);
+  // The Monaco model and the stored position are keyed to a **document identity** the
+  // shell passes — the tab id — because a temp buffer and a browser-picked file have no
+  // path to key on. Two tabs on one path, and two pathless buffers, are separate documents.
+  assert.match(viewer, /const documentId = documentKey \?\? filePath;/,
+    "the identity is the shell's, and the path is only the fallback");
+  assert.match(viewer, /documentKey=\{documentId\}/, "and the editor is handed that identity");
   assert.match(viewer, /setDraftAndDirty\(value === content \? null : value\)/, "typing back to the disk text clears the dirty flag");
   assert.match(viewer, /onSave=\{\(\) => void saveDraft\(\)\}/);
 });
@@ -40,18 +49,30 @@ await test("the save is a PUT to the file API, against the disk time the file wa
   // The shape moved into the machine's `write` (lib/editor/auto-save.ts) when the
   // auto-save stopped being an effect. The load-bearing parts are unchanged: the
   // buffer, the disk time it was read at, and the explicit overwrite.
-  assert.match(viewer, /body: JSON\.stringify\(\{ content: buffer, baseMtime: baseMtimeRef\.current, allowOverwrite: overwrite \}\)/);
+  // The base is the **version** the read answered, compared by equality on the server;
+  // `baseMtime` rides along for a server that has not learned the rule, in the rounded
+  // `stat.mtime` shape that rule keeps working.
+  assert.match(viewer,
+    /body: JSON\.stringify\(\{[\s\S]*?content: buffer,[\s\S]*?baseVersion: base\?\.version \?\? undefined,[\s\S]*?baseMtime:[\s\S]*?allowOverwrite: overwrite,[\s\S]*?\}\)/,
+    "the write carries the buffer, the version it was read at, the legacy time, and the explicit overwrite");
   // A save states the disk's new content before the draft is cleared. Clearing
   // the draft first gave the editor one render in which its value was the older
   // read-view text; the value sync replaced the model, and a full-model flush
   // discards the undo history — Cmd+Z did nothing after a save.
-  assert.match(viewer, /setData\(\(current\) => \(current\s*\? \{ \.\.\.current, content, mtime: mtime \?\? current\.mtime \}\s*: current\)\);\s*setDraftAndDirty\(null\);/,
+  assert.match(viewer, /setData\(\(current\) => \(current\s*\? \{ \.\.\.current, content \}\s*: current\)\);\s*setDraftAndDirty\(null\);/,
     "the base content and the draft change in one pass");
+  assert.doesNotMatch(viewer.slice(viewer.indexOf("onSettled:"), viewer.indexOf("onStaleSave:")), /mtime:/,
+    "the save's answer does not write a timestamp into the viewer's data: the machine holds the base");
   // The refusal codes drive the save bar; the client does not guess.
   assert.match(viewer, /code: payload\.code \?\? String\(response\.status\)/);
   assert.match(autoSave, /result\.code === "CONFLICT"/, "the route's CONFLICT is the bar's conflict row");
-  // The read follows a save, so a formatter that rewrote the file is visible.
-  assert.match(viewer, /void fetchContent\(filePath\);/, "the buffer is re-read after a save");
+  // The read follows a save, so a formatter that rewrote the file is visible — and it is
+  // NON-authoritative: an answer older than the base the machine holds is refused, which
+  // is the stale read that used to become the base of the next save (the false conflict).
+  // A server whose answer carries no version cannot re-base the machine, so that one read
+  // is taken as authoritative.
+  assert.match(viewer, /void fetchContent\(filePath, \{ authoritative: !settledBase\?\.version \}\);/,
+    "the buffer is re-read after a save, and the read cannot move the base backwards");
 });
 
 await test("Cmd and Ctrl+S save while the file is open in the editor", () => {
@@ -149,7 +170,16 @@ await test("the editor's CSS is tokens only, in the fork's stylesheet", () => {
 
 await test("every save-bar string exists in the three locales", async () => {
   const keys = [...viewer.matchAll(/t\("(files\.editor[A-Za-z]+)"/g)].map((match) => match[1]);
-  assert.ok(keys.length >= 10, `the bar states its states in words (${keys.length} keys)`);
+  // The bar states in words the states that carry a decision — conflict, an outside
+  // change, reload, overwrite, revert, a failed save. "Saving…" and "Saved" left the bar
+  // on purpose: the editor writes a second after the typing stops, so that sentence
+  // reported a machine doing its job, and the row's space belongs to the filename.
+  // `components/FileViewer.header.test.mjs` pins that the narration is gone.
+  assert.ok(keys.length >= 6, `the bar states its states in words (${keys.length} keys)`);
+  const said = new Set(keys);
+  for (const state of ["editorConflict", "editorExternalChange", "editorReload", "editorOverwrite", "editorSaveFailed"]) {
+    assert.ok(said.has(`files.${state}`), `the bar still says "${state}"`);
+  }
   for (const locale of ["en", "zh-CN", "zh-TW"]) {
     const pack = await jiti.import(`../lib/i18n/messages/${locale}.ts`);
     const localePack = Object.values(pack).find((value) => value && typeof value === "object" && "messages" in value)

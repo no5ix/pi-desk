@@ -24,6 +24,13 @@ import {
 } from "@/lib/text-search";
 
 import { languageForPath } from "@/lib/editor/language";
+import {
+  DEFAULT_INDENT,
+  detectIndentSetting,
+  indentModelOptions,
+  type IndentSetting,
+} from "@/lib/editor/document-settings";
+import { recallEditorViewState, saveEditorViewState } from "@/lib/editor/view-state";
 import { perf } from "@/lib/perf-marks";
 import {
   applyMarkdownSaveHooks,
@@ -43,6 +50,13 @@ const FIND_DECORATION_CAP = MAX_FILE_PREVIEW_MATCHES * 50;
 
 /** How long a revealed line keeps its flash, matching the source view's own flash. */
 const REVEAL_FLASH_MS = 1400;
+/**
+ * How long the editor waits after the last scroll or caret move before it records the
+ * document's place in the store (see the mount effect). The window is short because the
+ * reader's next click — on a tab, in the sidebar — blurs the editor, and the blur writes
+ * at once.
+ */
+const VIEW_STATE_WRITE_DELAY_MS = 100;
 
 /** Why a query cannot run, in the panel's words (the engine names the reason). */
 function findNoticeOf(reason: string, message: string): { key: string; params: Record<string, string | number> } {
@@ -169,6 +183,103 @@ const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
 const LANGUAGES_WITHOUT_TOKENIZER = new Set([
   "plaintext", "json", "diff", "c", "erlang", "groovy", "makefile", "vim",
 ]);
+
+/**
+ * Ids Monaco registers that are not languages a reader can choose.
+ *
+ * `monaco.languages.getLanguages()` is the truth about what the editor can colour, and
+ * it also lists the ids Monaco's own features use internally — the tokens of its
+ * bracket-pair and folding machinery, and the inline hosts of its HTML and CSS modes.
+ * The language menu is built from that list, so the internal names are filtered here
+ * rather than offered as choices that colour nothing.
+ */
+const INTERNAL_LANGUAGE_IDS = new Set([
+  "inm", "bithost", "bittable", "ident", "scaninfo", "scm", "code-typescript",
+  "htmlInlineByLanguage", "css.contribution.internal", "scss.contribution.internal",
+  "less.contribution.internal",
+]);
+
+function isMenuLanguage(id: string): boolean {
+  return !!id
+    && !id.includes("/")
+    && !id.includes(".")
+    && !id.startsWith("reflow")
+    && !INTERNAL_LANGUAGE_IDS.has(id);
+}
+
+/** One row of the language menu: Monaco's id, and the name the menu shows. */
+export interface EditorLanguageInfo {
+  id: string;
+  label: string;
+}
+
+let languageCatalog: EditorLanguageInfo[] | null = null;
+
+/**
+ * Every language the menu can offer.
+ *
+ * The list is Monaco's own registry, not a table this app keeps: an id the menu lists
+ * is an id the editor can be told, and an id the editor can be told is an id the menu
+ * lists. The full basic-languages set is registered on the first ask (the same import
+ * `loadLanguageTokenizer` falls back to) so the list is the languages the app can
+ * colour, and not the handful of tokenizers this page happens to have fetched.
+ */
+async function listMenuLanguages(monaco: MonacoModule): Promise<EditorLanguageInfo[]> {
+  if (languageCatalog) return languageCatalog;
+  await import("monaco-editor/esm/vs/basic-languages/monaco.contribution").catch(() => {});
+  const seen = new Map<string, string>();
+  for (const info of monaco.languages.getLanguages()) {
+    if (!isMenuLanguage(info.id)) continue;
+    const label = info.aliases?.find((alias) => alias.length > 2) ?? info.id;
+    if (!seen.has(info.id)) seen.set(info.id, label);
+  }
+  if (!seen.has("plaintext")) seen.set("plaintext", "Plain text");
+  languageCatalog = [...seen]
+    .map(([id, label]) => ({ id, label }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+  return languageCatalog;
+}
+
+/**
+ * The model's URI: the document's identity, which for a file is its path and for a
+ * buffer is whatever the shell calls it.
+ *
+ * The path cannot be the only key: a temp file and a file the browser picked have no
+ * path, and keying both by `Uri.file("")` handed one document to every tab that had
+ * none — typing in `Untitled-2` rewrote `Untitled-1`. `inmemory://` is the scheme
+ * Monaco's standalone models use, and the key goes in as one escaped segment.
+ */
+function modelUri(monaco: MonacoModule, key: string) {
+  return monaco.Uri.parse(`inmemory://pi-desk.editor/${encodeURIComponent(key)}`);
+}
+
+/**
+ * The document's indentation, applied to its model.
+ *
+ * A model owns its own indentation, which is what makes the setting per document: two
+ * files in one panel keep their own tab stops, and a tab switch carries nobody's
+ * settings onto anybody else's file.
+ *
+ * A document with no choice is left on Monaco's own detection, so a file that opens
+ * with four-space indents is indented that way without the reader being asked — the
+ * behaviour worth keeping. A choice replaces the detection, and the content listener
+ * re-applies it after every edit, because Monaco reads the document's indentation again
+ * when its content changes: a choice that lasted until the next Tab press was not a
+ * choice.
+ */
+function applyIndentToModel(
+  model: import("monaco-editor/esm/vs/editor/editor.api").editor.ITextModel,
+  indent: IndentSetting | null | undefined,
+): void {
+  // `detectIndentation` is a creation option in this Monaco's typings and the update
+  // type does not name it, while the implementation does read it. The cast says which
+  // of the two is trusted here.
+  if (indent) {
+    model.updateOptions({ detectIndentation: false, ...indentModelOptions(indent) } as never);
+    return;
+  }
+  model.updateOptions({ detectIndentation: true } as never);
+}
 
 /** Languages whose tokenizer this page has already registered. */
 const loadedLanguages = new Set<string>();
@@ -346,6 +457,43 @@ export interface CodeEditorHandle {
   isMarkdown(): boolean;
   /** Open the Find widget (the shell's Cmd/Ctrl+F asks for this). */
   openFind(): void;
+  /**
+   * The syntax the document is shown in, as Monaco names it. The header's language
+   * row and the checks that the menu took effect both read this, so a menu that
+   * updates a label without moving the model is caught.
+   */
+  getLanguage(): string;
+  /**
+   * Show this document in another syntax. Nothing is saved and nothing reopens: the
+   * language is a way of reading the file, and a file that reads in colour is not a
+   * file that has been written to.
+   */
+  setLanguage(language: string): void;
+  /** Every language the menu can offer, with the names it shows. */
+  listLanguages(): Promise<EditorLanguageInfo[]>;
+  /** The document's indentation as the menu states it. */
+  getIndent(): IndentSetting;
+  /**
+   * The document's indentation. A tab stop and the Tab key's shape, applied to this
+   * document's model: no byte of the file is rewritten, so the caret moves and the
+   * indent guides move and the file on disk stays as it is.
+   */
+  setIndent(setting: IndentSetting): void;
+  /** The indentation the document's own leading whitespace shows, or null. */
+  detectIndent(): IndentSetting | null;
+  /**
+   * Replace the whole document as one edit (the Convert and Trim actions). The change
+   * lands in the buffer and marks the tab dirty, as a typed change does: these are
+   * edits the reader asked for, and an undo must be able to take them back.
+   */
+  replaceDocument(text: string): void;
+  /**
+   * The widget's scroll, caret and selection. The panel unmounts this component when
+   * the tab changes, and the document's position is kept outside it — see
+   * `lib/editor/view-state.ts`.
+   */
+  saveViewState(): unknown;
+  restoreViewState(state: unknown): void;
 }
 
 interface Props {
@@ -375,8 +523,19 @@ interface Props {
    */
   findOpen?: boolean;
   onFindOpenChange?: (open: boolean) => void;
-  /** Keeps the panel's scroll position across a tab switch. */
-  onScroll?: (top: number) => void;
+  /**
+   * The document's identity, for its model and its view state. Defaults to
+   * `filePath`.
+   *
+   * A buffer with no path has no path to key by, and two of them keyed by the empty
+   * string are one document: typing in the second tab rewrites the first. The shell
+   * passes the tab id, which is the one thing that identifies a document here.
+   */
+  documentKey?: string;
+  /** The syntax the reader chose, over the one the file's extension implies. */
+  languageOverride?: string | null;
+  /** The indentation the reader chose, over the document's own detected shape. */
+  indent?: IndentSetting | null;
   minHeight?: number;
 }
 
@@ -391,7 +550,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   revealLine,
   findOpen,
   onFindOpenChange,
-  onScroll,
+  documentKey,
+  languageOverride,
+  indent,
   minHeight = 240,
 }, ref) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -401,6 +562,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const editorRef = useRef<import("monaco-editor/esm/vs/editor/editor.api").editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<MonacoModule | null>(null);
   const modelFileRef = useRef<string | null>(null);
+  /** The document whose stored scroll and caret this widget has already taken back. */
+  const restoredRef = useRef<string | null>(null);
   /**
    * The text this editor last handed the parent. A `value` equal to it is our own
    * words coming back one beat later — React has not finished with the report while
@@ -430,7 +593,16 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   /** The one line a reveal request jumped to, painted until the flash ends. */
   const revealDecorationsRef = useRef<ReturnType<NonNullable<typeof editorRef.current>["createDecorationsCollection"]> | null>(null);
   const revealTimerRef = useRef<number | null>(null);
+  /** The pending write of this document's scroll and caret; see the mount effect. */
+  const viewStateTimerRef = useRef<number | null>(null);
+  const viewStateSubscriptionsRef = useRef<{ dispose(): void }[]>([]);
   const modelRef = useRef<import("monaco-editor/esm/vs/editor/editor.api").editor.ITextModel | null>(null);
+  /**
+   * The indentation the reader chose for the document on screen, or null for "the file's
+   * own". A ref because the content listener must see the current choice without being
+   * rebuilt on every change, and Monaco re-detects indentation as the text moves.
+   */
+  const indentRef = useRef<IndentSetting | null>(null);
   const open = findOpen ?? findOpenState;
   findStateRef.current = { open, query: findQuery, replacement: findReplacement, caseSensitive: findCase, wholeWord: findWord, regex: findRegex };
   onChangeRef.current = onChange;
@@ -440,7 +612,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
 
-  const language = useMemo(() => languageForPath(filePath), [filePath]);
+  const language = useMemo(
+    () => languageOverride ?? languageForPath(filePath),
+    [filePath, languageOverride],
+  );
+  /** The key the model and the view state are kept under: the document, not the panel. */
+  const documentId = documentKey ?? filePath;
   const { t } = useI18n();
 
   const setFindOpen = (next: boolean) => {
@@ -651,7 +828,6 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   useEffect(() => {
     let disposed = false;
     let subscription: { dispose(): void } | null = null;
-    let scrollSubscription: { dispose(): void } | null = null;
     const host = hostRef.current;
     if (!host) return;
     (async () => {
@@ -693,6 +869,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         guides: { bracketPairs: true, indentation: true },
         matchBrackets: "always",
         wordWrap: wordWrap ? "on" : "off",
+        // A wrapped line's continuation is indented to the width of the logical line
+        // it continues, so a wrapped list item, a call chain and a nested object keep
+        // their shape on screen. This is the editor's own default, and it is asked for
+        // by name: "wrap long lines" without it turns an indented block into a wall of
+        // text at column one.
+        wrappingIndent: "deepIndent",
         padding: { top: 8, bottom: 8 },
         scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false },
         overviewRulerBorder: false,
@@ -760,23 +942,73 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       });
       modelRef.current = editor.getModel();
       subscription = editor.onDidChangeModelContent(() => {
-        const text = editor.getModel()?.getValue() ?? "";
+        const model = editor.getModel();
+        const text = model?.getValue() ?? "";
         reportedRef.current = text;
         onChangeRef.current?.(text);
+        // A chosen indentation outranks the file's habit, and Monaco re-reads the
+        // document's indentation when its content changes. Re-applying the choice after
+        // the edit is what keeps a reader's "Tab: 4" from turning back into the file's
+        // own four spaces the moment they indent a line.
+        if (model && indentRef.current) applyIndentToModel(model, indentRef.current);
       });
-      if (onScroll) {
-        scrollSubscription = editor.onDidScrollChange((event) => onScroll(event.scrollTop));
-      }
+      // The scroll position is not reported to the parent. The panel unmounts this
+      // widget when the tab changes, and a position carried through a prop belongs to
+      // whichever viewer mounted last: the tab the reader left and the tab they
+      // returned to are the same prop write, so one of the two is always wrong. The
+      // position lives in the store keyed by the document — see the model effect.
+      //
+      // The store is written **as the reader moves**, not when the widget dies. Measured
+      // in the browser: by the time this component unmounts, Monaco's layout has already
+      // shrunk with the panel, and the caret is kept visible inside the smaller
+      // viewport — so a view state captured at unmount names a scroll the reader never
+      // had, three lines off on a document with wrapped lines. A write on the editor's
+      // own changes, and an immediate one when the editor loses focus (clicking a tab
+      // bar row blurs the editor first), records the frame the reader was looking at.
+      const recordViewState = () => {
+        const key = modelFileRef.current;
+        if (!key) return;
+        saveEditorViewState(key, editor.saveViewState());
+      };
+      const scheduleViewState = () => {
+        if (viewStateTimerRef.current !== null) window.clearTimeout(viewStateTimerRef.current);
+        viewStateTimerRef.current = window.setTimeout(() => {
+          viewStateTimerRef.current = null;
+          recordViewState();
+        }, VIEW_STATE_WRITE_DELAY_MS);
+      };
+      viewStateSubscriptionsRef.current = [
+        editor.onDidScrollChange(scheduleViewState),
+        editor.onDidChangeCursorPosition(scheduleViewState),
+        // The tab bar, the sidebar, a dialog: leaving the editor is the moment worth
+        // capturing exactly, and it is one event before any of that work starts.
+        editor.onDidBlurEditorText(() => {
+          if (viewStateTimerRef.current !== null) {
+            window.clearTimeout(viewStateTimerRef.current);
+            viewStateTimerRef.current = null;
+          }
+          recordViewState();
+        }),
+      ];
       setReady(true);
       setFailed(null);
     })();
     return () => {
       disposed = true;
       subscription?.dispose();
-      scrollSubscription?.dispose();
       if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current);
       revealDecorationsRef.current?.clear();
       revealDecorationsRef.current = null;
+      // The recorded position is already in the store, written as the reader moved. The
+      // widget is not asked for its view state here: at this point its layout has been
+      // resized by the panel and the caret has been pulled into the smaller viewport, so
+      // what it would report is not the place the reader left.
+      if (viewStateTimerRef.current !== null) {
+        window.clearTimeout(viewStateTimerRef.current);
+        viewStateTimerRef.current = null;
+      }
+      for (const sub of viewStateSubscriptionsRef.current) sub.dispose();
+      viewStateSubscriptionsRef.current = [];
       editorRef.current?.dispose();
       editorRef.current = null;
       modelFileRef.current = null;
@@ -812,36 +1044,72 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     }, REVEAL_FLASH_MS);
   };
 
-  // A new file replaces the model, so undo history, cursor and folding belong
-  // to one file rather than to the panel.
+  // A new document replaces the model, so the undo history, the caret, the folding and
+  // the scroll belong to one document rather than to the panel.
+  //
+  // The key is the **document**, not its path. A temp file and a file the browser picked
+  // have no path, and keying them by `Uri.file("")` gave every pathless tab one shared
+  // model: text typed in `Untitled-2` appeared in `Untitled-1`, and the Markdown layer
+  // read the wrong document. The shell passes the tab id, the one thing that identifies
+  // a document here.
   useEffect(() => {
     const editor = editorRef.current;
     const monaco = monacoRef.current;
     if (!editor || !monaco || !ready) return;
-    if (modelFileRef.current === filePath) return;
-    modelFileRef.current = filePath;
-    // A new file: the previous file's last report says nothing about this one.
-    reportedRef.current = null;
-    const model = monaco.editor.getModel(monaco.Uri.file(filePath))
-      ?? monaco.editor.createModel(value, language, monaco.Uri.file(filePath));
-    editor.setModel(model);
-    modelRef.current = model;
-    editor.setModel(model);
+    let frame = 0;
+    if (modelFileRef.current !== documentId) {
+      // The document this widget was showing is going away: its position goes to the
+      // store, and the widget that shows it next takes the position back.
+      if (modelFileRef.current) saveEditorViewState(modelFileRef.current, editor.saveViewState());
+      modelFileRef.current = documentId;
+      // A new document: the previous one's last report says nothing about this one.
+      reportedRef.current = null;
+      const uri = modelUri(monaco, documentId);
+      const model = monaco.editor.getModel(uri)
+        ?? monaco.editor.createModel(value, language, uri);
+      editor.setModel(model);
+      modelRef.current = model;
+      // The document's chosen indentation, applied the moment the model exists: Monaco's
+      // own detection is on at birth, and a choice replaces it before the first paint.
+      applyIndentToModel(model, indent);
+    }
     if (revealLine) {
       editor.revealLineInCenter(revealLine);
       editor.setPosition({ lineNumber: revealLine, column: 1 });
       editor.focus();
       flashRevealedLine(revealLine);
+      restoredRef.current = documentId;
+    } else if (restoredRef.current !== documentId) {
+      // The document's place, taken back from the store — once. The panel's remount
+      // lands the widget in a box that is still being measured: a scroll applied to a
+      // layout that is not final is clamped to the smaller viewport, and Monaco keeps
+      // the caret visible inside it, so the reader lands a few lines off. Applied
+      // immediately and again on the frame the box is settled, and guarded by the ref
+      // because a later dependency change re-runs this effect, whose cleanup cancels a
+      // frame that was queued — the position must not be lost with it.
+      const stored = recallEditorViewState(documentId);
+      if (stored) {
+        const apply = () => {
+          editor.layout();
+          editor.restoreViewState(stored as never);
+        };
+        apply();
+        frame = window.requestAnimationFrame(apply);
+      }
+      restoredRef.current = documentId;
     }
+    return () => {
+      if (frame !== 0) window.cancelAnimationFrame(frame);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filePath, ready, language, revealLine]);
+  }, [documentId, ready, language, revealLine, indent]);
 
   // A reload (an external change accepted by the user) sets the buffer; typing
   // never flows back here, because the parent's `value` is the buffer itself.
   useEffect(() => {
     const editor = editorRef.current;
     const model = editor?.getModel();
-    if (!editor || !model || modelFileRef.current !== filePath) return;
+    if (!editor || !model || modelFileRef.current !== documentId) return;
     if (loadingRef.current) {
       // The file's text has not arrived: `value` is the viewer's placeholder, not the
       // file. Monaco's model keeps what it has — usually nothing, because the model was
@@ -862,7 +1130,30 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     model.applyEdits([{ range: model.getFullModelRange(), text: value }]);
     if (position) editor.setPosition(position);
     editor.setScrollTop(scrollTop);
-  }, [value, filePath]);
+  }, [value, documentId]);
+
+  // The syntax the document is shown in, applied to its model. The language is a
+  // property of one document, and it changes when the reader picks one in the header's
+  // menu; the tokenizer for the new id is fetched first, so the colours land with the
+  // choice and not on the next repaint.
+  useEffect(() => {
+    const monaco = monacoRef.current;
+    const model = modelRef.current;
+    if (!monaco || !model || modelFileRef.current !== documentId) return;
+    if (model.getLanguageId() === language) return;
+    void loadLanguageTokenizer(language).then(() => {
+      if (modelRef.current === model && editorRef.current) monaco.editor.setModelLanguage(model, language);
+    });
+  }, [language, documentId, ready]);
+
+  // The indentation the document is shown with, applied to its model. Kept separate
+  // from the language so the two controls cannot disturb each other.
+  useEffect(() => {
+    const model = modelRef.current;
+    indentRef.current = indent ?? null;
+    if (!model || modelFileRef.current !== documentId) return;
+    applyIndentToModel(model, indent);
+  }, [indent, documentId, ready]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -1018,6 +1309,62 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     openFind() {
       setFindOpen(true);
       findInputRef.current?.focus();
+    },
+    getLanguage() {
+      return modelRef.current?.getLanguageId() ?? languageRef.current;
+    },
+    setLanguage(next: string) {
+      const editor = editorRef.current;
+      const monaco = monacoRef.current;
+      const model = modelRef.current;
+      if (!editor || !monaco || !model) return;
+      if (model.getLanguageId() === next) return;
+      // The tokenizer first, then the model: a language set before its tokenizer is
+      // registered paints in the editor's default ink until something else repaints,
+      // which is the half-change a reader reads as "the menu did nothing".
+      void loadLanguageTokenizer(next).then(() => {
+        if (modelRef.current === model && editorRef.current) monaco.editor.setModelLanguage(model, next);
+      });
+    },
+    listLanguages() {
+      const monaco = monacoRef.current;
+      if (!monaco) return Promise.resolve([]);
+      return listMenuLanguages(monaco);
+    },
+    getIndent() {
+      const model = modelRef.current;
+      if (!model) return DEFAULT_INDENT;
+      const options = model.getOptions();
+      return { kind: options.insertSpaces ? "spaces" : "tabs", size: options.tabSize };
+    },
+    setIndent(setting: IndentSetting) {
+      const model = modelRef.current;
+      if (model) applyIndentToModel(model, setting);
+    },
+    detectIndent() {
+      const model = modelRef.current;
+      if (!model) return null;
+      return detectIndentSetting(model.getValue());
+    },
+    replaceDocument(text: string) {
+      const editor = editorRef.current;
+      const model = modelRef.current;
+      if (!editor || !model) return;
+      const position = editor.getPosition();
+      const scrollTop = editor.getScrollTop();
+      // One edit over the full range, as the reload path does: the change is undoable,
+      // the content listener reports it, and the tab takes its unsaved mark.
+      model.applyEdits([{ range: model.getFullModelRange(), text }]);
+      if (position) editor.setPosition(position);
+      editor.setScrollTop(scrollTop);
+    },
+    saveViewState() {
+      return editorRef.current?.saveViewState() ?? null;
+    },
+    restoreViewState(state: unknown) {
+      const editor = editorRef.current;
+      if (!editor || state === null || state === undefined) return;
+      editor.restoreViewState(state as never);
     },
     // The handle is built once with the editor: `setFindOpen` closes over props
     // that only say which side owns the flag, and the refs it touches are stable.

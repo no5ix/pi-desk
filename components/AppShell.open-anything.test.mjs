@@ -9,10 +9,13 @@ import { readFileSync, existsSync } from "node:fs";
 //
 // The desktop asks the OS panel, which answers with a path — a path the user
 // chose with their own hand, which is exactly why it is not an authorization, so
-// it goes through a route that grants it. The web has no panel that answers with
-// a path: folders get the app's own folder window (the one "Add project" uses)
-// and a **tab of its own** at `?cwd=…&files=1`, a temp file gets the browser's
-// downloads, and "Open File…" says which app does have that panel.
+// it goes through a route that grants it. The browser answers with bytes and a
+// name: a file picked from the device is a document the editor holds, and a save
+// writes it back through the handle the sheet handed over, or through the
+// browser's own save where no handle exists. Folders get the app's own folder
+// window (the one "Add project" uses) and a **tab of its own** at `?cwd=…&files=1`.
+// Both surfaces open a file; the row's title says which sheet is coming, because
+// a browser never reports where a picked file lives.
 
 const appShell = readFileSync(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const fileViewer = readFileSync(new URL("./FileViewer.tsx", import.meta.url), "utf8");
@@ -37,13 +40,16 @@ test("the strip's menu offers a terminal, a file, a folder and a temp file", () 
     "the terminal row opens a new shell, and only when there is a project to open one in (a chat has no shell)");
   assert.match(items, /if \(!isChat\) \{[\s\S]*?id: "open-file",[\s\S]*?id: "open-folder",/,
     "a chat's menu carries neither the file row nor the folder row: the chat's own guards refuse them");
-  // The desktop app is the only one with an OS open panel that answers with a
-  // path. The web's row is not hidden (a hidden row is a missing feature with no
-  // explanation) and not left clickable (a clickable row whose click answers "the
-  // desktop app does this" reads as a broken button): it is disabled, and the row
-  // itself says who has the panel and what the row does where it exists.
-  assert.match(items, /disabled: !desktopMode,[\s\S]*?title: desktopMode \? translate\("tabBar\.openFileTitle"\) : translate\("tabBar\.openFileNeedsDesktop"\)/,
-    "the web's Open File row is disabled, and names the desktop app on the row");
+  // The row works on both surfaces. The desktop's click opens the OS panel and the
+  // answer is a path; the browser's click opens the device's own sheet and the answer is
+  // bytes and a name, which is a document the editor can hold and a save can write back
+  // to. The title on the row says which sheet is coming, because a browser never reports
+  // where a picked file lives. What must not come back is the **disabled** web row: it
+  // sent the reader to another app for a file this one opens, edits and saves.
+  assert.match(items, /id: "open-file",[\s\S]*?disabled: false,[\s\S]*?title: desktopMode\s*\?\s*translate\("tabBar\.openFileTitle"\)\s*:\s*translate\("tabBar\.openFileBrowserTitle"\)/,
+    "Open File works on the desktop and in the browser, and the row names the sheet it opens");
+  assert.doesNotMatch(items, /disabled: !desktopMode/, "the web's row is not a pointer at another app");
+  assert.match(items, /onSelect: \(\) => void handleOpenFileFromComputer\(\)/, "one handler, which asks which surface it is on");
   assert.match(items, /handleOpenFolderFromComputer\(\{ newTab: !desktopMode \}\)/, "the web opens the project in a tab of its own; the desktop replaces this one");
   assert.match(items, /id: "new-temp",[\s\S]*?onSelect: handleNewUntitledFile/, "the temp file is the menu's last row");
   assert.match(appShell, /setWebFolder\(\{ newTab: options\.newTab === true \}\)/, "the web's folder window remembers which gesture opened it");
@@ -51,17 +57,40 @@ test("the strip's menu offers a terminal, a file, a folder and a temp file", () 
 
 test("a temp file is created un-named, edited, and written where the OS panel points", () => {
   const open = block("const handleNewUntitledFile = useCallback", "const handleSaveUntitledAs", "the temp file's open");
-  assert.match(open, /nextUntitledIndex\(fileTabs\.filter\(\(tab\) => tab\.kind === "untitled"\)\.map\(\(tab\) => tab\.id\)\)/, "numbered past every temp tab open, by tab id — the label is translated, so counting labels would reuse a name");
-  assert.match(open, /kind: "untitled" as const/, "the tab is a temp file, not a path");
-  assert.match(open, /setGitPanelOpen\(false\);\n    setRightPanelOpen\(true\);/, "and the panel opens on it, not on the Git tab");
+  // The number is counted by tab **id**, and the id is minted in its own callback, so
+  // the two halves of the rule are read where they live.
+  const numbering = block("const nextUntitledDocumentId = useCallback", "const handleNewUntitledFile = useCallback", "the temp file's numbering");
+  assert.match(numbering, /nextUntitledIndex\(\s*fileTabsRef\.current\.filter\(\(tab\) => tab\.kind === "untitled"\)\.map\(\(tab\) => tab\.id\),\s*\)/,
+    "numbered past every temp tab open, by tab id — the label is translated (`未命名-1`), so a counter that reads labels reuses a name the moment the app is not English");
+  assert.match(numbering, /untitledTabId\(/, "and the id is the tab-id shape the tab state and the viewer agree on");
+  assert.match(open, /const id = nextUntitledDocumentId\(\);[\s\S]*?openUntitledDocumentTab\(\{\s*id,/,
+    "the id is the document's identity: the model, the caret and the stored position follow it");
+  // The tab itself is opened by one callback the temp file and the browser's picked file
+  // share, so its shape is asserted there: a tab with no path, the buffer as its draft,
+  // and the panel on it.
+  const openTab = block("const openUntitledDocumentTab = useCallback", "const nextUntitledDocumentId = useCallback", "the pathless tab's opening");
+  assert.match(openTab, /kind: "untitled" as const/, "the tab is a temp file, not a path");
+  assert.match(openTab, /filePath: "",/, "and there is no path to read at, watch, or auto-save");
+  assert.match(openTab, /draft: text,\n\s*dirty: text !== "",/, "the text is the tab's buffer, and a buffer with words in it is unsaved");
+  assert.match(openTab, /initialDisplayMode: "edit" as const,/, "a document opens in the editor, not in a read view it cannot use");
+  assert.match(open, /setGitPanelOpen\(false\);[\s\S]*?setRightPanelOpen\(true\);/, "and the panel opens on it, not on the Git tab");
 
   const save = block("const handleSaveUntitledAs = useCallback", "const handleOpenFileFromComputer", "the temp file's save");
   assert.match(save, /const buffer = tab\.draft \?\? "";/, "the shell writes the editor's buffer, mirrored through onDraftChange");
   assert.match(save, /const destPath = await selectSavePathNative\(\{ defaultPath: tab\.label \}\)/, "the OS **save** panel, pre-named for the buffer");
   assert.match(save, /await writeTextFileNative\(destPath, buffer\)/, "the write goes through the desktop route");
   assert.match(save, /if \(!destPath\) return false;/, "a cancel keeps the buffer — a document that empties itself is a lost afternoon");
-  assert.match(save, /setFileTabs\(\(prev\) => prev\.filter\(\(item\) => item\.id !== tabId\)\);[\s\S]*?handleOpenFile\(destPath, getFileName\(destPath\) \|\| destPath, \{ modeHint: "edit" \}\);/,
-    "the temp tab becomes the file tab for the file that now exists");
+  // The tab is converted, not replaced. Closing the temp tab took the buffer with it —
+  // the buffer lived in the tab being deleted — and the tab opened for the new path
+  // carried none of it and had to read a path nothing had granted: the editor emptied
+  // itself the moment the reader saved. Keeping the tab id keeps the tab, its editor
+  // document, the caret and the undo stack, and carries the buffer onto the path.
+  assert.match(save, /convertUntitledTabToFile\(tabId, targetPath, buffer\);/,
+    "the temp tab becomes the file's tab in place, carrying the buffer");
+  assert.doesNotMatch(save, /prev\.filter\(\(item\) => item\.id !== tabId\)/,
+    "no close-and-reopen on a save: that is the flow that emptied the editor");
+  assert.match(save, /const authorized = await authorizePickedPath\(destPath\)\.catch\(\(\) => null\);[\s\S]*?const targetPath = authorized\?\.path \?\? destPath;/,
+    "the path the OS panel pointed at is granted through the desktop route before the tab names it");
   // The web, in the order the browser allows: a handle the save panel already
   // gave this tab writes with no dialog; `showSaveFilePicker` is the OS panel
   // where it exists (Chromium); the download is the fallback (Safari, Firefox),
@@ -93,8 +122,8 @@ test("a temp file is created un-named, edited, and written where the OS panel po
   assert.match(fileViewer, /const canEdit = untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\);/, "a nameless buffer is editable: there is no extension to refuse it");
 
   const saver = block("const handleSaveUntitledAs = useCallback", "const handleOpenFileFromComputer = useCallback", "the Save As callback");
-  assert.match(saver, /setFileTabs\(\(prev\) => prev\.filter\(\(item\) => item\.id !== tabId\)\);[\s\S]*?handleOpenFile\(destPath, getFileName\(destPath\) \|\| destPath, \{ modeHint: "edit" \}\);/,
-    "and the temp tab becomes the file tab for the file that now exists");
+  assert.match(saver, /convertUntitledTabToFile\(tabId, targetPath, buffer\);/,
+    "and on every surface the answer is the same tab, converted: the file's tab, holding the buffer that was typed");
   const viewer = block("<FileViewer\n          key=", "watchEnabled={rightPanelOpen}", "the viewer's props");
   assert.match(viewer, /onSaveAs=\{editorTab\.kind === "untitled" \? \(\) => handleSaveUntitledAs\(editorTab\.id\) : undefined\}/,
     "the Save As is the tab the column shows, so a temp file in the right column saves its own buffer");
@@ -112,7 +141,14 @@ test("a temp file is created un-named, edited, and written where the OS panel po
 
 test("a picked file is authorized by the desktop route, not by the panel's say-so", () => {
   const open = block("const handleOpenFileFromComputer = useCallback", "const adoptProjectFolder", "the OS open panel");
-  assert.match(open, /if \(!desktopMode\) \{[\s\S]*?translate\("tabBar\.openFileNeedsDesktop"\)/, "the web declines, and names the desktop app");
+  // The web does not decline: it opens the device's own sheet (the File System Access
+  // API where the browser has it, `<input type="file">` where it does not), and a
+  // dismissed sheet is silence — no tab, no notice, no error.
+  assert.match(open, /if \(!desktopMode\) \{[\s\S]*?const picked = await pickBrowserFile\(\);[\s\S]*?if \(!picked\) return;[\s\S]*?await openPickedBrowserFile\(picked\)/,
+    "the web opens a file from the device, and a cancelled sheet says nothing");
+  assert.match(open, /if \(isOpenCancel\(error\)\) return;/, "a sheet the browser reports as cancelled is not an error row");
+  assert.doesNotMatch(open, /translate\("tabBar\.openFileNeedsDesktop"\)/,
+    "the web no longer sends the reader to the desktop app for a file it can open itself");
   assert.match(open, /const picked = await selectFileNative\(\{[\s\S]*?multiple: false,/, "a single file");
   assert.match(open, /if \(!picked\) return;\n\s*const authorized = await authorizePickedPath\(picked\);/, "the path is authorized before it is opened");
   assert.match(open, /handleOpenFile\(authorized\.path, getFileName\(authorized\.path\) \|\| authorized\.path\);/, "and the answer is the authorized path");

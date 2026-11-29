@@ -1,6 +1,8 @@
 import fs from "fs";
 import path from "path";
 import { registerFileWatch } from "./file-watch-registry";
+import { fileVersion } from "./file-version-stamp";
+import { isSelfWrite } from "./file-self-writes";
 import { pageStreamLabel, registerPageStream } from "./page-stream-registry";
 
 /**
@@ -32,7 +34,7 @@ export const MAX_WATCHED_FILES_PER_STREAM = 64;
 
 export type FileWatchFrame =
   | { type: "connected"; paths: string[]; files?: FileWatchSignatureEntry[] }
-  | { type: "change"; filePath: string; sessionId: string | null; mtime: string; size: number; mtimeMs?: number; ctimeMs?: number; ino?: number }
+  | { type: "change"; filePath: string; sessionId: string | null; mtime: string; size: number; version?: string; self?: boolean; mtimeMs?: number; ctimeMs?: number; ino?: number }
   | { type: "removed"; filePath: string; sessionId: string | null }
   | { type: "error"; message: string };
 
@@ -176,12 +178,20 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
             }
             last = current;
             seen.set(watchKey(entry), current);
+            // The frame names the version the disk holds, and flags a write this server
+            // made itself. The viewer that saved the file knows the version it wrote, so it
+            // can tell its own save from an outside change; the flag is the hint, the
+            // viewer's comparison is the decision, because a second window's save really is
+            // an outside change to this one.
+            const version = fileVersion(current.mtimeMs, current.size);
             send({
               type: "change",
               filePath: entry.filePath,
               sessionId: entry.sessionId,
               mtime: new Date(current.mtimeMs).toISOString(),
               size: current.size,
+              version,
+              self: isSelfWrite(entry.filePath, version),
               mtimeMs: current.mtimeMs,
               ctimeMs: current.ctimeMs,
               ino: current.ino,

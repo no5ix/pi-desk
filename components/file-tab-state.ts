@@ -1,4 +1,5 @@
 import type { FileViewerState } from "@/lib/file-viewer-state";
+import type { IndentSetting } from "@/lib/editor/document-settings";
 import type { Tab } from "./TabBar";
 
 interface OpenFileTabInput {
@@ -153,4 +154,35 @@ export function setTabDirty(tabs: Tab[], tabId: string, dirty: boolean): Tab[] {
   const current = tabs.find((tab) => tab.id === tabId);
   if (!current || Boolean(current.dirty) === dirty) return tabs;
   return tabs.map((tab) => (tab.id === tabId ? { ...tab, dirty } : tab));
+}
+
+/**
+ * The syntax a document is read in, chosen in the header's menu.
+ *
+ * The setting is the tab's, and a choice the tab already carries is the same news, so
+ * the array comes back untouched: the shell answers a report with a new tab array, and
+ * an array that is new every render is a render loop. `null` is not "no language", it
+ * is "the file's own" — the extension's answer, which is what the tab opens with.
+ */
+export function setTabLanguage(tabs: Tab[], tabId: string, language: string | null): Tab[] {
+  const current = tabs.find((tab) => tab.id === tabId);
+  if (!current || (current.languageOverride ?? null) === language) return tabs;
+  return tabs.map((tab) => (tab.id === tabId ? { ...tab, languageOverride: language } : tab));
+}
+
+/**
+ * How a document indents, chosen in the header's menu.
+ *
+ * Two objects are the same setting when the kind and the size agree — the identity of
+ * a `{kind, size}` pair is not its reference, and an array rebuilt on every click that
+ * changed nothing is the render loop the rule above exists to stop. `null` puts the
+ * document back on the editor's own reading of the file.
+ */
+export function setTabIndent(tabs: Tab[], tabId: string, indent: IndentSetting | null): Tab[] {
+  const current = tabs.find((tab) => tab.id === tabId);
+  if (!current) return tabs;
+  const before = current.indentOverride ?? null;
+  if (before === null && indent === null) return tabs;
+  if (before !== null && indent !== null && before.kind === indent.kind && before.size === indent.size) return tabs;
+  return tabs.map((tab) => (tab.id === tabId ? { ...tab, indentOverride: indent } : tab));
 }

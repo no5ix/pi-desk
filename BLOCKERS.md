@@ -1,3 +1,34 @@
+# BLOCKERS — the file editor task (`wt/hp2-open-file-header`)
+
+- **The header's "reopen lands where I left off" is not green in the browser fixture (open).**
+  The store contract is measured and passes: leaving a document writes its place under the
+  document's key, that place is a line far down the file (118, with the caret at 120), and
+  handing that stored state to a fresh editor in the page puts the editor on that line. What
+  is not green is the *automatic* leg: after the fixture's Close → Reopen, the reopened
+  editor paints the top of the file while the store holds the right place. Measured so far:
+  the widget's layout at the moment of restore is the variable (a scroll applied to a layout
+  that is not final is clamped, and Monaco keeps the caret visible inside the smaller
+  viewport), the write side was fixed to record the place **as the reader moves** and on
+  blur, and the restore is applied immediately and again on the settled frame, guarded so a
+  dependency change cannot cancel the only queued restore. `e2e/editor-document.mjs`
+  therefore asserts the store leg and says in a comment what it does not measure. Next look:
+  the app's own panel, which keeps its geometry across a tab switch — the case the fixture
+  cannot build — and Monaco's `restoreViewState` behaviour on a document with wrapped rows.
+- **Desktop-only paths are not exercisable in the web harness (recorded, not open).** The
+  native **open** panel, the native **Save As** panel, and the path grant through
+  `/api/desktop/open-path` are Tauri. They are pinned at the source seam
+  (`components/AppShell.untitled-save.test.mjs`: the in-place tab conversion, no
+  close-and-reopen, the grant before the write) and the browser half is tested
+  (`lib/browser-file-open.test.mjs`). The caret, undo stack and buffer surviving a real native
+  Save As is asserted by construction, not by a run: this checkout cannot open a Tauri
+  window.
+- **`e2e/file-editor.mjs` stays out of `npm run test:e2e` (inherited).** Its completion
+  assertion has never passed in the bundle (see the diagnosis at the top of that file). The
+  editor's browser coverage this task adds is `e2e/editor-document.mjs`, which is registered
+  in `test:e2e`.
+
+---
+
 # BLOCKERS — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
 
 - **The incoming branch's browser e2e is not measured by this merge (open).**
