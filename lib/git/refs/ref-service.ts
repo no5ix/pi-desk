@@ -32,6 +32,13 @@ export class RefService {
     const remoteOutput = await this.executor
       .text(["branch", "-r", `--format=${branchFormat}`])
       .catch(() => "");
+    // The upstreams of every branch in two reads, not two per branch. The list of
+    // names already came out of one `git branch --format`, and that line carries
+    // the branch's configured upstream (`%(upstream:short)`) and how far it has
+    // moved from it (`%(upstream:track)`). What is left to look up is the config
+    // for a branch git does not show as tracked, and the counts for a branch whose
+    // upstream was only *inferred* from the remote's names — one read each.
+    const configuredUpstreams = await readConfiguredUpstreams(this.executor);
 
     const remoteNames = new Set(
       remoteOutput
@@ -46,6 +53,7 @@ export class RefService {
       worktreeCheckouts,
       this.executor,
       remoteNames,
+      configuredUpstreams,
     );
     // Pin target for the branch tree: resolved after the names are known, and
     // only a name with a local branch is ever marked.
@@ -69,44 +77,13 @@ export class RefService {
   }
 }
 
-async function resolveAheadBehind(
-  executor: { text(args: string[]): Promise<string> },
-  localRef: string,
-  upstreamRef: string,
-  fallback: { ahead: number; behind: number },
-): Promise<{ ahead: number; behind: number }> {
-  try {
-    const [local, upstream] = await Promise.all([
-      executor.text(["rev-parse", "--verify", localRef]),
-      executor.text(["rev-parse", "--verify", upstreamRef]),
-    ]);
-    const [ahead, behind] = await Promise.all([
-      executor.text([
-        "rev-list",
-        "--count",
-        `${upstream.trim()}..${local.trim()}`,
-      ]),
-      executor.text([
-        "rev-list",
-        "--count",
-        `${local.trim()}..${upstream.trim()}`,
-      ]),
-    ]);
-    return {
-      ahead: Number.parseInt(ahead.trim(), 10) || 0,
-      behind: Number.parseInt(behind.trim(), 10) || 0,
-    };
-  } catch {
-    return fallback;
-  }
-}
-
 async function parseBranchOutput(
   output: string,
   isRemote: boolean,
   worktreeCheckouts: ReadonlyMap<string, string>,
   executor: GitExecutor,
   availableRemoteNames: ReadonlySet<string> = new Set(),
+  configuredUpstreams: ReadonlyMap<string, { displayName: string; trackingRef: string }> = new Map(),
 ): Promise<BranchInfo[]> {
   const branches: BranchInfo[] = [];
   for (const line of output.trim().split("\n")) {
@@ -129,25 +106,27 @@ async function parseBranchOutput(
       continue;
     }
 
+    const trackedUpstream = isRemote ? "" : fields[3]?.trim() ?? "";
     let counts = isRemote
       ? { ahead: 0, behind: 0 }
       : parseTrack(fields[4]?.trim() ?? "");
-    let upstream = !isRemote ? fields[3]?.trim() || undefined : undefined;
+    let upstream = trackedUpstream || undefined;
 
-    if (!isRemote) {
-      const configured = await resolveConfiguredUpstream(executor, name);
+    if (!isRemote && !trackedUpstream) {
+      // Git printed no upstream, so the branch is tracked by git's own rules and
+      // the answer is already in the line that named the branch. The lookups here
+      // are for the branches git printed bare: one whose config names an upstream
+      // git does not show, and one whose upstream is only *inferred* from the
+      // remote's branch names — and for the second, git has never compared the
+      // two, so one read does it.
+      const configured = configuredUpstreams.get(name) ?? null;
       const inferred = configured
         ? undefined
         : inferMatchingRemoteBranch(name, availableRemoteNames);
       const trackingRef = configured?.trackingRef ?? inferred?.trackingRef;
       upstream = configured?.displayName ?? inferred?.displayName ?? upstream;
       if (trackingRef) {
-        counts = await resolveAheadBehind(
-          executor,
-          fullRef,
-          trackingRef,
-          counts,
-        );
+        counts = await countAheadBehind(executor, fullRef, trackingRef, counts);
       }
     }
 
@@ -168,29 +147,79 @@ async function parseBranchOutput(
   return branches;
 }
 
-async function resolveConfiguredUpstream(
-  executor: GitExecutor,
-  branchName: string,
-): Promise<{ displayName: string; trackingRef: string } | null> {
-  const [remoteResult, mergeResult] = await Promise.all([
-    executor
-      .text(["config", "--get", `branch.${branchName}.remote`])
-      .catch(() => ""),
-    executor
-      .text(["config", "--get", `branch.${branchName}.merge`])
-      .catch(() => ""),
-  ]);
-  const remote = remoteResult.trim();
-  const mergeRef = mergeResult.trim();
-  if (!remote || !mergeRef || remote === ".") return null;
+/**
+ * How far a branch sits from its upstream, in one read.
+ *
+ * The four processes this replaces (`git rev-parse --verify` twice, then two
+ * `git rev-list --count`) answered a question git had already answered for a
+ * *tracked* branch in the `branch --format` line that listed it, and re-verified
+ * two refs that the comparison below verifies by failing on them. A comparison
+ * git cannot make — an upstream that has gone — fails here as it failed there,
+ * and the branch keeps the counts from the listing.
+ */
+async function countAheadBehind(
+  executor: { text(args: string[]): Promise<string> },
+  localRef: string,
+  upstreamRef: string,
+  fallback: { ahead: number; behind: number },
+): Promise<{ ahead: number; behind: number }> {
+  try {
+    const line = await executor.text([
+      "rev-list",
+      "--count",
+      "--left-right",
+      `${localRef}...${upstreamRef}`,
+    ]);
+    const [ahead, behind] = line.split(/\s+/);
+    return {
+      ahead: Number.parseInt(ahead, 10) || 0,
+      behind: Number.parseInt(behind, 10) || 0,
+    };
+  } catch {
+    return fallback;
+  }
+}
 
-  const branch = mergeRef.startsWith("refs/heads/")
-    ? mergeRef.slice("refs/heads/".length)
-    : mergeRef;
-  return {
-    displayName: `${remote}/${branch}`,
-    trackingRef: `refs/remotes/${remote}/${branch}`,
-  };
+/**
+ * Every branch's configured upstream, in two reads.
+ *
+ * `git config --get branch.<name>.remote` and `.merge` per branch is two
+ * processes for every branch in the list — on a repository of a hundred branches,
+ * two hundred processes to ask a question the repository answers at once.
+ */
+async function readConfiguredUpstreams(
+  executor: GitExecutor,
+): Promise<Map<string, { displayName: string; trackingRef: string }>> {
+  const [remoteOutput, mergeOutput] = await Promise.all([
+    executor.text(["config", "--get-regexp", "^branch\\..*\\.remote$"]).catch(() => ""),
+    executor.text(["config", "--get-regexp", "^branch\\..*\\.merge$"]).catch(() => ""),
+  ]);
+  const remotes = parseConfigPairs(remoteOutput);
+  const merges = parseConfigPairs(mergeOutput);
+  const upstreams = new Map<string, { displayName: string; trackingRef: string }>();
+  for (const [branchName, remote] of remotes) {
+    const mergeRef = merges.get(branchName);
+    if (!remote || !mergeRef || remote === ".") continue;
+    const branch = mergeRef.startsWith("refs/heads/")
+      ? mergeRef.slice("refs/heads/".length)
+      : mergeRef;
+    upstreams.set(branchName, {
+      displayName: `${remote}/${branch}`,
+      trackingRef: `refs/remotes/${remote}/${branch}`,
+    });
+  }
+  return upstreams;
+}
+
+/** The lines of `git config --get-regexp`: `branch.main.remote origin`. */
+function parseConfigPairs(output: string): Map<string, string> {
+  const pairs = new Map<string, string>();
+  for (const line of output.split("\n")) {
+    const match = line.match(/^branch\.(.+)\.(?:remote|merge)\s+(.*)$/);
+    if (!match) continue;
+    pairs.set(match[1], match[2].trim());
+  }
+  return pairs;
 }
 
 function inferMatchingRemoteBranch(

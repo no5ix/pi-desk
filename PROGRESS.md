@@ -1008,3 +1008,138 @@ Each kept its rule and re-states it in the new shape — none was deleted:
 - `files.openFolderNeedsDesktop` was defined in zero packs while referenced in
   docs; four keys were added with no call site. The unused ones were removed and
   the registry/usage gates re-run.
+---
+
+# Task: make the app load and feel faster (2026-06, this branch)
+
+Branch `wt/gitview-filelist-slow`, base `5f9bace1`. The brief named six places —
+file opening, the explorer's listing, the Git panel, external-file
+synchronisation, auto-save, and Monaco — and asked for implementation, tests,
+and measurements, not an audit. Acceptance was each place being measurably
+cheaper with its correctness pinned by a test; every criterion below is
+**verified** against the tree as committed here.
+
+## What was wrong, and what each commit did
+
+- `6af0be65 fix(files): a directory listing answers only for the directory it was
+  read from`. The listing cache keyed by path alone, so a refresh started before
+  a navigation could land its answer in the entry of a directory it never read,
+  and a forced refresh joined an in-flight read that was already stale. The cache
+  now carries a per-key revision and a `clear()` epoch, rejects an answer whose
+  revision moved, and joins a forced refresh only to a request that can satisfy
+  it. `lib/file-listing-cache.test.mjs` (12) measures mutation mid-request, a
+  refresh mid-request, two refreshes, a `clear()` mid-flight, and the counters.
+- `ba99a9c1 fix(editor): an auto-save never clears what was typed while it ran`.
+  The response of a save of `a` used to clear the draft, so a keystroke typed
+  during a save vanished. `lib/editor/auto-save.ts` is the machine with no React
+  in it: a buffer revision per write, one write per file, a queued follow-up,
+  stale answers refused, conflict and error phases, a flush on tab close.
+  `lib/editor/auto-save.test.mjs` (11) and `components/FileViewer.auto-save.test.mjs`.
+- `728cbd15 perf(watch): a reconnect of the shared stream is not a modification of
+  every open file`. The shared watch stream's `connected` frame re-ran every
+  viewer's reload, so a network blip read every open file twice. The frame now
+  carries each file's signature (`exists`, `mtimeMs`, `ctimeMs`, `ino`, `size`)
+  and the channel says `changed: true` only for a file that moved.
+  `lib/file-watch-channel.test.mjs` (15), `lib/file-watch-stream.test.mjs` (4),
+  `components/FileViewer.watch-reconnect.test.mjs` (8).
+- `5bb39ec5 perf(git): the panel opens with one local read, and discovery asks git
+  about plain folders no more`. The panel's opening was six HTTP reads, each of
+  which resolved the repository again. `getGitInitialState` returns the six
+  slices in one local-only read — no `fetch`, no remote, no credential prompt —
+  and each slice keeps its own failure so a panel row can fail alone. Nested
+  repository discovery no longer probes plain child folders of a work-tree root
+  (a nested checkout carries `.git`, and `--is-inside-work-tree` in a plain
+  folder can only answer the parent), and probes run eight at a time.
+  `lib/git/workspace-nested-probes.test.mjs` (4),
+  `lib/git/commands-initial-state.test.mjs` (4),
+  `lib/git/project-repos-cache.test.mjs` (2),
+  `components/GitPanel.initial-state.test.mjs` (5).
+- `982fe362 perf(files): a mount paints from the listing it already has, and the
+  change marks stop re-walking the tree`. A mount (opening the panel, switching
+  a session, switching project) forced a fresh listing; it now paints from the
+  cache and asks for a fresh photograph in the same tick, and only a refresh bump
+  is forced. `git status` and the repository-root lookup are memoised (1s and
+  30s) and invalidated by every app write, upload, and Git mutation; a reader's
+  refresh bypasses the memo with `?fresh=1`.
+  `lib/git-changes.memo.test.mjs` (4), `components/FileExplorer.listing-cache.test.mjs`.
+- `2de14fb0 feat(perf): one recorder for the phases the user waits on` and
+  `e56cc6d9 perf(measure): …`. `lib/perf-marks.ts` is a bounded ring of named
+  phases (no content, no paths, no session ids), exposed as `__piPerf`, and the
+  phases are recorded in the real hot paths: `file.open.content`,
+  `editor.monaco.load`, `editor.create`, `files.listing`, `git.snapshot`,
+  `editor.save`. `npm run bench:server` measures the server's half with the `git`
+  processes counted by a shim earlier on `PATH` than the real git — a
+  `child_process` monkey patch reported zero for calls that happened, because the
+  modules reach git through `spawn`, `execFile` and a promisified reference each.
+- `2f3c5238 perf(editor): the editor ships one language, not thirty-two`. The
+  basic-language set measured 445 KB minified on top of the editor core for the
+  one language of the file being opened. `LANGUAGE_LOADERS` is a literal dynamic
+  `import()` per language; the 32 mapped languages are proved to carry a Monarch
+  tokenizer, the 8 languages monaco has no basic tokenizer for are listed, and
+  the whole set stays the fallback for an unmapped id.
+  `components/code-editor-language-loading.test.mjs` (3), `npm run bench:editor`.
+- `bb45e72d perf(editor): the disk time a save compares against lives in a ref`.
+  `baseMtime` was a `useState` nobody read: every read, save and watcher tick
+  re-rendered the whole text viewer for it.
+- the branch list (this commit). `RefService.getBranches` asked `git` four
+  questions per branch — `rev-parse --verify` twice and `rev-list --count` twice
+  for the ahead/behind counts, `git config --get branch.<name>.remote`/`.merge`
+  twice more for an upstream the listing already printed. `%(upstream:short)` and
+  `%(upstream:track)` carry both for a tracked branch in the one
+  `git branch --format` that named it; `readConfiguredUpstreams` answers the rest
+  in two `--get-regexp` reads; an *inferred* upstream (a branch with a matching
+  remote branch and no config) is compared in one `rev-list --count --left-right`.
+  A repository of 108 branches: **637 git processes and 2.30s → 71 processes and
+  1.04s** (`npm run bench:server`). `lib/git/branch-process-count.test.mjs` counts
+  the processes through the `PATH` shim and asserts the counts a reader sees
+  (a branch behind its upstream by one, a branch ahead by one, an inferred
+  upstream, a branch with nothing to compare).
+
+## Measurements (this machine, this repository)
+
+`npm run bench:server`, the server's half, with `git` processes counted by the shim:
+
+```
+the change marks        cold 474ms  3 git   warm 0ms  0 git    refresh 40ms 2 git
+listing visibility      51 entries 33ms 2 git   |  401 entries 31ms 2 git
+discovery               cold 875ms 56 git, 0 child probes   |  warm 0ms 0 git
+24 nested checkouts     934ms 85 git, 36 probes, run together
+panel opening snapshot  cold 1038ms 71 git   |  warm 25ms 1 git
+project list            cold 84ms 36 git     |  warm 0.5ms 0 git
+```
+
+`npm run bench:editor`, the editor's modules, minified bytes read from disk:
+
+```
+core                      2231 KB
+core + editor.all         3180 KB
+core + editor.all + all basic languages   3625 KB
+core + one language       2264 KB (typescript) / 2263 KB (python)
+```
+
+The browser's halves are the page's own: `__piPerf.summary()` prints
+`file.open.content`, `editor.monaco.load`, `editor.create`, `files.listing`,
+`git.snapshot`, `editor.save` with count, mean, maximum and last.
+
+## Verification
+
+- `node_modules/.bin/tsc --noEmit`: clean at every commit.
+- `lib/git/*.test.mjs` (the suites, including the ported Branchshift TS suites):
+  172 pass, 0 fail.
+- `components/FileViewer*.test.mjs components/code-editor*.test.mjs
+  lib/editor/*.test.mjs lib/perf-marks.test.mjs`: 87 tests, 86 pass.
+- the file area, one concurrency-limited run: `components/FileExplorer*.test.mjs
+  lib/file-*.test.mjs lib/git-changes*.test.mjs lib/git/*.test.mjs
+  app/api/files/*.test.mjs` — 375 pass, 0 fail.
+- `eslint` on the files this task touched: 0 errors.
+
+## Known failures that were here first
+
+- `components/FileViewer.toc.test.mjs` — *"the bar opens from the toolbar's
+  corner, and closes from its own"* asserts a `file-toc-disc${foldable …}` class
+  template the source has not contained since the level-indentation work
+  (`file-toc-disc${Math.min(heading.level, 6)}${folded …}`). It fails on the base
+  commit and in this branch alike; the branch touches no `toc` line.
+- `e2e/git-panel.mjs` — *"phone: a finger gets 132×28 on
+  .right-panel-tab-strip .file-tab--git (36 required)"*: the phone's Git tab
+  target is smaller than the touch floor. Reproduces on the base commit.
