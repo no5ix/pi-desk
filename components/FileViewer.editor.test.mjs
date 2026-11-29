@@ -69,7 +69,11 @@ await test("the buffer belongs to the tab, so a tab switch does not lose it", ()
   assert.match(viewer, /onDraftChange\?: \(draft: string \| null\) => void;/);
   assert.match(viewer, /const \[draft, setDraft\] = useState<string \| null>\(initialDraft \?\? null\)/);
   assert.match(shell, /const handleFileDraftChange = useCallback\(\(tabId: string, draft: string \| null\) => \{\s*setFileTabs\(\(prev\) => prev\.map\(\(tab\) => \(tab\.id === tabId \? \{ \.\.\.tab, draft \} : tab\)\)\)/);
-  assert.match(shell, /initialDraft=\{activeFileTab\.draft \?\? null\}/);
+  // The panel renders one viewer per column, for that column's active tab, so the
+  // buffer that comes back is that tab's and `onDraftChange` writes it under that
+  // tab's id: two columns are two documents, and each keeps its own draft.
+  assert.match(shell, /initialDraft=\{tab\.draft \?\? null\}/);
+  assert.match(shell, /onDraftChange=\{\(draft\) => handleFileDraftChange\(tab\.id, draft\)\}/);
   assert.match(tabs, /draft\?: string \| null;/);
 });
 

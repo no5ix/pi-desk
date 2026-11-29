@@ -1,3 +1,76 @@
+# PROGRESS — `wt/vsc-jb-compare-find-split` (this task)
+
+Dated **2026-11-29**. The long history below is inherited from the branch's earlier
+merged tasks and is preserved unchanged.
+
+## Environment
+
+- Worktree `/Users/lynx/Documents/github/pi-desk-worktrees/wt-vsc-jb-compare-find-split`,
+  branch `wt/vsc-jb-compare-find-split`, base `c8468580`.
+- `npm ci` run in this worktree; `node_modules/.bin/tsc`, `next`, `esbuild`, Playwright present.
+- Baseline: a detached worktree of `c8468580` at `/tmp/wt-base-baseline` (same Node,
+  same lockfile, same command) for the full unit suite.
+
+## What was built
+
+1. **Global diff display mode** — `lib/diff-view-mode.ts` (store, `pi-diff-view-mode`),
+   `hooks/useDiffViewMode.ts` (`useEffectiveDiffViewMode`), `components/DiffView.tsx`
+   (`DiffView` + `DiffLayoutSwitch`, unified and split); consumed by
+   `components/FileViewer.tsx`, `components/git/log/CommitDetail.tsx`,
+   `components/git/dialogs/GitDialogs.tsx`; split CSS in `app/native-theme.css`.
+2. **Compare** — `lib/file-compare-ui.ts` (action, tab id `compare:<a>:<b>`, labels,
+   move/delete rules, self-compare refused); `AppShell` owns `compareSource` and the
+   handlers; `FileExplorer` is a surface (row menu, rename, delete); `TabBar` carries
+   the tab menu; `FileViewer` runs `/api/files/compare` and keeps the compare contract
+   in `pending` / `ok` / `identical` / `failed` (denied, missing, too-large, binary,
+   load-failed).
+3. **Split editors** — `lib/editor-groups.ts`; `AppShell.editorLayout` authoritative,
+   `activeFileTabId` derived from the active column, its setter writes through the
+   layout; split / close / move / focus / ratio / close-group / close-others /
+   close-to-right; `buildTabMenu`; per-column strips and bodies
+   (`renderPanelGroupBody`); group resizer; `editorGroups` / `activeGroupId` /
+   `splitRatio` in `lib/workspace-state.ts` restored by `hooks/useDesktopWorkspaceTabs.ts`.
+4. **Find and replace** — `lib/text-search.ts` (inline flags, Unicode word boundaries,
+   glob dialect, preview rows, `$1`/`\n` expansion, `preserveCase`, fingerprint guard,
+   caps); `lib/workspace-file-list.ts` shared with `app/api/file-index/route.ts`;
+   `app/api/files/search/route.ts` (search + replace, roots, realpath, `.git` and
+   credential stores skipped, bounded concurrency, refuses stale / missing / dirty /
+   too-large / binary / denied, writes via `writeProjectFile`); `lib/workspace-search.ts`
+   + `hooks/useWorkspaceSearch.ts` (debounce 320 ms, request token, `fetchWithDeadline`);
+   `components/WorkspaceSearchPanel.tsx` in the explorer's box (`Names`/`Content`);
+   the widget in `components/CodeEditor.tsx` (⌘F, Enter / Shift+Enter / Escape,
+   replace-all in the **model** via one `executeEdits` from the engine's offsets,
+   decorations capped); `revealLine` on the tab (`components/file-tab-state.ts`,
+   `TabBar`) honoured by `FileViewer`; ⌘⇧F in `hooks/useKeyboardShortcuts.ts` and the
+   shortcut reference; CSS `.workspace-search-*`, `.editor-find*`, `.file-search-mode*`;
+   ~78 i18n keys in en / zh-CN / zh-TW.
+
+## Verification evidence
+
+- `node_modules/.bin/tsc --noEmit`: clean.
+- `npm run lint`: **0 errors**, 71 warnings (the tree carried warnings before; the
+  gate is errors). `npm run check:branding`: 2 pass.
+- `node --test scripts/ui-menu-consistency.test.mjs`: 3 pass.
+- `node --experimental-strip-types --test app/css-variables.test.mjs lib/ayu-palette.test.mjs`:
+  7 pass (five undefined CSS tokens I had introduced were fixed).
+- i18n `registry` + `usage` + `format`: pass (key parity across locales, placeholders).
+- `components/fork-extractions.test.mjs`: 75 pass, with the four new regions added as
+  ownership entries.
+- Focused suite of this task's tests: **173 tests, 173 pass, 0 fail**.
+- Full unit suite on the final tree (`npm test`'s file set): **5788 tests, 5749 pass,
+  38 fail**; the base commit under the same command: **5720 tests, 5681 pass, 38 fail**.
+  The failing-test **title sets are identical** — no new failure, none fixed.
+
+## Limits of what was verified
+
+- No browser run: the split editors, the floating widget, the split diff and the
+  results panel have not been looked at in a viewport.
+- `e2e/editor-find.mjs` (untracked draft) does not run; see `BLOCKERS.md`.
+- Large-workspace behaviour is unit-tested, not measured on a real repository.
+
+
+---
+
 # PROGRESS — merged: `bak/25fix-agent-stream-readiness-liveness` into `fix/agent-stream-readiness-liveness`
 
 Merge of `eedb40b2` into `c79ccb53`. The two branches met at `fbb0b0ba`: 1 commit in,

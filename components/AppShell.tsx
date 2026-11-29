@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from "react";
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, Fragment, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -17,7 +17,30 @@ import { useScheduledRunNotifications } from "@/hooks/useScheduledRunNotificatio
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { clearDraft, registerDraftMirror } from "@/lib/draft-store";
 import { movePanelTab, orderPanelTabs } from "@/lib/panel-tab-order";
+import {
+  activeGroup,
+  closeTabs,
+  collapseToSingleGroup,
+  createEditorLayout,
+  dropGroup,
+  focusGroup,
+  groupById,
+  groupOfTab,
+  isSplit,
+  layoutFromPersisted,
+  layoutTabIds,
+  moveTab,
+  moveTabWithinGroup,
+  openInGroup,
+  persistedEditorLayout,
+  showTab,
+  splitGroup,
+  withSplitRatio,
+  type EditorGroup,
+  type EditorLayout,
+} from "@/lib/editor-groups";
 import { TabBar, type Tab } from "./TabBar";
+import { compareActionFor, compareTabLabel } from "@/lib/file-compare-ui";
 import { LazyTerminalPanel as TerminalPanel, preloadTerminalPanel } from "./LazyTerminalPanel";
 import { errorMessage } from "@/lib/errors";
 
@@ -29,6 +52,7 @@ const FileViewer = dynamic(() => import("./FileViewer").then((m) => m.FileViewer
 // on load: it drags in the file viewer's diff view, so it is loaded on the first tap.
 const GitPanel = dynamic(() => import("./GitPanel").then((m) => m.GitPanel), { ssr: false });
 const FileExplorer = dynamic(() => import("./FileExplorer").then((m) => m.FileExplorer), { ssr: false });
+const WorkspaceSearchPanel = dynamic(() => import("./WorkspaceSearchPanel").then((m) => m.WorkspaceSearchPanel), { ssr: false });
 const TasksView = dynamic(() => import("./tasks/TasksView").then((m) => m.TasksView), { ssr: false });
 const ScheduledView = dynamic(() => import("./scheduled/ScheduledView").then((m) => m.ScheduledView), { ssr: false });
 import { openFileTab, saveFileViewerState } from "./file-tab-state";
@@ -248,6 +272,14 @@ function OpenMenuTempFileIcon() {
 function parkedNewSessionDraftKey(cwd: string): string {
   return `parked-new:${cwd}`;
 }
+
+/**
+ * The panel's "show this tab" setter: a tab id, `null`, or the functional form
+ * the close handlers already used. It is a type because the panel's active tab is
+ * no longer a `useState` — it is the active group's answer, and the writers keep
+ * the shape they had.
+ */
+type ActiveTabSetter = (next: string | null | ((current: string | null) => string | null)) => void;
 
 export function AppShell() {
   const router = useRouter();
@@ -1023,7 +1055,45 @@ export function AppShell() {
 
   // Files unmount when inactive; workspace terminals stay mounted until closed.
   const [fileTabs, setFileTabs] = useState<Tab[]>([]);
-  const [activeFileTabId, setActiveFileTabId] = useState<string | null>(null);
+  /**
+   * The panel's editor groups (`lib/editor-groups.ts`). One group is the panel as
+   * it has always been; two are the split, side by side, each with its own tab
+   * strip and its own active tab.
+   *
+   * This is the only record of which column is active and what each column shows.
+   * `activeFileTabId` below is its reader, and `setActiveFileTabId` its writer, so
+   * the panel has one answer to "which editor is this?" — not a tab id in the
+   * shell, a per-group id in the layout, and a strip that agrees with neither.
+   */
+  const [editorLayout, setEditorLayout] = useState<EditorLayout>(() => createEditorLayout());
+  /** The tab the panel shows: the active tab of the active group. */
+  const activeFileTabId = activeGroup(editorLayout).activeTabId;
+  /**
+   * "Show this tab", in the shape every caller already used.
+   *
+   * A tab the layout holds is shown in the column that holds it (that column becomes
+   * the active one); a tab nobody holds joins the active column. A `null` clears the
+   * active column's answer and leaves every other column showing what it was —
+   * closing the last file in the left column has never emptied the right one.
+   */
+  // The identity is stable (an empty dependency list, and every write is a
+  // functional `setEditorLayout`), so the callbacks and effects that already take
+  // `setActiveFileTabId` need no dependency-array change: they cannot capture a
+  // stale one, and the layout is read at the moment of the write.
+  const setActiveFileTabId = useCallback<ActiveTabSetter>((next) => {
+    setEditorLayout((prev) => {
+      const active = activeGroup(prev);
+      const value = typeof next === "function" ? next(active.activeTabId) : next;
+      if (value === null) {
+        return {
+          ...prev,
+          groups: prev.groups.map((group) => (group.id === active.id ? { ...group, activeTabId: null } : group)),
+        };
+      }
+      return showTab(prev, value);
+    });
+  }, []);
+  const panelIsSplit = isSplit(editorLayout);
   const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>([]);
   const [terminalsRestored, setTerminalsRestored] = useState(false);
   const [artifactTabs, setArtifactTabs] = useState<ArtifactTab[]>([]);
@@ -1192,6 +1262,39 @@ export function AppShell() {
     const label = member ? sideChatTitle(member, translate("sideChat.title"), familyMembers ?? []) : translate("sideChat.title");
     return { id: `agent:${tab.sessionId}`, label, filePath: label, kind: "side" as const };
   }), ...(gitPanelTab ? [gitPanelTab] : [])], panelTabOrder), [fileTabs, terminalPanelTabs, artifactTabs, visibleSideTabs, familyMembers, translate, panelTabOrder, gitPanelTab]);
+  const panelTabById = useMemo(() => new Map(panelTabs.map((tab) => [tab.id, tab])), [panelTabs]);
+  /**
+   * Every tab the panel lists, in the column that holds it. The Git view is the
+   * panel's own tab, not an editor, so it rides in the strip of the first column
+   * and is never moved, split, or closed by a group.
+   */
+  const tabsForGroup = useCallback((group: EditorGroup): Tab[] => {
+    const owned = new Set(group.tabIds);
+    const list = panelTabs.filter((tab) => (tab.id === GIT_PANEL_TAB_ID
+      ? group.id === editorLayout.groups[0]?.id
+      : owned.has(tab.id)));
+    return list;
+  }, [editorLayout.groups, panelTabs]);
+  /**
+   * A tab the layout has never heard of joins the active column.
+   *
+   * Tabs arrive from many places — a restored workspace, a session's saved tabs,
+   * the side-chat store, an artifact a message finished — and every one of them
+   * appends to the shell's list. Without this, a tab that appears without being
+   * activated is in the shell's list and in no column, which is a tab no strip
+   * lists: the record exists, the panel cannot show it, and no control can close it.
+   */
+  const panelTabIdsForLayout = panelTabs.map((tab) => (tab.id === GIT_PANEL_TAB_ID ? "" : tab.id)).join("\n");
+  useEffect(() => {
+    setEditorLayout((prev) => {
+      let next = prev;
+      for (const tabId of panelTabIdsForLayout.split("\n")) {
+        if (!tabId || groupOfTab(next, tabId)) continue;
+        next = openInGroup(next, tabId, { activate: false });
+      }
+      return next === prev ? prev : next;
+    });
+  }, [panelTabIdsForLayout]);
   // A closed tab leaves the saved order, so reopening it appends it like any new tab.
   const panelTabIds = panelTabs.map((tab) => tab.id).join("\n");
   useEffect(() => {
@@ -1217,6 +1320,7 @@ export function AppShell() {
       setRightPanelExpanded(false);
       setFileTreeOpen(false);
       setFileTabs([]);
+      setEditorLayout(createEditorLayout());
       setActiveFileTabId(null);
     };
     resetPanel();
@@ -1428,6 +1532,7 @@ export function AppShell() {
     // previous project, instead of blanking the chat into a new session.
     if (selectedSession && (selectedSession.projectRoot ?? selectedSession.cwd) === newProject) {
       setFileTabs([]);
+      setEditorLayout(createEditorLayout());
       setActiveFileTabId(null);
       setRightPanelOpen(false);
       return;
@@ -1461,6 +1566,7 @@ export function AppShell() {
       // File tabs are keyed by absolute path, so tabs opened in the previous
       // project must not linger. Same-project worktree switches keep them.
       setFileTabs([]);
+      setEditorLayout(createEditorLayout());
       if (!activeFileTabId || activeFileTabId.startsWith("file:")) {
         setActiveFileTabId(null);
         setRightPanelOpen(false);
@@ -1496,6 +1602,7 @@ export function AppShell() {
     const projectKey = workspaceKeyOf(session);
     if (activeProjectKeyRef.current !== projectKey) {
       setFileTabs([]);
+      setEditorLayout(createEditorLayout());
       if (!activeFileTabId || activeFileTabId.startsWith("file:")) {
         setActiveFileTabId(null);
         setRightPanelOpen(false);
@@ -1585,6 +1692,7 @@ export function AppShell() {
     setActiveTopPanel(null);
     if (resolvedWorkspaceKind === "chat") {
       setFileTabs([]);
+      setEditorLayout(createEditorLayout());
       setActiveFileTabId(null);
       setFileTreeOpen(false);
       setRightPanelOpen(false);
@@ -1731,6 +1839,7 @@ export function AppShell() {
     onShortcutHelp: settingsSection ? undefined : toggleShortcutHelp,
     onToggleSidebar: settingsSection || shortcutHelpOpen ? undefined : handleSidebarToggle,
     onFocusComposer: settingsSection || shortcutHelpOpen ? undefined : () => chatInputRef.current?.focus(),
+    onOpenWorkspaceSearch: settingsSection || shortcutHelpOpen ? undefined : () => openWorkspaceSearch(),
   });
 
   useEffect(() => {
@@ -2040,6 +2149,7 @@ export function AppShell() {
       if (wasChat) {
         setNewSessionWorkspaceKind("chat");
         setFileTabs([]);
+        setEditorLayout(createEditorLayout());
         setActiveFileTabId(null);
         setFileTreeOpen(false);
         setRightPanelOpen(false);
@@ -2059,7 +2169,7 @@ export function AppShell() {
   const handleOpenFile = useCallback((
     filePath: string,
     fileName: string,
-    options?: { sourceSessionId?: string | null; modeHint?: "diff" | "edit"; page?: number; diffSessionId?: string | null; diffCommitSha?: string | null; compareWith?: string | null },
+    options?: { sourceSessionId?: string | null; modeHint?: "diff" | "edit"; page?: number; revealLine?: number; diffSessionId?: string | null; diffCommitSha?: string | null; compareWith?: string | null },
   ) => {
     if (isChatWorkspaceActive && !(chatFolderCwd && isPathInside(filePath, chatFolderCwd))) return;
     const sourceSessionId = options?.sourceSessionId;
@@ -2076,6 +2186,7 @@ export function AppShell() {
       filePath,
       modeHint,
       page,
+      revealLine: options?.revealLine,
       sourceSessionId,
       diffSessionId,
       diffCommitSha,
@@ -2202,6 +2313,7 @@ export function AppShell() {
     const replacement = tab.closing === "restart" ? newTerminalTab(tab.cwd) : null;
     const remaining = terminalTabs.filter((item) => item.id !== tab.id);
     setTerminalTabs((tabs) => tabs.flatMap((item) => item.id !== tab.id ? [item] : replacement ? [replacement] : []));
+    setEditorLayout((prev) => closeTabs(prev, [tab.id]));
     setActiveFileTabId((current) => current !== tab.id ? current : replacement?.id ?? remaining.at(-1)?.id ?? fileTabs.at(-1)?.id ?? null);
     if (!replacement && !remaining.length && !fileTabs.length && !artifactTabs.length) setRightPanelOpen(false);
   };
@@ -2211,6 +2323,7 @@ export function AppShell() {
       const sessionId = tabId.slice("agent:".length);
       const remaining = visibleSideTabs.filter((tab) => tab.sessionId !== sessionId);
       setSideTabs((tabs) => tabs.filter((tab) => tab.sessionId !== sessionId));
+      setEditorLayout((prev) => closeTabs(prev, [tabId]));
       setActiveFileTabId((cur) => cur !== tabId ? cur : fileTabs.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? artifactTabs.at(-1)?.id ?? (remaining.at(-1) ? `agent:${remaining.at(-1)!.sessionId}` : null));
       if (!remaining.length && !fileTabs.length && !terminalTabs.length && !artifactTabs.length) setRightPanelOpen(false);
       return;
@@ -2218,6 +2331,7 @@ export function AppShell() {
     if (artifactTabs.some((tab) => tab.id === tabId)) {
       const remaining = artifactTabs.filter((tab) => tab.id !== tabId);
       setArtifactTabs(remaining);
+      setEditorLayout((prev) => closeTabs(prev, [tabId]));
       setActiveFileTabId((cur) => cur !== tabId ? cur : remaining.at(-1)?.id ?? fileTabs.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? null);
       if (!remaining.length && !fileTabs.length && !terminalTabs.length && !visibleSideTabs.length) setRightPanelOpen(false);
       return;
@@ -2228,6 +2342,7 @@ export function AppShell() {
     }
     const closing = fileTabs.find((tab) => tab.id === tabId);
     if (closing?.dirty && !window.confirm(translate("files.editorCloseUnsaved"))) return;
+    setEditorLayout((prev) => closeTabs(prev, [tabId]));
     setFileTabs((prev) => {
       const next = prev.filter((t) => t.id !== tabId);
       if (next.length === 0 && terminalTabs.length === 0 && artifactTabs.length === 0 && visibleSideTabs.length === 0) setRightPanelOpen(false);
@@ -2379,6 +2494,8 @@ export function AppShell() {
     fileTabs,
     activeFileTabId,
     rightPanelOpen,
+    editorLayout,
+    setEditorLayout,
     setFileTabs,
     setActiveFileTabId,
     setRightPanelOpen,
@@ -2519,6 +2636,382 @@ export function AppShell() {
     }
     handleCloseFileTab(tabId);
   }, [handleCloseFileTab]);
+
+  // ── "Select for Compare" / "Compare with X" ─────────────────────────────
+  /**
+   * The file the reader marked as a comparison's baseline, and the presses that
+   * use it.
+   *
+   * The shell owns the mark. The file tree's row menu and a tab's menu both offer
+   * the two presses, and a mark kept inside the file tree is invisible to the tab
+   * bar — two surfaces, two answers to "compare with what". One piece of state, in
+   * one place: marking says so, opening the pair clears the mark so the next pair
+   * starts clean, a rename takes the mark with the file and a delete drops it
+   * (`lib/file-compare-ui.ts` holds those rules, and their tests).
+   */
+  const [compareSource, setCompareSource] = useState<string | null>(null);
+
+  /** Open the comparison: the marked baseline on the left, `right` on the right. */
+  const handleCompareFiles = useCallback((left: string, right: string) => {
+    handleOpenFile(left, compareTabLabel(left, right), { modeHint: "diff", compareWith: right });
+    // The pair is open. The next "Compare with" marks a new baseline, so a stale
+    // mark cannot silently become one side of the next comparison.
+    setCompareSource(null);
+  }, [handleOpenFile]);
+
+  /** The workflow's two presses, for every surface that offers them. */
+  const handleCompareAction = useCallback((target: string) => {
+    const action = compareActionFor(compareSource, target);
+    if (action.kind === "select") {
+      setCompareSource(target);
+      appNotify.info({ message: translate("files.compareMarkedName", { name: getFileName(target) }) });
+      return;
+    }
+    if (action.kind === "compare") {
+      handleCompareFiles(action.left, action.right);
+      return;
+    }
+    setCompareSource(null);
+    appNotify.info({ message: translate("files.compareMarkedCleared") });
+  }, [compareSource, handleCompareFiles, translate]);
+
+  /**
+   * Raise a search in the explorer's search box: the strip's magnifier and
+   * ⌘⇧F / Ctrl+Shift+F. The token counts presses, so the same shortcut twice is a
+   * fresh request (the box opens, the mode is set, the field takes the caret) and
+   * not a no-op on a request the explorer already answered.
+   */
+  const [explorerSearchOpen, setExplorerSearchOpen] = useState(false);
+  const [panelSearchRequest, setPanelSearchRequest] = useState<{ mode: "names" | "content"; token: number } | null>(null);
+  const openWorkspaceSearch = useCallback((mode: "names" | "content" = "content") => {
+    setGitPanelOpen(false);
+    setFileTreeOpen(true);
+    setRightPanelOpen(true);
+    if (isMobile) setSidebarOpen(false);
+    setPanelSearchRequest((prev) => ({ mode, token: (prev?.token ?? 0) + 1 }));
+  }, [isMobile]);
+
+  // ── the workspace search panel ───────────────────────────────────────────
+  /**
+   * The tabs holding unsaved buffers, as the replace sees them: a list for the
+   * request, a set for the rows that mark themselves "unsaved here".
+   *
+   * The list is read at the moment a replace is pressed, from a ref, so the panel's
+   * callback does not change identity every time a keystroke makes a tab dirty —
+   * and a tab that went dirty between the search and the replace is refused by the
+   * file's own name, not by a list the panel remembered.
+   */
+  const dirtyFilePathsRef = useRef<string[]>([]);
+  useEffect(() => {
+    dirtyFilePathsRef.current = fileTabs
+      .filter((tab) => tab.dirty && tab.filePath)
+      .map((tab) => tab.filePath as string);
+  }, [fileTabs]);
+  const getDirtyPaths = useCallback(() => dirtyFilePathsRef.current, []);
+  const dirtyPathSet = useMemo(
+    () => new Set(fileTabs.filter((tab) => tab.dirty && tab.filePath).map((tab) => tab.filePath as string)),
+    [fileTabs],
+  );
+  const isDirtyPath = useCallback((filePath: string) => dirtyPathSet.has(filePath), [dirtyPathSet]);
+
+  /** A result row: the file, in the panel, at the line the match is on. */
+  const handleOpenSearchResult = useCallback((absolutePath: string, _relativePath: string, line: number) => {
+    setGitPanelOpen(false);
+    handleOpenFile(absolutePath, getFileName(absolutePath) || absolutePath, { revealLine: line });
+  }, [handleOpenFile]);
+
+  // ── the panel's editor groups: split, move, focus, close ────────────────
+  /**
+   * Split the panel, taking one tab into a column of its own (`tabId`, or the
+   * active tab of the column the control was pressed in).
+   *
+   * The tab **moves**. A copy would be two editors on one document, and this app's
+   * editors own their unsaved buffer: two views would be two drafts, one save, and
+   * a strip that says "unsaved" in one column and not the other.
+   */
+  const handleSplitEditor = useCallback((tabId?: string, groupId?: string) => {
+    setEditorLayout((prev) => splitGroup(prev, groupId ?? prev.activeGroupId, tabId ? { tabId } : {}));
+    setGitPanelOpen(false);
+    setRightPanelOpen(true);
+  }, []);
+
+  /** Back to one column, with every tab of every column kept. */
+  const handleCloseSplit = useCallback(() => {
+    setEditorLayout((prev) => collapseToSingleGroup(prev));
+  }, []);
+
+  const handleMoveTabToGroup = useCallback((tabId: string, groupId: string) => {
+    setEditorLayout((prev) => moveTab(prev, tabId, groupId));
+    setGitPanelOpen(false);
+  }, []);
+
+  /** A press anywhere in a column makes it the column that takes the next tab. */
+  const handleFocusGroup = useCallback((groupId: string) => {
+    setEditorLayout((prev) => (prev.activeGroupId === groupId ? prev : focusGroup(prev, groupId)));
+  }, []);
+
+  const handleSplitRatioChange = useCallback((ratio: number) => {
+    setEditorLayout((prev) => withSplitRatio(prev, ratio));
+  }, []);
+
+  /**
+   * Close one column. Its tabs go the way every tab goes — the shell owns the
+   * buffers, so a dirty editor is asked about first — and the column leaves only
+   * once nothing is left in it. A tab the reader kept, because they said no to
+   * losing its edits, keeps the split: closing the split never closes a document.
+   */
+  const handleCloseGroup = useCallback((groupId: string) => {
+    const group = groupById(editorLayout, groupId);
+    if (!group) return;
+    for (const tabId of [...group.tabIds]) handleCloseFileTab(tabId);
+    setEditorLayout((prev) => {
+      const remaining = groupById(prev, groupId);
+      return remaining && remaining.tabIds.length === 0 ? dropGroup(prev, groupId) : prev;
+    });
+  }, [editorLayout, handleCloseFileTab]);
+
+  /** Close every tab of a column except one. */
+  const handleCloseOtherTabsInGroup = useCallback((groupId: string, keepTabId: string) => {
+    const group = groupById(editorLayout, groupId);
+    if (!group) return;
+    for (const tabId of [...group.tabIds]) {
+      if (tabId !== keepTabId) handleCloseFileTab(tabId);
+    }
+  }, [editorLayout, handleCloseFileTab]);
+
+  /** Close the tabs to the right of one tab in its column. */
+  const handleCloseTabsToRight = useCallback((groupId: string, fromTabId: string) => {
+    const group = groupById(editorLayout, groupId);
+    if (!group) return;
+    const index = group.tabIds.indexOf(fromTabId);
+    if (index === -1) return;
+    for (const tabId of [...group.tabIds.slice(index + 1)]) handleCloseFileTab(tabId);
+  }, [editorLayout, handleCloseFileTab]);
+
+  /**
+   * A tab's own menu: the panel's actions on this tab, and the comparison's two
+   * presses. The bar draws the rows; the shell owns what they do.
+   */
+  const buildTabMenu = useCallback((tab: Tab): AppPopoverMenuItem[] => {
+    const group = groupOfTab(editorLayout, tab.id);
+    const groupIndex = group ? editorLayout.groups.findIndex((item) => item.id === group.id) : 0;
+    const other = group ? editorLayout.groups.find((item) => item.id !== group.id) : editorLayout.groups[1];
+    const items: AppPopoverMenuItem[] = [];
+    if (tab.kind !== "git") {
+      items.push({
+        id: "split",
+        label: translate("editorGroup.splitRight"),
+        title: translate("editorGroup.splitRightHint"),
+        onSelect: () => handleSplitEditor(tab.id, group?.id),
+      });
+      if (other) {
+        items.push({
+          id: "move",
+          label: translate("editorGroup.moveTo", { side: groupIndex === 0 ? 2 : 1 }),
+          onSelect: () => handleMoveTabToGroup(tab.id, other.id),
+        });
+      }
+      if (group && editorLayout.groups.length > 1) {
+        items.push({
+          id: "closeGroup",
+          label: translate("editorGroup.closeGroup"),
+          title: translate("editorGroup.closeGroupHint"),
+          onSelect: () => handleCloseGroup(group.id),
+        });
+      }
+    }
+    const isFileTab = tab.kind === undefined || tab.kind === "untitled";
+    if (isFileTab && tab.filePath) {
+      items.push({ id: "separator-compare", label: "", separator: true });
+      const marked = compareSource && compareSource !== tab.filePath
+        ? tab.filePath ? compareSource : null
+        : null;
+      items.push({
+        id: "compare",
+        label: marked
+          ? translate("files.compareWith", { name: getFileName(marked) })
+          : translate("files.compareSelect"),
+        hint: compareSource === tab.filePath ? translate("files.compareMarked") : undefined,
+        onSelect: () => handleCompareAction(tab.filePath),
+      });
+    }
+    if (tab.kind !== "git") {
+      items.push({ id: "separator-close", label: "", separator: true });
+      items.push({ id: "close", label: translate("i18n.close"), onSelect: () => handleClosePanelTab(tab.id) });
+      if (group && group.tabIds.length > 1) {
+        items.push({
+          id: "closeOthers",
+          label: translate("tabMenu.closeOthers"),
+          onSelect: () => handleCloseOtherTabsInGroup(group.id, tab.id),
+        });
+        const index = group.tabIds.indexOf(tab.id);
+        if (index >= 0 && index < group.tabIds.length - 1) {
+          items.push({
+            id: "closeToRight",
+            label: translate("tabMenu.closeToRight"),
+            onSelect: () => handleCloseTabsToRight(group.id, tab.id),
+          });
+        }
+      }
+    }
+    return items;
+  }, [compareSource, editorLayout, handleCloseGroup, handleCloseOtherTabsInGroup, handleClosePanelTab, handleCloseTabsToRight, handleCompareAction, translate]);
+
+  /** Drag the divider between the two columns. */
+  const editorGroupsRef = useRef<HTMLDivElement | null>(null);
+  const groupDragRef = useRef(false);
+  const handleGroupResizeMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (!groupDragRef.current) return;
+    const row = editorGroupsRef.current;
+    if (!row) return;
+    const rect = row.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    handleSplitRatioChange((event.clientX - rect.left) / rect.width);
+  }, [handleSplitRatioChange]);
+
+  /** One column's tab strip — the split wears one per column, the panel has its own. */
+  const renderGroupStrip = (group: EditorGroup, index: number) => (
+    <div className="editor-group-strip">
+      <TabBar
+        tabs={tabsForGroup(group)}
+        activeTabId={(index === 0 && gitPanelOpen ? GIT_PANEL_TAB_ID : group.activeTabId) ?? ""}
+        onSelectTab={handleSelectPanelTab}
+        onCloseTab={handleClosePanelTab}
+        openMenuItems={tabOpenMenuItems}
+        onReorderTab={(source, target, after) => {
+          setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after));
+          setEditorLayout((prev) => {
+            const from = groupOfTab(prev, source);
+            const to = groupOfTab(prev, target);
+            if (!from || !to) return prev;
+            // A drag within a column reorders that column; a drag onto the other
+            // column's tab moves the tab there, which is what a drop means.
+            return from.id === to.id ? moveTabWithinGroup(prev, from.id, source, target, after) : moveTab(prev, source, to.id);
+          });
+        }}
+        buildTabMenu={buildTabMenu}
+        tabMenuLabel={translate("tabMenu.title")}
+      />
+      {editorLayout.groups.length > 1 && (
+        <button
+          type="button"
+          className="editor-group-close"
+          onClick={() => handleCloseGroup(group.id)}
+          title={translate("editorGroup.closeGroup")}
+          aria-label={translate("editorGroup.closeGroup")}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      )}
+    </div>
+  );
+
+  /**
+   * One column's content: its own active tab, looked up for that column.
+   *
+   * A terminal answers from the panel level (its pty is one process, kept mounted
+   * for as long as the panel is open — mounting it twice is opening a shell
+   * twice), so a column whose tab is a terminal draws nothing and the panel's own
+   * terminal layer shows.
+   */
+  const renderPanelGroupBody = (group: EditorGroup) => {
+    const tabId = group.activeTabId;
+    const tab = tabId ? panelTabById.get(tabId) ?? null : null;
+    const sideTab = tabId?.startsWith("agent:")
+      ? visibleSideTabs.find((item) => `agent:${item.sessionId}` === tabId) ?? null
+      : null;
+    const artifactTab = tabId?.startsWith("artifact:")
+      ? artifactTabs.find((item) => item.id === tabId) ?? null
+      : null;
+    if (sideTab) {
+      return (
+        <div className="session-chat-panel" key={sideTab.sessionId}>
+          <SessionChatPanel
+            sessionId={sideTab.sessionId}
+            running={runningSessionIds.has(sideTab.sessionId)}
+            modelsRefreshKey={modelsRefreshKey}
+            onAgentEnd={() => setRefreshKey((key) => key + 1)}
+            onOpenFile={handleOpenLinkedFile}
+            onOpenSession={handleOpenSession}
+            onSessionForked={handleSessionForked}
+            onOpenSettings={openSettingsSection}
+            quoteSelectionEnabled={quoteSelectionEnabled}
+            initialPrompt={sideChatPrompts[sideTab.sessionId]}
+            onInitialPromptConsumed={() => setSideChatPrompts((prompts) => {
+              const next = { ...prompts };
+              delete next[sideTab.sessionId];
+              return next;
+            })}
+            soundEnabled={soundEnabled}
+            playDoneSound={playDoneSound}
+            unlockAudio={unlockAudio}
+          />
+        </div>
+      );
+    }
+    if (artifactTab) {
+      return (
+        <ArtifactPanel
+          key={artifactTab.id}
+          sessionId={artifactTab.sessionId}
+          identifier={artifactTab.identifier}
+          title={artifactTab.title}
+          versionRequest={artifactTab.versionRequest}
+        />
+      );
+    }
+    if (tab && (tab.filePath || tab.kind === "untitled")) {
+      return (
+        <FileViewer
+          key={`${tab.id}:${tab.viewerRevision ?? 0}`}
+          filePath={tab.filePath}
+          untitled={tab.kind === "untitled"}
+          untitledName={tab.kind === "untitled" ? tab.label : undefined}
+          onSaveAs={tab.kind === "untitled" ? () => handleSaveUntitledAs(tab.id) : undefined}
+          cwd={workbenchCwd ?? undefined}
+          sourceSessionId={tab.sourceSessionId}
+          diffSessionId={tab.diffSessionId}
+          diffCommitSha={tab.diffCommitSha}
+          gitRefreshKey={explorerRefreshKey}
+          initialDisplayMode={tab.initialDisplayMode}
+          initialPage={tab.page}
+          revealLine={tab.revealLine}
+          initialState={tab.viewerState}
+          initialDraft={tab.draft ?? null}
+          onDraftChange={(draft) => handleFileDraftChange(tab.id, draft)}
+          onDirtyChange={(dirty) => handleFileDirtyChange(tab.id, dirty)}
+          watchEnabled={rightPanelOpen}
+          onStateChange={(viewerState) => handleFileViewerStateChange(
+            tab.id,
+            tab.viewerRevision ?? 0,
+            viewerState,
+          )}
+          onMentionLines={rightPanelOpen && !isChatWorkspaceActive ? handleFileLineMention : undefined}
+          onAtMention={isChatWorkspaceActive ? undefined : handleAtMention}
+          onOpenFile={(filePath, page) => handleOpenFile(
+            filePath,
+            getFileName(filePath),
+            { sourceSessionId: tab.sourceSessionId, page },
+          )}
+        />
+      );
+    }
+    if (tabId && terminalTabs.some((item) => item.id === tabId)) return null;
+    return (
+      <div className="right-panel-empty">
+        <span>{translate("files.noneOpen")}</span>
+        {/* The file list starts hidden; offer it where the panel is empty. */}
+        {workbenchCwd && !fileTreeShown && (
+          <button type="button" className="right-panel-empty-action" onClick={handleFileTreeToggle}>
+            {translate("contextPanel.showFileList")}
+          </button>
+        )}
+      </div>
+    );
+  };
+
   const handleGitPanelOpenFile = useCallback((filePath: string, fileName: string) => {
     setGitPanelOpen(false);
     handleOpenFile(filePath, fileName);
@@ -2600,6 +3093,7 @@ export function AppShell() {
       if (!destPath) return false;
       await writeTextFileNative(destPath, buffer);
       setFileTabs((prev) => prev.filter((item) => item.id !== tabId));
+      setEditorLayout((prev) => closeTabs(prev, [tabId]));
       setActiveFileTabId((current) => (current === tabId ? null : current));
       handleOpenFile(destPath, getFileName(destPath) || destPath, { modeHint: "edit" });
       appNotify.success({ message: translate("files.savedTo", { name: getFileName(destPath) || destPath }) });
@@ -2609,17 +3103,6 @@ export function AppShell() {
       return false;
     }
   }, [desktopMode, fileTabs, handleOpenFile, translate]);
-
-  /**
-   * The active tab's Save As, with a stable identity. An inline arrow here is a
-   * new function every render of the shell, and the viewer keeps `Cmd/S+S` on a
-   * window listener: a listener re-registered per render is a listener that can
-   * miss the keystroke between two of them.
-   */
-  const saveActiveUntitledTab = useCallback(
-    () => handleSaveUntitledAs(activeFileTabId ?? ""),
-    [activeFileTabId, handleSaveUntitledAs],
-  );
 
   /**
    * "Open File…": the OS **open** panel, for a file that is not in this
@@ -2817,11 +3300,6 @@ export function AppShell() {
     setGitPanelOpen(true);
     setGitFileRequest({ kind: "blame", path: filePath });
   }, []);
-  /** "Select for Compare" from the tree: the tab is the diff between two files. */
-  const handleCompareFiles = useCallback((left: string, right: string) => {
-    const name = (value: string) => value.split("/").pop() ?? value;
-    handleOpenFile(left, `${name(left)} \u2194 ${name(right)}`, { modeHint: "diff", compareWith: right });
-  }, [handleOpenFile]);
   const activeCwdName = visibleProjectCwd ? getFileName(visibleProjectCwd) || visibleProjectCwd : null;
   // Which project the header's folder belongs to. A linked worktree is not a new
   // project: the label names its repository (`tab-to-find`, not the worktree's folder)
@@ -4203,6 +4681,7 @@ export function AppShell() {
               <div><dt><kbd>⌘/Ctrl+\</kbd></dt><dd>{translate("shortcutHelp.hideWorkspace")}</dd></div>
               <div><dt><kbd>⌘/Ctrl+B</kbd></dt><dd>{translate("shortcutHelp.toggleSidebar")}</dd></div>
               <div><dt><kbd>⌘/Ctrl+L</kbd></dt><dd>{translate("shortcutHelp.focusComposer")}</dd></div>
+              <div><dt><kbd>⌘/Ctrl+Shift+F</kbd></dt><dd>{translate("shortcutHelp.workspaceSearch")}</dd></div>
               <div><dt><kbd>⌘/Ctrl+Enter</kbd></dt><dd>{translate("shortcutHelp.send")}</dd></div>
               <div><dt><kbd>↑</kbd></dt><dd>{translate("shortcutHelp.inputHistory")}</dd></div>
               <div><dt><kbd>Tab / →</kbd></dt><dd>{translate("shortcutHelp.acceptCompletion")}</dd></div>
@@ -4290,15 +4769,68 @@ export function AppShell() {
           {...windowDrag}
         >
           <div className="file-tab-bar-slot">
-            <TabBar
-              tabs={panelTabs}
-              activeTabId={gitPanelOpen ? GIT_PANEL_TAB_ID : activeFileTabId ?? ""}
-              onSelectTab={handleSelectPanelTab}
-              onCloseTab={handleClosePanelTab}
-              openMenuItems={tabOpenMenuItems}
-              onReorderTab={(source, target, after) => setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after))}
-            />
+            {panelIsSplit ? (
+              // Split: each column wears its own strip in its own column, so the
+              // header row carries the panel's controls and the way back to one editor.
+              <div className="right-panel-split-label">{translate("editorGroup.splitTitle")}</div>
+            ) : (
+              <TabBar
+                tabs={panelTabs}
+                activeTabId={gitPanelOpen ? GIT_PANEL_TAB_ID : activeFileTabId ?? ""}
+                onSelectTab={handleSelectPanelTab}
+                onCloseTab={handleClosePanelTab}
+                openMenuItems={tabOpenMenuItems}
+                onReorderTab={(source, target, after) => setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after))}
+                buildTabMenu={buildTabMenu}
+                tabMenuLabel={translate("tabMenu.title")}
+              />
+            )}
           </div>
+          {panelIsSplit && (
+            <button
+              type="button"
+              className="file-workbench-icon-button"
+              onClick={handleCloseSplit}
+              title={translate("editorGroup.closeSplit")}
+              aria-label={translate("editorGroup.closeSplit")}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          )}
+          {!isChatWorkspaceActive && (
+            <button
+              type="button"
+              className={`file-workbench-icon-button${panelIsSplit ? " is-active" : ""}`}
+              onClick={() => (panelIsSplit ? handleCloseSplit() : handleSplitEditor())}
+              title={translate(panelIsSplit ? "editorGroup.closeSplit" : "editorGroup.splitRight")}
+              aria-label={translate(panelIsSplit ? "editorGroup.closeSplit" : "editorGroup.splitRight")}
+              aria-pressed={panelIsSplit}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3.25" y="4.5" width="17.5" height="15" rx="2" />
+                <path d="M12 4.5v15" />
+              </svg>
+            </button>
+          )}
+          {workbenchCwd && (
+            // Search the workspace's files. The strip is where the panel's views
+            // open, and this is one of them: the explorer's box switches to its
+            // content mode and the panel fills under it.
+            <button
+              type="button"
+              className="file-workbench-icon-button"
+              onClick={() => openWorkspaceSearch("content")}
+              title={translate("sidebar.searchInFiles")}
+              aria-label={translate("sidebar.searchInFiles")}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.75" />
+                <path d="M20.5 20.5l-4.2-4.2" />
+              </svg>
+            </button>
+          )}
           {workbenchCwd && (
             <button
               type="button"
@@ -4383,84 +4915,56 @@ export function AppShell() {
               />
             </div>
           ) : null}
-          {gitPanelOpen ? null : (
-            <>
-          {activeSideTab ? (
-            <div className="session-chat-panel" key={activeSideTab.sessionId}>
-              <SessionChatPanel
-                sessionId={activeSideTab.sessionId}
-                running={runningSessionIds.has(activeSideTab.sessionId)}
-                modelsRefreshKey={modelsRefreshKey}
-                onAgentEnd={() => setRefreshKey((key) => key + 1)}
-                onOpenFile={handleOpenLinkedFile}
-                onOpenSession={handleOpenSession}
-                onSessionForked={handleSessionForked}
-                onOpenSettings={openSettingsSection}
-                quoteSelectionEnabled={quoteSelectionEnabled}
-                initialPrompt={sideChatPrompts[activeSideTab.sessionId]}
-                onInitialPromptConsumed={() => setSideChatPrompts((prompts) => {
-                  const next = { ...prompts };
-                  delete next[activeSideTab.sessionId];
-                  return next;
-                })}
-                soundEnabled={soundEnabled}
-                playDoneSound={playDoneSound}
-                unlockAudio={unlockAudio}
-              />
-            </div>
-          ) : activeArtifactTab ? (
-            <ArtifactPanel
-              key={activeArtifactTab.id}
-              sessionId={activeArtifactTab.sessionId}
-              identifier={activeArtifactTab.identifier}
-              title={activeArtifactTab.title}
-              versionRequest={activeArtifactTab.versionRequest}
-            />
-          ) : (activeFileTab?.filePath || activeFileTab?.kind === "untitled") ? (
-            <FileViewer
-              key={`${activeFileTab.id}:${activeFileTab.viewerRevision ?? 0}`}
-              filePath={activeFileTab.filePath}
-              untitled={activeFileTab.kind === "untitled"}
-              untitledName={activeFileTab.kind === "untitled" ? activeFileTab.label : undefined}
-              onSaveAs={activeFileTab.kind === "untitled" ? saveActiveUntitledTab : undefined}
-              cwd={workbenchCwd ?? undefined}
-              sourceSessionId={activeFileTab.sourceSessionId}
-              diffSessionId={activeFileTab.diffSessionId}
-              diffCommitSha={activeFileTab.diffCommitSha}
-              gitRefreshKey={explorerRefreshKey}
-              initialDisplayMode={activeFileTab.initialDisplayMode}
-              initialPage={activeFileTab.page}
-              initialState={activeFileTab.viewerState}
-              initialDraft={activeFileTab.draft ?? null}
-              onDraftChange={(draft) => handleFileDraftChange(activeFileTab.id, draft)}
-              onDirtyChange={(dirty) => handleFileDirtyChange(activeFileTab.id, dirty)}
-              watchEnabled={rightPanelOpen}
-              onStateChange={(viewerState) => handleFileViewerStateChange(
-                activeFileTab.id,
-                activeFileTab.viewerRevision ?? 0,
-                viewerState,
-              )}
-              onMentionLines={rightPanelOpen && !isChatWorkspaceActive ? handleFileLineMention : undefined}
-              onAtMention={isChatWorkspaceActive ? undefined : handleAtMention}
-              onOpenFile={(filePath, page) => handleOpenFile(
-                filePath,
-                getFileName(filePath),
-                { sourceSessionId: activeFileTab.sourceSessionId, page },
-              )}
-            />
-          ) : !terminalTabs.some((tab) => tab.id === activeFileTabId) ? (
-            <div className="right-panel-empty">
-              <span>{translate("files.noneOpen")}</span>
-              {/* The file list starts hidden; offer it where the panel is empty. */}
-              {workbenchCwd && !fileTreeShown && (
-                <button type="button" className="right-panel-empty-action" onClick={handleFileTreeToggle}>
-                  {translate("contextPanel.showFileList")}
-                </button>
-              )}
-            </div>
-          ) : null}
-            </>
-          )}
+          {/*
+            The panel edits in one column, or in two side by side
+            (`lib/editor-groups.ts`). Each column is a tab strip and a body, each
+            with its own active tab, and the split is the whole point: two documents
+            read at once. A terminal is not in a column — its pty is one process the
+            panel keeps mounted below — and neither is the Git view, which is the
+            panel talking about a repository rather than about a file.
+          */}
+          <div
+            ref={editorGroupsRef}
+            className="editor-groups"
+            data-split={panelIsSplit ? "true" : "false"}
+            hidden={gitPanelOpen || terminalTabs.some((tab) => tab.id === activeFileTabId)}
+          >
+            {editorLayout.groups.map((group, index) => (
+              <Fragment key={group.id}>
+                {index > 0 && (
+                  <div
+                    className="editor-group-resizer"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={translate("editorGroup.resize")}
+                    title={translate("editorGroup.resize")}
+                    onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => {
+                      groupDragRef.current = true;
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                    }}
+                    onPointerMove={handleGroupResizeMove}
+                    onPointerUp={(event: ReactPointerEvent<HTMLDivElement>) => {
+                      groupDragRef.current = false;
+                      event.currentTarget.releasePointerCapture(event.pointerId);
+                    }}
+                    onPointerCancel={() => { groupDragRef.current = false; }}
+                  />
+                )}
+                <div
+                  className="editor-group-column"
+                  // The two widths are the layout s ratio, as flex growth: the divider
+                  // takes its own pixels and the columns share what is left.
+                  style={editorLayout.groups.length > 1
+                    ? { flexGrow: index === 0 ? editorLayout.ratio : 1 - editorLayout.ratio, flexShrink: 1, flexBasis: 0 }
+                    : undefined}
+                  onPointerDownCapture={() => handleFocusGroup(group.id)}
+                >
+                  {panelIsSplit ? renderGroupStrip(group, index) : null}
+                  <div className="editor-group-body">{renderPanelGroupBody(group)}</div>
+                </div>
+              </Fragment>
+            ))}
+          </div>
           {terminalTabs.map((tab) => (
             <div key={tab.id} hidden={tab.id !== activeFileTabId || gitPanelOpen} style={{ width: "100%", height: "100%" }}>
               <TerminalPanel
@@ -4591,7 +5095,22 @@ export function AppShell() {
                     if (open) handleGitPanelOpen();
                     else setGitPanelOpen(false);
                   }}
-                  onCompareFiles={handleCompareFiles}
+                  fileSearchOpen={explorerSearchOpen}
+                  onFileSearchOpenChange={setExplorerSearchOpen}
+                  searchRequest={panelSearchRequest}
+                  contentSearchPanel={(scope) => (
+                    <WorkspaceSearchPanel
+                      cwd={workbenchCwd}
+                      scope={scope}
+                      getDirtyPaths={getDirtyPaths}
+                      isDirtyPath={isDirtyPath}
+                      onOpenResult={handleOpenSearchResult}
+                      onClose={() => setExplorerSearchOpen(false)}
+                    />
+                  )}
+                  onCompareAction={handleCompareAction}
+                  compareSource={compareSource}
+                  onCompareSourceChange={setCompareSource}
                   onShowFileHistory={handleShowFileHistory}
                   onGitBlame={handleFileGitBlame}
                 />

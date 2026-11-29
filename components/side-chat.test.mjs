@@ -25,7 +25,10 @@ test("side chats open in right-panel tabs that leave the global Esc to the main 
   // running background tasks. A side chat's tab leaves the handler to the main chat, and is
   // never handed the family's runs.
   assert.match(chat, /if \(!panel\) registerAbortHandler\(sessionBusy \? handleAbort : subagentsRunning \? handleAbortSubagents : backgroundTasksRunning > 0 \? handleAbortBackgroundTasks : null\);/);
-  assert.match(shell, /\{activeSideTab \? \(\s*<div className="session-chat-panel" key=\{activeSideTab\.sessionId\}>\s*<SessionChatPanel/);
+  // A side chat is an editor tab, so the panel's content renderer draws it for the
+  // column that holds it — in a split it lives in one column, not above both.
+  assert.match(shell, /const sideTab = tabId\?\.startsWith\("agent:"\)/, "the column's active tab decides which side chat it shows");
+  assert.match(shell, /if \(sideTab\) \{\s*return \(\s*<div className="session-chat-panel" key=\{sideTab\.sessionId\}>\s*<SessionChatPanel/);
   // One session, one chat: the main chat showing a side chat closes its tab.
   assert.match(shell, /setSideTabs\(\(tabs\) => tabs\.filter\(\(tab\) => tab\.sessionId !== selectedSessionId\)\);/);
   // Chats (non-project) stay out of side chats.

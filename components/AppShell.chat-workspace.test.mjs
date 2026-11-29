@@ -36,8 +36,10 @@ test("an unresolved initial cwd cannot leak the hidden chat path in an error", (
 test("opening a chat closes and guards every project workbench entry point", () => {
   assert.match(
     source,
-    /if \(!isChatWorkspaceActive\) return;\s*const resetPanel = \(\) => \{\s*setRightPanelOpen\(false\);\s*setRightPanelExpanded\(false\);\s*setFileTreeOpen\(false\);\s*setFileTabs\(\[\]\);\s*setActiveFileTabId\(null\);\s*\};\s*resetPanel\(\);\s*[\s\S]*?return resetPanel;\s*\}, \[isChatWorkspaceActive, selectedChatSessionId\]\);/,
+    /if \(!isChatWorkspaceActive\) return;\s*const resetPanel = \(\) => \{\s*setRightPanelOpen\(false\);\s*setRightPanelExpanded\(false\);\s*setFileTreeOpen\(false\);\s*setFileTabs\(\[\]\);\s*setEditorLayout\(createEditorLayout\(\)\);\s*setActiveFileTabId\(null\);\s*\};\s*resetPanel\(\);\s*[\s\S]*?return resetPanel;\s*\}, \[isChatWorkspaceActive, selectedChatSessionId\]\);/,
   );
+  // A chat is one column of chat, not a project workbench: the split is part of what
+  // resets, so a project's two columns cannot be waiting on the other side of the switch.
   // A chat only opens files inside its own folder; legacy chats (no folder) open none.
   assert.match(source, /const handleOpenFile = useCallback\([\s\S]*?if \(isChatWorkspaceActive && !\(chatFolderCwd && isPathInside\(filePath, chatFolderCwd\)\)\) return;/);
   // A chat has no shell. The tab strip's `+` asks for a new tab, so the callback carries

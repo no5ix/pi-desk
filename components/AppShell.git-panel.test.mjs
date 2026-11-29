@@ -18,6 +18,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const appShell = read("./AppShell.tsx");
 const panel = read("./GitPanel.tsx");
 const fileViewer = read("./FileViewer.tsx");
+const diffView = read("./DiffView.tsx");
 const branch = read("./git/branch/BranchSidebar.tsx");
 const log = read("./git/log/LogPanel.tsx");
 const detail = read("./git/log/CommitDetail.tsx");
@@ -78,9 +79,10 @@ test("opening the Git view takes the panel's content area, and gives it back", (
   // repository. Closing the sidebar is the boundary that starts a fresh read.
   assert.match(body, /className="git-panel-keepalive" hidden=\{!gitPanelOpen\}/,
     "the view is hidden, not unmounted, while its toggle is off");
-  assert.match(appShell, /\{gitPanelOpen \? null : \(/, "the file, side-chat and empty content step aside while it is on");
-  assert.match(body, /className="session-chat-panel"/, "the side-chat tab steps aside with it");
-  assert.match(body, /className="right-panel-empty"/, "and so does the \"no file open\" line");
+  assert.match(appShell, /className="editor-groups"[\s\S]*?hidden=\{gitPanelOpen \|\| terminalTabs\.some\(\(tab\) => tab\.id === activeFileTabId\)\}/,
+    "the editors step aside as one block while the Git view (or a shell) is on screen");
+  assert.match(appShell, /const renderPanelGroupBody = \(group: EditorGroup\) => \{[\s\S]*?className="session-chat-panel"[\s\S]*?className="right-panel-empty"/,
+    "the side-chat tab and the \"no file open\" line live in that block, so they step aside with it");
   const openFile = appShell.slice(appShell.indexOf("const handleGitPanelOpenFile"), appShell.indexOf("const handleGitPanelOpenFile") + 260);
   assert.match(openFile, /setGitPanelOpen\(false\)/, "opening a file from the view hands the panel to the file");
   assert.match(openFile, /handleOpenFile\(filePath, fileName\)/, "through the app's one open-file path");
@@ -110,9 +112,15 @@ test("the branch tree is the app's own tree model, not Branchshift's copy of it"
 });
 
 test("one diff renderer, one patch parser, and git read through the panel's one door", () => {
-  assert.match(detail, /from "\.\.\/\.\.\/FileViewer"/, "the diff is painted by the file viewer's view");
+  assert.match(detail, /from "\.\.\/\.\.\/DiffView"/, "the diff is painted by the app's one diff view");
   assert.match(detail, /<DiffView patch=\{patch\} \/>/, "the same renderer, handed the commit's patch");
-  assert.match(fileViewer, /export function DiffView\(/, "the file viewer exports its diff view — one renderer");
+  assert.match(diffView, /export function DiffView\(/, "the shared module exports the app's diff view — one renderer");
+  // The renderer's layout is the app-wide setting, read on every render: a commit's
+  // diff, a file's diff and the chat's patch cards switch together. A renderer with a
+  // local layout default is the bug this pins.
+  assert.match(diffView, /useEffectiveDiffViewMode\(\)/, "the diff view reads the app's diff display mode");
+  assert.match(diffView, /layout === "split"[\s\S]*SplitPatchView/, "and it can paint two columns");
+  assert.match(fileViewer, /<DiffView patch=\{activeDiff\?\.patch \?\? ""\} \/>/, "the file panel uses that same renderer");
   assert.match(detail, /import \{ patchForFile \} from "@\/lib\/patch"/, "one file's section is cut by the shared patch parser");
   assert.match(detail, /fetch\(`\/api\/git\/commit-diff\?\$\{query\}`/, "a commit's patch comes from the app's route");
   // Every git read and write in the panel is a command name on one envelope, and the

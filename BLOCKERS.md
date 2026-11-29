@@ -1,3 +1,30 @@
+# BLOCKERS — `wt/vsc-jb-compare-find-split` (this task, 2026-11-29)
+
+No open blocker. The list below this line belongs to earlier merged tasks.
+
+- **Two delegate investigations failed / timed out** (an architecture map of the
+  search infrastructure and of the editor tab layer): tasks `da0f9a28…`,
+  `dff169a1…` exit 1; `d4e40485…`, `dc4eab88…` exit 143 after 1200 s.
+  Alternative taken: read the code directly (`AppShell`, `FileExplorer`,
+  `FileViewer`, `TabBar`, `CodeEditor`, `file-tab-state`, `workspace-state`,
+  `file-index`, the compare route). Every integration point used here came from
+  that reading. No external decision is needed.
+- **The full unit suite fails 38 tests on the base commit.** Reproduced on a
+  detached worktree of `c8468580` at `/tmp/wt-base-baseline` with the identical
+  command, Node and lockfile. The branch's failing-title set is identical
+  (composer / sidebar / port-scoping), so none of them belong to this work.
+- **`e2e/editor-find.mjs` cannot run here.** It imports
+  `lib/editor-find-layout.mjs` and `lib/editor-find-theme.mjs` (absent), reads
+  `e2e/editor-find.fixture.jsx` (absent), and needs a vite bundle in
+  `e2e/fixtures/node_modules` plus a Chromium download (unavailable). It measures
+  `.find-widget` (Monaco's widget) while this task's widget is `.editor-find`.
+  Left untouched as the user's draft; its static contract was rewritten as
+  `components/workspace-search.test.mjs`, and the gap is recorded in
+  `docs/agents/editors-and-search.md`.
+
+
+---
+
 # BLOCKERS
 
 ## A side-chat integration test fails only under the suite's concurrency (observation)

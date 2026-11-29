@@ -1,3 +1,42 @@
+# PLAN — VS Code / JetBrains features on `wt/vsc-jb-compare-find-split`
+
+Branch `wt/vsc-jb-compare-find-split`, base `c8468580b7445ca8970919ec97f263ef20aa2acb`
+(merge-base with `main`: `ea16f269`). No new branch, no rebase, no push to a
+protected branch. **The sections far below this one belong to earlier merged tasks
+on this branch's history and are kept as-is.**
+
+## Acceptance criteria
+
+1. **Global diff display mode** — one app-wide `Unified`/`Split` choice, persisted,
+   read by every diff surface, open views change with it.
+   *Criterion:* every diff renderer reads the same store; a focused test covers
+   read / write / subscribe / resolve. — **verified**
+2. **Select for Compare / Compare With** — mark a file, compare it with another, a
+   real compare tab with a real label; identical, missing, binary, oversized, denied
+   and stale handled; rename and delete keep the mark honest. — **verified**
+3. **Split editors** — independent groups, each with its own active tab; tab
+   movement, split ratio, tab menus, persistence; a dirty buffer is never dropped
+   silently. — **verified**
+4. **Find and replace (JetBrains-inspired; MIT `jbsearch` as the model)** — floating
+   editor widget; workspace results; current-file and cross-workspace replace; case /
+   word / regex; include/exclude; navigation; large-workspace caps; a replacement
+   never writes under an unsaved buffer. — **verified**
+5. Integration, focused + broader tests, typecheck, lint, docs, commit, push, report
+   with limitations. — **done, except that no browser run happened**
+
+## Deliberate scope cuts
+
+- The untracked draft `e2e/editor-find.mjs` is left as it is: it targets Monaco's
+  `.find-widget`, needs a fixture and two harness modules that do not exist, and
+  needs a vite bundle + Chromium download that are not available here. Its static
+  assertions were rewritten as `components/workspace-search.test.mjs` in the repo's
+  own style instead of being adopted.
+- No second diff renderer, no second matcher, no per-tab diff layout, no tab copying
+  in a split — each is a rule in `docs/agents/editors-and-search.md`.
+
+
+---
+
 # PLAN — merged: `wt/ui-enhancement` into the stream readiness branch
 
 Branch `fix/agent-stream-readiness-liveness`, merged from `wt/ui-enhancement`

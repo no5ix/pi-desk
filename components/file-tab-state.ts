@@ -7,6 +7,8 @@ interface OpenFileTabInput {
   /** The mode the tab opens in: a diff, or the editor. */
   modeHint?: "diff" | "edit";
   page?: number;
+  /** Jump the viewer to this line (a workspace search result). */
+  revealLine?: number;
   sourceSessionId?: string | null;
   /** Show the diff this session recorded, not the working tree's. */
   diffSessionId?: string | null;
@@ -30,6 +32,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       compareWith: input.compareWith,
       initialDisplayMode: input.modeHint,
       page: input.page,
+      revealLine: input.revealLine,
       viewerState: input.modeHint ? {
         displayMode: input.modeHint,
         wrapLines: false,
@@ -73,6 +76,12 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
     if (pageChanged) {
       next.page = input.page;
       bumpRevision = true;
+    }
+    // A search result's line is an instruction, not a mode: the tab records it and
+    // the viewer scrolls to it. No revision bump — a tab does not remount for a
+    // jump, so a buffer the reader was typing keeps its undo history.
+    if (input.revealLine !== undefined && tab.revealLine !== input.revealLine) {
+      next.revealLine = input.revealLine;
     }
     if (input.modeHint) {
       next.initialDisplayMode = input.modeHint;

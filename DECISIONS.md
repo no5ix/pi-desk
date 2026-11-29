@@ -1,5 +1,49 @@
 # DECISIONS
 
+## 2026-11-29 — the diff layout, compare, split editors and Find & Replace (`wt/vsc-jb-compare-find-split`)
+
+- **The diff layout is one app-wide store, not a per-tab choice.** Trade-off: a
+  reader who wants one file split and another unified cannot have it. Chosen
+  because the app shipped three diff surfaces that each remembered their own
+  layout, so the setting was a hint and the reader's fix was a click per tab.
+- **The compare baseline belongs to the shell, not the explorer.** The row menu and
+  the tab menu are two surfaces of one workflow; two states would be two answers to
+  "compare with what". The explorer applies the rename/delete rules through
+  `lib/file-compare-ui.ts` and hands the shell the result.
+- **A split moves a tab; it never copies it.** Two editors on one document would be
+  two unsaved drafts of one file with one save. The cost: no side-by-side view of
+  two halves of the same file, which a real diff view covers.
+- **`editorLayout` is the single record and `activeFileTabId` is a reader of it.**
+  Cheaper than touching every panel consumer, and it makes the derived value
+  unforgeable. `setActiveFileTabId` is a stable callback that only writes through
+  functional updates, so the existing dependency arrays cannot capture a stale one
+  (documented at the definition).
+- **Terminals and the Git view stay panel-level.** A terminal is one pty kept
+  mounted; the Git view is repository state. Both would be duplicated and killed by
+  a per-column model.
+- **`lib/text-search.ts` is the only matcher.** The route, the panel and the editor
+  widget ask it. A second matcher answers the same query twice, differently — the
+  regression this pins.
+- **The workspace replace refuses a dirty file by path, and the editor's widget
+  replaces the buffer.** The panel cannot see a draft, only the disk; writing the
+  file under an open buffer eats the draft. The refusal is listed by name, and the
+  open file's own widget is the way to replace in a draft.
+- **Case-insensitive replace keeps the source's shape** (`FOO`→`BAR`, `Foo`→`Bar`).
+  Trade-off: a reader who wants everything lowercase must ask case-sensitively.
+- **A glob pattern naming a folder excludes what is under it** (`node_modules`,
+  `dist/`). The literal reading (exclude a file named `dist`) is never what the
+  reader means.
+- **Truncation is always said** (`truncated`, `listingTruncated`, the decoration cap
+  in the widget). A partial answer presented as the whole answer is the failure mode
+  of every bounded search.
+- **The untracked `e2e/editor-find.mjs` draft was left alone** and its contract
+  rewritten as `components/workspace-search.test.mjs`. Adopting it would have meant
+  inventing two harness modules and a fixture for a widget shape this task did not
+  build, in an environment that cannot install vite or download Chromium.
+
+
+---
+
 ## 2026-11-28 — five UI fixes from the screenshots (wt/ui-enhancement)
 
 - **The repo switcher's menu is a window-level popover, not a box inside the panel.**
