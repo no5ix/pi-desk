@@ -43,6 +43,18 @@ test("a column shows a viewer for an editor tab, not for any tab with a path", (
     "the path-alone gate is gone: it is what read a directory");
 });
 
+test("a comparison tab hands the viewer the whole pair", () => {
+  // "Select for Compare" then "Compare with X" is the workflow, and the tab it
+  // opens carries the pair: the baseline on the tab's `compareWith`, the file in
+  // the panel's body. The viewer is the one that reads `/api/files/compare`, and
+  // a renderer that hands it only the left side opens a plain text editor — the
+  // second press of the workflow drawing the first press's file, which is the
+  // failure `lib/file-compare-ui.ts` names in its own header.
+  const block = bodyBlock();
+  assert.match(block, /compareWith=\{editorTab\.compareWith\}/,
+    "the comparison's second path travels with the file's own props, into the viewer");
+  assert.match(viewerSource, /compareWith\?: string \| null;/, "and the viewer takes it as a prop");
+});
 test("a terminal tab's column renders no viewer, and says so before the editor branch", () => {
   const block = bodyBlock();
   const terminalGate = block.indexOf('if (tabId && terminalTabs.some((item) => item.id === tabId)) return null;');
