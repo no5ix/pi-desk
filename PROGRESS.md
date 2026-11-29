@@ -90,12 +90,24 @@ One commit on `wt/hp2-open-file-header`:
 (42 files). Its SHA is not written here — a note that names its own commit's hash changes
 the note, which changes the hash. Read it with `git log -1 wt/hp2-open-file-header`.
 
-## Exact next actions
+## The last run, and the push
 
-1. Read the full-suite run on the committed tree and confirm 37 pre-existing failures,
-   no new names.
-2. `git push -u origin wt/hp2-open-file-header`.
-3. Report the commit metadata and the platform limits this task could not measure.
+`npm test` on the committed tree: **6 176 tests, 6 136 pass, 37 fail, 3 skipped** — the 37
+are the same names, file for file, as the fresh baseline at `3530c3d0` (`ChatInput.*` 26,
+`composer-panel-placement` 2, `MobilePwaLayout` 2, `SessionSidebar*` 2, `ModelSelector`,
+`SideChatIcon`, `CostRouting.wiring`, `usePopTransition`, `lib/next-config`). Nothing this
+branch introduced, nothing it made worse, and the 13 editor-area failures of the first run
+are gone.
+
+Pushed: `origin wt/hp2-open-file-header` (the branch is new; upstream tracking set; the
+working tree is clean).
+
+## Task closed
+
+Everything in the acceptance list is implemented; the one item that is not green is the
+browser's DOM-level "reopen lands where I left off" recorded in `BLOCKERS.md`, and the
+platform limits in the same file (the Tauri open/save panels cannot be driven from this
+checkout).
 
 ---
 
