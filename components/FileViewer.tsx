@@ -1479,10 +1479,16 @@ function TextFileViewer({
    */
   const autoSave = useMemo(() => createAutoSave({
     delayMs: AUTO_SAVE_MS,
-    // A temp file has no path to write (its Save asks for one), and a buffer is
-    // only saved by itself while the editor owns it — the same two gates the
-    // toolbar's own save loop had.
-    enabled: () => !untitledRef.current && displayModeRef.current === "edit",
+    // The same two gates the toolbar's own save loop had, in the machine's words.
+    // A temp file has no path to write — naming it is a decision, not a side
+    // effect — and a buffer is saved by itself only while the editor owns it.
+    // They read the refs, not the render's values: the machine outlives the render
+    // that made it, and a gate closed over a stale prop saves a temp buffer.
+    enabled: () => {
+      if (untitledRef.current) return false;
+      if (displayModeRef.current !== "edit") return false;
+      return true;
+    },
     write: (buffer, _baseMtime, opts) => writeBuffer(buffer, opts.overwrite),
     onSettled: (content, mtime) => {
       // The disk holds exactly what the buffer held, and the buffer has not moved

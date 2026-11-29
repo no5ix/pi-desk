@@ -65,7 +65,13 @@ test("a temp file is created un-named, edited, and written where the OS panel po
   // auto-saves nothing, and is editable with no path and no extension.
   assert.match(fileViewer, /if \(untitled\) \{\n\s*setError\(null\);[\s\S]*?setLoading\(false\);\n\s*return;\n\s*\}/, "the load is skipped, not warned about");
   assert.match(fileViewer, /useFileWatch\(filePath, sourceSessionId, watchEnabled && !untitled,/, "no watcher on a file that does not exist");
-  assert.match(fileViewer, /if \(untitled\) return;\n\s*if \(displayMode !== "edit" \|\| !dirty\) return;/, "no auto-save of a pathless buffer: naming it is a decision, not a side effect");
+  // The auto-save gate moved out of the component's effect into the auto-save
+  // machine's `enabled` (see `lib/editor/auto-save.ts`), so it is written on the
+  // refs: the machine outlives the render that built it, and a gate closed over a
+  // render's `untitled` would save a temp buffer the moment the tab is renamed.
+  // The same two guards, the same rule — naming a pathless buffer is a decision.
+  assert.match(fileViewer, /if \(untitledRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
+    "no auto-save of a pathless buffer: naming it is a decision, not a side effect");
   assert.match(fileViewer, /const saved = await onSaveAs\(\);/, "Cmd/S hands the save to the shell, which owns the tabs");
   assert.match(fileViewer, /setSaveState\(dirty \? "dirty" : "clean"\);/, "a cancel leaves the buffer dirty, exactly as it was");
   assert.match(fileViewer, /if \(untitled\) \{\n\s*void saveUntitled\(\);/, "and the gesture is Save As, not a write beside a path it does not have");

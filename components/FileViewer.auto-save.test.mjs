@@ -64,8 +64,8 @@ test("the settled answer clears the buffer; the stale one does not", () => {
 test("a document that goes away writes what it is holding", () => {
   // A tab switch keeps the buffer in the tab's state; the disk must not lag behind it.
   assert.match(viewer, /void autoSave\.stop\(\{ flush: !untitledRef\.current \}\);/);
-  assert.match(viewer, /enabled: \(\) => !untitledRef\.current && displayModeRef\.current === "edit";?/,
-    "a temp file and a paused editor never save themselves");
+  assert.match(viewer, /if \(untitledRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
+    "a temp file and a paused editor never save themselves — the two guards, read off the refs the machine lives past");
 });
 
 test("the toolbar's words come from the machine's phase", () => {
