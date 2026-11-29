@@ -121,6 +121,7 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
   scala: "scala", groovy: "groovy", gradle: "groovy", dart: "dart", zig: "zig",
   c: "c", cpp: "cpp", h: "c", hpp: "cpp", cs: "csharp", mm: "objectivec",
   ex: "elixir", exs: "elixir", hs: "haskell", ml: "ocaml", clj: "clojure", nix: "nix",
+  erl: "erlang", hrl: "erlang",
   html: "html", htm: "html", vue: "markup", svelte: "markup", astro: "markup",
   css: "css", scss: "scss", less: "less",
   json: "json", jsonl: "json", yaml: "yaml", yml: "yaml",
@@ -129,7 +130,7 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
   sh: "bash", bash: "bash", zsh: "bash", fish: "bash",
   ps1: "powershell", psm1: "powershell", bat: "batch", cmd: "batch",
   sql: "sql", graphql: "graphql", gql: "graphql", proto: "protobuf",
-  dockerfile: "dockerfile", tf: "hcl", hcl: "hcl", diff: "diff", patch: "diff",
+  dockerfile: "dockerfile", mk: "makefile", tf: "hcl", hcl: "hcl", diff: "diff", patch: "diff",
   env: "bash", gitignore: "bash", txt: "text",
   pdf: "pdf", docx: "word",
 };
@@ -140,6 +141,7 @@ function getLanguage(filePath: string): string {
   if (base === "dockerfile" || base.startsWith("dockerfile.")) return "dockerfile";
   if (base === ".env" || base.startsWith(".env.")) return "bash";
   if (base === "makefile" || base === "gnumakefile") return "makefile";
+  if (base === "vimrc" || base === ".vimrc" || base === ".gvimrc" || base === ".exrc") return "vim";
   const ext = base.split(".").pop() ?? "";
   return EXT_TO_LANGUAGE[ext] ?? "text";
 }

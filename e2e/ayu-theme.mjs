@@ -36,7 +36,11 @@ import { chromium } from "playwright";
  *    (TypeScript, JSON, CSS, HTML) on the same role colours, on the editor's
  *    page, not a panel of their own;
  *  - Monaco: the generated theme's ink on canvas, the page behind it the
- *    palette's page, the gutter the palette's gutter;
+ *    palette's page, the gutter the palette's gutter; and the same for a JSON
+ *    file, a language Monaco has no tokenizer for, where the app's own grammar
+ *    has to paint the key, the value and the constant in the palette's roles;
+ *  - a comparison tab: the pair's patch, its added and removed rows in the
+ *    palette's diff inks, its caption naming both files, and no editor;
  *  - the light theme's derived ink, so the palette is a set of tokens and not a
  *    dark-only stylesheet.
  *
@@ -111,6 +115,15 @@ const COMMENT = "rgba(172, 182, 191, 0.55)";
 const PAGE = "rgb(11, 14, 20)";
 const GUIDE = "rgba(108, 115, 128, 0.2)";
 const LIGHT_PAGE = "rgb(255, 255, 255)";
+/* The patch's own inks, in both layouts. Unified: the palette's added and
+ * removed (`--diff-added`, `--diff-deleted`) — the same hues the `Edit` panel
+ * gives an added and a removed line of a `.patch` file. Split: the plate a
+ * changed cell wears (`--diff-added-word-bg`, `--diff-deleted-word-bg`), the
+ * palette's added and removed hues under a low alpha. */
+const ADDED = "rgb(127, 217, 98)";
+const REMOVED = "rgb(242, 109, 120)";
+const SPLIT_ADDED = "rgba(127, 217, 98, 0.12)";
+const SPLIT_REMOVED = "rgba(242, 109, 120, 0.14)";
 const LIGHT_HEADING = "rgb(154, 103, 0)";
 const LIGHT_KEYWORD = "rgb(164, 98, 42)";
 const LIGHT_STRING = "rgb(107, 139, 35)";
@@ -128,8 +141,8 @@ page.on("pageerror", (error) => {
   if (text && text !== "Event") pageErrors.push(text);
 });
 
-async function visit(file, mode, theme, ready) {
-  await page.goto(`${base}?file=${file}&mode=${mode}&theme=${theme}`, { waitUntil: "domcontentloaded" });
+async function visit(file, mode, theme, ready, extra = "") {
+  await page.goto(`${base}?file=${file}&mode=${mode}&theme=${theme}${extra}`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector(ready, { timeout: 20000 });
   await page.evaluate(async () => {
     await Promise.allSettled([document.fonts?.ready ?? Promise.resolve()]);
@@ -317,6 +330,32 @@ await checkWord("html tag", SOURCE, "section", { color: PROPERTY });
 await checkWord("html attribute", SOURCE, "class", { color: FUNCTION });
 await checkWord("html value", SOURCE, "panel", { color: STRING });
 
+/* ---------------------------------------------------------------- A Source view
+ * past its colouring window.
+ *
+ * The cap is a measurement (the elements Prism's renderer builds cost 418 ms at
+ * 6000 lines, before the DOM); the cliff was the bug. The pane used to colour
+ * *nothing* above 1000 lines, so a 5946-line userscript opened in one flat ink
+ * and the reader concluded the app has no highlighting. Now the window colours
+ * the top, the plain rows carry the rest, numbered from the line the colour
+ * stopped at, and a strip says where that is.
+ */
+await visit("long.ts", "source", "dark", ".file-source-highlight-note");
+await page.screenshot({ path: `${shots}/source-long-dark.png` });
+const longSource = await page.evaluate(() => ({
+  note: document.querySelector(".file-source-highlight-note")?.textContent ?? "",
+  tokens: document.querySelectorAll(".file-source-view:not(.is-lightweight) .token").length,
+  plain: document.querySelectorAll(".file-source-view.is-lightweight .file-source-line").length,
+  firstPlain: document.querySelector(".file-source-view.is-lightweight .file-source-line")?.getAttribute("data-line-number") ?? "",
+}));
+if (longSource.tokens === 0) note("long source: the window paints no coloured token");
+if (!longSource.note.includes("4000")) note(`long source: the strip says "${longSource.note}"; expected the line colour stops at`);
+if (longSource.plain === 0) note("long source: nothing below the window is drawn — the file is cut off, not left plain");
+if (longSource.firstPlain !== "4001") note(`long source: the plain rows start at line ${longSource.firstPlain || "?"}; expected 4001`);
+await checkWord("long source keyword", ".file-source-view:not(.is-lightweight)", "export", { color: KEYWORD });
+await checkWord("long source string", ".file-source-view:not(.is-lightweight)", '"value 0"', { color: STRING });
+await check("long source plain row", ".file-source-view.is-lightweight .file-source-line-content", { color: FG });
+
 // ---------------------------------------------------------------- Monaco
 await visit("theme.ts", "edit", "dark", ".monaco-editor .view-lines .view-line");
 await page.waitForTimeout(1500);
@@ -326,18 +365,19 @@ await check("monaco page", ".file-editor-host", { backgroundColor: PAGE });
 // brighter — the palette's gutter, not Monaco's default gray.
 await check("monaco gutter (caret line)", ".monaco-editor .line-numbers.active-line-number", { color: "rgba(108, 115, 128, 0.9)" });
 await check("monaco gutter", ".monaco-editor .line-numbers:not(.active-line-number)", { color: GUTTER });
-const monacoInk = await page.evaluate(() => {
+const monacoInk = () => page.evaluate(() => {
   const seen = new Set();
-  for (const span of document.querySelectorAll(".monaco-editor .view-line span")) {
+  for (const span of document.querySelectorAll(".monaco-editor .view-lines .view-line span")) {
     const el = span.querySelector("span") ?? span;
     const color = getComputedStyle(el).color;
     if (color) seen.add(color);
   }
   return [...seen];
 });
+const paintedTypeScript = await monacoInk();
 for (const want of [FG, KEYWORD, STRING, CONSTANT, TYPE, FUNCTION]) {
-  if (!monacoInk.includes(want)) {
-    note(`monaco ink: nothing painted in ${want}; canvas ink was ${monacoInk.join(", ") || "nothing"}`);
+  if (!paintedTypeScript.includes(want)) {
+    note(`monaco ink: nothing painted in ${want}; canvas ink was ${paintedTypeScript.join(", ") || "nothing"}`);
   }
 }
 // Nothing outside the palette reaches the canvas. Monaco's defaults for bracket
@@ -353,9 +393,70 @@ const PALETTE_INK = new Set([
   "rgb(240, 71, 71)",              // --code-deleted
   "rgb(114, 160, 224)",            // --code-changed
 ]);
-for (const painted of monacoInk) {
+for (const painted of paintedTypeScript) {
   if (!PALETTE_INK.has(painted)) note(`monaco ink outside the palette: ${painted}`);
 }
+
+/* ---------------------------------------------------------------- Monaco, a
+ * language Monaco ships no tokenizer for.
+ *
+ * `json` is the file a person opens first, and Monaco has no grammar for it, so
+ * the `Edit` panel drew a `package.json` in one flat ink while the `Source`
+ * panel of the same file painted keys, values, numbers and `true` in four hues.
+ * `lib/editor/app-grammars.ts` is the grammar, and this is the picture: the key
+ * in the property rose, the value in the string green, the number and the
+ * boolean in the constant purple. An editor in one colour cannot pass it, and
+ * the inks are the palette's, so a grammar that painted a scope the theme has no
+ * rule for shows up as the editor's default ink — which is the failure mode.
+ */
+await visit("theme.json", "edit", "dark", ".monaco-editor .view-lines .view-line");
+await page.waitForTimeout(1500);
+await page.screenshot({ path: `${shots}/monaco-edit-json-dark.png`, fullPage: true });
+const paintedJson = await monacoInk();
+for (const [label, want] of [["a JSON key", PROPERTY], ["a JSON value", STRING], ["a number or boolean", CONSTANT]]) {
+  if (!paintedJson.includes(want)) {
+    note(`monaco json ink: nothing painted in ${want} (${label}); canvas ink was ${paintedJson.join(", ") || "nothing"}`);
+  }
+}
+for (const painted of paintedJson) {
+  if (!PALETTE_INK.has(painted)) note(`monaco json ink outside the palette: ${painted}`);
+}
+
+/* ---------------------------------------------------------------- A comparison tab.
+ *
+ * "Select for Compare" then "Compare with X" opens the pair, and the pane is the
+ * whole answer to the second press. `compareWith` is the prop that makes the
+ * viewer ask `/api/files/compare`; drop it and the tab opens the file as text —
+ * the regression, and the reason this is measured in a browser. Both layouts are
+ * read: the pair is the same patch, drawn as columns by default and as rows by
+ * the pane's own control.
+ */
+await visit("theme.json", "diff", "dark", ".file-diff-source-note", "&compare=theme-alt.json");
+await page.screenshot({ path: `${shots}/compare-split-dark.png`, fullPage: true });
+const compare = await page.evaluate(() => ({
+  note: document.querySelector(".file-diff-source-note")?.textContent ?? "",
+  splitAdded: document.querySelectorAll(".file-diff-split-cell.is-added").length,
+  splitRemoved: document.querySelectorAll(".file-diff-split-cell.is-removed").length,
+  editor: Boolean(document.querySelector(".file-editor-host")),
+  empty: Boolean(document.querySelector(".file-diff-empty")),
+}));
+if (!compare.note.includes("theme.json") || !compare.note.includes("theme-alt.json")) {
+  note(`compare caption: the pane says "${compare.note}", expected both paths of the pair`);
+}
+if (compare.splitAdded === 0) note("compare split: no added cell — the pane is not drawing the pair's patch");
+if (compare.splitRemoved === 0) note("compare split: no removed cell — the pane is not drawing the pair's patch");
+if (compare.editor) note("compare mode: the pane opened an editor — the tab is a comparison, not a file");
+if (compare.empty) note("compare mode: the pane says “no changes” for a pair that differs");
+await check("compare added plate", ".file-diff-split-cell.is-added", { "background-color": SPLIT_ADDED });
+await check("compare removed plate", ".file-diff-split-cell.is-removed", { "background-color": SPLIT_REMOVED });
+
+// The other layout, from the pane's own control: rows, with the palette's added
+// and removed ink on the `+` and `-` of each row.
+await page.locator(".diff-layout-switch .file-viewer-mode-button").nth(1).click();
+await page.waitForSelector(".file-diff-line.is-added");
+await page.screenshot({ path: `${shots}/compare-unified-dark.png`, fullPage: true });
+await check("compare unified added line", ".file-diff-line.is-added .file-diff-line-prefix", { color: ADDED });
+await check("compare unified removed line", ".file-diff-line.is-removed .file-diff-line-prefix", { color: REMOVED });
 
 // ---------------------------------------------------------------- Light theme
 await visit("notes.md", "preview", "light", `${PREVIEW} h1`);

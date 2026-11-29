@@ -104,6 +104,76 @@ changes. Two rules keep the editor from being handed a box that shows no file.
   unsaved mark for text nobody typed, and Save would write an empty file over the
   real one. `components/code-editor-loading.test.mjs` pins it.
 
+## The `Edit` panel and the `Source` view: the same file, the same colours
+
+One file, two engines. `Source` is coloured by Prism (`refractor/all`, the language
+named by `getLanguage` in `app/api/files/[...path]/route.ts`); `Edit` is coloured by
+Monaco's Monarch tokenizer for the language `lib/editor/language.ts` names. Two
+engines and two extension maps is exactly where "one file, two colours" begins, and
+that is where it began:
+
+- **Monaco ships no grammar for `json`, `diff`, `makefile`, `erlang`, `groovy` or
+  `vim`** — the everyday files. They sat in `CodeEditor`'s
+  `LANGUAGES_WITHOUT_TOKENIZER` and were drawn in the editor's default ink, so a
+  `package.json` opened in `Edit` was one flat colour while the same file in
+  `Source` showed keys, values, numbers and `true` in four hues.
+- `lib/editor/app-grammars.ts` is the answer: Monarch grammars for those six,
+  registered by `CodeEditor` when a file of that language opens and before the
+  model is created. Their scopes are named for the palette's roles —
+  `property.json` for a key, `string.json` for a value, `constant.language.json`
+  for `true`, `inserted.diff` for an added patch line — and
+  `scripts/build-ayu-monokai.mjs` **reads the grammars** and paints every scope
+  they emit with the role the read view uses, so the hues are the `--code-*`
+  tokens and not a second opinion. A scope the palette has no role for **stops the
+  generator**: a grammar cannot add a construct that lands in the default ink.
+  Run it as `node --experimental-strip-types scripts/build-ayu-monokai.mjs` (the
+  grammars are a TypeScript module; the flag keeps the run quiet).
+- A key and its value are told apart **in one rule**: a key is a quoted run with a
+  colon after it, matched whole, and an **array action** gives the two capture
+  groups their own scopes (`property` for the key, `delimiter` for the colon).
+  That is the only shape Monarch allows. The obvious lookahead — is a `":"` ahead
+  of this quote? — cannot be written: a `cases` guard named `"@name"` resolves to a
+  **keyword list** tested against the matched text, and a RegExp there makes
+  `setMonarchTokensProvider` throw. A grammar that throws is caught by
+  `CodeEditor`'s loader, which un-marks the language and leaves the file in the
+  default ink: the report is "the editor does not colour JSON", and only a browser
+  that reads the painted canvas says so. `lib/editor/app-grammars.ts` carries the
+  note; the e2e below is what catches the regression.
+- `c` needs no grammar: `cpp.contribution` registers the `c` language under its own
+  id, so the map names the module C asks for.
+- The two extension maps are kept in step, because an id in neither grammar set is
+  a flat file: `mk`, `hrl`, `gradle`, `kts`, `bat`/`cmd`, `proto`, `tf`/`hcl`,
+  `mm`, `cfg`/`properties`, `astro`, `vimrc` are named on both sides.
+
+What is left over, said plainly: `zig`, `nix`, `haskell`, `ocaml` and `latex` are
+highlighted by the read view and have no grammar in Monaco at all, so the `Edit`
+panel keeps them in the document's ink. `plaintext` is the only id allowed to carry
+no grammar, and `components/code-editor-language-loading.test.mjs` is what stops
+that list from growing by accident.
+
+### The `Source` view colours a window, not the whole file
+
+Prism's tokens are cheap (about 10 ms whatever the size); the elements
+`react-syntax-highlighter` builds from them are not: 109 ms at 1000 lines, 195 ms
+at 3000, 418 ms at 6000 — and that is before the browser builds a DOM that runs to
+3 MB of markup. So a limit has to exist. The limit used to be 1000 lines, and past
+it the pane coloured **nothing**, which is the whole of the report "the `Source`
+panel has highlighting for some files and not for others": a 287-line test file is
+bright, a 5946-line userscript of the same language is one flat colour, and the
+reader concludes there is no highlighting at all.
+
+`lib/source-highlight-window.ts` is the number and the reason. The pane colours the
+first 4000 lines, keeps drawing the rest as the plain rows it already renders
+cheaply — **numbered on from the line the colour stopped at**, so a selection, a
+mention and a reveal still address the right line — and a strip between the two
+says where colour stops, in the app's words (`files.sourceHighlightStops`). A view
+that stops colouring in silence is read as a broken highlighter; the sentence is
+one row and it is the difference between "long file" and "broken app".
+
+The `Edit` panel has no such window: Monaco tokenizes lazily per viewport, so a
+5946-line file is coloured as fast as a 287-line one. That asymmetry is why the two
+panels can disagree about a huge file, and why both are measured.
+
 ## Light theme
 
 Ayu Monokai is a dark theme; the light palette is derived on the same roles
@@ -149,7 +219,33 @@ token class that moves between builds.
   `e2e/ayu-theme.fixture.jsx` (esbuild) with the real app stylesheets, mounts the
   real `FileViewer` in preview / source / Monaco modes for Markdown, TypeScript,
   JSON, CSS and HTML, measures the ink a browser paints, and writes screenshots
-  and a report to `test-results/e2e-theme/`.
+  and a report to `test-results/e2e-theme/`. Three rows carry weight beyond the
+  palette: the **`Edit` panel on a JSON file** (the key's rose, the value's green,
+  the number's purple, selected by painted text and not by a token class), which is
+  the only thing that reports a Monarch grammar Monaco refused to compile; the
+  **comparison tab** (`?file=…&compare=…`), which reads the pair's caption, the
+  added and removed plates in the Split layout, and the `+`/`-` ink of the rows in
+  the Unified layout — the pane the second "Select for Compare" press is supposed
+  to open; and the **`Source` view's colouring window** on a 4200-line file, which
+  reads the coloured top, the strip naming the line the colour stops at, and the
+  plain rows beginning at 4001.
+- `node --experimental-strip-types --test lib/editor/app-grammars.test.mjs` — the
+  grammars' contract with the palette: every scope they emit has a rule in the
+  generated theme, the JSON key/value/number/constant inks equal the dark
+  `--code-*` tokens the read view paints, an added and a removed patch line equal
+  `--code-inserted` and `--code-deleted`, and every extension the panel maps
+  reaches a grammar. The scope walk follows the action shapes Monarch allows — a
+  string, `{ token, next }`, `cases`, and the **array** that gives each capture
+  group its own scope — in the test and in the generator alike, so a new construct
+  has to be named in both before it can go unmentioned.
+- `node --experimental-strip-types --test lib/source-highlight-window.test.mjs` —
+  the window: the limit is inclusive, a file past it keeps the top coloured, the
+  plain rows are numbered on, the strip's sentence is in the viewer, and the limit
+  is not restated there.
+- `node --test components/code-editor-language-loading.test.mjs` — every language
+  id the panel can answer with has a grammar behind it (Monaco's, the map's, or an
+  app grammar); one tokenizer module per language, and the whole set only as the
+  fallback for an id nobody named.
 - `node --experimental-strip-types --test lib/editor/markdown-headings.test.mjs` —
   the ladder's reader: six ATX levels, the setext one, a fence's `#` left out, a
   fence reopened after a `#` inside it.
@@ -163,6 +259,8 @@ token class that moves between builds.
 app/native-theme.css                      palette blocks + .markdown-body + the file panel's scope
 lib/code-theme.ts                         calmCodeTheme, markdownCodeTheme
 lib/editor/ayu-monokai.ts                 generated Monaco theme
+lib/editor/app-grammars.ts                the languages Monaco has no tokenizer for
+lib/editor/language.ts                    extension → the language the editor asks for
 scripts/build-ayu-monokai.mjs             the generator
 vendor/ayu-monokai/Ayu Monokai-color-theme.json  the vendored theme (license: public/THIRD_PARTY_NOTICES.txt)
 components/FileViewer.tsx                 CodeReadView picks the Markdown sheet; the diff rows paint by class
@@ -170,6 +268,8 @@ components/MermaidBlock.tsx               CodeBlock, the fenced block in chat an
 components/CodeEditor.tsx                the Edit view's heading decorations
 lib/editor/markdown-headings.ts           the heading levels, read from the text
 lib/ayu-palette.test.mjs                  the palette as a system
+lib/editor/app-grammars.test.mjs          the app's grammars and the palette
+components/code-editor-language-loading.test.mjs  every language the editor colours
 lib/editor/markdown-headings.test.mjs     the ladder's reader
 e2e/markdown-editor-ink.mjs / .fixture.jsx  the ladder and inline code, painted
 e2e/ayu-theme.mjs / e2e/ayu-theme.fixture.jsx  the palette as a picture

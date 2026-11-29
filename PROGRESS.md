@@ -1,3 +1,119 @@
+# PROGRESS — merged: `wt/hp1-cmp-highlight` into `test-merge/test-merge-pi-desk-main`
+Target `test-merge/test-merge-pi-desk-main` at `384ca2ef` ("merge: Markdown All in One, at parity with
+the reference, into test-merge/test-merge-pi-desk-main"), source `wt/hp1-cmp-highlight` at `80dd39b7`
+("fix(viewer): a long file's Source view colours a window, not nothing"). The two met at `3530c3d0`
+("docs(progress): the fast-forward merge of the stream readiness branch"): **3 commits in, 6 out**,
+23 files, 1 739 insertions, 96 deletions. `git merge-tree --write-tree` and `git merge --no-ff` both
+reported **no conflict**; `git diff --check` clean. `package-lock.json` did not move
+(`sha256 88a2e68b…42aeb`, identical to the recorded baseline), `package.json` did not move at all, and
+no SDK, `src-tauri`, `.pi` payload, persistence/schema, session-lifecycle, security-boundary,
+dependency-resolution or build-file change came in.
+
+What arrives is three fixes to the two engines that colour a file:
+- `9f3536a6` "Compare with X" reaches the viewer: `renderPanelGroupBody` passes the tab's
+  `compareWith` (the prop is the whole difference between a pair and the file's own text), and the
+  structural test asserts the prop reaches the JSX;
+- `1c246530` `lib/editor/app-grammars.ts` — Monarch grammars for the six languages Monaco has no
+  tokenizer for (`json`, `diff`, `makefile`, `erlang`, `groovy`, `vim`), registered before the model,
+  painted by the regenerated Monaco theme through the same `--code-*` roles the read view uses, with
+  the two extension maps (`EXT_TO_LANGUAGE`, `EXTENSION_LANGUAGES`) kept in step and `plaintext` the
+  only id allowed no grammar;
+- `80dd39b7` `lib/source-highlight-window.ts` — the 1 000-line highlighting cliff becomes a 4 000-line
+  window: Prism paints the top, the plain rows continue the numbering, and a strip says where colour
+  stops.
+
+**Level 1 — Routine** (`docs/merge-verification.md`), as designated. The six files both branches
+touched are `app/native-theme.css`, `components/AppShell.tsx`, `docs/agents/files-and-access.md` and
+the three locale packs, and every one took both sides in disjoint hunks (the incoming CSS rule is
+additive and uses tokens the target already declares — `--fs-micro`, `--hairline`; the incoming i18n
+line is one key in the same `files.*` block). The two files the target's Markdown merge also rewrote,
+`components/CodeEditor.tsx` and `components/FileViewer.tsx`, merged in disjoint regions: the incoming
+side edits the tokenizer loader (`LANGUAGE_LOADERS`, `LANGUAGES_WITHOUT_TOKENIZER`,
+`loadLanguageTokenizer`) and the Source view's render branch, the Markdown work lives in the imports,
+the command registration and the toolbar — which is why both Markdown E2E were run on the merged tree.
+
+## The merge's integrity, measured rather than assumed
+- **The staged merged delta is the source's delta**: 23 files, 1 739 insertions, 96 deletions, and per
+  file the added and removed lines of the merged diff equal the source branch's diff **line for line**
+  in all 23 files. In a merge where six files moved on both sides, that is the check that auto-merge
+  dropped no target line and invented no line of its own.
+- **The generated theme is not stale.** `node scripts/build-ayu-monokai.mjs` regenerated
+  `lib/editor/ayu-monokai.ts` on the merged tree (47 ui colours, 82 token rules) and the output is
+  **byte-identical** to the committed file. The generator reads the merged grammars and refuses a
+  scope with no palette role, so this is the only check here that can catch a merge leaving a
+  generated file behind its inputs; it is also the check that the target's new ink roles and the
+  incoming roles do not collide.
+- **Every Monaco loader path resolves on disk**: all 36 `monaco-editor/esm/vs/basic-languages/**`
+  specifiers in `LANGUAGE_LOADERS` exist in `node_modules`, the five this merge adds (`bat`,
+  `hcl`, `objective-c`, `protobuf`, and `c` → `cpp.contribution`) included. A missing specifier is
+  swallowed by the loader's `.catch()` and reaches the reader as a flat file, so it is verified here
+  and not by eye.
+
+## Checks on the merged tree
+- `npm run check:deps` — **pass**, exit 0: the installed tree matches the merged `package.json`.
+- `node_modules/.bin/tsc --noEmit` — **pass**, exit 0, no output.
+- `npm run lint` — **pass**, exit 0: **0 errors, 71 warnings**, `check:branding` 2/2. 71 is the count
+  recorded on this branch's parents, so the merge adds no warning.
+- The behaviour's own suites, one run: **394 tests, 394 pass, 0 fail** —
+  `lib/source-highlight-window.test.mjs`, `lib/editor/app-grammars.test.mjs`,
+  `lib/ayu-palette.test.mjs`, `lib/editor/markdown-headings.test.mjs`,
+  `app/api/files/language-route.test.mjs`, `components/FileViewer.test.mjs`,
+  `components/FileViewer.editor.test.mjs`, `components/FileViewer.state.test.mjs`,
+  `components/code-editor-language-loading.test.mjs`, `components/code-editor-loading.test.mjs`,
+  `components/AppShell.panel-body-kinds.test.mjs`, `components/AppShell.right-panel-row.test.mjs`,
+  `components/file-tab-state.test.mjs`, `components/fork-extractions.test.mjs`,
+  `components/MarkdownEditorIntegration.test.mjs`, `lib/i18n/{format,registry,usage}.test.mjs`,
+  `lib/editor/markdown/*.test.mjs`. The compare fix is pinned by the panel-body-kinds test, the
+  window by `source-highlight-window.test.mjs`, the grammars by `app-grammars.test.mjs` (which also
+  asserts every id in `lib/editor/language.ts` is tokenized by Monaco or by the app).
+- The three editor E2E in a real Chromium, **exit 0 each**:
+  `node e2e/ayu-theme.mjs` — Markdown, fenced code, TypeScript/JSON/CSS/HTML, Monaco and the light
+  palette all measure the palette; that run covers both incoming fixes as pixels: the app's own JSON
+  grammar painted on Monaco's canvas (key rose, value green, constant purple), and the comparison tab
+  (the caption naming both files, the added/removed plates in Split, the `+`/`-` ink in Unified).
+  `node e2e/markdown-editor-ink.mjs` — the target's heading ladder and inline code still paint on the
+  merged `CodeEditor`. `node e2e/markdown-commands.mjs` — the target's Markdown keys, toolbar, TOC,
+  table and list keys still work on the merged `CodeEditor`. It prints `! page error: Event`, which
+  is the harness's own documented artifact (`e2e/markdown-commands.mjs:81-88`: Monaco's worker stub in
+  a bare harness throws an Event with no message) and the harness deliberately ignores it.
+
+## Failures
+**None.** Every check that ran on the merged tree is green, so there is nothing to classify as a
+regression, and nothing was weakened to get there. The known tail is the parents' and Level 1 did not
+re-measure it: `PROGRESS.md` at `3530c3d0` records 19 tail files, 259 tests, 40 fail (composer and
+source-shape guards, plus the environment family), and the source branch's own recorded `npm test`
+records 38 failures in the same families. Neither parent had a failing file-panel, editor-theme,
+compare, Monaco-loader or Markdown test, and every one of those areas is green on the merged tree.
+
+## Baseline evidence
+Reused, not re-measured: lockfile `sha256 88a2e68b6f3a5efdc39a82eaa4e3a605b0f4341649081b1d2685125b8bf42aeb`
+(unchanged across base, both parents and the merged tree), Node `v24.22.1`, Darwin arm64, `npm run
+lint` — the recorded **71 warnings** at `3530c3d0` and at `wt/fix-md-all-in-one` matches the merged
+tree exactly, which is the lint comparison Level 1 needs. No fresh full-suite baseline: the target has
+advanced twice since the recorded `npm test` figures, so those numbers are stale **by SHA** and are
+quoted above as context only, never used as a gate.
+
+The incoming branch carries **no journal entry for its own three commits** — the top section of its
+`PROGRESS.md` is the `3530c3d0` fast-forward record. So the merged tree is the first tree on which
+this work has been measured as a whole, and that is why the merge ran the three browser E2E and
+regenerated the theme instead of trusting the branch tip.
+
+## Not run, and why (Level 1)
+- The full unit suite (`npm test`) and a full target-baseline run: Level 1 says not to run them by
+  default, and the merge's shape matches the level — no shared runtime, no session lifecycle, no
+  persistence, no dependency, no lockfile, no security boundary, no build file; the CSS is additive
+  and the fork-CSS/ownership guards (`components/fork-extractions.test.mjs`) ran inside the 394.
+- `npm run build` and `npm run test:e2e` in `start` mode: both need a production build, and every E2E
+  that covers this change bundles its fixture with esbuild and serves it itself, so the three relevant
+  E2E ran without a build and without touching a dev server's `.next/dev/lock`.
+- The other 40-odd E2E, and the composer/sidebar source-shape tail: the merge touches no composer,
+  sidebar, session, relay, scheduled-task, desktop or Tauri file.
+
+## State
+Merged (`--no-ff`, no conflict) on top of `384ca2ef` and pushed to `origin/test-merge/test-merge-pi-desk-main`.
+`wt/hp1-cmp-highlight` is fully contained in the target; nothing left to resolve. No blocker opened by
+this merge — see `BLOCKERS.md`, the section above. The prior merge's entry starts at
+`PROGRESS.md:117` and every section below it is untouched.
 # PROGRESS — merged: `wt/fix-md-all-in-one` into `test-merge/test-merge-pi-desk-main`
 Target `test-merge/test-merge-pi-desk-main` at `d9c8a6ad`, source `wt/fix-md-all-in-one` at
 `ae3722c0`, merge base `3530c3d0`. **3 commits in, 2 out.** `git merge-tree --write-tree` and

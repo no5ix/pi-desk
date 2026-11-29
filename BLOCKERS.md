@@ -1,3 +1,35 @@
+# BLOCKERS — merged: `wt/hp1-cmp-highlight` into `test-merge/test-merge-pi-desk-main`
+No blocker opened by this merge. `git merge --no-ff` found no conflict; the merged delta equals the
+source's delta line for line; and every check Level 1 asks for ran and passed on the merged tree
+(`PROGRESS.md`, the section above): `check:deps`, `tsc --noEmit`, `npm run lint` (0 errors, 71
+warnings — the recorded count), 394 focused tests, the generated-theme regeneration, and three browser
+E2E at exit 0.
+
+## Accepted limit, printed by the tests (not open work)
+- **Six languages stay flat in the Edit panel.** `zig`, `nix`, `haskell`, `ocaml`, `latex` and `m` are
+  coloured by the read route's Prism set while Monaco has no tokenizer and the app has written none, so
+  `Edit` keeps them in the document's ink while `Source` is bright. The gap is named in
+  `components/CodeEditor.tsx` and in `lib/editor/language.ts`, and the grammar test keeps it from
+  growing silently: every id the map names must be tokenized by Monaco or by `app-grammars.ts`, and
+  `plaintext` is the only id allowed none. Writing those six grammars is a feature of its own.
+- **Colour stops at 4 000 lines in the Source view.** The window is a measurement (109 ms at 1 000
+  lines, 195 at 3 000, 418 at 6 000 in the element build, before the DOM), and the pane says so in one
+  row. Not a defect, and the fix is not a bigger number.
+
+## Inherited, and deliberately not closed
+- **The full-suite tail.** Recorded on the parents as pre-existing: `PROGRESS.md` at `3530c3d0` — 19
+  tail files, 259 tests, 40 fail (composer and source-shape guards, `lib/server-memory`,
+  `lib/rpc-manager-idle-timeout`, `lib/next-config`, `lib/mcp-host`); the source branch's own recorded
+  `npm test` — 6 414 tests, 38 fail in the same families (`BLOCKERS.md:696`, `:708`). Those numbers are
+  **stale by SHA** — the target has advanced twice since — so they are context, not a gate. Level 1 does
+  not re-run the full suite, and this merge touches no composer, sidebar, session, relay, scheduled,
+  desktop or Tauri file.
+- **`AGENTS.md`'s theme/panel entry now under-names the surface (open, doc only).** The merge adds
+  `lib/editor/app-grammars.ts`, `lib/editor/language.ts` and `lib/source-highlight-window.ts`, and the
+  `fork-editor-theme` / `editors-and-search` entries in `AGENTS.md` do not list them. Deliberately not
+  edited inside the merge commit (`DECISIONS.md`, the section above: `next dev` rewrites that file, and
+  a hand edit in a merge commit is how a generated block ends up in a merge diff). Next task that
+  touches the file panel should extend those two file lists.
 # BLOCKERS — merged: `wt/fix-md-all-in-one` into `test-merge/test-merge-pi-desk-main`
 No blocker opened by this merge. `git merge --no-ff` found no conflict, and every check that Level 1
 asks for ran and passed on the merged tree (`PROGRESS.md`, the section above).

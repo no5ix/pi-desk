@@ -11,6 +11,7 @@ import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
 import { MarkdownToolbar } from "./MarkdownToolbar";
 import { isEditableExtension } from "@/lib/editor/language";
 import { createAutoSave, type AutoSaveDocument, type AutoSaveWriteResult } from "@/lib/editor/auto-save";
+import { SOURCE_HIGHLIGHT_MAX_LINES, sourceHighlightWindow } from "@/lib/source-highlight-window";
 import { perf } from "@/lib/perf-marks";
 import ReactMarkdown from "react-markdown";
 import {
@@ -223,7 +224,6 @@ interface FileData {
   mtime?: string;
 }
 
-const SOURCE_HIGHLIGHT_MAX_LINES = 1_000;
 /** How long a revealed line keeps its flash: long enough to catch the eye mid-scroll. */
 const REVEAL_FLASH_MS = 1400;
 const DISPLAY_MODE_LABELS: Record<DisplayMode, string> = {
@@ -1903,9 +1903,16 @@ function TextFileViewer({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [revealLine, revealToken, loading, data, effectiveDisplayMode, filePath, fetchContent, updateDisplayMode]);
-  const useLightweightSource = sourceLines.length > SOURCE_HIGHLIGHT_MAX_LINES
+  // Prism colours the top of the document and the plain rows carry the rest, so a
+  // 5946-line file is not one flat colour because it is long. `lib/source-highlight-window.ts`
+  // is the number and the reason for it; the notice under the code is the promise.
+  const sourceWindow = sourceHighlightWindow(sourceLines.length);
+  const sourceHighlightCapped = sourceWindow.capped
     && !(effectiveDisplayMode === "diff" && hasDiff)
     && !(effectiveDisplayMode === "preview" && hasPreview);
+  const sourceHighlightContent = sourceHighlightCapped
+    ? sourceLines.slice(0, sourceWindow.highlightedLines).join("\n")
+    : viewerContent;
   // react-syntax-highlighter rebuilds every token element on each render, which
   // costs hundreds of milliseconds on large files. Cache the rendered trees so
   // unrelated re-renders (panel open/close, selection changes) reuse them as-is.
@@ -1945,36 +1952,41 @@ function TextFileViewer({
         )}
         wrapLongLines={wrapLines}
       >
-        {viewerContent}
+        {sourceHighlightContent}
       </SyntaxHighlighter>
     ),
-    [language, viewerContent, wrapLines, sourceTheme],
+    [language, sourceHighlightContent, wrapLines, sourceTheme],
   );
+  // The rows under the coloured window: the plain renderer the pane already had,
+  // numbered from the first line Prism did not reach.
   const lightweightSourceLines = useMemo(
-    () => useLightweightSource ? sourceLines.map((line, lineIndex) => (
-      <span
-        className="file-source-line"
-        data-line-number={lineIndex + 1}
-        key={`source-line-${lineIndex}`}
-        style={{ display: "flex", minWidth: "100%" }}
-      >
-        <span aria-hidden="true" style={FILE_LINE_NUMBER_STYLE}>
-          {lineIndex + 1}
-        </span>
+    () => sourceHighlightCapped ? sourceLines.slice(sourceWindow.highlightedLines).map((line, index) => {
+      const lineNumber = sourceWindow.highlightedLines + index + 1;
+      return (
         <span
-          className="file-source-line-content"
-          style={{
-            flex: "1 1 auto",
-            minWidth: 0,
-            overflowWrap: wrapLines ? "anywhere" : "normal",
-            whiteSpace: wrapLines ? "pre-wrap" : "pre",
-          }}
+          className="file-source-line"
+          data-line-number={lineNumber}
+          key={`source-line-${lineNumber}`}
+          style={{ display: "flex", minWidth: "100%" }}
         >
-          {line}
+          <span aria-hidden="true" style={FILE_LINE_NUMBER_STYLE}>
+            {lineNumber}
+          </span>
+          <span
+            className="file-source-line-content"
+            style={{
+              flex: "1 1 auto",
+              minWidth: 0,
+              overflowWrap: wrapLines ? "anywhere" : "normal",
+              whiteSpace: wrapLines ? "pre-wrap" : "pre",
+            }}
+          >
+            {line}
+          </span>
         </span>
-      </span>
-    )) : null,
-    [sourceLines, useLightweightSource, wrapLines],
+      );
+    }) : null,
+    [sourceLines, sourceHighlightCapped, sourceWindow.highlightedLines, wrapLines],
   );
 
   useEffect(() => {
@@ -2520,19 +2532,27 @@ function TextFileViewer({
               {t("files.download")}
             </a>
           </div>
-        ) : useLightweightSource ? (
-          <div
-            className="file-source-view is-lightweight"
-            style={{
-              width: wrapLines ? "100%" : "max-content",
-              minWidth: "100%",
-              minHeight: "100%",
-              background: "var(--bg)",
-              ...FILE_CODE_STYLE,
-            }}
-          >
-            {lightweightSourceLines}
-          </div>
+        ) : sourceHighlightCapped ? (
+          <>
+            {highlightedSource}
+            {/* Colour stops here, and the pane says so: a view that stops
+                colouring in silence reads as a highlighter that is broken. */}
+            <div className="file-source-highlight-note">
+              {t("files.sourceHighlightStops", { lines: SOURCE_HIGHLIGHT_MAX_LINES })}
+            </div>
+            <div
+              className="file-source-view is-lightweight"
+              style={{
+                width: wrapLines ? "100%" : "max-content",
+                minWidth: "100%",
+                minHeight: "100%",
+                background: "var(--bg)",
+                ...FILE_CODE_STYLE,
+              }}
+            >
+              {lightweightSourceLines}
+            </div>
+          </>
         ) : (
           highlightedSource
         )}

@@ -1,3 +1,51 @@
+# DECISIONS — merged: `wt/hp1-cmp-highlight` into `test-merge/test-merge-pi-desk-main`
+## Level 1, read from the merge's shape and not from the line count
+1 739 insertions across 23 files is one surface: the file panel and the two engines that colour a
+file. `package.json` and `package-lock.json` did not move, so nothing is re-resolved and the recorded
+lint baseline stays comparable (`sha256 88a2e68b…42aeb` on base, both parents and the merged tree).
+No shared runtime, no session lifecycle, no persistence, no security boundary, no build file; the CSS
+is one additive class. Trade-off accepted: the full unit suite does not run, and in its place is the
+narrowest set that can actually fail this feature — the window's and the grammars' own suites, the
+viewer and loader suites, the panel-body-kinds guard for the compare fix, the fork-extraction guards,
+typecheck, lint, and three browser E2E.
+
+## The E2E ran, because the incoming branch measured nothing
+`wt/hp1-cmp-highlight` carries no journal entry for its own three commits — the top of its
+`PROGRESS.md` is the `3530c3d0` fast-forward record. A clean auto-merge over a target that rewrote the
+same two components is therefore not evidence, and a unit test cannot say what ink a token ends up in.
+`e2e/ayu-theme.mjs`, `e2e/markdown-editor-ink.mjs` and `e2e/markdown-commands.mjs` are self-contained
+(esbuild bundles the fixture, the script serves it on its own port), so they cost a bundle and not a
+`next build`, do not contend with a dev server's `.next/dev/lock`, and they are the only checks here
+that measure Monaco — the app's own JSON grammar on canvas and the comparison tab as pixels.
+
+## Generated code is checked by regenerating it, not by reading it
+`lib/editor/ayu-monokai.ts` is generated from the vendored theme plus the grammars, and a merge is
+exactly the event that can leave it behind its inputs: the target added ink roles, the incoming added
+grammars that emit scopes. Running `scripts/build-ayu-monokai.mjs` and comparing byte for byte is
+cheaper than any test and finds the failure no test would (a stale generated theme paints the editor
+from the old palette in ways the CSS tests cannot see). It came out identical, so the merge ships no
+regeneration and the check is recorded as evidence.
+
+## Loader paths are verified on disk, because the loader swallows the failure
+`LANGUAGE_LOADERS` grew four specifiers and one alias (`c` → `cpp.contribution`). A typo there is
+caught by the loader's `.catch()`, leaves the language out of `loadedLanguages`, and reaches the
+reader as a flat file — the exact symptom this branch exists to remove. So all 36 Monaco
+`basic-languages` specifiers were resolved against `node_modules`, and
+`components/code-editor-language-loading.test.mjs` keeps the map's shape honest in CI.
+
+## `AGENTS.md`'s file list was left alone
+The merged theme/panel entry in `AGENTS.md` names `lib/editor/ayu-monokai.ts`,
+`scripts/build-ayu-monokai.mjs`, `components/CodeEditor.tsx` and `components/FileViewer.tsx`, and the
+merge adds three files that entry should name (`lib/editor/app-grammars.ts`,
+`lib/editor/language.ts`, `lib/source-highlight-window.ts`). It was not edited here: the merge commit
+stays exactly the reviewed source delta plus this branch's journals, and `AGENTS.md` is a file
+`next dev` rewrites, so mixing a hand edit into a merge commit is how a generated block lands in a
+merge diff. Carried as the one open doc item in `BLOCKERS.md`.
+
+## The journals are not reshuffled
+This section and its siblings are prepended. Nothing below was reworded, renumbered or moved, so every
+older citation in these files (`PROGRESS.md` at `3530c3d0`, the tail families, the declined upstream
+UI) keeps its meaning; the line numbers of the previous entry are recorded in `PLAN.md`.
 # DECISIONS — merged: `wt/fix-md-all-in-one` into `test-merge/test-merge-pi-desk-main`
 
 ## Level 1, on the merge's shape, not on the diff's size

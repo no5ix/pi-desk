@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { APP_GRAMMARS } from "../lib/editor/app-grammars.ts";
 
 const root = new URL("..", import.meta.url);
 const source = fs.readFileSync(new URL("./CodeEditor.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -16,9 +17,16 @@ const tokenized = fs.readdirSync(basicLanguagesDir).filter((dir) =>
   fs.existsSync(path.join(basicLanguagesDir, dir, `${dir}.contribution.js`)),
 );
 
-/** The ids the editor's own map loads on demand. */
+/** The ids the editor's own map loads on demand, with the module each names: a
+ *  key is what a file asks for, and the module is what answers. They differ for
+ *  `c`, which `cpp.contribution` registers under its own id. */
 const mapBlock = source.slice(source.indexOf("const LANGUAGE_LOADERS"), source.indexOf("const LANGUAGES_WITHOUT_TOKENIZER"));
-const mapped = [...mapBlock.matchAll(/^\s{2}([a-z][a-z0-9]*): \(\) => import\("monaco-editor\/esm\/vs\/basic-languages\//gm)].map((match) => match[1]);
+const mapped = [...mapBlock.matchAll(/^\s{2}"?([a-z][a-z0-9-]*)"?: \(\) => import\("monaco-editor\/esm\/vs\/basic-languages\/([a-z][a-z0-9-]*)\//gm)]
+  .map((match) => ({ id: match[1], module: match[2] }));
+const mappedIds = mapped.map((entry) => entry.id);
+
+/** The ids this app tokenizes itself, because Monaco ships no module for them. */
+const appGrammarIds = Object.keys(APP_GRAMMARS);
 
 /**
  * One tokenizer per file, not 32 per panel.
@@ -34,20 +42,49 @@ const mapped = [...mapBlock.matchAll(/^\s{2}([a-z][a-z0-9]*): \(\) => import\("m
  * rot it, and both are asserted here: a language `lib/editor/language.ts` names
  * that the map never learned, and a no-tokenizer id that grew a module
  * upstream — each of those is a file drawn in the editor's default ink.
+ *
+ * The third set is `lib/editor/app-grammars.ts`: the ids Monaco has no grammar
+ * for at all, which the app writes and the palette paints. `plaintext` is the
+ * only id allowed to have no grammar behind it, and the last test below says why
+ * that list cannot grow in silence.
  */
 test("every language the panel maps has a tokenizer of its own", () => {
   assert.ok(mapped.length >= 30, `the map names the languages (${mapped.length})`);
   const expected = tokenized.filter((id) => languageIds.includes(id)).sort();
   assert.deepEqual(
-    expected.filter((id) => !mapped.includes(id)),
+    expected.filter((id) => !mappedIds.includes(id)),
     [],
     "a language `lib/editor/language.ts` answers with, and Monaco ships a tokenizer for, must be in the editor's map",
   );
-  assert.deepEqual(mapped.filter((id) => !tokenized.includes(id)), [], "the map names no module that does not exist");
-  assert.deepEqual(mapped, [...new Set(mapped)], "no language twice");
+  assert.deepEqual(
+    mapped.filter((entry) => !tokenized.includes(entry.module)),
+    [],
+    "the map names no module that does not exist",
+  );
+  assert.deepEqual(mappedIds, [...new Set(mappedIds)], "no language twice");
+  assert.deepEqual(
+    appGrammarIds.filter((id) => mappedIds.includes(id)),
+    [],
+    "a language the app tokenizes is not also asked of Monaco — the app's grammar is the one that paints",
+  );
 });
 
-test("the languages Monaco has no tokenizer for are named, not guessed", () => {
+test("every language the panel can answer with has a grammar behind it", () => {
+  // The rule the two views of one file rest on. The read view (Prism) colours a
+  // file whose language it knows; the `Edit` panel colours a file whose language
+  // it can tokenize. An id with neither is the flat-ink case this fork kept
+  // hitting: a `package.json` opened in `Edit` in one colour, and the same file
+  // in `Source` in five. `plaintext` is the one allowed answer with no grammar,
+  // because a file with no language has nothing to colour.
+  const ungrammared = languageIds.filter((id) =>
+    id !== "plaintext"
+    && !tokenized.includes(id)
+    && !mappedIds.includes(id)
+    && !appGrammarIds.includes(id));
+  assert.deepEqual(ungrammared, [], "a language the panel names must be tokenized by Monaco, by the map, or by an app grammar");
+});
+
+test("the languages with no grammar at all are named, not guessed", () => {
   const block = source.slice(
     source.indexOf("const LANGUAGES_WITHOUT_TOKENIZER"),
     source.indexOf("const loadedLanguages"),
@@ -56,16 +93,21 @@ test("the languages Monaco has no tokenizer for are named, not guessed", () => {
   assert.ok(listed.includes("plaintext"), "plain text asks for nothing");
   for (const id of listed) {
     assert.ok(!tokenized.includes(id), `${id} has no basic-language module, which is why it is listed`);
+    assert.ok(!appGrammarIds.includes(id), `${id} has an app grammar, so it is not in this list`);
     assert.ok(languageIds.includes(id) || id === "plaintext", `${id} is a language the panel can answer with`);
   }
   // A tokenizer added upstream belongs in the map, not in this list.
-  for (const id of languageIds.filter((id) => !tokenized.includes(id))) {
+  for (const id of languageIds.filter((id) =>
+    !tokenized.includes(id) && !appGrammarIds.includes(id) && !mappedIds.includes(id))) {
     assert.ok(listed.includes(id), `${id} has no tokenizer and must be listed, so the whole set is not loaded for it`);
   }
 });
 
 test("the whole set is the fallback, never the opening", () => {
   const loader = source.slice(source.indexOf("async function loadLanguageTokenizer"), source.indexOf("function loadMonaco("));
+  assert.match(loader, /const grammar = appGrammarFor\(language\);/, "a language the app tokenizes is registered first");
+  assert.match(loader, /await registerAppGrammarForLanguage\(grammar\)\.catch\(/,
+    "a grammar that fails to register leaves the file readable, and is tried again");
   assert.match(loader, /const load = LANGUAGE_LOADERS\[language\];/, "the file's language first");
   assert.match(loader, /if \(LANGUAGES_WITHOUT_TOKENIZER\.has\(language\)\) return;/, "a language with no tokenizer asks for nothing");
   assert.match(loader, /await import\("monaco-editor\/esm\/vs\/basic-languages\/monaco\.contribution"\);/,

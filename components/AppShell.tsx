@@ -3034,6 +3034,11 @@ export function AppShell() {
           sourceSessionId={editorTab.sourceSessionId}
           diffSessionId={editorTab.diffSessionId}
           diffCommitSha={editorTab.diffCommitSha}
+          // "Compare with X" lives on the tab, and the viewer is the one that reads
+          // the pair. Without this prop the tab opened as the file's own text: the
+          // second press of the workflow drew a plain editor, which is the bug the
+          // compare module's header names.
+          compareWith={editorTab.compareWith}
           gitRefreshKey={explorerRefreshKey}
           initialDisplayMode={editorTab.initialDisplayMode}
           initialPage={editorTab.page}

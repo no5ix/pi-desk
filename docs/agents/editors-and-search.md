@@ -39,13 +39,26 @@ are surfaces of it. Two baselines means two answers to "compare with what".
 - Comparing a file with itself is refused, not drawn as an empty diff.
 
 `AppShell.handleCompareFiles(left, right)` opens the pair with
-`{ modeHint: "diff", compareWith: right }`. `components/FileViewer.tsx` runs the
-pair through `/api/files/compare` and keeps the compare contract in every outcome:
+`{ modeHint: "diff", compareWith: right }`, and **the tab's `compareWith` travels
+to the viewer**: `renderPanelGroupBody` passes `compareWith={editorTab.compareWith}`
+beside the diff props. The tab's id, its label and its mode are all built from the
+pair, and only that prop makes the pane ask `/api/files/compare` — so the line is
+load-bearing, and losing it (a merge of one line is enough) opens the second file
+as a plain text editor while the tab is labelled `a ↔ b`. That is the failure
+`lib/file-compare-ui.ts` names in its own header.
+
+`components/FileViewer.tsx` keeps the compare contract in every outcome:
 `pending`, `ok`, `identical`, `failed` — with the path pair and the reason shown
 for denied, missing, too large, binary and load-failed. A failure is never shown
 as a plain file, and an identical pair says so instead of drawing an empty patch.
 
-Tests: `lib/file-compare-ui.test.mjs`, `components/FileViewer.diff-denied.test.mjs`.
+Tests: `lib/file-compare-ui.test.mjs`, `components/FileViewer.diff-denied.test.mjs`,
+and `components/AppShell.panel-body-kinds.test.mjs` for the prop that reaches the
+viewer. `node e2e/ayu-theme.mjs` measures the pane the second press opens — the
+caption naming both files, the pair's patch in the Split layout's added and
+removed plates, and the `+`/`-` ink of the rows once the layout is switched to
+Unified — because a tab that opens the file as text passes every structural check
+above.
 
 ## 3. Split editors
 
@@ -168,6 +181,11 @@ the viewer never moves — which is exactly how this first shipped.
 `components/FileViewer.tsx` honours the request in every view that can show a line:
 
 - **source** — the row is scrolled to the middle and flashed (`.is-revealed`);
+  a file past the `Source` view's colouring window (4000 lines, see
+  `docs/agents/fork-editor-theme.md`) has its tail drawn as plain rows, and those
+  rows carry the same `data-line-number`, **numbered on from the line the colour
+  stopped at** — a reveal, a selection-mention and a range in a 5946-line file
+  address the right line in both halves, which is what the offset exists for;
 - **edit** — Monaco reveals the line, puts the caret on it and flashes it
   (`.editor-revealed-line`, one `createDecorationsCollection`, cleared on the
   flash's timer and on unmount);

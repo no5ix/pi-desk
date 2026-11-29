@@ -3,70 +3,100 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import React from "react";
 import ts from "typescript";
+import { SOURCE_HIGHLIGHT_MAX_LINES, sourceHighlightWindow } from "../lib/source-highlight-window.ts";
 
 const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8");
 
-test("large source previews bypass the per-line syntax highlighter", () => {
-  assert.match(source, /const SOURCE_HIGHLIGHT_MAX_LINES = 1_000;/);
-  assert.match(source, /const useLightweightSource = sourceLines\.length > SOURCE_HIGHLIGHT_MAX_LINES/);
+test("a large source view pays the syntax highlighter for a window, not the file", () => {
+  // The limit is measured and lives in one module; restating it here is the
+  // second number that moves and opens the cliff again.
+  assert.match(source, /from "@\/lib\/source-highlight-window"/);
+  assert.doesNotMatch(source, /const SOURCE_HIGHLIGHT_MAX_LINES = /);
+  assert.match(source, /const sourceWindow = sourceHighlightWindow\(sourceLines\.length\)/);
 
   // Both source trees are memoized so unrelated re-renders (panel open/close,
   // selection changes) reuse them instead of rebuilding every line element.
   assert.match(source, /const highlightedSource = useMemo\(/);
+  assert.match(source, /const sourceHighlightContent = sourceHighlightCapped\s*\?\s*sourceLines\.slice\(0, sourceWindow\.highlightedLines\)\.join\("\\n"\)/);
 
   const lightweightStart = source.indexOf("const lightweightSourceLines = useMemo(");
-  const lightweightEnd = source.indexOf("[sourceLines, useLightweightSource, wrapLines]", lightweightStart);
+  const lightweightEnd = source.indexOf("[sourceLines, sourceHighlightCapped, sourceWindow.highlightedLines, wrapLines]", lightweightStart);
   assert.notEqual(lightweightStart, -1);
-  assert.notEqual(lightweightEnd, -1);
+  assert.notEqual(lightweightEnd, -1, "the plain rows' memo must list what it reads");
 
   const lightweightSource = source.slice(lightweightStart, lightweightEnd);
-  assert.match(lightweightSource, /useLightweightSource \? sourceLines\.map\(\(line, lineIndex\) =>/);
+  assert.match(lightweightSource, /sourceHighlightCapped \? sourceLines\.slice\(sourceWindow\.highlightedLines\)\.map\(\(line, index\) =>/);
   assert.match(lightweightSource, /className="file-source-line"/);
   assert.match(lightweightSource, /className="file-source-line-content"/);
   assert.match(lightweightSource, /style=\{FILE_LINE_NUMBER_STYLE\}/);
 
-  // The lightweight branch still wins over the syntax highlighter in the JSX.
-  const branchStart = source.indexOf(") : useLightweightSource ? (");
+  // The window and the tail are both in the JSX, in that order, with the strip
+  // that says where colour stops: a pane that stops colouring in silence is read
+  // as a broken highlighter.
+  const branchStart = source.indexOf(") : sourceHighlightCapped ? (");
   assert.notEqual(branchStart, -1);
-  assert.match(source.slice(branchStart), /className="file-source-view is-lightweight"/);
-  assert.notEqual(source.indexOf("highlightedSource", branchStart), -1);
+  const branch = source.slice(branchStart, source.indexOf("\n      </div>\n", branchStart));
+  assert.match(branch, /\{highlightedSource\}/);
+  assert.match(branch, /className="file-source-highlight-note"/);
+  assert.match(branch, /t\("files\.sourceHighlightStops", \{ lines: SOURCE_HIGHLIGHT_MAX_LINES \}\)/);
+  assert.match(branch, /className="file-source-view is-lightweight"/);
+  assert.ok(
+    branch.indexOf("{highlightedSource}") < branch.indexOf("file-source-highlight-note"),
+    "the coloured window is above the strip, the plain rows below it",
+  );
 });
 
-test("lightweight source rows are skipped for highlighted, diff, and preview views", () => {
+test("the plain rows are the tail of a capped source view, and nothing else", () => {
   // Execute the source-view calculations without mounting the file-fetching component.
   const file = ts.createSourceFile("FileViewer.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const viewer = file.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "TextFileViewer");
   const calculations = viewer.body.statements.filter((node) =>
     ts.isVariableStatement(node) && node.declarationList.declarations.some((declaration) =>
-      ["viewerContent", "sourceLines", "language", "isBinary", "isDelimitedTable", "isHtml", "isMarkdown", "hasPreview", "effectiveDisplayMode", "useLightweightSource", "lightweightSourceLines"].includes(declaration.name.getText(file)),
+      ["viewerContent", "sourceLines", "language", "isBinary", "isDelimitedTable", "isHtml", "isMarkdown", "hasPreview", "effectiveDisplayMode", "sourceWindow", "sourceHighlightCapped", "sourceHighlightContent", "lightweightSourceLines"].includes(declaration.name.getText(file)),
     ),
   ).map((node) => node.getText(file)).join("\n");
   const { outputText } = ts.transpileModule(`
     return (data, displayMode, hasDiff = false, isDeletedDiff = false, wrapLines = false) => {
-      const SOURCE_HIGHLIGHT_MAX_LINES = 1_000;
       const FILE_LINE_NUMBER_STYLE = {};
       const filePath = "notes.txt";
-      const isDelimitedTablePath = (path) => /\.(csv|tsv)$/i.test(path);
+      const isDelimitedTablePath = (path) => /\\.(csv|tsv)$/i.test(path);
       ${calculations}
-      return lightweightSourceLines;
+      return { rows: lightweightSourceLines, content: sourceHighlightContent };
     };
   `, { compilerOptions: { jsx: ts.JsxEmit.React } });
-  const render = new Function("React", "useMemo", outputText)(React, (calculate) => calculate());
-  const large = { content: "line\n".repeat(1_000), language: "text" };
+  const render = new Function(
+    "React", "useMemo", "sourceHighlightWindow", "SOURCE_HIGHLIGHT_MAX_LINES", outputText,
+  )(React, (calculate) => calculate(), sourceHighlightWindow, SOURCE_HIGHLIGHT_MAX_LINES);
+  const lines = (count) => Array.from({ length: count }, () => "line").join("\n");
+  const under = { content: lines(SOURCE_HIGHLIGHT_MAX_LINES - 1), language: "text" };
+  const over = { content: lines(SOURCE_HIGHLIGHT_MAX_LINES + 200), language: "text" };
 
-  assert.equal(render({ ...large, content: "line\n".repeat(999) }, "source"), null);
-  assert.equal(render(large, "diff", true), null);
-  assert.equal(render(large, "source", true, true), null);
+  // A file inside the window colours whole, so there is no tail and no strip.
+  assert.equal(render(under, "source").rows, null);
+
+  // Diff and preview render their own view; they do not grow source rows.
+  assert.equal(render(over, "diff", true).rows, null);
+  assert.equal(render(over, "source", true, true).rows, null);
   for (const language of ["html", "markdown"]) {
-    assert.equal(render({ ...large, language }, "preview"), null);
+    assert.equal(render({ ...over, language }, "preview").rows, null);
   }
-  for (const mode of ["source", "diff", "preview"]) {
-    const rows = render(large, mode);
-    assert.equal(rows.length, 1_001, `${mode} must retain its source fallback`);
-    assert.equal(rows[0].props["data-line-number"], 1);
-    assert.equal(rows[0].props.children[1].props.children, "line");
-  }
-  assert.equal(render(large, "source", false, false, true)[0].props.children[1].props.style.whiteSpace, "pre-wrap");
+
+  // A capped source view keeps the whole file: the window for Prism, the plain
+  // rows for the rest, numbered on from the line the colour stopped at.
+  const capped = render(over, "source");
+  assert.equal(capped.content.split("\n").length, SOURCE_HIGHLIGHT_MAX_LINES, "Prism is handed the window, not the file");
+  assert.equal(capped.rows.length, 200, "the tail of a capped file is drawn, not cut off");
+  assert.equal(capped.rows[0].props["data-line-number"], SOURCE_HIGHLIGHT_MAX_LINES + 1);
+  assert.equal(capped.rows[0].props.children[1].props.children, "line");
+  assert.equal(
+    render(over, "source", false, false, true).rows[0].props.children[1].props.style.whiteSpace,
+    "pre-wrap",
+    "the tail wraps when the view wraps",
+  );
+
+  // A file inside the window in a mode with no source rows keeps its whole text
+  // for the highlighter.
+  assert.equal(render(under, "source").content.split("\n").length, SOURCE_HIGHLIGHT_MAX_LINES - 1);
 });
 
 test("markdown preview links carry PDF page fragments", () => {

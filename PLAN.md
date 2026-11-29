@@ -1,3 +1,71 @@
+# PLAN — merged: `wt/hp1-cmp-highlight` into `test-merge/test-merge-pi-desk-main`
+Target `test-merge/test-merge-pi-desk-main` at `384ca2ef` ("merge: Markdown All in One, at parity with
+the reference, into test-merge/test-merge-pi-desk-main"), source `wt/hp1-cmp-highlight` at `80dd39b7`
+("fix(viewer): a long file's Source view colours a window, not nothing"). The two met at `3530c3d0`
+("docs(progress): the fast-forward merge of the stream readiness branch"): **3 commits in, 6 out**,
+23 files, 1 739 insertions, 96 deletions.
+
+Scope: bring the file panel's three colouring fixes into the target — the compare pair that the second
+press never opened, the Edit panel's missing tokenizers, and the Source view's highlighting cliff —
+on top of the target's Markdown All in One work (the layer, the parity gate, the toolbar, the ink), the
+kept-mounted Git view and file list, the one diff layout, Find and Replace and workspace search.
+
+**Level 1 — Routine** (`docs/merge-verification.md`), as designated, and the shape says so: 23 files
+in one surface (the file panel and its two colouring engines), no shared runtime, no session
+lifecycle, no persistence, no dependency, no lockfile move (`package.json` and `package-lock.json`
+untouched), no security boundary, no build file, CSS additive. Two files are hot on both sides
+(`components/CodeEditor.tsx`, `components/FileViewer.tsx`) and merged in disjoint regions, so their
+behaviour was measured in the browser rather than inferred from a clean auto-merge.
+
+## Acceptance criteria
+1. **Clean merge, both sides intact.** `git merge-tree --write-tree` and `git merge --no-ff` report no
+   conflict; `git diff --check` is clean. The overlap is six files — `app/native-theme.css`,
+   `components/AppShell.tsx`, `docs/agents/files-and-access.md` and the three locale packs — each
+   taking both sides in disjoint hunks. Status: verified.
+2. **No target line dropped, no source line lost.** The staged merged delta equals the source's delta
+   (23 / 1 739 / 96), and per file the merged diff's added and removed lines equal the source
+   branch's diff line for line in all 23 files. Status: verified.
+3. **The generated Monaco theme matches its merged inputs.** `node scripts/build-ayu-monokai.mjs`
+   regenerates `lib/editor/ayu-monokai.ts` byte-identically on the merged tree (47 ui colours, 82
+   token rules), so the incoming grammars and the target's ink roles paint from one palette and a
+   scope with no role does not stop the build. Status: verified.
+4. **The compare workflow opens the pair.** `components/AppShell.panel-body-kinds.test.mjs` asserts
+   `compareWith` reaches the viewer's JSX, and `e2e/ayu-theme.mjs` measures the comparison tab in
+   Chromium: the caption naming both files, the added/removed plates in Split, the `+`/`-` ink in
+   Unified. Status: verified.
+5. **The Edit panel colours what the Source view colours.** `lib/editor/app-grammars.test.mjs` (the
+   grammars, the collector shapes, and every id in `lib/editor/language.ts` tokenized by Monaco or by
+   the app), `app/api/files/language-route.test.mjs` (the read route's map),
+   `components/code-editor-language-loading.test.mjs` plus the loader paths resolved on disk (all 36
+   `basic-languages` specifiers, the five added ones included), and
+   `e2e/ayu-theme.mjs` painting a JSON key, value and constant on Monaco's canvas. Status: verified.
+6. **The Source view keeps its window honest.** `lib/source-highlight-window.test.mjs` (the measured
+   number, the window, the plain rows numbered on, the empty/odd lengths) and
+   `components/FileViewer.test.mjs` (the pane colours the window, says where colour stops, and leaves
+   diff and preview their own view). Status: verified.
+7. **The target's Markdown work still works on the merged editor.**
+   `components/MarkdownEditorIntegration.test.mjs`, `lib/editor/markdown/*.test.mjs` and
+   `lib/editor/markdown-headings.test.mjs` inside the 394, plus `e2e/markdown-commands.mjs` and
+   `e2e/markdown-editor-ink.mjs` exit 0. Status: verified.
+8. **Quality gates.** `npm run check:deps` exit 0; `tsc --noEmit` exit 0; `npm run lint` 0 errors,
+   71 warnings (the recorded count, so none added), `check:branding` 2/2; the focused suites 394 tests
+   / 0 fail. Status: verified.
+9. **i18n is complete.** `files.sourceHighlightStops` exists in `en`, `zh-CN` and `zh-TW`;
+   `lib/i18n/{registry,usage,format}.test.mjs` pass, so no key is missing and none is unused.
+   Status: verified.
+
+## Deliberate scope, kept as the source recorded it
+- The window stays **4 000 lines with a strip that says where colour stops**; the cliff at 1 000 lines
+  is not brought back and the limit is not raised past the measurement (109 ms at 1 000 lines, 195 at
+  3 000, 418 at 6 000, before the DOM).
+- `zig`, `nix`, `haskell`, `ocaml`, `latex` and `m` stay a **known gap** — the read view colours them,
+  Monaco has nothing, so the Edit panel keeps them in the document's ink. Writing six more grammars is
+  a feature of its own, not part of this merge.
+- `plaintext` is the only id allowed no grammar; that is the rule the grammar test enforces.
+
+## Journal layout
+This section is prepended; every section below it is untouched. The previous merge's entry starts at
+`PLAN.md:69`, `PROGRESS.md:117`, `DECISIONS.md:49`, `BLOCKERS.md:33`.
 # PLAN — merged: `wt/fix-md-all-in-one` into `test-merge/test-merge-pi-desk-main`
 Target `test-merge/test-merge-pi-desk-main` at `d9c8a6ad` ("merge don't auto reload git view and file
 list"), source `wt/fix-md-all-in-one` at `ae3722c0` ("docs(markdown): the parity rules, the chords
