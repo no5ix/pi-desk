@@ -258,6 +258,227 @@ export const ayuMonokaiMonacoRules: EditorTokenRule[] = [
   {
     "token": "string.target.md",
     "foreground": "#59C2FF"
+  },
+  {
+    "token": "comment.json",
+    "foreground": "#646F73",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "constant.language.json",
+    "foreground": "#D2A6FF"
+  },
+  {
+    "token": "delimiter.bracket.json",
+    "foreground": "#BFBDB6"
+  },
+  {
+    "token": "delimiter.json",
+    "foreground": "#BFBDB6"
+  },
+  {
+    "token": "number.json",
+    "foreground": "#D2A6FF"
+  },
+  {
+    "token": "property.json",
+    "foreground": "#F07178"
+  },
+  {
+    "token": "string.escape.json",
+    "foreground": "#AAD94C"
+  },
+  {
+    "token": "string.json",
+    "foreground": "#AAD94C"
+  },
+  {
+    "token": "string.quote.json",
+    "foreground": "#AAD94C"
+  },
+  {
+    "token": "changed.diff",
+    "foreground": "#73B8FF"
+  },
+  {
+    "token": "deleted.diff",
+    "foreground": "#F26D78"
+  },
+  {
+    "token": "inserted.diff",
+    "foreground": "#7FD962"
+  },
+  {
+    "token": "keyword.diff",
+    "foreground": "#FF8F40",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "comment.makefile",
+    "foreground": "#646F73",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "delimiter.makefile",
+    "foreground": "#BFBDB6"
+  },
+  {
+    "token": "identifier.makefile",
+    "foreground": "#FFB454"
+  },
+  {
+    "token": "keyword.makefile",
+    "foreground": "#FF8F40",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "keyword.operator.makefile",
+    "foreground": "#B3AE9C"
+  },
+  {
+    "token": "string.makefile",
+    "foreground": "#AAD94C"
+  },
+  {
+    "token": "string.quote.makefile",
+    "foreground": "#AAD94C"
+  },
+  {
+    "token": "type.makefile",
+    "foreground": "#59C2FF",
+    "fontStyle": "normal"
+  },
+  {
+    "token": "variable.makefile",
+    "foreground": "#BFBDB6"
+  },
+  {
+    "token": "comment.erlang",
+    "foreground": "#646F73",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "constant.language.erlang",
+    "foreground": "#D2A6FF"
+  },
+  {
+    "token": "delimiter.erlang",
+    "foreground": "#BFBDB6"
+  },
+  {
+    "token": "identifier.erlang",
+    "foreground": "#FFB454"
+  },
+  {
+    "token": "keyword.erlang",
+    "foreground": "#FF8F40",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "keyword.operator.erlang",
+    "foreground": "#B3AE9C"
+  },
+  {
+    "token": "number.erlang",
+    "foreground": "#D2A6FF"
+  },
+  {
+    "token": "string.erlang",
+    "foreground": "#AAD94C"
+  },
+  {
+    "token": "variable.erlang",
+    "foreground": "#BFBDB6"
+  },
+  {
+    "token": "annotation.groovy",
+    "foreground": "#FFB454"
+  },
+  {
+    "token": "comment.groovy",
+    "foreground": "#646F73",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "constant.language.groovy",
+    "foreground": "#D2A6FF"
+  },
+  {
+    "token": "delimiter.groovy",
+    "foreground": "#BFBDB6"
+  },
+  {
+    "token": "identifier.groovy",
+    "foreground": "#FFB454"
+  },
+  {
+    "token": "keyword.groovy",
+    "foreground": "#FF8F40",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "keyword.operator.groovy",
+    "foreground": "#B3AE9C"
+  },
+  {
+    "token": "number.groovy",
+    "foreground": "#D2A6FF"
+  },
+  {
+    "token": "string.groovy",
+    "foreground": "#AAD94C"
+  },
+  {
+    "token": "string.quote.groovy",
+    "foreground": "#AAD94C"
+  },
+  {
+    "token": "type.groovy",
+    "foreground": "#59C2FF",
+    "fontStyle": "normal"
+  },
+  {
+    "token": "variable.groovy",
+    "foreground": "#BFBDB6"
+  },
+  {
+    "token": "comment.vim",
+    "foreground": "#646F73",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "constant.language.vim",
+    "foreground": "#D2A6FF"
+  },
+  {
+    "token": "delimiter.vim",
+    "foreground": "#BFBDB6"
+  },
+  {
+    "token": "identifier.vim",
+    "foreground": "#FFB454"
+  },
+  {
+    "token": "keyword.operator.vim",
+    "foreground": "#B3AE9C"
+  },
+  {
+    "token": "keyword.vim",
+    "foreground": "#FF8F40",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "number.vim",
+    "foreground": "#D2A6FF"
+  },
+  {
+    "token": "string.vim",
+    "foreground": "#AAD94C"
+  },
+  {
+    "token": "type.vim",
+    "foreground": "#59C2FF",
+    "fontStyle": "normal"
   }
 ];
 

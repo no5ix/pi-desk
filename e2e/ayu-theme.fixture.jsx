@@ -94,6 +94,15 @@ const JSON_TEXT = `{
 }
 `;
 
+/** The same document, three values moved: the right side of the comparison. */
+const JSON_TEXT_ALT = `{
+  "name": "ayu",
+  "enabled": false,
+  "count": 8,
+  "roles": { "keyword": "#E6B450" }
+}
+`;
+
 const CSS_TEXT = `/* The comment tone. */
 :root {
   --editor-bg: #0b0e14;
@@ -120,9 +129,34 @@ const FIXTURES = {
   "notes.md": { language: "markdown", content: MARKDOWN },
   "theme.ts": { language: "typescript", content: TYPESCRIPT },
   "theme.json": { language: "json", content: JSON_TEXT },
+  "theme-alt.json": { language: "json", content: JSON_TEXT_ALT },
   "theme.css": { language: "css", content: CSS_TEXT },
   "page.html": { language: "html", content: HTML_TEXT },
 };
+
+/**
+ * The answer to a "Select for Compare" tab.
+ *
+ * A comparison tab asks `/api/files/compare` for the two files as they sit on
+ * disk and renders the patch `git diff --no-index` writes. This is that shape, so
+ * the pane can be measured for what the second press of the workflow is supposed
+ * to open: a diff of the pair, in the palette's added and removed ink, with the
+ * pair's own caption — and not the file as text.
+ */
+const COMPARE_PATCH = `diff --git a/theme.json b/theme.json
+index 1111111..2222222 100644
+--- a/theme.json
++++ b/theme.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "ayu",
+-  "enabled": true,
+-  "count": 7,
+-  "roles": { "keyword": "#FF8F40" }
++  "enabled": false,
++  "count": 8,
++  "roles": { "keyword": "#E6B450" }
+ }`;
 
 /* A short Markdown fence — under the fold threshold, so it is highlighted. */
 const MARKDOWN_FENCE = `# Heading
@@ -151,6 +185,12 @@ const read = { content: fixture.content, language: fixture.language, mtime: new 
 const realFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input, init) => {
   const url = new URL(String(input?.url ?? input), "http://fixture.local");
+  if (url.pathname === "/api/files/compare") {
+    return new Response(JSON.stringify({ patch: COMPARE_PATCH, identical: false }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
   if (url.pathname.startsWith("/api/files/")) {
     if (String(init?.method ?? "GET").toUpperCase() === "PUT") {
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
@@ -195,6 +235,7 @@ createRoot(host).render(
       filePath={`/repo/${key}`}
       cwd="/repo"
       initialDisplayMode={mode}
+      compareWith={params.get("compare") ? `/repo/${params.get("compare")}` : undefined}
       watchEnabled={false}
     />
   </I18nProvider>,

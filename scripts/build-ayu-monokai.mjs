@@ -12,6 +12,11 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+// The tokenizers the Edit panel registers of its own. Node reads the TypeScript
+// module directly (type stripping), so this file paints exactly the scopes those
+// grammars emit: a grammar that starts painting a scope the palette has no role
+// for stops the build instead of quietly drawing the editor's default ink.
+import { APP_GRAMMARS } from "../lib/editor/app-grammars.ts";
 
 const ROOT = process.cwd();
 const THEME_FILE = path.join(ROOT, "vendor/ayu-monokai/Ayu Monokai-color-theme.json");
@@ -286,6 +291,113 @@ const SYNTAX = {
   changed: scopeColor("markup.changed"),
   invalid: scopeColor("invalid"),
 };
+
+/**
+ * The languages the Edit panel tokenizes itself (`lib/editor/app-grammars.ts`),
+ * because Monaco ships no tokenizer for them: `json`, `diff`, `makefile`,
+ * `erlang`, `groovy`, `vim`. Without a tokenizer those files are drawn in the
+ * editor's default ink while the `Source` panel of the same file — Prism, which
+ * knows all of them — is coloured, so a `package.json` opened in `Edit` was one
+ * flat colour. That is the disagreement these rules close.
+ *
+ * Every scope a grammar emits is painted here, from the role the read view's
+ * table gives the same construct: a JSON key is Prism's `property` and so the
+ * property rose, a value is `string` and so the string green, `true` and a
+ * number are the constant, an added patch line is the palette's inserted green
+ * and a removed one its deleted red. The rules are written fully qualified
+ * (`property.json`, `inserted.diff`) so the theme states what the editor paints
+ * and a base theme's own rule for a bare `inserted` cannot reach in.
+ *
+ * Nothing is hand-listed: the scopes are read out of the grammars, and a scope
+ * with no palette role and no colour here fails the build, so a grammar cannot
+ * add a construct that lands in the default ink.
+ */
+/** A scope the palette has no role word for, by its first word: the patch's own
+ *  three, in the ink the read view paints an addition, a removal and a change. */
+const APP_GRAMMAR_COLORS = {
+  inserted: SYNTAX.inserted,
+  deleted: SYNTAX.deleted,
+  changed: SYNTAX.changed,
+};
+
+/** The scopes one grammar emits, fully qualified with its `tokenPostfix`. */
+function appGrammarScopes(grammar) {
+  const postfix = grammar.monarch.tokenPostfix ?? "";
+  const scopes = new Set();
+  const collect = (action) => {
+    if (typeof action === "string") {
+      scopes.add(action);
+      return;
+    }
+    if (!action || typeof action !== "object") return;
+    // An array action is one action per capture group — a JSON key and the colon
+    // after it, painted by different rules.
+    if (Array.isArray(action)) {
+      for (const part of action) collect(part);
+      return;
+    }
+    if (typeof action.token === "string") scopes.add(action.token);
+    for (const branch of Object.values(action.cases ?? {})) collect(branch);
+  };
+  for (const rules of Object.values(grammar.monarch.tokenizer ?? {})) {
+    for (const rule of rules) {
+      // The third element of a rule is a state name (`@pop`, `@comment`), never
+      // a scope; `@rematch` and "" mean "no colour", and are not scopes either.
+      collect(rule[1]);
+    }
+  }
+  return [...scopes]
+    .filter((scope) => scope && !scope.startsWith("@"))
+    .map((scope) => `${scope}${postfix}`)
+    .sort();
+}
+
+/** The palette rule a scope falls back to: Monaco matches a token by scope
+ *  prefix, so `property.quote.json` is painted by the `property` rule and
+ *  `keyword.operator.makefile` by `keyword.operator` — the longest prefix that
+ *  the palette names. A role the app declares (`ROLE_OVERRIDES`) counts even
+ *  when the vendored theme has no rule for it: the app's table is the palette,
+ *  and it names `annotation` and the Markdown roles the theme does not.
+ *
+ *  `identifier` is Monaco's name for a function or class declaration name, and
+ *  the app's table paints it in the function amber; a grammar that colours a
+ *  call writes `identifier`, not `function`, for the same reason. */
+function paletteRoleOf(scope) {
+  const parts = scope.split(".");
+  for (let end = parts.length - 1; end >= 1; end -= 1) {
+    const candidate = parts.slice(0, end).join(".");
+    const rule = syntaxRules.get(candidate);
+    if (rule) return rule;
+    if (ROLE_OVERRIDES[candidate]) {
+      return { token: candidate, foreground: ROLE_OVERRIDES[candidate] };
+    }
+  }
+  return null;
+}
+
+for (const grammar of Object.values(APP_GRAMMARS)) {
+  for (const scope of appGrammarScopes(grammar)) {
+    if (syntaxRules.has(scope)) continue;
+    const role = paletteRoleOf(scope);
+    if (role) {
+      syntaxRules.set(scope, {
+        token: scope,
+        foreground: role.foreground,
+        ...(role.fontStyle ? { fontStyle: role.fontStyle } : {}),
+      });
+      continue;
+    }
+    const colour = APP_GRAMMAR_COLORS[scope.split(".")[0]];
+    if (!colour) {
+      throw new Error(
+        `lib/editor/app-grammars.ts: the ${grammar.id} grammar paints \`${scope}\`, `
+        + "which the palette has no role for. Name the role in ROLE_OVERRIDES or the "
+        + "colour in APP_GRAMMAR_COLORS, so the Edit panel and the read view agree.",
+      );
+    }
+    syntaxRules.set(scope, { token: scope, foreground: colour });
+  }
+}
 
 const hex = (value) => (typeof value === "string" && value.startsWith("#") ? value : null);
 function rgba(value, alpha) {

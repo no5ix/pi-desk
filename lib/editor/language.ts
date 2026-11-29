@@ -5,6 +5,15 @@ import { getFileExt } from "../file-types.ts";
  * every language Monaco ships works from its own id, and an unknown extension
  * falls back to plaintext, which still gives the editor's editing features and
  * the theme's default colours.
+ *
+ * Two kinds of value sit here, and the split matters for colouring (see
+ * `lib/editor/app-grammars.ts`): an id Monaco tokenizes itself, and an id the
+ * app tokenizes — `json`, `diff`, `makefile`, `erlang`, `groovy`, `vim`. An id
+ * in neither set is drawn in the editor's default ink while the `Source` panel
+ * of the same file is coloured, because the read route highlights more
+ * extensions than this map names (`zig`, `nix`, `haskell`, `ocaml`, `latex`,
+ * `m`). Every id here is one of the two sets: the test that reads this file
+ * fails when an id joins neither.
  */
 const EXTENSION_LANGUAGES: Record<string, string> = {
   ts: "typescript",
@@ -25,6 +34,7 @@ const EXTENSION_LANGUAGES: Record<string, string> = {
   htm: "html",
   vue: "html",
   svelte: "html",
+  astro: "html",
   xml: "xml",
   svg: "xml",
   md: "markdown",
@@ -36,6 +46,7 @@ const EXTENSION_LANGUAGES: Record<string, string> = {
   go: "go",
   java: "java",
   kt: "kotlin",
+  kts: "kotlin",
   swift: "swift",
   c: "c",
   h: "c",
@@ -55,19 +66,30 @@ const EXTENSION_LANGUAGES: Record<string, string> = {
   yaml: "yaml",
   toml: "ini",
   ini: "ini",
+  cfg: "ini",
+  properties: "ini",
   sql: "sql",
   graphql: "graphql",
+  proto: "protobuf",
+  tf: "hcl",
+  hcl: "hcl",
+  bat: "bat",
+  cmd: "bat",
+  mm: "objective-c",
   lua: "lua",
   r: "r",
   dart: "dart",
   dockerfile: "dockerfile",
+  mk: "makefile",
   makefile: "makefile",
   diff: "diff",
   patch: "diff",
   pl: "perl",
+  gradle: "groovy",
   ex: "elixir",
   exs: "elixir",
   erl: "erlang",
+  hrl: "erlang",
   clj: "clojure",
   scala: "scala",
   groovy: "groovy",
@@ -78,6 +100,10 @@ const EXTENSION_LANGUAGES: Record<string, string> = {
 const FILENAME_LANGUAGES: Record<string, string> = {
   dockerfile: "dockerfile",
   makefile: "makefile",
+  "vimrc": "vim",
+  ".vimrc": "vim",
+  ".gvimrc": "vim",
+  ".exrc": "vim",
   "gitignore": "ini",
   "gitattributes": "ini",
   ".gitignore": "ini",

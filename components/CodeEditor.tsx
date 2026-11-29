@@ -24,6 +24,7 @@ import {
 } from "@/lib/text-search";
 
 import { languageForPath } from "@/lib/editor/language";
+import { appGrammarFor, registerAppGrammar, type AppGrammar } from "@/lib/editor/app-grammars";
 import { perf } from "@/lib/perf-marks";
 import {
   applyMarkdownSaveHooks,
@@ -124,6 +125,10 @@ function silentWorker(): Worker {
  * quietly fall behind.
  */
 const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
+  bat: () => import("monaco-editor/esm/vs/basic-languages/bat/bat.contribution"),
+  // Monaco's C++ module registers the `c` language too (`cpp.contribution` names
+  // both ids and one loader), so a `.c` file asks for it by its own id.
+  c: () => import("monaco-editor/esm/vs/basic-languages/cpp/cpp.contribution"),
   clojure: () => import("monaco-editor/esm/vs/basic-languages/clojure/clojure.contribution"),
   cpp: () => import("monaco-editor/esm/vs/basic-languages/cpp/cpp.contribution"),
   csharp: () => import("monaco-editor/esm/vs/basic-languages/csharp/csharp.contribution"),
@@ -133,6 +138,7 @@ const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
   elixir: () => import("monaco-editor/esm/vs/basic-languages/elixir/elixir.contribution"),
   go: () => import("monaco-editor/esm/vs/basic-languages/go/go.contribution"),
   graphql: () => import("monaco-editor/esm/vs/basic-languages/graphql/graphql.contribution"),
+  hcl: () => import("monaco-editor/esm/vs/basic-languages/hcl/hcl.contribution"),
   html: () => import("monaco-editor/esm/vs/basic-languages/html/html.contribution"),
   ini: () => import("monaco-editor/esm/vs/basic-languages/ini/ini.contribution"),
   java: () => import("monaco-editor/esm/vs/basic-languages/java/java.contribution"),
@@ -141,9 +147,11 @@ const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
   less: () => import("monaco-editor/esm/vs/basic-languages/less/less.contribution"),
   lua: () => import("monaco-editor/esm/vs/basic-languages/lua/lua.contribution"),
   markdown: () => import("monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution"),
+  "objective-c": () => import("monaco-editor/esm/vs/basic-languages/objective-c/objective-c.contribution"),
   perl: () => import("monaco-editor/esm/vs/basic-languages/perl/perl.contribution"),
   php: () => import("monaco-editor/esm/vs/basic-languages/php/php.contribution"),
   powershell: () => import("monaco-editor/esm/vs/basic-languages/powershell/powershell.contribution"),
+  protobuf: () => import("monaco-editor/esm/vs/basic-languages/protobuf/protobuf.contribution"),
   python: () => import("monaco-editor/esm/vs/basic-languages/python/python.contribution"),
   r: () => import("monaco-editor/esm/vs/basic-languages/r/r.contribution"),
   ruby: () => import("monaco-editor/esm/vs/basic-languages/ruby/ruby.contribution"),
@@ -159,22 +167,64 @@ const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
 };
 
 /**
- * Languages Monaco has no tokenizer for at all.
+ * Languages neither Monaco nor this app tokenizes.
  *
- * Loading the whole set for these colours nothing: `json`, `diff`, `c`,
- * `erlang`, `groovy`, `makefile` and `vim` have no basic-language module, so a
- * `.json` file used to pay for 32 tokenizers to be drawn in the editor's default
- * ink. They stay that way, for free.
+ * `plaintext` is the only one: it names no grammar, and loading the whole set of
+ * tokenizers for it colours nothing. The ids that used to sit here — `json`,
+ * `diff`, `makefile`, `erlang`, `groovy`, `vim`, `c` — are the everyday files,
+ * and flat ink for a `package.json` is what the `Source` panel of the same file
+ * never showed. `lib/editor/app-grammars.ts` tokenizes the six Monaco has no
+ * grammar for, and `cpp.contribution` covers `c`.
  */
-const LANGUAGES_WITHOUT_TOKENIZER = new Set([
-  "plaintext", "json", "diff", "c", "erlang", "groovy", "makefile", "vim",
-]);
+const LANGUAGES_WITHOUT_TOKENIZER = new Set(["plaintext"]);
 
-/** Languages whose tokenizer this page has already registered. */
+/** Languages whose grammar this page has registered — a Monaco module, or one of
+ *  the app's grammars. Monaco keeps a registration for the page, so each id is
+ *  registered once and a second file of the same language costs nothing. */
 const loadedLanguages = new Set<string>();
+
+/**
+ * Teach Monaco one of this app's grammars.
+ *
+ * `lib/editor/app-grammars.ts` keeps its grammars as plain structural data, so
+ * `lib/editor/app-grammars.test.mjs` reads them in plain Node — importing
+ * `monaco-editor` there is impossible (its ESM files import each other by
+ * extensionless specifiers, which Node cannot resolve). The two Monaco calls
+ * therefore need Monaco's own names, and this is the one place that knows them.
+ *
+ * `editor.api` is the module this loader is already a consumer of, so its promise
+ * is the one the page resolved and the registration itself is three synchronous
+ * calls.
+ */
+async function registerAppGrammarForLanguage(grammar: AppGrammar): Promise<void> {
+  const monaco = await import("monaco-editor/esm/vs/editor/editor.api");
+  const languages = monaco.languages;
+  registerAppGrammar(
+    {
+      register: (language) => languages.register(language),
+      setLanguageConfiguration: (languageId, conf) => languages.setLanguageConfiguration(
+        languageId,
+        conf as Parameters<typeof languages.setLanguageConfiguration>[1],
+      ),
+      setMonarchTokensProvider: (languageId, monarch) => languages.setMonarchTokensProvider(
+        languageId,
+        monarch as Parameters<typeof languages.setMonarchTokensProvider>[1],
+      ),
+    },
+    grammar,
+  );
+}
 
 async function loadLanguageTokenizer(language: string): Promise<void> {
   if (loadedLanguages.has(language)) return;
+  const grammar = appGrammarFor(language);
+  if (grammar) {
+    loadedLanguages.add(language);
+    await registerAppGrammarForLanguage(grammar).catch(() => {
+      loadedLanguages.delete(language);
+    });
+    return;
+  }
   const load = LANGUAGE_LOADERS[language];
   if (load) {
     loadedLanguages.add(language);
