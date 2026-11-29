@@ -2557,3 +2557,24 @@ feel, so the feature is quieter than the code implies. The reference does not
 renumber on a line move at all, so the chord's behaviour is the reference's. The
 E2E measures both facts in the real editor: the chord moves and keeps the numbers;
 the command moves and renumbers.
+
+## A Markdown answer's cursors go to Monaco as (anchor, caret), never (ordered start, caret)
+
+**Decision.** `makeCursor` in `components/CodeEditor.tsx` puts the anchor — the end of the
+ordered range that the caret is not — in `Selection`'s first pair, and the caret in the second.
+
+**Reason.** Monaco's `Selection` constructor takes `(selectionStartLineNumber,
+selectionStartColumn, positionLineNumber, positionColumn)` and stores them; it does not take the
+`inverseCursor` form that the VS Code API documents for `new Range`-like literals. The layer's
+`CursorState` is `(ordered range, active)`, so `(start, active)` is a collapsed range for every
+selection the reader dragged backwards.
+
+**Alternatives considered.** Passing `(start, end, true)` reads better and is the shape the
+public `monaco.IRange` docs suggest — it silently drops the direction here, because this
+constructor ignores a fifth argument. Passing the ordered range alone, with no caret, is what
+the editor's own rules do, and it flips a bottom-up selection to forward: the highlight survives
+and the reader's Shift+arrow continues in the wrong direction.
+
+**Trade-off.** The factory is ten lines with a comment about a constructor's argument names, at
+the one place that can name Monaco's class. That is the cheapest place this rule can live: the
+pure layer already carries the direction, and `bridge.ts` must not import Monaco.

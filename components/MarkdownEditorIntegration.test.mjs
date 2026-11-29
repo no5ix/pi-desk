@@ -77,6 +77,12 @@ test("a Markdown answer is one undo step, with the caret where the command asked
   // The cursors are Monaco's own class: plain objects are not accepted, and the
   // only place that can name them is the component that loaded Monaco.
   assert.match(editor, /new monaco\.Selection\(/);
+  // Monaco's Selection is (anchor, caret), not (start, end). Passing the layer's
+  // ordered start with the caret names one place twice for a bottom-up selection
+  // and collapses it to a caret, so the anchor is the end the caret is not.
+  assert.match(editor, /const anchor = caretIsEnd \? start : end;/,
+    "a selection dragged bottom-up keeps its range, not just its text");
+  assert.match(editor, /new monaco\.Selection\(\n\s*anchor\.line \+ 1,/, "the anchor comes first");
   // A notice-only answer must not touch the buffer: an empty edit list would add
   // an undo step that undoes nothing and would mark the file dirty for nothing.
   assert.match(readFileSync(new URL("../lib/editor/markdown/commands.ts", import.meta.url), "utf8"),
