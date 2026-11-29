@@ -24,16 +24,19 @@ test("only the active file tab mounts a FileViewer", () => {
   // the strip never mounts them all, in one column or in two.
   assert.match(block, /const tabId = group\.activeTabId;/, "the column's active tab is what the renderer asks about");
   assert.match(block, /const tab = tabId \? panelTabById\.get\(tabId\) \?\? null : null;/, "looked up by id, not by scanning the tab list");
-  assert.match(block, /if \(tab && \(tab\.filePath \|\| tab\.kind === "untitled"\)\)/);
+  // The gate is an *editor* tab, not "a tab with a path": a terminal tab carries the
+  // shell's cwd as its `filePath` and the Git view carries the project, and neither
+  // is a document. See components/AppShell.panel-body-kinds.test.mjs.
+  assert.match(block, /const editorTab = tab && \(tab\.kind === "untitled" \|\| \(!tab\.kind && tab\.filePath\)\) \? tab : null;/);
   assert.doesNotMatch(block, /fileTabs\.map\(/);
   assert.equal(block.match(/<FileViewer/g)?.length, 1, "one viewer in the renderer: the columns, not the tab list");
 });
 
 test("the active viewer restores tab state and saves it with a revision", () => {
   const block = fileContentBlock();
-  assert.match(block, /key=\{`\$\{tab\.id\}:\$\{tab\.viewerRevision \?\? 0\}`\}/);
-  assert.match(block, /initialState=\{tab\.viewerState\}/);
-  assert.match(block, /handleFileViewerStateChange\(\s*tab\.id,\s*tab\.viewerRevision \?\? 0,/);
+  assert.match(block, /key=\{`\$\{editorTab\.id\}:\$\{editorTab\.viewerRevision \?\? 0\}`\}/);
+  assert.match(block, /initialState=\{editorTab\.viewerState\}/);
+  assert.match(block, /handleFileViewerStateChange\(\s*editorTab\.id,\s*editorTab\.viewerRevision \?\? 0,/);
 });
 
 test("closing the file panel pauses the active viewer watcher", () => {
@@ -43,5 +46,5 @@ test("closing the file panel pauses the active viewer watcher", () => {
 test("markdown preview links forward a PDF page fragment to the viewer", () => {
   const block = fileContentBlock();
   assert.match(block, /onOpenFile=\{\(filePath, page\) => handleOpenFile\(/);
-  assert.match(block, /\{ sourceSessionId: tab\.sourceSessionId, page \}/);
+  assert.match(block, /\{ sourceSessionId: editorTab\.sourceSessionId, page \}/);
 });

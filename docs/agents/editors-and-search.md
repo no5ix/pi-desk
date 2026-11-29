@@ -64,6 +64,29 @@ Tests: `lib/file-compare-ui.test.mjs`, `components/FileViewer.diff-denied.test.m
 - Terminals and the Git view stay panel-level: a terminal is one pty kept mounted,
   the Git view is repository state. A column renders through
   `AppShell.renderPanelGroupBody(group)`.
+- **The panel's tab list is wider than its editors, and the renderer knows the
+  difference.** One `Tab[]` lists files, terminals, artifacts, side chats and the Git
+  view, and three of them carry a `filePath`: a terminal tab's is the shell's cwd, the
+  Git view's is the project. So "has a path" is not "is a document": the viewer branch
+  is gated on `editorTab` — a file tab (no `kind`) with a path, or a temp buffer
+  (`kind === "untitled"`) — and a column whose tab is a terminal answers `null` *before*
+  that branch. Gate on `tab.filePath` alone and a load that restored a terminal tab
+  mounts a text viewer for a **directory**: the viewer reports a dirty flag for a tab id
+  the shell has no file tab for, the shell's `setFileTabs` answers a `prev.map` (a brand
+  new array every call), the array renders the shell, the render hands the viewer a fresh
+  report callback, the report effect fires again — React's "Maximum update depth
+  exceeded", one cycle per frame, with the Git panel's reads caught in the same flush.
+  Three defences, all pinned: the kind gate, `components/file-tab-state.ts`
+  (`setTabDraft` / `setTabDirty` return the **same** array when the id matches no file
+  tab, or the value already matches — an answer the list cannot use changes nothing),
+  and `FileViewer`'s dirty effect, which reports through `onDirtyChangeRef` and
+  depends on `[dirty]` alone, because the shell hands the report as a fresh arrow per
+  render. Pinned by `components/AppShell.panel-body-kinds.test.mjs`,
+  `components/file-tab-state.test.mjs` and `e2e/panel-terminal-tab-loop.mjs`.
+- The viewer's answers travel by tab id (`handleFileDraftChange`,
+  `handleFileDirtyChange`, `handleFileViewerStateChange`), so the id is the address:
+  two columns are two documents, and an answer addressed to an unknown tab is dropped,
+  not appended to.
 - Closing a column asks the shell's close handlers first, so a dirty editor is
   confirmed and never thrown away.
 - Persistence is optional fields on `PersistedWorkspace` (`editorGroups`,
@@ -71,7 +94,9 @@ Tests: `lib/file-compare-ui.test.mjs`, `components/FileViewer.diff-denied.test.m
   A workspace saved before the split restores as one column.
 
 Tests: `lib/editor-groups.test.mjs`, `components/AppShell.file-viewer-state.test.mjs`,
-`components/AppShell.git-panel.test.mjs`, `components/side-chat.test.mjs`.
+`components/AppShell.panel-body-kinds.test.mjs`, `components/file-tab-state.test.mjs`,
+`components/AppShell.git-panel.test.mjs`, `components/side-chat.test.mjs`,
+`e2e/panel-terminal-tab-loop.mjs`.
 
 ## 4. Find and replace
 

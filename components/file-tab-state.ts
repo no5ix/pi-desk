@@ -111,3 +111,29 @@ export function saveFileViewerState(
   next[index] = { ...next[index], viewerState };
   return next;
 }
+
+/**
+ * The editor's answer, addressed by tab id: the buffer, and whether it is unsaved.
+ *
+ * Both start from the same rule, and the rule is load-bearing: **an answer the list
+ * cannot use changes nothing** — no tab with that id, or the value the tab already
+ * carries.
+ * `tabs.map` is a brand new array on every call, so an answer addressed to an id the
+ * list does not hold — a viewer mounted for a terminal tab, whose `filePath` is the
+ * shell's cwd — hands the shell a new state on every render, and the render re-fires
+ * the answer. That is not a slow panel, it is React's "Maximum update depth exceeded"
+ * at one cycle per frame, which is what a restored terminal tab used to open.
+ */
+export function setTabDraft(tabs: Tab[], tabId: string, draft: string | null): Tab[] {
+  const current = tabs.find((tab) => tab.id === tabId);
+  if (!current || current.draft === draft) return tabs;
+  return tabs.map((tab) => (tab.id === tabId ? { ...tab, draft } : tab));
+}
+
+/** The dirty flag, kept on the tab so the tab bar says so and closing asks. A flag
+ *  the tab already carries is the same news, so it changes nothing. */
+export function setTabDirty(tabs: Tab[], tabId: string, dirty: boolean): Tab[] {
+  const current = tabs.find((tab) => tab.id === tabId);
+  if (!current || Boolean(current.dirty) === dirty) return tabs;
+  return tabs.map((tab) => (tab.id === tabId ? { ...tab, dirty } : tab));
+}

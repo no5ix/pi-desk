@@ -406,6 +406,17 @@ Each one undid a real regression; the linked note has the reasoning.
   found" and the Git panel at "Reading the branches…" for one to three minutes (measured).
   Pinned by `e2e/panel-connection-budget.mjs`, `lib/app-events/bus.test.mjs`,
   `lib/fetch-timeout.test.mjs`. ([client-platform](docs/agents/client-platform.md))
+- The panel's tab list is wider than its editors: a terminal tab carries the shell's cwd
+  as its `filePath` and the Git view carries the project. `renderPanelGroupBody` gates the
+  text viewer on an **editor** tab (`editorTab` — no `kind` plus a path, or `kind ===
+  "untitled"`) and answers `null` for a terminal *before* that branch; the viewer's dirty
+  report goes through `onDirtyChangeRef` with deps `[dirty]`; and `setTabDraft` /
+  `setTabDirty` in `components/file-tab-state.ts` return the same array when the id matches
+  no file tab. Gate on `tab.filePath` alone, or answer an unknown tab id with `prev.map`,
+  and a restored terminal tab mounts a viewer for a directory: the report renders the shell,
+  the render re-fires the report — "Maximum update depth exceeded" per frame. Pinned by
+  `components/AppShell.panel-body-kinds.test.mjs`, `components/file-tab-state.test.mjs`,
+  `e2e/panel-terminal-tab-loop.mjs`. ([editors-and-search](docs/agents/editors-and-search.md))
 - Layout: the center column contains topbar and chat; the right-panel block is a full-height sibling inside the outer row; no `paddingLeft: sidebarResizer.width` on the topbar. Pinned by `AppShell.right-panel-row.test.mjs`. ([fork-ui](docs/agents/fork-ui.md))
 - The composer's card row carries **only** the `+`, the prompt and Send, on every tier. The model, the reasoning level, the tool preset, the session's switches, the side chat and a running compaction's Stop are rows of the `+`'s menu (`components/ComposerPlusMenu.tsx`, which hosts the menus' own rows and never redraws them); while a compaction runs the `+` keeps its ink, wears the hover plate and breathes red (`composer-plus-breathe`). Never put a control back in the row and never add a second control surface — the row ran out of width at a narrow window that way, and the phone's row lost its controls under the keyboard the same way. ([fork-ui](docs/agents/fork-ui.md))
 - The composer's band — `.chat-composer-overlay`, the live "Edited files" row (`.chat-live-files`) and `.chat-input-shell` — is `pointer-events: none`, and its children and centred cards take the pointer back. The band is the chat column's full width with the cards centred in it, so the empty margins at each side are the conversation's surface: a wheel there must scroll the chat, not meet a band that cannot scroll. Never put `pointer-events` back on those boxes; `e2e/composer-wheel-passthrough.mjs` measures a wheel at each margin and the composer's own controls. ([fork-ui](docs/agents/fork-ui.md))

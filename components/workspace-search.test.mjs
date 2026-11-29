@@ -99,7 +99,7 @@ test("the shell owns the dirty paths, the open-at-line, and the shortcut", async
   assert.match(shell, /isDirtyPath=\{isDirtyPath\}/);
   // A result opens the file at the match's line, and the viewer obeys the tab.
   assert.match(shell, /handleOpenFile\(absolutePath, getFileName\(absolutePath\) \|\| absolutePath, \{ revealLine: line \}\)/);
-  assert.match(shell, /revealLine=\{tab\.revealLine\}/);
+  assert.match(shell, /revealLine=\{editorTab\.revealLine\}/);
   // The panel lives in the explorer's search box, in the shell's words.
   assert.match(shell, /contentSearchPanel=\{\(scope\) => \(/);
   assert.match(shell, /<WorkspaceSearchPanel/);

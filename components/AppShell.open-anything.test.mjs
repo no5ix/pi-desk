@@ -75,12 +75,18 @@ test("a temp file is created un-named, edited, and written where the OS panel po
   assert.match(saver, /setFileTabs\(\(prev\) => prev\.filter\(\(item\) => item\.id !== tabId\)\);[\s\S]*?handleOpenFile\(destPath, getFileName\(destPath\) \|\| destPath, \{ modeHint: "edit" \}\);/,
     "and the temp tab becomes the file tab for the file that now exists");
   const viewer = block("<FileViewer\n          key=", "watchEnabled={rightPanelOpen}", "the viewer's props");
-  assert.match(viewer, /onSaveAs=\{tab\.kind === "untitled" \? \(\) => handleSaveUntitledAs\(tab\.id\) : undefined\}/,
+  assert.match(viewer, /onSaveAs=\{editorTab\.kind === "untitled" \? \(\) => handleSaveUntitledAs\(editorTab\.id\) : undefined\}/,
     "the Save As is the tab the column shows, so a temp file in the right column saves its own buffer");
   assert.match(fileViewer, /const saveAsRef = useRef\(onSaveAs\);/, "the viewer keeps Cmd/S+S on one window listener and reads the saver through a ref: a per-tab closure must not re-register the listener every render");
-  assert.match(viewer, /untitled=\{tab\.kind === "untitled"\}/, "AppShell tells the viewer this tab has no path");
-  assert.match(viewer, /initialDraft=\{tab\.draft \?\? null\}/, "switching tabs, or columns, keeps the buffer");
-  assert.match(appShell, /if \(tab && \(tab\.filePath \|\| tab\.kind === "untitled"\)\)/, "a tab with no path is allowed to reach the viewer");
+  assert.match(viewer, /untitled=\{editorTab\.kind === "untitled"\}/, "AppShell tells the viewer this tab has no path");
+  assert.match(viewer, /initialDraft=\{editorTab\.draft \?\? null\}/, "switching tabs, or columns, keeps the buffer");
+  // A tab with no path reaches the viewer only as a temp file. `filePath` alone is
+  // not "a document": a terminal tab carries the shell's cwd there, and a viewer
+  // for it reads a directory and reports a dirty state for a tab the shell has no
+  // file tab for — one shell render per report (AppShell.panel-body-kinds).
+  assert.match(appShell, /if \(editorTab\)/, "the column shows a viewer for an editor tab");
+  assert.match(appShell, /const editorTab = tab && \(tab\.kind === "untitled" \|\| \(!tab\.kind && tab\.filePath\)\) \? tab : null;/,
+    "a temp file (no path) and a file tab (no kind) are the editors; a terminal, Git, artifact or side tab is not");
 });
 
 test("a picked file is authorized by the desktop route, not by the panel's say-so", () => {

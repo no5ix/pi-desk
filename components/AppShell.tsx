@@ -55,7 +55,7 @@ const FileExplorer = dynamic(() => import("./FileExplorer").then((m) => m.FileEx
 const WorkspaceSearchPanel = dynamic(() => import("./WorkspaceSearchPanel").then((m) => m.WorkspaceSearchPanel), { ssr: false });
 const TasksView = dynamic(() => import("./tasks/TasksView").then((m) => m.TasksView), { ssr: false });
 const ScheduledView = dynamic(() => import("./scheduled/ScheduledView").then((m) => m.ScheduledView), { ssr: false });
-import { openFileTab, saveFileViewerState } from "./file-tab-state";
+import { openFileTab, saveFileViewerState, setTabDraft, setTabDirty } from "./file-tab-state";
 import { SettingsPanel } from "./SettingsPanel";
 import { keepDocumentTitle } from "@/lib/document-title";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog";
@@ -1165,16 +1165,18 @@ export function AppShell() {
   // An open file's buffer belongs to its tab: the panel renders one viewer at a
   // time, so a tab switch unmounts the editor. The draft and the dirty flag ride
   // on the tab record, and closing a dirty tab asks first.
+  // The tab's id is the answer's address, and only a tab that holds a buffer wants
+  // one. The reducers below refuse an address they do not recognise: a viewer mounted
+  // for a terminal tab (its `filePath` is the shell's cwd) used to report a dirty
+  // state here, `prev.map` answered a new array, and the shell rendered, re-fired the
+  // report, and rendered again — React's "Maximum update depth exceeded", at every
+  // load that restored a terminal tab. `components/file-tab-state.ts` is the rule.
   const handleFileDraftChange = useCallback((tabId: string, draft: string | null) => {
-    setFileTabs((prev) => prev.map((tab) => (tab.id === tabId ? { ...tab, draft } : tab)));
+    setFileTabs((prev) => setTabDraft(prev, tabId, draft));
   }, []);
 
   const handleFileDirtyChange = useCallback((tabId: string, dirty: boolean) => {
-    setFileTabs((prev) => {
-      const current = prev.find((tab) => tab.id === tabId);
-      if (current && Boolean(current.dirty) === dirty) return prev;
-      return prev.map((tab) => (tab.id === tabId ? { ...tab, dirty } : tab));
-    });
+    setFileTabs((prev) => setTabDirty(prev, tabId, dirty));
   }, []);
 
   const handleFileViewerStateChange = useCallback((
@@ -2967,30 +2969,40 @@ export function AppShell() {
         />
       );
     }
-    if (tab && (tab.filePath || tab.kind === "untitled")) {
+    // The panel's tab list is wider than the panel's editors: a terminal tab carries
+    // the shell's cwd as its `filePath`, and the Git view carries the project, so
+    // `filePath` alone does not mean "a document". Only a file tab and an untitled
+    // buffer are editors, and only an editor gets a viewer. Before the gate, a
+    // restored terminal tab opened a text viewer for a *directory*, whose dirty
+    // report named a tab the shell has no file tab for — a render of the shell per
+    // report, forever (`handleFileDirtyChange` below).
+    const editorTab = tab && (tab.kind === "untitled" || (!tab.kind && tab.filePath)) ? tab : null;
+    // A terminal is one pty the panel mounts below the columns, never inside one.
+    if (tabId && terminalTabs.some((item) => item.id === tabId)) return null;
+    if (editorTab) {
       return (
         <FileViewer
-          key={`${tab.id}:${tab.viewerRevision ?? 0}`}
-          filePath={tab.filePath}
-          untitled={tab.kind === "untitled"}
-          untitledName={tab.kind === "untitled" ? tab.label : undefined}
-          onSaveAs={tab.kind === "untitled" ? () => handleSaveUntitledAs(tab.id) : undefined}
+          key={`${editorTab.id}:${editorTab.viewerRevision ?? 0}`}
+          filePath={editorTab.filePath}
+          untitled={editorTab.kind === "untitled"}
+          untitledName={editorTab.kind === "untitled" ? editorTab.label : undefined}
+          onSaveAs={editorTab.kind === "untitled" ? () => handleSaveUntitledAs(editorTab.id) : undefined}
           cwd={workbenchCwd ?? undefined}
-          sourceSessionId={tab.sourceSessionId}
-          diffSessionId={tab.diffSessionId}
-          diffCommitSha={tab.diffCommitSha}
+          sourceSessionId={editorTab.sourceSessionId}
+          diffSessionId={editorTab.diffSessionId}
+          diffCommitSha={editorTab.diffCommitSha}
           gitRefreshKey={explorerRefreshKey}
-          initialDisplayMode={tab.initialDisplayMode}
-          initialPage={tab.page}
-          revealLine={tab.revealLine}
-          initialState={tab.viewerState}
-          initialDraft={tab.draft ?? null}
-          onDraftChange={(draft) => handleFileDraftChange(tab.id, draft)}
-          onDirtyChange={(dirty) => handleFileDirtyChange(tab.id, dirty)}
+          initialDisplayMode={editorTab.initialDisplayMode}
+          initialPage={editorTab.page}
+          revealLine={editorTab.revealLine}
+          initialState={editorTab.viewerState}
+          initialDraft={editorTab.draft ?? null}
+          onDraftChange={(draft) => handleFileDraftChange(editorTab.id, draft)}
+          onDirtyChange={(dirty) => handleFileDirtyChange(editorTab.id, dirty)}
           watchEnabled={rightPanelOpen}
           onStateChange={(viewerState) => handleFileViewerStateChange(
-            tab.id,
-            tab.viewerRevision ?? 0,
+            editorTab.id,
+            editorTab.viewerRevision ?? 0,
             viewerState,
           )}
           onMentionLines={rightPanelOpen && !isChatWorkspaceActive ? handleFileLineMention : undefined}
@@ -2998,12 +3010,11 @@ export function AppShell() {
           onOpenFile={(filePath, page) => handleOpenFile(
             filePath,
             getFileName(filePath),
-            { sourceSessionId: tab.sourceSessionId, page },
+            { sourceSessionId: editorTab.sourceSessionId, page },
           )}
         />
       );
     }
-    if (tabId && terminalTabs.some((item) => item.id === tabId)) return null;
     return (
       <div className="right-panel-empty">
         <span>{translate("files.noneOpen")}</span>

@@ -3,6 +3,66 @@
 Dated **2026-11-29**. The long history below is inherited from the branch's earlier
 merged tasks and is preserved unchanged.
 
+## 2026-11-29 (later) — a restored terminal tab stopped feeding the shell's renders
+
+Base `9681fdc0` (this branch's tip at the start of the fix).
+
+**Symptom (the user's `npm run dev` console, port 30143).** Repeated
+`Maximum update depth exceeded`, first at `components/GitPanel.tsx:210:7`
+(`setRepos`), then many times at `AppShell.useCallback[handleFileDirtyChange]`
+(`components/AppShell.tsx:1173:5`) called from `TextFileViewer.useEffect`
+(`components/FileViewer.tsx:1231:5`).
+
+**Root cause.** The panel's tab list is wider than its editors: one `Tab[]` carries
+files, terminals, artifacts, side chats and the Git view, and a terminal tab's
+`filePath` is the shell's cwd (`terminalPanelTabs`). The split-editor commit gave each
+column its own renderer (`renderPanelGroupBody`) whose viewer branch asked
+`tab && (tab.filePath || tab.kind === "untitled")` — before the terminal check, which
+sat at the end of the function. So a load that restored a terminal tab (the panel keeps
+its tabs in `sessionStorage`) mounted a `FileViewer` for a **directory**, and the viewer
+reported `dirty` for a tab id the shell has no *file* tab for. `handleFileDirtyChange`
+answered with `prev.map(...)`, which is a brand new array on every call: the new array
+rendered the shell, the shell handed the viewer a fresh `onDirtyChange` arrow, the
+report effect (deps `[dirty, onDirtyChange]`) fired again — one cycle per frame. The
+GitPanel frames in the log are the same flush, not a second loop.
+
+**Fix, in three defences.**
+
+1. `renderPanelGroupBody` gates the viewer on `editorTab` — a file tab (no `kind`) with
+   a path, or a temp buffer (`kind === "untitled"`) — and returns `null` for a terminal
+   tab **before** that branch.
+2. `components/file-tab-state.ts` gained `setTabDraft` / `setTabDirty`: an answer whose
+   id matches no file tab, or whose value the tab already carries, returns the **same**
+   array. `handleFileDraftChange` / `handleFileDirtyChange` delegate to them, so a future
+   caller cannot restore the loop by writing `prev.map` inline.
+3. `FileViewer` reports the dirty flag through `onDirtyChangeRef` and its effect depends
+   on `[dirty]` alone (the pattern the file already used for `onStateChangeRef`).
+
+**Evidence.**
+
+- Reproduced and measured in a real browser (Playwright, dev server, sessionStorage
+  seeded with one restored terminal tab, six seconds of console capture): **HEAD = 6
+  loop warnings; fixed tree = 0**. The tab strip shows the shell's tab and no editor for
+  the folder.
+- `node_modules/.bin/tsc --noEmit`: clean. `npm run lint`: clean.
+- Focused unit tests (`node --test` over the panel/tab/editor files): pass.
+- `e2e/panel-terminal-tab-loop.mjs` (new, wired into `e2e/run.mjs` at desktop width, last in
+  the width's list) is the permanent browser check: seed the restore, open the app, count the
+  loop, and require that no text viewer is shown for the folder. Measured on its own against
+  a dev server: **fails at `9681fdc0`** (5 loop warnings), **passes here**.
+- The full `E2E_SERVER_MODE=dev node e2e/run.mjs` suite **aborts before the panel checks**: at
+  `e2e/run.mjs:419` in this tree (`test/E2E Model` label in a fixture session, 0 where 1 is
+  expected). With this fix's three source files and the `run.mjs` wiring stashed, the same
+  suite in the same worktree aborts at `run.mjs:418` — the same assertion, one line earlier
+  because of the added import — so the abort is **pre-existing on this branch** (the feature
+  task's own note says no browser run happened), not this fix. Clearing the shell's provider
+  environment (`ANTHROPIC_*`, `PI_*`) does not change it. Consequence: the suite's panel
+  section, and so the new check in-suite, has not been measured end to end; `E2E_SERVER_MODE=start`
+  would need a production build.
+- The dirty and draft channel, in the same browser: open a file from the panel's tree, switch
+  to Edit, type → the tab's dirty dot appears, identically at `9681fdc0`, with 0 loop warnings.
+  The headless Cmd+S did not write the file at `9681fdc0` either, so that is not a regression here.
+
 ## Environment
 
 - Worktree `/Users/lynx/Documents/github/pi-desk-worktrees/wt-vsc-jb-compare-find-split`,

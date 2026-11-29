@@ -1214,9 +1214,15 @@ function TextFileViewer({
     scrollLeft: initialScrollLeft,
   });
   const onStateChangeRef = useRef(onStateChange);
+  // The shell hands the dirty report as a fresh arrow on every render, so the report
+  // goes through a ref and the effect answers only to `dirty` itself. With the
+  // callback in the dependency list, every shell render re-fired the report, and a
+  // report the shell answered with a new tab array is a render loop.
+  const onDirtyChangeRef = useRef(onDirtyChange);
   const [selectedLineRange, setSelectedLineRange] = useState<SelectedLineRange | null>(null);
 
   onStateChangeRef.current = onStateChange;
+  onDirtyChangeRef.current = onDirtyChange;
 
   const updateDisplayMode = useCallback((nextDisplayMode: DisplayMode) => {
     viewerStateRef.current.displayMode = nextDisplayMode;
@@ -1228,8 +1234,8 @@ function TextFileViewer({
     draftRef.current = draft;
   }, [draft]);
   useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+    onDirtyChangeRef.current?.(dirty);
+  }, [dirty]);
 
   const setDraftAndDirty = useCallback((value: string | null) => {
     setDraft(value);

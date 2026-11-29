@@ -1,5 +1,27 @@
 # DECISIONS
 
+## 2026-11-29 (later) — the panel's terminal tab, and the shell's render loop
+
+- **Three defences for one loop, not one.** The kind gate in `renderPanelGroupBody` is
+  the fix; the tab-state reducers refusing an address they do not recognise, and the
+  viewer reporting through a ref, are the same rule at the two other places that can
+  rebuild it. Trade-off: three places to read instead of one line. Chosen because every
+  one of them is a public seam — a new tab kind, a new panel surface, a new parent of
+  `FileViewer` — and the bug costs the whole page, not one panel.
+- **The tab list stays one list.** Files, terminals, artifacts, side chats and the Git
+  view keep travelling in one `Tab[]` because the strip, the drag order and persistence
+  are built on it; the *renderer* is what classifies. The alternative — separate lists
+  per kind — would touch the tab bar, the layout engine and the desktop workspace
+  restore for a display bug.
+- **`setTabDraft` bails on an identical buffer, not only on an unknown tab.** A viewer
+  that reports the words it already gave is saying nothing, and the only safe answer to
+  "nothing" is the same array. Cost: a caller that wanted a forced re-render from the
+  shell must go through a channel that changes something.
+- **The browser check is an e2e, not a unit test.** The failure is a render loop: a
+  source-shape test pins the shape, but only a load that restores a terminal tab
+  measures the frames. `e2e/panel-terminal-tab-loop.mjs` runs at desktop width, last in
+  the width's list, because it seeds `sessionStorage` and navigates on its own.
+
 ## 2026-11-29 — the diff layout, compare, split editors and Find & Replace (`wt/vsc-jb-compare-find-split`)
 
 - **The diff layout is one app-wide store, not a per-tab choice.** Trade-off: a

@@ -34,6 +34,45 @@ on this branch's history and are kept as-is.**
 - No second diff renderer, no second matcher, no per-tab diff layout, no tab copying
   in a split — each is a rule in `docs/agents/editors-and-search.md`.
 
+# PLAN — a restored terminal tab stopped feeding the shell's renders (2026-11-29, later)
+
+Branch `wt/vsc-jb-compare-find-split`, base `9681fdc0` (the tip when the fix started).
+The report was the dev server's console: repeated `Maximum update depth exceeded`,
+attributed to `GitPanel.tsx:210` (`setRepos`) and to `AppShell.tsx:1173`
+(`handleFileDirtyChange`) called from `FileViewer.tsx:1231`.
+
+## Acceptance criteria for this fix
+
+1. **No render loop on a load that restores a terminal tab** — a browser that opens the
+   panel on a restored shell says nothing of the kind. — **verified** (Playwright: 6 loop
+   warnings at `9681fdc0`, 0 in the fixed tree), pinned by `e2e/panel-terminal-tab-loop.mjs`.
+   In the full dev E2E suite the new check is unreachable: that suite aborts earlier at
+   `e2e/run.mjs:419`, and it aborts at the same assertion (`run.mjs:418`) with this fix
+   stashed — pre-existing on the branch. See `BLOCKERS.md`.
+2. **A terminal tab is a shell, not a document** — the column shows no text viewer for its
+   folder, and the terminal stays mounted below the columns. — **verified** (the e2e's DOM
+   assertion, `components/AppShell.panel-body-kinds.test.mjs`).
+3. **The loop cannot be rebuilt from one call site** — an editor answer addressed to a tab
+   the shell has no file tab for, or carrying a value the tab already has, changes nothing;
+   the viewer's report does not re-fire on the parent's render. — **verified**
+   (`components/file-tab-state.test.mjs`, `AppShell.panel-body-kinds.test.mjs`).
+4. **The panel's editors, buffers, viewer state, Git view, search wiring and restore still
+   behave** — the focused suites (`file-tab-state`, `file-viewer-state`, `open-anything`,
+   `FileViewer.editor`, `FileViewer.diff-denied`, `git-panel`, `workspace-memory`,
+   `tab-session`, `terminal`, `terminal-plus`, `workspace-search`, `editor-groups`,
+   `text-search`) pass; `tsc --noEmit` clean; `npm run lint` clean. — **verified**
+
+## Out of scope for this fix
+
+- The Git panel's own reads. Its frames in the report are the same runaway flush: the panel
+  mounts once (`key={visibleProjectCwd}`), `useGitQuery` keys on values, `useGitEvents` on a
+  stream name, and nothing in it reads on a timer.
+- The ~34 unrelated failures this branch's unit suite already has (the composer fixture tests
+  and the MCP sign-in route). They fail identically at `9681fdc0`; nothing in the fix touches
+  those files.
+- A wider tab model. The panel's tab list stays one list — the strip, the drag order and the
+  desktop restore are built on it — and the column's renderer is what classifies a tab.
+
 
 ---
 

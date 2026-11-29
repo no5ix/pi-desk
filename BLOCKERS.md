@@ -1,3 +1,18 @@
+- **No open blocker for the terminal-tab render loop (2026-11-29, later).** Reproduced at
+  `9681fdc0` in a real browser (6 `Maximum update depth exceeded` warnings on a load that
+  restores a terminal tab), fixed, and measured at 0 in the fixed tree. The suite's
+  pre-existing failures are listed below and are unrelated to the files this fix touched.
+- **The dev E2E suite on this branch aborts before the panel checks (2026-11-29, later).**
+  `E2E_SERVER_MODE=dev node e2e/run.mjs` stops at `e2e/run.mjs:419` (`test/E2E Model` label,
+  count 0, expected 1). With this fix's source files and the `run.mjs` wiring stashed, the same
+  suite in the same worktree stops at `run.mjs:418` — the same assertion, one line earlier from
+  the added import — and clearing the shell's provider environment (`ANTHROPIC_*`, `PI_*`) does
+  not change it. So it is pre-existing on the branch, not this fix, and `E2E_SERVER_MODE=start`
+  needs a production build to compare with CI. Consequence: the suite's panel section,
+  including the new `e2e/panel-terminal-tab-loop.mjs` in-suite, has not been measured end to
+  end; the new check was measured on its own against a dev server (fails at `9681fdc0`, passes
+  here). No external decision is needed for this task's acceptance criteria.
+
 # BLOCKERS — `wt/vsc-jb-compare-find-split` (this task, 2026-11-29)
 
 No open blocker. The list below this line belongs to earlier merged tasks.
