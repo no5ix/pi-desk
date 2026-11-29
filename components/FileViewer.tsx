@@ -1318,12 +1318,11 @@ function TextFileViewer({
   // isolated srcDoc sandbox instead, where scripts run but local files don't load.
   const [htmlScriptsEnabled, setHtmlScriptsEnabled] = useState(false);
   const [htmlPreviewRevision, setHtmlPreviewRevision] = useState(0);
-  // Editing. `draft` is the buffer, `baseMtime` the disk time it was read at,
+  // Editing. `draft` is the buffer, `baseMtimeRef` the disk time it was read at,
   // and `saveState` what the toolbar says about it. `externalChange` is the
   // watcher reporting a write the editor did not make: with unsaved edits the
   // buffer wins, and the bar offers the reload.
   const [draft, setDraft] = useState<string | null>(initialDraft ?? null);
-  const [baseMtime, setBaseMtime] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"clean" | "dirty" | "saving" | "saved" | "conflict" | "error">("clean");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [externalChange, setExternalChange] = useState(false);
@@ -1376,10 +1375,9 @@ function TextFileViewer({
     autoSaveRef.current?.setContent(value);
   }, [onDraftChange]);
 
-  /** The disk time the buffer's text came from, in the two places that read it. */
+  /** The disk time the buffer's text came from: the ref, and the machine's copy. */
   const applyBase = useCallback((mtime: string | null) => {
     baseMtimeRef.current = mtime;
-    setBaseMtime(mtime);
     autoSaveRef.current?.setBase(mtime);
   }, []);
 
@@ -1515,7 +1513,7 @@ function TextFileViewer({
       setSaveState(phase);
       setSaveMessage(message);
     },
-  }), [filePath, sourceSessionId, writeBuffer, applyBase, fetchContent, setDraftAndDirty]);
+  }), [filePath, writeBuffer, applyBase, fetchContent, setDraftAndDirty]);
   autoSaveRef.current = autoSave;
 
   // The document identity is over: a tab switch, a close, an unmount. Write what
