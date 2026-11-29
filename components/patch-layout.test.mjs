@@ -23,6 +23,17 @@ test("the lines a diff leaves out between hunks are marked in both layouts and i
   assert.match(theme, /\.patch-diff-gap \{/);
 });
 
+test("a diff's rows carry keys, so the list does not warn", async () => {
+  // The renderer maps segments, and the collapsed "lines the patch left out" row
+  // is one of them: a map that returns an unkeyed element is a console warning on
+  // every diff, and a warning the app ships with is one nobody reads later.
+  const viewer = await read("./FileViewer.tsx");
+  assert.match(viewer, /if \(seg\.hidden\) \{\s*const result = \(\s*<div key=\{si\} className="file-diff-gap">/, "the gap row is keyed");
+  assert.match(viewer, /return <div key=\{si\}>\{lines\}<\/div>;/, "the block of lines is keyed");
+  assert.match(viewer, /<div\n              key=\{li\}\n              className=\{`file-diff-line/);
+});
+
+
 test("a code block's long lines wrap by default and the button turns that off (C10)", async () => {
   const source = await read("./MermaidBlock.tsx");
   assert.match(source, /const \[wrap, setWrap\] = useState\(true\);/);

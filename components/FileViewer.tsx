@@ -719,7 +719,7 @@ export function DiffView({ patch }: { patch: string }) {
       {segments.map((seg, si) => {
         if (seg.hidden) {
           const result = (
-            <div className="file-diff-gap">
+            <div key={si} className="file-diff-gap">
               {seg.count === null ? "⋯" : diffGapLabel(seg.count, t)}
             </div>
           );
