@@ -9085,6 +9085,19 @@ html.dark {
   --md-table-row-bg: color-mix(in srgb, var(--editor-fg) 3%, transparent);
 }
 
+/* The `Source` view colours the top of a long file and draws the rest as plain
+   rows (the number and the measurement are in `lib/source-highlight-window.ts`).
+   The strip is the promise: a view that stops colouring in silence is read as a
+   highlighter that broke, which is what a 5946-line file used to look like. */
+.file-source-highlight-note {
+  padding: 5px 12px;
+  border-top: var(--hairline) solid var(--border);
+  border-bottom: var(--hairline) solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: var(--fs-micro);
+}
+
 /* A Markdown outline beside the file is part of the same page. */
 .file-toc {
   --bg-panel: var(--editor-current-line);

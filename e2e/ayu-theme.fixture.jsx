@@ -125,9 +125,22 @@ const HTML_TEXT = `<!doctype html>
 </section>
 `;
 
+/**
+ * A file past the `Source` view's colouring window.
+ *
+ * A 5946-line userscript is the file this reproduces: a pane that colours the
+ * first 900 lines and none of the 901st reads as an app with no highlighting,
+ * so the long file is a fixture and its rows are measured.
+ */
+const LONG_TYPESCRIPT = Array.from(
+  { length: 4200 },
+  (_unused, index) => `export const item${index} = "value ${index}"; // line ${index}`,
+).join("\n");
+
 const FIXTURES = {
   "notes.md": { language: "markdown", content: MARKDOWN },
   "theme.ts": { language: "typescript", content: TYPESCRIPT },
+  "long.ts": { language: "typescript", content: LONG_TYPESCRIPT },
   "theme.json": { language: "json", content: JSON_TEXT },
   "theme-alt.json": { language: "json", content: JSON_TEXT_ALT },
   "theme.css": { language: "css", content: CSS_TEXT },

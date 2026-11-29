@@ -749,6 +749,7 @@ export const zhCNLocale: LocalePlugin = {
     "files.insertPath": "将路径插入聊天",
     "files.mention": "提及",
     "files.download": "下载文件",
+    "files.sourceHighlightStops": "语法着色到第 {lines} 行为止，之后的内容是纯文本",
     "files.binary": "二进制",
     "files.binaryNoPreview": "二进制文件，无法预览。下载后打开。",
     "files.outsideLink": "链接到项目外部：{target}",

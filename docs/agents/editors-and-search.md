@@ -181,6 +181,11 @@ the viewer never moves — which is exactly how this first shipped.
 `components/FileViewer.tsx` honours the request in every view that can show a line:
 
 - **source** — the row is scrolled to the middle and flashed (`.is-revealed`);
+  a file past the `Source` view's colouring window (4000 lines, see
+  `docs/agents/fork-editor-theme.md`) has its tail drawn as plain rows, and those
+  rows carry the same `data-line-number`, **numbered on from the line the colour
+  stopped at** — a reveal, a selection-mention and a range in a 5946-line file
+  address the right line in both halves, which is what the offset exists for;
 - **edit** — Monaco reveals the line, puts the caret on it and flashes it
   (`.editor-revealed-line`, one `createDecorationsCollection`, cleared on the
   flash's timer and on unmount);

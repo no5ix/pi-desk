@@ -330,6 +330,32 @@ await checkWord("html tag", SOURCE, "section", { color: PROPERTY });
 await checkWord("html attribute", SOURCE, "class", { color: FUNCTION });
 await checkWord("html value", SOURCE, "panel", { color: STRING });
 
+/* ---------------------------------------------------------------- A Source view
+ * past its colouring window.
+ *
+ * The cap is a measurement (the elements Prism's renderer builds cost 418 ms at
+ * 6000 lines, before the DOM); the cliff was the bug. The pane used to colour
+ * *nothing* above 1000 lines, so a 5946-line userscript opened in one flat ink
+ * and the reader concluded the app has no highlighting. Now the window colours
+ * the top, the plain rows carry the rest, numbered from the line the colour
+ * stopped at, and a strip says where that is.
+ */
+await visit("long.ts", "source", "dark", ".file-source-highlight-note");
+await page.screenshot({ path: `${shots}/source-long-dark.png` });
+const longSource = await page.evaluate(() => ({
+  note: document.querySelector(".file-source-highlight-note")?.textContent ?? "",
+  tokens: document.querySelectorAll(".file-source-view:not(.is-lightweight) .token").length,
+  plain: document.querySelectorAll(".file-source-view.is-lightweight .file-source-line").length,
+  firstPlain: document.querySelector(".file-source-view.is-lightweight .file-source-line")?.getAttribute("data-line-number") ?? "",
+}));
+if (longSource.tokens === 0) note("long source: the window paints no coloured token");
+if (!longSource.note.includes("4000")) note(`long source: the strip says "${longSource.note}"; expected the line colour stops at`);
+if (longSource.plain === 0) note("long source: nothing below the window is drawn — the file is cut off, not left plain");
+if (longSource.firstPlain !== "4001") note(`long source: the plain rows start at line ${longSource.firstPlain || "?"}; expected 4001`);
+await checkWord("long source keyword", ".file-source-view:not(.is-lightweight)", "export", { color: KEYWORD });
+await checkWord("long source string", ".file-source-view:not(.is-lightweight)", '"value 0"', { color: STRING });
+await check("long source plain row", ".file-source-view.is-lightweight .file-source-line-content", { color: FG });
+
 // ---------------------------------------------------------------- Monaco
 await visit("theme.ts", "edit", "dark", ".monaco-editor .view-lines .view-line");
 await page.waitForTimeout(1500);

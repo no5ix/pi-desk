@@ -749,6 +749,7 @@ export const enLocale: LocalePlugin = {
     "files.insertPath": "Insert path into chat",
     "files.mention": "mention",
     "files.download": "Download file",
+    "files.sourceHighlightStops": "Syntax colour stops at {lines} lines — the rest of the file is plain text",
     "files.binary": "binary",
     "files.binaryNoPreview": "Binary file: no preview. Download it to open it.",
     "files.outsideLink": "Links to {target}, outside this project",

@@ -151,6 +151,29 @@ panel keeps them in the document's ink. `plaintext` is the only id allowed to ca
 no grammar, and `components/code-editor-language-loading.test.mjs` is what stops
 that list from growing by accident.
 
+### The `Source` view colours a window, not the whole file
+
+Prism's tokens are cheap (about 10 ms whatever the size); the elements
+`react-syntax-highlighter` builds from them are not: 109 ms at 1000 lines, 195 ms
+at 3000, 418 ms at 6000 — and that is before the browser builds a DOM that runs to
+3 MB of markup. So a limit has to exist. The limit used to be 1000 lines, and past
+it the pane coloured **nothing**, which is the whole of the report "the `Source`
+panel has highlighting for some files and not for others": a 287-line test file is
+bright, a 5946-line userscript of the same language is one flat colour, and the
+reader concludes there is no highlighting at all.
+
+`lib/source-highlight-window.ts` is the number and the reason. The pane colours the
+first 4000 lines, keeps drawing the rest as the plain rows it already renders
+cheaply — **numbered on from the line the colour stopped at**, so a selection, a
+mention and a reveal still address the right line — and a strip between the two
+says where colour stops, in the app's words (`files.sourceHighlightStops`). A view
+that stops colouring in silence is read as a broken highlighter; the sentence is
+one row and it is the difference between "long file" and "broken app".
+
+The `Edit` panel has no such window: Monaco tokenizes lazily per viewport, so a
+5946-line file is coloured as fast as a 287-line one. That asymmetry is why the two
+panels can disagree about a huge file, and why both are measured.
+
 ## Light theme
 
 Ayu Monokai is a dark theme; the light palette is derived on the same roles
@@ -196,14 +219,16 @@ token class that moves between builds.
   `e2e/ayu-theme.fixture.jsx` (esbuild) with the real app stylesheets, mounts the
   real `FileViewer` in preview / source / Monaco modes for Markdown, TypeScript,
   JSON, CSS and HTML, measures the ink a browser paints, and writes screenshots
-  and a report to `test-results/e2e-theme/`. Two rows carry weight beyond the
+  and a report to `test-results/e2e-theme/`. Three rows carry weight beyond the
   palette: the **`Edit` panel on a JSON file** (the key's rose, the value's green,
   the number's purple, selected by painted text and not by a token class), which is
-  the only thing that reports a Monarch grammar Monaco refused to compile; and the
+  the only thing that reports a Monarch grammar Monaco refused to compile; the
   **comparison tab** (`?file=…&compare=…`), which reads the pair's caption, the
   added and removed plates in the Split layout, and the `+`/`-` ink of the rows in
   the Unified layout — the pane the second "Select for Compare" press is supposed
-  to open.
+  to open; and the **`Source` view's colouring window** on a 4200-line file, which
+  reads the coloured top, the strip naming the line the colour stops at, and the
+  plain rows beginning at 4001.
 - `node --experimental-strip-types --test lib/editor/app-grammars.test.mjs` — the
   grammars' contract with the palette: every scope they emit has a rule in the
   generated theme, the JSON key/value/number/constant inks equal the dark
@@ -213,6 +238,10 @@ token class that moves between builds.
   string, `{ token, next }`, `cases`, and the **array** that gives each capture
   group its own scope — in the test and in the generator alike, so a new construct
   has to be named in both before it can go unmentioned.
+- `node --experimental-strip-types --test lib/source-highlight-window.test.mjs` —
+  the window: the limit is inclusive, a file past it keeps the top coloured, the
+  plain rows are numbered on, the strip's sentence is in the viewer, and the limit
+  is not restated there.
 - `node --test components/code-editor-language-loading.test.mjs` — every language
   id the panel can answer with has a grammar behind it (Monaco's, the map's, or an
   app grammar); one tokenizer module per language, and the whole set only as the
