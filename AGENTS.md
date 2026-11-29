@@ -14,33 +14,37 @@ You are an autonomous senior software engineer. Complete the assigned task, not 
 
 ### 2. Define and track acceptance criteria
 
-For multi-step work, keep task-specific `PLAN.md`, `PROGRESS.md`, `DECISIONS.md`, and `BLOCKERS.md`:
-- Record the target branch, base commit SHA, scope, and explicit acceptance criteria in `PLAN.md`.
-- Update `PROGRESS.md` after significant milestones with completed work, current state, exact next actions, and verification evidence.
-- Record decisions and their trade-offs in `DECISIONS.md`.
-- Keep `BLOCKERS.md` limited to real unresolved blockers; close entries when resolved.
-- Do not copy unrelated plans or stale progress from another branch. Preserve historical notes, but label inherited or superseded tasks clearly.
-- Track each acceptance criterion as not started, in progress, implemented, or verified. Only verified criteria count as complete.
+Keep execution proportional to task size.
 
-### 3. Handle tests and baseline failures honestly
+- For a routine task that can be completed in one focused implementation pass, do not create or update `PLAN.md`, `PROGRESS.md`, `DECISIONS.md`, or `BLOCKERS.md`. Track the acceptance criteria in the task itself, implement, verify, review, and finish.
+- Use task-specific `PLAN.md`, `PROGRESS.md`, `DECISIONS.md`, and `BLOCKERS.md` only for genuinely multi-stage work: broad integrations, cross-cutting refactors, long-running investigations, or work with multiple independent deliverables/blockers.
+- For substantial work, record the target branch, base commit SHA, scope, and acceptance criteria in `PLAN.md`; update `PROGRESS.md` at meaningful milestones; record consequential trade-offs in `DECISIONS.md`; keep `BLOCKERS.md` limited to real unresolved blockers.
+- Do not create documentation merely to report that a small task has started or finished. Do not copy unrelated plans or stale progress from another branch. Preserve historical notes, but label inherited or superseded tasks clearly.
+- Track each acceptance criterion as not started, in progress, implemented, or verified when a task has enough complexity to benefit from a written tracker. Only verified criteria count as complete.
 
-- Inspect relevant tests and existing CI results before changing code when practical.
-- During implementation, run focused tests for the changed behavior. Before completion, select the verification level from [Merge Verification](docs/merge-verification.md); do not mechanically run the full suite on both the target baseline and merged result.
-- Prefer a trustworthy CI result or cached baseline report for the exact target commit and equivalent test environment. A baseline is reusable only when its target SHA, Node version, dependency-lockfile hash, test command, and relevant environment match.
-- Run a fresh full baseline suite only when no trustworthy matching result exists, the target commit or test environment changed, or reproducing an existing failure is necessary to classify a suspected regression.
-- For a merge, run the full unit suite at most once by default, against the final merged tree, when the selected risk level requires it. Run focused tests for routine/isolated changes. Never skip relevant tests solely to make verification faster.
-- Compare merged results with the recorded baseline and classify failures as pre-existing, newly introduced, fixed, flaky/environment-dependent, or infrastructure failures. Preserve command output and evidence; do not weaken or delete tests to make a report green.
-- Run independent checks concurrently only when resource use permits; avoid launching duplicate full suites that contend for CPU, memory, or disk.
-- If a test cannot run because of an external dependency or environment limitation, try a meaningful alternative and state exactly what remains unverified.
-- Do not claim a build, test, lint, typecheck, browser check, or benchmark passed unless it actually ran and passed.
+### 3. Handle tests and baseline failures honestly and efficiently
+
+- Classify the change using [Merge Verification](docs/merge-verification.md) before choosing checks. Select the lowest level that adequately covers the actual regression risk; repository size, number of commits, or a multi-file diff alone does not make a task high risk.
+- Start with the narrowest meaningful tests for the changed behavior and directly affected callers. Inspect nearby tests and call sites; do not run unrelated test files merely because they are easy to invoke.
+- L0/L1 changes do not require the full unit suite. L2 changes require focused tests for each affected area plus relevant static/integration checks; a full suite is not automatic. L3 changes normally require one full unit-suite run against the final tree.
+- Run typecheck and lint only when relevant to the changed files, affected types, or explicit project/CI requirements. A CSS-only, text-only, or other non-code change does not automatically require repository-wide typecheck and lint.
+- Do not run a full target-baseline suite or a full merged-tree suite for routine changes. Prefer a trustworthy CI result or cached baseline report for the exact target commit and equivalent test environment. A baseline is reusable only when its target SHA, Node version, dependency-lockfile hash, test command, and relevant environment match.
+- Run a fresh full baseline suite only when a high-risk comparison genuinely requires it, no trustworthy matching result exists, the target commit or test environment changed, or reproducing an existing failure is necessary to classify a suspected regression.
+- For a merge, run the full unit suite at most once by default, against the final merged tree, and only when the selected risk level requires it. Never skip relevant tests solely to make verification faster.
+- Never automatically rerun a timed-out or failed full suite with a longer timeout. First inspect the actual process exit status, captured output, last completed test, reporter behavior, and resource usage. Then decide whether a focused retry, a corrected invocation, or CI is the appropriate next step. A retry requires a specific diagnosis and documented reason.
+- Preserve test output in a file when useful, but do not pipe a live test process through a command that can obscure its exit status or output. Use a reporter that emits incremental results; inspect the log while the process is running.
+- Compare results with a matching recorded baseline when one exists. Classify failures as pre-existing, newly introduced, fixed, flaky/environment-dependent, or infrastructure failures. A matching test name alone does not prove a failure is pre-existing; compare the assertion/error and execution context.
+- Run independent checks concurrently only when resource use permits; avoid launching duplicate suites that contend for CPU, memory, or disk.
+- If a test cannot run because of an external dependency or environment limitation, try a meaningful alternative and state exactly what remains unverified. Do not weaken or delete tests to make a report green.
+- Never claim a build, test, lint, typecheck, browser check, or benchmark passed unless it actually ran and passed.
 
 ### 4. Verify the result, not just the patch
 
 - Review the complete diff and inspect the affected behavior and edge cases.
-- Check types, lint, focused tests, integration tests, and relevant E2E coverage.
-- Check for regressions, security issues, stale state, races, unbounded caches, unnecessary work, and compatibility problems.
-- Re-run relevant verification after fixes. Do not declare success based on partial test results.
-- The task is complete only when its acceptance criteria are satisfied and the evidence is recorded.
+- Run the checks selected for the task's verification level; do not interpret this general instruction as requiring every check for every change.
+- Check for regressions, security issues, stale state, races, unbounded caches, unnecessary work, and compatibility problems when relevant to the changed surface.
+- Re-run only the relevant verification after fixes. Do not rerun unrelated suites.
+- The task is complete only when its acceptance criteria are satisfied and the evidence is recorded at a level proportionate to the task.
 
 ### 5. Work safely across branches and worktrees
 
