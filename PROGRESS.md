@@ -1125,20 +1125,34 @@ The browser's halves are the page's own: `__piPerf.summary()` prints
 
 - `node_modules/.bin/tsc --noEmit`: clean at every commit.
 - `lib/git/*.test.mjs` (the suites, including the ported Branchshift TS suites):
-  172 pass, 0 fail.
+  172 pass, 0 fail; with `lib/git-changes*.test.mjs` and `app/api/git/**` added,
+  221 pass, 0 fail.
 - `components/FileViewer*.test.mjs components/code-editor*.test.mjs
-  lib/editor/*.test.mjs lib/perf-marks.test.mjs`: 87 tests, 86 pass.
+  lib/editor/*.test.mjs lib/perf-marks.test.mjs`: 87 tests, 86 pass (the one
+  failure is `FileViewer.toc`, pre-existing).
 - the file area, one concurrency-limited run: `components/FileExplorer*.test.mjs
   lib/file-*.test.mjs lib/git-changes*.test.mjs lib/git/*.test.mjs
   app/api/files/*.test.mjs` — 375 pass, 0 fail.
 - `eslint` on the files this task touched: 0 errors.
+- **the full suite, `npm test`, on the final tree and on the base commit, in the
+  same environment (this worktree, a detached worktree of `5f9bace1` sharing the
+  same `node_modules`, the same Node):**
+
+  | tree | tests | pass | fail | wall |
+  | --- | --- | --- | --- | --- |
+  | base `5f9bace1` | 5718 | 5680 | 37 | 93 s |
+  | this branch | 5792 | 5754 | 37 | 90 s |
+
+  74 tests added, all passing, and the failing **set** is byte-identical between
+  the two runs — the same 16 files, the same counts (listed below). The suite's
+  exit is 1 on both.
 
 ## The gates that caught this task's own regressions
 
 The full suite ran against the final tree and against the base commit in the same
-environment: base `5f9bace1` 5718 tests / 37 fail, this branch 5789 tests /
-39 fail. The 71 tests this branch adds pass; the two extra failures were this
-branch's, and both are fixed.
+environment. It caught four regressions of this task, all four fixed; the last
+one was a performance regression the suite itself made visible (93 s → 50 min →
+90 s), and it is the reason the memo rules are written down.
 
 - `app/api/git/execute/route.test.mjs` — *"the project folder is validated, and a
   folder outside the allowed roots yields `REPO_NOT_FOUND`"* expected 200 once the
@@ -1172,6 +1186,16 @@ branch's, and both are fixed.
   words — and the sentinel stopped seeing them, which is the point of a sentinel.
   Fixed by putting the literal `t("files.listTimeout")` back at the point the
   error is shown (`3e3ff8b6`), with a note saying why the words live there.
+- **the suite's wall clock: 93 s → 50 minutes.** Removing the negative caching
+  left every Git command on a non-repository folder re-running a discovery — a
+  readdir and, outside a work tree, a probe per child. The suite is a stand-in for
+  a chatty client: it saturated the machine, a watcher test in a different file
+  spent 8 s waiting for a filesystem event, and a leaked stream kept the runner
+  alive. Fixed by splitting the two answers (`6280bbe2`): a folder's **child
+  checkouts** are a list with a 2 s memo, the folder's **own** status is a
+  per-command answer that is never cached as a refusal. Measured with the `git`
+  shim: 6 commands on a folder of 15 plain children, **39 processes → 6**; the
+  suite is back to 90 s with the failing set identical to the base's.
 
 ## Measurements, after the correctness fixes
 
@@ -1182,27 +1206,33 @@ with one, and the cold snapshot of 109 branches 966 ms across 73 `git` processes
 
 ## Known failures that were here first
 
-Reproduced on the base commit `5f9bace1` (a detached worktree at that commit, the
-same `node_modules`, the same Node):
+The full suite's failing set on this branch is the base commit's set, file for
+file and count for count (37 failures in 16 files, verified in a detached worktree
+of `5f9bace1` with the same `node_modules` and the same Node, in the full run and
+in isolation):
 
-- `components/SideChatIcon.test.mjs` — *"one side-chat glyph, drawn once and
-  imported everywhere"*.
-- `hooks/usePopTransition.test.mjs` — *"the popups route through the hook, and
-  keep their node only while closing"*.
-- `lib/composer-panel-placement.test.mjs` — *"every composer menu goes through the
-  helper"* and *"a server render falls back to the plain anchoring"* (2).
-- `components/ModelSelector.test.mjs` — *"the composer's picker hangs from its own
-  button, never at a fixed viewport box"*.
-- `components/SessionSidebar.project-row.test.mjs` — *"the composer's project chip
-  is only on a new-session composer"*.
-- `components/SessionSidebar.test.mjs` — *"a project's sessions are pinned through
-  the server's state, not this browser (S2)"*.
+- `components/ChatInput.composer-row.test.mjs` (10), `components/ChatInput.test.mjs`
+  (6), `components/ChatInput.composer-expand.test.mjs` (3),
+  `components/ChatInput.streaming-thinking.test.mjs` (2),
+  `components/ChatInput.compaction.test.mjs` (2),
+  `components/ChatInput.automation.test.mjs` (2),
+  `components/ChatInput.mobile-thinking-menu.test.mjs` (1) — 26 in total, the
+  composer's source-shape assertions. This branch touches no composer file.
+- `lib/composer-panel-placement.test.mjs` (2), `components/MobilePwaLayout.test.mjs`
+  (2), `components/ModelSelector.test.mjs` (1), `components/SessionSidebar.test.mjs`
+  (1), `components/SessionSidebar.project-row.test.mjs` (1),
+  `components/SideChatIcon.test.mjs` (1), `hooks/usePopTransition.test.mjs` (1),
+  `components/CostRouting.wiring.test.mjs` (1),
+  `components/FileViewer.toc.test.mjs` (1).
 
-  None of these seven files is one this task changed, and all seven fail on the
-  base commit in isolation as well as in the full run. The first full run of this
-  branch was read from the tail of the output and reported five failures; the tail
-  cut three of the seven — the totals below are from a run captured whole.
+  None of these files is one this task changed.
 
+- `app/api/auth/api-key/[provider]/route.test.mjs` — one run failed it with
+  `ENOTEMPTY: rmdir '/var/folders/…/pi-web-api-key-route-…'`: its own `after()`
+  teardown racing an in-flight credential write. It passes 3/3 in isolation on this
+  branch, with and without the provider environment this shell exports, and it
+  passed the run whose other failure set matched the base. Load-race flake, in code
+  this branch does not touch.
 - `components/FileViewer.toc.test.mjs` — *"the bar opens from the toolbar's
   corner, and closes from its own"* asserts a `file-toc-disc${foldable …}` class
   template the source has not contained since the level-indentation work
