@@ -1,3 +1,61 @@
+# PLAN — merged: `wt/fix-md-all-in-one` into `test-merge/test-merge-pi-desk-main`
+Target `test-merge/test-merge-pi-desk-main` at `d9c8a6ad` ("merge don't auto reload git view and file
+list"), source `wt/fix-md-all-in-one` at `ae3722c0` ("docs(markdown): the parity rules, the chords
+measured in Monaco, and the E2E that checks them"). The two met at `3530c3d0` ("docs(progress): the
+fast-forward merge of the stream readiness branch"): **3 commits in, 2 out**, 28 files, 8 130
+insertions, 250 deletions — 5 726 of the insertions is the imported upstream scenario fixture, so the
+behaviour itself is ~2 400 lines in nine files.
+Scope: bring the Markdown All in One parity work into the target — the reference suite running in this
+repo as a scored gate, and the list/table/TOC/slug/link behaviour it measured — on top of the target's
+kept-mounted Git view and file list, the one diff layout, Find and Replace, workspace search, AI
+Merge's refusals and the composer's `+` menu.
+**Level 1 — Routine** (`docs/merge-verification.md`): one pure layer (`lib/editor/markdown`), its
+harness, its tests, its docs, seven i18n strings and two npm scripts. No shared runtime, no session
+lifecycle, no persistence, no dependency or lockfile move, no CSS, no security boundary.
+
+## Acceptance criteria
+1. **Clean merge, both sides intact.** `git merge-tree --write-tree` and `git merge --no-ff` reported
+   no conflict; `git diff --check` is clean. The overlap is four journal files and the three locale
+   files, and no code file is touched by both branches: the target's `files.refreshList` line and the
+   incoming's nine `markdown.command.*` lines land in the same three files, in disjoint hunks.
+   Status: verified.
+2. **The parity gate scores on the merged tree.** `node scripts/markdown-compat-report.mjs`: 305
+   upstream scenarios, **294 pass, 0 fail**, 2 scored as intentional differences, 11 not
+   representable — the source's table reproduced line for line. Status: verified.
+3. **The fork's editor architecture survives.** The pure layer stays Monaco-free (no `monaco`
+   reference in `lib/editor/markdown/*.ts` outside `bridge.ts`/`keybindings.ts`), every command is
+   one `applyResult`, the registration gates stand, and the upstream harness is read only by
+   `scripts/markdown-compat-report.mjs` and `upstream/upstream-compat.test.mjs` — nothing in `app/`,
+   `components/` or `hooks/` imports it, so the app bundle does not grow by a fixture.
+   Status: verified.
+4. **i18n is complete.** The 36 `markdown.command.*` keys the code asks for exist in `en`, `zh-CN`
+   and `zh-TW`, with no key defined and unused, and `components/MarkdownEditorIntegration.test.mjs`
+   (which asserts every title key has words) passes. Status: verified.
+5. **Behaviour measured in the real editor, not only in the pure layer.**
+   `node e2e/markdown-commands.mjs` passes on the merged tree — Tab renesting with renumbering,
+   Shift+Tab, Cmd+Enter insert-below, the move-with-renumbering command, Backspace at a marker, and
+   one keystroke undoing a split and its renumbering. Status: verified.
+6. **Quality gates.** `tsc --noEmit` exit 0; `npm run lint` (0 errors); `npm run check:deps` exit 0;
+   the markdown suites 510 tests / 0 fail / 11 skipped, and the callers-and-guards run 232 tests /
+   0 fail. Status: verified.
+7. **Nothing the target built since `3530c3d0` is reverted.** The kept-mounted panels, the read rule,
+   the git snapshot wiring and their tests are untouched by the merge — the staged diff is exactly
+   the source's 28-file delta, with no target line removed. Status: verified.
+
+## Deliberate scope, kept as the source recorded it
+- The rectangular table padding stays (scored as an intentional difference), as does the
+  `zola` slugify mode and `toc.omittedFromToc` as **not representable** — printed by the report, so
+  the parity number cannot hide them. They stay in `BLOCKERS.md` as limits, not open work.
+- Move/copy-line commands ship **without a default chord**; the measured reason (Monaco registers an
+  `addAction` keybinding under the built-in's weight, and `alt+up`/`alt+down` are the suggestion
+  widget's own navigation) is in `DECISIONS.md` and asserted both ways by the E2E.
+
+## Journal layout
+The incoming branch appended its task sections at the **end** of `PLAN.md`, `PROGRESS.md`,
+`DECISIONS.md` and `BLOCKERS.md`; this branch prepends. Nothing was dropped and nothing was
+reshuffled. The incoming task's notes are: `PLAN.md:1094`, `PROGRESS.md:3328`,
+`DECISIONS.md:2360` onward, `BLOCKERS.md:678` and `:696`.
+
 # PLAN — merged: `wt/dont-auto-reload-filelist-gitview` into `test-merge/test-merge-pi-desk-main`
 
 Target `test-merge/test-merge-pi-desk-main` at `3530c3d0`, source `wt/dont-auto-reload-filelist-gitview`
@@ -1090,3 +1148,40 @@ empty string renders **no element**, which is React's own advice.
 components/MarkdownBody.test.mjs lib/markdown.test.mjs
 components/fork-extractions.test.mjs` → **245/245** · `node e2e/markdown-preview-stability.mjs`
 PASS · `node e2e/ayu-theme.mjs` PASS (the fixture is shared).
+
+## Markdown All in One: parity with `yzhang-gh/vscode-markdown` (2026-02, `wt/fix-md-all-in-one`)
+
+Base `3530c3d0`. The plan's arbiter is the upstream suite itself, imported into
+this repository, so "equivalent" is a measured number and not an argument.
+
+Acceptance criteria and their state:
+
+1. **Both implementations understood** — done: the upstream `listEditing.ts`,
+   `formatting.ts`, `tableFormatter.ts`, `toc.ts`, `util/slugify.ts` and their test
+   suites, against this app's `lib/editor/markdown/*`.
+2. **Upstream's behavioural tests available here** — done:
+   `scripts/import-upstream-markdown-tests.mjs` (with `--check` for drift) and
+   `lib/editor/markdown/upstream/upstream-scenarios.mjs` (120 editor scenarios,
+   44 slugify cases, 140 link cases).
+3. **A differential compatibility suite** — done: `upstream-compat.test.mjs` runs
+   every scenario through the real command layer and the buffer editor;
+   `scripts/markdown-compat-report.mjs` prints the table and the failures.
+4. **List editing prioritised** — done: 22 + 4 fallback + 29 renumbering scenarios
+   pass, including Enter, Tab, Backspace, outdent-to-top, move/copy lines and the
+   renumbering that follows each.
+5. **Every feature audited** — done: formatting 17/17, blockquotes 4/4, tables
+   24/24 (1 intentional difference), TOC 20/21 (1 not representable), slugify
+   34/44 (10 = the `zola` mode this app does not ship), link recognition 140/140.
+6. **Monaco behaviour verified in the browser** — `e2e/markdown-commands.mjs` plus
+   the ink/theme suites, run against the merged tree; results in PROGRESS.md.
+7. **Architecture preserved** — done: the pure layer stays Monaco-free, one command
+   is one `executeEdits`, the registration gates and the i18n key set are intact
+   (the integration test asserts every title key has words).
+8. **Quality gates** — `npm test`, `tsc --noEmit`, `npm run lint`, the e2e suite;
+   results in PROGRESS.md.
+9. **Review, commit, push to `fix/agent-stream-readiness-liveness`** — the last
+   step of the task.
+
+Deliberate scope decisions: the rectangular table padding is kept (scored as an
+intentional difference); the `zola` slugify mode and `toc.omittedFromToc` are
+recorded as gaps, not silently skipped.

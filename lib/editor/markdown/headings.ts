@@ -13,7 +13,7 @@
  */
 
 import { lineText, type CommandResult, type MarkdownDocument, type TextEdit, type TextRange, position, range } from "./document.ts";
-import { createSlugUniqueFilter, inlineToPlainText, type SlugifyMode } from "./slugify.ts";
+import { createSlugUniqueFilter, inlineToPlainText, linkReferenceLabels, type SlugifyMode } from "./slugify.ts";
 
 const ATX = /^ {0,3}(#{1,6})(.*)$/;
 const ATX_HEAD = /^ {0,3}#{1,6}(?: |\t|$)/;
@@ -122,6 +122,9 @@ function blankUnclosedFence(lines: string[]): void {
 export function collectHeadings(text: string, options: { slugifyMode?: SlugifyMode; respectOmitComments?: boolean } = {}): Heading[] {
   const { slugifyMode = "github", respectOmitComments = true } = options;
   const lines = normalizeForHeadings(text);
+  // The document's own `[label]: url` definitions: a reference link in a heading
+  // resolves to its text only when the label exists, and the anchor follows.
+  const references = linkReferenceLabels(text);
   const uniqueSlug = createSlugUniqueFilter(slugifyMode);
   const headings: Heading[] = [];
   for (let line = 0; line < lines.length; line += 1) {
@@ -136,8 +139,8 @@ export function collectHeadings(text: string, options: { slugifyMode?: SlugifyMo
       rawContent,
       line,
       canInToc: !omitted,
-      slug: uniqueSlug(rawContent),
-      visibleText: linkText(rawContent),
+      slug: uniqueSlug(rawContent, references),
+      visibleText: linkText(rawContent, references),
     });
   }
   return headings;
@@ -152,19 +155,34 @@ export function collectHeadings(text: string, options: { slugifyMode?: SlugifyMo
  * bold. A code span is kept as written, because its backticks are part of what
  * the reader sees.
  */
-export function linkText(raw: string): string {
+export function linkText(raw: string, references?: ReadonlySet<string>): string {
   let out = raw;
   out = out.replace(/<!--[\s\S]*?-->/g, "");
   out = out.replace(/<\/?[A-Za-z][^>]*>/g, "");
   out = out.replace(/!\[[^\]]*\]\((?:[^()\s]|\([^()]*\)|\\[^])*\)/g, "");
   out = out.replace(/\[([^\]]*)\]\((?:[^()\s]|\([^()]*\)|\\[^])*\)/g, "$1");
-  out = out.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1");
+  // A reference link resolves only when the document defines the label; an
+  // undefined one stays the text it is written with.
+  out = out.replace(/\[([^\]]*)\]\[([^\]]*)\]/g, (all, body, ref) => {
+    const key = (ref.trim() === "" ? body : ref).trim().toLowerCase().replace(/\s+/g, " ");
+    return references && references.has(key) ? body : all;
+  });
   out = out.replace(/<((?:https?|mailto|ftp):[^>\s]*)>/g, "$1");
+  // A backslash that stops a closing `###` from closing, or a `*` from emphasising,
+  // is punctuation the reader never sees: the engine consumes it, and so does the
+  // label. Keeping it would show the escape in the table of contents.
+  out = out.replace(/\\([\\`*_{}\[\]()#+\-.!|~])/g, "$1");
   out = out.replace(/\s+/g, " ");
   // Code spans carry their own backticks; escaping them would show the escapes.
+  // Only what would break the surrounding `[…](…)` is escaped. The reference
+  // escapes the brackets and leaves the emphasis marks alone, so a heading of
+  // `**bold**` arrives in the table of contents bold, and a reference link
+  // `[text][label]` arrives as the text it is written with, brackets and all:
+  // resolving it needs the reference map, and a TOC that resolves what the
+  // document does not is worse than one that quotes it.
   return out
     .split(/(`+[^`\n]*`+)/g)
-    .map((part, index) => (index % 2 === 1 ? part : part.replace(/[&*<>[\]\\_`]/g, "\\$&")))
+    .map((part, index) => (index % 2 === 1 ? part : part.replace(/[[\]\\]/g, "\\$&")))
     .join("");
 }
 
@@ -189,7 +207,10 @@ const SECTION_NUMBER_BARE = /^(\s{0,3})((?:\d{1,9}\.)* )?(.*)/;
  * existing prefix is replaced rather than inserted.
  */
 export function addSectionNumbers(doc: MarkdownDocument, levels: [number, number] = [1, 6]): CommandResult {
-  const headings = tocHeadings(collectHeadings(doc.lines.join("\n"), { respectOmitComments: false }), levels);
+  // The reference numbers the headings its table of contents would list, so a
+  // heading marked `<!-- omit in toc -->` is skipped AND takes no number: the
+  // section after it keeps the count it would have had.
+  const headings = tocHeadings(collectHeadings(doc.lines.join("\n"), { respectOmitComments: true }), levels);
   if (headings.length === 0) return { edits: [], selections: [] };
   const startDepth = Math.max(levels[0], Math.min(...headings.map((heading) => heading.level)));
   const counters = [0, 0, 0, 0, 0, 0];

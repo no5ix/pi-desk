@@ -22,9 +22,9 @@
 import {
   applyEdits,
   caret,
-  comparePositions,
   createDocument,
   lineText,
+  normalizeEdits,
   position,
   range,
   type CommandResult,
@@ -234,9 +234,13 @@ export function continuationOnEnter(
     if (parsed.quoteDepth === 0 && item.markerStart > 0) {
       const size = indentationUnit(doc, at.line, settings, tabSize);
       const remove = Math.min(size, item.markerStart);
+      // The caret follows the text out: the line is `remove` characters shorter,
+      // and a caret past its end sits at its end, which is how the editor places
+      // a caret when the line under it shrinks.
+      const column = Math.min(Math.max(0, at.column - remove), Math.max(0, line.length - remove));
       return {
         edits: [{ range: range(position(at.line, 0), position(at.line, remove)), text: "" }],
-        selections: [caret(at.line, Math.max(0, at.column - remove))],
+        selections: [caret(at.line, column)],
       };
     }
     if (item.checkbox) {
@@ -273,7 +277,7 @@ export function continuationOnEnter(
     const edits: TextEdit[] = [{ range: range(at, at), text: `\n${prefix}` }];
     const result: CommandResult = { edits, selections: [caret(at.line + 1, prefix.length)] };
     if (item.number !== null) {
-      result.edits.push(...renumberOrderedEdits(doc, edits, at.line + 1, settings));
+      result.edits = renumberedCommandEdits(doc, edits, at.line + 1, settings);
     }
     return result;
   }
@@ -334,8 +338,39 @@ export function insertLineInsideItem(
 }
 
 /**
+ * Cmd+Enter: an empty item below the caret's line, with that line's marker,
+ * number and (emptied) task box. The caret lands where the text starts.
+ *
+ * This is the reference's `onCtrlEnterKey`: the key break goes at the end of
+ * the line, so the item the reader is on is not split and the new item is
+ * theirs to fill in.
+ */
+export function insertItemBelow(
+  doc: MarkdownDocument,
+  at: TextPosition,
+  settings: MarkdownEditingSettings,
+): CommandResult | null {
+  if (!settings.listContinuation) return null;
+  if (isInsideFence(doc, at.line)) return null;
+  const item = parseLine(lineText(doc, at.line)).item;
+  if (!item) return null;
+  const prefix = nextItemPrefix(item, settings);
+  const end = position(at.line, lineText(doc, at.line).length);
+  const edits: TextEdit[] = [{ range: range(end, end), text: `\n${prefix}` }];
+  const result: CommandResult = { edits, selections: [caret(at.line + 1, prefix.length)] };
+  if (item.number !== null) {
+    result.edits = renumberedCommandEdits(doc, edits, at.line + 1, settings);
+  }
+  return result;
+}
+
+/**
  * Cmd+Enter: an empty item above the current line, with the current line's
  * indentation, quote and marker. The caret lands in the new item.
+ *
+ * A this-app addition: the reference's Cmd+Enter works below (see
+ * `insertItemBelow`), and that is the key. This command has no chord, and the
+ * palette is where it lives.
  */
 export function insertItemAbove(
   doc: MarkdownDocument,
@@ -371,24 +406,35 @@ export function backspaceOnListLine(
   if (!item) return null;
   const afterMarker = `${item.indent}${item.quote}${item.marker}${item.spacing}`.length;
   const afterCheckbox = afterMarker + (item.checkbox ? item.checkbox.length : 0);
+  // The reference's boundary is a marker and ONE space (`^([-+*]|[0-9]+[.)]) $`),
+  // and a task box and one space. A marker with two spaces after it is prose with
+  // a dash in front of it as far as that command is concerned, and the key is the
+  // plain delete: the reader removes one space, not the item. A CJK enumeration
+  // marker is written without a space, so it keeps its own boundary.
+  const markerBoundary = item.spacing === " " || (item.delimiter === "、" && item.spacing.length <= 1);
+  const checkboxBoundary = item.checkbox !== null && /^\[[ xX]\] $/.test(item.checkbox);
 
-  if (item.checkbox && at.column === afterCheckbox) {
+  if (item.checkbox && checkboxBoundary && at.column === afterCheckbox) {
     const from = at.column - item.checkbox.length;
     return {
       edits: [{ range: range(position(at.line, from), position(at.line, at.column)), text: "" }],
       selections: [caret(at.line, from)],
     };
   }
-  if (at.column !== afterMarker) return null;
+  if (!markerBoundary || at.column !== afterMarker) return null;
   if (parsed.quoteDepth === 0 && item.markerStart > 0) {
     const size = indentationUnit(doc, at.line, settings, tabSize);
     const remove = Math.min(size, item.markerStart);
+    // The reference outdents the line and renumbers the list it sits in.
+    const edits = [{ range: range(position(at.line, 0), position(at.line, remove)), text: "" }];
     return {
-      edits: [{ range: range(position(at.line, 0), position(at.line, remove)), text: "" }],
+      edits: renumberedCommandEdits(doc, edits, at.line, settings),
       selections: [caret(at.line, Math.max(0, at.column - remove))],
     };
   }
-  // The marker becomes spaces, so the item's text keeps its column.
+  // The marker becomes spaces, so the item's text keeps its column. The reference
+  // does not renumber here: the line is no longer an item, and the numbers below
+  // it belong to a list that has not lost a member.
   return {
     edits: [{ range: range(position(at.line, 0), position(at.line, at.column)), text: " ".repeat(at.column) }],
     selections: [caret(at.line, at.column)],
@@ -434,29 +480,122 @@ export function indentListLines(
     : selection.end.line;
 
   const edits: TextEdit[] = [];
+  /** How far each edited line moves, so a caret on a line that was not touched stays. */
+  const widths = new Map<number, number>();
   for (let line = startLine; line <= lastLine; line += 1) {
     const text = lineText(doc, line);
     if (direction === "in") {
-      if (text.trim() === "") continue;
+      // The reference indents every line of the range that has any text at all:
+      // a line of spaces is text, and a nested block stays a nested block.
+      if (text.length === 0) continue;
       edits.push({ range: range(position(line, 0), position(line, 0)), text: " ".repeat(size) });
+      widths.set(line, size);
       continue;
     }
     const remove = Math.min(size, leadingWhitespaceLength(text));
     if (remove <= 0) continue;
     edits.push({ range: range(position(line, 0), position(line, remove)), text: "" });
+    widths.set(line, -remove);
   }
   if (edits.length === 0) return null;
 
-  const delta = direction === "in" ? size : -size;
-  const shift = (at: TextPosition): TextPosition =>
-    ({ line: at.line, column: at.column === 0 && delta < 0 ? 0 : Math.max(0, at.column + delta) });
+  // A caret moves by the width of the line it sits on. The reference's indent
+  // and outdent touch only the range's lines, and a selection that ends on a
+  // line outside them keeps that end exactly where it was.
+  const shift = (at: TextPosition): TextPosition => {
+    const width = widths.get(at.line) ?? 0;
+    if (width === 0) return at;
+    return { line: at.line, column: at.column === 0 && width < 0 ? 0 : Math.max(0, at.column + width) };
+  };
   const moved = selections.map((state) => ({
     selection: range(shift(state.selection.start), shift(state.selection.end)),
     active: shift(state.active),
   }));
 
   const result: CommandResult = { edits, selections: moved };
-  result.edits.push(...renumberOrderedEdits(doc, result.edits, startLine, settings));
+  result.edits = renumberedCommandEdits(doc, result.edits, startLine, settings);
+  return result;
+}
+
+/**
+ * Move, or copy, the selection's whole lines — and renumber the ordered items,
+ * which is the half that makes a moved item land in the right place.
+ *
+ * The reference runs the editor's move (or copy) and then its `fixMarker`; the
+ * marker fix is asked to join the move's undo element, so the reader's Cmd+Z
+ * undoes the move and the numbers together. This app says the same thing in one
+ * edit list: one `executeEdits`, one undo step.
+ *
+ * With several carets the answer is `null` and the editor's own action runs:
+ * moving several blocks at once is the editor's problem, and its answer is the
+ * one the reader knows.
+ */
+export function moveLines(
+  doc: MarkdownDocument,
+  selections: readonly CursorState[],
+  direction: "up" | "down",
+  copy: boolean,
+  settings: MarkdownEditingSettings,
+): CommandResult | null {
+  if (!settings.autoRenumber) return null;
+  if (selections.length !== 1) return null;
+  const lines = doc.lines;
+  const state = selections[0];
+  const first = state.selection.start.line;
+  let last = state.selection.end.line;
+  if (last > first && state.selection.end.column === 0) last -= 1;
+  if (first < 0 || last >= lines.length) return null;
+  // A block at the edge of the document has nowhere to go, and the editor's own
+  // action does the same nothing.
+  if (direction === "up" && first === 0) return null;
+  if (direction === "down" && last === lines.length - 1) return null;
+
+  const block = lines.slice(first, last + 1);
+  const blockText = `${block.join("\n")}\n`;
+  const edits: TextEdit[] = [];
+  let lineShift = 0;
+  if (copy) {
+    if (direction === "up") {
+      edits.push({ range: range(position(first, 0), position(first, 0)), text: blockText });
+      lineShift = 0;
+    } else {
+      edits.push({ range: range(position(last + 1, 0), position(last + 1, 0)), text: blockText });
+      lineShift = 1;
+    }
+  } else {
+    // One edit for the whole move: the line the block passes, and the block, in
+    // the order they end up in. Two edits (delete here, insert there) cannot
+    // describe a block at the document's edge, where there is no line break
+    // after the block to delete.
+    if (direction === "up") {
+      const above = lines[first - 1];
+      edits.push({
+        range: range(position(first - 1, 0), position(last, lines[last].length)),
+        text: `${block.join("\n")}\n${above}`,
+      });
+      lineShift = -1;
+    } else {
+      const below = lines[last + 1];
+      edits.push({
+        range: range(position(first, 0), position(last + 1, lines[last + 1].length)),
+        text: `${below}\n${block.join("\n")}`,
+      });
+      lineShift = 1;
+    }
+  }
+
+  const moved = selections.map((caret) => {
+    const shift = (at: TextPosition): TextPosition => ({ line: at.line + lineShift, column: at.column });
+    return { selection: range(shift(caret.selection.start), shift(caret.selection.end)), active: shift(caret.active) };
+  });
+
+  // The renumbering starts at the item the caret ended up on. A move down
+  // starts one line earlier, so the item the block leapfrogged is numbered too.
+  const fromLine = direction === "down" && !copy
+    ? Math.max(0, moved[0]!.selection.start.line - 1)
+    : moved[0]!.selection.start.line;
+  const result: CommandResult = { edits, selections: moved };
+  result.edits = renumberedCommandEdits(doc, edits, fromLine, settings);
   return result;
 }
 
@@ -489,101 +628,68 @@ function leadingWhitespaceLength(text: string): number {
   return (/^[ \t]*/.exec(text)?.[0] ?? "").length;
 }
 
-/** A working copy of the document, so renumbering sees the fixes it has made. */
+/**
+ * The document as the renumbering sees it: the text after the command's own
+ * edits, mutable line by line.
+ */
 class WorkingLines {
   readonly lines: string[];
-  /**
-   * Which line of the original document each working line came from. A replayed
-   * edit that splits a line leaves its pieces on one original line, so the
-   * renumbering reports its edits in the coordinates the editor will apply —
-   * otherwise an inserted item shifts every number below it by one line.
-   */
-  readonly source: number[];
 
-  constructor(doc: MarkdownDocument) {
-    this.lines = [...doc.lines];
-    this.source = doc.lines.map((_, line) => line);
+  constructor(lines: readonly string[]) {
+    this.lines = [...lines];
   }
 
   text(line: number): string {
     return this.lines[line] ?? "";
   }
 
-  /** The document line a working line stands for, or -1 for a line only the replay created. */
-  originalOf(line: number): number {
-    return this.source[line] ?? -1;
-  }
-
-  private write(lines: string[], sources: number[], at: number, count: number): void {
-    this.lines.splice(at, count, ...lines);
-    this.source.splice(at, count, ...sources);
-  }
-
-  replace(line: number, from: number, to: number, text: string): void {
-    const current = this.text(line);
-    const joined = current.slice(0, from) + text + current.slice(to);
-    if (!joined.includes("\n")) {
-      this.lines[line] = joined;
-      return;
-    }
-    // A replacement that carries newlines splits the line, so the working copy
-    // keeps the line numbers the renumbering walks. An empty last piece is the
-    // line's end, not a new empty line at the document's end.
-    const pieces = joined.split("\n");
-    if (pieces.length > 1 && pieces[pieces.length - 1] === "") pieces.pop();
-    // The first piece is the original line; the rest are lines the replay created.
-    this.write(pieces, pieces.map((_, index) => (index === 0 ? line : -1)), line, 1);
-  }
-
-  /** A replayed edit that spans lines: its text replaces the whole range. */
-  replaceRange(startLine: number, endLine: number, text: string, tail: string): void {
-    const joined = [this.text(startLine).slice(0, 0), text, tail].join("\n");
-    const pieces = joined.split("\n");
-    if (pieces.length > 1 && pieces[pieces.length - 1] === "") pieces.pop();
-    this.write(pieces, pieces.map((_, index) => (index === 0 ? startLine : -1)), startLine, endLine - startLine + 1);
+  set(line: number, text: string): void {
+    this.lines[line] = text;
   }
 }
 
 /**
- * Renumber the ordered items from `fromLine` down, the reference's way: find the
- * next ordered item, look up for the sibling at the same indentation and follow
- * it, and stop at a heading, at a blank line whose successor is unindented, or
- * at the document's end.
+ * Renumber the ordered items below the one the command acted on.
+ *
+ * The rule the reader depends on: a number always continues its parent list, so
+ * inserting an item in a nested list yields `1.` and every following sibling
+ * keeps its sequence — in the source, numbers are sequence markers, not labels.
+ * The walk mirrors the reference:
+ *
+ * - The item under the caret is the walk's start; the item it continues is the
+ *   nearest ordered item above at the same indentation, whose number plus one is
+ *   the next. A sibling list, a bullet list, and a heading all stop the walk.
+ * - A line indented less than three spaces that carries no item also stops it:
+ *   that is the end of the list, and prose does not get renumbered.
+ * - A list closed by a blank line stops it, and so does a code fence: renumbering
+ *   into a fenced block rewrites code.
+ * - With `orderedListMarker = "one"`, every item keeps the literal `1.`.
+ *
+ * The numbers are decided on the text AFTER the command's own edits — an inserted
+ * item is in the list the walk follows — and the fixes are turned back into edits
+ * by diffing that text against the command's text. Every fix therefore lands on
+ * the line it belongs to, including a copied item's line, which no position in
+ * the original document names. One command, one edit list, one undo step.
  */
-export function renumberOrderedEdits(
+export function renumberedCommandEdits(
   doc: MarkdownDocument,
   pending: readonly TextEdit[],
   fromLine: number,
   settings: MarkdownEditingSettings,
 ): TextEdit[] {
-  if (!settings.autoRenumber || settings.orderedListMarker === "one") return [];
+  if (!settings.autoRenumber || settings.orderedListMarker === "one") return [...pending];
 
-  const work = new WorkingLines(doc);
-  // Replay the command's own edits first: the item the command just inserted is
-  // part of the list the renumbering has to follow.
-  for (const edit of [...pending].sort((a, b) => comparePositions(a.range.start, b.range.start))) {
-    const { start, end } = edit.range;
-    if (start.line === end.line) {
-      work.replace(start.line, start.column, end.column, edit.text);
-      continue;
-    }
-    // A multi-line edit rewrites the lines its text spans.
-    work.replaceRange(start.line, end.line, edit.text, work.text(end.line).slice(end.column));
-  }
+  // The text the command is about to write, as lines: the renumbering walks it,
+  // and the diff at the end is taken against the document the command read.
+  const after = createDocument(applyEdits(doc, normalizeEdits(doc, pending)));
+  const work = new WorkingLines(after.lines);
+  const base = after.lines;
+  const inside = fencedLineFlags(after);
 
-  const inside = fencedLineFlags(doc);
-  const edits: TextEdit[] = [];
-  let line = Math.max(0, fromLine);
+  let line = fromLine;
   while (line < work.lines.length) {
     const target = findNextOrderedLine(work, line, inside);
     if (target < 0) break;
-    // A line the replay created has no document line to edit; its number is the
-    // one the command just wrote.
-    const original = work.originalOf(target);
-    if (original < 0) {
-      line = target + 1;
-      continue;
-    }
     const parsed = parseLine(work.text(target));
     const item = parsed.item;
     if (!item || item.number === null) break;
@@ -592,11 +698,15 @@ export function renumberOrderedEdits(
     const markerGroupLength = (item.number + item.delimiter + item.spacing).length;
     if (fixed !== item.number) {
       const spacing = " ".repeat(Math.max(1, markerGroupLength - (fixed + item.delimiter).length));
-      const replacement = `${fixed}${item.delimiter}${spacing}`;
-      const from = item.markerStart;
-      const to = item.markerStart + markerGroupLength;
-      edits.push({ range: range(position(original, from), position(original, to)), text: replacement });
-      work.replace(target, from, to, replacement);
+      // Only the marker group is rewritten: the checkbox, the text, and the
+      // spacing the document chose stay as they are.
+      const markerStart = item.markerStart;
+      work.set(
+        target,
+        work.text(target).slice(0, markerStart)
+          + `${fixed}${item.delimiter}${spacing}`
+          + work.text(target).slice(markerStart + markerGroupLength),
+      );
     }
     line = target + 1;
     // Walk to the next ordered item; a blank line whose successor is unindented
@@ -608,11 +718,76 @@ export function renumberOrderedEdits(
         && text.trim() !== ""
         && !/^( {3,}|\t)/.test(text)
         && parseLine(text).quoteDepth === 0;
-      if (closesList) return edits;
+      if (closesList) break;
       line += 1;
     }
   }
-  return edits;
+
+  // Nothing to fix: hand the command's own edits back untouched.
+  if (work.lines.join("\n") === base.join("\n")) return [...pending];
+  // The command's edits and the numbering fixes become ONE list: the difference
+  // between the document and the finished text. That is why a copied item's
+  // number can be fixed at all — its line exists only after the command's edit,
+  // so no position in the document names it — and why the command stays a single
+  // undo step.
+  return textDiffEdits(doc.lines, work.lines);
+}
+
+/**
+ * The whole change of one command, as edits in the document's coordinates.
+ *
+ * The region between the two texts is trimmed at both ends, so an untouched
+ * prefix and suffix cost nothing. Inside it: when the line count is unchanged —
+ * a renumbering never adds or removes a line — each line is narrowed to the
+ * columns that differ, so a number becomes a three-character replace, not a line
+ * rewrite. When lines came or went, the region is one block replace: the command
+ * inserted an item, and the block is that item and the numbers it moved.
+ */
+function textDiffEdits(original: readonly string[], final: readonly string[]): TextEdit[] {
+  let prefix = 0;
+  while (prefix < original.length && prefix < final.length && original[prefix] === final[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < original.length - prefix
+    && suffix < final.length - prefix
+    && original[original.length - 1 - suffix] === final[final.length - 1 - suffix]
+  ) suffix += 1;
+  const regionEnd = original.length - suffix;
+  const finalEnd = final.length - suffix;
+  const before = original.slice(prefix, regionEnd);
+  const after = final.slice(prefix, finalEnd);
+  if (before.length === 0 && after.length === 0) return [];
+
+  if (before.length === after.length) {
+    const edits: TextEdit[] = [];
+    before.forEach((line, index) => {
+      const next = after[index];
+      if (line === next) return;
+      let head = 0;
+      while (head < line.length && head < next.length && line[head] === next[head]) head += 1;
+      let tail = 0;
+      while (
+        tail < line.length - head
+        && tail < next.length - head
+        && line[line.length - 1 - tail] === next[next.length - 1 - tail]
+      ) tail += 1;
+      const at = prefix + index;
+      edits.push({ range: range(position(at, head), position(at, line.length - tail)), text: next.slice(head, next.length - tail) });
+    });
+    return edits;
+  }
+
+  if (regionEnd >= original.length) {
+    // The region runs to the document's last line. Starting the range at the
+    // previous line's end takes the line break with it, so the text does not end
+    // with a newline it did not have.
+    const from = prefix > 0 ? position(prefix - 1, original[prefix - 1].length) : position(0, 0);
+    const to = position(original.length - 1, original[original.length - 1].length);
+    return [{ range: range(from, to), text: `${prefix > 0 ? "\n" : ""}${after.join("\n")}` }];
+  }
+  // The region is followed by a line, so its range ends at that line's start and
+  // the text carries the line break back.
+  return [{ range: range(position(prefix, 0), position(regionEnd, 0)), text: `${after.join("\n")}\n` }];
 }
 
 function findNextOrderedLine(work: WorkingLines, from: number, inside: boolean[]): number {
@@ -641,7 +816,14 @@ function lookUpwardForMarker(work: WorkingLines, line: number, currentIndent: nu
       if (currentIndent <= width + markerWidth) return Number(item.number) + 1;
       return 1;
     }
-    if (item) break; // a bullet sibling ends the walk
+    if (item) {
+      // A bullet ends the walk only when it sits at the current item's level or
+      // above it. A bullet deeper than the current item is one of its children,
+      // and the walk goes past it to find the sibling above.
+      const width = (item.indent + item.quote).replace(/\t/g, "    ").length;
+      if (currentIndent >= width) break;
+      continue;
+    }
     if (text.trim() !== "" && leadingWhitespaceLength(text) < 3) break;
   }
   return 1;
@@ -703,25 +885,35 @@ export function toggleListMarkers(
   }
   const result: CommandResult = { edits, selections: [...selections] };
   const startLine = selections[0]?.selection.start.line ?? 0;
-  result.edits.push(...renumberOrderedEdits(doc, result.edits, startLine, settings));
+  result.edits = renumberedCommandEdits(doc, result.edits, startLine, settings);
   return result;
 }
 
 /**
  * Check or uncheck the task boxes the selection touches. The first box decides
  * the direction, so a range of boxes lands in one state.
+ *
+ * A line a selection only brushes is left alone, both ways the selection can
+ * touch it: a range that ends at a line's start stops before that line, and a
+ * range that starts at a line's end began after it. That is the reference's
+ * rule, and it is why dragging through the middle of a list checks the items
+ * the finger really crossed.
  */
 export function toggleTaskList(doc: MarkdownDocument, selections: readonly CursorState[]): CommandResult {
   const edits: TextEdit[] = [];
   let makeChecked: boolean | null = null;
   const touched = new Set<number>();
   for (const state of selections) {
+    const multiLine = state.selection.start.line !== state.selection.end.line;
     for (let line = state.selection.start.line; line <= state.selection.end.line; line += 1) {
       if (touched.has(line)) continue;
       // A range that ends at a line's start does not name that line: the reader
       // selected up to it, not through it.
       if (state.selection.start.line !== state.selection.end.line && line === state.selection.end.line
         && state.selection.end.column === 0) continue;
+      // A range that starts at a line's end began after that line's text.
+      if (multiLine && line === state.selection.start.line
+        && state.selection.start.column >= lineText(doc, line).length) continue;
       if (line >= doc.lines.length) continue;
       touched.add(line);
       const match = TASK_BOX.exec(lineText(doc, line));

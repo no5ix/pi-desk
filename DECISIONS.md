@@ -1,3 +1,38 @@
+# DECISIONS — merged: `wt/fix-md-all-in-one` into `test-merge/test-merge-pi-desk-main`
+
+## Level 1, on the merge's shape, not on the diff's size
+8 130 insertions look like a Level 2 merge, and the number is the wrong thing to read: 5 726 of them
+are `lib/editor/markdown/upstream/upstream-scenarios.mjs`, generated data, and the human-written
+change is one pure layer plus its harness. Nothing shared is touched — no `lib/rpc-manager`, no
+session file, no persistence, no dependency, no lockfile (`sha256 88a2e68b…` on both sides), no CSS,
+no security boundary. Trade-off accepted: the full unit suite does not run, and in its place is the
+narrowest gate that can actually fail this feature — the imported reference suite, the layer's own
+suites, the fork-ownership/extraction guards, typecheck, lint, and the editor E2E.
+
+## The E2E ran, because it costs a bundle and not a build
+`e2e/markdown-commands.mjs` is self-contained: esbuild bundles the fixture and the script serves it on
+its own port, so it needs no `next build` and does not contend with a dev server's `.next/dev/lock`.
+For a change whose whole point is what Monaco does with the layer's answer — the Tab gate, the chord
+weights, the caret, one undo per command — a pure-layer run would have proved the arithmetic and
+nothing else, so it ran.
+
+## The journals are not reshuffled
+The incoming branch appended its sections to the end of `PLAN.md`/`PROGRESS.md`; this branch prepends.
+Moving the incoming sections up would have put a whole-file reshuffle into a merge commit whose diff
+reviewers read for code. Chosen: prepend the merge's section, keep both branches' text byte-identical,
+and name the incoming sections' line numbers at the top. Cost: the file reads newest-first except for
+the incoming task, which is findable by the pointer.
+
+## The reference's chords, kept where the editor cannot be beaten
+`shift+enter` and the old `cmd+enter`-inserts-above chord are dropped, and `cmd+enter` becomes
+insert-below — the reference's mapping. Move/copy-line commands ship with **no** chord: measured in
+Monaco, an `addAction` keybinding sits under `editor.action.moveLinesUpAction`, so `alt+up` never
+reaches the Markdown command, and winning the chord with `addCommand` would take `alt+up`/`alt+down`
+from the suggestion widget, which the registration gate cannot condition on (no context keys for "the
+widget is open"). A palette command that renumbers is honest; a chord that fails inside a popup is a
+trap — and the reference does not renumber on a line move at all, so the editor's own `alt+up` here
+already matches it.
+
 # DECISIONS — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
 
 1. **Level 1 — Routine, with no full suite and no fresh baseline.** The incoming is one product
@@ -2394,3 +2429,83 @@ Instrument added for the same reason: `getCursor()`, `getSelectionRange()` and
 `hasCommand(id)` on `CodeEditorHandle`. A scenario that cannot say what it selected,
 where the caret is and whether the command is registered cannot say what a key did —
 every one of the four findings above came from printing exactly those three things.
+
+## Renumbering emits a diff, not mapped coordinates (2026-02, Markdown parity)
+
+**Context.** Every Markdown command hands Monaco one edit list in the document's
+coordinates, because one `executeEdits` is one undo step. The numbering pass works
+on the text *after* the command's own edits, so its marker fixes are in that text's
+coordinates.
+
+**Decision.** Decide the numbers on the finished text, then diff that text against
+the document and emit the difference (`renumberedCommandEdits` → `textDiffEdits` in
+`lists.ts`). The diff is per line and narrowed to the columns that differ, so a
+number is still a three-character replace.
+
+**Alternatives considered.** (1) Map each working column back through the command's
+edits: works for an insert, breaks when the fix lands inside text the command
+inserted (a copied item's line has no document coordinates at all) and when it
+overlaps the command's own range (`normalizeEdits` keeps the first of an overlap, so
+the number silently stayed wrong). (2) Rewrite the pending edit's text in place for
+the inserted-line case: fixes the copy, breaks the Enter case, where the created
+line is the inserted text *plus* the original tail. (3) Two `executeEdits` calls,
+like the reference (which edits the document twice): two undo steps for one keystroke,
+against a rule the fork's tests pin.
+
+**Trade-off.** The diff replaces the command's edit list wholesale, so a command
+whose change spans several lines emits one block edit for that region instead of one
+edit per marker. Undo granularity improves (the region is exactly the change); the
+per-edit "only the marker moved" shape is coarser for a line-level diff view.
+
+## Where parity won, and where the fork kept its own answer (2026-02, Markdown parity)
+
+The reference suite decided each case on its evidence:
+
+- **Adopted the reference** (this app was the outlier): the delimiter row's dashes
+  do not set a table column's width; the alignment raises the column floor to 5/4/4;
+  every row of a table shares the table's indentation; a packed delimiter row fills
+  the padded width (`|------|` under a four-column cell); a delimiter row must
+  contain a pipe; a cell's `\|` counts in the width; widths count grapheme clusters
+  with the reference's double-width class; the TOC indents by marker width; a
+  fenced list is not a TOC; the TOC label keeps `**bold**` unescaped and escapes
+  only brackets and backslashes; a reference link resolves only when defined; a
+  heading's `\#` escape is consumed; `Backspace` takes a marker plus exactly one
+  space; `http://userid@example.com` is a link; paste-as-link leaves the caret
+  inside the brackets; Enter on an empty nested item leaves the caret at the line's
+  new end.
+- **Kept the fork's answer, recorded as an intentional difference**: rows are padded
+  to the widest row, so a table with a stray pipe in one row comes back rectangular
+  (the reference leaves the ragged table, which is what its own test expects). The
+  scenario is scored against this app's expectation in
+  `lib/editor/markdown/upstream/upstream-exceptions.mjs`, with the reason and the
+  test that pins the rule.
+- **Left as a gap, recorded as not representable**: the `zola` slugify mode (10
+  scenarios; upstream vendors a Rust crate compiled to WASM) and
+  `toc.omittedFromToc` (a per-file-path settings store this app does not have; the
+  in-document `<!-- omit in toc -->` covers the in-app case). Both print in the
+  report as "not representable" with the reason, never as a pass.
+
+## Move and copy a line: a command with no chord (2026-02, Markdown parity)
+
+**Context.** The pure layer renumbers a list when an item moves (`moveLines` with
+`copy=false/true`), and the imported scenarios pass. In the browser, `Alt+Up` on a
+list item produced a plain move: Monaco registers an `addAction` keybinding below the
+built-in's weight, so `editor.action.moveLinesUpAction` answered the chord and
+`pi.markdown.list.moveLineUp` was never asked.
+
+**Decision.** Keep the four commands (move up/down, copy up/down) with **no default
+keybinding**. The palette and any toolbar entry run them; the raw chord stays the
+editor's.
+
+**Alternatives considered.** `editor.addCommand(alt+up, …)` overrides built-ins at
+maximum weight, so the Markdown command always wins — and it also takes `Alt+Up` and
+`Alt+Down` away from the autocomplete list, whose navigation is registered by the
+suggest widget. The fork's registration gate is language + read-only + the feature
+switch; it has no context keys for "a widget is open" (the reason `Tab` is registered
+as an action and not an override, in `bridge.ts`), so the override would be absolute.
+
+**Trade-off.** The app's own renumbering is not on a chord a reader can reach by
+feel, so the feature is quieter than the code implies. The reference does not
+renumber on a line move at all, so the chord's behaviour is the reference's. The
+E2E measures both facts in the real editor: the chord moves and keeps the numbers;
+the command moves and renumbers.

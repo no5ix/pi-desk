@@ -1,3 +1,16 @@
+# BLOCKERS — merged: `wt/fix-md-all-in-one` into `test-merge/test-merge-pi-desk-main`
+No blocker opened by this merge. `git merge --no-ff` found no conflict, and every check that Level 1
+asks for ran and passed on the merged tree (`PROGRESS.md`, the section above).
+## Inherited, and deliberately not closed
+- **`zola` slugify mode and `toc.omittedFromToc`** — 11 upstream cases this app cannot score. Both are
+  printed as "not representable" by `node scripts/markdown-compat-report.mjs`, so the parity number
+  cannot hide them. Details and the reason each is a feature of its own: `BLOCKERS.md:678`.
+- **The full-suite tail** — 36 composer/sidebar source-shape guards plus the `lib/next-config`
+  port-scoped `distDir` case, recorded as pre-existing on **both** parents (`PROGRESS.md` at
+  `3530c3d0`: 19 tail files, 259 tests, 40 fail; the source branch's `npm test`: 6 414 tests, 38 fail,
+  classified at `BLOCKERS.md:696`). Level 1 does not re-run the full suite, so this merge did not
+  re-measure them; the merged tree's markdown suites, callers, guards, typecheck and lint are green.
+
 # BLOCKERS — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
 
 - **The incoming branch's browser e2e is not measured by this merge (open).**
@@ -674,3 +687,48 @@ demands labelled reasoning/tools controls in the composer's card row at ≥700px
 hard rule is that the row carries **only** the `+`, the prompt and Send, with model, reasoning
 level and tool preset as rows of the `+`'s menu. The e2e suite is the stale side. Not this
 task's to settle: no file it touches is read by that check.
+
+## Markdown parity: the two upstream features this app cannot score (2026-02, `wt/fix-md-all-in-one`)
+
+Both are printed by `node scripts/markdown-compat-report.mjs` as "not
+representable" with the reason, so the compatibility number cannot hide them.
+
+- **`zola` slugify mode** — 10 imported cases. Upstream vendors
+  `src/zola-slug/`, a Rust crate compiled to WASM, and its slugify is Zola's
+  algorithm (percent-encoding rules this app's `slugify.ts` has no counterpart
+  for). Adding the mode is a feature with its own acceptance criteria: a ported
+  algorithm, a value in `SLUGIFY_MODES`, the settings row, and the i18n strings.
+  Not attempted in this task; the cases stay in the fixture so the day the mode
+  lands, the suite scores it for free.
+- **`toc.omittedFromToc`** — 1 imported case. A per-file-path map of headings to
+  leave out of the table of contents. This app has no per-project settings store;
+  the in-document `<!-- omit in toc -->` comment does the job and is covered by
+  `lib/editor/markdown/toc.test.mjs` (and by the numbering, which now counts what
+  the TOC counts).
+
+## Full-suite failures on the Markdown parity branch (measured 2026-02, `wt/fix-md-all-in-one`)
+
+`npm test` at `3530c3d0` + this task's work: **6414 tests, 6363 pass, 37 fail**.
+None of the 37 is Markdown, and none is this task's:
+
+- **36 are the composer/sidebar source-shape guards already listed above**
+  (`ChatInput.composer-row` 10, `ChatInput.test` 6, `ChatInput.composer-expand` 3,
+  `ChatInput.streaming-thinking` 2, `ChatInput.compaction` 2,
+  `ChatInput.automation` 2, `ChatInput.mobile-thinking-menu` 1,
+  `CostRouting.wiring` 1, `ModelSelector` 1, `lib/composer-panel-placement` 2,
+  `usePopTransition` 1, `SideChatIcon` 1, `MobilePwaLayout` 2,
+  `SessionSidebar.project-row` 1, `SessionSidebar.test` 1) — the counts match the
+  recorded baseline list line for line.
+- **1 is `lib/next-config.test.mjs` — "uses a port-scoped output directory for
+  concurrent development servers"** (`config.distDir` is `undefined`, expected
+  `.next-dev-30142`). Not in the baseline list, and not this task's: measured by
+  stashing every file this task changed and running the file at HEAD, where it
+  fails identically. Clearing `NODE_ENV` and the `__NEXT_PRIVATE_*` variables does
+  not change it, so it is not the app-shell config trap.
+- **The final tree measured 38, one more than 37:**
+  `lib/background-tasks/integration.test.mjs` — "a conversation with background
+  tasks is announced once, when it ends — never when a task does" failed once at
+  15 646 ms (`the sentence ends with the conversation, not the answer`), with the
+  lint run competing for CPU. It passes 3/3 standalone in well under a second and
+  passed in the earlier full run of the same branch. Flaky under load, and it is a
+  timing assertion in a scheduler test with no Markdown in sight.

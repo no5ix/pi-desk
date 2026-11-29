@@ -16,10 +16,9 @@
 
 import { lineText, position, range, type CommandResult, type MarkdownDocument, type TextEdit, type TextRange } from "./document.ts";
 import { collectHeadings, tocHeadings, type Heading } from "./headings.ts";
+import { fencedLineFlags } from "./lists.ts";
 import type { SlugifyMode } from "./slugify.ts";
 
-/** Two spaces per level, as the reference indents its TOC. */
-const TAB = "  ";
 const LIST_ITEM = /^[ \t]{0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/;
 const TOC_MARKER = /^[ \t]{0,3}<!--\s*(?:toc|TOC)\s*-->[ \t]*$/i;
 const NO_TOC = /^[ \t]{0,3}<!--\s*no toc\s*-->[ \t]*$/i;
@@ -39,6 +38,9 @@ export interface TocSettings {
  *
  * The indentation counts levels below the document's own first heading level, so
  * a document that starts at `##` gets a flat list, not one that starts indented.
+ * A nested level lines up under the text of the item above it — the marker plus
+ * one space — which is the reference's adaptive list indentation, and the reason
+ * a tenth item, whose `10.` is a character wider, moves its children with it.
  */
 export function generateTocText(text: string, settings: TocSettings): string {
   const headings = tocHeadings(collectHeadings(text, { slugifyMode: settings.slugifyMode }), settings.levels);
@@ -46,20 +48,23 @@ export function generateTocText(text: string, settings: TocSettings): string {
   const [startLevel, endLevel] = settings.levels;
   const startDepth = Math.max(startLevel, Math.min(...headings.map((heading) => heading.level)));
   const counters: number[] = new Array(endLevel - startDepth + 1).fill(0);
+  // Where each relative level starts: the row above, plus that row's marker and
+  // the one space after it.
+  const indents: number[] = [0];
+  // A level whose parent row never appeared (a document whose first heading is
+  // `##`, with nothing above it) still has to sit at its level's column, so the
+  // step falls back to the width a marker of this list has.
+  const step = (settings.orderedList ? "1." : settings.marker).length + 1;
+  const indentOf = (level: number): number => indents[level] ?? level * step;
   const rows: string[] = [];
   for (const heading of headings) {
     const relative = heading.level - startDepth;
     const order = (counters[relative] += 1);
-    let indent = TAB.repeat(relative);
-    if (settings.orderedList) {
-      // A deeper level's digits are wider than the marker they replace, so the
-      // rows below it shift to keep their markers aligned.
-      const shift = counters.slice(0, relative).reduce((total, count) => total + String(count).length - 1, 0);
-      indent += " ".repeat(shift);
-    }
     const marker = settings.orderedList ? `${order}.` : settings.marker;
+    const indent = " ".repeat(indentOf(relative));
     const label = settings.plaintext ? heading.visibleText : `[${heading.visibleText}](#${heading.slug})`;
     rows.push(`${indent}${marker} ${label}`);
+    indents[relative + 1] = indentOf(relative) + marker.length + 1;
     if (settings.orderedList) counters.fill(0, relative + 1);
   }
   // A TOC cannot start indented: the first list has to be at the left margin.
@@ -126,8 +131,19 @@ function listRuns(doc: MarkdownDocument): { start: number; end: number; items: n
   const runs: { start: number; end: number; items: number[] }[] = [];
   let current: { start: number; end: number; items: number[] } | null = null;
   const indentOf = (line: string) => (/^[ \t]*/.exec(line)?.[0] ?? "").length;
+  // A list inside a fenced block is code, not a table of contents: the reference
+  // reads the document through its Markdown engine, and a fence is a block that
+  // holds no list. Treating it as one edits a code sample the reader wrote.
+  const insideFence = fencedLineFlags(doc);
   for (let line = 0; line < doc.lines.length; line += 1) {
     const content = doc.lines[line];
+    if (insideFence[line]) {
+      if (current) {
+        runs.push(current);
+        current = null;
+      }
+      continue;
+    }
     if (LIST_ITEM.test(content)) {
       if (!current) current = { start: line, end: line + 1, items: [] };
       current.items.push(line);

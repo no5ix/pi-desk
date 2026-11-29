@@ -28,6 +28,64 @@ editor boundary is one small file with a structural interface.
 
 ## The rules that are not obvious from the code
 
+- **The reference suite is the arbiter, and it is checked in.** Upstream
+  `yzhang-gh/vscode-markdown` ships ~300 editor scenarios built from its own
+  `testCommand` calls. `scripts/import-upstream-markdown-tests.mjs` reads that
+  TypeScript with a small JS parser (no compiler dependency), writes them to
+  `lib/editor/markdown/upstream/upstream-scenarios.mjs`, and
+  `upstream-compat.test.mjs` runs every one through this app's real command layer
+  against `buffer-editor.mjs` — a synchronous editor that owns type, deleteLeft,
+  tab, indent/outdent, insertLine and move/copy lines, because the reference's
+  list commands are half editor and half Markdown. `npm run markdown:compat` (or
+  `node scripts/markdown-compat-report.mjs`) prints the table by feature; `--failures`
+  prints every case with its document diff. `npm run markdown:tests:import` re-parses
+  a clone. Re-run the importer with `--check`
+  after pulling a newer upstream to see what moved. A scenario is only as good as
+  the harness that runs it: the buffer editor once dropped every line after a
+  multi-line delete, which scored a whole family of renumbering cases as passing.
+- **Renumbering is decided on the finished text and emitted as a diff.** A command
+  hands the editor ONE edit list, in the document's coordinates, so the numbers are
+  chosen on the text the command is about to write and then diffed against it
+  (`renumberedCommandEdits` in `lists.ts`). Mapping marker columns back through the
+  command's own edits does not work: a copied item's line exists only after the
+  copy edit, so no position in the document names it, and an outdent's fix overlaps
+  the outdent itself — `normalizeEdits` drops the second of an overlap, and the
+  number stayed wrong. The diff is per line and narrows to the columns that differ,
+  so a number is still a three-character replace.
+- **The reference's boundary is a marker and exactly one space.** `Backspace` on
+  `-  x` (two spaces) is the plain delete, not a marker removal, and `- [ ]  x`
+  keeps its box; the upstream regexes are anchored (`^([-+*]|[0-9]+[.)]) $`). A
+  CJK enumeration marker (`1、`) is written without a space, so it keeps its own
+  boundary. Deleting a selection out of a list renumbers it (the reference's
+  `asNormal(...).then(() => fixMarker(...))`, here `renumberAfter` on the hand-back).
+- **A table's column is its widest cell, and the delimiter row is not a cell.** The
+  dashes are what the formatter generates, so they never widen a column; the
+  alignment raises the floor to `:---:`/`:---:` widths (5, 4, 4). Every row of a
+  table takes the table's own indentation, and a width is counted in grapheme
+  clusters — a Thai syllable is one column times however many code units its marks
+  cost, which is why `Intl.Segmenter` is in `displayWidth` and not a code-point loop.
+- **A reference link resolves only if the document defines it.** `[text2][label]`
+  with no `[label]: url` is literal text to CommonMark, so its slug is `text2label`
+  and its TOC label is the escaped `[text2][label]`; `[collapsed][ref]` with
+  `[ref]: uri` becomes `collapsed`. `collectHeadings` reads the document's
+  definitions and threads the label set through `slugify` and `linkText`.
+- **The TOC indents by the marker, not by two spaces.** A nested row lines up under
+  the text of the row above it (marker plus one space), so `10.` moves its children
+  a column deeper than `1.` does — the reference's adaptive list indentation.
+- **The table of contents is a list, not a code block.** `listRuns` skips fenced
+  regions: a bullet list inside ``` is a sample the reader wrote, and the update
+  command that "fixes" it rewrites documentation.
+- **Move and copy a line carry no default chord, by measurement.** `alt+up` in the
+  browser is Monaco's `editor.action.moveLinesUpAction`: an `addAction` keybinding
+  sits below the built-in's weight, so the Markdown command never sees the key.
+  Overriding with `addCommand` would take `alt+up`/`alt+down` from the autocomplete
+  list too, and the registration gate has no context keys for "a widget is open".
+  The commands stay (palette, toolbar) and renumber; the chord stays the editor's,
+  which is what the reference does. `e2e/markdown-commands.mjs` measures both.
+- **A caret follows the text out.** Outdenting an empty list item on Enter leaves the
+  caret at the new end of the line, not at its pre-outdent column; paste-as-link
+  leaves the caret at the end of the link's text, inside the brackets.
+
 - **A keystroke the Markdown layer does not want goes back to the editor.** Enter
   outside a list, Tab outside a list, Cmd+K on a non-URL selection:
   `commands.ts` calls `bridge.fallback(...)` and Monaco runs its own command. Every
@@ -40,7 +98,13 @@ editor boundary is one small file with a structural interface.
   See the table below: `Cmd+K` is Monaco's chord prefix, `Cmd+Shift+K` is replace
   all, `Cmd+`` is macOS window cycling, `Cmd+Shift+-` is the browser's zoom, `Alt+C`
   is the suggest widget's, `Shift+Alt+F` is format-document. A borrowed chord that
-  the editor already owns is a command that never runs.
+  the editor already owns is a command that never runs. Measured on this family:
+  `Tab` (taken only on an item's marker, and handed back to `tab` everywhere else),
+  `Cmd+Enter` = the editor's *insert line after*, which is why the reference's
+  "item below" is `pi.markdown.list.insertBelow` and not `insertAbove`, and
+  `Alt+Up`/`Alt+Down`, which belong to the editor's move and to the suggest list —
+  so the four move/copy commands ship with no chord. `shift+enter` is not bound
+  either: in this app it is the composer's newline.
 - **A notice-only answer must not touch the buffer.** `applyResult` returns when
   there are no edits and no cursor moves. An empty `executeEdits` would add an undo
   step that undoes nothing and mark the file dirty for nothing.
@@ -199,7 +263,16 @@ keys. The ids are stable: they are Monaco's action ids, and the palette shows th
 
 ## Tests
 
-- `lib/editor/markdown/*.test.mjs` — the pure layer (205 tests): list editing,
+- `lib/editor/markdown/upstream/*.test.mjs` — the imported reference suite (305
+  scenarios: list editing, renumbering, formatting, blockquotes, tables, TOC,
+  slugify modes, link recognition). It runs in `node --test` next to the rest, so a
+  drift from the reference is a test failure and not a story. Two kinds of entry are
+  visible in the report, never silent: an **intentional difference** (`fork:` in
+  `upstream-exceptions.mjs`, scored against this app's expectation, with the reason
+  and the test that pins it) and **not representable** (`skip:`, e.g. the upstream
+  `toc.omittedFromToc` per-path setting, and the `zola` slugify mode this app has
+  never shipped — upstream vendors a Rust crate compiled to WASM for it).
+- `lib/editor/markdown/*.test.mjs` — the pure layer: list editing,
   formatting toggles, slugify, headings, TOC, tables, the command layer against a
   fake editor, the bridge against a fake Monaco, the chord translation. The fake
   Monaco enforces `executeEdits`' contract — it sorts the ranges, throws on the ones

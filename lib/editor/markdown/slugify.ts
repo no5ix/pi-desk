@@ -28,19 +28,44 @@ const GITLAB_PRODUCT_SUFFIX = /[ \t\r\n\f\v]*\**\((?:core|starter|premium|ultima
  * Reduce a heading's inline Markdown to the text a reader sees: image alt text,
  * link text, code span content; inline HTML and the emphasis marks disappear.
  */
-export function inlineToPlainText(text: string): string {
+/**
+ * The labels a document defines as link references (`[label]: url`), lowercased
+ * as CommonMark matches them.
+ */
+export function linkReferenceLabels(text: string): Set<string> {
+  const labels = new Set<string>();
+  for (const line of text.split("\n")) {
+    const match = /^ {0,3}\[([^\]]+)\]:/.exec(line);
+    if (match) labels.add(match[1].trim().toLowerCase().replace(/\s+/g, " "));
+  }
+  return labels;
+}
+
+export function inlineToPlainText(text: string, references?: ReadonlySet<string>): string {
   let out = text;
   // Inline HTML: comments and tags carry no text.
   out = out.replace(/<!--[\s\S]*?-->/g, "");
   out = out.replace(/<\/?[A-Za-z][^>]*>/g, "");
   // Autolinks keep their destination; a plain `<tag>` was handled above.
   out = out.replace(/<((?:https?|mailto|ftp):[^>\s]*)>/g, "$1");
-  // Images keep their alt; links keep their text. Reference forms
-  // (`[text][ref]`, `[text]`, `[text][]`) keep the text too.
+  // Images keep their alt; inline links keep their text. A reference link
+  // (`[text][ref]`, `[text][]`, `[text]`) resolves ONLY when the document defines
+  // that label: an undefined one is literal text to CommonMark, brackets and all,
+  // and a slugifier that resolves it invents an anchor the page cannot link to.
   out = out.replace(/!\[([^\]]*)\]\((?:[^()\s]|\([^()]*\)|\\[^])*\)/g, "$1");
   out = out.replace(/\[([^\]]*)\]\((?:[^()\s]|\([^()]*\)|\\[^])*\)/g, "$1");
-  out = out.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1");
-  out = out.replace(/\[([^\]]*)\]/g, "$1");
+  const defined = (label: string, fallback: string): string => {
+    if (!references) return fallback;
+    return references.has(label.trim().toLowerCase().replace(/\s+/g, " ")) ? fallback : "";
+  };
+  out = out.replace(/\[([^\]]*)\]\[([^\]]*)\]/g, (all, text2, ref) => {
+    const resolved = defined(ref.trim() === "" ? text2 : ref, text2);
+    return resolved === "" ? all : resolved;
+  });
+  out = out.replace(/\[([^\]]*)\]/g, (all, text2) => {
+    const resolved = defined(text2, text2);
+    return resolved === "" ? all : resolved;
+  });
   // A code span contributes its content, marks excluded.
   out = out.replace(/(`+)([\s\S]*?)\1/g, "$2");
   // Emphasis marks. `_` only when it delimits: CommonMark keeps an intra-word
@@ -56,13 +81,13 @@ export function inlineToPlainText(text: string): string {
 
 const utf8Encoder = new TextEncoder();
 
-const methods: Record<SlugifyMode, (raw: string) => string> = {
-  github: (raw) => inlineToPlainText(raw)
+const methods: Record<SlugifyMode, (raw: string, references?: ReadonlySet<string>) => string> = {
+  github: (raw, references) => inlineToPlainText(raw, references)
     .replace(NOT_A_WORD, "")
     .toLowerCase()
     .replace(/ /g, "-"),
 
-  gitlab: (raw) => inlineToPlainText(raw)
+  gitlab: (raw, references) => inlineToPlainText(raw, references)
     .replace(/^[ \t\r\n\f\v]+/, "")
     .replace(/[ \t\r\n\f\v]+$/, "")
     .toLowerCase()
@@ -79,8 +104,8 @@ const methods: Record<SlugifyMode, (raw: string) => string> = {
     .replace(/[^\p{L}\p{N}]+/gu, "-")
     .toLowerCase(),
 
-  vscode: (raw) => encodeURI(
-    inlineToPlainText(raw)
+  vscode: (raw, references) => encodeURI(
+    inlineToPlainText(raw, references)
       .trim()
       .toLowerCase()
       .replace(/\s+/g, "-")
@@ -99,13 +124,13 @@ const methods: Record<SlugifyMode, (raw: string) => string> = {
     return encodeURIComponent(slug);
   },
 
-  "bitbucket-cloud": (raw) => `markdown-header-${methods.github(raw).replace(/-+/g, "-")}`,
+  "bitbucket-cloud": (raw, references) => `markdown-header-${methods.github(raw, references).replace(/-+/g, "-")}`,
 };
 
 /** The anchor for a heading's raw content, in the given mode. */
-export function slugify(heading: string, mode: SlugifyMode = "github"): string {
+export function slugify(heading: string, mode: SlugifyMode = "github", references?: ReadonlySet<string>): string {
   const method = methods[mode] ?? methods.github;
-  return method(heading);
+  return method(heading, references);
 }
 
 /**
@@ -115,8 +140,8 @@ export function slugify(heading: string, mode: SlugifyMode = "github"): string {
  */
 export function createSlugUniqueFilter(mode: SlugifyMode) {
   const used = new Map<string, number>();
-  return function uniqueSlug(heading: string): string {
-    const base = slugify(heading, mode);
+  return function uniqueSlug(heading: string, references?: ReadonlySet<string>): string {
+    const base = slugify(heading, mode, references);
     const seen = used.get(base);
     if (seen === undefined) {
       used.set(base, 0);

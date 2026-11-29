@@ -1,3 +1,95 @@
+# PROGRESS — merged: `wt/fix-md-all-in-one` into `test-merge/test-merge-pi-desk-main`
+Target `test-merge/test-merge-pi-desk-main` at `d9c8a6ad`, source `wt/fix-md-all-in-one` at
+`ae3722c0`, merge base `3530c3d0`. **3 commits in, 2 out.** `git merge-tree --write-tree` and
+`git merge --no-ff` both reported **no conflict**; `git diff --check` clean. 28 files, 8 130
+insertions, 250 deletions — and the staged diff against the target is *exactly* the source's 28-file
+delta, which is the check that the auto-merge dropped no target line: 5 726 insertions are the
+imported fixture `lib/editor/markdown/upstream/upstream-scenarios.mjs`, so the behaviour is ~2 400
+lines across nine files. `package-lock.json` did not move (`sha256 88a2e68b…42aeb`, identical to the
+recorded baseline), `package.json` gains two scripts and nothing in `dependencies`, and no SDK,
+`src-tauri`, `.pi` payload, persistence, session-lifecycle, security-boundary, CSS or dependency
+change came in.
+**Level 1 — Routine** (`docs/merge-verification.md`), as designated. The four overlapping files are
+`PLAN.md`, `PROGRESS.md`, `DECISIONS.md` and the three locale files; **no code file is touched by both
+branches**, so there was no hunk to arbitrate. What arrives: the reference suite running in this repo
+as a scored parity gate, and the list / table / TOC / slugify / link behaviour it measured —
+renumbering as a diff of the text about to be written, the table formatter on the reference's width
+rules with grapheme-cluster widths, the TOC's marker alignment, Tab/Shift+Tab as gated keystroke
+commands, insert-below on `cmd+enter`, and the move/copy commands shipped without a chord for the
+reason measured in Monaco.
+
+## Checks on the merged tree
+- `node_modules/.bin/tsc --noEmit` — **pass**, exit 0, no output.
+- `npm run lint` — **pass**, exit 0: **0 errors, 71 warnings**, `check:branding` 2/2. The target
+  branch recorded 71 warnings at `3530c3d0`, so the merge adds none (the source branch fixed the four
+  warnings its own files had introduced).
+- `npm run check:deps` — **pass**, exit 0: the installed tree matches the merged `package.json`.
+- The behaviour's own suites, `node --experimental-strip-types --test
+  "lib/editor/markdown/*.test.mjs" "lib/editor/markdown/upstream/*.test.mjs"` —
+  **510 tests, 499 pass, 0 fail, 11 skipped** (the 11 are the cases declared not representable).
+- The parity gate on the merged tree, `node scripts/markdown-compat-report.mjs` — **305 scenarios,
+  294 pass, 0 fail**, 2 intentional differences, 11 not representable: the source branch's table
+  reproduced line for line, on this tree.
+- Direct callers and the fork's guards, `node --test components/MarkdownEditorIntegration.test.mjs
+  lib/editor/markdown-headings.test.mjs components/MarkdownBody.test.mjs lib/markdown.test.mjs
+  lib/markdown-blocks.test.mjs lib/markdown-anchors.test.mjs lib/markdown-list-continuation.test.mjs
+  lib/streaming-markdown.test.mjs lib/i18n/{format,registry,usage}.test.mjs
+  components/fork-extractions.test.mjs scripts/fork-ownership.test.mjs` — **232 tests, 232 pass,
+  0 fail**.
+- `node e2e/markdown-commands.mjs` — **pass**, exit 0, against real Monaco: the keys reach the editor,
+  Tab renests and renumbers, Shift+Tab outdents, `cmd+enter` inserts below, the palette move command
+  renumbers where `alt+up` (the editor's own) does not, Backspace at a marker hands back to
+  `deleteLeft` and renumbers, paste-as-link leaves the caret inside the brackets, and one keystroke
+  undoes a split and its renumbering together. It needs no `next build`: esbuild bundles the fixture
+  and the script serves it, so it ran beside the dev servers on 30141/30155 without touching a lock.
+- i18n parity, measured over the merged tree: **36** `markdown.command.*` keys asked for by the code,
+  all present in `en`, `zh-CN` and `zh-TW`, none defined-and-unused; `MarkdownEditorIntegration`'s
+  title-key guard passes.
+- Architecture, measured: no `monaco` reference anywhere in `lib/editor/markdown/*.ts` outside
+  `bridge.ts` and `keybindings.ts`; the upstream harness (`upstream/*.mjs`) is imported only by
+  `scripts/markdown-compat-report.mjs` and `upstream/upstream-compat.test.mjs` — no `app/`,
+  `components/` or `hooks/` module reads it, so the app bundle does not carry the fixture.
+
+## Failures
+**None.** Every check that ran on the merged tree is green, so there is nothing to classify as a
+regression. The known tail is the parents', and this merge ran none of it:
+- Target `3530c3d0`, recorded in the section below: 19 tail files, 259 tests, 40 fail —
+  `ChatInput.*`, `MobilePwaLayout`, `composer-panel-placement`, `ModelSelector`, `CostRouting.wiring`,
+  `SessionSidebar`, `SideChatIcon`, `usePopTransition`, plus the environment family
+  (`lib/server-memory`, `lib/rpc-manager-idle-timeout`, `lib/next-config`, `lib/mcp-host`).
+- Source branch's recorded `npm test` on its final tree: 6 414 tests, 38 fail, the same families,
+  itemised in `BLOCKERS.md:696`.
+Both lists are composer/source-shape and environment guards in files this merge does not touch; no
+Markdown test fails on either parent. Level 1 does not re-run the full suite, and the incoming branch
+had run it on a tree that differs from the merged tree only by the target's Git/file-list work — which
+no Markdown test reads.
+
+## Baseline evidence
+Reused, not re-measured: target `3530c3d0` / Node `v24.22.1` / lockfile
+`sha256 88a2e68b6f3a5efdc39a82eaa4e3a605b0f4341649081b1d2685125b8bf42aeb` / `npm test` and `npm run
+lint` / Darwin arm64, recorded in the section below and on the source branch. The target advanced by
+two commits (`7359c22f`, `d9c8a6ad`), so that record is not an exact-SHA baseline for `d9c8a6ad` — and
+Level 1 asks for no full baseline: the focused suites, typecheck and lint above are the evidence for
+this merge, and lint's 71 warnings match the recorded count exactly.
+
+## Not run, and why (Level 1)
+- `npm test` (full unit suite) and the full target baseline — not asked for by a merge with no
+  overlapping code file; the suites that can fail this feature all ran.
+- `npm run test:e2e` — it refuses while a dev server holds `.next/dev/lock` and `start` mode needs a
+  production build in `.next-desktop`. The one E2E that covers what changed, and which needs no
+  Next server, ran on its own.
+- `node scripts/import-upstream-markdown-tests.mjs --check` — reports drift against a fresh clone of
+  `yzhang-gh/vscode-markdown`, so it needs a network clone; not run here. The imported data and the
+  importer are both in the tree, and the scored suite ran.
+- `npm run build`, `npm run drift`, the memory/server benches, `npm run desktop:prepare` — no build,
+  dependency, memory, CSS or desktop surface moved.
+
+## State
+Committed as a `--no-ff` merge commit (no squash, no `--no-verify`) with the journal sections above,
+and pushed to `origin/test-merge/test-merge-pi-desk-main`. The two open items stay open and
+published: the `zola` slugify mode and `toc.omittedFromToc`, printed by the compat report as not
+representable.
+
 # PROGRESS — merged: `wt/dont-auto-reload-filelist-gitview` into `test-merge/test-merge-pi-desk-main`
 
 Target `test-merge/test-merge-pi-desk-main` at `3530c3d0`, source `wt/dont-auto-reload-filelist-gitview`
@@ -3324,3 +3416,111 @@ framed on the Markdown preview in `components/FileViewer.tsx`.
   asserted the outline disc's class expression with one `}` more than the JSX writes, so it
   could never match — red on the base commit as well. The assertion now matches the code it
   describes: **5/5**.
+
+## Markdown All in One: behaviour parity with the reference (2026-02, `wt/fix-md-all-in-one`)
+
+Base `3530c3d0`. Goal: this app's Markdown editing behaves like
+`yzhang-gh/vscode-markdown`, feature by feature, with the difference visible where
+it is deliberate.
+
+### What was built
+
+- **The reference suite, imported and running in CI.**
+  `scripts/import-upstream-markdown-tests.mjs` parses upstream's TypeScript tests
+  (a JS source scanner, no compiler dependency) into
+  `lib/editor/markdown/upstream/upstream-scenarios.mjs`: 120 editor scenarios, 44
+  slugify cases across 6 modes, 140 link-recognition cases. `--check` reports
+  drift against a fresh clone. `scripts/markdown-compat-report.mjs` prints the
+  per-feature table and, with `--failures`, every case with its document diff.
+- **A synchronous editor for the harness** (`upstream/buffer-editor.mjs`): the
+  Markdown bridge plus the editor's own type/deleteLeft/tab/indent/outdent/
+  insertLine/move+copy lines, so a scenario is scored on the whole keystroke, not
+  on the half the bridge implements. `upstream/upstream-adapter.mjs` maps the
+  upstream command ids and settings onto this app's; `upstream-exceptions.mjs`
+  carries the two intentional differences and the eleven cases this app cannot
+  represent.
+
+### State of the table (measured, `node scripts/markdown-compat-report.mjs`)
+
+| Feature | Scenarios | Passed | Failed | Intentional / not representable |
+|---|---:|---:|---:|---|
+| List editing | 22 | 22 | 0 | 1 intentional |
+| List editing (fallback) | 4 | 4 | 0 | 0 |
+| List renumbering | 29 | 29 | 0 | 0 |
+| Formatting | 17 | 17 | 0 | 0 |
+| Blockquotes | 4 | 4 | 0 | 0 |
+| Tables | 24 | 24 | 0 | 1 intentional |
+| Table of contents | 21 | 20 | 0 | 1 not representable |
+| Slugification | 44 | 34 | 0 | 10 not representable (`zola`) |
+| Link recognition | 140 | 140 | 0 | 0 |
+| **All** | **305** | **294** | **0** | **2 intentional, 11 not representable** |
+
+### Behaviour changes this drove (each is in the pure layer, no Monaco)
+
+- `lists.ts`: the renumbering pass now works on the text the command is about to
+  write and emits its fixes as a diff of that text against the document
+  (`renumberedCommandEdits` + `textDiffEdits`). This is what makes a copied item's
+  number fixable at all. `lookUpwardForMarker` stops treating a deeper bullet as
+  the end of the walk (it is a child); the indentation unit; the Backspace
+  boundary (a marker and exactly one space, the reference's anchored regex); the
+  caret after outdenting an empty item; `insertItemBelow` and `moveLines`
+  (move/copy with renumbering).
+- `commands.ts`: Tab/Shift+Tab as keystroke commands, move/copy line commands,
+  `renumberAfter` on the Backspace hand-back (the reference's
+  `asNormal(...).then(() => fixMarker(...))`).
+- `tables.ts`: rewritten formatter on the reference's rules — the delimiter row
+  does not set the column width, the alignment raises the floor (5/4/4), every row
+  takes the table's indentation, the packed delimiter row fills the padded width,
+  a delimiter row needs a pipe (`a | b` over `---` is a paragraph), cells keep
+  their `\|` when measured, and widths count grapheme clusters (`Intl.Segmenter`)
+  with the reference's own double-width class, so Thai and CJK pad as the
+  reference pads.
+- `toc.ts`: nested rows line up under the parent's text (marker + one space)
+  instead of two spaces per level; a list inside a fenced block is not a TOC.
+- `headings.ts` / `slugify.ts`: the TOC label keeps emphasis marks unescaped and
+  escapes only what would break `[…](…)`, a backslash escape is consumed
+  (`# H4 \###` → `H4 ###`), and a reference link resolves only when the document
+  defines the label — threaded from `collectHeadings` through `slugify`.
+- `formatting.ts`: the link test accepts a userinfo without a password
+  (`http://userid@example.com`), and paste-as-link leaves the caret at the end of
+  the link's text.
+- i18n: the new command titles in `en`, `zh-CN`, `zh-TW`.
+- **Measured in Monaco, and it changed a design:** the move/copy-line commands now
+  carry **no default chord**. The unit layer renumbers on a move, and the imported
+  scenarios pass; in the browser `alt+up` answered as Monaco's own
+  `editor.action.moveLinesUpAction` (an `addAction` keybinding is registered below
+  the built-in's weight), so the Markdown command never ran. `addCommand` would win
+  the chord and take `alt+up`/`alt+down` from the autocomplete list, which the
+  registration gate cannot condition on. The commands stay for the palette and any
+  toolbar; the chord stays the editor's — and the reference does not renumber on a
+  line move at all. The E2E asserts both halves: the plain chord moves and keeps
+  the numbers, `pi.markdown.list.moveLineUp` moves and renumbers.
+
+### Verification
+
+- `node --experimental-strip-types --test "lib/editor/markdown/*.test.mjs"`:
+  205 → 206 tests, all green (four expectations updated to the reference's shape,
+  each with the reason in the test: the packed delimiter row, the TOC's marker
+  indentation, the paste caret, the empty-item Enter caret).
+- `node --experimental-strip-types --test "lib/editor/markdown/upstream/*.test.mjs"`:
+  305 scenarios, 294 pass, 0 fail, 2 scored as intentional differences, 11 not
+  representable.
+- `node_modules/.bin/tsc --noEmit`: exit 0.
+- `npm run lint`: **0 errors**, 75 warnings — the four in this task's files
+  (an unused `slugify` import, an unused `comparePositions` import, the report's
+  unused `pad`, and the adapter's fork `selection`, which the adapter computed and
+  then never used) are fixed, so the warnings left are the repo's pre-existing 71.
+- `npm test` on the final tree: **6414 tests, 6362 pass, 38 fail**, and none is
+  this task's. 36 are the composer/source-shape guards listed in `BLOCKERS.md`
+  (counts match line for line); `lib/next-config.test.mjs`'s port-scoped `distDir`
+  fails identically at `3530c3d0` with this task's files stashed; and
+  `lib/background-tasks/integration.test.mjs`'s announcement-timing test failed
+  once at 15.6 s under CPU contention and passes 3/3 standalone. Classification in
+  `BLOCKERS.md`.
+- `node e2e/markdown-commands.mjs`: passes on the tree this section describes,
+  including the scenarios added here (Tab renesting with renumbering, Shift+Tab,
+  Cmd+Enter insert-below, Alt+Up move with renumbering, Backspace at a marker, and
+  one keystroke undoing the split and the renumbering together). One expectation
+  of mine was wrong while writing them — I put the caret on the second item and
+  asserted the split of the first — and the E2E caught it, which is the point of
+  running the pure layer's result through real Monaco.
