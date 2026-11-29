@@ -78,6 +78,12 @@ export const APP_PREF_KEYS = {
   directoryPickerRecent: "pi-web:directory-picker-recent",
   /** Last open session / cwd / file tabs for desktop cold-start restore. */
   workspace: "pi-workspace-v1",
+  /**
+   * The Markdown editor's switches (list continuation, table of contents, table
+   * formatting): one JSON record, read per command, from
+   * `lib/editor/markdown/config.ts`. Settings › Markdown writes it.
+   */
+  markdownEditing: "pi-web:markdown-editing",
 } as const;
 
 export type AppPrefKey = (typeof APP_PREF_KEYS)[keyof typeof APP_PREF_KEYS];

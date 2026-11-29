@@ -263,3 +263,34 @@ red there, unchanged by the batch, and both are source/fixture drift, not the ap
 The rule that applies is DECISIONS.md's: follow the behaviour to the code that
 carries it and keep the assertion able to fail — do not widen a tolerance to
 silence either one.
+
+## 2026-02-12 — Markdown All in One: what is deliberately not covered (limits, not open work)
+
+- **A keyboard Ctrl+V is not a DOM paste in this Monaco.** The key resolves to
+  Monaco's paste action, which reads the clipboard asynchronously and dispatches no
+  `paste` event — measured in `e2e/markdown-commands.mjs`, where a real Meta+V
+  reached Monaco and the Markdown listener logged nothing. Paste-as-link therefore
+  fires for the pastes that do dispatch the event (context menu, middle click, the
+  desktop Edit › Paste menu, a scripted paste). Covering the keystroke would mean
+  binding `Cmd+V` and reading the clipboard from the command, i.e. a permission
+  prompt on every paste; the reference extension uses the paste event for the same
+  reason. Decision recorded in `DECISIONS.md`, behaviour in
+  `docs/agents/fork-markdown-editing.md`.
+- **No `zola` anchor mode** — upstream's slugifier needs a transliterating wasm
+  module that is not in this tree.
+
+## 2026-02-12 — `e2e/file-editor.mjs` cannot open the completion list here (pre-existing)
+
+`desktop: typing a prefix opens the completion list` fails at `e2e/file-editor.mjs:224`
+with `{"widgets":[],"contextViews":2,...}`: Monaco's suggest widget never produces a
+`.suggest-widget` node after typing a prefix and `Control+Space`.
+
+Reproduced **twice** in a detached worktree at `5f9bace19493e817acbd34afa02e13c6f8bd8ed7`
+(the base of `wt/md-all-in-one`), and on this branch, identically. The provider the
+scenario exercises is registered by `e2e/file-editor.fixture.jsx`, and the app's
+completion provider is registered in `components/CodeEditor.tsx` — neither is changed
+by the Markdown work, and the widget-gate added here only *reads* the editor's classes.
+
+Not chased further: the failure predates this branch. A future pass should look at the
+widget's render path (`.context-view` exists, the widget does not) — most likely the
+Monaco build's async suggest/worker wiring in this harness, not the app's editor.

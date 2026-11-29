@@ -8,6 +8,7 @@ import {
 import { SyntaxHighlighter } from "@/lib/syntax-highlighting";
 import { calmCodeTheme, markdownCodeTheme } from "@/lib/code-theme";
 import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
+import { MarkdownToolbar } from "./MarkdownToolbar";
 import { isEditableExtension } from "@/lib/editor/language";
 import ReactMarkdown from "react-markdown";
 import {
@@ -1313,6 +1314,9 @@ function TextFileViewer({
   const [saveState, setSaveState] = useState<"clean" | "dirty" | "saving" | "saved" | "conflict" | "error">("clean");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [externalChange, setExternalChange] = useState(false);
+  /** What the last Markdown command had to say, in its own translated words. */
+  const [markdownNotice, setMarkdownNotice] = useState<string | null>(null);
+  const markdownNoticeTimer = useRef<number | null>(null);
   const draftRef = useRef<string | null>(null);
   const baseMtimeRef = useRef<string | null>(null);
   const editorRef = useRef<CodeEditorHandle | null>(null);
@@ -2292,6 +2296,25 @@ function TextFileViewer({
       >
         {effectiveDisplayMode === "edit" ? (
           <div className="file-editor-host">
+            {isMarkdown ? (
+              <MarkdownToolbar
+                onCommand={(id) => {
+                  const notice = editorRef.current?.runCommand(id);
+                  if (!notice) return;
+                  // The command ran and has something to say (a link needs a URL on
+                  // the clipboard, there is no table here, there is no list to update).
+                  // It is the command's own words, translated, and it leaves.
+                  setMarkdownNotice(notice);
+                  if (markdownNoticeTimer.current !== null) window.clearTimeout(markdownNoticeTimer.current);
+                  markdownNoticeTimer.current = window.setTimeout(() => setMarkdownNotice(null), 4000);
+                }}
+              />
+            ) : null}
+            {markdownNotice ? (
+              <p className="markdown-toolbar-notice" role="status">
+                {t(markdownNotice)}
+              </p>
+            ) : null}
             <CodeEditor
               ref={editorRef}
               filePath={filePath}

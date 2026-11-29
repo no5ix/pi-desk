@@ -1008,3 +1008,96 @@ Each kept its rule and re-states it in the new shape — none was deleted:
 - `files.openFolderNeedsDesktop` was defined in zero packs while referenced in
   docs; four keys were added with no call site. The unused ones were removed and
   the registry/usage gates re-run.
+## Markdown All in One (`wt/md-all-in-one`, 2026-11)
+
+Reference: `/tmp/vscode-markdown` (the VS Code extension), read for behaviour. Base
+`5f9bace19493e817acbd34afa02e13c6f8bd8ed7`.
+
+**The layers.** `lib/editor/markdown/` is the whole feature, editor-free:
+`document.ts` (lines, positions, ranges, cursors, `applyEdits`, display width),
+`lists.ts`, `formatting.ts`, `slugify.ts`, `headings.ts`, `toc.ts`, `tables.ts`,
+`config.ts` (the switches, in `APP_PREF_KEYS.markdownEditing`), `commands.ts` (the
+`pi.markdown.*` list: id, title key, chords, keystroke-vs-palette), `bridge.ts`
+(the Monaco translation), `keybindings.ts` (chord text → the editor's numbers).
+`components/CodeEditor.tsx` registers, `components/MarkdownToolbar.tsx` shows,
+`components/MarkdownEditingSection.tsx` switches, `hooks/useMarkdownSettings.ts`
+keeps them live. The doc is `docs/agents/fork-markdown-editing.md`.
+
+**Milestones.**
+
+- Pure layer complete; the command layer runs against a fake editor; the bridge
+  runs against a fake Monaco. `node --experimental-strip-types --test
+  lib/editor/markdown/*.test.mjs` → **201 tests, 201 pass**.
+- Wiring: commands registered per language / read-only / switch and disposed as a
+  set; the paste listener in the capture phase; one `executeEdits` per command with
+  Monaco's own `Selection` cursors; the Cmd+S TOC hook ahead of the save; the
+  toolbar and its notice in `FileViewer`; the settings section in General; the
+  i18n keys in all three packs; the CSS in the fork sheet only.
+- `components/MarkdownEditorIntegration.test.mjs` → **11 tests, 11 pass**, including
+  the gate no type check sees: every command title and every notice key has English
+  words (a missing key prints its own name in the palette).
+- `node_modules/.bin/tsc --noEmit` → clean. `npm run lint` → 0 errors, 48 warnings
+  (all pre-existing; the five warnings this work first added were fixed).
+  `node --experimental-strip-types --test lib/i18n/*.test.mjs` → 12/12.
+
+**Real bugs the tests caught (fixed, not worked around).**
+
+- Renumbering after Enter wrote numbers one line off: the pass reported *working*
+  line numbers after a line-inserting edit. `WorkingLines` now carries a
+  `source[]` map and reports edits in the document's coordinates, and skips the
+  lines the Enter itself created.
+- The renumber pass ran twice (inside `continuationOnEnter` and again in the command
+  layer), numbering the items below against the item just written. The list commands
+  renumber once, inside themselves.
+- A notice-only answer (`noTocFound`) called `executeEdits` with an empty edit list:
+  an undo step that undoes nothing, and a file marked dirty for nothing.
+  `applyResult` now returns when there is nothing to write.
+- `Markdown All in One`'s own ordering for Cmd+Shift+7/8 is a *switch*, not a cycle
+  (the cycle is a separate command), and the Tab gate ("marker" vs "anywhere") keeps
+  typing inside a word from being taken over while Cmd+] still works anywhere.
+
+**The browser layer, measured (2026-02).** `e2e/markdown-commands.mjs` runs the real
+Monaco over a fixture (toolbar + `CodeEditor` + i18n) and asserts the buffer after
+every key: 19 toolbar buttons with names and chords, Enter continuation, Enter in
+prose reaching the editor, bold by key and by button with one undo step, the
+bulleted switch off and on, the TOC at the caret, the table padded to display
+columns, a DOM paste turning selected words into a link, the notice's words and the
+file untouched, the master switch taking the keys off and the toolbar away.
+**Passes** (`node e2e/markdown-commands.mjs`, exit 0).
+
+Four editor boundaries found by measuring it, each fixed in the app and written up in
+`DECISIONS.md` / `docs/agents/fork-markdown-editing.md`: the paste listener's level
+(above Monaco's container), the keyboard Ctrl+V that dispatches no paste event
+(accepted limit), the keyboard-widget gate on Markdown's chords (re-register without
+keybindings, guarded against the editor's class churn), and the controlled-Monaco
+rewind in `CodeEditor`'s `value` effect (`reportedRef`) — a pre-existing bug this
+feature's Enter exposed.
+
+**Verification (this tree, at the point of writing).**
+
+- `node_modules/.bin/tsc --noEmit` → clean.
+- `node --experimental-strip-types --test lib/editor/markdown/*.test.mjs
+  components/MarkdownEditorIntegration.test.mjs` → **213 tests, 213 pass, 0 fail**.
+- `node --experimental-strip-types --test lib/i18n/*.test.mjs` → **12 pass**.
+- `npm run lint` → **0 errors, 46 warnings** (the baseline count; the new warning
+  from a test helper's unused parameter was fixed).
+- `npm test` (full unit suite) → 5930 tests, 5892 pass, **37 fail**. The same run on
+  a detached worktree at the base commit `5f9bace1…` → 5718 tests, 5680 pass,
+  **37 fail**, and the two failing-test name lists are byte-identical
+  (`/tmp/md-suite-full.log`, `/tmp/md-suite-baseline.log`). Every failure is
+  pre-existing; the 212 tests this branch adds all pass.
+- `node e2e/markdown-commands.mjs` → passes. The existing editor e2e set
+  (`editor-undo`, `editor-layout`, `editor-find`, `file-editor`,
+  `markdown-editor-ink`, `long-paste`) is the remaining gate, because this work
+  touched `components/CodeEditor.tsx`.
+
+**Editor e2e set (the gate for "non-Markdown editor behaviour is untouched").**
+`editor-undo` PASS · `editor-layout` PASS · `editor-find` PASS ·
+`markdown-editor-ink` PASS · `long-paste` PASS · `markdown-commands` PASS ·
+`file-editor` **FAIL** at "desktop: typing a prefix opens the completion list"
+(no `.suggest-widget` node at all). Reproduced **twice on the base commit** in a
+detached worktree at `5f9bace19493e817acbd34afa02e13c6f8bd8ed7`
+(`/tmp/e2e-file-editor-base-1.log`, `-2.log`): the same assertion, the same
+diagnostics (`widgets: []`, `contextViews: 2`). Pre-existing in this environment,
+not introduced here — the completion provider that scenario drives is registered
+by `e2e/file-editor.fixture.jsx`, a file this branch does not touch.

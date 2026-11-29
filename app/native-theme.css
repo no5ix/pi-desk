@@ -1287,6 +1287,26 @@
   min-height: var(--control-h-md);
 }
 
+/* Settings › General › Markdown. The choices are the app's own picker, the hint
+   sits under the label, and the switches are the section's rows: no new surface. */
+.settings-markdown-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: var(--control-h-md);
+}
+
+.settings-markdown-choice .app-select-trigger {
+  flex-shrink: 0;
+  min-width: 150px;
+}
+
+.settings-markdown-hint {
+  display: block;
+  margin-top: 3px;
+}
+
 /* ---- end of fork base layer ---------------------------------------------- */
 
 :root {
@@ -17350,6 +17370,72 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   width: 100%;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* The Markdown toolbar: the commands a Markdown buffer has, in the row above the
+   editor. A command the reader cannot see is a command that does not exist, and
+   the app's palette is not one keystroke away the way VS Code's is. Same surface,
+   ink and affordance as the file viewer's own toolbar row: the icons are the
+   editor's chrome, not the chat's. The row wraps — a narrow right panel gets a
+   second line, never a clipped glyph. */
+.markdown-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border-bottom: var(--hairline) solid var(--border);
+  background: var(--bg-panel);
+}
+
+.markdown-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.markdown-toolbar-group + .markdown-toolbar-group {
+  margin-left: 4px;
+  padding-left: 7px;
+  border-left: var(--hairline) solid var(--border);
+}
+
+.markdown-toolbar-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.markdown-toolbar-button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.markdown-toolbar-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* What the last command had to say (a link needs a URL, there is no table here).
+   A strip of the toolbar's own surface, so it reads as the row's answer. */
+.markdown-toolbar-notice {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 10px;
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border-bottom: var(--hairline) solid var(--border);
 }
 
 /* Monaco's find widget: the row's buttons are boxes Monaco sizes by hand, and its

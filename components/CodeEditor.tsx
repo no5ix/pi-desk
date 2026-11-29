@@ -16,6 +16,14 @@ import {
 import { completeWords, collectDocumentWords, prefixAtCaret } from "@/lib/editor/word-completions";
 import { markdownHeadingLevelsOfText } from "@/lib/editor/markdown-headings";
 import { languageForPath } from "@/lib/editor/language";
+import {
+  applyMarkdownSaveHooks,
+  createMonacoBridge,
+  handleMarkdownPaste,
+  registerMarkdownCommands,
+} from "@/lib/editor/markdown/bridge";
+import { runMarkdownCommand } from "@/lib/editor/markdown/commands";
+import { useMarkdownSettings } from "@/hooks/useMarkdownSettings";
 
 /** The one theme name this app registers, built from the vendored theme file. */
 /**
@@ -186,7 +194,31 @@ export interface CodeEditorHandle {
   focus(): void;
   save(): void;
   revealLine(line: number): void;
+  /**
+   * The caret, in the layer's 0-based coordinates: what a command sees, and what
+   * a command leaves behind. The toolbar's notice and the e2e instrument both read
+   * it, and a caret that is not where the command asked is a caret the reader
+   * types into.
+   */
+  getCursor(): { line: number; column: number } | null;
   getValue(): string;
+  /**
+   * Run one Markdown command by id (the toolbar's buttons). Returns the command's
+   * notice key when there is one, `null` when the command ran quietly, and
+   * `undefined` when the editor is not a Markdown buffer (the toolbar never asks
+   * there, and a command asked outside Markdown must not edit anything).
+   */
+  runCommand(id: string): string | null | undefined;
+  /** Whether the editor carries this Markdown command right now. */
+  hasCommand(id: string): boolean;
+  /**
+   * The selection the Markdown layer is handed: an ordered range in the layer's
+   * 0-based coordinates, with the caret at one end and the selected text. A command
+   * that needs a selection (paste as link) is only as good as this, so a test can
+   * prove what it selected.
+   */
+  getSelectionRange(): { start: { line: number; column: number }; end: { line: number; column: number }; active: { line: number; column: number }; text: string } | null;
+  isMarkdown(): boolean;
 }
 
 interface Props {
@@ -224,9 +256,20 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   minHeight = 240,
 }, ref) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  /** The wrapper the editor is mounted in. The paste listener goes here, one level
+   *  above the container Monaco owns — see the registration effect. */
+  const editorShellRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<import("monaco-editor/esm/vs/editor/editor.api").editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<MonacoModule | null>(null);
   const modelFileRef = useRef<string | null>(null);
+  /**
+   * The text this editor last handed the parent. A `value` equal to it is our own
+   * words coming back one beat later — React has not finished with the report while
+   * the reader is already typing again. Writing that text to the model rewinds every
+   * edit made since the report: an Enter that continued a list item vanished under the
+   * word typed next, and the file flashed back to the pre-edit lines.
+   */
+  const reportedRef = useRef<string | null>(null);
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
   const [failed, setFailed] = useState<string | null>(null);
@@ -239,6 +282,37 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   loadingRef.current = loading;
 
   const language = useMemo(() => languageForPath(filePath), [filePath]);
+
+  /**
+   * The Markdown editing settings, live. Each switch is a registered keybinding,
+   * so a switch that is off must mean the key is not registered at all and the
+   * editor keeps its own behaviour for it.
+   */
+  const markdownSettings = useMarkdownSettings();
+  const markdownSettingsRef = useRef(markdownSettings);
+  markdownSettingsRef.current = markdownSettings;
+  /** The text the paste listener saw. A command (Cmd+K) may use it, and never asks the clipboard itself. */
+  const clipboardRef = useRef<string | null>(null);
+  const languageRef = useRef(language);
+  languageRef.current = language;
+
+  /** The bridge for the current editor: cheap and stateless, built per command. */
+  function markdownBridge() {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco) return null;
+    return createMonacoBridge(editor, {
+      clipboardText: () => clipboardRef.current,
+      // The editor's cursor objects are class instances, so they are built here,
+      // where Monaco is loaded: the bridge passes them through untouched.
+      makeCursor: (state) => new monaco.Selection(
+        state.selection.start.line + 1,
+        state.selection.start.column + 1,
+        state.active.line + 1,
+        state.active.column + 1,
+      ),
+    });
+  }
 
   useEffect(() => {
     let disposed = false;
@@ -318,10 +392,20 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         stickyScroll: { enabled: false },
       });
       editorRef.current = editor;
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => onSaveRef.current?.());
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+        // The Markdown layer's one silent contribution to a save: refresh an
+        // existing table of contents when the switch says so. A command that
+        // answers nothing leaves the buffer untouched, so a plain save stays plain.
+        if (languageRef.current === "markdown") {
+          const bridge = markdownBridge();
+          if (bridge) applyMarkdownSaveHooks(bridge, markdownSettingsRef.current);
+        }
+        onSaveRef.current?.();
+      });
       subscription = editor.onDidChangeModelContent(() => {
-        const model = editor.getModel();
-        onChangeRef.current?.(model?.getValue() ?? "");
+        const text = editor.getModel()?.getValue() ?? "";
+        reportedRef.current = text;
+        onChangeRef.current?.(text);
       });
       if (onScroll) {
         scrollSubscription = editor.onDidScrollChange((event) => onScroll(event.scrollTop));
@@ -349,6 +433,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     if (!editor || !monaco || !ready) return;
     if (modelFileRef.current === filePath) return;
     modelFileRef.current = filePath;
+    // A new file: the previous file's last report says nothing about this one.
+    reportedRef.current = null;
     const model = monaco.editor.getModel(monaco.Uri.file(filePath))
       ?? monaco.editor.createModel(value, language, monaco.Uri.file(filePath));
     editor.setModel(model);
@@ -374,6 +460,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     }
     const current = model.getValue();
     if (current === value) return;
+    if (reportedRef.current === value) return;
     const position = editor.getPosition();
     const scrollTop = editor.getScrollTop();
     // Not `model.setValue`. A full-model flush (`_setValueFromTextBuffer`) drops
@@ -392,6 +479,56 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     if (!editor) return;
     editor.updateOptions({ readOnly, wordWrap: wordWrap ? "on" : "off" } as never);
   }, [readOnly, wordWrap]);
+
+  /**
+   * Markdown All in One: the commands, their keys, and paste-as-link.
+   *
+   * Everything is registered here and disposed here, because the set depends on
+   * the language, the read-only flag and the switches: a keybinding cannot be
+   * "half on", so a switch that is off means the key is not registered and the
+   * editor keeps its own behaviour. A Markdown command that has nothing to say
+   * hands its keystroke back to the editor's own command (`commands.ts`), so Enter
+   * in prose, Backspace outside a list and Cmd+] on plain text behave exactly as
+   * they did before this layer existed.
+   */
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || !ready) return;
+    if (language !== "markdown" || readOnly) return;
+
+    const bridge = markdownBridge();
+    if (!bridge) return;
+    const monaco = monacoRef.current;
+    if (!monaco) return;
+    const registration = registerMarkdownCommands(editor, bridge, markdownSettings, monaco);
+
+    // Paste over a selection whose clipboard is a single URL becomes a link. The
+    // listener is on the container in the capture phase, so it runs before
+    // Monaco's own textarea handler and can take the paste over.
+    // The listener sits one level above the container Monaco is mounted in. Monaco
+    // owns paste: it handles the event in the capture phase on its own container and
+    // stops it there, so a listener on that container (or lower) never runs. On the
+    // wrapper, the capture phase reaches this one first, and the paste can be taken
+    // over — or left alone, which is the answer most of the time.
+    const node = editorShellRef.current ?? hostRef.current ?? null;
+    const onPaste = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      clipboardRef.current = text || null;
+      if (!text) return;
+      if (handleMarkdownPaste(bridge, markdownSettingsRef.current, text)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    node?.addEventListener("paste", onPaste as EventListener, true);
+    return () => {
+      node?.removeEventListener("paste", onPaste as EventListener, true);
+      registration.dispose();
+    };
+  }, [ready, filePath, language, readOnly, markdownSettings]);
+
+  // The Settings panel writes the switches; the hook listens, and the effect above
+  // re-registers the commands when the settings object changes.
 
   /**
    * Markdown headings, painted by level.
@@ -443,13 +580,54 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       editor.setPosition({ lineNumber: line, column: 1 });
       editor.focus();
     },
+    getCursor() {
+      const position = editorRef.current?.getPosition();
+      if (!position) return null;
+      return { line: position.lineNumber - 1, column: position.column - 1 };
+    },
     getValue() {
       return editorRef.current?.getValue() ?? "";
+    },
+    runCommand(id: string) {
+      if (languageRef.current !== "markdown") return undefined;
+      const bridge = markdownBridge();
+      if (!bridge) return undefined;
+      return runMarkdownCommand(id, bridge, markdownSettingsRef.current);
+    },
+    isMarkdown() {
+      return languageRef.current === "markdown";
+    },
+    hasCommand(id: string) {
+      return !!editorRef.current?.getAction(id);
+    },
+    getSelectionRange() {
+      const editor = editorRef.current;
+      const model = editor?.getModel();
+      const selection = editor?.getSelection();
+      if (!editor || !model || !selection) return null;
+      const start = { line: selection.selectionStartLineNumber - 1, column: selection.selectionStartColumn - 1 };
+      const end = { line: selection.positionLineNumber - 1, column: selection.positionColumn - 1 };
+      const range = { start, end };
+      const ordered = range.start.line < range.end.line
+        || (range.start.line === range.end.line && range.start.column <= range.end.column)
+        ? range
+        : { start: end, end: start };
+      return {
+        start: ordered.start,
+        end: ordered.end,
+        active: end,
+        text: model.getValueInRange({
+          startLineNumber: ordered.start.line + 1,
+          startColumn: ordered.start.column + 1,
+          endLineNumber: ordered.end.line + 1,
+          endColumn: ordered.end.column + 1,
+        }),
+      };
     },
   }), []);
 
   return (
-    <div className="code-editor-host" style={{ minHeight }}>
+    <div ref={editorShellRef} className="code-editor-host" style={{ minHeight }}>
       <div ref={hostRef} className="code-editor-monaco" />
       {failed ? (
         <div className="file-viewer-message code-editor-failed">
