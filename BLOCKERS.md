@@ -1,3 +1,21 @@
+# BLOCKERS — `wt/aimerge-openfilefolder`
+
+## Desktop-only behaviour is not exercised in a Tauri runtime (open)
+
+The native open-file / save-file panels, the token-gated `/api/desktop/open-path`
+authorization, and the desktop's in-place project switch are implemented on the existing
+`desktopNative` bridge and reviewed against it, but this session has no desktop app to click
+them in. What is verified here is the web flow, the shared code path, and the route tests.
+Needed before claiming the desktop half by experience: run the Tauri app and drive the `+`
+menu, the temp-file save, Open File outside a project, and the project row.
+
+## Web browsers cannot give a path to `Open File` (accepted, not a defect)
+
+`<input type=file>` gives a `File`, not a filesystem path, and the File System Access API
+writes only through a handle the user picked. So `Open File` is desktop-only by construction
+and disabled on web, and a web temp-file save in Safari/Firefox is a download. Pinned by
+`components/AppShell.open-anything.test.mjs` so the row cannot silently become clickable again.
+
 # BLOCKERS
 
 ## A side-chat integration test fails only under the suite's concurrency (observation)
@@ -263,3 +281,287 @@ red there, unchanged by the batch, and both are source/fixture drift, not the ap
 The rule that applies is DECISIONS.md's: follow the behaviour to the code that
 carries it and keep the assertion able to fail — do not widen a tolerance to
 silence either one.
+
+
+---
+## History — earlier branches (inherited notes, not this task)
+
+Kept for provenance. The section above is `wt/aimerge-openfilefolder`; everything below
+was written by the branches this one was cut from and is labelled by them.
+
+# BLOCKERS
+
+## A side-chat integration test fails only under the suite's concurrency (observation)
+
+`lib/rpc-manager-side.integration.test.mjs` → "a side chat of a Read-only parent has no
+shell" failed in the 5 642-test run at `--test-concurrency=4`, and passes when the file
+runs alone (7/7). None of the files this branch changes (streams, `lib/fetch-timeout.ts`,
+the panel reads, i18n, docs) is read by that test's subject. Recorded as an observation
+for the next run, not as a blocker of this work; the baseline run at `6d17757c` did not
+show it, so it is timing-sensitive rather than absent.
+
+## 2026-11-28 — the reported thinking `HTTP 404` is not reproduced (open)
+
+The report: clicking a thinking block in the chat sometimes shows `HTTP 404` in the
+card. The card's text is `components/MessageView.tsx`'s `HTTP ${response.status}` from
+the entry route, so the request went out with a session id and an entry id and the
+route answered "no such entry".
+
+What was measured, and what it showed:
+
+- Every deferred thinking block of 60 session files was fetched through the real route
+  with `?deferThinking=1`: **1582 blocks, 0 non-200**.
+- A live run started through `POST /api/agent/new` (`type: "prompt"`, thinking high) and
+  polled with `GET /api/sessions/[id]` + the entry route: all 200; the run finished
+  before the polling path had thinking blocks to read, so the live window was not
+  covered. A browser run that sends a prompt through the composer and clicks every
+  thinking card (streaming, after the run, after a reload) reached **0 thinking cards**
+  with the configured local model, so that path is not covered either.
+- The client's invariant (`entryIds[i]` parallel to `messages[i]`, an unknown id is
+  `""`, and the sliding window drops ids with their rows, `hooks/useAgentSession.ts`)
+  holds in the code that owns it, and the route reads the live wrapper before the file
+  (`lib/session-entry-read.ts`), so the not-yet-flushed session is already on the
+  wrapper's side of that boundary.
+
+What was done without the reproduction, and why it is defensible: a 404 is now retried
+once after 400 ms — the flush of a brand-new session is the one window that explains a
+404 against an entry the stream named — and a card that stays empty says
+"Thinking content unavailable" in words. `e2e/thinking-deferred-404.mjs` pins all three
+shapes. The code the user photographed is gone from that card; the cause is not proven.
+The next step, if it comes back: a machine where it happens, with the card's
+`sessionId`/`entryId` (the DevTools request line names both) and the session file open
+beside it.
+
+## 2026-11-28 — six e2e checks fail at the base commit (not this batch)
+
+`git worktree add --detach /tmp/pi-wt-base bd7202b1`, this tree's `node_modules`
+symlinked, then `node e2e/<name>.mjs` — each fails at `bd7202b1` with the same message
+as in the working tree, so none is a regression of this batch:
+
+| check | the assertion, at the base SHA |
+|---|---|
+| `e2e/composer-expand.mjs`, `e2e/composer-ios.mjs` | "the composer ships `flexDirection: compact ? "column" : "row",`; the fixture must mirror it" — the fixture mirrors a literal that left `ChatInput.tsx` |
+| `e2e/scroll-to-bottom-disc.mjs` | "webkit dark: the disc reads what is behind it (over ink 37 vs over the page 31)" |
+| `e2e/composer-outbox.mjs`, `e2e/composer-device-copies.mjs` | "Reasoning and tools are in the row at 12px: []" — the row has carried no such control since the `+` hub took them |
+| `e2e/git-panel.mjs` | "phone: a finger gets 132×28 on `.right-panel-tab-strip .file-tab--git` (36 required)" |
+| `e2e/thinking-latest.mjs` | "B took over: A closed itself and B is open" — `{"0":"0","1":"01","2":"0"}`, expected `{"0":"0","1":"00","2":"1"}` |
+
+Three unit checks fail at `bd7202b1` by name and are left as they were:
+"the bar opens from the toolbar's corner, and closes from its own"
+(`components/FileViewer.toc.test.mjs`), "every composer menu goes through the helper"
+and "a server render falls back to the plain anchoring"
+(`lib/composer-panel-placement.test.mjs`).
+
+`components/AppShell.git-panel.test.mjs` had the same kind of staleness and is fixed in
+this batch: the assertion asked for `Tab \|\| null` where `AppShell.tsx` writes
+`Tab \| null`, and for `aria-controls="git-panel"` in `AppShell.tsx` after the control
+moved into the panel's tab strip — the region's own promise (`id="git-panel"
+role="region"`) is now checked in `GitPanel.tsx`, where it is made. 12/12.
+
+## The reported `ready_timeout` is not reproduced (open)
+
+The report: `npm run dev` healthy, and
+
+    [browser] Failed to send message: AgentEventConnectionError: Timed out starting the agent session. Please try again.
+
+The defect class it matches is fixed and pinned (the 60 s readiness countdown
+ignored the stream's heartbeats — `PROGRESS.md`, and
+`lib/agent-event-connection.test.mjs`). What is **not** proven is that this was
+that class in that moment, because the failure did not reproduce in this
+environment:
+
+- Chromium and WebKit, loopback and the Tailscale HTTPS origin the report used:
+  type a prompt, send, `connected` arrives, the reply renders.
+- The server's cold start answers `connected` in 30–70 ms, with the pressure valve
+  run 1 s in and every 2 s after.
+- `eventStreams.total` 1, `wrappers.starting: 0`, four live wrappers: no stuck
+  start, no starved stream pool while measuring.
+
+Ruled out by measurement, so nobody re-walks them: the events route's
+`connected` encode path; a start blocked by MCP (`prepareForPrompt` runs at the
+prompt, not at session start); the pressure valve evicting a wrapper mid-start
+(`enforceIdleSessionCap(halve, graceMs: 0)` never produced a stream that closed
+without `connected`); Safari's six-connection HTTP/1.1 pool (one agent stream, one
+terminal stream, three shared streams at the Tailscale origin).
+
+The smallest next step is the page, not the code: the next time the line appears,
+`GET /api/agent/debug?session=<id>` (the Debug panel's connection row) says
+`state`, `readyState`, `opens`, `retries`, `lastError`, and the notice itself now
+carries the stream's own words — "the stream never opened", "stayed silent for 60s"
+or "took more than 300s to start" — which separate a request that never left the
+browser from a server that is slow, from a proxy that ate the stream.
+
+## Resolved
+
+- **`git rebase --continue` hung (60s timeout).** git opened Vim for the commit
+  message. The executor now sets `GIT_EDITOR=true`,
+  `GIT_SEQUENCE_EDITOR=true`, `GIT_MERGE_AUTOEDIT=no` (test:
+  "rebase continue through a conflict").
+- **A successful rebase reported failure on a local-only branch.**
+  `GitService.rebase` always pulled; with no remote, `git pull` failed after the
+  rebase had finished. The pull is conditional on an upstream.
+- **The branch list threw in detached HEAD.** `git branch` prints
+  `(HEAD detached at <sha>)`; the ref parser rejected it. Entries without a
+  `refs/` refname are skipped.
+- **Merge conflicts reported "Git exited with code 1".** git writes the
+  CONFLICT text to stdout, so the failure message fell back to stdout.
+- **`next build` and a fresh `next dev` from this shell.** Per AGENTS.md,
+  `__NEXT_PRIVATE_ORIGIN` / `__NEXT_PRIVATE_STANDALONE_CONFIG` and
+  `NODE_ENV=production` come from the Pi desktop app's environment; they are
+  unset for every build/e2e run here.
+
+## The completion popup is not proven in a browser (open)
+
+`e2e/file-editor.mjs` mounts Monaco the way the app does and measures it: the
+file painted in the panel's box, the Ayu Monokai ink, the auto-save writing the
+buffer against the read's `mtime`, Cmd/Ctrl+S answering at once, Tab accepting a
+completion, no sideways page scroll, at four widths and both themes. Every
+assertion passes except one:
+
+    desktop: typing a prefix opens the completion list
+
+No `.suggest-widget` exists in the page after the prefix is typed and
+`Control+Space` is pressed.
+
+**An earlier reading of this blocker was wrong, and is recorded so it is not
+repeated.** The probes reported a widget node classed
+`editor-widget sw visible shows-details` and rows reading
+`formatCommitTime / in this document`. That node is the **sticky-scroll** widget
+(`sw`), and the rows were the editor's own `.view-lines` text. In Monaco 0.52.2
+the suggest widget is classed `editor-widget suggest-widget`
+(`suggestWidget.js:105`), so the harness's selector is right and no probe ever
+showed the popup opening. The probes' provider log is the honest signal: only a
+formatting participant was called — `provideCompletionItems` was never reached.
+
+Ruled out, each by inspection of the installed Monaco (0.52.2) and of the built
+harness bundle:
+
+- the selector: `.suggest-widget` is the class Monaco adds;
+- two Monacos in the bundle: `editor.widget.suggestWidget` appears once, and
+  `registerWordCompletion` is in the bundle (definition + call) — one instance,
+  our provider registered on it for `"*"`;
+- the trigger's own rules (`suggestModel.js`): `_onCursorChange` →
+  `_doTriggerQuickSuggest` → `LineContext.shouldAutoTrigger` needs a word at the
+  caret, the caret at the word's end, and a non-numeric word. Typing `format`
+  satisfies all three, and `quickSuggestions: { other: true }` is on;
+- the kind filter: the items are `CompletionItemKind.Text` and
+  `suggest.showWords` is `true`, so `SuggestModel`'s disabled-kinds set does not
+  drop them (this was a real defect and is fixed);
+- the worker: `components/editor-worker.js` is reached through the literal
+  `new URL("./editor-worker.js", import.meta.url)`, and the harness serves the
+  whole output directory, so the chunk resolves. The file is `.js` because a
+  worker asset is emitted as JavaScript: neither Turbopack (`next dev`) nor
+  webpack maps a `.js` request onto a `.ts` sibling, so a `.ts` source there is
+  a "Module not found" build warning and an editor with no worker.
+
+The next step, in the harness and not in the app: log from inside the provider in
+`e2e/file-editor.fixture.jsx`, drive the manual command
+(`editor.trigger("keyboard", "editor.action.triggerSuggest")`), and read
+`_languageFeaturesService.completionProvider.has(model)` — the branch between
+`_doTriggerQuickSuggest` and a provider call is `hasModel() && hasWidgetFocus()
+&& completionProvider.has(model)`, and that last term is the one no probe has
+looked at.
+
+Consequence, stated plainly: the completion *logic* is tested
+(`lib/editor/word-completions.test.mjs`, 9 tests) and its wiring is asserted at
+the source level (`components/FileViewer.editor.test.mjs`, which pins
+`wordBasedSuggestions: "off"`, `showWords: true`, `CompletionItemKind.Text`, the
+provider for `"*"`, `tabCompletion: "on"`). That the popup appears in the app's
+own build is not shown. `e2e/file-editor.mjs` is not in `npm run test:e2e` until
+it passes; the file says so at the top.
+
+## The composer's source-shape guards (pre-existing, listed so they are not mistaken for this batch's)
+
+37 unit tests fail at this branch's HEAD and the same 37 with the fifth batch
+applied (5121/39 → 5131/37 at HEAD/work). They are guards over `ChatInput.tsx`
+and friends, and they broke when the composer's model, reasoning, tools and
+session-automation controls moved into the `+`'s menu (`ComposerPlusMenu.tsx`)
+and when the popups were routed through `usePopTransition`. `AgentsConfig.test.mjs`,
+`SessionSidebar.file-search.test.mjs` and `FileViewer.editor.test.mjs` were
+updated with the fifth batch because this batch's work moved under them; the rest
+are the same one-line-of-source moves, unmade:
+
+- `ChatInput.composer-row` (10), `ChatInput.automation` (2),
+  `ChatInput.compaction` (2), `ChatInput.composer-expand` (3),
+  `ChatInput.streaming-thinking` (2), `ChatInput.mobile-thinking-menu` (1),
+  `ChatInput.test` (6), `CostRouting.wiring` (1) — the controls the guards look
+  for are now in `ComposerPlusMenu.tsx` / `ComposerReasoningRows.tsx`;
+- `ModelSelector` (1), `lib/composer-panel-placement` (2), `usePopTransition` (1),
+  `SideChatIcon` (1), `MobilePwaLayout` (2), `SessionSidebar.project-row` (1),
+  `SessionSidebar.test` (1), `useAgentSession` (1) — same family: a moved import,
+  a renamed helper, a host element that changed.
+
+The rule that applies to them is the one in DECISIONS.md: follow the behaviour to
+the file that carries it, and keep the assertion able to fail.
+
+## e2e probes red at HEAD, measured 2026-11-28 (bs3)
+
+Measured by stashing the bs3 work and running the probes at `0b419910`: both are
+red there, unchanged by the batch, and both are source/fixture drift, not the app.
+
+- `e2e/composer-expand.mjs` — `the composer ships flexDirection: compact ?
+  "column" : "row",; the fixture must mirror it` (line 90). The composer no longer
+  writes that literal, so the probe's mirror check needs the shape the composer
+  uses now.
+- `e2e/option-controls.mjs` — the in-page script asserted at line 78 returns 1
+  (`1 !== 0`). It walks the `AppSelect` / `AppCombobox` keyboard, geometry and
+  row-gap rules, and the harness reports only the exit code, so the walk has to be
+  bisected by hand (drop sections until it goes green) to name the rule.
+
+- **The shared dev server compiles the whole tree, so any agent's half-written file
+  blinds every measurement.** Twice during item 11 every page of
+  `http://127.0.0.1:30141` came back blank — first an unfinished expression in
+  `components/TopbarTip.tsx`, then `components/ProjectPicker.tsx:429`
+  (`Expected '</', got '{'`). Both belong to the popup-transition pass, not to the Git
+  view. `node_modules/.bin/tsc --noEmit` is the check that sees it before the browser
+  does; run it before reading a blank page as a bug in something else.
+- **`git checkout -- <file>` is only safe for a file that was clean before you
+  touched it.** `components/ProjectPicker.tsx` was clean at `HEAD`, so it restored
+  exactly; `components/ProjectContextMenu.tsx`, `ProjectViewMenu.tsx` and
+  `ChatsSectionMenu.tsx` carried the phone pass's uncommitted `closing`/`popClass`
+  lines, so those were reverted by hand, line by line, to keep that work.
+
+## Memory release (branch `fix/memory-release`)
+
+- **RSS is not the number to chase on its own.** With a 1 GB ceiling and a
+  1024 MB budget, a measured browsing run took the heap from 71 MB to 268 MB and
+  gave back **0 MB** of RSS after 45 s idle: V8 returns pages only when its heap
+  is tight, so a ceiling far above the live set is a licence to keep them. The
+  lever is the live set (caps, the valve, release on switch) plus a ceiling that
+  is close to it; `--expose-gc` is the dev-only confirmation that the bytes are
+  really unreachable.
+- **`app/globals.css stays byte-identical to pi-web f130910a` fails on clean
+  `pi-desk-main`** (reproduced in a detached worktree at HEAD). Not from this
+  work; the CSS baseline needs `node scripts/upstream-css-baseline.mjs update`.
+- **`e2e/git-panel.mjs` fails on the phone tier: the Git tab's touch plate is 132×28, the floor
+  is 36** (`.right-panel-tab-strip .file-tab--git`, `panel` line 123 → `touchPlates` line 87).
+  Reproduced in a detached worktree at `bd7202b1`, the branch tip before
+  `fix/panel-connection-budget-streams` was merged: the tab strip's plate, not the merge. The
+  strip's CSS is `app/native-theme.css`'s `.right-panel-tab-strip` / `.file-tab` block.
+- **`e2e/offline-navigation.mjs` cannot reach its starved-refresh scenario on the merged
+  connection model.** On the pre-merge tip `saturate` times out — 8 hog streams, and 12, never
+  reach 4 open + 2 queued in 30 s, because the old page's own streams hold the six sockets. On
+  the merged tree `saturate` succeeds and "a refresh with every connection taken cannot load
+  the app" is false: the refresh loads. The spec asks the page to be simultaneously light
+  enough for a second tab to open streams and heavy enough to starve its own navigation; with
+  the app's page-wide news on one shared stream and one Git stream per repository, the scenario
+  must be rebuilt on the new model. That is the production navigation policy
+  (AGENTS.md's offline / unavailable rules, `public/sw.js`), so it stays open. The hog bump to
+  12 was measured and reverted — it does not make the spec green.
+- **`hooks/useAgentSession.test.mjs` → "keeps the compaction control reachable
+  while a turn is auto-compacting" fails at HEAD** (ChatInput's source assert,
+  reproduced in a detached worktree). Not from this work.
+The rule that applies is DECISIONS.md's: follow the behaviour to the code that
+carries it and keep the assertion able to fail — do not widen a tolerance to
+silence either one.
+
+## The e2e suite's composer-row contract contradicts the fork's UI rule (pre-existing, open)
+
+12 of the 45 specs in `npm run test:e2e` fail at the base commit `c8468580` and identically in
+this tree (per-spec lists `/tmp/audit/e2e-base.txt`, `/tmp/audit/e2e-mine.txt`). The chain is
+`&&`-joined, so `e2e/composer-outbox.mjs`'s failure at `e2e/composer-geometry.mjs:286`
+("Reasoning and tools are in the row at 12px: []") hides the 41 specs behind it. The assertion
+demands labelled reasoning/tools controls in the composer's card row at ≥700px; `AGENTS.md`'s
+hard rule is that the row carries **only** the `+`, the prompt and Send, with model, reasoning
+level and tool preset as rows of the `+`'s menu. The e2e suite is the stale side. Not this
+task's to settle: no file it touches is read by that check.

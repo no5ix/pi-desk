@@ -1,3 +1,74 @@
+# PLAN — `wt/aimerge-openfilefolder`: AI Merge, the tab bar's `+`, Open Project/Folder
+
+Base: `289fa799` (the branch's own feature commit) on `main`. Scope: four areas the user
+asked for in one pass — (1) a trustworthy `AI Merge`, (2) the tab bar's `+` menu
+(terminal / new file / open file / open folder), (3) the file list's `Open Project/Folder`
+menu with a persisted project list, (4) the state, tests and verification that make the
+three dependable. Every section below is this task; the journals keep earlier branches'
+notes below the marker.
+
+## Acceptance criteria
+
+1. **AI Merge — entry.** Every local and remote branch row carries `AI Merge` in its context
+   menu; the row is disabled for the branch that is checked out.
+   Status: implemented. Pinned by `components/git/branch/BranchSidebar.ai-merge.test.mjs`.
+2. **AI Merge — git runs first, and its outcome is trustworthy.** A clean merge is verified as
+   a merge commit, is pushed when the branch has an upstream, and is reported with the commit.
+   A fast-forward and an already-up-to-date branch say what they are. A conflicted merge leaves
+   the checkout mid-merge and hands the work to a session.
+   Status: implemented. Pinned by `lib/git/tests/git-service-ai-merge.test.ts` (real git) and
+   `lib/ai-merge.test.mjs` (the plan).
+3. **AI Merge — the states it must refuse, by name.** Merge / rebase / cherry-pick in progress,
+   detached HEAD, the same branch, a source ref that is gone, uncommitted tracked changes: all
+   refused **before** `git merge` runs, each with its own message; the working tree, index and
+   refs are untouched; no session starts.
+   Status: implemented (`AgentMergeFailureReason` + pre-flight in `mergeWithAgentHandoff`).
+4. **AI Merge — the session is real, and its failure is said.** The conflicted path creates the
+   session through `/api/agent/new` (`ensure_session`, full tool preset), opens it, then sends
+   the prompt to that session id. A session that cannot start, or a prompt the server refuses,
+   raises a notice that states the merge is still in progress, how to continue, and how to
+   undo. `git merge --abort` is never run by the app.
+   Status: implemented. Pinned by `BranchSidebar.ai-merge.test.mjs` + the prompt contract test.
+5. **The `+` menu.** Animated menu with `Open Terminal`, `New Temp File`, `Open File`,
+   `Open Folder`; each on the app's own menu surface, at the shared popover layer.
+   Status: implemented; the layer is pinned (the menu used to paint under the right panel).
+6. **New temp file.** Untitled tab, editable at once, `Ctrl/Cmd+S` opens a save dialog, the
+   first save names the file and the tab takes its name, later saves go to that file,
+   cancellation keeps the buffer. Web: `showSaveFilePicker` where the browser has it (handle
+   reused), download where it does not (Safari, Firefox). Desktop: native panel, real write.
+   Status: implemented. Pinned by `components/AppShell.open-anything.test.mjs`,
+   `lib/untitled-tab.test.mjs`.
+7. **Open File / Open Folder.** Desktop opens either in place, authorizing the picked path
+   through the token-gated route; a file outside the project is opened and saved in place.
+   A folder replaces the active project on desktop and opens a project tab on web. Web
+   `Open File` is disabled with the reason on the row, because a browser cannot answer with a
+   path.
+   Status: implemented. Desktop half verified by reading the bridge; not exercised in a desktop
+   runtime in this session (see BLOCKERS).
+8. **Open Project/Folder in the file list.** The generated-folders eye button became a menu:
+   `Open Folder`, the projects the app knows, the generated-folders switch. Selecting a project
+   replaces the active project everywhere (file list, Git, terminal, editor, project-scoped
+   services) and the added-project list survives a restart, keyed by canonical path.
+   Status: implemented; web flow verified in a browser, persistence in localStorage.
+9. **Verification.** Typecheck, lint delta, the unit suite, i18n and ownership guards, the web
+   production build, the desktop payload prepare/verify, and the relevant e2e specs.
+   Status: in progress (see PROGRESS).
+10. **Delivery.** Focused commits on `wt/aimerge-openfilefolder`, pushed to
+    `origin/wt/aimerge-openfilefolder`.
+
+## Out of scope
+
+No new menu surface, no new CSS sheet (fork rules: `app/native-theme.css` only), no second
+composer control, no upstream merge as a side effect.
+
+
+---
+
+## History — earlier branches (inherited notes, not this task)
+
+Kept for provenance. The section above is `wt/aimerge-openfilefolder`; everything below
+was written by the branches this one was cut from and is labelled by them.
+
 # PLAN — merged: `wt/ui-enhancement` into the stream readiness branch
 
 Branch `fix/agent-stream-readiness-liveness`, merged from `wt/ui-enhancement`

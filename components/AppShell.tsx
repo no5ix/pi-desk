@@ -126,7 +126,22 @@ import { useProjectBranch, useProjectIdentity, invalidateProjectBranch } from "@
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { ToolEntry } from "@/lib/tool-presets";
-import { planAiMerge } from "@/lib/ai-merge";
+import { planAiMerge, planAiMergePush } from "@/lib/ai-merge";
+import { createAiMergeSession, pushMergedBranch, sendAiMergePrompt } from "@/lib/ai-merge-session";
+import {
+  pickNativeSaveTarget,
+  recallWebSaveHandle,
+  rememberWebSaveHandle,
+  supportsNativeSaveDialog,
+  writeWithHandle,
+} from "@/lib/browser-save";
+import {
+  mergeProjectRoots,
+  readAddedProjects,
+  removeAddedProject,
+  upsertAddedProject,
+  writeAddedProjects,
+} from "@/lib/added-projects";
 import type { AgentMergeOutcome } from "@/lib/git/types";
 import {
   buildProjectTabUrl,
@@ -356,6 +371,17 @@ export function AppShell() {
   const [changesCollapsed, setChangesCollapsed] = useState(true);
   const [sessionCatalog, setSessionCatalog] = useState<SessionInfo[]>([]);
   const [availableProjectRoots, setAvailableProjectRoots] = useState<string[]>([]);
+  /**
+   * The folders the user opened through `Open Project/Folder`, by canonical path.
+   * The sidebar's list is derived from the sessions on disk, so a folder adopted
+   * with a clean composer is not in it — and `Open Folder` creates no session, so
+   * the folder the user just chose vanished on the next restart (see
+   * lib/added-projects.ts).
+   */
+  const [addedProjectRoots, setAddedProjectRoots] = useState<string[]>(() => readAddedProjects());
+  useEffect(() => {
+    writeAddedProjects(addedProjectRoots);
+  }, [addedProjectRoots]);
   const handleSessionsChange = useCallback((sessions: SessionInfo[]) => {
     setSessionCatalog(sessions);
     // The sidebar hydrates metadata after the selected session has already
@@ -2539,17 +2565,72 @@ export function AppShell() {
    * becomes a new session in the same project, whose prompt names the
    * conflicted paths and the rules for finishing the merge — resolve both
    * sides, verify, commit, push. The plan is pure (`lib/ai-merge.ts`).
+   *
+   * Three things the first version promised and did not do:
+   * - A clean merge stopped at the working tree. The repository's own workflow
+   *   ends with the branch on the remote, so the plan names the push and this
+   *   reports a refused push as a merge that succeeded locally — never "done".
+   * - The conflicted case handed a prompt to the **composer** as a pending
+   *   auto-prompt on a session that did not exist yet. A composer that never
+   *   got the field, a model it had not resolved, a draft that took the box:
+   *   any of those left no session, no error, and a merge in progress with
+   *   nobody named to finish it. The session is created on the server, by id,
+   *   and the prompt is sent to that id — every step answers, and a failure is
+   *   a notice that says what the repository is sitting in.
+   * - Nothing said "the merge session is running", and nothing said the merge
+   *   is mid-flight when the session could not start. Both notices exist.
    */
-  const handleAiMerge = useCallback((cwd: string, outcome: AgentMergeOutcome, displayRef: string) => {
+  const handleAiMerge = useCallback(async (cwd: string, outcome: AgentMergeOutcome, displayRef: string) => {
     const plan = planAiMerge({ outcome, displayRef, cwd, t: translate });
-    const message = translate(plan.notice.key, plan.notice.params);
-    if (plan.notice.kind === "success") appNotify.success({ message });
-    else if (plan.notice.kind === "warning") appNotify.warning({ message });
-    else appNotify.info({ message });
+    const notify = (notice: { kind: "success" | "info" | "warning"; key: string; params: Record<string, string | number> }) => {
+      const message = translate(notice.key, notice.params);
+      if (notice.kind === "success") appNotify.success({ message });
+      else if (notice.kind === "warning") appNotify.warning({ message });
+      else appNotify.info({ message });
+    };
+    notify(plan.notice);
+
+    // A clean merge: git wrote the commit, so no one writes one. The last step
+    // is the repository's, through the same Git endpoint the branch menu uses.
+    if (plan.push) {
+      const { branch, upstream } = plan.push;
+      if (!upstream) {
+        appNotify.info({ message: translate("git.aiMergeNoRemote", { branch }) });
+      } else {
+        const pushError = await pushMergedBranch(cwd, branch);
+        notify(planAiMergePush({ plan, pushError }));
+      }
+    }
+
     if (!plan.session) return;
-    handleNewSession(`ai-merge-${Date.now()}`, plan.session.cwd, "project");
-    setPendingAutoPrompt({ cwd: plan.session.cwd, text: plan.session.prompt });
-  }, [handleNewSession, translate]);
+    const created = await createAiMergeSession(plan.session.cwd);
+    if (!created.ok) {
+      // The repository is mid-merge and the reader did not arrive. Say the
+      // state, say the way out; do not leave "a session is finishing it" on
+      // screen next to a session that does not exist.
+      appNotify.warning({
+        message: translate("git.aiMergeSessionFailed", {
+          branch: displayRef,
+          current: outcome.currentBranch ?? "HEAD",
+          message: created.message,
+        }),
+      });
+      return;
+    }
+    // The session is the operation's surface: open it, so the merge is watched
+    // where the work is happening and not only announced in a notice.
+    void handleOpenSession(created.sessionId);
+    void sendAiMergePrompt(created.sessionId, plan.session.prompt, (message) => {
+      appNotify.warning({
+        message: translate("git.aiMergeSessionFailed", {
+          branch: displayRef,
+          current: outcome.currentBranch ?? "HEAD",
+          message,
+        }),
+      });
+    });
+    appNotify.info({ message: translate("git.aiMergeStarted", { branch: displayRef }) });
+  }, [handleOpenSession, translate]);
 
   // ── the tab bar's `+`: a terminal, a file, a folder, a temp file ─────────
 
@@ -2577,19 +2658,55 @@ export function AppShell() {
    * The temp file's `Cmd/S+S`. Desktop: the OS **save** panel, then a write of
    * the buffer (`/api/desktop/save`, desktop-token gated) — and the temp tab
    * becomes the file tab for the file that now exists, so the tab bar, the
-   * dirty dot and the reader all follow the file. Web: the browser's downloads,
-   * because a web page cannot choose a folder. A cancel keeps the buffer: a
-   * document that empties itself when a dialog is dismissed is a lost afternoon.
+   * dirty dot and the reader all follow the file.
+   *
+   * Web, in the order the browser allows: a file the save panel already chose
+   * this session is written **through its handle** (no panel, the file in the
+   * folder the user picked); otherwise `showSaveFilePicker` opens the OS save
+   * panel and the tab takes the chosen name; where no picker exists (Safari,
+   * Firefox) the buffer leaves through the browser's downloads, and the notice
+   * says so, because "Saved" pointing at a file the user cannot find is a
+   * smaller version of the same bug as losing the buffer. No browser reports
+   * where a download landed, and a `FileSystemFileHandle` never names its
+   * directory, so a web-saved tab carries the **filename** and not the path —
+   * the desktop tab, which knows the path, is the one that shows one.
+   *
+   * A cancel keeps the buffer: a document that empties itself when a dialog is
+   * dismissed is a lost afternoon.
    */
   const handleSaveUntitledAs = useCallback(async (tabId: string): Promise<boolean> => {
     const tab = fileTabs.find((item) => item.id === tabId);
     if (tab?.kind !== "untitled") return false;
     const buffer = tab.draft ?? "";
     if (!desktopMode) {
-      // A web page cannot pick a folder, so the buffer goes out through the
-      // browser's downloads — and the notice says so, because "Saved" pointing
-      // at a file the user cannot find in a panel is a smaller version of the
-      // same bug as losing the buffer.
+      const chosen = recallWebSaveHandle(tabId);
+      if (chosen) {
+        // "Save" of a file this panel already chose: straight to it, no dialog.
+        try {
+          await writeWithHandle(chosen, buffer);
+          appNotify.success({ message: translate("files.savedTo", { name: chosen.name }) });
+          return true;
+        } catch (error) {
+          // The file moved, the tab lost the grant, the disk refused: ask again.
+          appNotify.warning({ message: translate("files.saveFailed", { message: errorMessage(error) }) });
+        }
+      }
+      if (supportsNativeSaveDialog()) {
+        try {
+          const target = await pickNativeSaveTarget(tab.label);
+          if (!target) return false;
+          await writeWithHandle(target.handle, buffer);
+          rememberWebSaveHandle(tabId, target.handle);
+          // The tab is the file the user named: the label follows the panel, and
+          // the next `Cmd/S+S` writes the same file without asking.
+          setFileTabs((prev) => prev.map((item) => (item.id === tabId ? { ...item, label: target.fileName } : item)));
+          appNotify.success({ message: translate("files.savedToFile", { name: target.fileName }) });
+          return true;
+        } catch (error) {
+          appNotify.error({ message: translate("files.saveFailed", { message: errorMessage(error) }) });
+          return false;
+        }
+      }
       saveTextThroughBrowser(tab.label, buffer);
       appNotify.success({ message: translate("files.downloadedTo", { name: tab.label }) });
       return true;
@@ -2658,6 +2775,9 @@ export function AppShell() {
   const adoptProjectFolder = useCallback((cwd: string, options: { newTab?: boolean } = {}) => {
     const archivedRoot = archivedProjectRootFor(cwd, sessionCatalog);
     if (archivedRoot) restoreProjectRoot(archivedRoot);
+    // Chosen by the user, so it stays in the list: the sidebar's projects come
+    // from the sessions on disk, and this gesture creates none of its own.
+    setAddedProjectRoots((list) => upsertAddedProject(list, cwd));
     if (options.newTab) {
       window.open(buildProjectTabUrl(cwd), "_blank", "noopener,noreferrer");
       return;
@@ -2670,6 +2790,26 @@ export function AppShell() {
       message: translate("files.openedProject", { name: getProjectDisplayName(cwd, availableProjectRoots) ?? (getFileName(cwd) || cwd) }),
     });
   }, [availableProjectRoots, handleNewSession, sessionCatalog, translate]);
+
+  /**
+   * A row of the `Open Project/Folder` menu: the folder the menu named becomes
+   * the project the file list shows. Nothing is switched on the menu's own
+   * authority — the same `/api/cwd/validate` probe the pickers use answers first,
+   * so a folder that was moved, deleted, or that macOS TCC has since refused is
+   * reported and pruned from the list instead of putting the workbench in a path
+   * that opens nothing.
+   */
+  const handleSelectKnownProject = useCallback(async (root: string) => {
+    const picked = await chooseProjectDirectory(root);
+    if (picked.status !== "picked") {
+      setAddedProjectRoots((list) => removeAddedProject(list, root));
+      appNotify.warning({
+        message: translate("files.projectUnavailable", { path: root, reason: picked.reason }),
+      });
+      return;
+    }
+    adoptProjectFolder(picked.cwd);
+  }, [adoptProjectFolder, translate]);
 
   /**
    * "Open Folder…": desktop asks the OS panel (and `/api/cwd/validate` grants
@@ -2732,7 +2872,13 @@ export function AppShell() {
       items.push({
         id: "open-file",
         label: translate("tabBar.openFile"),
-        title: desktopMode ? undefined : translate("tabBar.openFileNeedsDesktop"),
+        // A browser has no panel that answers with a path: `<input type=file>`
+        // reports a name and bytes, never where the file is, and a page cannot
+        // write back to it. So the row is the desktop's, and it is **disabled**
+        // on the web with the reason on the row — an enabled row whose click
+        // answers "this needs the desktop app" reads as a broken button.
+        disabled: !desktopMode,
+        title: desktopMode ? translate("tabBar.openFileTitle") : translate("tabBar.openFileNeedsDesktop"),
         icon: <OpenMenuFileIcon />,
         onSelect: () => void handleOpenFileFromComputer(),
       });
@@ -2764,6 +2910,23 @@ export function AppShell() {
   ]);
 
   /**
+   * The projects the menu lists: the folder the workbench is in, the folders the
+   * user opened (persisted), and the projects the sidebar knows from the sessions
+   * on disk — deduped by canonical path. A display name is never the key: a
+   * workspace of linked worktrees is a list of rows that all read `pi-desk`, and
+   * `getProjectDisplayName` is given the whole merged list so those rows grow
+   * parent segments and stay tellable apart.
+   */
+  const projectMenuRoots = useMemo(
+    () => mergeProjectRoots(
+      workbenchCwd ? [workbenchCwd] : [],
+      addedProjectRoots,
+      availableProjectRoots,
+    ),
+    [addedProjectRoots, availableProjectRoots, workbenchCwd],
+  );
+
+  /**
    * The file list's `Open Project/Folder` menu: a folder from this computer,
    * then every project the app knows (the current one carries the check), then
    * the tree's own filter switch. The rows replace the project the file list
@@ -2777,12 +2940,14 @@ export function AppShell() {
       onSelect: () => void handleOpenFolderFromComputer({ newTab: !desktopMode }),
     },
     { id: "projects", label: "", heading: translate("files.projectsMenu") },
-    ...availableProjectRoots.map((root) => ({
+    ...projectMenuRoots.map((root) => ({
       id: `project:${root}`,
-      label: getProjectDisplayName(root, availableProjectRoots) ?? getFileName(root) ?? root,
+      label: getProjectDisplayName(root, projectMenuRoots) ?? getFileName(root) ?? root,
+      // The path is the identity, so it is what the hover says; the label is the
+      // name, and a row that reads `pi-desk` twice is the row that says which.
       title: root,
       checked: root === workbenchCwd,
-      onSelect: () => adoptProjectFolder(root),
+      onSelect: () => void handleSelectKnownProject(root),
     })),
     { id: "tree-sep", label: "", separator: true },
     {
@@ -2792,11 +2957,11 @@ export function AppShell() {
       onSelect: () => setFileTreeShowGenerated((value) => !value),
     },
   ], [
-    adoptProjectFolder,
-    availableProjectRoots,
     desktopMode,
     fileTreeShowGenerated,
     handleOpenFolderFromComputer,
+    handleSelectKnownProject,
+    projectMenuRoots,
     translate,
     workbenchCwd,
   ]);

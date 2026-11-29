@@ -207,6 +207,13 @@ export interface IdeaShelfEntry {
  * listed — the state an agent session is started to finish. `failed` is git
  * refusing to merge at all, with its own words in `message` and nothing left
  * behind to finish.
+ *
+ * `failed` names its reason (`reason`), because the shell answers each one
+ * differently and the shell must not read git's exit code: git exits non-zero for
+ * a conflicted merge, for a merge it refused, **and** for a merge that was
+ * already in progress when the item was clicked. Telling those apart from the
+ * exit code is what left the user with an agent session pointed at somebody
+ * else's merge.
  */
 export interface AgentMergeOutcome {
   status: "merged" | "conflicts" | "failed";
@@ -218,4 +225,29 @@ export interface AgentMergeOutcome {
   conflicts: string[];
   /** git's own words, when it had any. */
   message: string;
+  /** Why the merge was refused. Only present on `status: "failed"`. */
+  reason?: AgentMergeFailureReason;
+  /**
+   * The short hash of the commit a clean merge created, verified after the fact
+   * (two parents). Null when git reported success without making a commit —
+   * a fast-forward, which moves the branch without a merge commit.
+   */
+  mergeCommit?: string | null;
+  /** The target branch's upstream (`origin/main`), when it has one. */
+  upstream?: string | null;
 }
+
+/**
+ * The refusals `AI Merge` distinguishes. Each is checked **before** git runs, so
+ * the answer is the app's sentence and not git's, and so the working tree is
+ * never touched by a merge that was going to be refused anyway.
+ */
+export type AgentMergeFailureReason =
+  | "mergeInProgress"
+  | "rebaseInProgress"
+  | "cherryPickInProgress"
+  | "uncommittedChanges"
+  | "refGone"
+  | "detachedHead"
+  | "sameBranch"
+  | "other";

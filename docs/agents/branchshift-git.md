@@ -275,46 +275,52 @@ project list.
 ### AI Merge (`git.branchAiMerge`) — the merge git cannot finish on its own
 
 - **Where it lives.** The row menu of `components/git/branch/BranchSidebar.tsx`,
-  one item, beside the plain `merge`. The panel runs git; the shell starts
-  sessions; `lib/ai-merge.ts` is the seam between them, and it is pure, so the
-  four answers are testable with no repository, no browser and no model
-  (`lib/ai-merge.test.mjs`).
-- **git runs first, and only git.** `mergeWithAgentHandoff(branchName)` in
-  `lib/git/git-service.ts` is `git merge --no-edit <branch>` — the same merge the
-  plain item runs, non-interactive because a server has no editor for the merge
-  message — and it returns git's own words, so `lib/ai-merge.ts` can tell
-  "Already up to date." from a merge commit it made (`isAlreadyUpToDate`).
-- **A conflicted merge is left mid-merge.** git exits non-zero for a conflicted
-  merge *and* for a merge it refused; `MERGE_HEAD` (via `getMergeState()`) is what
-  separates them, and only the conflicted branch is handed over. Nothing aborts
-  the merge: the reader that finishes it is a session, and the state it is told
-  to read (`git status`, `MERGE_HEAD`, the conflicted paths from
-  `git diff --diff-filter=U`) is the state the handoff preserved.
-- **Three answers, one of them a session.** Merged → a success notice. Already up
-  to date → a notice that says that, not a false "merged". Refused (an unstaged
-  change, a detached HEAD, an unknown ref) → a warning carrying git's sentence,
-  and **no session**, because there is no merge in progress to finish.
-  Conflicts → one info notice and one session.
-- **The session belongs to the project the merge ran in.** `GitPanel` adds the
-  repository it is showing to the callback, `AppShell.handleAiMerge` starts
-  `handleNewSession(..., plan.session.cwd, "project")` and sets
-  `pendingAutoPrompt`, which the new `ChatWindow` consumes as its `initialPrompt`
-  exactly the way a quoted selection does (same session, once, then cleared — a
-  reload does not send it twice).
+  one item, beside the plain `merge`. The panel runs git and knows nothing about
+  sessions; the shell starts sessions and knows nothing about git;
+  `lib/ai-merge.ts` is the seam between them, and it is pure, so every answer is
+  testable with no repository, no browser and no model (`lib/ai-merge.test.mjs`).
+- **The states are refused *before* git runs, by name.** `mergeWithAgentHandoff`
+  probes first and returns an `AgentMergeFailureReason`: `mergeInProgress`,
+  `rebaseInProgress`, `cherryPickInProgress`, `detachedHead`, `sameBranch`,
+  `refGone`, `uncommittedChanges` (tracked only — untracked files never block a
+  merge), `other`. The old code ran `git merge --no-edit` and then asked
+  "is `MERGE_HEAD` there?" to tell a conflict from a refusal — and a merge that
+  was **already** in progress answers yes, so the app opened a session prompted
+  to finish "the merge the app just started" inside a merge it had not started,
+  in a tree that was dirty on purpose. `MERGE_HEAD` is still the classifier, but
+  only for the merge this call started and lost.
+- **A clean merge is verified, then pushed.** `headMergeCommit()` reads
+  `git rev-list --parents -n 1 HEAD`: two parents means git made the merge commit,
+  and the notice names it. One parent is a fast-forward, which made no commit, and
+  the notice says that instead. `getUpstreamBranch()` supplies the push target;
+  `planAiMergePush` words the result, and a refused push says the merge is in the
+  tree and the push is what failed. With no upstream the branch is named — the
+  app does not invent a remote or set an upstream the user never chose.
+- **A conflicted merge is left mid-merge, and the handoff is by session id.**
+  `lib/ai-merge-session.ts` creates the session through `POST /api/agent/new`
+  with `type: "ensure_session"` (so a no-model / no-credentials failure answers
+  before any prompt) and `toolNames: PRESET_FULL` (a chat-only session can read a
+  conflict and change nothing), opens it, and sends the prompt to that id.
+  The composer's `pendingAutoPrompt` is gone from this path: a prompt that never
+  reached a composer left no session, no error, and a merge in progress with
+  nobody named to finish it. A session that cannot start, and a prompt the server
+  refuses, each raise a notice that states the merge is still in progress and
+  gives the two commands (`git merge --abort`, `git merge --continue`).
+  Nothing here ever runs `git merge --abort`, a `reset --hard`, or a discard.
 - **Remote rows are first-class.** The plain merge is disabled for a remote row
   because git's DWIM would invent a local branch; AI Merge merges the
   remote-tracking ref (`refs/remotes/origin/feature`) and names it as such in the
   prompt, which is the question the row is really asking.
 - **The prompt is a contract, not a sentence** (`git.aiMergePrompt`, in all three
-  locale packs): the repository, the two branches, the conflicted paths, and the
-  order — read the state, resolve both sides (never one side wholesale, never a
-  surviving conflict marker), verify with the repository's own checks, commit the
-  merge git prepared (no `--no-verify`, no squash), push, and report. It never
-  mentions `git merge --abort`: the session is told to finish the merge, never to
-  throw it away.
-- **Tests.** `lib/git/tests/git-service-ai-merge.test.ts` (a real repository:
-  clean merge, conflicted merge left mid-merge, refused merge with the user's
-  uncommitted work intact, "Already up to date."), `lib/ai-merge.test.mjs`
-  (the four plans, the prompt's contents, the empty conflict list pointing at
-  `git status`), `components/git/branch/BranchSidebar.ai-merge.test.mjs`
-  (the row, the chain up, the mid-merge rule, the prompt's rules in every pack).
+  locale packs, filled with the real paths, refs and conflicted list): read the
+  state, resolve all three sides (never one side wholesale, never a surviving
+  conflict marker), verify with the repository's own checks, commit the merge git
+  prepared (no `--no-verify`, no squash), push, report. `git merge --abort` and
+  `git push --force` appear only as the things the reader must never do.
+- **Tests.** `lib/git/tests/git-service-ai-merge.test.ts` (a real repository: the
+  merge commit verified, a fast-forward reported as one, the upstream read from a
+  bare remote, and every refusal with the working tree, index and refs unchanged),
+  `lib/ai-merge.test.mjs` (the plans, the push's wording, the prompt's contents,
+  the empty conflict list pointing at `git status`),
+  `components/git/branch/BranchSidebar.ai-merge.test.mjs` (the row, the chain up,
+  the pre-flight, the mid-merge rule, the prompt's rules in every pack).

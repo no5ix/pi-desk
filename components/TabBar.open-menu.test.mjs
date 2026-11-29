@@ -44,9 +44,20 @@ test("the menu is the app's own surface, portalled out of the clipping column", 
   for (const token of ["var(--menu-inset)", "var(--separator)", "var(--menu-radius)", "var(--surface-elevated)", "var(--shadow-popover)"]) {
     assert.ok(surface.includes(token), `.app-menu carries ${token} — the look the new menu inherits`);
   }
-  const width = cssNoComments.match(/\.git-menu,\n\.file-tree-menu,\n\.app-popover-menu \{[\s\S]*?\}/)?.[0] ?? "";
-  assert.match(width, /position: fixed;/, "the anchored context menus share one placement model");
-  assert.match(width, /width: 244px;/, "and one width, so a menu beside a toolbar button is never a new shape");
+  const inPanel = cssNoComments.match(/\.git-menu,\n\.file-tree-menu \{[\s\S]*?\}/)?.[0] ?? "";
+  const portalled = cssNoComments.match(/\.app-popover-menu \{[\s\S]*?\}/)?.[0] ?? "";
+  assert.match(inPanel, /position: fixed;/, "the anchored context menus share one placement model");
+  assert.match(inPanel, /width: 244px;/, "and one width, so a menu beside a toolbar button is never a new shape");
+  assert.match(portalled, /position: fixed;/, "the portalled menus share it");
+  assert.match(portalled, /width: 244px;/, "at the same width");
+  // The layer, measured. `AppPopoverMenu` is portalled to `document.body`, so it is a
+  // sibling of the panel columns and shares the page's stacking order: the right panel
+  // is `z-index: 100` from 960px up and the sidebar is 200. On the Git menus' 70 — the
+  // number that is only meaningful inside a panel's own stacking context, where those
+  // menus are drawn — the `+` menu and the file list's project menu painted *under*
+  // the panel that opened them: the menu was on screen and every row was unreachable.
+  assert.match(portalled, /z-index: var\(--z-popover\);/, "the portalled menu wears the popover layer, above the panel columns");
+  assert.match(inPanel, /z-index: 70;/, "the in-panel Git menus keep their own layer, which is inside the panel");
   // The CSS width is the floor; the anchored menus wear the width their placement
   // was computed with, so the box and the placement agree (a menu placed for
   // 292px and painted 244px leaves its rows' hints floating).

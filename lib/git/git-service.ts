@@ -12,6 +12,7 @@ import type { GitOperationResult } from "./core/operation-result";
 import { BranchShiftError, BranchShiftErrorCode } from "./errors";
 import { computeGraphLayout } from "./graph-layout";
 import type {
+  AgentMergeFailureReason,
   AgentMergeOutcome,
   BranchInfo,
   CherryPickState,
@@ -827,19 +828,99 @@ export class GitService {
    * state is handed back, because the reader who finishes it is an agent
    * session, not this request.
    *
-   * A merge that git refuses for another reason (an unstaged change, a detached
-   * HEAD, an unknown ref) reports `failed` with git's own words and leaves
-   * nothing behind: no `MERGE_HEAD`, so there is nothing for anyone to finish.
+   * Every refusal is checked **before** git runs, and each one names its reason:
+   * a detached HEAD, a merge, rebase or cherry-pick already in progress, an
+   * uncommitted working tree, a source ref that is gone, a source that is the
+   * branch already checked out. All five used to reach git and come back as "a
+   * non-zero exit", and the old code then asked "is `MERGE_HEAD` present?" to
+   * tell a conflicted merge from a refused one. That question cannot answer
+   * itself for the case that matters: clicking `AI Merge` **while a merge is
+   * already in progress** leaves `MERGE_HEAD` on disk (from the merge the user
+   * started earlier), git refuses the new one, and the answer read as
+   * "conflicts" — so the app opened an agent session, prompted to finish "the
+   * merge git just started", inside a merge it did not start, in a tree the user
+   * never asked to touch. A pre-flight answer cannot be confused: nothing has
+   * run, so there is nothing to finish.
+   *
+   * A merge git *did* run and refused for a reason outside that list is `failed`
+   * with git's own words, and leaves no `MERGE_HEAD` behind.
    */
   async mergeWithAgentHandoff(branchName: string): Promise<AgentMergeOutcome> {
     const currentBranch = await this.getCurrentBranch();
+    const refused = (reason: AgentMergeFailureReason, message: string): AgentMergeOutcome => ({
+      status: "failed",
+      currentBranch,
+      targetBranch: branchName,
+      conflicts: [],
+      message,
+      reason,
+    });
+    if (branchName === currentBranch || branchName.endsWith(`/${currentBranch}`)) {
+      return refused("sameBranch", "This is the branch that is checked out — a branch is merged into another branch.");
+    }
+
+    // A sequence already in progress owns the index and the checkout. Starting a
+    // merge inside it is how the two get entangled, and finishing "the merge" by
+    // commit would commit the other sequence's staged work. These come **before**
+    // the detached HEAD: a rebase that stopped on a conflict is detached by
+    // design, and "check out a branch first" is the wrong advice for a repository
+    // in the middle of a rebase.
+    const mergeState = await this.getMergeState().catch(() => ({ isMerging: false } as MergeState));
+    if (mergeState.isMerging) {
+      return refused("mergeInProgress", "A merge is already in progress. Finish it, or run Git → Abort merge, then ask for AI Merge.");
+    }
+    const rebaseState = await this.getRebaseState().catch(() => ({ isRebasing: false }));
+    if (rebaseState.isRebasing) {
+      return refused("rebaseInProgress", "A rebase is in progress. Finish or abort it first.");
+    }
+    const cherryPick = await this.getCherryPickState().catch(() => ({ isCherryPicking: false }));
+    if (cherryPick.isCherryPicking) {
+      return refused("cherryPickInProgress", "A cherry-pick is in progress. Finish or abort it first.");
+    }
+    if (!currentBranch) {
+      return refused("detachedHead", "A detached HEAD has no branch to merge into. Check out a branch first.");
+    }
+
+    // A ref that is not there is not a merge that failed: the branch was deleted,
+    // or it is a remote-tracking ref that a fetch has since pruned. `--verify`
+    // answers for the exact name the menu passed, so a `refs/remotes/...` row is
+    // checked as the ref it names.
+    const refExists = await this.execGit(["rev-parse", "--verify", "--quiet", `${branchName}^{object}`])
+      .then(() => true)
+      .catch(() => false);
+    if (!refExists) {
+      return refused("refGone", `There is no ${branchName} in this repository — it was deleted, or it has not been fetched.`);
+    }
+
+    // git refuses to merge into a tree with tracked modifications (it would
+    // silently lose them). Asking git is a wall of text; the count is the news,
+    // and nothing has been touched, so "commit or stash" is a real instruction.
+    const dirty = await this.hasTrackedChanges();
+    if (dirty) {
+      return refused("uncommittedChanges", "The working tree has uncommitted changes. Commit or stash them first — a merge never discards them.");
+    }
+
     try {
       // The same merge the menu's plain item runs (`--no-edit`: a server has no
       // editor for the merge message). git's own words come back, so the shell
       // can tell "Already up to date." from a merge commit it made.
       const output = await this.execGit(["merge", "--no-edit", branchName]);
       this.invalidateCache();
-      return { status: "merged", currentBranch, targetBranch: branchName, conflicts: [], message: output.trim() };
+      // "Verify the resulting repository state", not "git said 0". A merge
+      // commit has two parents; a fast-forward has one and moves the branch
+      // without one, which the notice says plainly. The upstream is what the
+      // shell pushes afterwards.
+      const mergeCommit = await this.headMergeCommit().catch(() => null);
+      const upstream = await this.getUpstreamBranch().catch(() => null);
+      return {
+        status: "merged",
+        currentBranch,
+        targetBranch: branchName,
+        conflicts: [],
+        message: output.trim(),
+        mergeCommit,
+        upstream,
+      };
     } catch (error) {
       const message = error instanceof GitCommandError
         ? (error.stderr.trim() || error.message)
@@ -849,11 +930,50 @@ export class GitService {
       // in progress, so the conflicted branch is the one worth handing over.
       const merging = await this.getMergeState().catch(() => ({ isMerging: false } as MergeState));
       if (!merging.isMerging) {
-        return { status: "failed", currentBranch, targetBranch: branchName, conflicts: [], message };
+        return refused("other", message);
       }
       const conflicts = await this.getConflictFiles().catch(() => []);
       return { status: "conflicts", currentBranch, targetBranch: branchName, conflicts, message };
     }
+  }
+
+  /**
+   * True when the index or the working tree carries tracked changes. Untracked
+   * files are not counted: git merges around them, and refusing on every new
+   * scratch file would make the item useless.
+   */
+  private async hasTrackedChanges(): Promise<boolean> {
+    const unstaged = await this.execGit(["diff", "--quiet", "--ignore-submodules=none"])
+      .then(() => false)
+      .catch((error) => (error instanceof GitCommandError && error.exitCode === 1 ? true : false));
+    if (unstaged) return true;
+    const staged = await this.execGit(["diff", "--cached", "--quiet", "--ignore-submodules=none"])
+      .then(() => false)
+      .catch((error) => (error instanceof GitCommandError && error.exitCode === 1 ? true : false));
+    return staged;
+  }
+
+  /**
+   * The short hash of HEAD **only when HEAD is a merge commit** (two parents).
+   * A fast-forward leaves a one-parent commit, so the shell can say "the branch
+   * moved, no merge commit" instead of inventing a commit that git did not make.
+   */
+  private async headMergeCommit(): Promise<string | null> {
+    const parents = (await this.execGit(["rev-list", "--parents", "-n", "1", "HEAD"])).trim().split(/\s+/);
+    if (parents.length < 3) return null;
+    return (await this.execGit(["rev-parse", "--short", "HEAD"])).trim() || null;
+  }
+
+  /** The checked-out branch's upstream (`origin/main`), or null. */
+  private async getUpstreamBranch(): Promise<string | null> {
+    const name = await this.execGit([
+      "rev-parse",
+      "--abbrev-ref",
+      "--symbolic-full-name",
+      "@{upstream}",
+    ]).catch(() => "");
+    const trimmed = name.trim();
+    return trimmed && trimmed !== "HEAD" ? trimmed : null;
   }
 
   async rebase(onto: string): Promise<void> {
