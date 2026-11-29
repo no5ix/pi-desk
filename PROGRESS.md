@@ -1,3 +1,112 @@
+# PROGRESS — `wt/aimerge-openfilefolder`: AI Merge, the `+` menu, Open Project/Folder
+
+Session work on top of `289fa799`. Every section below is this task; inherited notes from the
+branches this one was cut from are kept under the history marker.
+
+## Root causes found by the audit (all reproduced in a real browser at 1280x800 and 430x930)
+
+1. **The portalled menus painted under the panel they opened.** `.app-popover-menu` shared the
+   Git context menu's rule and its `z-index: 70`. That number is only meaningful inside a
+   panel's own stacking context (`.git-context-panel` is `z-index: 20`); `AppPopoverMenu` is
+   portalled to `document.body`, where the right panel is `z-index: 100` from 960px up and the
+   sidebar is 200. Measured: `panelAboveMenu: true`, and Playwright's `click()` on
+   `Open Terminal`, `New Temp File` and the project rows timed out — the menu was on screen and
+   unreachable. Fixed by putting the portalled menus on `var(--z-popover)` (650) in their own
+   rule, leaving `.git-menu`/`.file-tree-menu` on 70.
+2. **AI Merge decided "conflict" from `MERGE_HEAD` after the fact.** `mergeWithAgentHandoff`
+   ran `git merge --no-edit`, and a non-zero exit was a conflict if `MERGE_HEAD` existed. A
+   merge that was **already** in progress answers yes — so the app opened a session prompted to
+   finish "the merge the app just started" inside a merge it never started, in a repository
+   that was dirty on purpose. A clean merge was never verified as a merge commit and never
+   pushed, and "Already up to date." and a fast-forward were reported as a new merge commit.
+3. **The conflicted hand-off ended in the composer, not in a session.** `handleNewSession` +
+   `setPendingAutoPrompt` produced a new session with no prompt (observed: an empty composer
+   and a `feature-x` merge in progress); a prompt lost to a navigation left no session, no
+   error, and a mid-merge tree with nobody named to finish it.
+4. **The web temp-file save was download-only.** No `showSaveFilePicker`, no reusable handle,
+   no native panel where the browser offers one, and the tab kept the `temp-N` label after a
+   save.
+5. **The project list was derived from sessions on disk.** `Open Folder` creates no session, so
+   a folder adopted that way was gone after a restart, and nothing pruned folders that moved.
+6. **Web `Open File` was clickable in a browser that cannot answer with a path**, and reported
+   "needs the desktop app" only after the click.
+
+## What is done
+
+- `app/native-theme.css`: the portalled `.app-popover-menu` gets its own rule on the popover
+  layer; the in-panel context menus keep theirs.
+- `lib/git/types.ts`, `lib/git/git-service.ts`: `AgentMergeFailureReason` + pre-flight
+  (merge/rebase/cherry-pick in progress, detached HEAD, same branch, missing ref, tracked
+  changes), merge-commit verification (`rev-list --parents`), upstream lookup, `hasTrackedChanges`.
+- `lib/ai-merge.ts`: the plan is a pure decision (`merged` / `fastForward` / `upToDate` /
+  `conflicts` / `failed`), with the push the clean case earns and the prompt the conflicted
+  case needs; `planAiMergePush` for the push's wording.
+- `lib/ai-merge-session.ts` (new): `createAiMergeSession` (`ensure_session`, `PRESET_FULL`),
+  `sendAiMergePrompt` (reports a refused prompt), `pushMergedBranch` (the app's own Git command).
+- `components/AppShell.tsx`: `handleAiMerge` — notice, then push, then session + prompt, each
+  failure said with the state it leaves behind; the composer's `pendingAutoPrompt` path is gone
+  for AI Merge.
+- `lib/browser-save.ts` (new): `showSaveFilePicker` detection, a picked target's
+  `FileSystemFileHandle` cached per tab, `writeWithHandle`, the download fallback.
+- `lib/added-projects.ts` (new): added projects keyed by canonical path, localStorage read and
+  write (SSR/private-mode safe), merge with the sidebar's roots, prune.
+- `components/AppShell.tsx`: `addedProjectRoots` state + persistence; `adoptProjectFolder`
+  registers the folder; `handleSelectKnownProject` validates through `/api/cwd/validate` and
+  prunes a folder that is gone; `projectMenuRoots` merges active + added + known.
+- `lib/i18n/locale-plugins.ts`: the AI Merge notices (merged-with-commit, fast-forward, pushed,
+  push-failed, no-upstream, session-failed, started) and the file/project keys, in all three
+  locale packs; the agent prompt template is localized with the rest of the Git UI.
+- Tests: `lib/git/tests/git-service-ai-merge.test.ts` (real git: clean merge verified,
+  fast-forward, upstream with a bare remote, and each refusal), `lib/ai-merge.test.mjs`,
+  `components/TabBar.open-menu.test.mjs` (the z-index layer), `components/AppShell.open-anything.test.mjs`
+  (the web save, the project menu, the prune), `components/git/branch/BranchSidebar.ai-merge.test.mjs`
+  (the handler, the service contract, the prompt contract).
+
+## New this round
+
+- `e2e/popover-menu-layer.mjs` + `.fixture.jsx` (new, registered in `package.json`'s
+  `test:e2e` chain beside `e2e/git-menu-alignment.mjs`): the two anchored menus in a layout
+  that repeats the app's (a clipping chat column beside `.right-panel-container` at 1280x800).
+  Measured: portalled to `document.body`, z-index above the panel's 100, the app's animated
+  surface, the measured width inside the window, a click at a row's centre answered by the
+  row, the shared exit played. A demoted pass puts `z-index: 70` back and expects the panel to
+  win the pixel, so the check is known to measure the layer. Run: **pass**.
+- `docs/agents/branchshift-git.md`: the AI Merge section rewritten to the new model
+  (pre-flight refusals by name, the merge-commit verification, the push rule, the session by
+  id, the prohibitions).
+- `docs/agents/fork-ui.md`: a section for the anchored menus — the layer, the width, the
+  motion, the web Open File rule, the temp file's save on both platforms, the project list's
+  persistence and validation, the files and the checks.
+- `AGENTS.md`: three hard rules added (the portalled menu's layer; AI Merge's pre-flight and
+  its no-abort/no-force-push boundary; a project's canonical-path identity and the persisted
+  added-project list).
+
+## Verification so far
+## Verification so far
+
+- `node_modules/.bin/tsc --noEmit` — clean (exit 0).
+- Focused suites — all green: `lib/git/*` (49 pass), `lib/i18n/{registry,usage}`,
+  `components/TabBar.open-menu`, `components/AppShell.open-anything`,
+  `components/git/branch/BranchSidebar.ai-merge`, `lib/ai-merge`, `lib/untitled-tab`,
+  `app/api/desktop/open-path/route`.
+- `npm run lint` — no error in any source file this task touched; the 3 381 reported errors are
+  all inside the dev server's generated `.next-dev-30141/` output (build artifacts, and the
+  source-only count is 2, both pre-existing in `scripts/prepare-desktop.mjs`).
+- Browser audit (`test-results/audit/audit3.mjs`, Playwright, 1280x800) at the fixture repo
+  `/tmp/audit/project`: the `+` menu opens over the right panel; `New Temp File` creates an
+  editable editor tab and Ctrl+S opens the save flow; `Open Folder` reaches the app's folder
+  window; the file list's project menu lists the projects with the current one checked.
+- Full unit suite: see the run recorded below (`/tmp/audit/full-test2.log`).
+- Web production build, desktop payload prepare/verify, and the e2e specs: scheduled after the
+  suite, so the build and the tests do not contend.
+
+## Open items
+
+- Desktop-only paths (native open/save panels, `desktopNativebridge` project switch) are
+  implemented and read-reviewed, not exercised in a Tauri runtime here.
+- The full suite's classification against the branch baseline is recorded in PROGRESS when the
+  run lands.
+
 # PROGRESS — merged: `bak/25fix-agent-stream-readiness-liveness` into `fix/agent-stream-readiness-liveness`
 
 Merge of `eedb40b2` into `c79ccb53`. The two branches met at `fbb0b0ba`: 1 commit in,
@@ -1008,3 +1117,1125 @@ Each kept its rule and re-states it in the new shape — none was deleted:
 - `files.openFolderNeedsDesktop` was defined in zero packs while referenced in
   docs; four keys were added with no call site. The unused ones were removed and
   the registry/usage gates re-run.
+
+---
+## History — earlier branches (inherited notes, not this task)
+
+Kept for provenance. The section above is `wt/aimerge-openfilefolder`; everything below
+was written by the branches this one was cut from and is labelled by them.
+
+# PROGRESS — merged: `bak/25fix-agent-stream-readiness-liveness` into `fix/agent-stream-readiness-liveness`
+
+Merge of `eedb40b2` into `c79ccb53`. The two branches met at `fbb0b0ba`: 1 commit in,
+4 out; 5 files, 222 insertions. Level **1 — Routine** (`docs/merge-verification.md`):
+the incoming is build configuration — `tsconfig.json`, `next.config.ts`, a new guard
+spec — with no source behaviour, runtime wiring, persistence, dependency, locale or
+security-boundary change. Every section below is history.
+
+## The two conflicts, and what the merge review found
+
+- **`DECISIONS.md`** — both sides appended at the end of the file: this branch's
+  `wt/md-aimerge-anyfile` feature entries and the incoming's two build rules (the
+  distDir include/exclude rule, the per-module warning rule). The resolution keeps both
+  sides in full, this branch's section first. Nothing was cut and no rule was merged
+  into a paraphrase.
+- **`PROGRESS.md`** — both sides added a section at the **top**, where this file's
+  convention puts the newest work, so the two headings collided. The resolution keeps
+  this merge's section, then the incoming's `npm run build` section, then this branch's
+  `wt/md-aimerge-anyfile` merge section, then the inherited history below unchanged. No
+  section from either side was dropped.
+- **The code merged clean and is the incoming's verbatim.** This branch had not touched
+  `tsconfig.json`, `next.config.ts` or `scripts/next-build-config.test.mjs` since
+  `fbb0b0ba`, and in the merged tree all three are byte-identical to
+  `bak/25fix-agent-stream-readiness-liveness` (`git diff` on those paths is empty). So
+  the merged tree ships exactly the `include`/`exclude` pair and the two scoped webpack
+  rules that branch measured, and this branch's build config is untouched.
+- Nothing in the incoming touches `package.json`/`package-lock.json`, so
+  `npm run check:deps` and the tauri lockfile pairing are unaffected; no locale keys were
+  added or removed; no e2e spec came in, so nothing needs re-pointing at a control this
+  branch deleted; no fork-owned region moved, so `components/fork-extractions.test.mjs`
+  has nothing new to catch.
+
+## Verification of this merge
+
+- **Not run, by instruction.** The task was to resolve the conflict, commit and push; no
+  `tsc --noEmit`, lint, unit sweep, e2e run, or `next build` was executed on the merged
+  tree. The merge's acceptance evidence is therefore the review above plus the file
+  comparisons, and it is **not** a measurement of the merged build.
+- The incoming's own numbers stand as recorded in its section below (`npm run build`
+  exit 0, `tsc --noEmit` rc 0, `scripts/next-build-config.test.mjs` 2/2) — measured at
+  `eedb40b2`, not re-measured here.
+- `BLOCKERS.md`'s three pre-existing unit failures were not re-run; the incoming's
+  section records the same.
+
+# PROGRESS — `npm run build`: the desktop build directory's route types (2026-11-29)
+
+Base: `fbb0b0ba1b757382776cc3319213eec873a45d44` on `bak/25fix-agent-stream-readiness-liveness`
+(no upstream on `origin`). The sections below this one are history: the merge, this
+branch's stream readiness work, and the branches that merged into it.
+
+## The failure, as reported
+
+`npm run build` (`next build --webpack`) compiled, then died in "Running TypeScript":
+
+```
+.next-desktop/dev/types/validator.ts(332,39): error TS2307: Cannot find module '../../../app/api/cache-miss-notices/route.js' …
+.next-desktop/types/app/api/composer-draft/route.ts(2,24): error TS2307: Cannot find module '../../../../../app/api/composer-draft/route.js' …
+Failed to type check.
+```
+
+Seven errors, all inside `.next-desktop` — a gitignored directory that this build never
+wrote. `node_modules/.bin/tsc --noEmit` reproduced them exactly, so it was the config, not
+a webpack-only quirk.
+
+## Root cause
+
+tsconfig listed `.next-desktop/types/**/*.ts` and `.next-desktop/dev/types/**/*.ts` in
+`include` (added with the macOS desktop app). Those are Next's *generated route validators*
+for the **desktop** build, and that generated list is only as fresh as the last desktop
+build: this checkout's came from 2026-11-25, when `app/api/cache-miss-notices` and
+`app/api/composer-draft` existed. Both routes are `notices` and `composer-copies` now, so
+every web build of any later source died on a stale build directory.
+
+## Changes
+
+- `tsconfig.json` — the two `.next-desktop` globs leave `include`; `.next-desktop` joins
+  `exclude`. `include` alone would not hold: Next adds `<distDir>/types/**/*.ts` for the
+  distDir of the run that is executing and rewrites tsconfig.json, so a desktop run re-adds
+  its globs. `exclude` survives because Next fills that key only when it is missing.
+- `next.config.ts` — the build log's remaining noise is scoped to the two modules that mean
+  it: `parser: { createRequire: false }` on `lib/background-tasks/extension.ts` (the shipped
+  copy of `pi-background-tasks` is found from the app's cwd on purpose), `parser:
+  { exprContextCritical: false }` on `app/api/sessions/[id]/export/route.ts` (pi's exporter
+  is imported from a `pathToFileURL()` of the installed package). No global parser switch.
+- `scripts/next-build-config.test.mjs` (new) — pins the include list, the `exclude` entry,
+  and the shape and count of the two scoped webpack rules.
+- `DECISIONS.md` — two entries: the distDir rule and the per-module warning rule.
+
+No source behaviour changed: the `createRequire` call and the exporter import are untouched.
+
+## Acceptance criteria, as measured
+
+1. `npm run build` exits 0 — **verified**: `✓ Compiled successfully in 28.1s`, `Finished
+   TypeScript in 12.3s`, `BUILD_EXIT=0`.
+2. The build log carries no new silence and no old noise — **verified**: 0
+   `module.createRequire` blocks (was 4) and 0 `Critical dependency` blocks (was 1) in
+   `/tmp/pi-build.log`; the log says `Compiled successfully`, not `Compiled with warnings`.
+3. `node_modules/.bin/tsc --noEmit` → **rc 0** (was 7 `TS2307`).
+4. `node --test scripts/next-build-config.test.mjs` → **2/2**; the same assertions fail on
+   `git show HEAD:tsconfig.json` (2 include globs naming `.next-desktop`, no `exclude`
+   entry), so the guard is able to fail.
+5. Focused unit sweep `lib/background-tasks/extension.test.mjs
+   scripts/next-launch.test.mjs scripts/home-tracing.test.mjs` → **19/19**;
+   `eslint next.config.ts scripts/next-build-config.test.mjs` → **0 problems**.
+6. The dev server on 30141 kept running through the build (`.next/dev/lock` held); it still
+   listens.
+
+## Left unverified
+
+- The desktop build (`PI_WEB_DESKTOP_BUILD=1 … next build --webpack`, distDir
+  `.next-desktop`) was not run. "A desktop run re-adds its include globs and a web typecheck
+  stays clean" rests on Next's source and the guard's `exclude` assertion, not on a
+  measurement of that build.
+- `BLOCKERS.md`'s three pre-existing unit failures were not re-run: unrelated to build config.
+
+## Not touched
+
+- `package-lock.json` was already modified before this task started; it stays unstaged and
+  uncommitted.
+
+# PROGRESS — merged: `wt/md-aimerge-anyfile` into `fix/agent-stream-readiness-liveness`
+
+Merge of `b43746f8` into `fbb0b0ba`. The two branches met at `284bdb5e`: 3 commits in,
+14 out; 41 files, 2663 insertions. Level **1 — Routine** (`docs/merge-verification.md`):
+an additive feature set whose files this branch had not restructured, with one journal
+conflict and no shared-runtime, persistence, dependency or security-boundary change.
+Every section below is history.
+
+## What came in
+
+`wt/md-aimerge-anyfile` (its own base `284bdb5e`) ships four features: `AI Merge` on a
+branch row (git first, an agent session for the conflicts), the `Untitled-N` temp file
+with the native Save As, the tab bar's `+` open menu (terminal / file / folder / temp
+file), and the file list's `Open Project/Folder` menu. `components/AppPopoverMenu.tsx`
+and `hooks/useAnchoredMenu.ts` are its shared menu surface. 32 of the 41 files are the
+incoming's alone.
+
+## The one conflict, and what the merge review found
+
+- **`PROGRESS.md` is the only conflict.** This branch had pruned the deep inherited
+  history (base lines 217–1648 → 71 lines); the incoming side carried that pruned block
+  and appended its task section after it. The resolution keeps this branch's pruned
+  history and appends the incoming section (`# Task: branch wt/md-aimerge-anyfile`)
+  verbatim — 799 lines, no markers. The dropped block is this checkout's own base
+  history, readable at `284bdb5e:PROGRESS.md`; none of the incoming's notes were cut.
+  `DECISIONS.md` merged clean and keeps both sides' sections.
+- **The code merged clean**, including the six files both branches edited
+  (`app/native-theme.css`, `components/AppShell.tsx`, `components/FileViewer.tsx`,
+  `components/GitPanel.tsx`, `components/git/branch/BranchSidebar.tsx`,
+  `components/git/git-ui.tsx`). The review checked the places a clean merge can still
+  get wrong:
+  - `git-ui.tsx`: the incoming's `item.title` row tooltip landed on this branch's
+    reworked `.app-menu git-menu` popover, not on the inline menu this branch deleted.
+  - `FileViewer.tsx`: `loading={loading && draft === null}` — the blank-editor fix of
+    `25f1c67b`, at line 2306 — is intact among the incoming's untitled-tab edits.
+  - `AppShell.tsx`: the incoming extends the `initialPrompt` the quote box uses with a
+    `pendingAutoPrompt` for a merge session and clears both on consume; the quote
+    path (`pendingQuotePrompt`) is unchanged, and `ChatWindow`'s side-chat
+    `initialPrompt` is untouched.
+  - `app/native-theme.css`: braces balance (depth ends 0); the incoming's
+    `.app-popover-menu*` rows and this branch's `--heading-level-*` / `--code-*` ink
+    coexist, and `AppPopoverMenu` wears `native-popover app-menu` and places through
+    `lib/menu-placement.ts`, so the shared-menu rule and
+    `scripts/ui-menu-consistency.test.mjs` hold.
+  - `app/api/desktop/open-path/route.ts` guards with `isDesktopApiRequestAllowed` —
+    the per-process desktop token, loopback host, and the relay mark refused — the same
+    helper as `/api/desktop/save`, and it grants only the picked file's folder
+    (`allowFileRoot(dirname)`), after a real read probe. No new Tauri command: the
+    native side reuses `selectFilesNative` and `/api/desktop/save`.
+  - The four locale keys the incoming removed (`files.saveNeedsDesktop`,
+    `tabBar.openFileFolder`, `files.currentProject`, `files.openFolderNeedsDesktop`)
+    have no reference left anywhere in the merged tree.
+  - No e2e spec came in, so nothing needed re-pointing at a control this branch
+    deleted (the failure mode the last merge caught).
+
+## Verification of this merge (measured, Level 1)
+
+- `node_modules/.bin/tsc --noEmit` → **rc 0**.
+- `npm run lint` → **46 problems (0 errors, 46 warnings)**; `check:branding` 2/2. The
+  baseline at `fbb0b0ba` (detached worktree `/tmp/pi-desk-base-fbb0b0ba`, this tree's
+  `node_modules` symlinked) reports the same **46 problems, 0 errors** — the merge's
+  lint delta is zero.
+- Focused sweep — the incoming's own suites (`lib/ai-merge`, `lib/untitled-tab`,
+  `lib/git/git-service-ai-merge` → the real-repository TypeScript suite, `app/api/desktop/open-path/route`,
+  `AppShell.open-anything`, `TabBar.open-menu`, `BranchSidebar.ai-merge`), the files both
+  sides touched (`components/AppShell.*`, `components/FileViewer.*`, `components/git/**`,
+  `FileExplorer.hidden-tree`), the shared surfaces (`hooks/*`, `lib/menu-placement`,
+  `lib/ayu-palette`, `lib/i18n/*`, `lib/desktop-api-contract`, `lib/initial-navigation`,
+  `lib/workspace-state`) and the structural sentinels (`scripts/ui-menu-consistency`,
+  `scripts/upstream-css-baseline`, `scripts/fork-extractions` via `components/*`) —
+  **413 tests, 411 pass, 2 fail**.
+- Wider sweep — `components/**`, `lib/git/*.test.mjs`, `lib/i18n/*.test.mjs`,
+  `components/fork-extractions.test.mjs`: merged **1404 tests, 1370 pass, 34 fail**;
+  the same command at `fbb0b0ba` is **1391, 1357, 34**. The failing-name sets are
+  **identical** (35 names, none new, none fixed); the +13 tests are the incoming's new
+  component suites, all green. `fork-extractions` passes, so no fork-owned code moved
+  back to its origin.
+- The two failures in the focused sweep — "the bar opens from the toolbar's corner, and
+  closes from its own" (`components/FileViewer.toc.test.mjs:77`) and "the popups route
+  through the hook, and keep their node only while closing"
+  (`hooks/usePopTransition.test.mjs:84`) — fail with the same names at `fbb0b0ba`, and
+  both are already in `BLOCKERS.md` (the `bd7202b1` trio, and the composer's
+  source-shape guards). **Pre-existing; the merge introduces no unit failure and
+  repairs none.**
+- Not run, and why: the full unit suite and a fresh baseline (Level 1 does not ask, and
+  the `fbb0b0ba` runs above are the matching baseline for the swept surface), the e2e
+  suite and any `next build` (no e2e spec came in; the merge adds no runtime wiring the
+  browser checks cover, and `next build` from this shell needs the `__NEXT_PRIVATE_*`
+  cleanup). Nothing in the merge touches `package.json`/`package-lock.json`, so
+  `npm run check:deps` and the lockfile rules are unaffected.
+
+# PROGRESS — merged: `wt/ui-enhancement` into `fix/agent-stream-readiness-liveness`
+
+Merge of `371140dd` into `f1ce6d12` (the two branches met at `bd7202b1`: 7 commits in,
+9 out). All sections below are kept as history: the merged branch's five UI fixes, then
+this branch's phone panel control, the port-picking launchers and the panel's
+connection budget, then the stream's readiness work.
+
+## What the merge touched
+
+- **Conflicts: the four journals only** (`PLAN.md`, `PROGRESS.md`, `DECISIONS.md`,
+  `BLOCKERS.md`), each a "new section at the top of the file" on both sides. Every entry
+  from both branches is kept; the merged branch's sections are labelled with their branch
+  and base SHA.
+- **The code merged clean**, including the twelve files both branches edited
+  (`app/native-theme.css`, `components/CodeEditor.tsx`, `components/git/git-ui.tsx`,
+  `components/git/branch/BranchSidebar.tsx`, `components/AppShell.git-panel.test.mjs`,
+  the docs). Git resolved them; the checks below re-measure the result.
+
+## Verification of this merge (measured on the merged tree)
+
+- `node_modules/.bin/tsc --noEmit` → **rc 0**.
+- `npx eslint` over the nine merged JS/TS sources (`CodeEditor`, `GitPanel`,
+  `MessageView`, `git-ui`, `BranchSidebar`, `CommitPanel`, `CommitDetail`, `LogPanel`,
+  `lib/editor/markdown-headings.ts`) → **0 errors**, 16 warnings, all of them the
+  pre-existing `react-hooks/incompatible-library` note on TanStack's `useVirtualizer`.
+- The focused unit sweep — `components/AppShell*.test.mjs`, `components/git/*.test.mjs`,
+  `components/FileViewer.toc.test.mjs`, `components/ChatWindow.scroll-anchor.test.mjs`,
+  `lib/ayu-palette.test.mjs`, `lib/deferred-message-content.test.mjs`,
+  `lib/composer-panel-placement.test.mjs`, `lib/app-events/bus.test.mjs`,
+  `lib/fetch-timeout.test.mjs`, `lib/agent-event-connection.test.mjs`,
+  `scripts/ui-menu-consistency.test.mjs`, `scripts/fork-extractions.test.mjs`,
+  `scripts/upstream-css-baseline.test.mjs` — **201 tests, 198 pass, 3 fail**. The three
+  names are identical at the pre-merge tip `f1ce6d12` (detached worktree at that SHA,
+  this tree's `node_modules` symlinked: 15 pass, 3 fail): "the bar opens from the
+  toolbar's corner, and closes from its own", "every composer menu goes through the
+  helper", "a server render falls back to the plain anchoring". Pre-existing on both
+  parents, recorded in `BLOCKERS.md`; the merge introduces no unit failure and repairs
+  none.
+- `node --experimental-strip-types --test lib/editor/*.test.mjs` → **15/15**.
+- The merged areas' browser checks — `e2e/git-menu-alignment.mjs`,
+  `e2e/markdown-editor-ink.mjs`, `e2e/composer-wheel-passthrough.mjs`,
+  `e2e/thinking-deferred-404.mjs`, `e2e/ayu-theme.mjs`, `e2e/git-tab.mjs` — all
+  **exit 0**.
+- Structural checks on the merged tree: no conflict marker anywhere
+  (`git diff --check` clean); `app/native-theme.css` braces balance (depth ends 0,
+  never negative) with both branches' rules present and no property re-declared; the
+  twelve overlap files carry both sides' hunks (each verified against both parents with
+  `git diff HEAD` / `git diff MERGE_HEAD`); `package.json` parses and its `test:e2e`
+  list is the union of both parents' checks — 45 entries, none lost from either side.
+- The full `node --test` suite was not run: this is a Level 1 routine merge (docs plus
+  five self-contained UI fixes, no SDK, dependency, security, stream-protocol, or
+  fork-ownership boundary crossed). Both parents had recorded their own suite results
+  before the merge.
+
+# PROGRESS — merged from `wt/ui-enhancement` (base `bd7202b1`)
+
+## 2026-11-28 — five UI fixes from the screenshots (wt/ui-enhancement, base bd7202b1)
+
+**What is done.**
+
+1. **The repo switcher's menu is the window's.** `components/GitPanel.tsx` places the
+   menu `position: fixed` from the header's repo button, `width: max-content`,
+   `max-width: calc(100vw - 16px)`, clamped into the viewport, closed by Escape and by
+   a pointerdown outside. `.git-repo-menu` in `app/native-theme.css` lost the panel-wide
+   `width: 280px` / `max-height: 320px` box.
+2. **Row menus follow the pointer.** `pointerFrom(event)` and a pointer argument on
+   `anchorTo(...)` (`components/git/git-ui.tsx`); `BranchSidebar`, `CommitPanel`,
+   `LogPanel`, `CommitDetail` pass the click's point. A click the keyboard synthesised
+   (`detail === 0`) keeps the row's left edge.
+3. **A thinking card's 404 is a retry, then words.** `components/MessageView.tsx`:
+   `requestThinkingContent` + `ThinkingEntryMissingError`, one retry after
+   `THINKING_RETRY_DELAY_MS` (400 ms), `i18n.thinkingUnavailable` for a 404 that
+   stays, `HTTP <status>` kept for every other status.
+4. **The composer band lets the wheel through.** `.chat-composer-overlay`,
+   `.chat-live-files`, `.chat-input-shell` are `pointer-events: none` in
+   `app/native-theme.css`; `.chat-composer-overlay > *`, `.chat-live-files-inner`,
+   `.chat-input-shell > *` take the pointer back.
+5. **The `Edit` panel's markdown ink.** `scripts/build-ayu-monokai.mjs` adds
+   `variable.md` (the Source panel's code green) and `string.target.md` (the link
+   blue); `lib/editor/markdown-headings.ts` reads the heading levels from the text
+   (ATX 1–6, setext 1, fenced blocks skipped); `components/CodeEditor.tsx` paints them
+   as line decorations `.editor-heading-1…6`; `--heading-level-1…6` in both theme
+   blocks of `app/native-theme.css` drive the editor lines and the outline rows
+   (`.file-toc-row.is-level-N .file-toc-text`).
+
+**New checks** (all registered in `package.json`'s `test:e2e`, except the parser):
+`e2e/composer-wheel-passthrough.mjs`, `e2e/markdown-editor-ink.mjs`,
+`e2e/thinking-deferred-404.mjs`, `lib/editor/markdown-headings.test.mjs`
+(run with `--experimental-strip-types`, which `npm test` already passes).
+
+**Evidence (commands run, from this worktree):**
+
+- `node_modules/.bin/tsc --noEmit` → rc 0.
+- `npm run lint` → 1 error, 46 warnings repo-wide; the one error is
+  `bin/worktree-port.js:3:26` (`require()`), which is not a file this task touched.
+  `npx eslint` over the changed files: 0 errors.
+- `node e2e/composer-wheel-passthrough.mjs` → pass. Its last pass hands the pointer
+  back to the bands and requires all four margins to be dead.
+- `node e2e/markdown-editor-ink.mjs` → pass (six heading colours, the fence's `#`
+  excluded, inline code `rgb(170, 217, 76)`, the outline's six rows on the same inks;
+  the flattening pass paints one colour everywhere).
+- `node e2e/thinking-deferred-404.mjs` → pass (404-then-200 shows the reasoning after
+  2 requests; 404 forever shows "Thinking content unavailable" and no code; 500 keeps
+  "HTTP 500").
+- `node e2e/git-menu-alignment.mjs`, `node e2e/git-tab.mjs`, `node e2e/ayu-theme.mjs`,
+  `node e2e/chat-scroll-anchor.mjs`, `node e2e/turn-files-animation.mjs` → pass.
+- `node --test components/AppShell.git-panel.test.mjs` → 12/12.
+- `node --test lib/ayu-palette.test.mjs` → 6/6.
+- `node --experimental-strip-types --test lib/editor/markdown-headings.test.mjs` → pass.
+- Against the dev server (`http://127.0.0.1:30146`): a wheel at the composer band's
+  left and right margins moved `.chat-scroll-container` −300px at each; the composer
+  still took the click and the typing.
+
+**Six e2e failures are baseline, not this batch** — each reproduces identically at
+`bd7202b1` (a detached worktree at the base SHA with this tree's `node_modules`):
+`composer-expand`, `composer-ios`, `scroll-to-bottom-disc`, `composer-outbox`,
+`composer-device-copies`, `git-panel`; `e2e/thinking-latest.mjs`'s handover assertion
+is baseline the same way. Details in BLOCKERS.md.
+
+**The last sweep, on the committed tree** (`b79ea49b`):
+`composer-wheel-passthrough`, `markdown-editor-ink`, `thinking-deferred-404`,
+`git-menu-alignment`, `git-tab`, `ayu-theme`, `chat-scroll-anchor`,
+`turn-files-animation` — all exit 0; `AppShell.git-panel.test.mjs`,
+`lib/editor/markdown-headings.test.mjs`, `lib/ayu-palette.test.mjs` — 24 tests, 0
+failures. `components/git/panel-reports.test.mjs` (9/9) was fixed after that sweep
+and measured on its own at `510fb568`.
+
+**The unit sweep over the touched areas** — `components/AppShell*.test.mjs`,
+`components/git/panel-reports.test.mjs`, `components/FileViewer.toc.test.mjs`,
+`components/ChatWindow.scroll-anchor.test.mjs`, `lib/editor/*.test.mjs`,
+`lib/ayu-palette.test.mjs`, `lib/deferred-message-content.test.mjs`,
+`lib/composer-panel-placement.test.mjs`, `scripts/ui-menu-consistency.test.mjs`,
+`scripts/fork-extractions.test.mjs` — ends 73 tests, 3 failures, all of them at the
+base SHA by name: "the bar opens from the toolbar's corner, and closes from its own",
+"every composer menu goes through the helper", "a server render falls back to the
+plain anchoring". A fourth, `panel-reports` (6) "a row's right click belongs to the
+browser", was this batch's: it pinned the branch row's ⋮ by a literal of the call
+that now carries a point, and it is updated with the signature (9/9).
+`AppShell.git-panel.test.mjs` went 10/12 at the base SHA and is 12/12 here.
+
+# PROGRESS — merged: `wt/rightsidebaricon-emptyfile` into `fix/agent-stream-readiness-liveness`
+
+Merge of `318f35d3` into `c0c2f513`. All three sections below are kept as history: this
+branch's port-picking launchers, the panel's connection budget, and the merged branch's
+phone panel control with the editor's width.
+
+## What the merge touched
+
+- Conflicts: `PLAN.md` and `PROGRESS.md` only, both "a new section at the top of the file"
+  collisions. Resolved by keeping both sides.
+- Auto-merged and read back in full: `app/native-theme.css`, `components/AppShell.tsx`,
+  `components/FileViewer.tsx`, `e2e/offline-navigation.mjs`.
+- The package-lock change sitting uncommitted in this checkout is not part of this merge and
+  is left unstaged.
+
+## Merge verification
+
+- `git diff --check` — clean: no conflict marker anywhere in the tree.
+- `node_modules/.bin/tsc --noEmit` — clean (exit 0).
+- `eslint` over the 13 merged JS/TS files — **0 errors, 4 warnings**, and all four are the
+  pair every parent already carried: `AppShell.tsx:1098` (`gitPanelTab` in a `useMemo`),
+  `AppShell.tsx:2147` (`translate` missing from a `useCallback`), `FileViewer.tsx:1272`
+  (`baseMtime` unused) and `FileViewer.tsx:1506` (`diffCommitSha`).
+- Focused `node --test` over the 23 files that cover the merged areas — the panel's row, the
+  closed panels, the phone layout, the editor's loading, the Git panel, the outline, the file
+  tree caches, the sidebar, the task card, the app-events bus, the fetch deadline, every port
+  launcher, the menu consistency, the upstream CSS baseline and the `fork-extractions` merge
+  guard: **263 tests, 255 pass, 6 fail.**
+- Both parents were measured in detached worktrees over the same `node_modules`, so the
+  comparison is apples to apples:
+  - pre-merge tip `c0c2f513` — 6 fail: the two Git-panel guards (`its tab in the panel's bar,
+    not a second button`; `a chat's panel has no Git tab, and no view`), the outline's `the
+    bar opens from the toolbar's corner, and closes from its own` — it fails in the merged
+    tree on the same assertion, `a heading with children wears a disc` — the two mobile
+    layout tests, and the sidebar's pinned-sessions (S2);
+  - merged branch tip `318f35d3` — 6 fail: the two mobile layout tests, the sidebar's
+    pinned-sessions (S2), and three launcher assertions the port work fixed on this branch
+    (`pi-web and npm run web share the handoff helper`, `every production entry point passes
+    the flag to next start`, `launchers propagate verbosity and retain startup, diagnostics
+    and unknown stdout`).
+  - The merged tree's 6 are exactly the union of the parents' failures, and the merge
+    **repairs the merged branch's 3 launcher failures** (the port work lives on this branch).
+    No merged failure is absent from both parents.
+- Full `npm test` — NOT RUN, at the user's request. Each parent had recorded 39 failures, the
+  identical 39 names at `6d17757c`, so this merge inherits that same baseline set.
+
+# PROGRESS — every way of starting the server picks a port, and a fresh worktree says why it cannot
+
+Branch `wt/anyport`, base `6d17757c`. Report: `npm run dev --port 30143` in the
+`wt-editor-bug-fix` worktree printed the port line and then died in Node's loader.
+
+## Done and verified
+
+**The port spellings were already right; the crash was not.** Measured against real npm 11.19
+(`scripts/web-port-spellings.test.mjs`): `npm run dev -p 30166`, `-port 30166`, `--port 30143`,
+`-p=30166` and a bare `30166` all reach the lifecycle script as the **bare positional** `30166`,
+`--port=30166` arrives only as `npm_config_port=30166`, and `-- -p 30166` arrives verbatim. The
+reported command printed `dev server port: 30143`, so the port was read; the process then spawned
+`<checkout>/node_modules/next/dist/bin/next`, which does not exist in a checkout that never ran
+`npm ci`. Every launcher's last resolution fallback built that path out of strings and returned it
+whether or not it existed.
+
+**`bin/next-launch.js` is now the one place Next's CLI is located** (all five launchers and the
+published `pi-web` command use it). It checks that the candidate is a file and throws one
+paragraph: the checkout, every path it looked at, `this checkout has no node_modules. Every
+checkout, linked worktrees included, needs its own install.`, and
+`fix: npm ci (stop any dev server in this checkout first - npm ci removes node_modules under it)`.
+It accepts both real bin spellings, the published extensionless `dist/bin/next` and a `.js`.
+Launchers print their own failures through `fail()`: one `[pi-web] …` line on stderr, exit 1 — for
+a missing Next, and for an occupied requested port.
+
+**The port allocation now covers every entry point.** `bin/worktree-port.js` exports
+`resolveServerPort` (with `resolveDevPort` as its first name) and `stripPortArguments`. Unrequested
+→ 30141, then 30142, 30143 … Requested → used as asked, occupied → one line
+(`Port N is already in use. Start on another with --port/-p, PI_WEB_PORT, or with no port at all to
+take the first free port from 30141.`). Newly wired: `npm run dev:lan` / `npm run start:lan`
+(hardcoded `-p 30141` before, port flags ignored) and the published `pi-web` command (pinned 30141,
+no scan). `npm start`'s keep-alive flag now comes from `keepAliveArgs(process.env)`, so
+`PI_WEB_KEEP_ALIVE_TIMEOUT_MS` reaches it as it already reached the other two production paths.
+
+**`npm run web -p 30166` no longer dies on its own strict parser.** npm forwards `-p 30166` as the
+bare number, and `parseLaunchOptions` answers a positional with `Unexpected argument(s): 30166`.
+`scripts/web-dev.mjs` consumes the port spellings first and parses what is left
+(`scripts/web-logging.test.mjs` gained a `positional` mode that runs exactly that shape).
+
+**npm's boolean is not a port.** `-port 30166` and a valueless `--port` leave
+`npm_config_port=true`; the old reader accepted any non-empty string there, so
+`npm run dev --port` crashed on `Port must be a non-negative integer.` `readPortArgument` now reads
+numbers only, in argv and in the env.
+
+**The launcher prints and opens the address Next serves.** `lib/browser-open.js` reads the port out
+of Next's banner (`- Local: http://localhost:30142`, `Port 30141 is in use, trying 30142 instead.`)
+and uses it for the URL and the browser handoff, printing
+`pi-web: Next moved off port 30141 and is serving http://127.0.0.1:30142`. A banner split across
+chunks is handled (bounded rolling tail).
+
+## Three red assertions the port work left behind, repaired
+
+They failed at the base commit and belong to this area, so they are fixed rather than skipped:
+
+- `lib/browser-open.test.mjs` asserted the literal `"dev", "-H", "127.0.0.1", "-p", "30141"` in
+  `scripts/dev-server.mjs`. A pinned port is the collision the allocator exists to prevent, so the
+  assertion now demands `resolveServerPort` + `stripPortArguments` + `"-p", port` and forbids a
+  `"30141"` literal in the launcher.
+- `scripts/prod-server-flags.test.mjs` asserted `--keepAliveTimeout 65000` inside
+  `package.json`'s `start` string; the flag moved into the launcher. It now asserts the launcher
+  passes `keepAliveArgs(process.env)`, as it already did for the LAN script and `bin/pi-web.js`.
+- `scripts/web-logging.test.mjs` copied a launcher tree without the modules the launcher had
+  started to require, so the fixture died on `Cannot find module '../bin/worktree-port.js'`. The
+  fixture now copies them; its `-p 0` expectation became `http://127.0.0.1:\d+`, because `-p 0`
+  asks for an ephemeral port and the launcher resolves it to a real number (the old expectation
+  only matched the dev launcher's bug).
+
+## Tests added
+
+- `scripts/web-port-spellings.test.mjs` — the npm shapes, measured through real npm (7 spellings ×
+  `dev` and `start`), the swallowed glued `-p30166`, and a valueless `--port`.
+- `scripts/server-port-launch.test.mjs` — real `npm run dev` / `npm start` / LAN runs in a
+  throwaway checkout whose Next is a stand-in that prints its argv: one `-p` with the requested
+  port, no leftover bare number, keep-alive flag on `start` and LAN `start`, first free port from
+  30141 with and without 30141 taken, occupied requested port → one line, no dependencies →
+  `npm ci` and no `Cannot find module`.
+- `scripts/next-launch.test.mjs` — resolution and the failure text; `next` and `next.js` bins; an
+  incomplete install; the real installed Next in this checkout.
+- `lib/worktree-port.test.mjs` — npm's forwarded shapes, `stripPortArguments`, the failure text.
+- `lib/browser-open.test.mjs` — the banner-driven port, a split banner, the no-extra-noise case,
+  `portFromNextOutput`, and the source assertion that every launcher resolves Next through
+  `bin/next-launch.js`.
+- `lib/pi-web-options.test.mjs` — `portRequested`: no port asked for is not port 30141.
+
+## Verification
+
+- Focused suites, 61 tests, 0 fail, 2 skip (`30141 is held by another process on this machine`):
+  `node --test scripts/server-port-launch.test.mjs scripts/lan-server.test.mjs
+  scripts/next-launch.test.mjs scripts/web-logging.test.mjs lib/browser-open.test.mjs
+  lib/worktree-port.test.mjs lib/pi-web-options.test.mjs scripts/prod-server-flags.test.mjs`
+- `node_modules/.bin/tsc --noEmit` — clean.
+- `npm run lint` — 0 errors, 46 warnings (the base commit carried an error on
+  `bin/worktree-port.js:3`, a `require` with no disable comment; it is gone). The LAN launcher's
+  keep-alive args had been dropped in the rewrite and eslint's `keepAlive is assigned a value but
+  never used` warning caught it; restored, and the LAN argv assertion pins it.
+- **Live, on this machine, with 30141 occupied by another checkout's server:** `npm run dev`
+  printed `dev server port: 30142 · first free port from 30141`, Next printed
+  `- Local: http://127.0.0.1:30142` / `✓ Ready in 211ms`, and
+  `GET http://127.0.0.1:30142/api/home` answered `200 {"home":"/Users/lynx"}`.
+Full unit suite (`npm test` = `check:deps`, then `node --test` over app/lib/scripts/components/hooks/relay/public): five tests failed, none in this area.
+
+- Four are pre-existing on the base commit, reproduced on a detached checkout of `6d17757c` with this checkout's `node_modules`: `components/SideChatIcon.test.mjs` (one side-chat glyph), `hooks/usePopTransition.test.mjs` (the popups route through the hook), `lib/composer-panel-placement.test.mjs` (every composer menu goes through the helper; a server render falls back to the plain anchoring).
+- The fifth, `lib/rpc-manager-side.integration.test.mjs` "a side chat's tools stay fixed and it cannot be forked", failed with `ENOTEMPTY: directory not empty, rmdir '<tmp>/agent'` - the temp cleanup racing the parallel runner - and passes alone (7/7).
+- No port, launcher, browser-open, options, keep-alive, LAN, logging, or branding test failed.
+- Honest limit: that run's exit code was not captured (`$?` measured `tail`, not `npm test`), so the evidence is the failure list, not a green summary line.
+- Not run: the e2e harness (`node e2e/run.mjs`) — it needs a production build, and the dev server
+  owns `.next/`; the LAN/dev/web/start argv is measured by the launcher fixtures instead.
+
+## Notes for the next session
+
+- `-p30166` (glued, no space) cannot be supported: npm consumes the whole token and forwards
+  nothing, so no launcher code can see the request. The docs name the spellings that work.
+- The reported crash came from `wt-editor-bug-fix`. This work is on `wt/anyport`; that branch needs
+  a cherry-pick (or a merge) to stop crashing there. A worktree with no `node_modules` cannot start
+  the server at all — that is the honest outcome, and the one line now says so.
+- `npm_config_port` is npm's namespace, not ours: a numeric value is honoured, a boolean is
+  ignored, and a CLI/`PI_WEB_PORT` port wins over it.
+
+# PROGRESS — the stream's readiness timeout, and the valve's trigger
+# PROGRESS — the right sidebar's connection budget
+
+Branch `fix/panel-connection-budget-streams`, base `6d17757c`. Sections below are the
+earlier tasks' history.
+
+## Merge: `wt/anyport` into `fix/agent-stream-readiness-liveness`
+
+Base `6d17757c`; in `caafb7ea` ("every way of starting the server picks a port, and a fresh
+worktree says why it cannot"); target `284bdb5e`. 28 files, 1225 insertions, 163 deletions; new
+`bin/next-launch.js`, `scripts/next-launch.test.mjs`, `scripts/server-port-launch.test.mjs`,
+`scripts/web-port-spellings.test.mjs`.
+
+**No code seam at all.** The incoming branch touches `bin/`, `scripts/`, `README*`,
+`docs/` and the launcher JS under `bin/`; the target branch touches **no** `bin/` or `scripts/`
+file (its scope is `components/`, `lib/`, `hooks/`, `app/api/`, `e2e/`). The only files on both
+sides are the append-only task docs. `AGENTS.md` auto-merged with both edits (the worktree/port
+paragraph and Quick Start line from the incoming side, the app-events file map and the
+connection-pool hard rule from this branch); `PROGRESS.md` auto-merged.
+
+**The two conflicts were the task docs** — `PLAN.md` and `DECISIONS.md`, both branches prepending
+their own section to a file whose whole content is history. Both sections are kept on both sides:
+the resolution against the target is 99 insertions and **0 deletions**, which is the proof that
+nothing of this branch's notes was dropped.
+
+**Three of this branch's red assertions go green on the merge.** The port commit repairs the
+source assertions the base commit left red: `every production entry point passes the flag to next
+start`, `launchers propagate verbosity and retain startup, diagnostics and unknown stdout`,
+`pi-web and npm run web share the handoff helper`.
+
+**Measured** (this worktree, and a detached worktree at the pre-merge `284bdb5e` sharing the same
+`node_modules`):
+
+- `tsc --noEmit`: clean. `eslint bin/ scripts/ lib/browser-open.*`: **0 errors**, one pre-existing
+  unused-variable warning in `scripts/prepare-desktop.mjs`, which the merge does not touch.
+- the incoming launcher/port suite — `lib/worktree-port`, `lib/browser-open`,
+  `lib/pi-web-options`, `scripts/next-launch`, `scripts/server-port-launch`,
+  `scripts/web-port-spellings`, `scripts/prod-server-flags`, `scripts/web-logging` —
+  **61 pass, 0 fail**, including "a checkout with no installed dependencies says npm ci, not
+  Cannot find module" and "npm swallows the glued -p30166".
+- this branch's stream batch — `lib/app-events/bus`, `lib/fetch-timeout`, `lib/debug-snapshot`,
+  `FileExplorer.listing-cache`, `FileViewer.toc`, `SessionSidebar`, `fork-extractions` —
+  **144 tests, 2 fail**, and the detached pre-merge tip fails **the same two titles**
+  ("the bar opens from the toolbar's corner" from `bd7202b1`, "pinned through the server's
+  state, not this browser (S2)"): baseline, not the merge.
+- the full `node --test` suite: merged **5670 tests / 41 fail**, pre-merge tip **5646 / 43**.
+  One title appears only in the merged run — `app/api/files/watch-all-route.test.mjs` "a change
+  names the file that moved, and a sibling's change names nothing" — and it passes in isolation
+  in both trees (three runs each, 7/7): a watcher-timing casualty of the 4-way suite, not a seam.
+
+**The e2e harness is untouched by the launcher work** by design: `e2e/run.mjs` spawns
+`node_modules/next/dist/bin/next` directly with its own probed port, so `bin/next-launch.js`'s
+resolution guard changes nothing there.
+
+## Merge: `fix/panel-connection-budget-streams` into `fix/agent-stream-readiness-liveness`
+
+Base `6d17757c`; in `220ea4a1` (`ea927470` the panel's connection budget, plus a lockfile-only
+`up`); target `bd7202b1`. 39 files, 1618 insertions.
+
+**The one conflict** was `components/FileExplorer.tsx`'s import block. This branch deleted the
+`revealItemInDirNative` import — "Reveal in Finder" now goes to the desktop shell, or to the
+server over `/api/open-in-explorer`, through `revealItemInDir` / `isRevealAvailable`; the
+incoming branch added `fetchWithDeadline, isRequestTimeout, PANEL_READ_TIMEOUT_MS` on the very
+line beside it. Both halves are kept, only the deleted import stays deleted.
+
+**`package-lock.json` keeps the target's version, deliberately.** The `up` commit regenerated
+the lock and dropped the root `overrides` (`katex`, `mammoth`, `pi-background-tasks`) while
+`package.json` still declares all three. A lock that records no overrides no longer carries the
+`pi-background-tasks` peer rebinding (`"$@earendil-works/pi-*"`) that
+`lib/background-tasks/integration.test.mjs` pins, and `npm ci` resolves a lock that contradicts
+the manifest. The incoming branch needs no lock change — its only lock edit was that `up`
+commit — so the lock is the target's, verified by `npm run check:deps`.
+
+**One fix on top of the merge.** `FileExplorer.tsx`'s `loadChildren` reads the incoming
+`files.listTimeout` message through `t` with `t` left out of the `useCallback` dependencies —
+the incoming branch's own `react-hooks/exhaustive-deps` warning, the merge's only lint delta.
+`t` is in the array now, as everywhere else in the file, so the warning count stays at the
+baseline's 44.
+
+**The merge's one real integration gap, found by the browser.** The incoming branch's
+`e2e/panel-connection-budget.mjs` opened the Git view through
+`#file-panel .right-panel-tab-strip .git-panel-toggle`. The target branch deleted that control
+in `bd7202b1` — the Git view's way in is its tab in the strip, and the strip's second Git
+button was the same job with no count on it. The merge keeps the deletion (the target's
+`components/AppShell.git-panel.test.mjs` asserts the class stays out of `AppShell.tsx`), so the
+incoming spec was re-pointed at the surviving entry, `.file-tab--git` (`components/TabBar.tsx`),
+keeping its DOM-click rule for a strip whose row overflows.
+
+**Measured in a real browser** (`next build --webpack` into `.next-desktop`, `next start`, the
+webpack production build, on Chromium and WebKit):
+
+- the app's page-wide news costs **one** stream for the whole browser —
+  `/api/app-events?topics=backgroundTasks,scheduled,running` appears once, and the page's
+  streams by kind are `{appEvents: 1, git: 1, fileWatch: 0, terminal: 2, session: 1}`;
+- the Git view costs **one** stream for its repository (`/api/git/events?cwd=…`), shared by the
+  tabs that show it;
+- with the file list, the Git view and a terminal open, the tree painted in **4.2 s / 0.55 s**
+  (WebKit / Chromium), the branch list in **3.8 s / 0.28 s** and the commit list in **0.4 s /
+  0.2 s**, and a plain directory listing answered in **27 ms / 25 ms** (200, 47 entries) with
+  every stream open — the report's "one to three minutes" is gone.
+
+**Measured against the pre-merge tip** — a detached worktree at `bd7202b1`, same
+`node_modules`, same machine:
+
+| suite | merged | baseline `bd7202b1` | new failures |
+| --- | --- | --- | --- |
+| `lib/**` | 3599 tests, 3 fail | 3589, 3 fail | 0 — the same three names; the +10 are the incoming `lib/app-events/bus.test.mjs` and `lib/fetch-timeout.test.mjs`, all green |
+| `components/**` | 1285, 36 fail | 1285, 36 fail | 0 — the failing-name sets are identical |
+| `app/**` | 412, 0 fail | — | 0 — includes `app/api/app-events/route.integration.test.mjs` |
+| `scripts/**` | 130, 2 fail | 130, 2 fail | 0 — the same two names |
+| `hooks`, `relay`, `relay-shell`, `public` | 207, 1 fail | the same file fails the same test alone | 0 |
+| `eslint .` | 1 error, 44 warnings | 1 error, 44 warnings | 0 — the error is `bin/worktree-port.js:3` `no-require-imports`, on the base, on the target and on the source |
+| `tsc --noEmit` | clean | — | — |
+
+5333 unit tests, 42 failures, and all 42 reproduce before the merge: they are the target
+branch's open state, not this merge's. `npm run check:deps` passes; the i18n files carry no
+duplicate keys and `en`/`zh-CN` key parity holds; nothing references the deleted
+`lib/running-sessions-stream.ts` in code or docs.
+
+**Open observations after the merge** (not introduced here): `e2e/panel-connection-budget.mjs`
+— the pin for this feature — is not wired into `npm run test:e2e`, so it only runs by hand
+against a server (`PI_DESK_URL=… PI_DESK_SESSION=… node e2e/panel-connection-budget.mjs`), and
+the 42 baseline failures above are the target branch's own debt.
+
+**The e2e specs run on the merge** (production build into `.next-desktop`, `next start`,
+Chromium and WebKit): `e2e/panel-connection-budget.mjs` passes on both browsers; `e2e/background-tasks-card.mjs`
+passes; `e2e/git-panel.mjs` and `e2e/offline-navigation.mjs` are red, and both are red on the
+pre-merge tip too.
+
+- `e2e/git-panel.mjs` fails at the same line on both trees (`panel` line 123 → `touchPlates`
+  line 87): on a phone the Git tab's plate is 132×28 and the floor is 36. This branch's own UI
+  debt, reproduced in a detached worktree at `bd7202b1`.
+- `e2e/offline-navigation.mjs` cannot reach its starved-refresh scenario on the pre-merge tip:
+  `saturate` times out — with 8 hog streams, and with 12, the hog tab never gets 4 open + 2
+  queued in 30 s, because the pre-merge page's own streams hold the socket pool. On the merged
+  tree `saturate` succeeds and the next assertion, "a refresh with every connection taken
+  cannot load the app", is false: the refresh loads. The harness wants a page heavy enough to
+  starve its own navigation and light enough for a second tab to open streams; under the
+  merged connection model — the app's page-wide news on one shared stream, one Git stream per
+  repository — those two demands no longer coexist. The scenario needs rethinking on the new
+  model, and that touches the production navigation policy (AGENTS.md's offline/unavailable
+  rules), so it is left open, not papered over: the hog bump to 12 was tried and reverted.
+
+## Measured before touching anything
+
+The report is a screenshot: the file tree said **No files found**, the Git panel said
+**Reading the branches…**. The numbers behind it (dev server, this project, the right
+sidebar open):
+
+- The page held **six to seven long-lived SSE streams**: the session's events, the running
+  set, the scheduled changes, the background-task counts, the file watchers, the Git
+  watcher, and a terminal when one was open. A browser allows about six open connections
+  per origin over HTTP/1.1.
+- Server-side, the reads the panels make are fast with every stream open:
+  `GET /api/files/<dir>?type=list` **12–26 ms** warm, `POST /api/git/execute`
+  **30–700 ms**. The queue is not the server's; it is the browser's, and the client had no
+  deadline and no abort on those requests.
+- The empty and reading wordings are what the panels render *while* a read is queued, so a
+  starved request looks exactly like a project with no files, no branches and no commits.
+
+## What changed
+
+1. **One stream for the app's page-wide news.** `app/api/app-events/route.ts` publishes the
+   running set, the scheduled changes and the background-task counts on one SSE response;
+   `lib/app-events/topics.ts` keeps each topic's publisher, snapshot rule and frame shape
+   and stamps `topic` on every frame; `lib/app-events/bus.ts` is the client — one
+   `openSharedEventStreamHandle` per browser on the fixed URL
+   `?topics=backgroundTasks,scheduled,running`, dispatching to the topic's consumers and
+   owning the `visibilitychange`/`online` reconnect for all three. `components/SessionSidebar.tsx`,
+   `hooks/useScheduledTasks.ts` and `hooks/useBackgroundTasksRunning.ts` are its subscribers.
+   The individual routes stay for a client that wants one stream (`e2e/relay.mjs`, the phone).
+2. **One stream per repository for the Git panels.** `useGitEvents` goes through
+   `openSharedEventStream` on `pi-web:git-events:<cwd>\0<repoId>`, so the branch, commit and
+   changes panels of one repository share a connection and two checkouts never share one.
+   `lib/scheduled-tasks/shared-stream.ts` grew `eventNames`, because the Git watcher sends
+   **named** events; the client listened for `git`, a name the server never sends, so the
+   panel never heard a change — an external `git commit` left it showing a stale branch
+   until reload, with its refresh button looking like the only way to see the commit. It
+   now listens for `gitStateChanged` and `reposChanged`.
+3. **A panel read answers in its deadline or says so.** `lib/fetch-timeout.ts` (the app's
+   existing deadline helper, extended rather than duplicated) rejects with a
+   `RequestTimeoutError`, forwards the caller's signal, aborts the queued request at the
+   deadline, and takes the caller's translated message. `PANEL_READ_TIMEOUT_MS` = 20 s;
+   `useGitQuery` also flags a read as `slow` at 8 s. `FileExplorer` shows the slow-list
+   sentence with a retry and keeps `files.noFiles` behind `!error` for a folder that really
+   is empty; the Git panel names a slow read, then a timed-out one, with a retry.
+4. **The pool is readable without a browser.** `lib/page-stream-registry.ts` labels
+   `app-events` and `git` streams with their page, `lib/debug-snapshot.ts` counts them in
+   `sseTotal` and in the page's row.
+5. **The measurement is a test**: `e2e/panel-connection-budget.mjs` (WebKit + Chromium)
+   asserts opening the file list, the Git view and a terminal costs one connection each
+   (three in all), that the app's page-wide news is exactly one stream for the browser, that
+   the tree and the branch and commit lists paint, and that a listing fetched with every
+   stream open answers in seconds. `e2e/offline-navigation.mjs` step 6 now proves the
+   second tab of a browser opens no `/api/app-events` request.
+
+## Verification
+
+- `node_modules/.bin/tsc --noEmit` — clean.
+- `eslint` on every changed and new file — 0 errors; the 6 warnings are the pre-existing
+  unused-symbol and `aria-selected` ones in `FileExplorer.tsx` and `BranchSidebar.tsx`
+  (verified against `git show HEAD:` for the same names).
+- Focused: `lib/fetch-timeout.test.mjs`, `lib/app-events/bus.test.mjs`,
+  `app/api/app-events/route.integration.test.mjs` 4, `lib/debug-snapshot.test.mjs`,
+  `lib/i18n/*.test.mjs` 12, `components/git/hook-order|panel-reports|panel-reports-2` and
+  `components/AppShell.git-panel.test.mjs` 30, `components/SessionSidebar.test.mjs`,
+  `components/BackgroundTasksPanel.test.mjs` — all pass.
+- Broad suite, twice, same command, same machine:
+
+  ```bash
+  node --experimental-strip-types --test --test-concurrency=4 --test-reporter=tap \
+    "app/**/*.test.mjs" "lib/**/*.test.mjs" "scripts/**/*.test.mjs" \
+    "components/**/*.test.mjs" "hooks/**/*.test.mjs" "relay/**/*.test.mjs" \
+    "relay-shell/**/*.test.mjs" "public/**/*.test.mjs"
+  ```
+
+  - this branch: **5 645 tests, 5 604 pass, 39 fail, 2 skipped**
+  - the base commit `6d17757c`, in a detached worktree at `/tmp/pi-desk-base` (its
+    `node_modules` symlinked to this checkout, so the runs compare like for like):
+    **5 631 tests, 5 590 pass, 39 fail**
+  - `comm` over the sorted `not ok` titles shows the two failure sets are **identical**: no
+    test this branch breaks, none it fixes by accident. The 39 are the fork's own baseline
+    (the composer/`ChatInput` source assertions, the composer-menu anchoring family,
+    `scripts/prod-server-flags`, `scripts/web-logging`, the side-chat and pinned-project
+    integration tests, and the rest), and they fail at the base commit too.
+  - One test that failed in an earlier run of this branch —
+    `lib/rpc-manager-side.integration.test.mjs` → "a side chat of a Read-only parent has no
+    shell" — passes alone and did not recur in this run: recorded in `BLOCKERS.md` as a
+    concurrency observation, not as this work's defect.
+
+### The live measurement (`e2e/panel-connection-budget.mjs`, this worktree's dev server)
+
+Both browsers pass. The numbers, WebKit / Chromium:
+
+| what | WebKit | Chromium |
+| --- | --- | --- |
+| the file tree's first paint | 8.6 s, 56 rows | 6.3 s, 56 rows |
+| the branch list | 7.4 s, 141 rows | 6.0 s, 141 rows |
+| the commit list (from the current branch's row) | 1.9 s, 23 rows | 0.8 s, 23 rows |
+| **a directory listing with every stream open** | **38 ms** | **54 ms** |
+| the page's streams: app news / git / session / terminal | 1 / 1 / 1 / 2 | 1 / 1 / 1 / 2 |
+
+The last row is the point: the app's page-wide news is **one** connection for the whole
+browser (three streams before), one repository's Git panels share **one** watcher, and the
+listing that used to sit queued for one to three minutes answers in tens of milliseconds
+while the session, the app news, the Git watcher and two terminals stay open.
+
+The e2e learned three things about the app while it was written, and they are now in the
+test, not in a comment:
+
+- The right panel is ~335 px wide, which is the Git panel's **narrow view**: it shows the
+  branches *or* the log, and the commit list opens from a branch row. An expectation that
+  the commits paint the moment the panel opens is not the app's flow.
+- The panel's terminal control is `TabBar`'s **New terminal** (`aria-label`
+  `terminal.newTerminal`), and the tab strip overflows its box, so its toggles are clicked
+  through the DOM, not through actionability.
+- A commit list's first page is `getGraphData`, not `getLog` — so the deadline classes, the
+  test's budget, and this file all name `getGraphData`.
+
+## Baseline failures that are not from this work
+
+- `scripts/prod-server-flags.test.mjs` — asserts `npm start` carries `--keepAliveTimeout 65000`;
+  `package.json` says `node scripts/start-server.mjs`. `package.json`, `scripts/` and `bin/`
+  are untouched by this branch (`git status --porcelain` on those paths is empty).
+- `scripts/web-logging.test.mjs` — its temp copy of the launchers cannot require
+  `../bin/worktree-port.js`. Same: those paths are untouched.
+
+# PROGRESS — the phone's panel control, and the editor that showed an empty file
+
+Branch `wt/rightsidebaricon-emptyfile`, from `6d17757c`. The sections below are the
+previous task on this checkout, kept as history.
+
+## Measured before touching anything
+
+The phone's control (Playwright, a session opened with an isolated `HOME`, 390x844
+and 1280x900, `test-results/tmp/probe.mjs`):
+
+- the toggle existed in the DOM at the topbar's corner, `getBoundingClientRect`
+  on screen, `position: fixed`, `z-index: 120`;
+- `document.elementFromPoint` at its centre returned `DIV.app-topbar
+  app-topbar--panel-closed` — the topbar is `position: relative` at
+  `--z-chrome` (measured `200`) with an opaque background, and paints above a
+  control sitting inside its own 48px band;
+- the topbar's reserved `padding-right: 52px` lane was empty at the same time.
+
+The editor (same harness, dev server on an isolated port, the file's `type=read`
+throttled by 1.2s, `test-results/tmp/probe-editor.mjs`). The chain of boxes from the
+Monaco host upward, 1280x900, dev:
+
+```
+.code-editor-monaco        w=0
+.file-editor-host          w=0
+.file-viewer-content       w=0
+.file-viewer-body          w=240   (the row: the document + the 268px outline)
+.file-viewer-shell         w=240
+  (the AppShell's panel child) w=240
+.right-panel-body          w=538
+.right-panel-container     w=538
+```
+
+`.view-lines` measured 7px wide and 1474px tall, its text one character per line
+(`"#\n \nP\nr\no\nb\ne…"`), stable for 3 seconds. So the file's text was in the
+buffer and the editor had no width: the panel's narrow-panel test (`fileTreeNarrow`)
+was answered by `panelBodyWidth > 0 && …` with the width still at its initial `0` —
+`panelBodyRef` is a callback ref, a dev-mode mount runs its cleanup (which
+disconnects the `ResizeObserver`, and the observer never re-fires at the same size)
+— so the file tree kept its 300px column of a 538px panel, the Markdown outline's
+fixed 268px `flex: none` column took the remaining 240px, and the document got
+nothing. A production build answers the file's read in milliseconds, which is the
+whole of the `npm run dev` versus `npm start` difference.
+
+## After the fix, same probes
+
+- dev, throttled read, Edit pressed during the read: `marker=true` at the first
+  sample, the text intact (`"# Probe notes\nline one\nPROBE_MARKER_for"`, len 84),
+  the document's column 132px, the Monaco box 132px, no page errors, no unsaved mark
+  on any tab (`test-results/tmp/ed-fixed-dev.log`).
+- prod (`npm start` path through `scripts/start-server.mjs`): `ALL CHECKS PASSED`
+  (`test-results/tmp/mob-prod3.log`).
+
+## Verification
+
+- `node_modules/.bin/tsc --noEmit` — clean.
+- `npm run lint` — 46 problems (1 error, 45 warnings), all baseline: the error is
+  `bin/worktree-port.js:3` (`require()` style, documented in `AGENTS.md`); the
+  AppShell (`1098`, `2143`) and FileViewer (`1272`, `1506`) warnings sit on lines
+  this task did not touch.
+- `npm test` — 39 failures; the identical 39 names at `6d17757c`
+  (`/tmp/base-test.log` from a stashed run, `/tmp/final-test.log` with the work):
+  none new, none fixed.
+- `E2E_SERVER_MODE=dev node e2e/run.mjs` — exit 0, at 1280 and 390, including the
+  two checks this task added: `e2e/panel-collapse.mjs` (the toggle is in the bar, in
+  flow, inside the bar's band, in its right corner, and a tap at its centre lands on
+  the button) and `e2e/editor-layout.mjs` (the row, the outline's share, the
+  document's column, the Monaco box, and the editor's text).
+
+---
+
+# Task: branch `wt/md-aimerge-anyfile` — AI Merge, temp file, "open anything", project switch
+
+Base: `284bdb5e548ac29e78383022421e2701a361bbe6` (branch created from it; recorded
+before any edit). Anything above this line is inherited from earlier tasks in this
+worktree's history and is labelled by them.
+
+## Acceptance criteria and their state
+
+| # | Criterion | State |
+|---|---|---|
+| 1 | `AI Merge` on a branch row: `git merge` first; on conflicts a new agent session in the current project resolves, verifies, commits, pushes | implemented, verified (unit + real-git tests, typecheck) |
+| 2 | VS Code-style temp file: `Untitled-1`, `Cmd/Ctrl+S` → OS native save dialog → the file is written | implemented, verified (pure rules + source contract tests; the native dialog itself is desktop-only and not exercised headless) |
+| 3 | Tab bar `+` menu: `Open Terminal`, `Open File/Folder` (file → file tab; folder → project; web opens a browser tab with the right sidebar and the file list; desktop replaces the current project) | implemented, verified (source contract + URL/param unit tests; no browser session driven) |
+| 4 | File panel: `Show generated folders` becomes `Open Project/Folder` with `Open Folder` + every added project, each replacing the folder the list shows | implemented, verified (source contract tests) |
+
+## What was built (files)
+
+- **AI Merge**: `lib/git/git-service.ts` (`mergeWithAgentHandoff`), `lib/git/types.ts`
+  (`AgentMergeOutcome`), `lib/git/commands.ts` (`mergeBranchForAgent`, mutation scope
+  `all`), `components/git/branch/BranchSidebar.tsx` (row item + `aiMerge`),
+  `components/GitPanel.tsx` (forwards the repository, local *and* remote lists),
+  `lib/ai-merge.ts` (`planAiMerge`, `isAlreadyUpToDate`, `formatConflictList` — pure),
+  `components/AppShell.tsx` (`handleAiMerge` → notice + `handleNewSession` +
+  `pendingAutoPrompt` → the new session's `initialPrompt`), prompt text in all three
+  locale packs.
+- **Temp file**: `components/TabBar.tsx` (`kind: "untitled"` tabs, the `+` menu),
+  `components/FileViewer.tsx` (`untitled`/`untitledName`/`onSaveAs`: no fetch, no
+  watcher, no auto-save, editor-first, `Cmd/S+S` → Save As), `lib/untitled-tab.ts`
+  (numbering, tab ids, the project-tab URL, the `?files=1` strip, the browser
+  download), `lib/desktop-native.ts` (`selectFileNative`, `writeTextFileNative`,
+  `authorizePickedPath`).
+- **Open anything**: `components/AppPopoverMenu.tsx` + `hooks/useAnchoredMenu.ts`
+  (the app's `.app-menu` surface, the shared pop, `lib/menu-placement.ts`, Escape,
+  outside click, a scroll that moves the anchor), `app/api/desktop/open-path/route.ts`
+  (desktop-token + loopback + no relay mark, absolute paths only, read probe, grants
+  the containing folder), `lib/initial-navigation.ts` (`fileListOpen`),
+  `lib/workspace-state.ts`.
+- **Project switch from the file list**: `AppShell` `adoptProjectFolder` /
+  `handleOpenFolderFromComputer` / `handleWebFolderSelect` + the `filesProjectMenuItems`
+  menu on the toolbar (`files.openProjectFolder*`), the web's `DirectoryPicker` window,
+  the generated-folders switch moved into the menu.
+- **CSS**: `.app-popover-menu*` rows added to `app/native-theme.css` on the shared
+  context-menu surface (no new palette, no inline styles).
+- **i18n**: the new keys in en / zh / zh-Hant; `git.aiMergeFailedNoReason` added for
+  the reasonless refusal; four unused keys removed
+  (`files.saveNeedsDesktop`, `tabBar.openFileFolder`, `files.currentProject`,
+  `files.openFolderNeedsDesktop`).
+
+## Verification evidence
+
+- `node --experimental-strip-types --test` over the 12 touched/new suites: **59 pass,
+  0 fail** — including `lib/git/tests/git-service-ai-merge.test.ts` (a real repository:
+  clean merge, conflicted merge left mid-merge with `MERGE_HEAD`, refused merge with the
+  user's uncommitted work intact, "Already up to date.") and
+  `app/api/desktop/open-path/route.test.mjs` (8 cases: token, LAN host, relative paths,
+  the grant's width, unreadable folder, device path).
+- `node_modules/.bin/tsc --noEmit`: exit 0 after the two AppShell fixes (`??`/`||`
+  parentheses, optional chaining on the auto-prompt ternary). Re-run after the last
+  source edits is the open item below.
+- `lib/i18n/registry.test.mjs` + `usage.test.mjs`: pass. The usage gate **found a real
+  bug** — `planAiMerge` used `t("git.aiMergeFailed")` as a fallback, which would have
+  rendered `{branch} … {message}` literally — fixed with a dedicated key.
+- `lib/desktop-api-contract.test.mjs` now lists `app/api/desktop/open-path/route.ts`
+  among the native-dialog filesystem routes that must require desktop authorization.
+- `npm run lint`: 45 warnings + 1 error; the warning set matches the pre-existing
+  pattern (unused vars in files this task did not author). The error was triaged in the
+  follow-up run (`/tmp/lint-new.txt`).
+
+## Open items
+
+- Full `npm test` and the lint triage results (running when this section was written).
+- Manual desktop/web checks nobody has driven yet: the native open/save panels on a real
+  Mac, the web "Open Folder" tab (`?cwd=…&files=1`), the AI Merge session's live run.
+- Then: commit and `git push -u origin wt/md-aimerge-anyfile`.
+
+## Baseline failures (measured, not assumed)
+
+Measured by stashing this task's tracked changes (`git stash push -- $(git diff
+--name-only)`, i.e. the tree at `284bdb5e`) and running the same suites, then
+`git stash pop`:
+
+- `node --experimental-strip-types --test components/AppShell.chat-workspace.test.mjs
+  components/AppShell.file-viewer-state.test.mjs components/AppShell.git-panel.test.mjs
+  components/AppShell.right-panel-row.test.mjs components/FileExplorer.hidden-tree.test.mjs
+  components/FileViewer.editor.test.mjs components/FileViewer.state.test.mjs
+  components/FileViewer.toc.test.mjs hooks/usePopTransition.test.mjs`
+  - **baseline: 64 tests, 60 pass, 4 fail.** The four, failing at the base commit:
+    `AppShell.git-panel.test.mjs:33` (the strip slice looks for `<FileTabs`, a marker
+    that is no longer in AppShell), `AppShell.git-panel.test.mjs:54` (looks for
+    `{visibleProjectCwd && rightPanelOpen ? (`), `FileViewer.toc.test.mjs:77`,
+    `usePopTransition.test.mjs:84` (`ChatInput.tsx` no longer calls the hook).
+    Left as they are: they are upstream/branch drift in files this task does not
+    touch, and weakening them is not this task's call.
+  - **with this task's code: 11 fail** → seven of them were this task's regressions,
+    all fixed (below); the remaining four are the baseline four.
+- Full `npm test` on this branch, before the contract updates: **5681 tests, 5630
+  pass, 49 fail** — of which seven were this task's (the contract list below).
+  After the updates: **5682 tests, 5638 pass, 42 fail**.
+- Those 42 were then measured **at the base commit**: `git worktree add
+  /tmp/baseline-284bdb5e 284bdb5e` (with this worktree's `node_modules` linked in)
+  and the same 20 failing files run there — **42 failures, the same set**
+  (`ChatInput.*` 25, `lib/composer-panel-placement` 2, `MobilePwaLayout` 2,
+  `AppShell.git-panel` 2, `SessionSidebar*` 2, `scripts/web-logging`,
+  `scripts/prod-server-flags`, `lib/browser-open`, `hooks/usePopTransition`,
+  `SideChatIcon`, `ModelSelector`, `FileViewer.toc`, `CostRouting.wiring`,
+  `ChatInput.mobile-thinking-menu`). Environment-dependent families among them —
+  the provider-credential and launcher-path cases the notes describe. None of them
+  names a file this task authored, and none of this branch's suites fails.
+  The temp worktree was removed afterwards.
+- `npm run lint`: **1 error, 45 warnings** — the error is
+  `bin/worktree-port.js:3:26  require() style import is forbidden` (commit
+  `2bd25c42`, untouched here). Targeted `npx eslint` over every file this task
+  authored: **0 errors**, 7 warnings, all in pre-existing regions
+  (`gitPanelTab` memo, a `translate` dep, `baseMtime`, `diffCommitSha`,
+  `network`/`context`/`_refs`). The one warning this task introduced
+  (`tabOpenMenu` unused in AppShell) was removed.
+
+## Contract assertions this task updated (and why)
+
+Each kept its rule and re-states it in the new shape — none was deleted:
+
+- `AppShell.chat-workspace.test.mjs` — the chat's "no terminal" rule was pinned on
+  `onNewTerminal={visibleProjectCwd ? …}`. The `+` is a menu now, so the rule is
+  pinned on the menu: a chat gets **no terminal row, no file row and no folder
+  row** (a chat has no shell, never switches into a project, and `handleOpenFile`
+  refuses paths outside its own folder). AppShell's `tabOpenMenuItems` honours it.
+- `AppShell.file-viewer-state.test.mjs` — the FileViewer gate is
+  `activeFileTab?.filePath || activeFileTab?.kind === "untitled"`: a temp tab has
+  no path by definition, and it is still only ever the active tab that mounts.
+- `FileExplorer.hidden-tree.test.mjs` — the generated-folders switch moved from the
+  toolbar's eye button into the `Open Project/Folder` menu; the button now states
+  the menu (`aria-haspopup`/`aria-expanded`) and the row states the mode
+  (`checked`, a `menuitemcheckbox`).
+- `FileViewer.editor.test.mjs` — `canEdit` is `untitled || (…extension rule…)`: the
+  extension rule needs a path, and refusing to edit an empty `Untitled-1` is the bug.
+- `FileViewer.state.test.mjs` — the shared watcher call is
+  `watchEnabled && !untitled` for the text viewer (a temp file has no file to
+  watch); every other viewer keeps `watchEnabled`, asserted per viewer.
+- `AppShell.terminal-plus.test.mjs` — the strip's "new shell, never adopt the
+  existing one" rule moved into the menu's terminal row.
+- `usePopTransition.test.mjs` — `AppPopoverMenu.tsx` added to the panel list: it
+  takes `closing` from its owner and plays the shared exit through `popClass`.
+- `desktop-api-contract.test.mjs` — `app/api/desktop/open-path/route.ts` added to
+  the native-dialog routes that must require desktop authorization.
+
+## Real bugs the gates caught (fixed, not worked around)
+
+- `planAiMerge` used `t("git.aiMergeFailed")` with no params as the fallback for a
+  refusal with no message → the UI would print `{branch} … {message}`. Added
+  `git.aiMergeFailedNoReason` (three packs) and branched on the message.
+  `lib/i18n/usage.test.mjs` is what found it.
+- Temp-file numbering counted **labels**; labels are translated (`未命名-1`), so a
+  second temp file in a Chinese UI would reuse `Untitled-1`. Numbering counts tab
+  ids (`untitled:<n>`) now, pinned by `lib/untitled-tab.test.mjs`.
+- `files.openFolderNeedsDesktop` was defined in zero packs while referenced in
+  docs; four keys were added with no call site. The unused ones were removed and
+  the registry/usage gates re-run.
+
+## The suite, classified against the base commit
+
+`npm test` on this tree: **5616 pass, 12 failing files** (`/tmp/audit/full-test2.log`).
+The same 17 files were run on the base commit with this task's changes stashed
+(`git stash push -u`, then the identical per-file command): **identical pass/fail counts in
+every file**, so all of them are pre-existing at `289fa799`, not introduced here.
+
+- The family that reads `components/ChatInput.tsx` and the composer CSS (`ChatInput.test.mjs`,
+  `ChatInput.composer-row`, `composer-expand`, `compaction`, `automation`,
+  `streaming-thinking`, `mobile-thinking-menu`, `ModelSelector`, `MobilePwaLayout`,
+  `SideChatIcon`, `CostRouting.wiring`, `FileViewer.toc`, `SessionSidebar`,
+  `SessionSidebar.project-row`, `composer-panel-placement`, `usePopTransition`) fails the same
+  way with and without this task's changes; the CSS was stashed separately to confirm the
+  `app/native-theme.css` split is not the cause.
+- `lib/next-config.test.mjs` → "uses a port-scoped output directory" expects `.next-dev-30142`
+  and gets `undefined`: the local-shell `__NEXT_PRIVATE_STANDALONE_CONFIG` trap in
+  `AGENTS.md`, reproduced at the base commit in the same shell.
+- Nothing in this task's own suites fails: `lib/ai-merge.test.mjs`,
+  `lib/git/git-service-ai-merge.test.mjs`, `components/AppShell.open-anything.test.mjs`,
+  `components/TabBar.open-menu.test.mjs`, `components/git/branch/BranchSidebar.ai-merge.test.mjs`,
+  `lib/untitled-tab.test.mjs`, `app/api/desktop/open-path/route.test.mjs`,
+  `lib/i18n/{registry,usage}.test.mjs`, `scripts/fork-ownership.test.mjs`,
+  `components/fork-extractions.test.mjs`, `scripts/upstream-css-baseline.test.mjs`,
+  `scripts/ui-menu-consistency.test.mjs`, `scripts/inline-style-tokens.test.mjs`,
+  `lib/ayu-palette.test.mjs` — all pass.
+
+## Lint, measured against the source
+
+`npm run lint` reports 3 381 errors, **all of them inside the dev server's generated
+`.next-dev-30141/` output** (the port-scoped dev dir of this checkout, which the lint config
+does not ignore). Source-only: 2, both pre-existing in `scripts/prepare-desktop.mjs`. In the
+files this task touched: 0 errors, and the two warnings its own code caused
+(`planAiMergePush`'s unused `t`, two redundant `useMemo` dependencies) are fixed.
+
+## The desktop build, the payload, and the browser suite
+
+- `npm run desktop:prepare` — the production webpack build into `.next-desktop`, the payload
+  staged into `src-tauri/resources/server`, the credential scan over 5 510 standalone files
+  and 11 045 staged files: **0 findings** (one allowlisted sharp/libvips marker string, the
+  documented binary case).
+- `npm run desktop:verify` — the packaged Code mode sandbox ran its self-test with no module
+  resolution errors; the bundled terminal launched a shell, read output and exited 0.
+- `node e2e/popover-menu-layer.mjs` — **pass** (the new spec: the portalled layer, the
+  measured width, the shared pop, the click answered by the row, the demoted 70 pass).
+- `npm run test:e2e` (`E2E_SERVER_MODE=start PI_WEB_DESKTOP_BUILD=1`) ran two specs and then
+  stopped: `e2e/conversation-navigator.mjs` **pass**, `e2e/chat-prompt-anchor.mjs` **pass**
+  (1280/390/320px), `e2e/composer-outbox.mjs` **fail** at `e2e/composer-geometry.mjs:286`
+  “Reasoning and tools are in the row at 12px: []”. The chain is `&&`-joined, so that one
+  stale assertion hides the 41 specs behind it.
+- The assertion demands labelled reasoning/tools controls **in the composer's card row** at
+  ≥700px. This fork's rule is the opposite: the row carries only the `+`, the prompt and Send,
+  and the model, the reasoning level and the tool preset are rows of the `+` menu
+  (`components/ComposerPlusMenu.tsx`) — the same contract the failing
+  `components/ChatInput.composer-row.test.mjs` family asserts. `ChatInput.tsx`,
+  `ComposerPlusMenu.tsx`, `composer-geometry.mjs` and the composer CSS are **not in this
+  task's diff**; the CSS this task changed is `.app-popover-menu`, `.git-menu`,
+  `.file-tree-menu` only.
+- Measured, not argued: the same spec set is run **spec by spec, base commit and this tree**,
+  both in start mode against a production build of their own tree (`/tmp/audit/e2e-base.txt`
+  and `/tmp/audit/e2e-mine.txt`, from `/tmp/audit/e2e-loop.sh`, base worktree
+  `/tmp/base-aimerge` at `c8468580`). `chat-prompt-anchor.mjs` passes at the base commit in
+  **both** modes and here in both modes, so the start/dev split is not the variable. The
+  comparison of the two per-spec lists is the classification.
+
+## Commits
+
+- `03c5db61` — the source: the menus' layer, the AI Merge outcome model, the session-by-id
+  handoff, the web temp-file save, the added-project list, the new e2e spec, the docs and the
+  tests (20 files).
+- The journals (`PLAN.md`, `PROGRESS.md`, `DECISIONS.md`, `BLOCKERS.md`) follow in their own
+  commit, with the earlier branches' notes preserved under the history marker.
+
+## The browser suite, spec by spec, base against this tree
+
+The `test:e2e` chain is `&&`-joined, so one failing spec hides the rest. `/tmp/audit/e2e-loop.sh`
+runs all 45 specs individually, recording each exit code, twice: at the base commit
+(`/tmp/base-aimerge`, `c8468580`, `/tmp/audit/e2e-base.txt`) and in this tree
+(`/tmp/audit/e2e-mine.txt`) — both in `E2E_SERVER_MODE=start` against a production build of
+their **own** tree, so the mode and the build are not variables.
+
+- base: **33 pass / 12 fail** · this tree: **34 pass / 12 fail** (46 = 45 + the new spec)
+- **Every shared spec has the same verdict.** The two failure sets are the same 12 files:
+  `composer-outbox`, `composer-device-copies`, `composer-ios`, `composer-expand`,
+  `option-controls`, `topbar-project-row`, `subagent-run-glyph`, `thinking-latest`,
+  `scroll-to-bottom-disc`, `git-panel`, `title-feedback`, `run.mjs`.
+- The new spec `e2e/popover-menu-layer.mjs` passes, and exists only in this tree.
+- The failure that gates the chain is the composer-row contract
+  (`e2e/composer-geometry.mjs:286`, “Reasoning and tools are in the row at 12px: []”): it
+  demands labelled reasoning/tools controls in the card row at ≥700px, which is upstream's
+  shape. This fork's rule is the opposite — the row carries only the `+`, the prompt and Send,
+  and the model, reasoning level and tool preset are rows of the `+`'s menu
+  (`components/ComposerPlusMenu.tsx`) — and the fork's own unit contract says so
+  (`components/ChatInput.composer-row.test.mjs`, "the row's order: the `+`, the prompt, the
+  session controls, Send"). Those files are not in this task's diff.
+- Classification: **pre-existing at the base commit, 12 specs, unchanged here; 0 e2e
+  regressions from this task.** Fixing that composer contract (retiring the row assertion, or
+  re-aiming it at the `+` menu) is a separate task: the fork's UI rule and the e2e suite
+  disagree, and the e2e suite is the side that is stale.
+
+## Final state
+
+- `03c5db61` — the source and the tests (20 files).
+- This journals commit — `PLAN.md`, `PROGRESS.md`, `DECISIONS.md`, `BLOCKERS.md`, with the
+  inherited notes of the branches this one was cut from kept under the history marker.
