@@ -21,8 +21,10 @@ import {
   continuationOnEnter,
   indentListLines,
   insertItemAbove,
+  insertItemBelow,
   insertLineInsideItem,
-  renumberOrderedEdits,
+  moveLines,
+  renumberedCommandEdits,
   toggleListMarkers,
   toggleTaskList,
 } from "./lists.ts";
@@ -94,6 +96,13 @@ export interface MarkdownCommand {
 export interface EditorFallback {
   id: string;
   args?: unknown;
+  /**
+   * Renumber the list after the editor's own command has written. The reference
+   * does this where its key handler is the plain editor delete followed by
+   * `fixMarker` — deleting a selection out of a list changes how many items it
+   * holds, and the numbers have to say so.
+   */
+  renumberAfter?: boolean;
 }
 
 function keystroke(
@@ -113,6 +122,14 @@ function keystroke(
       const result = compute(doc, bridge.selections(), bridge, settings);
       if (result === null) {
         bridge.fallback(hand.id, hand.args);
+        if (hand.renumberAfter) {
+          // The editor has written its delete; the list it left behind is
+          // renumbered on the text as it now stands.
+          const after = bridge.document();
+          const line = bridge.selections()[0]?.selection.start.line ?? 0;
+          const edits = renumberedCommandEdits(after, [], line, settings);
+          if (edits.length > 0) applyResult(bridge, { edits, selections: bridge.selections() });
+        }
         return null;
       }
       applyResult(bridge, result);
@@ -163,16 +180,47 @@ const primaryRange = (selections: readonly CursorState[]): TextRange =>
 export const MARKDOWN_COMMANDS: MarkdownCommand[] = [
   keystroke("pi.markdown.list.newline", "markdown.command.listNewline", ["enter"], { id: "type", args: { text: "\n" } },
     (doc, selections, bridge, settings) => continuationOnEnter(doc, selections[0]?.active ?? { line: 0, column: 0 }, selections, settings, bridge.tabSize())),
-  keystroke("pi.markdown.list.insertLine", "markdown.command.listInsertLine", ["shift+enter"], "editor.action.insertLineAfter",
+  keystroke("pi.markdown.list.insertLine", "markdown.command.listInsertLine", [], "editor.action.insertLineAfter",
     (doc, selections, _bridge, settings) => insertLineInsideItem(doc, selections[0]?.active ?? caret(0, 0), settings)),
-  keystroke("pi.markdown.list.insertAbove", "markdown.command.listInsertAbove", ["cmd+enter"], "editor.action.insertLineBefore",
+  keystroke("pi.markdown.list.insertBelow", "markdown.command.listInsertBelow", ["cmd+enter"], "editor.action.insertLineAfter",
+    (doc, selections, _bridge, settings) => insertItemBelow(doc, selections[0]?.active ?? caret(0, 0), settings)),
+  keystroke("pi.markdown.list.insertAbove", "markdown.command.listInsertAbove", [], "editor.action.insertLineBefore",
     (doc, selections, _bridge, settings) => insertItemAbove(doc, selections[0]?.active ?? caret(0, 0), settings)),
-  keystroke("pi.markdown.list.backspace", "markdown.command.listBackspace", ["backspace"], "deleteLeft",
+  keystroke("pi.markdown.list.backspace", "markdown.command.listBackspace", ["backspace"],
+    { id: "deleteLeft", renumberAfter: true },
     (doc, selections, bridge, settings) => backspaceOnListLine(doc, selections[0]?.active ?? caret(0, 0), settings, bridge.tabSize())),
+  // Tab is the reference's list key, and the key the editor most wants: it
+  // accepts a completion, it expands a snippet, it indents inside a word. So the
+  // list takes it only on an item's marker or over a range, and every other Tab
+  // goes straight back to the editor's own `tab` command.
+  keystroke("pi.markdown.list.tab", "markdown.command.listTab", ["tab"], "tab",
+    (doc, selections, bridge, settings) => indentListLines(doc, selections, settings, bridge.tabSize(), "in", "marker")),
+  keystroke("pi.markdown.list.shiftTab", "markdown.command.listShiftTab", ["shift+tab"], "editor.action.outdentLines",
+    (doc, selections, bridge, settings) => indentListLines(doc, selections, settings, bridge.tabSize(), "out", "anywhere")),
   keystroke("pi.markdown.list.indent", "markdown.command.listIndent", ["cmd+]"], "editor.action.indentLines",
     (doc, selections, bridge, settings) => indentListLines(doc, selections, settings, bridge.tabSize(), "in", "anywhere")),
   keystroke("pi.markdown.list.outdent", "markdown.command.listOutdent", ["cmd+["], "editor.action.outdentLines",
     (doc, selections, bridge, settings) => indentListLines(doc, selections, settings, bridge.tabSize(), "out", "anywhere")),
+  // Moving a list item is the editor's action and the renumbering in one step:
+  // a moved `3.` that stays `3.` is a list that lies about its order.
+  // Move and copy a line, with the list renumbered around the move. NO default
+  // chord, and this is the reason: Monaco registers an `addAction` keybinding
+  // below the built-in's weight, so `alt+up` reaches `editor.action.moveLinesUpAction`
+  // and this command is never asked. Taking the chord with `addCommand` would win
+  // it outright — and `alt+up`/`alt+down` are the autocomplete list's own
+  // navigation, which this app cannot condition on: the registration gate has no
+  // context keys for "the suggestion widget is open" (see bridge.ts). A command
+  // the palette and the toolbar run is honest; a chord that works except inside a
+  // popup is a trap. The reference does not renumber on a line move at all, so
+  // the editor's own `alt+up` here is the reference's behaviour.
+  keystroke("pi.markdown.list.moveLineUp", "markdown.command.listMoveLineUp", [], "editor.action.moveLinesUpAction",
+    (doc, selections, _bridge, settings) => moveLines(doc, selections, "up", false, settings)),
+  keystroke("pi.markdown.list.moveLineDown", "markdown.command.listMoveLineDown", [], "editor.action.moveLinesDownAction",
+    (doc, selections, _bridge, settings) => moveLines(doc, selections, "down", false, settings)),
+  keystroke("pi.markdown.list.copyLineUp", "markdown.command.listCopyLineUp", [], "editor.action.copyLinesUpAction",
+    (doc, selections, _bridge, settings) => moveLines(doc, selections, "up", true, settings)),
+  keystroke("pi.markdown.list.copyLineDown", "markdown.command.listCopyLineDown", [], "editor.action.copyLinesDownAction",
+    (doc, selections, _bridge, settings) => moveLines(doc, selections, "down", true, settings)),
 
   edit("pi.markdown.task.toggle", "markdown.command.taskToggle", ["alt+t"],
     (doc, selections) => toggleTaskList(doc, selections)),
@@ -185,7 +233,7 @@ export const MARKDOWN_COMMANDS: MarkdownCommand[] = [
   edit("pi.markdown.list.renumber", "markdown.command.listRenumber", [],
     (doc, selections, _bridge, settings) => {
       const fromLine = selections[0]?.selection.start.line ?? 0;
-      const edits = renumberOrderedEdits(doc, [], fromLine, settings);
+      const edits = renumberedCommandEdits(doc, [], fromLine, settings);
       return {
         edits,
         selections: [...selections],

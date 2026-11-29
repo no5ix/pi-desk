@@ -378,7 +378,10 @@ export function pasteAsLink(
   const url = clipboardText.trim();
   if (!isSingleLink(url)) return null;
   const edits: TextEdit[] = [{ range: primary.selection, text: `[${escapeLinkText(selected)}](${url})` }];
-  const at = position(start.line, start.column + selected.length + 3);
+  // The caret stays inside the brackets, at the end of the text that became the
+  // link — the reference leaves it there, so the reader can extend the wording
+  // before reaching for the address.
+  const at = position(start.line, start.column + selected.length + 1);
   return { edits, selections: [caret(at.line, at.column)] };
 }
 
@@ -391,7 +394,7 @@ export function pasteAsLink(
  */
 const SINGLE_LINK = new RegExp(
   "^(?:[a-z0-9.+-]*)://"
-  + "(?:[^\\s:@/]+(?::[^\\s:@/]*)@)?"
+  + "(?:[^\\s:@/]+(?::[^\\s:@/]*)?@)?"
   + "(?:(?:25[0-5]|2[0-4]\\d|[0-1]?\\d?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|[0-1]?\\d?\\d)){3}"
   + "|\\[[0-9a-f:.]+\\]"
   + "|localhost"
