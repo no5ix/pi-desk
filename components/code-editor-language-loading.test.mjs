@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+const root = new URL("..", import.meta.url);
+const source = fs.readFileSync(new URL("./CodeEditor.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const languageSource = fs.readFileSync(new URL("../lib/editor/language.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+
+/** The language ids `lib/editor/language.ts` can answer with. */
+const languageIds = [...new Set([...languageSource.matchAll(/:\s*"([a-z][a-z0-9]*)"/g)].map((match) => match[1]))];
+
+/** The languages Monaco ships a tokenizer module for. */
+const basicLanguagesDir = path.join(root.pathname, "node_modules/monaco-editor/esm/vs/basic-languages");
+const tokenized = fs.readdirSync(basicLanguagesDir).filter((dir) =>
+  fs.existsSync(path.join(basicLanguagesDir, dir, `${dir}.contribution.js`)),
+);
+
+/** The ids the editor's own map loads on demand. */
+const mapBlock = source.slice(source.indexOf("const LANGUAGE_LOADERS"), source.indexOf("const LANGUAGES_WITHOUT_TOKENIZER"));
+const mapped = [...mapBlock.matchAll(/^\s{2}([a-z][a-z0-9]*): \(\) => import\("monaco-editor\/esm\/vs\/basic-languages\//gm)].map((match) => match[1]);
+
+/**
+ * One tokenizer per file, not 32 per panel.
+ *
+ * The editor loads `editor.api` + `editor.all` and the languages lazily. It used
+ * to load `basic-languages/monaco.contribution` — every tokenizer Monaco ships —
+ * before creating the first editor: 445 KB of minified JavaScript for a panel
+ * that opens one `.py` file (measured: `npm run bench:editor`; a tokenizer is
+ * 1–21 KB).
+ *
+ * The map is the trade: a literal `import()` per language, so the bundler emits
+ * one chunk per language and the browser fetches the one it needs. Two things can
+ * rot it, and both are asserted here: a language `lib/editor/language.ts` names
+ * that the map never learned, and a no-tokenizer id that grew a module
+ * upstream — each of those is a file drawn in the editor's default ink.
+ */
+test("every language the panel maps has a tokenizer of its own", () => {
+  assert.ok(mapped.length >= 30, `the map names the languages (${mapped.length})`);
+  const expected = tokenized.filter((id) => languageIds.includes(id)).sort();
+  assert.deepEqual(
+    expected.filter((id) => !mapped.includes(id)),
+    [],
+    "a language `lib/editor/language.ts` answers with, and Monaco ships a tokenizer for, must be in the editor's map",
+  );
+  assert.deepEqual(mapped.filter((id) => !tokenized.includes(id)), [], "the map names no module that does not exist");
+  assert.deepEqual(mapped, [...new Set(mapped)], "no language twice");
+});
+
+test("the languages Monaco has no tokenizer for are named, not guessed", () => {
+  const block = source.slice(
+    source.indexOf("const LANGUAGES_WITHOUT_TOKENIZER"),
+    source.indexOf("const loadedLanguages"),
+  );
+  const listed = [...block.matchAll(/"([a-z][a-z0-9]*)"/g)].map((match) => match[1]);
+  assert.ok(listed.includes("plaintext"), "plain text asks for nothing");
+  for (const id of listed) {
+    assert.ok(!tokenized.includes(id), `${id} has no basic-language module, which is why it is listed`);
+    assert.ok(languageIds.includes(id) || id === "plaintext", `${id} is a language the panel can answer with`);
+  }
+  // A tokenizer added upstream belongs in the map, not in this list.
+  for (const id of languageIds.filter((id) => !tokenized.includes(id))) {
+    assert.ok(listed.includes(id), `${id} has no tokenizer and must be listed, so the whole set is not loaded for it`);
+  }
+});
+
+test("the whole set is the fallback, never the opening", () => {
+  const loader = source.slice(source.indexOf("async function loadLanguageTokenizer"), source.indexOf("function loadMonaco("));
+  assert.match(loader, /const load = LANGUAGE_LOADERS\[language\];/, "the file's language first");
+  assert.match(loader, /if \(LANGUAGES_WITHOUT_TOKENIZER\.has\(language\)\) return;/, "a language with no tokenizer asks for nothing");
+  assert.match(loader, /await import\("monaco-editor\/esm\/vs\/basic-languages\/monaco\.contribution"\);/,
+    "an unknown id falls back to the whole set, exactly as before");
+  const importCount = (source.match(/basic-languages\/monaco\.contribution/g) ?? []).length;
+  assert.equal(importCount, 1, "the whole set is imported in one place, in the fallback");
+  assert.match(source, /monaco = await loadMonaco\(language\);/, "the editor is created with the file's language");
+  assert.match(loader, /await load\(\)\.catch\(/, "a tokenizer that fails to load leaves the file readable, and is tried again");
+});

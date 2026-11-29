@@ -16,6 +16,7 @@ import {
 import { completeWords, collectDocumentWords, prefixAtCaret } from "@/lib/editor/word-completions";
 import { markdownHeadingLevelsOfText } from "@/lib/editor/markdown-headings";
 import { languageForPath } from "@/lib/editor/language";
+import { perf } from "@/lib/perf-marks";
 
 /** The one theme name this app registers, built from the vendored theme file. */
 /**
@@ -31,8 +32,12 @@ export const EDITOR_THEME = "ayu-monokai";
  *
  *  - `editor.api` + `editor.all`: the editor and its contributions (the suggest
  *    widget, find, folding, the context menu);
- *  - `basic-languages`: tokenization, so a `.ts`, `.py` or `.json` file is
- *    coloured without a language service;
+ *  - the language of the file that opened: the basic-language tokenizer, so a
+ *    `.ts`, `.py` or `.md` file is coloured without a language service. One
+ *    language, not all of them — the whole set is 445 KB of minified JavaScript
+ *    (measured: `npm run bench:editor`) and a panel that opens one file reads one
+ *    tokenizer. A language this map does not know falls back to the whole set,
+ *    exactly as before;
  *  - not the `monaco-editor` root, which pulls in the TypeScript/CSS/HTML/JSON
  *    language services. The plan is no language server, and the completion the
  *    panel offers is the document's own words. Leaving the services in also
@@ -43,6 +48,8 @@ type MonacoModule = typeof import("monaco-editor/esm/vs/editor/editor.api");
 
 let monacoPromise: Promise<MonacoModule> | null = null;
 let configured = false;
+/** Has a page already paid for the editor's modules? Only the first editor says so. */
+let monacoLoadedOnce = false;
 
 /**
  * Load Monaco and set it up once per page.
@@ -70,8 +77,94 @@ function silentWorker(): Worker {
   return new Worker(silentWorkerUrl);
 }
 
-function loadMonaco(): Promise<MonacoModule> {
-  if (monacoPromise) return monacoPromise;
+/**
+ * The basic-language tokenizers, one module per language.
+ *
+ * The specifiers are literal on purpose: a bundler emits a chunk per literal
+ * `import()`, so a `.py` file downloads the Python tokenizer and nothing else.
+ * A computed specifier would make the bundler keep the whole directory in the
+ * graph, which is the cost this map exists to avoid.
+ *
+ * `lib/editor/language.ts` is the word for extension → language; the check in
+ * `components/code-editor-language-loading.test.mjs` fails when a language that
+ * file names and Monaco ships a tokenizer for is missing here, so the map cannot
+ * quietly fall behind.
+ */
+const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
+  clojure: () => import("monaco-editor/esm/vs/basic-languages/clojure/clojure.contribution"),
+  cpp: () => import("monaco-editor/esm/vs/basic-languages/cpp/cpp.contribution"),
+  csharp: () => import("monaco-editor/esm/vs/basic-languages/csharp/csharp.contribution"),
+  css: () => import("monaco-editor/esm/vs/basic-languages/css/css.contribution"),
+  dart: () => import("monaco-editor/esm/vs/basic-languages/dart/dart.contribution"),
+  dockerfile: () => import("monaco-editor/esm/vs/basic-languages/dockerfile/dockerfile.contribution"),
+  elixir: () => import("monaco-editor/esm/vs/basic-languages/elixir/elixir.contribution"),
+  go: () => import("monaco-editor/esm/vs/basic-languages/go/go.contribution"),
+  graphql: () => import("monaco-editor/esm/vs/basic-languages/graphql/graphql.contribution"),
+  html: () => import("monaco-editor/esm/vs/basic-languages/html/html.contribution"),
+  ini: () => import("monaco-editor/esm/vs/basic-languages/ini/ini.contribution"),
+  java: () => import("monaco-editor/esm/vs/basic-languages/java/java.contribution"),
+  javascript: () => import("monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution"),
+  kotlin: () => import("monaco-editor/esm/vs/basic-languages/kotlin/kotlin.contribution"),
+  less: () => import("monaco-editor/esm/vs/basic-languages/less/less.contribution"),
+  lua: () => import("monaco-editor/esm/vs/basic-languages/lua/lua.contribution"),
+  markdown: () => import("monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution"),
+  perl: () => import("monaco-editor/esm/vs/basic-languages/perl/perl.contribution"),
+  php: () => import("monaco-editor/esm/vs/basic-languages/php/php.contribution"),
+  powershell: () => import("monaco-editor/esm/vs/basic-languages/powershell/powershell.contribution"),
+  python: () => import("monaco-editor/esm/vs/basic-languages/python/python.contribution"),
+  r: () => import("monaco-editor/esm/vs/basic-languages/r/r.contribution"),
+  ruby: () => import("monaco-editor/esm/vs/basic-languages/ruby/ruby.contribution"),
+  rust: () => import("monaco-editor/esm/vs/basic-languages/rust/rust.contribution"),
+  scala: () => import("monaco-editor/esm/vs/basic-languages/scala/scala.contribution"),
+  scss: () => import("monaco-editor/esm/vs/basic-languages/scss/scss.contribution"),
+  shell: () => import("monaco-editor/esm/vs/basic-languages/shell/shell.contribution"),
+  sql: () => import("monaco-editor/esm/vs/basic-languages/sql/sql.contribution"),
+  swift: () => import("monaco-editor/esm/vs/basic-languages/swift/swift.contribution"),
+  typescript: () => import("monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution"),
+  xml: () => import("monaco-editor/esm/vs/basic-languages/xml/xml.contribution"),
+  yaml: () => import("monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution"),
+};
+
+/**
+ * Languages Monaco has no tokenizer for at all.
+ *
+ * Loading the whole set for these colours nothing: `json`, `diff`, `c`,
+ * `erlang`, `groovy`, `makefile` and `vim` have no basic-language module, so a
+ * `.json` file used to pay for 32 tokenizers to be drawn in the editor's default
+ * ink. They stay that way, for free.
+ */
+const LANGUAGES_WITHOUT_TOKENIZER = new Set([
+  "plaintext", "json", "diff", "c", "erlang", "groovy", "makefile", "vim",
+]);
+
+/** Languages whose tokenizer this page has already registered. */
+const loadedLanguages = new Set<string>();
+
+async function loadLanguageTokenizer(language: string): Promise<void> {
+  if (loadedLanguages.has(language)) return;
+  const load = LANGUAGE_LOADERS[language];
+  if (load) {
+    loadedLanguages.add(language);
+    // A tokenizer that fails to load leaves the file in the editor's default ink,
+    // which is what a plain text file looks like today.
+    await load().catch(() => {
+      loadedLanguages.delete(language);
+    });
+    return;
+  }
+  if (LANGUAGES_WITHOUT_TOKENIZER.has(language)) return;
+  // An id this map does not know: the whole set, as before. The map covers every
+  // language `lib/editor/language.ts` names and Monaco ships a tokenizer for, so
+  // this is the path a hand-added extension takes, not the everyday one.
+  loadedLanguages.add(language);
+  await import("monaco-editor/esm/vs/basic-languages/monaco.contribution");
+}
+
+function loadMonaco(language: string): Promise<MonacoModule> {
+  if (monacoPromise) {
+    // The core is loaded once; the file's tokenizer is asked for every time.
+    return monacoPromise.then((monaco) => loadLanguageTokenizer(language).then(() => monaco));
+  }
   monacoPromise = (async () => {
     const globalScope = globalThis as typeof globalThis & { MonacoEnvironment?: unknown };
     if (!globalScope.MonacoEnvironment) {
@@ -104,7 +197,7 @@ function loadMonaco(): Promise<MonacoModule> {
     }
     const monaco = await import("monaco-editor/esm/vs/editor/editor.api");
     await import("monaco-editor/esm/vs/editor/editor.all");
-    await import("monaco-editor/esm/vs/basic-languages/monaco.contribution");
+    await loadLanguageTokenizer(language);
     if (!configured) {
       configured = true;
       monaco.editor.defineTheme(EDITOR_THEME, {
@@ -248,14 +341,23 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     if (!host) return;
     (async () => {
       let monaco: MonacoModule;
+      // The two halves of the first paint of an editable file, measured apart: the
+      // modules (the editor core, its contributions, this file's tokenizer) and
+      // the construction of the editor itself. A report of "opening a file is
+      // slow" that cannot say which of the two is a guess.
+      const doneModules = perf.start("editor.monaco.load", { language });
       try {
-        monaco = await loadMonaco();
+        monaco = await loadMonaco(language);
+        doneModules({ cached: monacoLoadedOnce });
       } catch (error) {
+        doneModules({ ok: false });
         if (!disposed) setFailed((error as Error).message || "The editor failed to load.");
         return;
       }
       if (disposed || !hostRef.current) return;
+      monacoLoadedOnce = true;
       monacoRef.current = monaco;
+      const doneCreate = perf.start("editor.create", { language, lines: value.split("\n").length });
       const editor = monaco.editor.create(hostRef.current, {
         value,
         language,
@@ -318,6 +420,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         stickyScroll: { enabled: false },
       });
       editorRef.current = editor;
+      doneCreate({ readOnly });
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => onSaveRef.current?.());
       subscription = editor.onDidChangeModelContent(() => {
         const model = editor.getModel();
