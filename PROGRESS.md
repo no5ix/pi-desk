@@ -3133,3 +3133,111 @@ framed on the Markdown preview in `components/FileViewer.tsx`.
   asserted the outline disc's class expression with one `}` more than the JSX writes, so it
   could never match — red on the base commit as well. The assertion now matches the code it
   describes: **5/5**.
+
+## Markdown All in One: behaviour parity with the reference (2026-02, `wt/fix-md-all-in-one`)
+
+Base `3530c3d0`. Goal: this app's Markdown editing behaves like
+`yzhang-gh/vscode-markdown`, feature by feature, with the difference visible where
+it is deliberate.
+
+### What was built
+
+- **The reference suite, imported and running in CI.**
+  `scripts/import-upstream-markdown-tests.mjs` parses upstream's TypeScript tests
+  (a JS source scanner, no compiler dependency) into
+  `lib/editor/markdown/upstream/upstream-scenarios.mjs`: 120 editor scenarios, 44
+  slugify cases across 6 modes, 140 link-recognition cases. `--check` reports
+  drift against a fresh clone. `scripts/markdown-compat-report.mjs` prints the
+  per-feature table and, with `--failures`, every case with its document diff.
+- **A synchronous editor for the harness** (`upstream/buffer-editor.mjs`): the
+  Markdown bridge plus the editor's own type/deleteLeft/tab/indent/outdent/
+  insertLine/move+copy lines, so a scenario is scored on the whole keystroke, not
+  on the half the bridge implements. `upstream/upstream-adapter.mjs` maps the
+  upstream command ids and settings onto this app's; `upstream-exceptions.mjs`
+  carries the two intentional differences and the eleven cases this app cannot
+  represent.
+
+### State of the table (measured, `node scripts/markdown-compat-report.mjs`)
+
+| Feature | Scenarios | Passed | Failed | Intentional / not representable |
+|---|---:|---:|---:|---|
+| List editing | 22 | 22 | 0 | 1 intentional |
+| List editing (fallback) | 4 | 4 | 0 | 0 |
+| List renumbering | 29 | 29 | 0 | 0 |
+| Formatting | 17 | 17 | 0 | 0 |
+| Blockquotes | 4 | 4 | 0 | 0 |
+| Tables | 24 | 24 | 0 | 1 intentional |
+| Table of contents | 21 | 20 | 0 | 1 not representable |
+| Slugification | 44 | 34 | 0 | 10 not representable (`zola`) |
+| Link recognition | 140 | 140 | 0 | 0 |
+| **All** | **305** | **294** | **0** | **2 intentional, 11 not representable** |
+
+### Behaviour changes this drove (each is in the pure layer, no Monaco)
+
+- `lists.ts`: the renumbering pass now works on the text the command is about to
+  write and emits its fixes as a diff of that text against the document
+  (`renumberedCommandEdits` + `textDiffEdits`). This is what makes a copied item's
+  number fixable at all. `lookUpwardForMarker` stops treating a deeper bullet as
+  the end of the walk (it is a child); the indentation unit; the Backspace
+  boundary (a marker and exactly one space, the reference's anchored regex); the
+  caret after outdenting an empty item; `insertItemBelow` and `moveLines`
+  (move/copy with renumbering).
+- `commands.ts`: Tab/Shift+Tab as keystroke commands, move/copy line commands,
+  `renumberAfter` on the Backspace hand-back (the reference's
+  `asNormal(...).then(() => fixMarker(...))`).
+- `tables.ts`: rewritten formatter on the reference's rules — the delimiter row
+  does not set the column width, the alignment raises the floor (5/4/4), every row
+  takes the table's indentation, the packed delimiter row fills the padded width,
+  a delimiter row needs a pipe (`a | b` over `---` is a paragraph), cells keep
+  their `\|` when measured, and widths count grapheme clusters (`Intl.Segmenter`)
+  with the reference's own double-width class, so Thai and CJK pad as the
+  reference pads.
+- `toc.ts`: nested rows line up under the parent's text (marker + one space)
+  instead of two spaces per level; a list inside a fenced block is not a TOC.
+- `headings.ts` / `slugify.ts`: the TOC label keeps emphasis marks unescaped and
+  escapes only what would break `[…](…)`, a backslash escape is consumed
+  (`# H4 \###` → `H4 ###`), and a reference link resolves only when the document
+  defines the label — threaded from `collectHeadings` through `slugify`.
+- `formatting.ts`: the link test accepts a userinfo without a password
+  (`http://userid@example.com`), and paste-as-link leaves the caret at the end of
+  the link's text.
+- i18n: the new command titles in `en`, `zh-CN`, `zh-TW`.
+- **Measured in Monaco, and it changed a design:** the move/copy-line commands now
+  carry **no default chord**. The unit layer renumbers on a move, and the imported
+  scenarios pass; in the browser `alt+up` answered as Monaco's own
+  `editor.action.moveLinesUpAction` (an `addAction` keybinding is registered below
+  the built-in's weight), so the Markdown command never ran. `addCommand` would win
+  the chord and take `alt+up`/`alt+down` from the autocomplete list, which the
+  registration gate cannot condition on. The commands stay for the palette and any
+  toolbar; the chord stays the editor's — and the reference does not renumber on a
+  line move at all. The E2E asserts both halves: the plain chord moves and keeps
+  the numbers, `pi.markdown.list.moveLineUp` moves and renumbers.
+
+### Verification
+
+- `node --experimental-strip-types --test "lib/editor/markdown/*.test.mjs"`:
+  205 → 206 tests, all green (four expectations updated to the reference's shape,
+  each with the reason in the test: the packed delimiter row, the TOC's marker
+  indentation, the paste caret, the empty-item Enter caret).
+- `node --experimental-strip-types --test "lib/editor/markdown/upstream/*.test.mjs"`:
+  305 scenarios, 294 pass, 0 fail, 2 scored as intentional differences, 11 not
+  representable.
+- `node_modules/.bin/tsc --noEmit`: exit 0.
+- `npm run lint`: **0 errors**, 75 warnings — the four in this task's files
+  (an unused `slugify` import, an unused `comparePositions` import, the report's
+  unused `pad`, and the adapter's fork `selection`, which the adapter computed and
+  then never used) are fixed, so the warnings left are the repo's pre-existing 71.
+- `npm test` on the final tree: **6414 tests, 6362 pass, 38 fail**, and none is
+  this task's. 36 are the composer/source-shape guards listed in `BLOCKERS.md`
+  (counts match line for line); `lib/next-config.test.mjs`'s port-scoped `distDir`
+  fails identically at `3530c3d0` with this task's files stashed; and
+  `lib/background-tasks/integration.test.mjs`'s announcement-timing test failed
+  once at 15.6 s under CPU contention and passes 3/3 standalone. Classification in
+  `BLOCKERS.md`.
+- `node e2e/markdown-commands.mjs`: passes on the tree this section describes,
+  including the scenarios added here (Tab renesting with renumbering, Shift+Tab,
+  Cmd+Enter insert-below, Alt+Up move with renumbering, Backspace at a marker, and
+  one keystroke undoing the split and the renumbering together). One expectation
+  of mine was wrong while writing them — I put the caret on the second item and
+  asserted the split of the first — and the E2E caught it, which is the point of
+  running the pure layer's result through real Monaco.

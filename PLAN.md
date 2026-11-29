@@ -982,3 +982,40 @@ empty string renders **no element**, which is React's own advice.
 components/MarkdownBody.test.mjs lib/markdown.test.mjs
 components/fork-extractions.test.mjs` → **245/245** · `node e2e/markdown-preview-stability.mjs`
 PASS · `node e2e/ayu-theme.mjs` PASS (the fixture is shared).
+
+## Markdown All in One: parity with `yzhang-gh/vscode-markdown` (2026-02, `wt/fix-md-all-in-one`)
+
+Base `3530c3d0`. The plan's arbiter is the upstream suite itself, imported into
+this repository, so "equivalent" is a measured number and not an argument.
+
+Acceptance criteria and their state:
+
+1. **Both implementations understood** — done: the upstream `listEditing.ts`,
+   `formatting.ts`, `tableFormatter.ts`, `toc.ts`, `util/slugify.ts` and their test
+   suites, against this app's `lib/editor/markdown/*`.
+2. **Upstream's behavioural tests available here** — done:
+   `scripts/import-upstream-markdown-tests.mjs` (with `--check` for drift) and
+   `lib/editor/markdown/upstream/upstream-scenarios.mjs` (120 editor scenarios,
+   44 slugify cases, 140 link cases).
+3. **A differential compatibility suite** — done: `upstream-compat.test.mjs` runs
+   every scenario through the real command layer and the buffer editor;
+   `scripts/markdown-compat-report.mjs` prints the table and the failures.
+4. **List editing prioritised** — done: 22 + 4 fallback + 29 renumbering scenarios
+   pass, including Enter, Tab, Backspace, outdent-to-top, move/copy lines and the
+   renumbering that follows each.
+5. **Every feature audited** — done: formatting 17/17, blockquotes 4/4, tables
+   24/24 (1 intentional difference), TOC 20/21 (1 not representable), slugify
+   34/44 (10 = the `zola` mode this app does not ship), link recognition 140/140.
+6. **Monaco behaviour verified in the browser** — `e2e/markdown-commands.mjs` plus
+   the ink/theme suites, run against the merged tree; results in PROGRESS.md.
+7. **Architecture preserved** — done: the pure layer stays Monaco-free, one command
+   is one `executeEdits`, the registration gates and the i18n key set are intact
+   (the integration test asserts every title key has words).
+8. **Quality gates** — `npm test`, `tsc --noEmit`, `npm run lint`, the e2e suite;
+   results in PROGRESS.md.
+9. **Review, commit, push to `fix/agent-stream-readiness-liveness`** — the last
+   step of the task.
+
+Deliberate scope decisions: the rectangular table padding is kept (scored as an
+intentional difference); the `zola` slugify mode and `toc.omittedFromToc` are
+recorded as gaps, not silently skipped.

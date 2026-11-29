@@ -341,7 +341,83 @@ assert.equal(doubled.split("**").length - 1, 2, "and the second caret's edit ove
 // kept the reader's multi-cursor, it did not collapse it to one.
 assert.equal(await page.locator(".cursors-layer .cursor").count(), 2, "both carets are still carets");
 
-// ── 9. The feature is off means the keys are not registered ──────────────────
+// ── 9. The list keys the reference owns, in the real editor ─────────────────
+// The unit suite scores these against the imported upstream scenarios; this one
+// asks the questions only Monaco can answer: does the chord reach the command at
+// all, does one keystroke undo as one step, does the caret land where the
+// command said on a line that just changed shape.
+await page.evaluate(() => window.__set("1. one\n2. two\n"));
+await page.waitForTimeout(300);
+await goTo("1. one", "end");
+await page.keyboard.press("Enter");
+await page.waitForTimeout(300);
+const split = await buffer();
+assert.match(split, /^1\. one\n2\. \n3\. two$/m, `Enter continues the list and the items below renumber: ${JSON.stringify(split)}`);
+// One undo step for the split and the renumbering together.
+await press("CMD+z");
+await page.waitForTimeout(250);
+assert.equal(await buffer(), "1. one\n2. two\n", "the Enter, the new item and the renumbering undo as one move");
+await page.evaluate(() => window.__set("1. one\n2. two\n   1. inner\n"));
+await page.waitForTimeout(300);
+// Tab on an item's marker indents it by the parent's unit and renumbers it.
+await goTo("2. two", "start");
+await page.keyboard.press("Tab");
+await page.waitForTimeout(300);
+const indented = await buffer();
+assert.match(indented, /^1\. one\n   1\. two\n   2\. inner$/m, `Tab nests the item and the list under it counts again: ${JSON.stringify(indented)}`);
+await page.keyboard.press("Shift+Tab");
+await page.waitForTimeout(300);
+assert.match(await buffer(), /^2\. two$/m, "Shift+Tab brings it back out");
+// Cmd+Enter: an item below the current one, without moving the caret's line.
+await goTo("1. one", "start");
+await press("CMD+Enter");
+await page.waitForTimeout(300);
+const below = await buffer();
+assert.match(below, /^1\. one\n2\. \n3\. two/m, `Cmd+Enter inserts an item below and the list renumbers: ${JSON.stringify(below)}`);
+// Moving an item and renumbering. The command runs by id, on purpose: the chord
+// `alt+up` is the editor's own move (and the autocomplete list's navigation), which
+// the app cannot take over from a popup — see the comment in commands.ts. Measured
+// here, the plain chord moves the line and leaves the numbers, exactly as VS Code
+// and the reference do; the app's command is the one that renumbers.
+assert.ok(await page.evaluate(() => window.__has("pi.markdown.list.moveLineUp")), "the move command is registered");
+await page.evaluate(() => window.__set("1. one\n2. two\n"));
+await page.waitForTimeout(300);
+await goTo("2. two", "start");
+await page.keyboard.press("Alt+ArrowUp");
+await page.waitForTimeout(300);
+assert.equal(await buffer(), "2. two\n1. one\n", "the editor's own Alt+Up moves the line and keeps the numbers it moved");
+await page.evaluate(() => window.__set("1. one\n2. two\n"));
+await page.waitForTimeout(200);
+await goTo("2. two", "start");
+await page.evaluate(() => window.__run("pi.markdown.list.moveLineUp"));
+await page.waitForTimeout(300);
+const moved = await buffer();
+assert.match(moved, /^1\. two\n2\. one$/m, `the app's move command renumbers as it moves: ${JSON.stringify(moved)}`);
+// Backspace at the marker boundary — the caret right after "- " — turns the item
+// into text and leaves it in its column. One column further in and the reference's
+// anchored `^([-+*]|[0-9]+[.)]) $` boundary is not met, so the editor deletes.
+await page.evaluate(() => window.__set("- one\n"));
+await page.waitForTimeout(300);
+await goTo("- one", "start");
+await page.keyboard.press("ArrowRight");
+await page.keyboard.press("ArrowRight");
+await page.keyboard.press("Backspace");
+await page.waitForTimeout(250);
+assert.equal(await buffer(), "  one\n", "Backspace at the marker leaves the text where it was");
+// Two spaces after the marker: the reference's boundary is a marker and exactly one
+// space, so this caret is not on it — the editor deletes a space and the list keeps
+// its shape.
+await page.evaluate(() => window.__set("-  one\n"));
+await page.waitForTimeout(300);
+await goTo("-  one", "start");
+await page.keyboard.press("ArrowRight");
+await page.keyboard.press("ArrowRight");
+await page.keyboard.press("ArrowRight");
+await page.keyboard.press("Backspace");
+await page.waitForTimeout(250);
+assert.equal(await buffer(), "- one\n", "off the boundary, Backspace is the editor's own delete");
+
+// ── 10. The feature is off means the keys are not registered ──────────────────
 await page.evaluate(() => {
   window.localStorage.setItem("pi-web:markdown-editing", JSON.stringify({ enabled: false }));
   window.dispatchEvent(new Event("pi-web:markdown-settings-changed"));
@@ -362,7 +438,7 @@ await page.evaluate(() => {
 await page.waitForTimeout(400);
 assert.ok((await page.locator(".markdown-toolbar-button").count()) > 0, "and the switch back on puts them all back");
 
-console.log("Markdown All in One: keys, buttons, paste, TOC, table, notices, two carets in one word and the switches, in the editor.");
+console.log("Markdown All in One: keys, buttons, paste, TOC, table, the list keys the reference owns, notices, two carets in one word and the switches, in the editor.");
 await browser.close();
 server.close();
 
