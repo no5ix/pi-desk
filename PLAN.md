@@ -1,3 +1,52 @@
+# PLAN — merged: `wt/hp2-open-file-header` into `test-merge/test-merge-pi-desk-main`
+
+Target `a8b6ca6f`; source `wt/hp2-open-file-header` at `83f72d3e`; the two met at
+`3530c3d0`. Scope: the incoming branch's two commits — `309782c9` (the file editor: the
+auto-save false conflict, the temporary-file Save As that emptied the editor, `Open File`
+on the web, per-document Monaco view state and model identity, the compact header, the
+language and indentation menus, wrapped-line indentation) and `83f72d3e` (its progress
+note). Everything the target built since the merge base stays: the app's own grammars and
+the two colouring engines, the Markdown All in One layer with its bottom-up-selection fix,
+the kept-mounted Git view and file list, the panel-body kind gates.
+
+## Acceptance criteria
+
+1. **The incoming's editor work arrives whole.** Status: **verified** — the focused suites
+   on the merged tree: 40 files, 841 tests, 830 pass, 0 fail, 11 skipped (platform
+   gates). They include the incoming's own `lib/file-version-stamp`, `lib/file-self-writes`,
+   `lib/editor/view-state`, `lib/editor/document-settings`, `lib/browser-file-open`,
+   `components/AppShell.untitled-save`, `components/FileViewer.header`.
+2. **The target's colouring and Markdown layers keep working against the reworked
+   `CodeEditor`/`FileViewer`.** Status: **verified in a browser** — `e2e/ayu-theme.mjs`,
+   `e2e/markdown-commands.mjs`, `e2e/markdown-editor-ink.mjs` and the incoming's
+   `e2e/editor-document.mjs` all pass on the merged tree.
+3. **Every conflict is resolved with both sides' behaviour, not one side's.** Status:
+   **verified** — seven conflicted files, all reviewed in the merged file; the two colour
+   engines' imports, the app-grammar registration, the language menu, the model identity
+   and the tightened language test all coexist. Evidence in `PROGRESS.md`.
+4. **The incoming branch's own red line is not carried in.** Status: **verified and fixed** —
+   `e2e/markdown-editor-ink.mjs` fails at `83f72d3e` and passes at `3530c3d0` and `a8b6ca6f`;
+   the merge makes it green by making the check open the outline the way a reader does.
+   Classification in `PROGRESS.md`, decision in `DECISIONS.md`.
+5. **Typecheck, lint, the shared-menu rule, committed and pushed.** Status: **verified** —
+   `tsc --noEmit` clean, `npm run lint` 0 errors (70 pre-existing warnings),
+   `scripts/ui-menu-consistency.test.mjs` 3/3 for the incoming's new document menus.
+
+## Deliberate scope, kept as the source recorded it
+
+The twelve phases and their status are the source's own section below (`PLAN — the file
+editor`); nothing was re-scoped. The desktop-only halves (the native Save panel, the Tauri
+panels) stay unmeasurable in the web harness, as the source's `BLOCKERS.md` says.
+
+## Journal layout
+
+Both sides' newest-first sections are kept in file order, target's above the incoming's,
+under a `---`. The incoming's one duplicated heading (the inherited
+`wt/vsc-jb-compare-find-split` PLAN section, which the target also carries) is stated once,
+as the inherited section the body under it belongs to.
+
+---
+
 # PLAN — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
 Target `test-merge/test-merge-pi-desk-main` at `eabe911f` ("merge: the file panel's two colouring
 engines, fixed, into test-merge/test-merge-pi-desk-main"), source `wt/fix-md-list` at `e7ec0568`
@@ -257,7 +306,62 @@ What was happening:
    suite compared against the base commit `f1ce6d12` in the same tree. Evidence in
    `PROGRESS.md`.
 
-# PLAN — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
+---
+
+# PLAN — the file editor: save races, temp-file Save As, Open File, view state, header
+
+Branch `wt/hp2-open-file-header`, base `3530c3d0` (recorded before the first edit).
+Scope: the twelve phases of the file-editor task — the auto-save false conflict, the
+temporary-file Save As that emptied the editor, `Open File` on the web, per-tab Monaco view
+state, the file header (height, path, no metadata, no save text, TOC closed by default), the
+language-mode and indentation menus, wrapped-text indentation, and the tests for all of it.
+Everything below this heading is this task; the merge journals under the history marker are the
+branches that came before it.
+
+## Acceptance criteria
+
+1. **No false external-modification conflict while typing fast.** The save path compares an
+   exact server-computed content version, a late read can never move the save base backwards,
+   and the app's own write is not reported as an outside change.
+   Status: **implemented and verified** — `app/api/files/write-route.test.mjs` (save, save again, stale
+   version refused, fractional modification times, the legacy `baseMtime` shape),
+   `lib/editor/auto-save.test.mjs` (one save in flight, the newest buffer saved, a late answer cannot
+   move the base backwards), `lib/file-version-stamp.test.mjs`, `lib/file-self-writes.test.mjs`.
+2. **A genuine external modification is still refused.** Status: **verified** — the route test refuses a
+   version from an earlier read with 409 and writes over it only with `allowOverwrite`.
+3. **Saving a temporary file keeps the buffer, the caret, the undo stack and the tab.**
+   Status: **implemented**; the tab-conversion rule is pinned by `components/AppShell.untitled-save.test.mjs`
+   (in-place conversion, no close-and-reopen, the buffer carried). The browser half — the caret and the
+   undo stack through a native Save panel — is desktop-only and is not measurable in the web harness.
+4. **`Open File` opens a file on desktop, desktop web, and mobile web.** Status: **implemented and
+   verified at the seam** — `lib/browser-file-open.test.mjs` (the two sheets, which browser has which, the field
+   added and removed, the size/binary/unreadable refusals, the write cap). The desktop row uses the native
+   panel (`selectFileNative` + the path grant), which the web harness cannot drive.
+5. **A tab switch restores that tab's scroll, caret and selection.** Status: **partly verified** — the
+   store and the document key are pinned (`lib/editor/view-state.test.mjs`, the store leg of
+   `e2e/editor-document.mjs`), the editor records its place as the reader moves and restores it on mount.
+   The browser's DOM-level "reopen lands where I left off" is not green in the fixture; see BLOCKERS.md.
+6. **The header is ~65 % of its height, shows `name  path`, no metadata, no save words, and its
+   outline starts closed.** Status: **verified** — `components/FileViewer.header.test.mjs` (the row is 29px
+   against the 44px it replaced, 44px stays for the thumb; the caption and the Live/Static words are out;
+   the name truncates and the path is its tooltip; the outline starts closed; the row carries no inline
+   style).
+7. **Language mode and indentation are icon menus beside Download, per tab.** Status: **verified in the
+   browser** — `e2e/editor-document.mjs` (the list is Monaco's, the pick changes the model's language, the
+   size is the model's setting and Tab obeys it, Detect reads the file, both conversions rewrite the
+   buffer). `lib/editor/document-settings.test.mjs` covers the engines.
+8. **Wrapped continuation lines are indented.** Status: **verified in the browser** — the same e2e
+   measures a wrapped statement's continuation indented under the statement.
+9. **Unit, integration and Playwright coverage for every one of the above; typecheck, lint, build;
+   committed and pushed.** Status: **implemented; the last full-suite run is the open item** — typecheck
+   and lint clean, the production build passes, the focused suites (86 tests across the ten editor
+   files) and the new Playwright spec pass, the suite is classified against a fresh baseline at
+   `3530c3d0`, and the work is one commit on this branch (`git log -1`).
+
+---
+
+# PLAN (inherited) — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
+
 
 Base: `40fce743` on `fix/agent-stream-readiness-liveness`; the source is
 `wt/vsc-jb-compare-find-split` at `733a454e`, the two met at `c8468580`. Scope: bring in the
@@ -608,7 +712,7 @@ Branch `wt/anyport`, base commit `6d17757c` (recorded before the first edit).
 - The published `pi-web` command pinned 30141: no scan, and an occupied port was `next start`'s
   problem.
 - Three source assertions the port work left behind were red at the base commit
-  (`lib/browser-open.test.mjs`, `scripts/prod-server-flags.test.mjs`,
+  (`lib/browser-file-open.test.mjs`, `scripts/prod-server-flags.test.mjs`,
   `scripts/web-logging.test.mjs`): a pinned `-p 30141` literal, the keep-alive flag asserted on
   the package script text, and a launcher fixture that copied none of the launcher's new modules.
 - The launcher printed the port it *probed*. Next moves on its own when a server takes the port

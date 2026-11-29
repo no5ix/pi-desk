@@ -21,6 +21,12 @@ import { chromium } from "playwright";
  * an inline code span, and of the six outline rows, each against the palette
  * variable it is supposed to wear. The fence's `#` must not join the ladder. The
  * last pass flattens the ladder and expects the check to see one colour.
+ *
+ * The outline is the reader's switch and **starts closed**, so the check opens it the
+ * way a reader does — one click on the toolbar's toggle — before it reads the rows.
+ * That click is itself asserted: a toggle that is missing, or a panel that opens the
+ * column by itself, is the ladder's other half unreachable, and the six rows below
+ * would then be measuring a column nobody can get to.
  */
 const out = "test-results/markdown-editor-ink";
 await mkdir(out, { recursive: true });
@@ -126,10 +132,32 @@ async function measure(page, label) {
   return ink;
 }
 
+/** Open the outline the way a reader does, and say what stopped the check getting there. */
+async function openOutline(page) {
+  const toggle = page.locator(".file-viewer-toc-toggle");
+  if (await toggle.count() !== 1) {
+    failures.push(`the toolbar has ${await toggle.count()} outline toggles, expected 1 — the outline has no way in`);
+    return;
+  }
+  const pressed = await toggle.getAttribute("aria-pressed");
+  if (pressed !== "false") {
+    failures.push(`the outline opens by default (aria-pressed=${pressed}); it is the reader's switch and starts closed`);
+    return;
+  }
+  await toggle.click();
+  try {
+    await page.waitForSelector(".file-toc-row", { timeout: 10_000 });
+  } catch {
+    failures.push("the toggle drew no outline rows — the outline's column did not open");
+  }
+}
+
 {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, colorScheme: "dark" });
   page.on("pageerror", (e) => failures.push(`pageerror: ${e.message}`));
   await page.goto(url, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".monaco-editor .view-lines", { timeout: 30_000 });
+  await openOutline(page);
   const ink = await measure(page, "fixed");
 
   const painted = Object.entries(ink.headings);

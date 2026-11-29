@@ -8,9 +8,29 @@ import {
 import { SyntaxHighlighter } from "@/lib/syntax-highlighting";
 import { calmCodeTheme, markdownCodeTheme } from "@/lib/code-theme";
 import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
+import {
+  IndentMenuButton,
+  LanguageMenuButton,
+  indentMenuTitle,
+  type EditorLanguageOption,
+} from "./EditorDocumentMenus";
+import {
+  convertIndentation,
+  trimTrailingWhitespace,
+  type IndentSetting,
+} from "@/lib/editor/document-settings";
+import { languageForPath } from "@/lib/editor/language";
 import { MarkdownToolbar } from "./MarkdownToolbar";
 import { isEditableExtension } from "@/lib/editor/language";
-import { createAutoSave, type AutoSaveDocument, type AutoSaveWriteResult } from "@/lib/editor/auto-save";
+import {
+  baseFromStamp,
+  createAutoSave,
+  type AutoSaveBase,
+  type AutoSaveBaseInput,
+  type AutoSaveDocument,
+  type AutoSaveWriteResult,
+} from "@/lib/editor/auto-save";
+import { stampIsNotOlderThan } from "@/lib/file-version-stamp";
 import { SOURCE_HIGHLIGHT_MAX_LINES, sourceHighlightWindow } from "@/lib/source-highlight-window";
 import { perf } from "@/lib/perf-marks";
 import ReactMarkdown from "react-markdown";
@@ -209,6 +229,30 @@ interface Props {
   untitledName?: string;
   /** The shell's "Save As": native panel, write, tell us whether it happened. */
   onSaveAs?: () => Promise<boolean>;
+  /**
+   * The document's identity, handed to the editor: its text buffer, its language, its
+   * indentation and its scroll position are keyed by this, and the key cannot be the
+   * path for a buffer that has none. The shell passes the tab's id.
+   */
+  documentKey?: string;
+  /**
+   * The syntax language the reader chose for this document, over the one its extension
+   * implies. It lives on the tab, because the panel shows one document at a time and
+   * the choice belongs to the document: a setting on the editor would be a setting for
+   * every file that passes through the panel.
+   */
+  languageOverride?: string | null;
+  onLanguageChange?: (language: string | null) => void;
+  /** The indentation the reader chose for this document, over the file's detected shape. */
+  indentOverride?: IndentSetting | null;
+  onIndentChange?: (indent: IndentSetting | null) => void;
+  /**
+   * The sentence the header shows where a file shows its folders: a buffer has no path,
+   * and a file the browser picked has a name and bytes but no path either. Saying so is
+   * the honest version of an empty space, and it is the fact a reader needs before they
+   * press Save.
+   */
+  pathNote?: string;
 }
 
 interface FileData {
@@ -219,9 +263,13 @@ interface FileData {
   truncated: boolean;
   // The file's first bytes hold a NUL (git's test): no text view, only the download.
   binary?: boolean;
-  // The on-disk modification time. The editor saves against it: a file that
-  // moved since it was read is not overwritten by an editor that did not see it.
+  // The on-disk modification time. Kept for the viewers that compare a watched file
+  // by time and size; the editor saves against `version`.
   mtime?: string;
+  /** The exact version of the bytes, as the read reported them (lib/file-version-stamp.ts). */
+  version?: string;
+  /** Whole milliseconds of the modification time, for ordering answers only. */
+  mtimeMs?: number;
 }
 
 /** How long a revealed line keeps its flash: long enough to catch the eye mid-scroll. */
@@ -455,7 +503,7 @@ function useFileWatch(
   enabled: boolean,
   handlers: {
     onConnected: (info: { changed: boolean }) => void;
-    onChange: (info: { mtime?: string; size?: number }) => void;
+    onChange: (info: { mtime?: string; size?: number; version?: string; self?: boolean }) => void;
     onDisconnected: () => void;
   },
 ) {
@@ -609,7 +657,7 @@ function FileViewerToolbar({
         <span className="file-viewer-file-icon" aria-hidden="true">
           {getFileIcon(getFileName(filePath), 15)}
         </span>
-        <span className="file-viewer-path" title={filePath}>
+        <span className="file-viewer-path" title={metadata ? `${filePath} · ${metadata}` : filePath}>
           {(() => {
             const parts = getPathNameAndDir(filePath, cwd);
             return (
@@ -620,15 +668,21 @@ function FileViewerToolbar({
             );
           })()}
         </span>
-        {metadata && <span className="file-viewer-meta" title={metadata}>{metadata}</span>}
+        {/* The caption — `markdown · 81 lines · 3.5 KB` — is out of the row. It spent the
+            header's width, where the name is trying to be read, on facts nobody looks
+            for while finding the file they have already opened: the language, a line
+            count, a byte count. They are on the name's tooltip, for the reader who
+            wants them, and the row is the file's name and its controls. */}
       </div>
       <span
         title={liveLabel}
         aria-label={liveLabel}
         className={`file-viewer-live-status${watching ? " is-live" : ""}`}
       >
+        {/* The dot, not the word: "Live"/"Static" is the same fact the dot carries, and
+            the row's width belongs to the file's name. The label is on the dot, and the
+            e2e reads the dot's state by its class. */}
         <span className="file-viewer-live-indicator" />
-        <span>{watching ? t("fileViewer.live") : t("fileViewer.static")}</span>
       </span>
       <div className="file-viewer-controls">
         {children}
@@ -639,6 +693,15 @@ function FileViewerToolbar({
   );
 }
 
+
+/**
+ * The name the language row shows: Monaco's label for the id, and the id itself while
+ * the registry has not been read (opening the menu is what reads it).
+ */
+function languageLabelOf(id: string, options: EditorLanguageOption[] | null): string {
+  if (!options) return id;
+  return options.find((option) => option.id === id)?.label ?? id;
+}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -1104,6 +1167,12 @@ export function FileViewer({
   untitled = false,
   untitledName,
   onSaveAs,
+  documentKey,
+  languageOverride,
+  onLanguageChange,
+  indentOverride,
+  onIndentChange,
+  pathNote,
 }: Props) {
   // A temp file has no path, so no extension picks the viewer and no fetch
   // starts: the editor owns the buffer, and Cmd+S is the way onto disk.
@@ -1118,6 +1187,12 @@ export function FileViewer({
         onDraftChange={onDraftChange}
         onDirtyChange={onDirtyChange}
         onStateChange={onStateChange}
+        documentKey={documentKey}
+        languageOverride={languageOverride}
+        onLanguageChange={onLanguageChange}
+        indentOverride={indentOverride}
+        onIndentChange={onIndentChange}
+        pathNote={pathNote}
         untitled
         untitledName={untitledName}
         onSaveAs={onSaveAs}
@@ -1136,7 +1211,7 @@ export function FileViewer({
   if (isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} />;
 }
 
 function TextFileViewer({
@@ -1162,6 +1237,12 @@ function TextFileViewer({
   untitled = false,
   untitledName,
   onSaveAs,
+  documentKey,
+  languageOverride,
+  onLanguageChange,
+  indentOverride,
+  onIndentChange,
+  pathNote,
 }: Props) {
   const { t } = useI18n();
   const [data, setData] = useState<FileData | null>(null);
@@ -1237,8 +1318,10 @@ function TextFileViewer({
   /** The open file's Find widget. ⌘F (or the viewer's key handler) opens it. */
   const [findOpen, setFindOpen] = useState(false);
   const draftRef = useRef<string | null>(null);
-  const baseMtimeRef = useRef<string | null>(null);
-  /** The auto-save machine for this document identity (see `lib/editor/auto-save.ts`). */
+  /** The auto-save machine for this document identity (see `lib/editor/auto-save.ts`).
+   * It owns the base: the version of the bytes the disk holds, and the number handed
+   * to every write, so no closure can send a request against a version it read an hour
+   * of renders ago. */
   const autoSaveRef = useRef<AutoSaveDocument | null>(null);
   /** Read by the machine's gates without re-creating the machine. */
   const untitledRef = useRef(untitled);
@@ -1291,31 +1374,48 @@ function TextFileViewer({
     autoSaveRef.current?.setContent(value);
   }, [onDraftChange]);
 
-  /** The disk time the buffer's text came from: the ref, and the machine's copy. */
-  const applyBase = useCallback((mtime: string | null) => {
-    baseMtimeRef.current = mtime;
-    autoSaveRef.current?.setBase(mtime);
+  /**
+   * The version the disk holds, given to the machine.
+   *
+   * `authoritative` is the answer that cannot be stale — the write's own response, the
+   * first read of a document, a watcher-confirmed read of a file with nothing of ours
+   * in the buffer. A confirmation read after a save is not: it was in the air when the
+   * next save landed, and writing its older version into the base is what made the
+   * following save a conflict with the app's own write.
+   */
+  const applyBase = useCallback((stamp: AutoSaveBaseInput | null, opts: { authoritative?: boolean } = {}) => {
+    autoSaveRef.current?.setBase(baseFromStamp(stamp), opts);
   }, []);
 
   /**
-   * The write itself: the same PUT, the same base modification time, the same
-   * refusals. The route answers `CONFLICT` when the file moved on disk since the
-   * time this buffer was read, and the machine below turns that into the bar's
-   * Reload / Overwrite row rather than a write over somebody else's work.
+   * The write itself: the same PUT, the same refusals, and the base the machine hands
+   * over. The route answers `CONFLICT` when the disk no longer holds that version, and
+   * the machine below turns that into the bar's Reload / Overwrite row rather than a
+   * write over somebody else's work. `baseMtime` goes along for a server that has not
+   * learned the version rule; the version is the rule that decides.
    */
-  const writeBuffer = useCallback(async (buffer: string, overwrite: boolean): Promise<AutoSaveWriteResult> => {
+  const writeBuffer = useCallback(async (
+    buffer: string,
+    base: AutoSaveBase | null,
+    overwrite: boolean,
+  ): Promise<AutoSaveWriteResult> => {
     const response = await fetch(getFileApiUrl(filePath, "read", sourceSessionId), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: buffer, baseMtime: baseMtimeRef.current, allowOverwrite: overwrite }),
+      body: JSON.stringify({
+        content: buffer,
+        baseVersion: base?.version ?? undefined,
+        baseMtime: base && base.mtimeMs > 0 ? new Date(base.mtimeMs).toISOString() : null,
+        allowOverwrite: overwrite,
+      }),
     });
     const payload = (await response.json().catch(() => ({}))) as {
-      mtime?: string; error?: string; code?: string;
+      mtime?: string; version?: string; mtimeMs?: number; size?: number; error?: string; code?: string;
     };
     if (!response.ok) {
       return { ok: false, code: payload.code ?? String(response.status), message: payload.error ?? `HTTP ${response.status}` };
     }
-    return { ok: true, mtime: payload.mtime ?? null };
+    return { ok: true, base: baseFromStamp(payload) ?? base };
   }, [filePath, sourceSessionId]);
 
   const toggleWrapLines = useCallback(() => {
@@ -1353,13 +1453,26 @@ function TextFileViewer({
     initialScrollLeft,
   ]);
 
-  const fetchContent = useCallback((filePath: string, offset = 0) => {
+  /**
+   * Read the file.
+   *
+   * `authoritative` says what this read is for: a deliberate read of the document (the
+   * first one, a reload, a watcher that reported a change to a clean buffer) is the
+   * disk's word and moves the save base. A confirmation read after a save is not: the
+   * server stats the file when it answers, and a save issued in the meantime has already
+   * moved the disk past that answer. Applying it set the base behind the disk, and the
+   * next save was refused as an outside modification — the report this whole path exists
+   * to kill. An answer older than the version already known is dropped here, bytes and
+   * base together, so a late letter cannot repaint the editor either.
+   */
+  const fetchContent = useCallback((targetPath: string, options: { offset?: number; authoritative?: boolean } = {}) => {
+    const offset = options.offset ?? 0;
     const requestId = ++contentRequestRef.current;
     // The half of "opening a file" that is the app's own read: the bytes, not the
     // editor. `editor.monaco.load` and `editor.create` in `CodeEditor.tsx` are the
     // other halves, and `__piPerf.summary()` puts the three side by side.
     const done = perf.start("file.open.content", { streamed: offset > 0 });
-    return fetch(getFileApiUrl(filePath, "read", sourceSessionId, { offset: offset || undefined }))
+    return fetch(getFileApiUrl(targetPath, "read", sourceSessionId, { offset: offset || undefined }))
       .then((r) => r.json())
       .then((d: FileData & { error?: string }) => {
         done({ bytes: d.size ?? d.content?.length ?? 0, ok: !d.error });
@@ -1368,11 +1481,22 @@ function TextFileViewer({
           setError(d.error);
           return null;
         }
+        const stamp = baseFromStamp({ version: d.version, mtime: d.mtime, mtimeMs: d.mtimeMs });
+        const authoritative = options.authoritative === true;
+        if (!authoritative && stamp && !stampIsNotOlderThan(stamp, autoSaveRef.current?.base() ?? null)) {
+          // Older than the bytes on screen: the answer of a read the disk left behind.
+          // Only a read that is not the disk's word is dropped — a reload, a watcher's
+          // change, and the first read of a file are taken as they arrive, even when the
+          // file went **backwards** (a `git checkout` of an older commit, a restore from
+          // a backup). Dropping those left the editor showing bytes the disk no longer
+          // held, which is the same bug wearing the opposite sign.
+          return null;
+        }
         setError(null);
         setData((current) => offset && current
           ? { ...d, content: current.content + d.content }
           : d);
-        applyBase(d.mtime ?? null);
+        applyBase(stamp, { authoritative });
         setExternalChange((current) => (draftRef.current === null ? false : current));
         return d;
       })
@@ -1382,7 +1506,7 @@ function TextFileViewer({
         setError(String(e));
         return null;
       });
-  }, [sourceSessionId]);
+  }, [sourceSessionId, applyBase]);
 
   /**
    * The auto-save machine, one per document identity.
@@ -1405,37 +1529,49 @@ function TextFileViewer({
       if (displayModeRef.current !== "edit") return false;
       return true;
     },
-    write: (buffer, _baseMtime, opts) => writeBuffer(buffer, opts.overwrite),
-    onSettled: (content, mtime) => {
+    write: (buffer, base, opts) => writeBuffer(buffer, base, opts.overwrite),
+    onSettled: (content, settledBase) => {
       // The disk holds exactly what the buffer held, and the buffer has not moved
       // since. Say so *before* the draft is cleared: clearing first left one
       // render in which the editor's value was the older read-view text while the
       // model carried the typed words, and the value sync replaced the model — a
       // full-model flush, which drops the undo history (Cmd+Z did nothing after a
-      // save). One state pass keeps the buffer, the base and the chip agreeing.
-      applyBase(mtime);
+      // save). One state pass keeps the buffer, the base and the chip agreeing. The
+      // machine moved the base to the version its own write produced, so the base needs
+      // no word here.
       setData((current) => (current
-        ? { ...current, content, mtime: mtime ?? current.mtime }
+        ? { ...current, content }
         : current));
       setDraftAndDirty(null);
       setExternalChange(false);
       // The read is the disk's answer: a formatter that rewrote the file on save
       // shows up in the buffer as it does in the read view. Safe to re-read: this
-      // branch means the buffer is clean, so the read can only confirm it.
-      void fetchContent(filePath);
+      // branch means the buffer is clean, so the read can only confirm it — and it is
+      // a NON-authoritative confirmation: the next save may already have moved the disk
+      // past the moment this read stats it, and `fetchContent` refuses an answer older
+      // than the base the machine holds. That refusal is the false-conflict fix.
+      //
+      // One exception. A write whose answer carried **no version** left the base at the
+      // version the request went out with, which is now the disk's past; the next save
+      // would meet a server that says "changed on disk" about nothing but our own write.
+      // Such a server (an older build, a proxy that answered the route) cannot re-base
+      // the machine, so this read is the only word there is, and it is taken.
+      void fetchContent(filePath, { authoritative: !settledBase?.version });
     },
-    onStaleSave: (_content, mtime) => {
-      // The disk has the text that was written; the buffer is newer. Re-base the
-      // next write, keep the buffer, keep the unsaved mark, and do not re-read:
-      // the read of a file the machine is about to overwrite is the stale answer
-      // that used to arrive with this save.
-      applyBase(mtime);
+    onStaleSave: () => {
+      // The disk has the text that was written; the buffer is newer. The machine
+      // re-based the next write from its own answer, the buffer stays, the unsaved
+      // mark stays, and the file is not re-read: the read of a file the machine is
+      // about to overwrite is the stale answer that used to arrive with this save.
     },
     onPhase: (phase, message) => {
       setSaveState(phase);
       setSaveMessage(message);
     },
-  }), [filePath, writeBuffer, applyBase, fetchContent, setDraftAndDirty]);
+  }), [filePath, writeBuffer, fetchContent, setDraftAndDirty]);
+  // `applyBase` is not a dependency: it is a `useCallback(..., [])` that only reaches the
+  // machine through its ref, so it is the same function for the life of this document, and
+  // naming it here would rebuild the machine on a render and drop the save in flight.
   autoSaveRef.current = autoSave;
 
   // The document identity is over: a tab switch, a close, an unmount. Write what
@@ -1454,7 +1590,7 @@ function TextFileViewer({
     setDraftAndDirty(null);
     setExternalChange(false);
     setSaveState("clean");
-    void fetchContent(filePath);
+    void fetchContent(filePath, { authoritative: true });
   }, [filePath, fetchContent, setDraftAndDirty]);
 
   /**
@@ -1645,7 +1781,7 @@ function TextFileViewer({
     setPreferGitDiff(false);
     setWatching(false);
 
-    fetchContent(filePath).finally(() => {
+    fetchContent(filePath, { authoritative: true }).finally(() => {
       if (active) setLoading(false);
     });
 
@@ -1655,7 +1791,9 @@ function TextFileViewer({
   }, [filePath, fetchContent, sourceSessionId, diffSessionId, compareWith, untitled]);
 
   const synchronize = () => {
-    void fetchContent(filePath);
+    // The watcher reported a disk the editor has not seen, for a buffer with nothing of
+    // ours in it: this read is the disk's word, and it moves the base.
+    void fetchContent(filePath, { authoritative: true });
     void fetchGitDiff(filePath);
     if (diffSessionId) void fetchSessionDiff(filePath, diffSessionId);
   };
@@ -1673,10 +1811,19 @@ function TextFileViewer({
       // the git watchers.
       if (changed) synchronize();
     },
-    onChange: () => {
+    onChange: (info) => {
+      // The watcher is a `fs.watch` on the folder: the editor's own save reports a
+      // change exactly as a stranger's does. The frame names the version on disk, and
+      // the viewer knows the version it wrote — a frame naming that version is the
+      // editor's own save, and answering it with the bar's Reload offer, a re-read, and
+      // a save base moved to the past is the false "changed on disk" the app used to
+      // produce against its own typing.
+      const frameStamp = baseFromStamp({ version: info.version, mtime: info.mtime });
+      const known = autoSaveRef.current?.base() ?? null;
+      if (frameStamp && known && frameStamp.version === known.version) return;
       // Unsaved edits win over a disk write the editor has not seen: the bar
-      // offers the reload, and a save against the stale time is refused by the
-      // route rather than overwriting what arrived.
+      // offers the reload, and a save against a version the disk left is refused by
+      // the route rather than overwriting what arrived.
       if (draftRef.current !== null) {
         setExternalChange(true);
         return;
@@ -1756,11 +1903,11 @@ function TextFileViewer({
 
   const viewerContent = data?.content ?? "";
   const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
-  // The outline. It is a column of the panel, and it starts open: the headings
-  // of a Markdown file are the shape of it, and a reader who opened the file to
-  // read wants that shape in view, not hidden behind a button. The panel's expand
-  // button closes and opens the column.
-  const [tocOpen, setTocOpen] = useState(true);
+  // The outline. It is a column of the panel, and it starts **closed**: the headings
+  // of a Markdown file are the shape of it, and a reader who opened the file to read
+  // wants the text, not a second column of contents taking half the width. The toolbar
+  // row opens it, and the state is the reader's from then on.
+  const [tocOpen, setTocOpen] = useState(false);
   const tocHeadings = useMemo(() => parseMarkdownHeadings(draft ?? viewerContent), [draft, viewerContent]);
   /**
    * The outline's own folding. A heading's line is its key, and a line in the set
@@ -1845,6 +1992,73 @@ function TextFileViewer({
       : displayMode;
 
   /**
+   * The document's language and indentation, as the header shows them.
+   *
+   * The **choices** are the tab's (`languageOverride`, `indentOverride`), because the
+   * panel shows one document at a time and a setting kept on the editor would be one
+   * setting for every file that passes through it. What lives here is the shape of the
+   * menus: the languages Monaco can be told, and the indentation the file itself shows.
+   * The second is what the indentation row reports when the reader has chosen nothing,
+   * and the difference between "the file's 4" and "your 4" is the whole content of the
+   * menu.
+   *
+   * The language list is asked for when the menu is opened, not when the file is: the
+   * full set is Monaco's registry, and a reader who never opens the menu never pays for
+   * the tokenizers behind it.
+   */
+  const documentId = documentKey ?? filePath;
+  const activeLanguage = languageOverride ?? languageForPath(filePath);
+  const [languageOptions, setLanguageOptions] = useState<EditorLanguageOption[] | null>(null);
+  const [detectedIndent, setDetectedIndent] = useState<IndentSetting | null>(null);
+
+  const loadLanguageOptions = useCallback(() => {
+    if (languageOptions) return;
+    const editor = editorRef.current;
+    if (!editor) return;
+    void editor.listLanguages()
+      .then((languages) => {
+        if (languages.length > 0) setLanguageOptions(languages);
+      })
+      // A registry that will not answer leaves the menu with the document's own
+      // language in it, which is the list of one the header showed before the row
+      // existed. Nothing is lost, and the file is unaffected.
+      .catch(() => {});
+  }, [languageOptions]);
+
+  // The file's own indentation, read the first time the document is on screen with no
+  // choice of the reader's. Read off the editor's model, because that is where Monaco's
+  // detection lives: the header's row then says exactly what the Tab key will do.
+  useEffect(() => {
+    if (indentOverride) return;
+    const frame = window.requestAnimationFrame(() => {
+      setDetectedIndent(editorRef.current?.detectIndent() ?? null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [documentId, indentOverride, effectiveDisplayMode]);
+
+  /** Re-indent the document, as one edit the reader can undo, and keep the setting. */
+  const handleConvertIndent = useCallback((kind: IndentSetting["kind"]) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const from = editor.getIndent();
+    const to: IndentSetting = { kind, size: from.size };
+    const text = editor.getValue();
+    const converted = convertIndentation(text, from, to);
+    // The text first, the setting second: the file's bytes move to the shape the
+    // setting names, and the model is left agreeing with the words on screen.
+    if (converted !== text) editor.replaceDocument(converted);
+    onIndentChange?.(to);
+  }, [onIndentChange]);
+
+  const handleTrimTrailing = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const text = editor.getValue();
+    const trimmed = trimTrailingWhitespace(text);
+    if (trimmed !== text) editor.replaceDocument(trimmed);
+  }, []);
+
+  /**
    * Jump to the line a search result named.
    *
    * The request is honoured in every view that can show the line:
@@ -1881,7 +2095,7 @@ function TextFileViewer({
     if (data.truncated && revealLine > data.content.split("\n").length) {
       if (revealChunkRef.current === request) return;
       revealChunkRef.current = request;
-      void fetchContent(filePath, data.nextOffset);
+      void fetchContent(filePath, { offset: data.nextOffset, authoritative: true });
       return;
     }
     revealDoneRef.current = request;
@@ -2115,33 +2329,18 @@ function TextFileViewer({
           ...(hasDiff || isCompareTab ? ["diff" as const] : []),
           ...(canEdit ? ["edit" as const] : []),
         ];
-  const metadata = untitled
-    ? t("files.untitledTitle")
-    : isDeletedDiff
-      ? t("files.deleted")
-      : isBinary
-        ? `${t("files.binary")} · ${formatSize(data!.size)}`
-        : `${language} · ${lines.length} lines · ${formatSize(data!.size)}`;
-
   return (
     <div className="file-viewer-shell" style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", position: "relative" }}>
-      <div
-        className="file-viewer-toolbar"
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          padding: "5px 12px",
-          borderBottom: "var(--hairline) solid var(--border)",
-          fontSize: "var(--fs-micro)",
-          color: "var(--text-dim)",
-          background: "var(--bg)",
-          flexShrink: 0,
-        }}
-      >
-        <span className="file-viewer-path" style={{ fontFamily: "var(--font-mono)" }} title={untitled ? t("files.untitledTitle") : filePath}>
+      {/* One row, and the theme sheet owns how it looks. The row used to carry an
+          inline style — 5px of padding, its own border, its own ink — which fought the
+          sheet's one-line height and clipped the 28px controls it contains. */}
+      <div className="file-viewer-toolbar">
+        <span className="file-viewer-path" style={{ fontFamily: "var(--font-mono)" }} title={untitled ? (pathNote ?? t("files.untitledTitle")) : filePath}>
           {untitled ? (
-            <span className="file-viewer-path-name">{untitledName ?? t("files.untitledTab", { index: 1 })}</span>
+            <>
+              <span className="file-viewer-path-name">{untitledName ?? t("files.untitledTab", { index: 1 })}</span>
+              {pathNote ? <span className="file-viewer-path-dir">{pathNote}</span> : null}
+            </>
           ) : (() => {
             const parts = getPathNameAndDir(filePath, cwd);
             return (
@@ -2153,7 +2352,12 @@ function TextFileViewer({
           })()}
         </span>
 
-        <span className="file-viewer-meta" title={metadata}>{metadata}</span>
+        {/* The file's size, its line count and its language are not in this row. They
+            were `markdown · 81 lines · 3.5 KB`, a caption that took the row's width to
+            say things nobody reads while trying to find a file: the language is a
+            choice the row now carries as a control, and a line count and a byte count
+            are news to nobody in the header of the file they are already looking at.
+            What the truncated name cannot show — the full path — is on its tooltip. */}
         {!isDeletedDiff && !untitled && (
           <span
             title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
@@ -2194,37 +2398,37 @@ function TextFileViewer({
               under us — and the way back from a mistake. */}
           {effectiveDisplayMode === "edit" && untitled ? (
             <span className="file-editor-status" role="status" aria-live="polite">
-              <span className="file-editor-status-text">
-                {saveState === "saving"
-                  ? t("files.editorSaving")
-                  : saveState === "error"
-                    ? t("files.saveFailed", { message: saveMessage ?? "" })
-                    : dirty
-                      ? t("files.untitledTitle")
-                      : t("files.editorSaved")}
-              </span>
+              {/* The buffer's own words — "Saving…", "Saved" — are gone from the row. It
+                  saves itself, so the sentence reports a machine doing its job in a
+                  place the reader watches for a problem; the tab's dot is the unsaved
+                  mark, and the row is left for the states with no safe default. */}
+              {saveState === "error" ? (
+                <span className="file-editor-status-text">
+                  {t("files.saveFailed", { message: saveMessage ?? "" })}
+                </span>
+              ) : null}
               <button type="button" className="file-viewer-mode-button" onClick={() => void saveUntitled()}>
                 {t("files.saveAs")}
               </button>
             </span>
-          ) : effectiveDisplayMode === "edit" && (dirty || externalChange || saveState !== "clean") ? (
+          ) : effectiveDisplayMode === "edit" && (dirty || externalChange || saveState === "conflict" || saveState === "error") ? (
             <span
               className={`file-editor-status${saveState === "conflict" || saveState === "error" ? " is-error" : ""}`}
               role="status"
               aria-live="polite"
             >
+              {/* Only the states the reader can act on are spoken: a file that moved on
+                  disk, a write that failed, a buffer that is not the file's. "Saving"
+                  and "Saved" were the row's whole content most of the time, and they
+                  asked for nothing. */}
               <span className="file-editor-status-text">
-                {saveState === "saving"
-                  ? t("files.editorSaving")
-                  : saveState === "conflict"
-                    ? t("files.editorConflict")
-                    : saveState === "error"
-                      ? t("files.editorSaveFailed", { message: saveMessage ?? "" })
-                      : externalChange
-                        ? t("files.editorExternalChange")
-                        : dirty
-                          ? t("files.editorAutoSave")
-                          : t("files.editorSaved")}
+                {saveState === "conflict"
+                  ? t("files.editorConflict")
+                  : saveState === "error"
+                    ? t("files.editorSaveFailed", { message: saveMessage ?? "" })
+                    : externalChange
+                      ? t("files.editorExternalChange")
+                      : null}
               </span>
               {dirty ? (
                 <button type="button" className="file-viewer-mode-button" onClick={reloadDraft}>
@@ -2356,6 +2560,35 @@ function TextFileViewer({
           </div>
 
           {!isDeletedDiff && <DownloadLink filePath={filePath} sourceSessionId={sourceSessionId} />}
+
+          {/* The document's own two settings, beside the file's Download: what it is
+              written in, and how it indents. Both belong to this tab, and both take
+              effect on the document on screen — the choice is kept on the tab, so the
+              next tab is not wearing this file's language, and the file's bytes are
+              untouched until a "Convert" row is asked for them. */}
+          {effectiveDisplayMode === "edit" && canEdit ? (
+            <LanguageMenuButton
+              languages={languageOptions?.length
+                ? languageOptions
+                : [{ id: activeLanguage, label: languageLabelOf(activeLanguage, languageOptions) }]}
+              loading={languageOptions === null}
+              onOpen={loadLanguageOptions}
+              current={activeLanguage}
+              onSelect={(language) => onLanguageChange?.(language)}
+              title={t("editor.languageMode", { name: languageLabelOf(activeLanguage, languageOptions) })}
+            />
+          ) : null}
+          {effectiveDisplayMode === "edit" && canEdit ? (
+            <IndentMenuButton
+              current={indentOverride ?? null}
+              detected={detectedIndent}
+              onIndentChange={(setting) => onIndentChange?.(setting)}
+              onDetectIndent={() => onIndentChange?.(null)}
+              onConvert={handleConvertIndent}
+              onTrimTrailing={handleTrimTrailing}
+              title={indentMenuTitle(t, indentOverride ?? null, detectedIndent)}
+            />
+          ) : null}
         </div>
       </div>
 
@@ -2388,7 +2621,7 @@ function TextFileViewer({
             disabled={loadingMore}
             onClick={() => {
               setLoadingMore(true);
-              void fetchContent(filePath, data.nextOffset).finally(() => setLoadingMore(false));
+              void fetchContent(filePath, { offset: data.nextOffset, authoritative: true }).finally(() => setLoadingMore(false));
             }}
           >
             {loadingMore ? t("i18n.loading") : t("i18n.loadMore")}
@@ -2437,6 +2670,12 @@ function TextFileViewer({
               findOpen={findOpen ? true : undefined}
               onFindOpenChange={setFindOpen}
               filePath={filePath}
+              // The document's identity, its language and its indentation: the model,
+              // the syntax and the tab stop are keyed and set per document, so a tab
+              // switch carries nobody's settings onto anybody else's file.
+              documentKey={documentId}
+              languageOverride={languageOverride}
+              indent={indentOverride ?? null}
               value={draft ?? content}
               // The buffer the editor must show. While the file's read is in flight
               // `content` is the viewer's placeholder (""), not the file's text, and a

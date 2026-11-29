@@ -16,11 +16,21 @@
  *
  * A second race is the same shape with two requests: a save for `a` and a save
  * for `ab` run at the same time, `ab` lands first, `a` lands second — the disk
- * holds the older text, and the modification time the viewer keeps is the one the
- * *older* response carried, so the next save is refused as a conflict against a
- * file the editor itself wrote.
+ * holds the older text, and the base the viewer keeps is the one the *older*
+ * response carried, so the next save is refused as a conflict against a file the
+ * editor itself wrote.
  *
- * So the machine is explicit about three things the component cannot be:
+ * A third race is the one the "the file changed on disk" report turned out to be,
+ * and it is neither of the two above: it is a **read**. Every accepted save ended
+ * with a confirmation read of the file, and that read answered with the
+ * modification time the server had stat'd *before* the next save landed. The
+ * viewer wrote that older time into the base, the next write went out against a
+ * time the disk had left behind, and the route refused it — a conflict with a
+ * modification nobody made, produced by the app's own confirmation of its own
+ * save. The faster the typing, the more confirmation reads were in the air, which
+ * is why it read as "when I type quickly".
+ *
+ * So the machine is explicit about four things the component cannot be:
  *
  *  - **A document revision.** Every content change is a revision. A save carries
  *    the revision it wrote, and the disk is only "up to date" at that revision.
@@ -31,7 +41,13 @@
  *  - **An answer only counts for the save it answers.** A response whose token is
  *    no longer the in-flight one — because the file was switched, the buffer was
  *    reloaded, the reader pressed Save again, or the tab closed mid-flush — cannot
- *    touch the base time, the buffer, or the chip.
+ *    touch the base, the buffer, or the chip.
+ *  - **A base the disk cannot fall behind.** The base is the exact content version
+ *    the last write produced (lib/file-version-stamp.ts), and the machine hands it
+ *    to the write itself, so no closure can be a beat stale. A read may move the
+ *    base only forward: an answer older than what a completed write already
+ *    reported is a late letter about a world that no longer exists, and it is
+ *    dropped.
  *
  * What it deliberately does not do: retry on a conflict or an error. A refused
  * write is news the reader acts on (the bar's Reload and Overwrite), and a
@@ -40,14 +56,36 @@
  */
 
 import { perf } from "../perf-marks";
+import { stampIsNotOlderThan } from "../file-version-stamp";
 
 export type AutoSavePhase = "clean" | "dirty" | "saving" | "saved" | "conflict" | "error";
+
+/**
+ * The disk's state the next write is compared against. `version` is compared for
+ * equality by the server; `mtimeMs` only orders two answers, where a rounding
+ * difference is harmless.
+ */
+export interface AutoSaveBase {
+  version: string | null;
+  mtimeMs: number;
+}
+
+/** A base, in the loose shape a caller has: the read's payload, the watcher's frame. */
+export interface AutoSaveBaseInput {
+  version?: string | null;
+  mtime?: string | null;
+  mtimeMs?: number | null;
+}
 
 /** The viewer's write: the route's answer, in the shape the editor cares about. */
 export interface AutoSaveWriteResult {
   ok: boolean;
-  /** The file's modification time after the write, as the read path reports it. */
-  mtime?: string | null;
+  /**
+   * The file's stamp after the write, as the write endpoint reports it. The machine
+   * makes this the base in the same step that clears the draft, so the disk and the
+   * base move together.
+   */
+  base?: AutoSaveBase | null;
   /** `CONFLICT` for a file that moved on disk; anything else is an ordinary failure. */
   code?: string;
   message?: string;
@@ -55,19 +93,21 @@ export interface AutoSaveWriteResult {
 
 export interface AutoSaveEnv {
   /**
-   * Write `content` to the file. `baseMtime` is the disk time the buffer was read
-   * at, and the only thing standing between a stale buffer and somebody else's
-   * write. A rejected promise is treated as an ordinary failure.
+   * Write `content` to the file. `base` is the version the machine believes the disk
+   * holds, and the only thing standing between a stale buffer and somebody else's
+   * write. The machine passes it, so the request always carries the version the
+   * machine decided on — not one a closure picked up an hour ago.
+   * A rejected promise is treated as an ordinary failure.
    */
-  write: (content: string, baseMtime: string | null, opts: { overwrite: boolean }) => Promise<AutoSaveWriteResult>;
+  write: (content: string, base: AutoSaveBase | null, opts: { overwrite: boolean }) => Promise<AutoSaveWriteResult>;
   /** The disk now holds exactly `content` and the buffer has not moved since. */
-  onSettled: (content: string, mtime: string | null) => void;
+  onSettled: (content: string, base: AutoSaveBase | null) => void;
   /**
    * A save completed for content the buffer has since moved past. The disk holds
-   * `content` and the new `mtime`; the buffer is newer and stays. The viewer must
+   * `content` and the new base; the buffer is newer and stays. The viewer must
    * not clear it and must not re-read the file.
    */
-  onStaleSave: (content: string, mtime: string | null) => void;
+  onStaleSave: (content: string, base: AutoSaveBase | null) => void;
   /** What the toolbar's chip says. */
   onPhase: (phase: AutoSavePhase, message: string | null) => void;
   /** A clock the tests own. */
@@ -81,6 +121,8 @@ export interface AutoSaveEnv {
    * explicit `save` press is not gated: the caller decides when a press counts.
    */
   enabled?: () => boolean;
+  /** Called when a base a caller offered was refused as older than the disk. */
+  onStaleBase?: (offered: AutoSaveBase | null, kept: AutoSaveBase | null) => void;
 }
 
 export interface AutoSaveStats {
@@ -93,15 +135,24 @@ export interface AutoSaveStats {
   queued: number;
   conflicts: number;
   errors: number;
+  /** Bases refused because they described a file older than the one already known. */
+  staleBases: number;
 }
 
 export interface AutoSaveDocument {
   /** The buffer changed. `null` means the buffer *is* the disk (clean). */
   setContent(content: string | null): void;
-  /** The file was read: `mtime` is the disk time the buffer's text came from. */
-  setBase(mtime: string | null): void;
-  /** The base time the next write goes out with. */
-  base(): string | null;
+  /**
+   * The disk's version, as a read, a watcher frame, or a completed write reports it.
+   *
+   * `authoritative` is for the answers that cannot be stale: the write's own response,
+   * the first read of a document, a watcher frame naming a version the viewer has seen
+   * and accepted. Every other caller — a confirmation read that was in the air when the
+   * next save landed — is taken only when it is not older than what is already known.
+   */
+  setBase(base: AutoSaveBase | null, opts?: { authoritative?: boolean }): void;
+  /** The base the next write goes out with. */
+  base(): AutoSaveBase | null;
   /** Save now. Returns whether a write went out and succeeded; a queued save returns false. */
   save(opts?: { overwrite?: boolean }): Promise<boolean>;
   /**
@@ -122,6 +173,18 @@ const defaultClearTimer = (handle: unknown) => clearTimeout(handle as ReturnType
 /** The editor's default: one second after the last keystroke. */
 export const AUTO_SAVE_DEBOUNCE_MS = 1_000;
 
+/** A read's payload, a watcher's frame, a write's answer — all into one base. */
+export function baseFromStamp(input: AutoSaveBaseInput | null | undefined): AutoSaveBase | null {
+  if (!input) return null;
+  const fromIso = typeof input.mtime === "string" ? Date.parse(input.mtime) : Number.NaN;
+  const mtimeMs = Number.isFinite(input.mtimeMs ?? Number.NaN)
+    ? Math.trunc(input.mtimeMs as number)
+    : (Number.isFinite(fromIso) ? fromIso : 0);
+  const version = typeof input.version === "string" ? input.version : null;
+  if (version === null && mtimeMs === 0) return null;
+  return { version, mtimeMs };
+}
+
 export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
   const setTimer = env.setTimer ?? defaultSetTimer;
   const clearTimer = env.clearTimer ?? defaultClearTimer;
@@ -133,18 +196,27 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
   let revision = 0;
   /** The newest revision the disk is known to hold. */
   let savedRevision = 0;
-  let baseMtime: string | null = null;
+  let base: AutoSaveBase | null = null;
   let currentPhase: AutoSavePhase = "clean";
   let timer: unknown = null;
   let token = 0;
-  let inFlight: { token: number; revision: number; content: string; overwrite: boolean } | null = null;
+  let inFlight: {
+    token: number;
+    revision: number;
+    content: string;
+    overwrite: boolean;
+    base: AutoSaveBase | null;
+  } | null = null;
   let inFlightPromise: Promise<boolean> | null = null;
   let queued: { overwrite: boolean; press?: boolean; flush?: boolean } | null = null;
   /** True while `onSettled` runs, so the viewer clearing the buffer is not read as new typing. */
   let settling = false;
   let stopped = false;
 
-  const stats: AutoSaveStats = { writes: 0, staleDropped: 0, followUps: 0, queued: 0, conflicts: 0, errors: 0 };
+  const stats: AutoSaveStats = {
+    writes: 0, staleDropped: 0, followUps: 0, queued: 0,
+    conflicts: 0, errors: 0, staleBases: 0,
+  };
 
   const phase = (next: AutoSavePhase, message: string | null = null) => {
     currentPhase = next;
@@ -177,13 +249,16 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     }
     unschedule();
     const write = token += 1;
-    inFlight = { token: write, revision, content, overwrite };
+    // The base leaves with the request. A response's stamp is applied to the same
+    // record it was built from, so no answer can describe a save the machine is not
+    // running, and no read can describe a disk the machine has already moved past.
+    inFlight = { token: write, revision, content, overwrite, base };
     stats.writes += 1;
     phase("saving", null);
     // A save's own milliseconds, next to the editor's: the typist's felt pause is
     // the quiet period plus this request, and the queue behind it.
     const done = perf.start("editor.save", { bytes: content.length, overwrite });
-    const running = env.write(inFlight.content, baseMtime, { overwrite })
+    const running = env.write(inFlight.content, inFlight.base, { overwrite })
       .then((result) => {
         done({ ok: result.ok, code: result.ok ? "wrote" : result.code ?? "failed" });
         return settle(write, result);
@@ -225,8 +300,11 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
       return false;
     }
 
-    const mtime = result.mtime ?? null;
-    if (mtime !== null) baseMtime = mtime;
+    // The write's own answer is the newest word on the disk, and it moves the base
+    // in this step. An answer with no stamp leaves the base at the version the write
+    // went out with: the write succeeded, so that version is still what the disk holds.
+    const nextBase = result.base ?? inFlightBaseOf(mine);
+    base = nextBase;
     savedRevision = Math.max(savedRevision, mine.revision);
 
     /**
@@ -255,21 +333,21 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     if (content !== null && (revision !== mine.revision || content !== mine.content)) {
       // The disk has what was written; the buffer is newer. Say so to the viewer
       // (it keeps the buffer and re-bases the next write) and queue the follow-up.
-      env.onStaleSave(mine.content, mtime);
+      env.onStaleSave(mine.content, nextBase);
       phase("dirty", null);
       afterWrite();
       return true;
     }
     if (content === null) {
       // The buffer was cleared (a reload, a revert) while the write ran. Nothing
-      // to publish; the answer's mtime is still the disk's, and it was applied.
+      // to publish; the answer's stamp is still the disk's, and it was applied.
       phase("clean", null);
       afterWrite();
       return true;
     }
     settling = true;
     try {
-      env.onSettled(mine.content, mtime);
+      env.onSettled(mine.content, nextBase);
     } finally {
       settling = false;
     }
@@ -277,6 +355,9 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     afterWrite();
     return true;
   };
+
+  /** The base a completed write leaves behind when it answers with no stamp. */
+  const inFlightBaseOf = (mine: NonNullable<typeof inFlight>): AutoSaveBase | null => mine.base;
 
   const pump = async (): Promise<boolean> => {
     if (inFlight) {
@@ -316,12 +397,30 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
       schedule();
     },
 
-    setBase(mtime) {
-      baseMtime = mtime;
+    setBase(next, opts = {}) {
+      const authoritative = opts.authoritative === true;
+      if (!authoritative) {
+        // A confirmation read, a watcher's frame: news about a disk the machine may
+        // already have written again. While a write is running the answer cannot be
+        // newer than the version that write is about to leave behind, so only a
+        // matching version is of any use, and everything older is dropped.
+        if (inFlight) {
+          if (next && inFlight.base && next.version === inFlight.base.version) return;
+          stats.staleBases += 1;
+          env.onStaleBase?.(next, base);
+          return;
+        }
+        if (!stampIsNotOlderThan(next, base)) {
+          stats.staleBases += 1;
+          env.onStaleBase?.(next, base);
+          return;
+        }
+      }
+      base = next;
     },
 
     base() {
-      return baseMtime;
+      return base;
     },
 
     save(opts = {}) {

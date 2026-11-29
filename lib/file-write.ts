@@ -3,6 +3,8 @@ import path from "node:path";
 import { getAllowedFileRoots, isFilePathAllowed } from "./file-access.ts";
 import { isCredentialPath } from "./credential-paths.ts";
 import { invalidateGitChangesCache } from "./git-changes.ts";
+import { stampFromStat, type FileStamp } from "./file-version-stamp.ts";
+import { noteSelfWrite } from "./file-self-writes.ts";
 
 /** The read endpoint's text preview cap; a save is a write of what can be read. */
 export const MAX_WRITE_SIZE = 2 * 1024 * 1024;
@@ -24,6 +26,19 @@ export type FileWriteResult =
       mtimeMs: number;
       size: number;
       etag: string;
+      /**
+       * The exact version the disk holds after this write, in the same string the read
+       * reports. The editor saves against this, so a successful write moves its base
+       * forward in the one step, with no timestamp round trip to lose a digit in.
+       */
+      version: string;
+      /**
+       * The written file's modification time exactly as the filesystem reported it,
+       * sub-millisecond fraction included. `mtimeMs` is the whole millisecond the version
+       * is built from; this is what the route prints its `mtime` string from, so the
+       * write's answer and the read's answer round the same instant the same way.
+       */
+      mtimeMsRaw: number;
       /** The file did not exist before this write. */
       created: boolean;
       /** A disk change the caller accepted with `allowOverwrite`. */
@@ -82,6 +97,33 @@ export function fileEtag(mtimeMs: number, size: number): string {
 }
 
 /**
+ * Whether the disk holds the version the caller read.
+ *
+ * `baseVersion` is the exact string the read answered with, and it is the rule the
+ * editor uses: two strings compared, no arithmetic, no millisecond that can be printed
+ * one way and parsed another.
+ *
+ * `baseMtimeMs` is the older shape, and it is kept for the callers that have it (a file
+ * list, a client that has not been updated). Its number is not the number the stamp
+ * carries: the client's value came from `stat.mtime.toISOString()`, and Node builds that
+ * Date by **rounding** the float `stats.mtimeMs`, while `stampFromStat` truncates it. On
+ * a file whose modification time has a fraction of .5 or more — APFS and ext4 both write
+ * sub-millisecond fractions — the two answers are one millisecond apart for the same
+ * unchanged bytes. The legacy rule therefore rounds both sides, which is the only
+ * comparison its own wire form can mean; the version string is the rule that has no
+ * arithmetic to lose, and it is the one the editor sends.
+ */
+function diskMovedPast(
+  stamp: FileStamp,
+  options: { baseVersion?: string; baseMtimeMs?: number },
+  rawMtimeMs: number,
+): boolean {
+  if (typeof options.baseVersion === "string") return options.baseVersion !== stamp.version;
+  if (typeof options.baseMtimeMs === "number") return Math.round(rawMtimeMs) !== Math.round(options.baseMtimeMs);
+  return false;
+}
+
+/**
  * Resolve the real location of a path that may not exist yet, by walking to the
  * nearest existing ancestor. Writing through a symlink that leaves the allowed
  * roots must fail exactly as reading through one does.
@@ -126,14 +168,16 @@ async function resolveWriteTarget(absolutePath: string): Promise<string | null> 
  * the resolved path, the size cap, the binary guard, the protected-path guard,
  * the "changed on disk" guard, and an atomic replace.
  *
- * `baseMtimeMs` is the modification time the editor read. When the file has
- * moved on since — a formatter, a git operation, another window — the write is
- * refused rather than silently overwriting what arrived.
+ * `baseVersion` is the version string the editor read. When the file has moved on
+ * since — a formatter, a git operation, another window, another window's save — the
+ * write is refused rather than silently overwriting what arrived. `baseMtimeMs` is the
+ * older form of the same question, and `allowOverwrite` is the reader's explicit
+ * "write over it", which is the only way past a refusal.
  */
 export async function writeProjectFile(
   filePath: string,
   content: string,
-  options: { baseMtimeMs?: number; allowOverwrite?: boolean } = {},
+  options: { baseVersion?: string; baseMtimeMs?: number; allowOverwrite?: boolean } = {},
 ): Promise<FileWriteResult> {
   const target = path.resolve(filePath);
   const allowedRoots = await getAllowedFileRoots();
@@ -175,15 +219,15 @@ export async function writeProjectFile(
   }
   // The caller read a file that is no longer there. Recreating it would invent
   // a file the user never asked for, so the save is refused.
-  if (!previous && typeof options.baseMtimeMs === "number") {
+  const askedForAVersion = typeof options.baseVersion === "string" || typeof options.baseMtimeMs === "number";
+  if (!previous && askedForAVersion) {
     return { ok: false, code: "NOT_FOUND", message: "The file is no longer on disk." };
   }
-  if (
-    previous
-    && typeof options.baseMtimeMs === "number"
-    && !options.allowOverwrite
-    && Math.round(previous.mtimeMs) !== Math.round(options.baseMtimeMs)
-  ) {
+  const current = previous
+    ? stampFromStat({ mtimeMs: previous.mtimeMs, size: previous.size })
+    : null;
+  const moved = current !== null && diskMovedPast(current, options, previous?.mtimeMs ?? 0);
+  if (moved && !options.allowOverwrite) {
     return {
       ok: false,
       code: "CONFLICT",
@@ -208,6 +252,11 @@ export async function writeProjectFile(
     return { ok: false, code: "FAILED", message: (error as Error).message };
   }
   const written = await fs.stat(real);
+  const stamp = stampFromStat(written);
+  // This server wrote these bytes. The folder watcher is about to report the change,
+  // and the frame says so (lib/file-self-writes.ts) — the editor's own save is not news
+  // about somebody else.
+  noteSelfWrite(real, stamp.version);
   // The repository's view of this folder changed: the explorer's change marks and
   // the panel's status must not be answered from a memo of the world before the
   // write. Every writer of a project file goes through here — the editor's save,
@@ -215,16 +264,20 @@ export async function writeProjectFile(
   invalidateGitChangesCache(directory);
   return {
     ok: true,
-    mtimeMs: written.mtimeMs,
-    size: written.size,
-    etag: fileEtag(written.mtimeMs, written.size),
+    mtimeMs: stamp.mtimeMs,
+    /**
+     * The written file's modification time as the filesystem reported it, fraction and
+     * all. The route prints its `mtime` string from this, because the read prints its
+     * `mtime` from `stat.mtime` — a Date Node builds by rounding — and a client that
+     * saves against the string needs both ends of the conversation to print the same
+     * instant the same way.
+     */
+    mtimeMsRaw: written.mtimeMs,
+    size: stamp.size,
+    etag: fileEtag(stamp.mtimeMs, stamp.size),
+    version: stamp.version,
     created: previous === null,
-    overwritten: Boolean(
-      previous
-      && options.allowOverwrite
-      && typeof options.baseMtimeMs === "number"
-      && Math.round(previous.mtimeMs) !== Math.round(options.baseMtimeMs),
-    ),
+    overwritten: Boolean(moved && options.allowOverwrite && askedForAVersion),
   };
 }
 

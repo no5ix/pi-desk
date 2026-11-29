@@ -85,10 +85,13 @@ test("every language the panel can answer with has a grammar behind it", () => {
 });
 
 test("the languages with no grammar at all are named, not guessed", () => {
-  const block = source.slice(
-    source.indexOf("const LANGUAGES_WITHOUT_TOKENIZER"),
-    source.indexOf("const loadedLanguages"),
-  );
+  // The list's own literal, to its closing bracket. Slicing to the next `const` used to
+  // be enough; the editor now keeps a second list between the two (the internal
+  // registration ids the language menu hides), and a slice that runs past the array
+  // asserts the menu's rules with the tokenizer's list.
+  const start = source.indexOf("const LANGUAGES_WITHOUT_TOKENIZER");
+  const block = source.slice(start, source.indexOf("]);", start) + 3);
+
   const listed = [...block.matchAll(/"([a-z][a-z0-9]*)"/g)].map((match) => match[1]);
   assert.ok(listed.includes("plaintext"), "plain text asks for nothing");
   for (const id of listed) {
@@ -113,7 +116,18 @@ test("the whole set is the fallback, never the opening", () => {
   assert.match(loader, /await import\("monaco-editor\/esm\/vs\/basic-languages\/monaco\.contribution"\);/,
     "an unknown id falls back to the whole set, exactly as before");
   const importCount = (source.match(/basic-languages\/monaco\.contribution/g) ?? []).length;
-  assert.equal(importCount, 1, "the whole set is imported in one place, in the fallback");
+  // Two sites name the whole set, and neither is the opening. The loader's is the
+  // fallback for an id the map never learned. The language menu's is a reader asking for
+  // the catalog to pick a mode from — a click, after the editor has painted with the
+  // file's own tokenizer. What must stay true is that opening a file never pulls the set.
+  assert.equal(importCount, 2, "the whole set: the loader's fallback, and the menu's catalog on a click");
+  const menu = source.slice(source.indexOf("async function listMenuLanguages"), source.indexOf("const loadedLanguages"));
+  assert.match(menu, /await import\("monaco-editor\/esm\/vs\/basic-languages\/monaco\.contribution"\)\.catch\(\(\) => \{\}\);/,
+    "the menu's import cannot break the menu: a catalog that fails to load is an empty list, not a dead editor");
+  assert.match(menu, /if \(!isMenuLanguage\(info\.id\)\) continue;/, "and the menu filters what it lists");
+  const gate = source.slice(source.indexOf("function isMenuLanguage"), source.indexOf("function modelUri"));
+  assert.match(gate, /!INTERNAL_LANGUAGE_IDS\.has\(id\)/,
+    "the gate hides the registration ids — `inm`, `scm` and the rest are not modes a reader picks");
   assert.match(source, /monaco = await loadMonaco\(language\);/, "the editor is created with the file's language");
   assert.match(loader, /await load\(\)\.catch\(/, "a tokenizer that fails to load leaves the file readable, and is tried again");
 });

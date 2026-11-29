@@ -252,7 +252,10 @@ token class that moves between builds.
 - `node e2e/markdown-editor-ink.mjs` (in `npm run test:e2e`) — the real `FileViewer`
   in the `Edit` view with real Monaco: the six heading levels painted in the six
   palette inks, the fence's `#` not among them, an inline code span in the code
-  green, the outline's six rows in the same six inks. A flattening pass (one ink
+  green, the outline's six rows in the same six inks. The outline is the reader's
+  switch and starts closed, so the check clicks `.file-viewer-toc-toggle` and waits
+  for the rows — and asserts the click was possible, because a toggle that is gone
+  is the ladder's other half unreachable. A flattening pass (one ink
   everywhere) must show one colour, so the check is known to see the ladder.
 
 ```

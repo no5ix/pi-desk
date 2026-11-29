@@ -9800,17 +9800,31 @@ span.linenumber,
 .file-viewer-toolbar {
   display: flex;
   min-width: 0;
-  flex: 0 0 46px;
+  flex: 0 0 29px;
   align-items: center;
   gap: 8px;
   color: var(--text-dim);
   font-size: var(--fs-caption);
-  height: 44px;
-  min-height: 44px;
-  flex-basis: 44px;
-  padding: 0 14px 0 16px;
+  /* The header is one line of name and one row of controls, and it was 44px of
+     padding around them. The controls are 28px, so 29px is the row they live in —
+     the height the toolbar has always claimed for itself, less the air. */
+  height: 29px;
+  min-height: 29px;
+  flex-basis: 29px;
+  padding: 0 12px 0 14px;
   background: var(--bg) !important;
   border-bottom: var(--hairline) solid var(--separator) !important;
+}
+
+/* On a touch device the header keeps its height: the mode buttons are 44px there (the
+   app's finger target), and a 29px row around a 44px control is a header that clips
+   its own buttons. The short header is for a pointer; the thumb keeps the target. */
+@media (pointer: coarse) {
+  .file-viewer-toolbar {
+    height: 44px;
+    min-height: 44px;
+    flex-basis: 44px;
+  }
 }
 
 
@@ -17998,6 +18012,19 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 /* The folders behind the name: the check, not the scan. */
+/* The name is the row's first claim, so it gives way last: the folder tail behind it
+   truncates first, and a name long enough to need an ellipsis keeps its own tail, which
+   is the part a reader uses to tell `useAgentSession.reconciliation.test.mjs` apart from
+   `useAgentSession.test.mjs`. */
+.file-viewer-path-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
 .file-viewer-path-dir {
   min-width: 0;
   overflow: hidden;
@@ -18005,6 +18032,64 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   color: var(--text-dim);
+}
+
+/* The header's two document menus are icon rows, the way the Download beside them is:
+   the glyph is the whole control, the row's name is its tooltip, and the width is the
+   glyph's — a text row of "Language mode: Markdown" would take the header's width from
+   the path the row exists to name. */
+.file-viewer-document-menu {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h-md);
+  padding: 0;
+}
+
+/* The language and indentation menus: the app's menu surface, with a filter box and a
+   list that scrolls. `.app-menu` and `.app-popover-menu-item` are the panel, the rows
+   and their states; these rules only place the filter and let the list scroll, because
+   the languages are many and the menu is one column of them. */
+.editor-document-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 4px;
+}
+
+.editor-document-menu-filter {
+  flex: 0 0 auto;
+  margin: 2px 4px 4px;
+  padding: 4px 8px;
+  border: var(--hairline) solid var(--separator);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-small);
+}
+
+.editor-document-menu-filter:focus-visible {
+  border-color: var(--accent-border);
+  background: var(--surface);
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.editor-document-menu-rows {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.editor-document-menu-empty {
+  padding: 8px 10px;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
 }
 
 .file-editor-bar {

@@ -1,3 +1,53 @@
+# DECISIONS — merged: `wt/hp2-open-file-header` into `test-merge/test-merge-pi-desk-main`
+
+## Level 1, read from the merge's shape
+
+The incoming is one feature (the file editor) and the conflicts say so: seven files, and
+every code conflict is an `import` list plus one test-side slicing rule. The target's work
+since the base — the app grammars, the `Source` Prism window, the Markdown `Selection`
+orientation — lives in the bodies those imports attach to, and nothing in the incoming
+re-implements them. Trade-off accepted: no full suite on the merged tree, in exchange for
+the focused suites, the menu rule, and four browser specs that drive the two files the
+merge touched.
+
+## A union, not a choice, where two features share an import line
+
+`CodeEditor.tsx` and `FileViewer.tsx` conflicted only in their imports. Taking one side
+would drop a feature: the target's app-grammar registration, or the incoming's
+version-stamp/auto-save/document-identity calls. Both were kept, and each side's use sites
+were re-read in the merged file (the Prism window at its four use sites, the save base in
+the auto-save wiring) so the resolution is checked by the file, not by the marker
+removal.
+
+## The language test keeps the target's rules and the incoming's slicing
+
+The target added a test that every language the panel names has a grammar (Monaco, the
+map, or an app grammar). The incoming rewrote the older test's slicing because it inserted
+a second list between `LANGUAGES_WITHOUT_TOKENIZER` and `loadedLanguages`. Both are kept:
+the target's assertion, the target's name, the incoming's slice-to-closing-bracket. Taking
+the target's slice would have made the tokenizer-list assertion read the language menu's
+internal ids — a check that fails for the wrong reason.
+
+## The incoming's red line is fixed by adding the reader's click
+
+The ink spec asserts the outline's six rows wear the six heading inks. The incoming closed
+the outline by default — a product decision, recorded in its own plan, and the header's
+whole point — and never ran the spec. The choice was between the spec and the default.
+Removing the outline assertions would delete the target's colouring protection; opening the
+outline is one click, the same one a reader makes, and the click is itself asserted (a
+missing toggle, or a column that opens itself, now fails the check). The default stays
+closed.
+
+## The journals are not reshuffled
+
+Both sides' sections are kept in file order under a `---`, newest first. `PLAN.md` is the
+one exception: both parents carried the inherited
+`wt/vsc-jb-compare-find-split` heading immediately above the conflict, and the incoming
+had renamed it `(inherited)`. The heading is stated once, in the incoming's wording, as the
+title of the shared body under it.
+
+---
+
 # DECISIONS — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
 
 ## Level 1, on the file the merge touches, not on its size
@@ -117,6 +167,81 @@ from the suggestion widget, which the registration gate cannot condition on (no 
 widget is open"). A palette command that renumbers is honest; a chord that fails inside a popup is a
 trap — and the reference does not renumber on a line move at all, so the editor's own `alt+up` here
 already matches it.
+
+---
+
+# DECISIONS — the file editor task (`wt/hp2-open-file-header`)
+
+1. **Compare an opaque version string, not a timestamp.** The read, the meta, the watcher's
+   frame and the write's answer all carry `version` (`lib/file-version-stamp.ts`), built by
+   the server from `trunc(mtimeMs)` and size, and compared by equality. Trade-off: a version
+   is opaque, so the ordering questions ("is this answer older than my base?") are answered
+   by `mtimeMs` where a one-millisecond rounding difference is harmless, and by the version
+   where a refusal is decided. Considered and declined: keeping millisecond arithmetic with
+   a tolerance — the app has three print forms of a float and the tolerance has to be
+   guessed, and a tolerance in a conflict guard is a hole in the protection the guard
+   exists for.
+2. **The legacy `baseMtime` shape is kept, and it rounds on both sides.** The file list and
+   any client that has not been updated send `stat.mtime.toISOString()`, and Node builds
+   that Date by rounding. So `diskMovedPast` rounds both sides for that shape and the
+   endpoints print the modification time through one function (`mtimeIso`). Trade-off: the
+   old shape stays a second rule; the alternative was to break the workspace-replace
+   caller's protection in the same commit.
+3. **A self-write is a hint, not a decision.** `lib/file-self-writes.ts` records the path
+   and version this server wrote, the watch frame carries `self`, and the viewer decides —
+   a second window's save is a real outside change to this one, and the version comparison
+   catches it. The registry is bounded and short-lived. Declined: dropping the change event
+   in the server, which would have hidden a real change from a second viewer.
+4. **A temp file's tab is converted, never replaced.** The tab keeps its id, so the Monaco
+   model, the caret, the undo stack and the stored view state all stay attached. The tab
+   stays dirty, because a save through a native panel is not the app's write and the
+   buffer on screen is the authority. Trade-off: a converted tab shows an unsaved mark for
+   bytes that are on disk; the reverse (clearing it) loses the reader's edits the moment the
+   panel's file and the buffer differ.
+5. **The document's key is the tab id, not the path.** Two tabs on one path, a temp buffer
+   with no path, and a browser-picked file with no path all need a model and a position of
+   their own. Trade-off: a converted temp tab keeps the id it was born with, so its stored
+   position follows the document, not the filename.
+6. **The editor records its place as the reader moves; the unmount is not the moment.**
+   Measured: at unmount Monaco's layout has already shrunk with the panel and the caret is
+   kept visible inside it, so a state captured there names a scroll the reader never had
+   (three lines off, on a document with wrapped rows). So: write on scroll and caret change
+   (100 ms trailing) and immediately on blur — clicking a tab bar row blurs the editor —
+   and do not write at unmount. Trade-off: the last 100 ms of a fling scroll can be lost
+   when the tab is switched inside it; the position kept is at worst a fraction of a page
+   away, against the three-line shift the unmount write produced every time.
+7. **The language list is Monaco's registry, filtered.** An id the menu offers is an id the
+   editor can be told; a hand-written table drifts from the bundle. Trade-off: the list is
+   long, so the menu carries a filter box that matches the display name and the id.
+8. **A language or indentation choice is a document's, stored on the tab; a conversion is an
+   edit.** Setting a language re-colours the file and marks nothing dirty. "Convert
+   indentation" rewrites the buffer as one undoable edit and marks the tab dirty, because
+   re-indenting a file is a decision about the file.
+9. **The header's height is a pointer-tier rule: 29px, with 44px kept on `pointer: coarse`.**
+   The mode buttons are 44px for a thumb, and a 29px row around a 44px control clips its own
+   buttons. The metadata caption went out of the header and onto the name's tooltip, so the
+   facts are one hover away and the row's width belongs to the name.
+10. **The client module is `lib/browser-file-open.ts`, not `lib/browser-open.ts`.**
+   `lib/browser-open.js` is a tracked module this app has had since the launcher work: it
+   opens the loopback UI in the system browser, it `require("child_process")`, and
+   `scripts/web-package-layout.test.mjs` ships it in the web package. Naming my client
+   module `lib/browser-open.ts` put a TypeScript sibling beside it, webpack preferred the
+   `.js`, and the production build died on `Module not found: Can't resolve
+   'child_process'` imported by `components/AppShell.tsx`. A client module needs a name the
+   server module does not already own; the collision is invisible to `tsc` (it prefers
+   `.ts`) and to the unit tests (they import `./x.ts` explicitly), and visible only to the
+   build.
+11. **The watch frame carries the stamp fields only when it has them.** The channel's
+   `onChange` info is `{mtime, size}` for a server that reports no version, and gains
+   `version`/`self` when the frame has them. Inventing the keys with `undefined` values is
+   a third state for "no version", and the viewer's question — "is this change mine?" —
+   gets answered by the absence.
+10. **The inline style came off the header row.** The row carried 5px of padding, its own
+    border and ink inline, which fought the theme sheet's one-line height and clipped the
+    28px controls. The sheet owns the row now, per the repo's styling rule.
+
+---
+
 
 # DECISIONS — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
 

@@ -67,10 +67,20 @@ test("a quiet reconnect never re-reads the git diff", () => {
 
 test("an unsaved buffer still wins over a change on disk", () => {
   const block = functionBlock("TextFileViewer", null);
-  const change = block.indexOf("onChange: () => {");
-  assert.ok(change > 0);
-  assert.match(block.slice(change, change + 700), /if \(draftRef\.current !== null\) \{\s*setExternalChange\(true\);\s*return;\s*\}/,
+  const change = block.indexOf("onChange: (info) => {");
+  assert.ok(change > 0, "the watcher's change handler is where the buffer's protection lives");
+  const handler = block.slice(change, block.indexOf("onDisconnected:", change));
+  assert.match(handler, /if \(draftRef\.current !== null\) \{\s*setExternalChange\(true\);\s*return;\s*\}/,
     "a real change under a dirty buffer offers the reload; it never replaces the buffer");
+  // The app's own save reaches this watcher exactly like a stranger's write does
+  // (`fs.watch` on the folder). The frame names the version on disk and the viewer knows
+  // the version it wrote, so a frame naming that version is the editor's own save: no
+  // Reload offer, no re-read, no save base moved to the past. That is the second half of
+  // the false "changed on disk". The version is the test, not `self` alone: a second
+  // window's save is a real change to this one, and it must still be answered.
+  assert.match(handler, /frameStamp\.version === known\.version\) return;/,
+    "the frame that names the version this viewer wrote is its own save, and is dropped");
+  assert.match(handler, /autoSaveRef\.current\?\.base\(\)/, "the known version is the machine's base, not a timestamp in a ref");
   // The preview's reload is for real changes only, as the note in the file says.
-  assert.match(block.slice(change, change + 900), /setHtmlPreviewRevision\(\(revision\) => revision \+ 1\)/);
+  assert.match(handler, /setHtmlPreviewRevision\(\(revision\) => revision \+ 1\)/);
 });

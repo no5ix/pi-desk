@@ -37,6 +37,8 @@ import {
   RequestBodyTooLargeError,
 } from "@/lib/bounded-form-data";
 import { isDesktopApiRequestAllowed } from "@/lib/desktop-api-auth";
+import { mtimeIso, stampFromStat } from "@/lib/file-version-stamp";
+import { isSelfWrite } from "@/lib/file-self-writes";
 import { filePathFromApiSegments, isWindowsAbsolutePath, samePath } from "@/lib/paths";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { registerFileWatch } from "@/lib/file-watch-registry";
@@ -555,7 +557,7 @@ export async function PUT(
     }
 
     const body = await request.json().catch(() => null) as {
-      content?: unknown; baseMtime?: unknown; allowOverwrite?: unknown;
+      content?: unknown; baseMtime?: unknown; baseVersion?: unknown; allowOverwrite?: unknown;
     } | null;
     if (typeof body?.content !== "string") {
       return NextResponse.json({ error: "content must be a string" }, { status: 400 });
@@ -568,6 +570,10 @@ export async function PUT(
     }
     const baseMtimeMs = typeof body.baseMtime === "string" ? Date.parse(body.baseMtime) : Number.NaN;
     const result = await writeProjectFile(filePath, body.content, {
+      // The version the editor read, preferred: two strings compared, no timestamp
+      // round trip for a millisecond's digits to disappear in. `baseMtime` is the older
+      // shape, kept so a client that has not updated still gets real protection.
+      baseVersion: typeof body.baseVersion === "string" ? body.baseVersion : undefined,
       baseMtimeMs: Number.isFinite(baseMtimeMs) ? baseMtimeMs : undefined,
       allowOverwrite: body.allowOverwrite === true,
     });
@@ -579,8 +585,12 @@ export async function PUT(
     }
     return NextResponse.json({
       ok: true,
-      mtime: new Date(result.mtimeMs).toISOString(),
+      // The string the read also answers with, printed from the same raw modification
+      // time: a client that saves against this value meets the same rounding on both
+      // ends of the conversation.
+      mtime: mtimeIso(result.mtimeMsRaw),
       size: result.size,
+      version: result.version,
       etag: result.etag,
       created: result.created,
       overwritten: result.overwritten,
@@ -930,7 +940,16 @@ export async function GET(
       }
       const chunk = readTextPreviewChunk(filePath, stat.size, offset);
       const language = getLanguage(filePath);
-      return NextResponse.json({ ...chunk, language, size: stat.size, mtime: stat.mtime.toISOString() });
+      // `version` is the string the editor saves against (lib/file-version-stamp.ts).
+      // `mtime` stays for the viewers that compare a watched file by time and size.
+      return NextResponse.json({
+        ...chunk,
+        language,
+        mtime: mtimeIso(stat.mtimeMs),
+        // `version` is the string the editor saves against (lib/file-version-stamp.ts);
+        // `size`/`mtimeMs` ride with it so a client can order two answers.
+        ...stampFromStat(stat),
+      });
     }
 
     if (type === "download") {
@@ -960,9 +979,9 @@ export async function GET(
       const videoMime = getVideoMime(filePath);
       const documentMime = getDocumentMime(filePath);
       return NextResponse.json({
-        size: stat.size,
-        // The watch's `change` events carry the same pair (lib/file-version.ts).
-        mtime: stat.mtime.toISOString(),
+        // The watch's `change` events carry the same stamp (lib/file-version-stamp.ts).
+        mtime: mtimeIso(stat.mtimeMs),
+        ...stampFromStat(stat),
         language: getLanguage(filePath),
         mime: imageMime || audioMime || videoMime || documentMime || "text/plain",
         previewKind: documentPreviewKind(filePath),
@@ -1045,11 +1064,22 @@ export async function GET(
                 lastCtimeMs = s.ctimeMs;
                 lastIno = s.ino;
                 lastSize = s.size;
-                send("change", { mtime: s.mtime.toISOString(), size: s.size });
+                const stamp = stampFromStat(s);
+                // The frame names the version, and says whether this server wrote those
+                // bytes itself. A viewer that is saving the file knows the version it
+                // wrote, so it can tell its own save from an outside change; the flag is
+                // the hint, the viewer's comparison is the decision, because a second
+                // window's save is a real outside change to this one.
+                send("change", {
+                  mtime: mtimeIso(s.mtimeMs),
+                  size: s.size,
+                  version: stamp.version,
+                  self: isSelfWrite(filePath, stamp.version),
+                });
               } catch {
                 if (!lastExists) return;
                 lastExists = false;
-                send("change", { mtime: new Date().toISOString(), size: 0 });
+                send("change", { mtime: new Date().toISOString(), size: 0, version: null, self: false });
               }
             });
             watcher.on("error", () => {

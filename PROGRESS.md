@@ -1,3 +1,113 @@
+# PROGRESS — merged: `wt/hp2-open-file-header` into `test-merge/test-merge-pi-desk-main`
+
+Target `a8b6ca6f` (`test-merge/test-merge-pi-desk-main`), source `83f72d3e`, merge base
+`3530c3d0`. Level 1 — Routine, per `docs/merge-verification.md`. Node `v24.22.1`.
+
+## The merge's shape
+
+Two commits in, 42 files, `+4 531 / -313`. Seven files conflicted: three code, four
+journals. The code conflicts are all import-list collisions and one test-side slicing rule,
+not two algorithms for one behaviour: the target's work since the base is the app's own
+grammars, the `Source` view's Prism window and the Markdown bridge's `Selection`
+orientation; the incoming's is the file editor. They touch the same `import` lines of the
+same three files and almost no shared body.
+
+## The resolutions, in the order the merge needed them
+
+1. **`components/CodeEditor.tsx` (2 conflicts).** Imports: the target's
+   `appGrammarFor, registerAppGrammar, type AppGrammar` **and** the incoming's
+   `document-settings` + `view-state` — both are used by the merged file. The second block:
+   the incoming's new `INTERNAL_LANGUAGE_IDS`, `isMenuLanguage`, `listMenuLanguages`,
+   `modelUri`, `applyIndentToModel` are kept, and the `loadedLanguages` set keeps the
+   target's doc comment, which is the one that describes the merged registry (a Monaco
+   module *or* one of the app's grammars).
+2. **`components/FileViewer.tsx` (1 conflict).** The union of the imports: the incoming's
+   widened `auto-save` list (`baseFromStamp`, `AutoSaveBase`, `AutoSaveBaseInput`) and
+   `file-version-stamp`'s `stampIsNotOlderThan`, plus the target's
+   `SOURCE_HIGHLIGHT_MAX_LINES, sourceHighlightWindow`. Both features are present at their
+   use sites in the merged file (the window at 2123–2127, 2177, 2774; the save base in the
+   auto-save wiring).
+3. **`components/code-editor-language-loading.test.mjs` (1 conflict).** The target's new
+   test ("every language the panel can answer with has a grammar behind it") is kept, and
+   the "no grammar at all" test keeps the target's name with the incoming's tighter
+   slicing — the incoming added a second list between `LANGUAGES_WITHOUT_TOKENIZER` and
+   `loadedLanguages`, so slicing to the next `const` would assert the language menu's rules
+   with the tokenizer's list.
+4. **`BLOCKERS.md`, `DECISIONS.md`, `PLAN.md`, `PROGRESS.md`.** Both sides' sections kept,
+   newest first; `PLAN.md`'s duplicated inherited heading removed once.
+
+## Checks on the merged tree
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Typecheck | `node_modules/.bin/tsc --noEmit` | clean, exit 0 |
+| Lint | `npm run lint` | 0 errors, 70 warnings (all pre-existing `no-unused-vars`); branding 2/2 |
+| Focused unit | `node --experimental-strip-types --test` over 40 files | 841 tests, 830 pass, **0 fail**, 11 skipped |
+| Menu surface | `node --test scripts/ui-menu-consistency.test.mjs` | 3/3 — the incoming's `EditorDocumentMenus` wears `.app-menu` and no native select |
+| Editor browser | `node e2e/editor-document.mjs` | pass (menus drive the model, wrap indents, place survives the tab switch) |
+| Markdown keys | `node e2e/markdown-commands.mjs` | pass, in real Monaco |
+| Theme | `node e2e/ayu-theme.mjs` | pass (both colouring engines measure the palette) |
+| Editor ink | `node e2e/markdown-editor-ink.mjs` | **red, fixed, green** — see below |
+
+The focused set is the changed behaviour and its direct callers: the incoming's seven new
+suites, the five `FileViewer` suites, `code-editor-language-loading`, the four `AppShell`
+suites, `file-tab-state`, `TabBar.open-menu`, `MarkdownEditorIntegration`, the whole
+`lib/editor` tree (the Markdown layer and `app-grammars`), `write-route`, the two
+file-watch suites, `workspace-search`, `fork-extractions`, `fork-ownership`, and the i18n
+registry/usage guards.
+
+## The failures, classified against all three parents
+
+`e2e/markdown-editor-ink.mjs` failed on the merged tree with six lines, `the outline has no
+level-N row`. Measured on each parent in its own checkout:
+
+| Ref | `e2e/markdown-editor-ink.mjs` |
+| --- | --- |
+| `3530c3d0` (merge base) | pass |
+| `a8b6ca6f` (target) | pass |
+| `83f72d3e` (source) | **fail** — the same six rows |
+| merged, before the fix | fail — the same six rows |
+
+So the red is **introduced by the incoming branch**, not by this merge's resolution: the
+incoming made the outline start closed (`FileViewer.tsx`'s `useState(false)`) and never ran
+this spec, whose fixture reads `.file-toc-row.is-level-N` without opening the outline. The
+heading ladder and the inline-code half of the same spec passed on the merged tree, so the
+target's colouring work is not involved.
+
+Fixed by making the check do what a reader does: assert the toolbar's
+`.file-viewer-toc-toggle` exists and is unpressed, click it, wait for the rows. Re-run:
+exit 0, and the `fixed` pass reads all six rows in their levels' inks
+(`rgb(245,160,5)` … `rgb(154,141,86)`). Nothing was removed from the assertion.
+
+No other check went red on the merged tree, so there are no new regressions to classify.
+
+## Baseline evidence
+
+Level 1 takes no full-suite baseline. The baseline this merge did need is the three-parent
+measurement above, run in `wt-monaco-conf-expose` (`a8b6ca6f`),
+`wt-hp2-open-file-header` (`83f72d3e`) and `/private/tmp/hp2-baseline` (`3530c3d0`), each
+with its own `node_modules`, Node `v24.22.1`. The incoming branch's own last full-suite run
+is recorded in its section below: 6 176 tests, 6 136 pass, 37 fail, the same names as a
+fresh baseline at `3530c3d0`.
+
+## Not run, and why (Level 1)
+
+- **The full unit suite.** Level 1 does not run it; the focused set above is the changed
+  surface and its callers, and the incoming's own last full run matched a fresh baseline.
+- **The rest of `npm run test:e2e`** (44 other specs). The four that drive the merged files
+  ran; the others cover chat, sidebar, MCP, relay, offline — untouched by this merge.
+- **A production build.** The incoming branch ran it on its own tree (`next build --webpack`)
+  and it is what caught the client-bundle collision there; the merge changes no import
+  graph entry, and `tsc` is clean over the merged tree.
+- **Anything Tauri.** No desktop window in this checkout, as both parents already record.
+
+## State
+
+Merged, verified at Level 1, committed and pushed. The incoming branch's two open items
+carry: the browser's DOM-level "reopen lands where I left off" and the Tauri panels.
+
+---
+
 # PROGRESS — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
 Target `test-merge/test-merge-pi-desk-main` at `eabe911f` ("merge: the file panel's two colouring
 engines, fixed, into test-merge/test-merge-pi-desk-main"), source `wt/fix-md-list` at `e7ec0568`
@@ -498,6 +608,120 @@ while the right sidebar is open.
 - The earlier full baseline run of the base tree (`5673 tests, 5630 pass, 40 fail`) carried the
   same long tail; the two Git tab assertions it failed are the tests this branch updated, and
   they are green now.
+
+---
+
+# PROGRESS — the file editor: save races, temp-file Save As, Open File, view state, header
+
+Branch `wt/hp2-open-file-header`, base `3530c3d0`.
+
+## State
+
+| Phase | State | Evidence |
+| --- | --- | --- |
+| 1. Auto-save false "changed on disk" | implemented, tested | `app/api/files/write-route.test.mjs`, `lib/editor/auto-save.test.mjs`, `lib/file-version-stamp.test.mjs`, `lib/file-self-writes.test.mjs` |
+| 2. Real external change still refused | tested | the write-route test's stale-version 409, and `allowOverwrite` as the only way past it |
+| 3. Temp-file Save As kept the editor | implemented, source-pinned | `components/AppShell.untitled-save.test.mjs` |
+| 4. Open File on web and mobile | implemented, seam-tested | `lib/browser-file-open.test.mjs` |
+| 5. Per-tab view state | store verified, DOM auto-restore open | `lib/editor/view-state.test.mjs`, the store leg of `e2e/editor-document.mjs`, BLOCKERS.md |
+| 6. Header: height, path, no metadata, no save words, TOC closed | verified | `components/FileViewer.header.test.mjs` |
+| 7. Language and indentation menus | verified in the browser | `e2e/editor-document.mjs`, `lib/editor/document-settings.test.mjs` |
+| 8. Wrapped-text indentation | verified in the browser | the wrap measurement in `e2e/editor-document.mjs` |
+| 9. Suites, typecheck, lint, build, commit, push | running | typecheck and lint clean; `npm test` and the production build as this is written |
+
+## What the root cause of the headline bug turned out to be
+
+`stats.mtimeMs` is a float on APFS and ext4, and the app printed it two ways that do not
+agree: `stat.mtime.toISOString()` (the read's answer — Node builds that Date by **rounding**
+the float) and `new Date(mtimeMs).toISOString()` (the write's answer — which **truncates**
+it). The save guard compared `Math.round(fresh stat.mtimeMs)` with
+`Date.parse(the string the client echoed back)`. A file whose fraction is .5 or more — close
+to half of them — answered one millisecond apart for its own unchanged bytes: the save that
+had just succeeded made the **next** save a 409, and the app said the file had changed on
+disk. A fraction below .5 answered "equal", which is why the report named some files and
+never others, and why a hand-written probe with a .2 fraction did not reproduce it. The fix
+is a server-computed version string compared by equality (`lib/file-version-stamp.ts`), one
+print form for the modification time (`mtimeIso`), a self-write registry so the app's own
+write is not news (`lib/file-self-writes.ts`), and a save machine that keeps its base
+moving forward (`lib/editor/auto-save.ts`, `components/FileViewer.tsx`).
+
+## Verification so far
+
+- `node_modules/.bin/tsc --noEmit` — clean.
+- `npm run lint` — eslint clean (the repo's pre-existing warnings), branding check passes.
+- Focused unit suites — 22 passing across the three files added here, and 99 across the
+  editor/save set.
+- `node e2e/editor-document.mjs` — passes, three runs in a row.
+- The production build (`PI_WEB_DESKTOP_BUILD=1 next build --webpack`) is the check that
+  found the `lib/browser-open` name collision; the renamed module
+  (`lib/browser-file-open.ts`) is the fix, and the tracked
+  `lib/browser-open.test.mjs` — this app's test for the *server's* browser opener, which
+  the `mv` had taken over — is restored from HEAD and passes beside
+  `lib/browser-file-open.test.mjs`.
+- The full suite was run on the tree (6 176 tests, 51 failures) and a **fresh baseline at
+  the base commit** `3530c3d0` is running in `/tmp/hp2-baseline` with its own `npm ci`. The
+  13 failures in this task's area are fixed, and each was a source-level assertion written
+  for the *old* rule, updated to pin the new one with the reason beside it:
+  `components/FileViewer.auto-save.test.mjs` (the save's body is the **version**; the
+  post-save read is non-authoritative; the base moves through the machine's setter and the
+  viewer never re-bases by hand), `components/FileViewer.editor.test.mjs` (the document
+  identity, the one-pass state write, the save bar's words — 6 keys that carry a decision,
+  not the narration that left), `components/FileViewer.toc.test.mjs` (the outline starts
+  **closed**, one click opens it), `components/FileViewer.watch-reconnect.test.mjs` (a frame
+  naming the version this viewer wrote is its own save; the dirty buffer's protection is
+  asserted in the handler, not by a magic byte window),
+  `components/code-editor-language-loading.test.mjs` (the tokenizer list is sliced to its
+  own literal; the whole set has two named sites — the loader's fallback and the menu's
+  catalog on a click — and neither is the opening), `components/AppShell.open-anything.test.mjs`
+  (Open File works on the web and is not a pointer at another app; a temp tab is
+  **converted**, never closed and reopened; the desktop path is granted before the tab
+  names it), `components/workspace-search.test.mjs` (paging to a revealed line is an
+  authoritative read that cannot move the save's base).
+  Sample classification of the rest: `components/ChatInput.composer-row.test.mjs` fails
+  **10 of 14 at the base commit** in the clean baseline checkout (fixture-render tests), and
+  `lib/next-config.test.mjs` → *"uses a port-scoped output directory for concurrent
+  development servers"* fails **at HEAD in this shell with this task's files stashed**, so
+  it is a pre-existing environment failure (see the `__NEXT_PRIVATE_*` trap in
+  `AGENTS.md`), not this task's. It is left alone.
+
+## Classification of the suite, against a fresh baseline
+
+A clean worktree at the base commit `3530c3d0` with its own `npm ci` runs **6 109 tests,
+37 failures** (the composer fixture-render guards, `MobilePwaLayout`, `ModelSelector`,
+`SideChatIcon`, `SessionSidebar*`, `CostRouting.wiring`, `usePopTransition`,
+`composer-panel-placement`, `lib/next-config.test.mjs`). The merged tree ran **6 176 tests,
+51 failures**; the 37 are the same names, and the 14 extra are 13 source-shape assertions
+that pinned the rules this task changed (each rewritten to pin the new rule, with the
+reason beside it) and one `tsconfig.json` include the production build rewrote for itself —
+`Next 16` adds `.next-desktop/types/**` to `include` during a desktop build, and that is
+what tripped `scripts/next-build-config.test.mjs`; the file is restored to HEAD.
+
+## Commit
+
+One commit on `wt/hp2-open-file-header`:
+*fix(editor): a save stopped being news about the file, and the panel keeps its document*
+(42 files). Its SHA is not written here — a note that names its own commit's hash changes
+the note, which changes the hash. Read it with `git log -1 wt/hp2-open-file-header`.
+
+## The last run, and the push
+
+`npm test` on the committed tree: **6 176 tests, 6 136 pass, 37 fail, 3 skipped** — the 37
+are the same names, file for file, as the fresh baseline at `3530c3d0` (`ChatInput.*` 26,
+`composer-panel-placement` 2, `MobilePwaLayout` 2, `SessionSidebar*` 2, `ModelSelector`,
+`SideChatIcon`, `CostRouting.wiring`, `usePopTransition`, `lib/next-config`). Nothing this
+branch introduced, nothing it made worse, and the 13 editor-area failures of the first run
+are gone.
+
+Pushed: `origin wt/hp2-open-file-header` (the branch is new; upstream tracking set; the
+working tree is clean).
+
+## Task closed
+
+Everything in the acceptance list is implemented; the one item that is not green is the
+browser's DOM-level "reopen lands where I left off" recorded in `BLOCKERS.md`, and the
+platform limits in the same file (the Tauri open/save panels cannot be driven from this
+checkout).
+
 
 ---
 
@@ -1590,7 +1814,7 @@ chunks is handled (bounded rolling tail).
 
 They failed at the base commit and belong to this area, so they are fixed rather than skipped:
 
-- `lib/browser-open.test.mjs` asserted the literal `"dev", "-H", "127.0.0.1", "-p", "30141"` in
+- `lib/browser-file-open.test.mjs` asserted the literal `"dev", "-H", "127.0.0.1", "-p", "30141"` in
   `scripts/dev-server.mjs`. A pinned port is the collision the allocator exists to prevent, so the
   assertion now demands `resolveServerPort` + `stripPortArguments` + `"-p", port` and forbids a
   `"30141"` literal in the launcher.
@@ -1615,7 +1839,7 @@ They failed at the base commit and belong to this area, so they are fixed rather
 - `scripts/next-launch.test.mjs` — resolution and the failure text; `next` and `next.js` bins; an
   incomplete install; the real installed Next in this checkout.
 - `lib/worktree-port.test.mjs` — npm's forwarded shapes, `stripPortArguments`, the failure text.
-- `lib/browser-open.test.mjs` — the banner-driven port, a split banner, the no-extra-noise case,
+- `lib/browser-file-open.test.mjs` — the banner-driven port, a split banner, the no-extra-noise case,
   `portFromNextOutput`, and the source assertion that every launcher resolves Next through
   `bin/next-launch.js`.
 - `lib/pi-web-options.test.mjs` — `portRequested`: no port asked for is not port 30141.
@@ -2845,7 +3069,7 @@ chunks is handled (bounded rolling tail).
 
 They failed at the base commit and belong to this area, so they are fixed rather than skipped:
 
-- `lib/browser-open.test.mjs` asserted the literal `"dev", "-H", "127.0.0.1", "-p", "30141"` in
+- `lib/browser-file-open.test.mjs` asserted the literal `"dev", "-H", "127.0.0.1", "-p", "30141"` in
   `scripts/dev-server.mjs`. A pinned port is the collision the allocator exists to prevent, so the
   assertion now demands `resolveServerPort` + `stripPortArguments` + `"-p", port` and forbids a
   `"30141"` literal in the launcher.
@@ -2870,7 +3094,7 @@ They failed at the base commit and belong to this area, so they are fixed rather
 - `scripts/next-launch.test.mjs` — resolution and the failure text; `next` and `next.js` bins; an
   incomplete install; the real installed Next in this checkout.
 - `lib/worktree-port.test.mjs` — npm's forwarded shapes, `stripPortArguments`, the failure text.
-- `lib/browser-open.test.mjs` — the banner-driven port, a split banner, the no-extra-noise case,
+- `lib/browser-file-open.test.mjs` — the banner-driven port, a split banner, the no-extra-noise case,
   `portFromNextOutput`, and the source assertion that every launcher resolves Next through
   `bin/next-launch.js`.
 - `lib/pi-web-options.test.mjs` — `portRequested`: no port asked for is not port 30141.

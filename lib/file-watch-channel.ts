@@ -46,7 +46,16 @@ export interface FileWatchHandlers {
    * signature differs from what this tab last saw re-reads.
    */
   onConnected?: (info: { changed: boolean }) => void;
-  onChange?: (info: { mtime?: string; size?: number }) => void;
+  /**
+   * The disk moved. `version` is the exact version the file has now, in the string the
+   * read reported, and `self` is the server saying that it wrote those bytes.
+   *
+   * A viewer that is saving the file knows the version it wrote, so a frame naming that
+   * version is its own save: no Reload offer, no re-read, no save base moved. A frame
+   * naming any other version is a real outside change, from any writer, the app's own
+   * second window included.
+   */
+  onChange?: (info: { mtime?: string; size?: number; version?: string; self?: boolean }) => void;
   /** The file is gone. */
   onRemoved?: () => void;
   /** The stream dropped: show the disconnected state, the shared stream reconnects. */
@@ -67,7 +76,7 @@ type FileWatchFrame =
         size: number;
       }>;
     }
-  | { type: "change"; filePath: string; sessionId: string | null; mtime: string; size: number; mtimeMs?: number; ctimeMs?: number; ino?: number }
+  | { type: "change"; filePath: string; sessionId: string | null; mtime: string; size: number; version?: string; self?: boolean; mtimeMs?: number; ctimeMs?: number; ino?: number }
   | { type: "removed"; filePath: string; sessionId: string | null }
   | { type: "error"; message: string };
 
@@ -194,7 +203,16 @@ export function createFileWatchChannel(env: FileWatchChannelEnv = {}): FileWatch
         ino: frame.ino ?? 0,
         size: frame.size ?? 0,
       });
-      notify(key, (handlers) => handlers.onChange?.({ mtime: frame.mtime, size: frame.size }));
+      notify(key, (handlers) => handlers.onChange?.({
+        mtime: frame.mtime,
+        size: frame.size,
+        // The stamp fields are added when the frame carries them. A server that has no
+        // version (an older build, the reconnect frame) answers with the shape the
+        // watcher has always sent, so a viewer's "is this the change I made?" test is
+        // asked a question the answer can be given, and not met by two `undefined`s.
+        ...(frame.version !== undefined ? { version: frame.version } : {}),
+        ...(frame.self !== undefined ? { self: frame.self } : {}),
+      }));
       return;
     }
     if (frame.type === "removed") {

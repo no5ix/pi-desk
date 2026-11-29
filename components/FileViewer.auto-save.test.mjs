@@ -14,6 +14,14 @@ function functionBlock(name, nextName) {
 
 const viewer = functionBlock("TextFileViewer", null);
 
+/** The text from `marker` up to the next `nextMarker`, so a callback's body is a unit. */
+function blockOf(startIndex, nextMarker) {
+  assert.ok(startIndex > 0, "the marker is in the viewer");
+  const end = viewer.indexOf(nextMarker, startIndex);
+  assert.ok(end > startIndex, `${nextMarker} follows the marker`);
+  return viewer.slice(startIndex, end);
+}
+
 /**
  * The auto-save race, pinned at the wiring.
  *
@@ -43,22 +51,37 @@ test("one PUT per file, built in one place", () => {
   // the older one's answer then set the base time the newer one saved against.
   const writes = source.match(/method: "PUT"/g) ?? [];
   assert.equal(writes.length, 1, "the write is the machine's `write`, nowhere else");
-  assert.match(viewer, /body: JSON\.stringify\(\{ content: buffer, baseMtime: baseMtimeRef\.current, allowOverwrite: overwrite \}\)/,
-    "and it still carries the modification time the buffer was read at");
+  // The base is the **version** the read answered with, compared by equality on the
+  // server. `baseMtime` rides along for a server that has not learned the version rule,
+  // and is the rounded `stat.mtime` shape that rule keeps working.
+  assert.match(viewer,
+    /body: JSON\.stringify\(\{[\s\S]*?content: buffer,[\s\S]*?baseVersion: base\?\.version \?\? undefined,[\s\S]*?baseMtime:[\s\S]*?allowOverwrite: overwrite,[\s\S]*?\}\)/,
+    "the write carries the buffer, the version it was read at, the legacy time, and the explicit overwrite");
 });
 
 test("the settled answer clears the buffer; the stale one does not", () => {
-  const settled = viewer.indexOf("onSettled: (content, mtime) =>");
+  const settled = viewer.indexOf("onSettled: (content, settledBase) =>");
   const stale = viewer.indexOf("onStaleSave:");
   assert.ok(settled > 0 && stale > settled, "both callbacks are on the machine");
   const settledBlock = viewer.slice(settled, stale);
   assert.match(settledBlock, /setDraftAndDirty\(null\);/, "the disk holds the buffer, so the buffer goes");
-  assert.match(settledBlock, /void fetchContent\(filePath\);/, "the read after a clean save shows a formatter's rewrite");
+  // The read after a clean save is kept — a formatter that rewrote the file is visible —
+  // and it is NON-authoritative: a confirmation read that arrives after the next save has
+  // moved the disk is the stale answer that used to be taken as the disk, and its mtime
+  // became the base the false conflict was measured against.
+  assert.match(settledBlock, /void fetchContent\(filePath, \{ authoritative: !settledBase\?\.version \}\);/,
+    "a clean save re-reads the disk, and only a server with no version in its answer gets an authoritative read");
 
-  const staleBlock = viewer.slice(stale, viewer.indexOf("onPhase:", stale));
-  assert.match(staleBlock, /applyBase\(mtime\);/, "the next write is re-based on the save that landed");
+  const staleBlock = blockOf(stale, "onPhase:");
   assert.doesNotMatch(staleBlock, /setDraftAndDirty/, "a save of older content never clears the newer buffer");
   assert.doesNotMatch(staleBlock, /fetchContent/, "and it never re-reads a file the machine is about to overwrite");
+  // The re-base is the machine's own: its write's answer carries the version the file
+  // has now (`lib/editor/auto-save.ts` moves to `result.base ?? inFlightBaseOf(mine)`),
+  // so nobody has to notice the save from the outside. The viewer's `applyBase` is for the
+  // read and the watcher; a viewer that re-based by hand from a response body is the
+  // second opinion that raced the machine, and that is the false conflict.
+  assert.doesNotMatch(staleBlock, /applyBase/, "the viewer does not re-base by hand after a save");
+  assert.match(viewer, /autoSaveRef\.current\?\.setBase\(/, "the base moves through the machine's setter, from one place");
 });
 
 test("a document that goes away writes what it is holding", () => {

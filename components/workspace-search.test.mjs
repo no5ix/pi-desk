@@ -132,7 +132,11 @@ test("the viewer opens the widget and reveals a search result's line", async () 
   // A line past the loaded chunk asks for the rest of the file, once per request.
   assert.match(viewer, /if \(data\.truncated && revealLine > data\.content\.split\("\\n"\)\.length\) \{/);
   assert.match(viewer, /revealChunkRef\.current = request;/);
-  assert.match(viewer, /void fetchContent\(filePath, data\.nextOffset\);/);
+  // A line past the loaded window is reached by paging the file out. The read is
+  // authoritative — it is not a save's confirmation, and refusing it would leave the
+  // reveal never landing — and it cannot move the save's base, which only the save's
+  // own answer moves.
+  assert.match(viewer, /void fetchContent\(filePath, \{ offset: data\.nextOffset, authoritative: true \}\);/);
 });
 
 test("⌘⇧F opens the workspace search; plain ⌘F is the editor's", async () => {

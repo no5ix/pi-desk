@@ -236,6 +236,106 @@ version/fingerprint guard) are modelled on JetBrains' Find in Files and on
 `jbsearch`, which is MIT-licensed. The engine here is written in TypeScript for
 this app's constraints (files on disk **and** in editors at once), not copied.
 
+## 5. One document, one identity: the tab id
+
+The panel renders one viewer at a time, so switching tabs **unmounts** the editor.
+Monaco keeps a document's *text* in its own model registry (keyed by URI), which is
+why the words survive a tab switch; its **view state** — scroll, caret, selection,
+folded regions — lives on the widget, the part that is unmounted. Both are keyed here
+by the **document key the shell passes, the tab id**, never by the path:
+
+- a temp buffer and a browser-picked file have no path, and keying pathless tabs by
+  `Uri.file("")` gave every one of them the same model — text typed in `Untitled-2`
+  appeared in `Untitled-1`, and the Markdown layer read the wrong document;
+- saving a temp file **converts its tab in place** (`convertUntitledTabToFile`), keeping
+  the id, so the model, the caret, the undo stack and the stored position follow the
+  document onto the new path. The flow that closed the tab and opened a new one emptied
+  the editor of the words the reader had just typed and saved;
+- a language mode and an indentation choice are the **document's** too, and ride on the
+  tab (`languageOverride`, `indentOverride`).
+
+The position is recorded **as the reader moves** — on scroll and caret change, 100 ms
+trailing, and immediately when the editor is blurred, which is what clicking a tab bar
+row does — and *not* at unmount. Measured in the browser: by unmount time the widget's
+layout has shrunk with the panel and Monaco has pulled the caret into the smaller
+viewport, so a state captured there names a scroll the reader never had, three lines off
+on a document with wrapped rows. The store is bounded (64 entries; the least recently
+shown document is the one that forgets).
+
+Files: `components/CodeEditor.tsx`, `lib/editor/view-state.ts`,
+`components/file-tab-state.ts`, `lib/untitled-tab.ts`, `components/AppShell.tsx`.
+
+Tests: `lib/editor/view-state.test.mjs`, `components/AppShell.untitled-save.test.mjs`,
+the store leg of `e2e/editor-document.mjs`.
+
+## 6. The save's base is a version string, not a timestamp
+
+`stats.mtimeMs` is a float on APFS and ext4, and the app used to print it two ways that
+do not agree: `stat.mtime.toISOString()` — a Date Node builds by **rounding** the float —
+and `new Date(mtimeMs).toISOString()`, which **truncates** it. The write guard compared
+`Math.round(fresh stat.mtimeMs)` with `Date.parse(the string the client echoed back)`, so
+a file whose fraction is .5 or more answered one millisecond apart for its own unchanged
+bytes: the save that had just succeeded made the **next** save a 409, and the app told the
+reader the file had changed on disk when the only thing that had touched it was their own
+save. Files with a fraction under .5 answered "equal", which is why the report named some
+files and never others, and why a probe whose fraction was .2 did not reproduce it.
+
+- `lib/file-version-stamp.ts` builds the version the server answers with
+  (`v<trunc(mtimeMs)>.<size>`) and owns the one print form of a modification time,
+  `mtimeIso` — the rounded millisecond, which is what `stat.mtime` has always said. The
+  read, the meta, the watcher's frame and a write's answer all carry `version`,
+  `mtimeMs` and `size`.
+- `lib/file-write.ts` compares `baseVersion` **by equality** — no arithmetic to lose a
+  digit in — and refuses. `allowOverwrite` is the reader's explicit "write over it", and
+  the only way past a refusal. The older `baseMtime` shape is kept, and it rounds both
+  sides, because its wire form is the rounded `stat.mtime`.
+- `lib/file-self-writes.ts` records the path and version this server wrote, and the
+  watcher's frame says `self`. The frame is a hint; the **client** decides, because a
+  second window's save is a real outside change to this one.
+- `lib/editor/auto-save.ts` keeps one save in flight, queues the newest buffer behind it,
+  drops an answer whose token is stale, and moves the base forward by version — a late
+  read can never move it backwards, which is the other half of the false conflict.
+
+Files: `lib/file-version-stamp.ts`, `lib/file-write.ts`, `lib/file-self-writes.ts`,
+`lib/editor/auto-save.ts`, `lib/file-watch-stream.ts`, `lib/file-watch-channel.ts`,
+`app/api/files/[...path]/route.ts`, `components/FileViewer.tsx`.
+
+Tests: `lib/file-version-stamp.test.mjs`, `lib/file-self-writes.test.mjs`,
+`lib/editor/auto-save.test.mjs`, `app/api/files/write-route.test.mjs`.
+
+## 7. The header row, and the document's two menus
+
+The row is 29px on the pointer tier (`app/native-theme.css`) — the 44px it replaced was
+mostly air, and the controls in it are 28px — and keeps **44px on `pointer: coarse`**,
+where the mode buttons are thumb-sized and a short row clips them. The row carries no
+inline style: the sheet owns its height, ink and border, and its padding.
+
+The row says **which file this is**: the name, then the folder it lives in in muted ink,
+with the whole path on the tooltip and the name truncating last. The caption
+(`markdown · 81 lines · 3.5 KB`) is out, onto the tooltip; so are the words "Saving…" and
+"Saved" — the editor saves itself a second after the typing stops, so that sentence
+reported a machine doing its job. What the row keeps in words is the one state with no
+safe default: `files.editorConflict`, the file changed under the editor. The outline
+starts closed, because a column that opens by itself takes width from the file the reader
+opened.
+
+`components/EditorDocumentMenus.tsx` puts the document's two settings beside Download.
+The language list is **Monaco's registry** (internal ids filtered, aliases preferred, a
+filter box because the list is eighty rows), so an id the menu offers is an id the editor
+can be told; the tokenizer is loaded before `setModelLanguage`, so the choice arrives
+with its colours. A language choice re-colours the file and marks nothing dirty. A kind
+and a size are the model's setting, re-applied after each edit because Monaco re-reads
+indentation from content; "Convert indentation" and "Trim trailing whitespace" are
+edits — one `applyEdits`, undoable, and the tab takes its unsaved mark.
+
+Files: `components/FileViewer.tsx`, `components/EditorDocumentMenus.tsx`,
+`components/CodeEditor.tsx`, `lib/editor/document-settings.ts`,
+`lib/browser-file-open.ts`, `app/native-theme.css`.
+
+Tests: `components/FileViewer.header.test.mjs`,
+`lib/editor/document-settings.test.mjs`, `lib/browser-file-open.test.mjs`,
+`e2e/editor-document.mjs`.
+
 ## What is not verified
 
 - `e2e/editor-find.mjs` is an untracked draft: it needs a fixture
@@ -245,7 +345,10 @@ this app's constraints (files on disk **and** in editors at once), not copied.
   it measures `.find-widget` (Monaco's widget), not this app's `.editor-find`.
   It was left untouched, and its static assertions were not ported into a suite
   that runs.
-- No browser run happened in this session, so no pixel of the split editors, the
-  floating widget, the split diff or the results panel has been looked at.
+- No browser run happened in that session, so no pixel of the split editors, the
+  floating widget, the split diff or the results panel was looked at there.
+  (Since then: `e2e/editor-document.mjs` runs the header's menus, the wrapped-text
+  indentation and the view-state store in Chromium. The automatic DOM-level restore of a
+  document's place is the open item — see `BLOCKERS.md`.)
 - Large-workspace behaviour (the caps, the truncation notices, the bounded walk)
   is unit-tested, not measured on a real repository.

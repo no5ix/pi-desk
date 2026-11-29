@@ -55,7 +55,7 @@ const FileExplorer = dynamic(() => import("./FileExplorer").then((m) => m.FileEx
 const WorkspaceSearchPanel = dynamic(() => import("./WorkspaceSearchPanel").then((m) => m.WorkspaceSearchPanel), { ssr: false });
 const TasksView = dynamic(() => import("./tasks/TasksView").then((m) => m.TasksView), { ssr: false });
 const ScheduledView = dynamic(() => import("./scheduled/ScheduledView").then((m) => m.ScheduledView), { ssr: false });
-import { openFileTab, saveFileViewerState, setTabDraft, setTabDirty } from "./file-tab-state";
+import { openFileTab, saveFileViewerState, setTabDraft, setTabDirty, setTabIndent, setTabLanguage } from "./file-tab-state";
 import { SettingsPanel } from "./SettingsPanel";
 import { keepDocumentTitle } from "@/lib/document-title";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog";
@@ -160,6 +160,16 @@ import {
   writeWithHandle,
 } from "@/lib/browser-save";
 import {
+  isOpenCancel,
+  MAX_BROWSER_OPEN_BYTES,
+  pickBrowserFile,
+  pickedFileName,
+  readBrowserFileAsText,
+  type BrowserPickedFile,
+} from "@/lib/browser-file-open";
+import { isEditableExtension } from "@/lib/editor/language";
+import type { IndentSetting } from "@/lib/editor/document-settings";
+import {
   mergeProjectRoots,
   readAddedProjects,
   removeAddedProject,
@@ -172,6 +182,7 @@ import {
   nextUntitledIndex,
   saveTextThroughBrowser,
   stripFileListParam,
+  untitledIndexOfTabId,
   untitledTabId,
 } from "@/lib/untitled-tab";
 import { chooseProjectDirectory } from "@/lib/project-directory-pick";
@@ -1087,6 +1098,16 @@ export function AppShell() {
   // Files unmount when inactive; workspace terminals stay mounted until closed.
   const [fileTabs, setFileTabs] = useState<Tab[]>([]);
   /**
+   * The tabs as the tab-addressed decisions see them, read through a ref.
+   *
+   * "Is this file already open?" is a question a click answers, not a value the
+   * render depends on. Reading it from a dependency list would rebuild every file
+   * handler on every keystroke (each keystroke writes a tab's draft), and the
+   * Markdown preview's memo, and the panel with it.
+   */
+  const fileTabsRef = useRef<Tab[]>(fileTabs);
+  fileTabsRef.current = fileTabs;
+  /**
    * The panel's editor groups (`lib/editor-groups.ts`). One group is the panel as
    * it has always been; two are the split, side by side, each with its own tab
    * strip and its own active tab.
@@ -1208,6 +1229,17 @@ export function AppShell() {
 
   const handleFileDirtyChange = useCallback((tabId: string, dirty: boolean) => {
     setFileTabs((prev) => setTabDirty(prev, tabId, dirty));
+  }, []);
+  /**
+   * The document settings, kept on the tab. The menu reports a choice and the tab
+   * carries it, so the next tab the reader opens is not wearing this file's language,
+   * and this tab keeps the choice across a switch and a reload.
+   */
+  const handleFileLanguageChange = useCallback((tabId: string, language: string | null) => {
+    setFileTabs((prev) => setTabLanguage(prev, tabId, language));
+  }, []);
+  const handleFileIndentChange = useCallback((tabId: string, indent: IndentSetting | null) => {
+    setFileTabs((prev) => setTabIndent(prev, tabId, indent));
   }, []);
 
   const handleFileViewerStateChange = useCallback((
@@ -3029,6 +3061,12 @@ export function AppShell() {
           filePath={editorTab.filePath}
           untitled={editorTab.kind === "untitled"}
           untitledName={editorTab.kind === "untitled" ? editorTab.label : undefined}
+          // A buffer with no path, and a file the browser picked, say so in the space a
+          // file's folders occupy: the name is all a browser reports, and a Save that
+          // writes somewhere new is a fact the header should not hide until the panel opens.
+          pathNote={editorTab.kind === "untitled"
+            ? translate(editorTab.browserPicked ? "files.noPathBrowserPicked" : "files.noPathUntitled")
+            : undefined}
           onSaveAs={editorTab.kind === "untitled" ? () => handleSaveUntitledAs(editorTab.id) : undefined}
           cwd={workbenchCwd ?? undefined}
           sourceSessionId={editorTab.sourceSessionId}
@@ -3048,6 +3086,15 @@ export function AppShell() {
           initialDraft={editorTab.draft ?? null}
           onDraftChange={(draft) => handleFileDraftChange(editorTab.id, draft)}
           onDirtyChange={(dirty) => handleFileDirtyChange(editorTab.id, dirty)}
+          // The document's identity for the editor: its model, its scroll position and
+          // its settings are keyed by the tab, because a buffer with no path has nothing
+          // else to be known by, and two pathless tabs keyed by the empty string are one
+          // document that rewrites the other.
+          documentKey={editorTab.id}
+          languageOverride={editorTab.languageOverride ?? null}
+          onLanguageChange={(language) => handleFileLanguageChange(editorTab.id, language)}
+          indentOverride={editorTab.indentOverride ?? null}
+          onIndentChange={(indent) => handleFileIndentChange(editorTab.id, indent)}
           watchEnabled={rightPanelOpen}
           onStateChange={(viewerState) => handleFileViewerStateChange(
             editorTab.id,
@@ -3167,6 +3214,58 @@ export function AppShell() {
   // ── the tab bar's `+`: a terminal, a file, a folder, a temp file ─────────
 
   /**
+   * A tab whose document has no path on this server: the temp buffer, and a file the
+   * browser picked on this device ("Open File" — a browser reports a name and bytes,
+   * never where they live).
+   *
+   * The tab **id** is the document's identity, and the editor keys its text buffer by
+   * it. That is what keeps two temp files, and a picked document beside a scratch
+   * buffer, from sharing one document — the path cannot be the key here, because there
+   * is not one.
+   */
+  const openUntitledDocumentTab = useCallback((options: {
+    id: string;
+    label: string;
+    text: string;
+    browserPicked?: boolean;
+  }) => {
+    const { id, label, text, browserPicked = false } = options;
+    setFileTabs((prev) => {
+      const existing = prev.find((tab) => tab.id === id);
+      if (!existing) {
+        return [...prev, {
+          id,
+          label,
+          filePath: "",
+          kind: "untitled" as const,
+          draft: text,
+          dirty: text !== "",
+          browserPicked,
+          initialDisplayMode: "edit" as const,
+        }];
+      }
+      // The same tab asked for again (the same document picked twice): the tab is the
+      // document, so its content is replaced and no second copy of the words opens.
+      return prev.map((tab) => (tab.id === id
+        ? { ...tab, label, draft: text, dirty: text !== "", browserPicked, initialDisplayMode: "edit" as const }
+        : tab));
+    });
+    setActiveFileTabId(id);
+    setGitPanelOpen(false);
+    setRightPanelOpen(true);
+    if (isMobile) setSidebarOpen(false);
+    return id;
+  }, [isMobile, setActiveFileTabId]);
+
+  /** The id the next temp file takes: one past the highest open, never one in use. */
+  const nextUntitledDocumentId = useCallback(
+    () => untitledTabId(nextUntitledIndex(
+      fileTabsRef.current.filter((tab) => tab.kind === "untitled").map((tab) => tab.id),
+    )),
+    [],
+  );
+
+  /**
    * A temp file (`Untitled-1`): a buffer with no path, opened in the editor,
    * that `Cmd/S+S` writes where the OS panel points. Nothing is asked for on
    * the way in — naming a file before it has a single character is the part of
@@ -3175,16 +3274,62 @@ export function AppShell() {
   const handleNewUntitledFile = useCallback(() => {
     // Counted by tab **id**, not by label: the label is translated (`未命名-1`), and a
     // counter that only reads English labels hands "Untitled-1" to a second buffer.
-    const index = nextUntitledIndex(fileTabs.filter((tab) => tab.kind === "untitled").map((tab) => tab.id));
-    const id = untitledTabId(index);
-    setFileTabs((prev) => (prev.some((tab) => tab.id === id)
-      ? prev
-      : [...prev, { id, label: translate("files.untitledTab", { index }), filePath: "", kind: "untitled" as const }]));
-    setActiveFileTabId(id);
-    setGitPanelOpen(false);
-    setRightPanelOpen(true);
-    if (isMobile) setSidebarOpen(false);
-  }, [fileTabs, isMobile, translate]);
+    const id = nextUntitledDocumentId();
+    openUntitledDocumentTab({
+      id,
+      label: translate("files.untitledTab", { index: untitledIndexOfTabId(id) ?? 1 }),
+      text: "",
+    });
+  }, [nextUntitledDocumentId, openUntitledDocumentTab, translate]);
+
+  /**
+   * A file the browser picked on this device, opened as a document tab.
+   *
+   * A browser hands over bytes and a name, so the tab is the browser's shape of a temp
+   * file: the buffer is the document, and a `FileSystemFileHandle` — where the browser
+   * gives one — is remembered under the tab id so `Cmd/S+S` writes the very file the
+   * user chose, with no panel the second time. Where no handle exists (iPhone, iPad,
+   * Safari, Firefox) saving takes the buffer out through the browser's own save, and
+   * the notice says so: "Saved" pointing at a file the reader cannot find is the bug.
+   */
+  const openPickedBrowserFile = useCallback(async (picked: BrowserPickedFile) => {
+    const name = pickedFileName(picked.file);
+    if (!isEditableExtension(name)) {
+      appNotify.warning({ message: translate("files.openFileUnsupported", { name }) });
+      return;
+    }
+    if (picked.file.size > MAX_BROWSER_OPEN_BYTES) {
+      appNotify.warning({
+        message: translate("files.openFileTooLarge", {
+          name,
+          max: `${Math.round(MAX_BROWSER_OPEN_BYTES / (1024 * 1024))} MB`,
+        }),
+      });
+      return;
+    }
+    const read = await readBrowserFileAsText(picked.file);
+    if ("failure" in read) {
+      appNotify.warning({
+        message: translate(read.failure === "too-large"
+          ? "files.openFileTooLarge"
+          : (read.failure === "binary" ? "files.openFileBinary" : "files.openFileUnreadable"), {
+          name,
+          max: `${Math.round(MAX_BROWSER_OPEN_BYTES / (1024 * 1024))} MB`,
+        }),
+      });
+      return;
+    }
+    // The same document picked twice is the same tab, and its handle moves with it.
+    const existing = fileTabsRef.current.find(
+      (tab) => tab.kind === "untitled" && tab.browserPicked === true && tab.label === name,
+    );
+    const id = existing?.id ?? nextUntitledDocumentId();
+    if (picked.handle) rememberWebSaveHandle(id, picked.handle);
+    openUntitledDocumentTab({ id, label: name, text: read.text, browserPicked: true });
+    appNotify.success({
+      message: translate(picked.handle ? "files.openedFromDevice" : "files.openedFromDeviceCopy", { name }),
+    });
+  }, [nextUntitledDocumentId, openUntitledDocumentTab, translate]);
 
   /**
    * The temp file's `Cmd/S+S`. Desktop: the OS **save** panel, then a write of
@@ -3206,6 +3351,45 @@ export function AppShell() {
    * A cancel keeps the buffer: a document that empties itself when a dialog is
    * dismissed is a lost afternoon.
    */
+  /**
+   * The temp tab becomes the tab of the file that now exists, with its document intact.
+   *
+   * The tab **keeps its id**. The flow that deleted the temp tab and opened a file tab
+   * for the destination lost the reader's work: the buffer lived in the tab being
+   * deleted, the new tab carried none of it, and its text had to come back from a read
+   * of a path the app had not been granted — which is the empty editor the task names.
+   * Keeping the id keeps the tab, the editor's document, the caret and the undo stack,
+   * and carries the buffer onto the new path.
+   *
+   * One file, one tab: a tab that already had this path open is the duplicate, and the
+   * tab the reader is looking at — the one that just saved — is the one that stays.
+   */
+  const convertUntitledTabToFile = useCallback((tabId: string, filePath: string, buffer: string) => {
+    const fileTabId = `file:${filePath}`;
+    setFileTabs((prev) => {
+      const withoutStale = prev.some((tab) => tab.id === fileTabId && tab.id !== tabId)
+        ? prev.filter((tab) => tab.id !== fileTabId)
+        : prev;
+      return withoutStale.map((tab) => (tab.id === tabId
+        ? {
+          ...tab,
+          filePath,
+          label: getFileName(filePath) || filePath,
+          kind: undefined,
+          browserPicked: undefined,
+          draft: buffer,
+          dirty: true,
+          initialDisplayMode: "edit" as const,
+        }
+        : tab));
+    });
+    // The id did not change, so the layout already shows this tab; the ask keeps the
+    // call sites' rule ("the file's tab is the point") for the column that holds it.
+    setActiveFileTabId(tabId);
+    setGitPanelOpen(false);
+    setRightPanelOpen(true);
+  }, [setActiveFileTabId]);
+
   const handleSaveUntitledAs = useCallback(async (tabId: string): Promise<boolean> => {
     const tab = fileTabs.find((item) => item.id === tabId);
     if (tab?.kind !== "untitled") return false;
@@ -3244,32 +3428,57 @@ export function AppShell() {
       return true;
     }
     try {
-      const { selectSavePathNative, writeTextFileNative } = await import("@/lib/desktop-native");
+      const { authorizePickedPath, selectSavePathNative, writeTextFileNative } = await import("@/lib/desktop-native");
       const destPath = await selectSavePathNative({ defaultPath: tab.label });
       if (!destPath) return false;
       await writeTextFileNative(destPath, buffer);
-      setFileTabs((prev) => prev.filter((item) => item.id !== tabId));
-      setEditorLayout((prev) => closeTabs(prev, [tabId]));
-      setActiveFileTabId((current) => (current === tabId ? null : current));
-      handleOpenFile(destPath, getFileName(destPath) || destPath, { modeHint: "edit" });
-      appNotify.success({ message: translate("files.savedTo", { name: getFileName(destPath) || destPath }) });
+      // The OS panel points anywhere on this computer, and the file routes answer only
+      // for folders they have been granted. `/api/desktop/open-path` is the grant the
+      // "Open File…" row already uses; without it the tab would name a file its own
+      // read is refused, which is how saving produced an empty editor.
+      const authorized = await authorizePickedPath(destPath).catch(() => null);
+      const targetPath = authorized?.path ?? destPath;
+      // The tab **keeps its id** and becomes the file's tab. The old flow deleted this
+      // tab and opened a new one: the buffer lived only in the tab being deleted, the
+      // new tab carried none of it, and its text had to come back from a read of a path
+      // nothing had authorized. Keeping the id keeps the tab, the editor's document,
+      // the caret and the undo stack, and carries the buffer onto the new path.
+      convertUntitledTabToFile(tabId, targetPath, buffer);
+      appNotify.success({ message: translate("files.savedTo", { name: getFileName(targetPath) || targetPath }) });
       return true;
     } catch (error) {
       appNotify.error({ message: translate("files.saveFailed", { message: errorMessage(error) }) });
       return false;
     }
-  }, [desktopMode, fileTabs, handleOpenFile, translate]);
+  }, [convertUntitledTabToFile, desktopMode, fileTabs, translate]);
 
   /**
-   * "Open File…": the OS **open** panel, for a file that is not in this
-   * project. The panel's answer is a path on this computer, so it goes through
-   * `/api/desktop/open-path`, which grants the file routes access to it and
-   * reports what macOS refused in its own words. A browser has no panel that
-   * answers with a path, so it is told what the desktop app does here.
+   * "Open File…", on every device the app runs on.
+   *
+   * Desktop: the OS **open** panel. Its answer is a path on this computer, so it goes
+   * through `/api/desktop/open-path`, which grants the file routes access to that
+   * folder and reports what macOS refused in its own words. The tab is a normal file
+   * tab: it reads and saves at that path.
+   *
+   * Browser: the device's own sheet — the File System Access picker where the browser
+   * has it (desktop Chrome, Edge, Android Chrome), the standard `<input type=file>`
+   * everywhere else (iPhone, iPad, Safari, Firefox), which is what puts the Files app
+   * or the Android file sheet in front of a phone. Neither reports a path, so the tab
+   * is a document: bytes, a name, and a handle for saving back where the browser gave
+   * one. This is the platform's limit, not a missing feature: a page cannot read the
+   * user's disk, and nothing here pretends it can.
    */
   const handleOpenFileFromComputer = useCallback(async () => {
     if (!desktopMode) {
-      appNotify.info({ message: translate("tabBar.openFileNeedsDesktop") });
+      try {
+        const picked = await pickBrowserFile();
+        // A dismissed sheet is not news: no tab, no notice, no error.
+        if (!picked) return;
+        await openPickedBrowserFile(picked);
+      } catch (error) {
+        if (isOpenCancel(error)) return;
+        appNotify.error({ message: translate("files.openFileFailed", { message: errorMessage(error) }) });
+      }
       return;
     }
     try {
@@ -3285,7 +3494,7 @@ export function AppShell() {
     } catch (error) {
       appNotify.error({ message: errorMessage(error) });
     }
-  }, [desktopMode, handleOpenFile, projectPickerStartCwd, translate]);
+  }, [desktopMode, handleOpenFile, openPickedBrowserFile, projectPickerStartCwd, translate]);
 
   /**
    * A folder becomes the project the file list shows: the archived case is
@@ -3394,13 +3603,15 @@ export function AppShell() {
       items.push({
         id: "open-file",
         label: translate("tabBar.openFile"),
-        // A browser has no panel that answers with a path: `<input type=file>`
-        // reports a name and bytes, never where the file is, and a page cannot
-        // write back to it. So the row is the desktop's, and it is **disabled**
-        // on the web with the reason on the row — an enabled row whose click
-        // answers "this needs the desktop app" reads as a broken button.
-        disabled: !desktopMode,
-        title: desktopMode ? translate("tabBar.openFileTitle") : translate("tabBar.openFileNeedsDesktop"),
+        // Desktop: the OS panel, whose answer is a path, so the tab reads and saves at
+        // that path. Browser: the device's own sheet, whose answer is bytes and a name —
+        // a real file the reader can edit, and save back through the handle where the
+        // browser hands one out. Both rows work, and the title says which shape it is,
+        // because a browser never reports where a picked file lives.
+        disabled: false,
+        title: desktopMode
+          ? translate("tabBar.openFileTitle")
+          : translate("tabBar.openFileBrowserTitle"),
         icon: <OpenMenuFileIcon />,
         onSelect: () => void handleOpenFileFromComputer(),
       });

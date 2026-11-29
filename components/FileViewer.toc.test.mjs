@@ -102,8 +102,13 @@ await test("the bar opens from the toolbar's corner, and closes from its own", (
   assert.doesNotMatch(css, /\.file-toc \{[^}]*position: absolute;/, "it is not an overlay");
   assert.doesNotMatch(css, /\.file-toc \{[^}]*z-index;/, "it has nothing to sit above");
   assert.match(viewer, /className="file-viewer-body"/, "the row is in the markup");
-  // A reader who opens a Markdown file sees its headings: the column starts open.
-  assert.match(viewer, /const \[tocOpen, setTocOpen\] = useState\(true\);/, "the headings are expanded by default");
+  // The outline starts **closed**. A column that opens by itself takes 268px from the
+  // document the reader actually opened — in a side panel, most of the width — and the
+  // outline is a lookup, not the reading. The toolbar's corner is the way in, and it
+  // wears the state. (Inside the column, a heading's children start expanded: the
+  // outline's job is to show the document's shape, and that is the assertion above.)
+  assert.match(viewer, /const \[tocOpen, setTocOpen\] = useState\(false\);/, "the outline starts closed");
+  assert.match(viewer, /onClick=\{\(\) => setTocOpen\(\(open\) => !open\)\}/, "and one click opens it");
   assert.match(css, /\.file-toc-row\.is-level-2 \{ padding-left: 20px; \}/, "the tree is read as an indent, not a list");
 });
 

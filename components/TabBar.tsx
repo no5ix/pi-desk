@@ -7,6 +7,7 @@ import { AppPopoverMenu, type AppPopoverMenuItem } from "./AppPopoverMenu";
 import { useAnchoredMenu } from "@/hooks/useAnchoredMenu";
 import { useI18n } from "@/hooks/useI18n";
 import type { FileViewerDisplayMode, FileViewerState } from "@/lib/file-viewer-state";
+import type { IndentSetting } from "@/lib/editor/document-settings";
 
 export interface Tab {
   id: string;
@@ -37,8 +38,29 @@ export interface Tab {
   revealToken?: number;
   /** Unsaved edits in the file this tab holds: the tab says so, and closing asks. */
   dirty?: boolean;
+  /**
+   * The document was picked on this device through the browser ("Open File"): bytes
+   * and a name, no path — no browser reports where a picked file lives. The header
+   * shows the name and says so where a desktop tab shows a path.
+   */
+  browserPicked?: boolean;
   /** The buffer, kept by the shell so a tab switch does not lose it. */
   draft?: string | null;
+  /**
+   * The syntax this document is read in, chosen in the header's menu.
+   *
+   * It lives on the tab, not on the editor: the panel shows one document at a time,
+   * so a setting kept on the shared editor is one setting for every file that passes
+   * through it, and opening a Markdown file would re-colour the TypeScript beside it.
+   * `null` (absent) means "the extension's own", which is what a file opens with.
+   */
+  languageOverride?: string | null;
+  /**
+   * How this document indents, chosen in the header's menu. `null` (absent) means
+   * "the file's own, as the editor detects it" — the behaviour worth keeping, and the
+   * one a reader's choice replaces. A tab stop, never a rewrite of the file.
+   */
+  indentOverride?: IndentSetting | null;
   viewerState?: FileViewerState;
   viewerRevision?: number;
 }

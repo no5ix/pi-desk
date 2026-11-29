@@ -1,3 +1,29 @@
+# BLOCKERS — merged: `wt/hp2-open-file-header` into `test-merge/test-merge-pi-desk-main`
+
+- **The language menu can list an app-grammar language only once it has been registered
+  (open, observed by reading, not measured).** The merged `CodeEditor.tsx` builds the menu
+  from `monaco.languages.getLanguages()` after importing Monaco's full basic-languages set
+  (the incoming's rule), while the target's app grammars — `json`, `diff`, `makefile`,
+  `erlang`, `groovy`, `vim` — are registered by `registerAppGrammarForLanguage` the first
+  time a file of that language is opened. So on a fresh page the menu can
+  omit `json` — the app’s grammar is not registered yet — and after one `.json` file
+  has been opened it offers it. Neither parent shipped this combination. What would close it: an
+  `e2e/editor-document.mjs` row that opens a `package.json` and asserts its language is in
+  the menu, then a registration pass over `appGrammarIds` at menu open if it fails.
+- **The incoming's open items carry, unchanged.** The browser's DOM-level "reopen lands
+  where I left off" (the store's contract is measured, the DOM round trip is not green in
+  the fixture), and the Tauri open/save panels, which no web harness in this checkout can
+  drive. Both are written in the incoming's section below.
+- **The full unit suite was not run on the merged tree.** Level 1. The incoming's last full
+  run — 6 176 tests, 6 136 pass, 37 fail — matched a fresh baseline at `3530c3d0` name for
+  name; the merged tree adds no new failure to the focused surface, and the one browser
+  failure the merge did find (`e2e/markdown-editor-ink.mjs`) is fixed and green.
+- **The merged tree's `e2e` surface beyond the editor is unmeasured.** The four specs that
+  drive `CodeEditor`/`FileViewer`/`TabBar` ran; the other 44 in `test:e2e` cover chat,
+  sidebar, MCP, relay and offline, which this merge does not touch.
+
+---
+
 # BLOCKERS — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
 No blocker opened by this merge. `git merge --no-ff` found no conflict; the merged delta equals the
 source's delta line for line; and every check Level 1 asks for ran and passed on the merged tree
@@ -73,6 +99,40 @@ asks for ran and passed on the merged tree (`PROGRESS.md`, the section above).
   `3530c3d0`: 19 tail files, 259 tests, 40 fail; the source branch's `npm test`: 6 414 tests, 38 fail,
   classified at `BLOCKERS.md:696`). Level 1 does not re-run the full suite, so this merge did not
   re-measure them; the merged tree's markdown suites, callers, guards, typecheck and lint are green.
+
+---
+
+# BLOCKERS — the file editor task (`wt/hp2-open-file-header`)
+
+- **The header's "reopen lands where I left off" is not green in the browser fixture (open).**
+  The store contract is measured and passes: leaving a document writes its place under the
+  document's key, that place is a line far down the file (118, with the caret at 120), and
+  handing that stored state to a fresh editor in the page puts the editor on that line. What
+  is not green is the *automatic* leg: after the fixture's Close → Reopen, the reopened
+  editor paints the top of the file while the store holds the right place. Measured so far:
+  the widget's layout at the moment of restore is the variable (a scroll applied to a layout
+  that is not final is clamped, and Monaco keeps the caret visible inside the smaller
+  viewport), the write side was fixed to record the place **as the reader moves** and on
+  blur, and the restore is applied immediately and again on the settled frame, guarded so a
+  dependency change cannot cancel the only queued restore. `e2e/editor-document.mjs`
+  therefore asserts the store leg and says in a comment what it does not measure. Next look:
+  the app's own panel, which keeps its geometry across a tab switch — the case the fixture
+  cannot build — and Monaco's `restoreViewState` behaviour on a document with wrapped rows.
+- **Desktop-only paths are not exercisable in the web harness (recorded, not open).** The
+  native **open** panel, the native **Save As** panel, and the path grant through
+  `/api/desktop/open-path` are Tauri. They are pinned at the source seam
+  (`components/AppShell.untitled-save.test.mjs`: the in-place tab conversion, no
+  close-and-reopen, the grant before the write) and the browser half is tested
+  (`lib/browser-file-open.test.mjs`). The caret, undo stack and buffer surviving a real native
+  Save As is asserted by construction, not by a run: this checkout cannot open a Tauri
+  window.
+- **`e2e/file-editor.mjs` stays out of `npm run test:e2e` (inherited).** Its completion
+  assertion has never passed in the bundle (see the diagnosis at the top of that file). The
+  editor's browser coverage this task adds is `e2e/editor-document.mjs`, which is registered
+  in `test:e2e`.
+
+---
+
 
 # BLOCKERS — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
 
