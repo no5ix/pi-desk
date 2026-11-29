@@ -50,6 +50,16 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith("/api/files/")) {
+    // The document's own image: real bytes, so the measured `<img>` is a real
+    // image that loads. A Markdown file's `data:` image cannot be used here —
+    // the URL transform strips that scheme and the renderer is left with an
+    // empty src, which is how the browser ends up fetching the page as an image
+    // (see the address check below).
+    if (url.pathname.endsWith(".png")) {
+      res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" });
+      res.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+      return;
+    }
     const body = JSON.stringify({ content: "", size: 0, truncated: false });
     res.writeHead(200, { "content-type": "application/json" });
     res.end(body);
@@ -82,10 +92,33 @@ page.on("pageerror", (error) => {
   if (message === "Event" || /Failed to load (online|font)/.test(message)) return;
   note(`page error: ${message.split("\n")[0]}`);
 });
+// React's own words for an element that asks for the page: "An empty string ("")
+// was passed to the src attribute … the browser downloads the whole page". It is
+// a development-build console error, so this only speaks up when the fixture is
+// built with the development React; the DOM check below pins the same rule in
+// every build.
+page.on("console", (message) => {
+  if (/passed to the src attribute/i.test(message.text())) note(`a media element asked for the page itself: ${message.text()}`);
+});
 
 await page.goto(base, { waitUntil: "domcontentloaded" });
 await page.waitForSelector(".markdown-file-preview img", { timeout: 15_000 });
 await page.waitForTimeout(300);
+
+// The fixture's document holds three image references: `figure.png` (the server
+// above answers with real bytes), a `data:` image, and `![No source]()`. The
+// last two reach the renderer as a src with nothing in it — an empty string, or
+// a scheme the URL transform strips — and the browser resolves that against the
+// page: the whole page is fetched as an image, which is the React warning this
+// app was showing. A reference with no address draws no element at all.
+const addresses = await page.evaluate(() =>
+  [...document.querySelectorAll(".markdown-file-preview img")].map((node) => node.getAttribute("src")));
+for (const src of addresses) {
+  assert.ok(src && src.trim(), `a preview image has no address (src=${JSON.stringify(src)}): the browser fetches the page itself`);
+}
+assert.equal(addresses.length, 1,
+  `only the reference with bytes is on the page (${JSON.stringify(addresses)})`);
+assert.match(addresses[0] ?? "", /figure\.png/, "the document's own image is served by the file API");
 
 // Tag the nodes, then scroll the document the way a reader does.
 const tagged = await page.evaluate(() => {
@@ -155,5 +188,6 @@ assert.match(viewer, /components=\{MARKDOWN_PREVIEW_COMPONENTS\}/, "the preview 
 assert.match(viewer, /const markdownPreviewScope = useMemo/, "the values the renderers ask for are memoised");
 
 console.log("Markdown preview: the document is patched across a panel re-render — the image node, its bytes and the reader's scroll all held their place.");
+assert.deepEqual(failures, [], "the preview page reported no errors");
 await browser.close();
 server.close();

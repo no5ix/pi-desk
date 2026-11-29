@@ -9,7 +9,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { fenceFilePaths, inlineCodeFilePath } from "@/lib/file-context-menu";
 import { parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
 import { encodeFilePathForApi } from "@/lib/file-paths";
-import { isExternalMarkdownHref, markdownAppUrlTransform, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUrlTransform, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
+import { isExternalMarkdownHref, markdownAppUrlTransform, markdownDocumentRehypePlugins, markdownImageAddress, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUrlTransform, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
 import { copyText } from "@/lib/clipboard";
 import { ImagePreview } from "./ImagePreview";
@@ -59,21 +59,29 @@ function MarkdownImage({
   // cannot play it (C9). The file API already streams both with range requests.
   const mediaPath = filePath ?? href?.split(/[?#]/, 1)[0] ?? "";
   const label = alt?.trim() ? alt : undefined;
+  // A reference with no address — written empty (`![]()`, `![]( )`, `![]("")`) or
+  // with a scheme the URL transform drops, a `data:` URL — leaves an empty src,
+  // and the browser resolves that against the page: the whole page comes back as
+  // media. Name nothing, render nothing.
+  const address = markdownImageAddress(imageSrc);
+  if (!address) return null;
   if (isAudioPath(mediaPath)) {
-    return <audio className="markdown-media" controls preload="metadata" src={imageSrc} aria-label={label} />;
+    return <audio className="markdown-media" controls preload="metadata" src={address} aria-label={label} />;
   }
   if (isVideoPath(mediaPath)) {
-    return <video className="markdown-media" controls playsInline preload="metadata" src={imageSrc} aria-label={label} />;
+    return <video className="markdown-media" controls playsInline preload="metadata" src={address} aria-label={label} />;
   }
   // Dynamic local paths are served directly by the file API.
   // eslint-disable-next-line @next/next/no-img-element
-  const image = <img src={imageSrc} alt={alt ?? ""} loading="lazy" {...props} />;
-  if (!imageSrc || insideLink) return image;
-  return (
-    <ImagePreview src={imageSrc} alt={alt ?? ""} className="markdown-image">
-      {image}
-    </ImagePreview>
-  );
+  const image = <img src={address} alt={alt ?? ""} loading="lazy" {...props} />;
+  if (!insideLink) {
+    return (
+      <ImagePreview src={address} alt={alt ?? ""} className="markdown-image">
+        {image}
+      </ImagePreview>
+    );
+  }
+  return image;
 }
 
 /** Inline code that may name a file: right-click offers the file menu once the server confirms it exists. */

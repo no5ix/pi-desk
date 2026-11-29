@@ -61,6 +61,32 @@ export function markdownUrlTransform(value: string): string {
   return /^file:/i.test(localValue) ? localValue : markdownAppUrlTransform(localValue);
 }
 
+/**
+ * The address a Markdown image may ask for, or the empty string when the
+ * document names none.
+ *
+ * Markdown has no syntax for "an image with no source", yet a model writing
+ * `![]()`, `![]( )` or `![]("")` means exactly that. So does an address the URL
+ * transform will not keep — a `data:` URL, the way bytes get inlined into a
+ * document a model writes. All of these reach the renderer as a src that
+ * resolves to the page itself: the browser fetches the whole page as an image
+ * (React warns for the empty form), and `<audio>` and `<video>` do the same. A
+ * renderer that gets the empty string renders nothing.
+ *
+ * Only a lone pair of quotes is a nothing. A file whose name really contains
+ * quotes arrives percent-encoded (`%22name%22`) and keeps that address, so the
+ * answer is the address as written, never a decoded form of it.
+ */
+export function markdownImageAddress(src: string | undefined): string {
+  const written = (src?.trim() ?? "").trim();
+  // The URL a Markdown AST hands over is percent-encoded, so the quoted empty
+  // destination a model writes arrives as `%22%22`. Both spellings mean "no
+  // image". Only the pair of quotes on its own is a nothing: a file whose name
+  // really contains quotes keeps its encoded address.
+  if (/^["']{2}$/.test(written) || /^%22%22$|^%27%27$/i.test(written)) return "";
+  return written;
+}
+
 /** A link that leaves the page: it names a scheme or another host. */
 export function isExternalMarkdownHref(href: string | undefined): boolean {
   return Boolean(href && /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href));

@@ -487,6 +487,39 @@ test("an audio or video file a reply links as an image plays in place (C9)", () 
   assert.match(renderMarkdown("![chart](chart.png)"), /<img src="\/api\/files\/[^"]*chart\.png\?type=read" alt="chart"/);
 });
 
+/**
+ * `![]()` — a reference with no address — hands the renderer an empty src, and
+ * React says what that means: the browser resolves it against the page, so the
+ * whole page is fetched as an image (and an `<audio>`/`<video>` does the same).
+ * The answer is React's own: render no element at all.
+ */
+test("an image reference with no address renders nothing, never an empty src", () => {
+  const withoutAddress = [
+    "![]()",
+    "![missing]()",
+    "![missing]( )",
+    "![missing](\"\")",
+    "![missing]('')",
+    // The URL transform drops a scheme it does not allow, so a `data:` image
+    // arrives as an empty src — the page itself, fetched as an image.
+    "![inline](data:image/png;base64,AAAA)",
+    '<img src="">',
+    '<img src="   ">',
+    "![clip]().mp4",
+  ];
+  for (const markdown of withoutAddress) {
+    const html = renderMarkdown(markdown);
+    assert.doesNotMatch(html, /<img|<audio|<video/, `${markdown} drew a media element with no address: ${html}`);
+  }
+
+  // Addresses that exist still draw, local and remote.
+  assert.match(renderMarkdown("![chart](chart.png)"), /<img src="\/api\/files\/[^"]*chart\.png\?type=read" alt="chart"/);
+  assert.match(renderMarkdown("![logo](https://example.com/logo.png)"), /<img[^>]*src="https:\/\/example\.com\/logo\.png"/);
+  assert.match(renderMarkdown("![take 2](media/take2.wav)"), /<audio[^>]*src="\/api\/files\/[^"]*take2\.wav\?type=read"/);
+  // A name that really contains quotes arrives percent-encoded, and stays.
+  assert.match(renderMarkdown('![odd](%22quoted.png%22)'), /<img src="\/api\/files\/[^"]*%22quoted\.png%22[^"]*"/);
+});
+
 test("a display formula carries a Copy button for its LaTeX (C8)", () => {
   const html = renderMarkdown("$$\nE = mc^2\n$$");
   assert.match(html, /<div class="markdown-math-display">[\s\S]*class="katex-display"[\s\S]*<button type="button" class="markdown-code-action markdown-math-copy">Copy<\/button><\/div>/);

@@ -832,3 +832,41 @@ Criterion 6 (non-Markdown editor behaviour) rests on the editor e2e set —
 `editor-undo`, `editor-layout`, `editor-find`, `file-editor`,
 `markdown-editor-ink`, `long-paste` — because this work changed
 `components/CodeEditor.tsx`.
+
+# PLAN — the preview's image with no address (`wt/fix-fileviewer-bug`, 2026-02)
+
+**Reported.** A console error opened by the file panel: *An empty string ("") was passed to
+the src attribute. This may cause the browser to download the whole page again over the
+network*, framed on `ReactMarkdown` inside `TextFileViewer` (`components/FileViewer.tsx`).
+
+**Cause.** A Markdown image reference that names no address reaches the renderer with an empty
+`src`, and an `<img src="">` is resolved against the page: the browser refetches the whole page
+as an image. Three ways in, all of them documents users really open: written empty (`![]()`,
+`![]( )`), written quoted (`![]("")`, which the AST delivers as `%22%22`), and — the common one
+in a model-written file — a scheme the URL transform drops, a `data:` URL of inlined bytes.
+Three renderers carried the hole: the preview's `MarkdownPreviewImage`, the chat's
+`MarkdownImage` (whose `<audio>`/`<video>` branch has the same shape), and the user-message
+image gallery, the only one of the three galleries without the `if (!src) return null` its
+siblings carry.
+
+**Fix.** One question answered in one place: `markdownImageAddress` (`lib/markdown.ts`) says
+which address a reference names — empty for the forms above, the address as written for a real
+one, so a file whose name carries quotes (`%22name%22`) keeps it. Every renderer that gets the
+empty string renders **no element**, which is React's own advice.
+
+## Acceptance criteria
+
+1. **Verified.** A Markdown document with no-address images previews without the console
+   warning and without an element that fetches the page; an image with an address still
+   renders through the file API.
+2. **Verified.** The chat's renderer applies the same rule to image, audio and video.
+3. **Verified.** `tsc --noEmit` clean, `npm run lint` at the baseline count, the file panel's
+   and the Markdown renderers' own suites green, and the preview's browser test asserts the
+   DOM, not just the code.
+
+**Measured (2026-02, this tree).** `node_modules/.bin/tsc --noEmit` clean · `npm run lint`
+**0 errors / 46 warnings** (the baseline count, nothing in a file this change touched) ·
+`node --test components/FileViewer.*.test.mjs components/MessageView.test.mjs
+components/MarkdownBody.test.mjs lib/markdown.test.mjs
+components/fork-extractions.test.mjs` → **245/245** · `node e2e/markdown-preview-stability.mjs`
+PASS · `node e2e/ayu-theme.mjs` PASS (the fixture is shared).

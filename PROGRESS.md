@@ -2674,3 +2674,36 @@ detached worktree at `5f9bace19493e817acbd34afa02e13c6f8bd8ed7`
 diagnostics (`widgets: []`, `contextViews: 2`). Pre-existing in this environment,
 not introduced here — the completion provider that scenario drives is registered
 by `e2e/file-editor.fixture.jsx`, a file this branch does not touch.
+
+## The preview's image with no address (2026-02, `wt/fix-fileviewer-bug`)
+
+Base commit of this branch: `e05c5379`. The report was React's empty-`src` console error,
+framed on the Markdown preview in `components/FileViewer.tsx`.
+
+- **Implemented.** `markdownImageAddress` in `lib/markdown.ts` — the one answer to which
+  address a Markdown image reference names; empty for `![]()`, `![]( )`, `![]("")` (the AST
+  delivers that as `%22%22`) and for a scheme the URL transform strips (a `data:` URL); a real
+  address, quotes and all (`%22name%22`), is kept.
+- **Implemented.** The preview's `MarkdownPreviewImage`, the chat's `MarkdownImage` (image,
+  audio and video) and the user-message image gallery now render **no element** when there is
+  no address, instead of handing React an empty `src` that the browser resolves to the page.
+- **Implemented.** `docs/agents/fork-sessions.md` carries the rule and why the fixture's
+  figure is a project path.
+- **Verified.** `node --test` over `components/FileViewer.*.test.mjs` (7 files),
+  `components/MessageView.test.mjs`, `components/MarkdownBody.test.mjs`,
+  `lib/markdown.test.mjs`, `components/fork-extractions.test.mjs` → **245 tests, 245 pass, 0
+  fail** (the added cases: `MarkdownBody.test.mjs` "an image reference with no address renders
+  nothing, never an empty src"; `lib/markdown.test.mjs` `markdownImageAddress`).
+- **Verified.** `node_modules/.bin/tsc --noEmit` clean · `npm run lint` **0 errors / 46
+  warnings**, the baseline count, with no warning in a file this change touched ·
+  `node e2e/markdown-preview-stability.mjs` PASS · `node e2e/ayu-theme.mjs` PASS.
+- **Changed on purpose.** `e2e/ayu-theme.fixture.jsx`: the figure moved from a `data:` URL to
+  `figure.png`, and the document gained a `data:` image and `![No source]()`. The `data:`
+  URL was never an image — the URL transform strips that scheme, so the fixture has been
+  measuring an `<img>` with no `src`, which is the bug. The stability harness now answers
+  `/api/files/**.png` with real 1×1 bytes, and the test asserts the preview's DOM holds
+  exactly one `<img>` and that its `src` is not empty.
+- **Repaired (pre-existing, in the same file panel).** `components/FileViewer.toc.test.mjs:86`
+  asserted the outline disc's class expression with one `}` more than the JSX writes, so it
+  could never match — red on the base commit as well. The assertion now matches the code it
+  describes: **5/5**.

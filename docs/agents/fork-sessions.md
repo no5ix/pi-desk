@@ -385,3 +385,24 @@ timeout always wins, longer or shorter: a long build is not a hang. Both entry p
 — the tool (`createProjectCommandBashExtension`) and the composer's `!command`
 (`createProjectCommandBashOperations`). Pinned by `lib/command-timeout.test.mjs` and the added
 cases in `lib/project-command-env.test.mjs`.
+
+## A Markdown image with no address draws nothing (`lib/markdown.ts`, `components/FileViewer.tsx`, `components/MarkdownBody.tsx`)
+
+A document can name an image without giving it an address: written empty (`![]()`, `![]( )`,
+the quoted `![]("")` whose URL the AST hands over percent-encoded as `%22%22`), or with a
+scheme the URL transform drops — a `data:` URL is the common one, because that is how a model
+inlines bytes into a document it writes. What reaches the image renderer then is an empty src,
+and an `<img src="">` is resolved against the page: the browser downloads the whole page as an
+image, and React says so in the console. `markdownImageAddress` is the single answer to "which
+address does this reference name" — empty for the forms above, the address as written
+otherwise, including a file whose name really contains quotes (`%22name%22` survives). A
+renderer handed the empty string renders **no element at all**, which is React's own advice;
+the chat renderer applies the same rule to its `<audio>` and `<video>` branches, which have
+the same shape, and the user-message image gallery gained the `if (!src) return null` guard
+its two sibling galleries already had. Pinned by `lib/markdown.test.mjs` (the helper),
+`components/MarkdownBody.test.mjs` (the chat) and the DOM check in
+`e2e/markdown-preview-stability.mjs` (the preview: the fixture carries `figure.png`, a `data:`
+image and `![No source]()`, and the page must show exactly one `<img>` whose `src` is not
+empty). The fixture's figure is a project path on purpose — a `data:` image in a preview has
+no address, so a fixture built on one has been measuring an element that never loads, and the
+harness now serves `figure.png` as real 1×1 bytes.

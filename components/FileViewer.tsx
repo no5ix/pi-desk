@@ -28,7 +28,7 @@ import { subscribeFileWatch } from "@/lib/file-watch-channel";
 import { isDelimitedTablePath } from "@/lib/delimited-table";
 import { parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
 import { parseFrontmatter } from "@/lib/frontmatter";
-import { markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
+import { markdownImageAddress, markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
 import { FrontmatterCard } from "./FrontmatterCard";
 import { diffGapLabel, parseUnifiedPatch } from "@/lib/patch";
@@ -118,9 +118,15 @@ function MarkdownPreviewImage(props: ComponentPropsWithoutRef<"img"> & { node?: 
   // written. The URL has no revision in it, so the same document asks for the
   // same bytes — a re-render must not look like a reload.
   const imageSrc = imagePath ? getFileApiUrl(imagePath, "read", sourceSessionId) : src;
+  // A reference with no address — written empty (`![]()`, `![]( )`, `![]("")`) or
+  // with a scheme the URL transform drops, a `data:` URL — leaves an empty src,
+  // and the browser resolves that against the page: the whole page comes back as
+  // an image. A document that names no image shows no image.
+  const address = markdownImageAddress(typeof imageSrc === "string" ? imageSrc : undefined);
+  if (!address) return null;
   // Dynamic local paths are served directly by the file API.
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={imageSrc} alt={alt ?? ""} loading="lazy" {...rest} />;
+  return <img src={address} alt={alt ?? ""} loading="lazy" {...rest} />;
 }
 
 const MARKDOWN_PREVIEW_COMPONENTS = {
