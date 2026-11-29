@@ -1133,7 +1133,38 @@ The browser's halves are the page's own: `__piPerf.summary()` prints
   app/api/files/*.test.mjs` — 375 pass, 0 fail.
 - `eslint` on the files this task touched: 0 errors.
 
+## The gate that caught a regression of this task
+
+- `lib/fetch-timeout.test.mjs` — *"the panel reads go through the deadline, not a
+  bare fetch"* failed on the full-suite run. The mount-time listing refactor had
+  threaded the translated deadline sentence into the request as a value, so the
+  catch sites read `isRequestTimeout(e) ? deadlineMessage`. Same behaviour, same
+  words — and the sentinel stopped seeing them, which is the point of a sentinel.
+  Fixed by putting the literal `t("files.listTimeout")` back at the point the
+  error is shown (`3e3ff8b6`), with a note saying why the words live there.
+
 ## Known failures that were here first
+
+Reproduced on the base commit `5f9bace1` (a detached worktree at that commit, the
+same `node_modules`, the same Node):
+
+- `components/SideChatIcon.test.mjs` — *"one side-chat glyph, drawn once and
+  imported everywhere"*.
+- `hooks/usePopTransition.test.mjs` — *"the popups route through the hook, and
+  keep their node only while closing"*.
+- `lib/composer-panel-placement.test.mjs` — *"every composer menu goes through the
+  helper"* and *"a server render falls back to the plain anchoring"* (2).
+- `components/ModelSelector.test.mjs` — *"the composer's picker hangs from its own
+  button, never at a fixed viewport box"*.
+- `components/SessionSidebar.project-row.test.mjs` — *"the composer's project chip
+  is only on a new-session composer"*.
+- `components/SessionSidebar.test.mjs` — *"a project's sessions are pinned through
+  the server's state, not this browser (S2)"*.
+
+  None of these seven files is one this task changed, and all seven fail on the
+  base commit in isolation as well as in the full run. The first full run of this
+  branch was read from the tail of the output and reported five failures; the tail
+  cut three of the seven — the totals below are from a run captured whole.
 
 - `components/FileViewer.toc.test.mjs` — *"the bar opens from the toolbar's
   corner, and closes from its own"* asserts a `file-toc-disc${foldable …}` class
