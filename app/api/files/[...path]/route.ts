@@ -22,6 +22,7 @@ import {
 import { isCredentialPath } from "@/lib/credential-paths";
 import { resolveDirentIsDirectory } from "@/lib/file-dirent";
 import { getFileTreeHiddenReasons } from "@/lib/file-tree-visibility";
+import { invalidateGitChangesCache } from "@/lib/git-changes";
 import { isFilePathReferencedBySession } from "@/lib/session-file-references";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import {
@@ -392,6 +393,10 @@ export async function POST(
         }
       }
 
+      // The folder's git marks are what changed: an imported file is a new
+      // untracked path, and the explorer must not be answered from the memo of
+      // the folder as it was before the import.
+      invalidateGitChangesCache(directory);
       return NextResponse.json(
         { uploaded, skipped, errors },
         { status: errors.length > 0 ? 207 : 200 },
@@ -475,6 +480,7 @@ export async function POST(
       }
     }
 
+    invalidateGitChangesCache(directory);
     return NextResponse.json(
       { uploaded, skipped, errors },
       { status: errors.length > 0 ? 207 : 200 },

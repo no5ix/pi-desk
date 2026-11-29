@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { getAllowedFileRoots, isFilePathAllowed } from "./file-access.ts";
 import { isCredentialPath } from "./credential-paths.ts";
+import { invalidateGitChangesCache } from "./git-changes.ts";
 
 /** The read endpoint's text preview cap; a save is a write of what can be read. */
 export const MAX_WRITE_SIZE = 2 * 1024 * 1024;
@@ -207,6 +208,11 @@ export async function writeProjectFile(
     return { ok: false, code: "FAILED", message: (error as Error).message };
   }
   const written = await fs.stat(real);
+  // The repository's view of this folder changed: the explorer's change marks and
+  // the panel's status must not be answered from a memo of the world before the
+  // write. Every writer of a project file goes through here — the editor's save,
+  // the desktop's save — so the memo is dropped once, at the source.
+  invalidateGitChangesCache(directory);
   return {
     ok: true,
     mtimeMs: written.mtimeMs,

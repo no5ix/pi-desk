@@ -21,11 +21,65 @@ const GIT_STATUS_MAX_BUFFER = 8 * 1024 * 1024;
 const GIT_TIMEOUT_MAX_BUFFER = GIT_STATUS_MAX_BUFFER;
 
 /**
- * One bounded `git` run, the app's only one: argv only (never a shell), `LC_ALL=C`
- * so the parsed output is the same in every user locale, and a timeout, so no panel
- * ever waits on a repository that is not answering. `lib/git-log.ts` reads commits
- * through this same runner rather than opening a second git layer.
+ * How long an answer stays good.
+ *
+ * `status --porcelain --untracked-files=all` and `diff --numstat HEAD` are the
+ * two reads the explorer's change marks cost, and a repository of this size runs
+ * them in tens of milliseconds — every time the tree is opened, the project is
+ * switched, the topbar asks for the branch, and every time React runs its effect
+ * twice in development. Three panels asking in one tick is three walks of the
+ * same tree.
+ *
+ * The windows are short on purpose: the marks lag a write by at most a second,
+ * and the app invalidates the memo itself — a write through the file route, a
+ * git mutation through the panel, a worktree added — so a change the app made is
+ * visible on the next read, not a second later.
  */
+const STATUS_MEMO_MS = 1_000;
+/** A folder's repository root moves when a checkout moves, not under a hand. */
+const REPO_ROOT_MEMO_MS = 30_000;
+
+declare global {
+  var __piGitStatusMemo: Map<string, { value: GitStatusResponse; expiresAt: number }> | undefined;
+  var __piGitRepoRootMemo: Map<string, { value: string | null; expiresAt: number }> | undefined;
+}
+
+function statusMemo(): Map<string, { value: GitStatusResponse; expiresAt: number }> {
+  if (!globalThis.__piGitStatusMemo) globalThis.__piGitStatusMemo = new Map();
+  return globalThis.__piGitStatusMemo;
+}
+
+function repoRootMemo(): Map<string, { value: string | null; expiresAt: number }> {
+  if (!globalThis.__piGitRepoRootMemo) globalThis.__piGitRepoRootMemo = new Map();
+  return globalThis.__piGitRepoRootMemo;
+}
+
+/** What the memos saved, for the probes and the Debug panel. */
+export function gitChangesCacheStats(): { statusHits: number; statusReads: number; rootHits: number; rootReads: number } {
+  return { ...gitChangesCounters };
+}
+
+const gitChangesCounters = { statusHits: 0, statusReads: 0, rootHits: 0, rootReads: 0 };
+
+/**
+ * Forget the memo. `cwd` drops that folder's status; without it, everything.
+ *
+ * The app's own writes call this: the file route's PUT/DELETE/PATCH, every git
+ * mutation behind `invalidateGitWorkspace`. A change the app made is on the tree
+ * on the next read.
+ */
+export function invalidateGitChangesCache(cwd?: string): void {
+  if (!cwd) {
+    globalThis.__piGitStatusMemo = undefined;
+    globalThis.__piGitRepoRootMemo = undefined;
+    return;
+  }
+  const key = path.resolve(cwd);
+  statusMemo().delete(key);
+  repoRootMemo().delete(key);
+}
+
+/** One bounded `git` run, the app's only one. */
 export async function runGit(cwd: string, args: string[], maxBuffer = GIT_TIMEOUT_MAX_BUFFER): Promise<string> {
   const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
     timeout: GIT_TIMEOUT_MS,
@@ -35,13 +89,32 @@ export async function runGit(cwd: string, args: string[], maxBuffer = GIT_TIMEOU
   return stdout;
 }
 
-/** The repository the cwd belongs to, or null for a folder git does not know. */
+/**
+ * The repository the cwd belongs to, or null for a folder git does not know.
+ *
+ * Memoised: every entry point of this module — the status, a file's diff, blame,
+ * the history — starts by asking git for the toplevel, one process per request
+ * for an answer that moves when a checkout moves. `invalidateGitChangesCache`
+ * clears it, and the window is short enough that a checkout added outside the
+ * app is noticed.
+ */
 export async function findRepositoryRoot(cwd: string): Promise<string | null> {
-  try {
-    return (await runGit(cwd, ["rev-parse", "--show-toplevel"])).trim() || null;
-  } catch {
-    return null;
+  const key = path.resolve(cwd);
+  const memo = repoRootMemo();
+  const cached = memo.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    gitChangesCounters.rootHits += 1;
+    return cached.value;
   }
+  gitChangesCounters.rootReads += 1;
+  let root: string | null = null;
+  try {
+    root = (await runGit(cwd, ["rev-parse", "--show-toplevel"])).trim() || null;
+  } catch {
+    root = null;
+  }
+  memo.set(key, { value: root, expiresAt: Date.now() + REPO_ROOT_MEMO_MS });
+  return root;
 }
 
 function isWithinPath(parent: string, target: string): boolean {
@@ -112,7 +185,17 @@ function countUntrackedTextLines(filePath: string): number {
   }
 }
 
-export async function getGitStatus(cwd: string): Promise<GitStatusResponse> {
+export async function getGitStatus(cwd: string, options: { fresh?: boolean } = {}): Promise<GitStatusResponse> {
+  const key = path.resolve(cwd);
+  const memo = statusMemo();
+  if (options.fresh !== true) {
+    const cached = memo.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      gitChangesCounters.statusHits += 1;
+      return cached.value;
+    }
+  }
+  gitChangesCounters.statusReads += 1;
   const repositoryRoot = await findRepositoryRoot(cwd);
   if (!repositoryRoot) {
     return {
@@ -150,13 +233,17 @@ export async function getGitStatus(cwd: string): Promise<GitStatusResponse> {
     0,
   );
 
-  return {
+  const answer: GitStatusResponse = {
     isGitRepository: true,
     repositoryRoot,
     files,
     additions: trackedLineStats.additions + untrackedAdditions,
     deletions: trackedLineStats.deletions,
   };
+  // Only a read that finished is memoised: a git that timed out throws past this
+  // line, and a refused read must stay retryable.
+  memo.set(key, { value: answer, expiresAt: Date.now() + STATUS_MEMO_MS });
+  return answer;
 }
 
 function hasNullByte(content: Buffer): boolean {

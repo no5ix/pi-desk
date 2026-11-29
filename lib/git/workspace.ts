@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { isCwdAllowed } from "../file-access";
+import { invalidateGitChangesCache } from "../git-changes";
 import { GitExecutor } from "./core/git-executor";
 import { GitService } from "./git-service";
 import { inspectGitRepo } from "./repo-discovery";
@@ -119,6 +120,10 @@ function projectReposCache(): Map<string, { value: ProjectRepoEntry[]; expiresAt
 
 /** Drop cached repositories (after a worktree is added/removed, or on demand). */
 export function invalidateGitWorkspace(cwd?: string): void {
+  // The explorer's change marks read the same tree through `lib/git-changes.ts`;
+  // a git mutation that cleared the panel's caches and left the tree's status memo
+  // behind would show the old marks in a refreshed panel.
+  invalidateGitChangesCache(cwd);
   if (!cwd) {
     repoRegistry().clear();
     workspaceCache().clear();

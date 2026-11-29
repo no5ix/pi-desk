@@ -219,8 +219,11 @@ async function allowOutsideLink(linkPath: string, target: string): Promise<void>
   if (!res.ok) throw await responseError(res, "Failed to allow the linked folder");
 }
 
-async function fetchGitStatus(cwd: string): Promise<GitStatusResponse> {
+async function fetchGitStatus(cwd: string, fresh = false): Promise<GitStatusResponse> {
   const params = new URLSearchParams({ cwd });
+  // The reader's refresh is a fresh look; a mount takes the answer the server
+  // read a moment ago (see `STATUS_MEMO_MS` in `lib/git-changes.ts`).
+  if (fresh) params.set("fresh", "1");
   // Same queue as the listing: a starved git status is a change list that never arrives,
   // so it gets the same deadline rather than an empty "no changes" group.
   const res = await fetchWithDeadline(`/api/git/status?${params.toString()}`, PANEL_READ_TIMEOUT_MS);
@@ -1073,6 +1076,10 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [searchExpanded, setSearchExpanded] = useState<Set<string>>(new Set());
   const searchInputRef = useRef<HTMLInputElement>(null);
   const prevCwdRef = useRef<string | null>(null);
+  /** The last refresh bumps the tree answered: a bump is a refresh, a mount is not. */
+  const prevRefreshKeysRef = useRef<string>(`${refreshKey}|${treeRefreshKey}`);
+  /** The same, for the git status read. */
+  const prevStatusBumpRef = useRef<string>(`${refreshKey}|${treeRefreshKey}`);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const refreshToken = `${refreshKey ?? 0}:${treeRefreshKey}`;
   const uploadBusy = uploadPhase !== "idle";
@@ -1606,26 +1613,63 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       setUploadError(null);
     }
 
+    // A refresh bump is a refresh: the reader, a write, or a git event asked for
+    // a fresh look, and that stays a forced read. Opening the tree is not.
+    const refreshKeys = `${refreshKey}|${treeRefreshKey}`;
+    const bumped = prevRefreshKeysRef.current !== refreshKeys;
+    prevRefreshKeysRef.current = refreshKeys;
+
     setLoading(cwdChanged);
     setError(null);
     let cancelled = false;
-    fetchEntries(cwd, showHidden, true, { deadlineMessage: t("files.listTimeout") })
-      .then((entries) => { if (!cancelled) setRoots(entries); })
-      .catch((e) => {
-        if (cancelled) return;
-        // A listing that hit its deadline is a request the browser never sent, not an
-        // empty folder: the panel says the list is slow and offers the retry, in the
-        // reader's own words. `files.noFiles` is left for a folder that really is empty.
-        setError(isRequestTimeout(e) ? t("files.listTimeout") : errorMessage(e));
-      })
-      .finally(() => { if (!cancelled) setLoading(false); });
+    const deadlineMessage = t("files.listTimeout");
+    if (bumped) {
+      fetchEntries(cwd, showHidden, true, { deadlineMessage })
+        .then((entries) => { if (!cancelled) { setRoots(entries); setError(null); } })
+        .catch((e) => { if (!cancelled) setError(isRequestTimeout(e) ? deadlineMessage : errorMessage(e)); })
+        .finally(() => { if (!cancelled) setLoading(false); });
+      return () => { cancelled = true; };
+    }
+
+    /**
+     * A mount reuses a listing that is still valid, then converges.
+     *
+     * The tree used to force the root listing on every mount, so opening the
+     * Files panel, switching project, switching session, or flipping the hidden
+     * switch paid a directory read plus `git check-ignore` and `git ls-files`
+     * before its first row — for a folder the cache had listed seconds ago. The
+     * cache answers 15 s of re-openings, so a mount now paints from it and asks
+     * for a fresh photograph in the same tick. The forced read retires the answer
+     * that was already on its way, so the newer one is what lands, and a folder
+     * that changed while the tree was closed converges without a spinner.
+     */
+    const apply = (entries: FileNode[]) => {
+      if (cancelled) return;
+      setRoots(entries);
+      setError(null);
+      setLoading(false);
+    };
+    const fail = (e: unknown) => {
+      if (cancelled) return;
+      // A listing that hit its deadline is a request the browser never sent, not an
+      // empty folder: the panel says the list is slow and offers the retry, in the
+      // reader's own words. `files.noFiles` is left for a folder that really is empty.
+      setError(isRequestTimeout(e) ? deadlineMessage : errorMessage(e));
+      setLoading(false);
+    };
+    fetchEntries(cwd, showHidden, false, { deadlineMessage }).then(apply, fail);
+    void fetchEntries(cwd, showHidden, true, { deadlineMessage }).then(apply, () => undefined);
     return () => { cancelled = true; };
   }, [cwd, refreshKey, treeRefreshKey, showHidden, t]);
 
   useEffect(() => {
     let cancelled = false;
-    fetchGitStatus(cwd)
+    // A refresh bump is a fresh look; a mount takes the status the server read a
+    // moment ago. Two panels that open in one tick — the tree and the topbar —
+    // cost one `status --porcelain` and one `diff --numstat`, not two of each.
+    fetchGitStatus(cwd, prevStatusBumpRef.current !== `${refreshKey}|${treeRefreshKey}`)
       .then((status) => {
+        prevStatusBumpRef.current = `${refreshKey}|${treeRefreshKey}`;
         if (!cancelled) {
           setGitFiles(status.isGitRepository ? status.files : []);
           setGitLineStats(status.isGitRepository

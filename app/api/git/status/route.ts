@@ -29,7 +29,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
-    return NextResponse.json(await getGitStatus(cwd));
+    // `?fresh=1` is the tree's refresh: the reader asked for a fresh look, so the
+    // short memo of the last second is not an answer to that request.
+    const fresh = request.nextUrl.searchParams.get("fresh") === "1";
+    return NextResponse.json(await getGitStatus(cwd, { fresh }));
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
   }

@@ -28,10 +28,16 @@ test("every listing goes through the cache, and the raw request lives in one pla
     "the tree's one raw listing carries the panel deadline");
 });
 
-test("the tree's refresh asks again; the opening pair is one request", async () => {
+test("the tree's refresh asks again; a mount paints from the cache and converges", async () => {
   const explorer = await read("./FileExplorer.tsx");
-  assert.match(explorer, /fetchEntries\(cwd, showHidden, true, \{ deadlineMessage: t\("files\.listTimeout"\) \}\)/,
-    "the root listing runs force: the cache window never hides a refresh, and the development double effect joins one request");
+  assert.match(explorer, /if \(bumped\) \{[\s\S]*?fetchEntries\(cwd, showHidden, true, \{ deadlineMessage \}\)/,
+    "a refresh bump — the reader's, a write's, a git event's — is a forced read: the cache window never hides a refresh");
+  assert.match(explorer, /const refreshKeys = `\$\{refreshKey\}\|\$\{treeRefreshKey\}`;/,
+    "the bump is what tells a refresh from an opening");
+  assert.match(explorer, /fetchEntries\(cwd, showHidden, false, \{ deadlineMessage \}\)\.then\(apply, fail\);/,
+    "an opening takes the listing the cache already has: a project, a session, a panel tab, a hidden-switch flip");
+  assert.match(explorer, /void fetchEntries\(cwd, showHidden, true, \{ deadlineMessage \}\)\.then\(apply, \(\) => undefined\);/,
+    "and asks for a fresh photograph in the same tick, so a folder changed while the tree was closed converges — and the forced read retires the answer that was on its way");
 });
 
 test("a folder's children are prefetched, within a bound", async () => {
