@@ -16328,12 +16328,27 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text);
 }
 
-/* a context menu: the application's menu surface, given the panel's width */
+/* a context menu: the application's menu surface, given the panel's width.
+   These two are drawn **inside** the Git panel, so 70 orders them against their own
+   panel's siblings and nothing more. */
 .git-menu,
-.file-tree-menu,
-.app-popover-menu {
+.file-tree-menu {
   position: fixed;
   z-index: 70;
+  width: 244px;
+  overflow-y: auto;
+}
+/* The anchored menus (the tab bar's `+`, the file list's `Open Project/Folder`) are
+   portalled to `document.body`, so they are siblings of the panel columns and share the
+   page's stacking order: the right panel is `z-index: 100` from 960px up
+   (`.right-panel-container`) and the sidebar is 200. On the 70 these two menus painted
+   *under* the very panel that opened them — the menu was on screen, every row was
+   unreachable, and the buttons that call the real work (a terminal, a temp file, a
+   project) did nothing. They wear the app's popover layer, the one the notice shelf and
+   the other window-level menus use, under the dialog layer. */
+.app-popover-menu {
+  position: fixed;
+  z-index: var(--z-popover);
   width: 244px;
   overflow-y: auto;
 }

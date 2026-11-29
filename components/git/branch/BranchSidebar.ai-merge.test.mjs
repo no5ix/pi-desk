@@ -18,6 +18,7 @@ const appShell = readFileSync(new URL("../../AppShell.tsx", import.meta.url), "u
 const commands = readFileSync(new URL("../../../lib/git/commands.ts", import.meta.url), "utf8");
 const gitService = readFileSync(new URL("../../../lib/git/git-service.ts", import.meta.url), "utf8");
 const plan = readFileSync(new URL("../../../lib/ai-merge.ts", import.meta.url), "utf8");
+const session = readFileSync(new URL("../../../lib/ai-merge-session.ts", import.meta.url), "utf8");
 const pack = readFileSync(new URL("../../../lib/i18n/locale-plugins.ts", import.meta.url), "utf8");
 
 function slice(source, start, end, label) {
@@ -58,53 +59,84 @@ test("the ask travels up: BranchSidebar → GitPanel (with the repository) → A
   assert.match(commands, /async mergeBranchForAgent\(params, context\) \{[\s\S]*?return context\.git\.mergeWithAgentHandoff\(refName\(params, "branch"\)\);/, "the command runs the service method, and knows nothing about sessions");
 });
 
-test("git's four answers, and the one session they can earn", () => {
+test("git's answers, the push a clean merge earns, and the one session a conflict earns", () => {
   const handler = slice(appShell, "const handleAiMerge = useCallback", "// ── the tab bar's `+`", "the shell's handler");
   assert.match(handler, /planAiMerge\(\{ outcome, displayRef, cwd, t: translate \}\)/, "the decision is `lib/ai-merge.ts`'s, not a branch in the JSX");
-  assert.match(handler, /if \(plan\.notice\.kind === "success"\) appNotify\.success/, "a clean merge is a notice");
-  assert.match(handler, /else if \(plan\.notice\.kind === "warning"\) appNotify\.warning/, "a refused merge is git's own words");
-  assert.match(handler, /if \(!plan\.session\) return;/, "and neither of them starts a session");
-  assert.match(handler, /handleNewSession\(`ai-merge-\$\{Date\.now\(\)\}`, plan\.session\.cwd, "project"\);/, "one session, in the project the merge belongs to");
-  assert.match(handler, /setPendingAutoPrompt\(\{ cwd: plan\.session\.cwd, text: plan\.session\.prompt \}\);/, "prompted to resolve, verify, commit, push");
-  assert.ok(handler.indexOf('if (!plan.session) return;') < handler.indexOf("handleNewSession("),
-    "the session is the last thing, and only a plan that needs one gets one");
-  assert.doesNotMatch(handler.slice(0, handler.indexOf('if (!plan.session) return;')), /handleNewSession|setPendingAutoPrompt/, "a clean merge and a refused one are notices, nothing more");
+  assert.match(handler, /if \(notice\.kind === "success"\) appNotify\.success/, "a clean merge is a notice");
+  assert.match(handler, /else if \(notice\.kind === "warning"\) appNotify\.warning/, "a refused merge is the refusal's own words");
 
-  // The prompt reaches the composer the same way a quoted selection does: the
-  // new session mounts, takes the prompt once, and the shell lets go of it.
-  const chat = slice(appShell, "initialPrompt={pendingQuotePrompt?.sessionId", "onInitialPromptConsumed", "the prompt's route into the new session");
-  assert.match(chat, /selectedSession === null && pendingAutoPrompt\?\.cwd === effectiveNewSessionCwd[\s\S]*?\? pendingAutoPrompt\?\.text/, "only the new session in that project takes it, and only once");
-  assert.match(appShell, /setPendingAutoPrompt\(null\);/, "and it is cleared when consumed, so a reload does not send it twice");
+  // A clean merge: git made the commit, so the shell writes none, and the last
+  // step of the repository's own workflow is the push the plan names.
+  assert.match(handler, /if \(plan\.push\) \{[\s\S]*?const pushError = await pushMergedBranch\(cwd, branch\);[\s\S]*?notify\(planAiMergePush\(\{ plan, pushError \}\)\)/,
+    "the merged branch is pushed, and a refused push is reported as a merge that succeeded locally");
+  assert.match(handler, /if \(!upstream\) \{[\s\S]*?translate\("git\.aiMergeNoRemote"/, "a branch with no upstream is named, not pushed into a remote nobody set up");
+  assert.doesNotMatch(handler, /commitChanges|amendCommit/, "the shell never writes a commit git already made");
 
-  // The pure part: four shapes, and the conflicted one is the only one with a session.
-  assert.match(plan, /kind: "merged" \| "upToDate" \| "conflicts" \| "failed"/, "the four answers");
-  assert.match(plan, /export function isAlreadyUpToDate\(message: string\): boolean/, "git's \"Already up to date.\" is named as that, not reported as a merge commit");
-  assert.match(plan, /if \(outcome\.status === "failed"\) \{[\s\S]*?session: null,/, "a refused merge starts nothing: there is no merge in progress to finish");
-  assert.match(plan, /if \(outcome\.status === "merged"\) \{[\s\S]*?session: null,/, "a clean merge starts nothing");
+  // A conflicted merge: the session is created on the server, by id, and the
+  // prompt goes to that id. The composer's pending auto-prompt could not answer
+  // for itself — a prompt that never reached a composer left no session, no
+  // error, and a merge in progress with nobody named to finish it.
+  assert.match(handler, /if \(!plan\.session\) return;/, "only a plan that needs a reader gets one");
+  assert.match(handler, /const created = await createAiMergeSession\(plan\.session\.cwd\);/, "the session is created in the project the merge belongs to, and the answer is its id");
+  assert.match(handler, /if \(!created\.ok\) \{[\s\S]*?translate\("git\.aiMergeSessionFailed"[\s\S]*?created\.message/, "a session that cannot start is said, with the merge state it leaves behind");
+  assert.match(handler, /void handleOpenSession\(created\.sessionId\);/, "the session is opened, so the merge is watched where the work happens");
+  assert.match(handler, /void sendAiMergePrompt\(created\.sessionId, plan\.session\.prompt,[\s\S]*?translate\("git\.aiMergeSessionFailed"/, "a prompt the server refused is reported, not swallowed");
+  assert.match(handler, /translate\("git\.aiMergeStarted"/, "and the running session is named");
+  assert.doesNotMatch(handler, /setPendingAutoPrompt|handleNewSession\(`ai-merge/, "the composer's pending prompt is retired: it was the step that failed in silence");
+
+  // The service half. The tool loadout is the full preset: a chat-only session
+  // can read a conflict and change nothing.
+  assert.match(session, /toolNames: PRESET_FULL/, "the merge session gets the shell and the file tools");
+  assert.match(session, /type: "ensure_session"/, "the runtime is created first, so a no-model / no-credentials failure answers before any prompt is sent");
+  assert.match(session, /export async function pushMergedBranch\(cwd: string, branch: string\)/, "the push goes through the app's own Git endpoint, as the branch menu's Push does");
+  assert.match(session, /if \(!response\.ok \|\| !body\.sessionId\)/, "a session the server refused is a message, not an undefined id");
+
+  // The pure part: the answers, and which ones earn a session and which a push.
+  assert.match(plan, /"merged"\s*\|\s*"fastForward"\s*\|\s*"upToDate"\s*\|\s*"conflicts"\s*\|\s*"failed"/, "the answers");
+  assert.match(plan, /export function isAlreadyUpToDate\(message: string\): boolean/, "git's already-up-to-date answer is named as that, not reported as a merge commit");
+  assert.match(plan, /if \(outcome\.status === "failed"\) \{[\s\S]*?session: null,[\s\S]*?push: null,/, "a refused merge starts nothing and pushes nothing: there is no merge in progress to finish");
+  assert.match(plan, /export function planAiMergePush\(/, "the push's outcome is the pure module's too, so its wording is testable");
   assert.match(plan, /export function formatConflictList\(conflicts: readonly string\[\]\): string/, "the conflicted paths become the prompt's list");
   assert.match(plan, /if \(conflicts\.length === 0\) return "- \(see `git status`\)"/, "and an empty list still points the reader at git status — a rename/delete conflict has no both-sides path to name");
 });
-
-test("git runs a plain merge, and leaves a conflicted one mid-merge", () => {
+test("git runs a plain merge, refuses the states it must not enter, and leaves a conflicted one mid-merge", () => {
   const service = slice(gitService, "async mergeWithAgentHandoff(branchName: string)", "async rebase(onto: string)", "the service method");
   assert.match(service, /this\.execGit\(\["merge", "--no-edit", branchName\]\)/, "git's own merge, non-interactive (a server has no editor for the message)");
-  assert.match(service, /return \{ status: "merged", currentBranch, targetBranch: branchName, conflicts: \[\], message: output\.trim\(\) \}/, "git's words come back, so \"Already up to date.\" is distinguishable");
+  assert.match(service, /status: "merged",[\s\S]*?mergeCommit,[\s\S]*?upstream,/, "git's words, the commit it made, and the upstream to push to come back");
+
+  // The pre-flight. The old code ran git, then asked "is `MERGE_HEAD` present?"
+  // to tell a conflicted merge from a refused one — and a merge that was **already
+  // in progress** answers yes, so the app opened a session prompted to finish
+  // "the merge git just started" inside a merge it did not start.
+  assert.match(service, /const mergeState = await this\.getMergeState\(\)[\s\S]*?if \(mergeState\.isMerging\)[\s\S]*?refused\("mergeInProgress"/, "a merge in progress is refused by name, before git runs");
+  assert.match(service, /if \(rebaseState\.isRebasing\)[\s\S]*?refused\("rebaseInProgress"/, "a rebase in progress owns the checkout");
+  assert.match(service, /if \(cherryPick\.isCherryPicking\)[\s\S]*?refused\("cherryPickInProgress"/, "so does a cherry-pick");
+  assert.match(service, /if \(!currentBranch\) \{[\s\S]*?refused\("detachedHead"/, "a detached HEAD has no branch to merge into");
+  assert.match(service, /"rev-parse", "--verify", "--quiet"[\s\S]*?refused\("refGone"/, "a source branch that is gone is named as gone, not as a merge that failed");
+  assert.match(service, /const dirty = await this\.hasTrackedChanges\(\)[\s\S]*?refused\("uncommittedChanges"/, "uncommitted work is the named reason, and is never touched");
+  assert.match(service, /"diff", "--quiet"[\s\S]*?"diff", "--cached", "--quiet"/, "tracked changes only: untracked files do not block a merge");
+  assert.doesNotMatch(service, /merge --abort|mergeAbort|reset --hard/, "nothing is discarded, and nothing is aborted behind the reader's back");
+
+  // After the merge: the commit is verified, not taken on trust.
+  assert.match(service, /headMergeCommit\(\)[\s\S]*?"rev-list", "--parents"/, "a merge commit is two parents; a fast-forward made none, and the notice says which");
   assert.match(service, /const merging = await this\.getMergeState\(\)\.catch/, "a non-zero exit is classified by `MERGE_HEAD`, not guessed from the message");
-  assert.match(service, /if \(!merging\.isMerging\) \{\s*return \{ status: "failed"/, "refused: nothing left behind for anyone to finish");
+  assert.match(service, /if \(!merging\.isMerging\) \{\s*return refused\("other", message\);/, "refused after all: nothing left behind for anyone to finish");
   assert.match(service, /const conflicts = await this\.getConflictFiles\(\)\.catch\(\(\) => \[\]\);[\s\S]*?status: "conflicts"/, "conflicted: the paths, and the checkout exactly where git stopped it");
-  assert.doesNotMatch(service, /mergeAbort|merge --abort/, "nothing is aborted behind the reader's back — the mid-merge state is the whole point of the handoff");
   assert.match(gitService, /async getConflictFiles\(\): Promise<string\[\]> \{[\s\S]{0,200}"--diff-filter=U"/, "the paths come from the unmerged index (`git diff --diff-filter=U`), which names a rename/delete conflict by a path");
 });
-
 test("the prompt is the contract with the reader that finishes the merge", () => {
+  // The prompt is what the app hands the session, so its content is the contract:
+  // the state to read, all three sides, the repository's own checks, the commit,
+  // the push, and the prohibitions. It travels with the rest of the Git UI, so
+  // every locale pack carries it.
   const prompts = pack.match(/"git\.aiMergePrompt": ".*",\n/g) ?? [];
   assert.equal(prompts.length, 3, `one prompt per locale pack, got ${prompts.length}`);
   const en = prompts[0];
   for (const phrase of [
     "git merge --no-edit",
     "git status --short",
-    "git show :2:<path>",
     "git diff --diff-filter=U",
+    "git show :1:<path>",
     "git add",
     "git commit",
     "git push",
@@ -114,9 +146,28 @@ test("the prompt is the contract with the reader that finishes the merge", () =>
   }
   assert.match(en, /never leave a conflict marker/i, "no conflict marker may survive");
   assert.match(en, /typecheck, lint, the focused tests/, "verify with the repository's own checks");
-  assert.doesNotMatch(en, /git merge --abort/, "the session is told to finish the merge, never to throw it away");
-  for (const key of ["git.branchAiMerge", "git.branchAiMergeTitle", "git.aiMergeMerged", "git.aiMergeUpToDate", "git.aiMergeConflicts", "git.aiMergeFailed"]) {
+  assert.match(en, /MERGE_HEAD` exists/, "the reader is told the repository is mid-merge, by the file that says so");
+  assert.ok(en.includes("never `git merge --abort`"), "the session is told to finish the merge, never to throw it away");
+  assert.match(en, /[Pp]ush the branch/, "and to push, the repository's last step");
+  assert.match(en, /[Ff]orce-push/, "and never to force-push");
+  assert.match(en, /Report at the end/, "and to report what it did, checks and results included");
+  for (const key of [
+    "git.branchAiMerge",
+    "git.branchAiMergeTitle",
+    "git.aiMergeMerged",
+    "git.aiMergeMergedCommit",
+    "git.aiMergeFastForward",
+    "git.aiMergeUpToDate",
+    "git.aiMergeConflicts",
+    "git.aiMergeFailed",
+    "git.aiMergePushed",
+    "git.aiMergePushFailed",
+    "git.aiMergeNoRemote",
+    "git.aiMergeStarted",
+    "git.aiMergeSessionFailed",
+  ]) {
     const count = (pack.match(new RegExp(`"${key}":`, "g")) ?? []).length;
     assert.equal(count, 3, `${key} is in every locale pack`);
   }
 });
+

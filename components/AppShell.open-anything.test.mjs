@@ -37,10 +37,13 @@ test("the strip's menu offers a terminal, a file, a folder and a temp file", () 
     "the terminal row opens a new shell, and only when there is a project to open one in (a chat has no shell)");
   assert.match(items, /if \(!isChat\) \{[\s\S]*?id: "open-file",[\s\S]*?id: "open-folder",/,
     "a chat's menu carries neither the file row nor the folder row: the chat's own guards refuse them");
-  // The desktop app is the only one with an OS open panel. The web's row is not
-  // hidden (a hidden row is a missing feature with no explanation): it says who
-  // has the panel, in the app's words.
-  assert.match(items, /title: desktopMode \? undefined : translate\("tabBar\.openFileNeedsDesktop"\)/, "the web's Open File row names the desktop app");
+  // The desktop app is the only one with an OS open panel that answers with a
+  // path. The web's row is not hidden (a hidden row is a missing feature with no
+  // explanation) and not left clickable (a clickable row whose click answers "the
+  // desktop app does this" reads as a broken button): it is disabled, and the row
+  // itself says who has the panel and what the row does where it exists.
+  assert.match(items, /disabled: !desktopMode,[\s\S]*?title: desktopMode \? translate\("tabBar\.openFileTitle"\) : translate\("tabBar\.openFileNeedsDesktop"\)/,
+    "the web's Open File row is disabled, and names the desktop app on the row");
   assert.match(items, /handleOpenFolderFromComputer\(\{ newTab: !desktopMode \}\)/, "the web opens the project in a tab of its own; the desktop replaces this one");
   assert.match(items, /id: "new-temp",[\s\S]*?onSelect: handleNewUntitledFile/, "the temp file is the menu's last row");
   assert.match(appShell, /setWebFolder\(\{ newTab: options\.newTab === true \}\)/, "the web's folder window remembers which gesture opened it");
@@ -59,7 +62,17 @@ test("a temp file is created un-named, edited, and written where the OS panel po
   assert.match(save, /if \(!destPath\) return false;/, "a cancel keeps the buffer — a document that empties itself is a lost afternoon");
   assert.match(save, /setFileTabs\(\(prev\) => prev\.filter\(\(item\) => item\.id !== tabId\)\);[\s\S]*?handleOpenFile\(destPath, getFileName\(destPath\) \|\| destPath, \{ modeHint: "edit" \}\);/,
     "the temp tab becomes the file tab for the file that now exists");
-  assert.match(save, /if \(!desktopMode\) \{[\s\S]*?saveTextThroughBrowser\(tab\.label, buffer\);/, "the web has no OS panel: a download, said plainly");
+  // The web, in the order the browser allows: a handle the save panel already
+  // gave this tab writes with no dialog; `showSaveFilePicker` is the OS panel
+  // where it exists (Chromium); the download is the fallback (Safari, Firefox),
+  // and the notice says which happened.
+  assert.match(save, /if \(!desktopMode\) \{[\s\S]*?recallWebSaveHandle\(tabId\)[\s\S]*?await writeWithHandle\(chosen, buffer\)/,
+    "the web's second save writes through the handle the panel gave — no dialog, the file the user chose");
+  assert.match(save, /supportsNativeSaveDialog\(\)[\s\S]*?pickNativeSaveTarget\(tab\.label\)/, "the web's first save opens the OS save panel where the browser has one");
+  assert.match(save, /if \(!target\) return false;/, "a cancelled panel keeps the buffer on the web too");
+  assert.match(save, /rememberWebSaveHandle\(tabId, target\.handle\);[\s\S]*?\{ \.\.\.(item|tab), label: target\.fileName \}/,
+    "the tab takes the name the user chose, so it reads as that file");
+  assert.match(save, /saveTextThroughBrowser\(tab\.label, buffer\);/, "and where no picker exists, a download, said plainly");
 
   // The viewer owns the buffer. A temp tab fetches nothing, watches nothing,
   // auto-saves nothing, and is editable with no path and no extension.
@@ -97,11 +110,20 @@ test("a picked file is authorized by the desktop route, not by the panel's say-s
 });
 
 test("a picked folder becomes the project the file list shows, per platform", () => {
-  const adopt = block("const adoptProjectFolder = useCallback", "const handleOpenFolderFromComputer", "adopting a folder");
+  const adopt = block("const adoptProjectFolder = useCallback", "const handleSelectKnownProject", "adopting a folder");
   assert.match(adopt, /const archivedRoot = archivedProjectRootFor\(cwd, sessionCatalog\);\n\s*if \(archivedRoot\) restoreProjectRoot\(archivedRoot\);/, "the sidebar's archived-project rule, first: opening a folder that was archived brings it back");
+  assert.match(adopt, /setAddedProjectRoots\(\(list\) => upsertAddedProject\(list, cwd\)\);/, "a folder the user chose is remembered: the sidebar's projects come from the sessions on disk, and this gesture creates none, so the folder vanished on the next restart");
   assert.match(adopt, /window\.open\(buildProjectTabUrl\(cwd\), "_blank", "noopener,noreferrer"\);/, "the web opens a tab per project");
   assert.match(adopt, /handleNewSession\(`project-\$\{Date\.now\(\)\}`, cwd, "project"\);/, "the desktop swaps this project in place, with a clean task");
   assert.match(adopt, /setFileTreeOpen\(true\);\n\s*setRightPanelOpen\(true\);/, "with the file list, which is the point of the gesture");
+
+  // A project row is not trusted on the menu's say-so: a folder that was moved,
+  // deleted, or that macOS TCC has since refused is reported, and pruned.
+  const known = block("const handleSelectKnownProject = useCallback", "const tabOpenMenuItems", "a project row");
+  assert.match(known, /const picked = await chooseProjectDirectory\(root\);/, "the same /api/cwd/validate probe the pickers use, before anything switches");
+  assert.match(known, /setAddedProjectRoots\(\(list\) => removeAddedProject\(list, root\)\);/, "a folder that is gone leaves the list");
+  assert.match(known, /translate\("files\.projectUnavailable"/, "and the user is told, with the reason");
+  assert.match(known, /adoptProjectFolder\(picked\.cwd\);/, "the validated path is what is adopted, not the row's string");
 
   const pick = block("const handleOpenFolderFromComputer = useCallback", "const handleWebFolderSelect", "the folder pick");
   assert.match(pick, /selectProjectDirectoryNative\(projectPickerStartCwd, ""\)/, "desktop: the OS panel, then /api/cwd/validate — nothing is adopted on the panel's authority");
@@ -127,10 +149,18 @@ test("the file list's row asks for a project, and carries the tree's own switch"
   const items = block("const filesProjectMenuItems = useMemo", "]);", "the file list's menu");
   assert.match(items, /translate\("files\.openFolderMenu"\)/, "Open Folder");
   assert.match(items, /heading: translate\("files\.projectsMenu"\)/, "then the projects, under a caption");
-  assert.match(items, /\.\.\.availableProjectRoots\.map\(\(root\) => \(\{/, "one row per project the app knows");
+  assert.match(items, /\.\.\.projectMenuRoots\.map\(\(root\) => \(\{/, "one row per project the app knows");
+  assert.match(items, /label: getProjectDisplayName\(root, projectMenuRoots\)/, "named against the whole merged list, so two worktrees of one repo read apart");
+  assert.match(items, /title: root,/, "and the canonical path is the row's tooltip: the name is never the identity");
   assert.match(items, /checked: root === workbenchCwd/, "the current project carries the check");
-  assert.match(items, /onSelect: \(\) => adoptProjectFolder\(root\)/, "and a row replaces the folder this list shows");
+  assert.match(items, /onSelect: \(\) => void handleSelectKnownProject\(root\)/, "a row validates the folder, then replaces the folder this list shows");
   assert.match(items, /label: translate\("files\.showGenerated"\),\n\s*checked: fileTreeShowGenerated/, "the generated-folders switch rides in the menu, where the tree's own choices live");
+
+  // The list itself: active, added (persisted), session-derived — deduped by path.
+  const roots = block("const projectMenuRoots = useMemo", "const filesProjectMenuItems", "the merged project list");
+  assert.match(roots, /mergeProjectRoots\(\n\s*workbenchCwd \? \[workbenchCwd\] : \[\],\n\s*addedProjectRoots,\n\s*availableProjectRoots,/, "the active folder leads, then the folders the user opened, then the projects the sidebar knows");
+  assert.match(appShell, /useState<string\[\]>\(\(\) => readAddedProjects\(\)\)/, "the added list is read on the first render, so a restart keeps it");
+  assert.match(appShell, /writeAddedProjects\(addedProjectRoots\);/, "and written whenever it changes");
 
   const toolbar = block('<div className="context-panel-files-toolbar">', "sidebar.uploadFilesTitle", "the file list's toolbar");
   assert.match(toolbar, /translate\("files\.openProjectFolder"\)/, "the eye button became the Open Project/Folder button");

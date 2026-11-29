@@ -1255,6 +1255,80 @@ uninitialized `const`). The toggle also raises a phone's keyboard through
 独立 Config 入口、发送按钮与输入框底部圆角同心、顶部操作靠右，以及运行时 home
 解析必须保留；拆出的上游组件要接入这些规则，不能用旧组件替换上游功能。
 
+## Anchored menus: the tab bar's `+`, and the file list's `Open Project/Folder`
+
+- **The layer is the whole story.** `AppPopoverMenu` is portalled to
+  `document.body`, so it is a sibling of the panel columns and shares the page's
+  stacking order: the right panel is `z-index: 100` from 960px up
+  (`.right-panel-container`) and the sidebar is 200. `.app-popover-menu` therefore
+  wears `var(--z-popover)` (650), the layer the notice shelf and the other
+  window-level menus use. It used to share the Git context menus' rule and their
+  `z-index: 70` — a number that only orders a menu *inside* a panel's own
+  stacking context, which is where `.git-menu` and `.file-tree-menu` are drawn.
+  Out on the body, both menus painted **under** the panel that opened them: the
+  menu was on screen, every row unreachable, and the buttons that call the real
+  work (a terminal, a temp file, a project) did nothing. `e2e/popover-menu-layer.mjs`
+  measures it with a hit-test at a row's centre and a demoted pass that puts 70
+  back, so the check is known to see the bug.
+- **One surface, one width, one motion.** `.app-menu` palette, `.app-popover-menu`
+  placement (`position: fixed`, `width: 244px` as the floor), the
+  `native-popover`/`is-closing` pair from `hooks/usePopTransition.ts`, and
+  `useMenuNavigation` for arrows, Home/End, Escape and initial focus. The box
+  takes the width the placement was computed with (`width={menu.width}`) — a menu
+  placed for 292px and painted at 244px leaves its rows' hints floating.
+- **The `+`'s rows** (`tabOpenMenuItems` in `components/AppShell.tsx`): Open
+  Terminal (only with a project, and never in a chat, which has no shell), Open
+  File, Open Folder, New Temp File. A chat carries neither the file row nor the
+  folder row — its own guards refuse them.
+- **A browser cannot answer with a path, so the web's Open File row is disabled,
+  with the reason on the row** (`tabBar.openFileNeedsDesktop`) and what the row
+  does where it exists (`tabBar.openFileTitle`). A hidden row is a missing
+  feature with no explanation; a clickable row that answers "the desktop app does
+  this" after the click reads as a broken button. Open Folder stays enabled,
+  because the app's own folder window answers with a server-validated path.
+- **A temp file is a tab with no path** (`lib/untitled-tab.ts`, the `untitled`
+  tab kind): numbered past every temp tab *by id* (the label is translated, so
+  counting labels would reuse a name), editable at once, no fetch, no watcher, no
+  auto-save. `Cmd/S` goes to the shell, which owns the tabs. Desktop: the OS
+  **save** panel, then the native write, then the temp tab becomes the file tab.
+  Web (`lib/browser-save.ts`): a handle the panel already gave this tab writes
+  with no dialog; `showSaveFilePicker` is the OS panel where the browser has one
+  (Chromium) and the tab takes the chosen name; where there is no picker
+  (Safari, Firefox) it is a download and the notice says so. A cancel keeps the
+  buffer dirty, on every platform. The browser never reports the chosen folder,
+  so the tab's label is the file name, never a path.
+- **The file list's toolbar button is `Open Project/Folder`**, not the
+  generated-folders eye: `Open Folder`, the projects the app knows under a
+  caption, the separator, and the tree's own generated-folders switch. The
+  current project carries the check; the row's tooltip is the full path, because
+  the path is the identity and a workspace of linked worktrees is a list of rows
+  whose visible names are identical.
+- **The project list is state, not a derived view** (`lib/added-projects.ts`).
+  The sidebar's projects come from the sessions on disk, and `Open Folder`
+  creates no session — so a folder adopted through this menu was gone on the next
+  restart. The added folders are kept in `localStorage` (`pi-web:added-projects`),
+  keyed by `projectKey()` (the canonical path, never the display name), capped at
+  24, newest first, merged with the active folder and the sidebar's roots
+  (`projectMenuRoots`). A row is a memory, not an authority:
+  `handleSelectKnownProject` validates the folder through `/api/cwd/validate`
+  before anything switches, prunes it from the list when it is gone, and says so
+  (`files.projectUnavailable`).
+- **Files.** `components/AppPopoverMenu.tsx`, `hooks/useAnchoredMenu.ts`,
+  `hooks/usePopTransition.ts`, `lib/menu-placement.ts`,
+  `lib/composer-panel-placement.ts`, `lib/untitled-tab.ts`, `lib/browser-save.ts`,
+  `lib/added-projects.ts`, `lib/project-directory-pick.ts`,
+  `app/api/desktop/open-path/route.ts`, the `tabOpenMenuItems` /
+  `filesProjectMenuItems` / `adoptProjectFolder` / `handleSelectKnownProject`
+  blocks of `components/AppShell.tsx`, `.app-popover-menu*` in
+  `app/native-theme.css`.
+- **Checks.** `e2e/popover-menu-layer.mjs` (the layer, the width, the pop, the
+  hit-test, the demoted pass), `components/TabBar.open-menu.test.mjs` (the
+  surface, the shared width, the popover layer in the sheet),
+  `components/AppShell.open-anything.test.mjs` (the rows, the temp file's save on
+  both platforms, the project menu, the prune), `lib/untitled-tab.test.mjs`,
+  `app/api/desktop/open-path/route.test.mjs`,
+  `node --test scripts/ui-menu-consistency.test.mjs`.
+
 ## 输入框单按钮与待发送队列
 
 - 输入框只保留一个圆形主操作：空闲时发送；运行中且草稿为空时停止（方块）；运行中有文字或附件时，点击或发送快捷键都加入“完成后发送”队列。不要重新引入 Steer / Follow-up 双按钮或底栏重复的 Stop。
