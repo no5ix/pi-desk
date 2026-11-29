@@ -18,7 +18,7 @@ test("project-only chrome never receives the hidden chat cwd", () => {
   assert.match(source, /cwd: isChatWorkspaceActive \? null : selectedSession\?\.cwd \?\? newSessionCwd \?\? activeCwd/);
   assert.match(source, /defaultCwd=\{isChatWorkspaceActive \? null : selectedSession\?\.cwd \?\? newSessionCwd \?\? activeCwd\}/);
   assert.match(source, /const windowTitle = isChatWorkspaceActive\s*\?\s*`\$\{topBarTitle\} - \$\{PRODUCT_NAME\}`/);
-  assert.match(source, /const showFilePanelToggle = \(!isChatWorkspaceActive \|\| Boolean\(chatFolderCwd\)\) &&/);
+  assert.match(source, /const showFilePanelToggle = isMobile || !pageOpen || rightPanelOpen;/, "the panel's way in is the topbar's control on every width; a conversation's workspace kind never removes it");
   // A chat is titled by its first message; the title guard must compare what document.title reads back.
   assert.match(source, /useEffect\(\(\) => keepDocumentTitle\(document, windowTitle\), \[windowTitle\]\)/);
   assert.doesNotMatch(source, /document\.title !== windowTitle/);
@@ -33,27 +33,30 @@ test("an unresolved initial cwd cannot leak the hidden chat path in an error", (
   assert.match(source, /\{showInitialRequestedCwd && \(/);
 });
 
-test("opening a chat closes and guards every project workbench entry point", () => {
-  assert.match(
+test("a chat is a conversation, and the right panel is not part of one", () => {
+  // Nothing about a chat closes the panel or empties it: the panel's record is its own
+  // (`lib/panel-workspace.ts`), so switching into a chat leaves the tabs, the file list,
+  // the shells, the split and the panel's folder exactly as the panel left them.
+  assert.doesNotMatch(source, /const resetPanel = \(\) =>/, "the chat-entry panel reset is gone");
+  assert.doesNotMatch(
     source,
-    /if \(!isChatWorkspaceActive\) return;\s*const resetPanel = \(\) => \{\s*setRightPanelOpen\(false\);\s*setRightPanelExpanded\(false\);\s*setFileTreeOpen\(false\);\s*setFileTabs\(\[\]\);\s*setEditorLayout\(createEditorLayout\(\)\);\s*setActiveFileTabId\(null\);\s*\};\s*resetPanel\(\);\s*[\s\S]*?return resetPanel;\s*\}, \[isChatWorkspaceActive, selectedChatSessionId\]\);/,
+    /setRightPanelOpen\(false\);\s*setRightPanelExpanded\(false\);\s*setFileTreeOpen\(false\);/,
+    "no path closes the panel and empties the file list in one breath",
   );
-  // A chat is one column of chat, not a project workbench: the split is part of what
-  // resets, so a project's two columns cannot be waiting on the other side of the switch.
-  // A chat only opens files inside its own folder; legacy chats (no folder) open none.
-  assert.match(source, /const handleOpenFile = useCallback\([\s\S]*?if \(isChatWorkspaceActive && !\(chatFolderCwd && isPathInside\(filePath, chatFolderCwd\)\)\) return;/);
-  // A chat has no shell. The tab strip's `+` asks for a new tab, so the callback carries
-  // its options; the chat's guard is the first line either way.
-  assert.match(source, /const handleOpenTerminal = useCallback\(\(cwd: string, options\?: \{ newTab\?: boolean \}\) => \{\s*if \(isChatWorkspaceActive\) return;/);
+  // The `+` menu's rows are the panel's rows, so they follow the panel's folder: a chat
+  // is not a reason to drop the shell row, the file row, or the folder row.
+  assert.match(source, /const cwd = panelCwd;\s*const items: AppPopoverMenuItem\[\] = \[\];\s*if \(cwd\) \{[\s\S]*?id: "terminal",/);
+  assert.match(source, /id: "open-file",[\s\S]*?id: "open-folder",/);
+  // A shell belongs to the panel, so it opens in the panel's folder (or the folder a
+  // sidebar row named) and the conversation's workspace kind is not a veto over it. The
+  // chat's shell policy is the server's (`lib/chat-workspace-policy.ts`).
+  assert.match(source, /const handleOpenTerminal = useCallback\(\(cwd: string, options\?: \{ newTab\?: boolean \}\) => \{[\s\S]{0,400}?if \(!cwd\) return;/);
+  // What the chat does own stays: it opens only files inside its own folder, and its
+  // artifacts are its own.
+  // The chat's own folder is its policy; the panel's folder is the panel's, and a
+  // file the panel is showing is always openable in the panel.
+  assert.match(source, /const handleOpenFile = useCallback\([\s\S]*?if \(\s*isChatWorkspaceActive\s*&& !\(chatFolderCwd && isPathInside\(filePath, chatFolderCwd\)\)\s*&& !\(panelCwd && isPathInside\(filePath, panelCwd\)\)\s*\) return;/);
   assert.match(source, /setArtifactOpener\(\(request\) => \{\s*if \(isChatWorkspaceActive\) return;/);
-  // The tab strip's `+` is a menu now (a terminal, a file, a folder, a temp
-  // file), and a chat is excluded from the three rows it cannot honour: no shell
-  // (the terminal row), and it never switches into a project (the folder row),
-  // while `handleOpenFile` refuses any path outside the chat's own folder (the
-  // file row). What is left is the temp file, which belongs to the panel and to
-  // no folder at all.
-  assert.match(source, /const isChat = isChatWorkspaceActive;[\s\S]*?if \(cwd && !isChat\) \{[\s\S]*?id: "terminal",/);
-  assert.match(source, /if \(!isChat\) \{[\s\S]*?id: "open-file",[\s\S]*?id: "open-folder",/);
 });
 
 test("chat composer and project picker cannot switch back into a project", () => {
@@ -64,16 +67,16 @@ test("chat composer and project picker cannot switch back into a project", () =>
   assert.match(source, /onProjectChange=\{selectedSession \|\| isChatWorkspaceActive \? undefined : handleProjectChangeFromComposer\}/);
 });
 
-test("a chat with a folder shows that folder in the right panel, but never a terminal", () => {
+test("the right panel shows the folder the panel owns, and a chat seeds it once", () => {
   assert.match(source, /const chatFolderCwd = isChatWorkspaceActive && selectedSession\?\.chatFolder \? selectedSession\.cwd : null;/);
-  assert.match(source, /const workbenchCwd = visibleProjectCwd \?\? chatFolderCwd;/);
-  assert.match(source, /\{workbenchCwd && \(/, "the panel's explorer column is the folder's, and stays mounted");
-  assert.match(source, /cwd=\{workbenchCwd\}\s*active=\{rightPanelOpen && fileTreeShown\}\s*onOpenFile=\{handleOpenFile\}/,
-    "a chat folder's tree is told when it is on screen, so a hidden tree lists nothing");
-  // No project, and no terminal row: the `+` menu's rows are the chat's guard, so the
-  // chat's panel is offered nothing it would refuse (no shell, no folder, no outside file).
-  assert.match(source, /if \(cwd && !isChat\) \{[\s\S]*?id: "terminal",/);
-  assert.match(source, /if \(!isChat\) \{[\s\S]*?id: "open-folder",/);
+  assert.match(source, /const \[panelCwd, setPanelCwd\] = useState<string \| null>\(null\);/, "the panel owns its folder — no conversation, no session pick moves it");
+  assert.match(source, /\{panelFolder && \(/, "the panel's explorer column is the panel's folder, and stays mounted");
+  assert.match(source, /cwd=\{panelFolder\}\s*active=\{rightPanelOpen && fileTreeShown\}\s*onOpenFile=\{handleOpenFile\}/,
+    "the panel's tree is told when it is on screen, so a hidden tree lists nothing");
+  // The conversation seeds the folder once, when the panel has none; after that only
+  // the panel's own `Open Project/Folder` (and the tab it was opened for) changes it.
+  assert.match(source, /if \(panelCwd !== null\) \{\s*panelCwdSeededRef\.current = true;\s*return;\s*\}/, "a panel that has a folder is never re-seeded");
+  assert.match(source, /panelCwdSeededRef\.current \|\| !panelWorkspaceRestored \|\| !conversationCwd\) return;/, "the seed is once, only after the record is read, and only into a panel that has no folder");
   // The composer's @ completion is off in chats, so the panel offers no @mention either.
   assert.match(source, /onAtMention=\{isChatWorkspaceActive \? undefined : handleAtMention\}/);
   assert.match(source, /onOpenFile=\{handleOpenLinkedFile\}/);

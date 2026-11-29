@@ -188,10 +188,14 @@ const EXTRACTIONS = [
   {
     name: "AppShell fork layers",
     origin: "components/AppShell.tsx",
-    // Desktop cold-start tab restore and the missing-workspace probe stay in hooks.
+    // Desktop cold-start chat memory and the missing-workspace probe stay in hooks;
+    // the right panel's own record (the fork's panel memory, read once and kept
+    // current) lives in hooks/usePanelWorkspace.ts over the record in lib/panel-workspace.ts.
     movedTo: [
       "hooks/useDesktopWorkspaceTabs.ts",
       "hooks/useWorkspaceAvailability.ts",
+      "hooks/usePanelWorkspace.ts",
+      "lib/workspace-state.ts",
     ],
     movedDefinitions: ["workspaceStatusRef"],
     absentFromOrigin: [
@@ -283,6 +287,26 @@ const EXTRACTIONS = [
 ];
 
 const FORK_FEATURES = [
+  {
+    name: "right panel is its own workspace",
+    file: "components/AppShell.tsx",
+    // Upstream's right panel follows the conversation: its tabs are saved per session,
+    // its folder is the session's cwd, a session switch and a narrow window close it,
+    // and its toggle opens a shell. The fork made the panel a workspace of its own
+    // (`lib/panel-workspace.ts`, `hooks/usePanelWorkspace.ts`) that survives a session
+    // switch, a project switch, a chat, closing the panel and a reload, with its own
+    // folder (`panelCwd`, probed before its views read it) and its own file tabs and
+    // viewer switches. A clean upstream merge resurrects the coupling silently, so the
+    // absence checks are the point of this entry.
+    markers: [
+      "const [panelCwd, setPanelCwd] = useState<string | null>(null);",
+      "const panelFolder = panelCwdReady ? panelCwd : null;",
+      "usePanelWorkspace({",
+      "const headerCompactMode = isMobile || headerCompact;",
+      "const topbarProjects = isMobile && appProjectList.length ? appProjectList : null;",
+    ],
+    forbiddenMarkers: ["const workbenchCwd =", "const resetPanel = () => {"],
+  },
   {
     name: "ChatWindow new-session header",
     file: "components/ChatWindow.tsx",

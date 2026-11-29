@@ -38,10 +38,12 @@ test("the Git tab is a tab of the bar, with the glyph and the count it is about"
 
 test("the Git tab is a tab of the repository, not a file the user can lose", async () => {
   const shell = await read("./AppShell.tsx");
-  assert.match(shell, /const GIT_PANEL_TAB_ID = "git:panel";/,
-    "one id for the view's tab, so no code path treats it as a file tab");
-  assert.match(shell, /visibleProjectCwd && !isChatWorkspaceActive\s*\?\s*\{\s*id: GIT_PANEL_TAB_ID,/,
-    "a project's bar has the tab; a chat's has no repository and never gets it");
+  assert.match(shell, /const GIT_PANEL_TAB_ID = PANEL_GIT_TAB_ID;/,
+    "one id for the view's tab, shared with the panel's record, so no code path treats it as a file tab");
+  assert.match(await read("../lib/panel-workspace.ts"), /export const PANEL_GIT_TAB_ID = "git:panel";/,
+    "the id itself is the lib's, so a restored record's `\"git:view\"` lands on the same tab");
+  assert.match(shell, /panelFolder\s*\?\s*\{\s*id: GIT_PANEL_TAB_ID,/,
+    "the panel's own folder is the gate: no folder, no repository tab; a conversation never removes one");
   assert.match(shell, /badge: changesCount,/,
     "the tab carries the working tree's changed-file count");
   assert.match(shell, /\.\.\.\(gitPanelTab \? \[gitPanelTab\] : \[\]\)\], panelTabOrder\)/,
@@ -74,7 +76,7 @@ test("switching to the Git tab and back does not read the repository again", asy
     "the view is hidden, not unmounted, while another tab is shown — and while the sidebar is closed");
   assert.match(shell, /active=\{rightPanelOpen && gitPanelOpen\}/,
     "and the kept view is told it is off screen, so a hidden view reads nothing");
-  assert.match(shell, /<GitPanel\s*key=\{visibleProjectCwd\}/,
+  assert.match(shell, /<GitPanel\s*key=\{panelFolder\}/,
     "it is remounted only when the repository changes");
 });
 

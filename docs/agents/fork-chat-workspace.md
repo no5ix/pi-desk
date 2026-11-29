@@ -39,9 +39,16 @@ returned by `/api/sessions`.
   families at a time with "Show more", and keeps the section available when
   there are no projects.
 - Chats never enter `groupByProject()`, recent projects, project pickers,
-  worktree lookup, project trust, terminals, or Scheduled's project roots. The right
-  panel is theirs only as a viewer of their own folder (see "Files on this computer").
-- `AppShell` closes and suppresses project-only chrome while a chat is active.
+  worktree lookup, project trust, `@` mentions, or Scheduled's project roots. The right
+  panel belongs to no conversation at all (see "Files on this computer"): a chat is not a
+  reason to close it, empty its tabs, or move its folder, and a chat's file links open
+  only inside the chat's own folder or the folder the panel owns.
+- `AppShell` suppresses the **conversation's** project-only chrome while a chat is
+  active: the branch chip, the worktree bar, the branch list, project trust, the `@` and
+  `!` composer modes. The panel is not conversation chrome — its own controls (the topbar
+  toggle, the strip's `×`, the backdrop, `⌘\`) are what open and close it, and a shell is
+  the panel's, in the panel's folder; the chat's "no shell" rule is the server's
+  (`lib/chat-workspace-policy.ts`), not a veto over the panel.
   The window title and topbar subtitle never expose the hidden cwd.
 - `ChatInput` disables `@` file completions and hides `#` session mentions and `!`
   shell mode. The attach button and drops accept images, and text files as chips
@@ -193,13 +200,19 @@ off (and the prompt says so) when `PI_WEB_HOSTNAME` is a non-loopback address
   `revealItemInDirNative`). The same folder also opens **in the right panel**: a chat with a
   folder (`session.chatFolder`) passes its `cwd` to `ChatWindow` as `messageCwd` and an
   `onOpenFile`, so the "files edited" card, markdown file links and inline-code paths open in
-  `FileViewer` exactly as in a project, and `AppShell` shows the folder's file tree
-  (`workbenchCwd = visibleProjectCwd ?? chatFolderCwd`) behind the topbar panel toggle.
-  `handleOpenFile` only accepts paths inside that folder (`isPathInside`), so a link to
-  anything else does nothing. The panel is reset on every chat switch and when leaving a chat.
-  Terminals, project trust, `@` mentions and artifact tabs stay project-only; a legacy chat has
-  no folder and gets no panel (`AppShell.chat-workspace.test.mjs`,
-  `ChatWindow.chat-folder-files.test.mjs`).
+  `FileViewer` exactly as in a project. The panel itself is its own workspace
+  (`lib/panel-workspace.ts`; `panelCwd`, gated as `panelFolder`): a conversation seeds its
+  folder **once**, and only when the panel has none, and a folder restored from the record is
+  probed through `/api/cwd/validate` before the file list and the Git view read it.
+  `handleOpenFile` accepts paths inside the chat's folder **or** inside the panel's folder
+  (`isPathInside`), so a link to anything else does nothing. Nothing about a chat closes the
+  panel, empties its tabs, or moves its folder: a chat switch, a project switch and a reload
+  all leave the panel where the reader left it, with its mode, word wrap and scroll
+  (`FileViewer` reports them as they move). Project trust, `@` mentions and artifact tabs stay
+  conversation-side, and a shell is the panel's own, in the panel's folder (the chat's
+  no-shell tool policy is the server's, `lib/chat-workspace-policy.ts`); a legacy chat has no
+  folder and its links open nothing (`AppShell.chat-workspace.test.mjs`,
+  `ChatWindow.chat-folder-files.test.mjs`, `lib/panel-workspace.test.mjs`).
 - **Reading a named path.** `ChatFileGrants` collects the paths in the user's own messages
   (`extractUserNamedPaths`: absolute, `~/`, `file://`, Windows drive paths; bare, or quoted
   when they contain spaces) from `before_agent_start` events of type `user` and, once per

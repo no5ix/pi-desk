@@ -1,3 +1,39 @@
+# PLAN — merged: `wt/dt1-left-right-independent` into `test-merge/test-merge-pi-desk-main`
+
+Target `10d2a3a9` (`test-merge/test-merge-pi-desk-main`); source `wt/dt1-left-right-independent`
+at `ce496cff`; the two share **two** merge bases, `eabe911f` and `e7ec0568`, so git merged against
+their recursive ancestor. Scope: the incoming's two feature commits — `5cc70424` (the right panel
+becomes its own workspace: `lib/panel-workspace.ts`, `hooks/usePanelWorkspace.ts`, `panelCwd`,
+the header measured by `ResizeObserver`) and `ce496cff` (that folder survives a reload through
+`/api/cwd/validate`, word wrap and scroll ride the record, a squeezed header keeps its controls,
+"Load earlier messages" is re-asked after a page lands). Everything the target built since stays:
+the file editor's save and version stamp, `Open File` on the web, the per-document editor menus,
+the app grammars and the two colouring engines, the Markdown layer, the kept-mounted Git view and
+file list, the panel-body kind gates. Net against the target: 24 files, `+1 271 / -474`.
+Level 1 — Routine, per `docs/merge-verification.md`. Node `v24.22.1`.
+
+## Acceptance criteria
+
+1. **The panel's independence arrives whole.** Status: **verified** — `lib/panel-workspace.test.mjs`
+   (the record's parser, caps, active-tab rule), `components/AppShell.chat-workspace.test.mjs`,
+   `components/AppShell-session-reset.test.mjs`, `components/panel-keepalive.test.mjs`,
+   `components/git/panel-reports-2.test.mjs`, `components/FileTreeResizer.test.mjs`,
+   `components/ChatWindow.scroll-anchor.test.mjs` all pass on the merged tree.
+2. **The target's newer work survives it.** Status: **verified** — the browser's `Open File` sheet
+   (`lib/browser-file-open`, enabled on the panel's own menu), `components/AppShell.untitled-save`,
+   `components/FileViewer.header`, `components/FileViewer.auto-save`, `components/FileViewer.state`
+   and `components/AppShell.panel-body-kinds` / `AppShell.right-panel-row` pass; `tsc --noEmit` is
+   clean over the reworked `useDesktopWorkspaceTabs`.
+3. **Every conflict is resolved with both sides' behaviour, not one side's.** Status: **verified** —
+   two conflicted files, one hunk each; the panel-owned menu keeps the web row the target built, and
+   the browser specs that draw that menu (`e2e/popover-menu-layer.mjs`, `e2e/mobile-panel-expand.mjs`)
+   pass in real Chromium on the built app.
+4. **No new red test on the merged tree.** Status: **verified** — the focused suite (78 files,
+   515 tests) is 514 pass / 1 fail, and that failure is measured red at the target baseline
+   `10d2a3a9` in its own worktree; `e2e/git-panel.mjs` is measured red at the same baseline.
+
+---
+
 # PLAN — merged: `wt/hp2-open-file-header` into `test-merge/test-merge-pi-desk-main`
 
 Target `a8b6ca6f`; source `wt/hp2-open-file-header` at `83f72d3e`; the two met at

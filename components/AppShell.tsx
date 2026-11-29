@@ -102,9 +102,9 @@ import { ToolDefinitionsPanel } from "./ToolDefinitionsPanel";
 import { ExtensionStatusList, visibleExtensionStatuses } from "./ExtensionStatusLine";
 import { AgentSessionPanel } from "./AgentSessionPanel";
 import { SessionChatPanel } from "./SessionChatPanel";
-import { newTerminalTab, restoreTerminalTabs, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
+import { newTerminalTab, type TerminalTab } from "./terminal-tab-state";
 import { focusTerminalInputFromTouch } from "@/lib/terminal-focus";
-import { artifactPanelTab, artifactTabId, artifactTabsForSession, upsertArtifactTab, type ArtifactTab } from "./artifact-tabs";
+import { artifactPanelTab, artifactTabId, upsertArtifactTab, type ArtifactTab } from "./artifact-tabs";
 import { ArtifactPanel } from "./ArtifactPanel";
 import { ArtifactsView } from "./artifacts/ArtifactsView";
 import { setArtifactOpener, useArtifactTitles } from "@/lib/artifact-store";
@@ -140,6 +140,8 @@ import {
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
 } from "@/lib/panel-layout";
+import { PANEL_GIT_TAB_ID } from "@/lib/panel-workspace";
+import { usePanelWorkspace } from "@/hooks/usePanelWorkspace";
 import type { BlockingExtensionUiRequest, CacheWarmingInfo, ExtensionStatusItem, LeafChangeOptions, SessionInfo, SessionTreeNode, SessionWorkspaceKind } from "@/lib/types";
 import { shouldShowUsageBreakdown, UNATTRIBUTED_USAGE_KEY } from "@/lib/usage-breakdown";
 import { cacheWarmingRows } from "@/lib/cache-warming-display";
@@ -243,7 +245,7 @@ const SETTINGS_EXIT_MS = 180;
  * activation and the view's open state stays the single `gitPanelOpen` flag the
  * strip's glyph, the file tabs and the keepalive already share.
  */
-const GIT_PANEL_TAB_ID = "git:panel";
+const GIT_PANEL_TAB_ID = PANEL_GIT_TAB_ID;
 
 /** The `+` menu's glyphs: a terminal, a file, a folder, a blank document. */
 const MENU_ICON = {
@@ -579,7 +581,6 @@ export function AppShell() {
     setRightPanelExpanded(false);
   }, [isMobile]);
   const [mobileSidebarReady, setMobileSidebarReady] = useState(false);
-  const viewportCompactInitializedRef = useRef(false);
   // The desktop window has no native title bar. macOS keeps its traffic lights
   // and only needs the top bar inset for them; other platforms get the buttons
   // from <WindowControls />, which renders nothing in a browser build.
@@ -686,28 +687,13 @@ export function AppShell() {
   useEffect(() => {
     setSidebarOpen(isMobile ? false : desktopSidebarOpenRef.current);
   }, [isMobile]);
-  // Close an already-open panel when the viewport becomes too narrow for the
-  // split layout. The initial check only records the starting layout: compact
-  // reloads restore terminal state but intentionally start with the overlay
-  // hidden, while later crossings close it rather than trapping the chat.
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const compactQuery = window.matchMedia(`(max-width: ${SPLIT_PANEL_MIN_WIDTH - 1}px)`);
-    const desktopQuery = window.matchMedia(`(min-width: ${SPLIT_PANEL_MIN_WIDTH}px)`);
-    const checkWidth = () => {
-      // A load starts with the panel closed. On desktop, this marks the
-      // compact listeners initialized and leaves later resize events active.
-      if (compactQuery.matches && viewportCompactInitializedRef.current) setRightPanelOpen(false);
-      viewportCompactInitializedRef.current = compactQuery.matches;
-    };
-    checkWidth();
-    compactQuery.addEventListener("change", checkWidth);
-    desktopQuery.addEventListener("change", checkWidth);
-    return () => {
-      compactQuery.removeEventListener("change", checkWidth);
-      desktopQuery.removeEventListener("change", checkWidth);
-    };
-  }, []);
+  // The panel never closes itself. The old width listener that closed it when the
+  // viewport crossed under the split width is gone: a panel that vanishes because
+  // the window was resized, because a session was clicked, because the last tab
+  // was closed, is the regression this pins. On a phone the open panel becomes the
+  // full-viewport card (`rightPanelViewportFull`), so it stays where the reader put
+  // it, and only the panel's own controls — the topbar's toggle, the strip's `×`,
+  // the backdrop, `⌘\` — take it away.
   useEffect(() => {
     setMobileSidebarReady(true);
   }, []);
@@ -740,6 +726,30 @@ export function AppShell() {
   const [webFolderPickError, setWebFolderPickError] = useState<string | null>(null);
   const fileListParamAppliedRef = useRef(false);
   const topBarRef = useRef<HTMLDivElement>(null);
+  /**
+   * The header's own width, measured, and the phone's compact rule at that width.
+   *
+   * The header's responsive rules are keyed to 640px of *window*, and the window is
+   * not the header: an open right panel and the sidebar take the width, so a 1500px
+   * window can leave a 500px header. At that width the row's non-shrinking chips
+   * (the clock, the subagent counts, the tasks chip, the context ring) spill past
+   * the title column and the actions get clipped. Measuring the bar is what lets
+   * the existing mobile rule answer at the width the header really has.
+   */
+  const [headerCompact, setHeaderCompact] = useState(false);
+  useEffect(() => {
+    const bar = topBarRef.current;
+    if (!bar) return;
+    const measure = (width: number) => setHeaderCompact(width <= MOBILE_MAX_WIDTH);
+    measure(bar.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry) measure(entry.contentRect.width);
+    });
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, []);
   // The header's subagent count, which opens the Agents panel. The card is placed under
   // this chip, so the shell has to know where it is; it is null when the family is empty
   // (the chip renders nothing) and the placement falls back to centring under the header.
@@ -1147,7 +1157,6 @@ export function AppShell() {
   }, []);
   const panelIsSplit = isSplit(editorLayout);
   const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>([]);
-  const [terminalsRestored, setTerminalsRestored] = useState(false);
   const [artifactTabs, setArtifactTabs] = useState<ArtifactTab[]>([]);
   // artifactPanelTab reads each tab's newest title; this re-renders when one changes.
   useArtifactTitles(artifactTabs);
@@ -1189,30 +1198,11 @@ export function AppShell() {
   // The panel's tab list is built below, once the workspace kind is known: the
   // Git view is a tab of that bar, and a chat has no repository to tab into.
   const activeArtifactTab = artifactTabs.find((tab) => tab.id === activeFileTabId) ?? null;
-  // The panel's open path lives below handleOpenTerminal: opening the panel
-  // opens a terminal, so the toggle has to be able to call it.
-  useEffect(() => {
-    try {
-      const saved = restoreTerminalTabs(window.sessionStorage.getItem(TERMINAL_TABS_KEY));
-      setTerminalTabs(saved.tabs);
-      if (saved.activeId) {
-        setActiveFileTabId(saved.activeId);
-        setRightPanelOpen(saved.open);
-      }
-    } catch { /* storage is optional */ }
-    setTerminalsRestored(true);
-  }, []);
-
-  useEffect(() => {
-    if (!terminalsRestored) return;
-    try {
-      window.sessionStorage.setItem(TERMINAL_TABS_KEY, JSON.stringify({
-        tabs: terminalTabs.map(({ id, cwd }) => ({ id, cwd })),
-        activeId: activeFileTabId,
-        open: rightPanelOpen,
-      }));
-    } catch { /* storage is optional */ }
-  }, [terminalTabs, activeFileTabId, rightPanelOpen, terminalsRestored]);
+  // The panel's own memory — its tabs, shells, file list, Git view, columns, folder
+  // and open state — is read at mount and rewritten on every change by
+  // `usePanelWorkspace` (hooks/usePanelWorkspace.ts, lib/panel-workspace.ts). The
+  // shells used to live in this tab's sessionStorage, which is why a reload of a
+  // *new* browser tab lost them and a project switch could overwrite them.
 
   // An open file's buffer belongs to its tab: the panel renders one viewer at a
   // time, so a tab switch unmounts the editor. The draft and the dirty flag ride
@@ -1254,7 +1244,10 @@ export function AppShell() {
   // read tool resolves it the same way (it strips the @ prefix).
   const handleAtMention = useCallback((relativePath: string, isDir: boolean) => {
     chatInputRef.current?.insertText(buildAtMentionText(relativePath, isDir));
-    if (isMobile) { setRightPanelOpen(false); setSidebarOpen(false); }
+    // The panel keeps its place: a mention is a hand-off to the composer, not a
+    // request to close what the reader was looking at. Only the phone's sidebar
+    // drawer, which covers the composer, steps aside.
+    if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
 
   // "Insert into chat" from a session row's menu: the composer inserts the session's `#` mention
@@ -1269,7 +1262,7 @@ export function AppShell() {
   const handleAtMentions = useCallback((relativePaths: string[]) => {
     const mentions = buildFileAtMentionsText(relativePaths);
     if (mentions) chatInputRef.current?.insertText(mentions);
-    if (isMobile) { setRightPanelOpen(false); setSidebarOpen(false); }
+    if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
 
   useEffect(() => {
@@ -1282,11 +1275,44 @@ export function AppShell() {
 
   const handleFileLineMention = useCallback((relativePath: string, startLine: number, endLine: number) => {
     chatInputRef.current?.insertText(buildFileLineMentionText(relativePath, startLine, endLine));
-    if (isMobile) { setRightPanelOpen(false); setSidebarOpen(false); }
+    if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
 
   const initialSessionId = initialNavigation.sessionId;
   const [activeCwd, setActiveCwd] = useState<string | null>(null);
+  /**
+   * The folder the right panel owns: its file list, its Git view, and the folder a
+   * new shell starts in.
+   *
+   * It is the panel's, not the conversation's. The only writers are the panel's own
+   * record (a reload reopens the folder the reader left), the file list's
+   * `Open Project/Folder`, and the one-time seed below for a panel that has never
+   * had a folder of its own. Picking a session, switching a project, opening a chat,
+   * and opening the panel itself never move it.
+   */
+  const [panelCwd, setPanelCwd] = useState<string | null>(null);
+  const { hydrated: panelWorkspaceRestored } = usePanelWorkspace({
+    panelCwd,
+    rightPanelOpen,
+    rightPanelExpanded,
+    fileTreeOpen,
+    gitPanelOpen,
+    panelTabOrder,
+    fileTabs,
+    terminalTabs,
+    activeFileTabId,
+    editorLayout,
+    setPanelCwd,
+    setRightPanelOpen,
+    setRightPanelExpanded,
+    setFileTreeOpen,
+    setGitPanelOpen,
+    setPanelTabOrder,
+    setFileTabs,
+    setTerminalTabs,
+    setActiveFileTabId,
+    setEditorLayout,
+  });
   const activeProjectKeyRef = useRef<string | null>(null);
   const activeWorkspaceKind: SessionWorkspaceKind = (() => {
     if (selectedSession) {
@@ -1298,26 +1324,79 @@ export function AppShell() {
     return newSessionWorkspaceKind;
   })();
   const isChatWorkspaceActive = activeWorkspaceKind === "chat";
-  // Project-scoped chrome (trust, pickers, file tree, window title) must never
-  // receive the hidden chat workspace path.
+  // Project-scoped chrome (trust, pickers, window title) must never receive the
+  // hidden chat workspace path.
   const visibleProjectCwd = isChatWorkspaceActive ? null : activeCwd;
-  // A chat that owns a folder shows that folder (file tree + viewer) in the right
-  // panel so what it made can be opened. Terminals, trust and the rest of the
-  // workbench stay project-only, so they keep using visibleProjectCwd.
+  // A chat that owns a folder: the conversation's own folder, which the chat may
+  // open files from. It is not the panel's folder — the panel owns `panelCwd`, and
+  // a chat, like every other conversation, has no way to move it.
   const chatFolderCwd = isChatWorkspaceActive && selectedSession?.chatFolder ? selectedSession.cwd : null;
-  const workbenchCwd = visibleProjectCwd ?? chatFolderCwd;
-  // The Git view is a tab of the panel's bar, pinned for as long as the project is
-  // a repository. Selecting it takes the panel's content area from the file,
-  // terminal, artifact and side-chat tabs; selecting one of those gives it back. The
-  // tab carries the count of changed files, because that number is what decides
-  // opening the view, and closing the tab hides the view rather than removing the
-  // tab — the keepalive below keeps the repository read, so switching tabs is not a
-  // reason to read it again.
-  const gitPanelTab: Tab | null = visibleProjectCwd && !isChatWorkspaceActive
+  // The conversation's folder, used for one thing only: seeding the panel's own
+  // folder on the first load, for a panel that has never had one (below).
+  const conversationCwd = visibleProjectCwd ?? chatFolderCwd;
+  // The panel's first folder, once. A record from a previous visit carries it; only
+  // a panel that has never had one falls in with the project the conversation
+  // happens to be in. After that the conversation has no way to move it: a session
+  // switch, a project switch and a chat are not news to the panel.
+  const panelCwdSeededRef = useRef(false);
+  useEffect(() => {
+    if (panelCwd !== null) {
+      panelCwdSeededRef.current = true;
+      return;
+    }
+    if (panelCwdSeededRef.current || !panelWorkspaceRestored || !conversationCwd) return;
+    panelCwdSeededRef.current = true;
+    setPanelCwd(conversationCwd);
+  }, [conversationCwd, panelCwd, panelWorkspaceRestored]);
+  // The panel's folder comes back from the panel's own record, and a folder is only
+  // listable when the server's file-access allow-list knows it — the sessions on disk,
+  // the project roots, and the folders a picker validated. The conversation used to be
+  // the thing that carried a folder into that list; the panel is on its own now, so a
+  // restored folder is probed the way the pickers probe one, once, before the file list
+  // and the Git view are asked to read it. A folder that answers "gone" is reported
+  // with its reason and left, not listed as an empty folder.
+  const panelCwdProbeRef = useRef<string | null>(null);
+  const [panelCwdReady, setPanelCwdReady] = useState(true);
+  useEffect(() => {
+    if (!panelCwd) {
+      panelCwdProbeRef.current = null;
+      setPanelCwdReady(true);
+      return;
+    }
+    if (panelCwdProbeRef.current === panelCwd) return;
+    const asked = panelCwd;
+    panelCwdProbeRef.current = asked;
+    setPanelCwdReady(false);
+    void (async () => {
+      const picked = await chooseProjectDirectory(asked);
+      // A folder the reader picked in the meantime owns the answer.
+      if (panelCwdProbeRef.current !== asked) return;
+      if (picked.status !== "picked") {
+        setAddedProjectRoots((list) => removeAddedProject(list, asked));
+        appNotify.warning({
+          message: translate("files.projectUnavailable", { path: asked, reason: picked.reason }),
+        });
+        setPanelCwd(null);
+      }
+      setPanelCwdReady(true);
+    })();
+  }, [panelCwd, translate]);
+  // The folder the panel's views may read: its own folder, and only once the probe
+  // answered. The record keeps the folder itself, so a probe in flight never writes
+  // an empty panel into the panel's memory.
+  const panelFolder = panelCwdReady ? panelCwd : null;
+  // The Git view is a tab of the panel's bar, pinned for as long as the panel's
+  // folder is a repository. Selecting it takes the panel's content area from the
+  // file, terminal, artifact and side-chat tabs; selecting one of those gives it
+  // back. The tab carries the count of changed files, because that number is what
+  // decides opening the view, and closing the tab hides the view rather than
+  // removing the tab — the keepalive below keeps the repository read, so switching
+  // tabs is not a reason to read it again.
+  const gitPanelTab: Tab | null = panelFolder
     ? {
         id: GIT_PANEL_TAB_ID,
         label: translate("gitPanel.title"),
-        filePath: visibleProjectCwd,
+        filePath: panelFolder,
         kind: "git",
         badge: changesCount,
       }
@@ -1377,22 +1456,13 @@ export function AppShell() {
       && initialNavigation.requestedCwd
       && initialNavigation.requestedCwd !== chatWorkspaceCwd,
   );
-  const selectedChatSessionId = selectedSession?.id ?? null;
-  useEffect(() => {
-    if (!isChatWorkspaceActive) return;
-    const resetPanel = () => {
-      setRightPanelOpen(false);
-      setRightPanelExpanded(false);
-      setFileTreeOpen(false);
-      setFileTabs([]);
-      setEditorLayout(createEditorLayout());
-      setActiveFileTabId(null);
-    };
-    resetPanel();
-    // A chat's files belong to its own folder: they never follow into another
-    // chat or a project.
-    return resetPanel;
-  }, [isChatWorkspaceActive, selectedChatSessionId]);
+  // A chat is a conversation, and the panel is not a conversation: the panel keeps
+  // showing its own tabs, its own folder and its own Git view while one is open.
+  // The reset this effect used to run — close the panel, clear the file tabs, fold
+  // the file list, on entry, on every chat session change, and on unmount — is what
+  // threw the workbench away on the way into a chat. A chat's own policy lives on
+  // the server (`lib/chat-workspace-policy.ts`) and in `handleOpenFile`, which
+  // refuses a path outside the folders the panel and the chat own.
   // True once the initial ?session= URL param has been resolved (or confirmed absent)
   const [initialSessionRestored, setInitialSessionRestored] = useState<boolean>(() => !initialSessionId);
   // sessionStorage is empty during SSR. Applying the tab's remembered session
@@ -1475,10 +1545,14 @@ export function AppShell() {
         setInitialCwdStatus("ready");
         // `?files=1` (the web's "Open Folder" opens the new project in a tab of
         // its own, at this URL): the file list is the point of that tab, so it
-        // opens with it. The flag then leaves the URL, so the tab's own reload
-        // restores the layout the user left rather than forcing the panel open.
+        // opens with it, and the folder this tab was opened for is the folder the
+        // panel takes — the gesture names it, which is the only way the panel's own
+        // folder moves. A plain `?cwd=` is a project pick on the conversation, and
+        // the panel keeps its folder through that. The flag then leaves the URL, so
+        // the tab's own reload restores the layout the user left.
         if (initialNavigation.fileListOpen && !fileListParamAppliedRef.current) {
           fileListParamAppliedRef.current = true;
+          setPanelCwd(data.cwd);
           setFileTreeOpen(true);
           setRightPanelOpen(true);
           const nextSearch = stripFileListParam(window.location.search);
@@ -1590,16 +1664,12 @@ export function AppShell() {
     ) {
       return;
     }
-    // Clicking a session of another project also moves the effective cwd —
-    // as a side effect of opening it, not as a project-picker switch. The
-    // click has already committed, so `selectedSession` here IS the clicked
-    // session: keep it open and only drop file tabs left over from the
-    // previous project, instead of blanking the chat into a new session.
+    // Clicking a session of another project also moves the effective cwd — as a
+    // side effect of opening it, not as a project-picker switch. The click has
+    // already committed, so `selectedSession` here IS the clicked session: keep it
+    // open. The panel is not the conversation's, so the switch leaves its tabs, its
+    // folder and its open state exactly as the reader left them.
     if (selectedSession && (selectedSession.projectRoot ?? selectedSession.cwd) === newProject) {
-      setFileTabs([]);
-      setEditorLayout(createEditorLayout());
-      setActiveFileTabId(null);
-      setRightPanelOpen(false);
       return;
     }
     // Close any session that belongs to a different project — it no longer
@@ -1628,16 +1698,10 @@ export function AppShell() {
     setSystemInfoLoading(false);
     setActiveTopPanel(null);
     if (currentProject !== newProject) {
-      // File tabs are keyed by absolute path, so tabs opened in the previous
-      // project must not linger. Same-project worktree switches keep them.
-      setFileTabs([]);
-      setEditorLayout(createEditorLayout());
-      if (!activeFileTabId || activeFileTabId.startsWith("file:")) {
-        setActiveFileTabId(null);
-        setRightPanelOpen(false);
-      }
-      // Restore the workspace we switched to: its last open session, or keep
-      // the default welcome page when none is remembered.
+      // A project switch changes the conversation, not the panel. The tabs, the file
+      // list's folder, the Git view and the shells stay as they were — `panelCwd` is
+      // the panel's own folder and nothing a session or a project does touches it.
+      // Restore the workspace's last open session, or keep the welcome page.
       restoreWorkspaceContext(newProject, cwd);
     }
     // This callback also runs when the sidebar picks its default project on a
@@ -1646,7 +1710,7 @@ export function AppShell() {
     if (!pageOpenRef.current) {
       router.replace(typeof window !== "undefined" ? window.location.pathname : "/", { scroll: false });
     }
-  }, [activeCwd, activeFileTabId, invalidateWorkspaceRestore, newSessionCwd, router, selectedSession, restoreWorkspaceContext]);
+  }, [activeCwd, invalidateWorkspaceRestore, newSessionCwd, router, selectedSession, restoreWorkspaceContext]);
 
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number) => {
     // Picking a session means leaving Scheduled / Artifacts; a cold-start restore must not.
@@ -1666,12 +1730,10 @@ export function AppShell() {
     // Adopt an explicitly selected session before the sidebar reports its cwd.
     const projectKey = workspaceKeyOf(session);
     if (activeProjectKeyRef.current !== projectKey) {
-      setFileTabs([]);
-      setEditorLayout(createEditorLayout());
-      if (!activeFileTabId || activeFileTabId.startsWith("file:")) {
-        setActiveFileTabId(null);
-        setRightPanelOpen(false);
-      }
+      // Only the header's own cards belong to the conversation: a session of another
+      // project closes the card that was open over the old one. The panel keeps its
+      // tabs, its folder, its Git view and its open state — a project switch is not
+      // a reason to forget what the reader had open.
       setActiveTopPanel(null);
     }
     activeProjectKeyRef.current = projectKey;
@@ -1719,7 +1781,7 @@ export function AppShell() {
     } else if (!isRestore || new URLSearchParams(window.location.search).get("session") !== session.id) {
       router.replace(`?session=${encodeURIComponent(session.id)}`, { scroll: false });
     }
-  }, [activeCwd, activeFileTabId, chatWorkspaceCwd, invalidateWorkspaceRestore, router, isMobile, newSessionCwd, selectedSession]);
+  }, [activeCwd, chatWorkspaceCwd, invalidateWorkspaceRestore, router, isMobile, newSessionCwd, selectedSession]);
 
   const handleNewSession = useCallback((
     sessionId: string,
@@ -1755,14 +1817,8 @@ export function AppShell() {
     setSystemTools(null);
     setSystemInfoLoading(false);
     setActiveTopPanel(null);
-    if (resolvedWorkspaceKind === "chat") {
-      setFileTabs([]);
-      setEditorLayout(createEditorLayout());
-      setActiveFileTabId(null);
-      setFileTreeOpen(false);
-      setRightPanelOpen(false);
-      setRightPanelExpanded(false);
-    }
+    // A chat is a conversation, and the panel is not one of its parts: a new chat
+    // leaves the panel's tabs, folder, file list and open state where they are.
     if (isMobile) setSidebarOpen(false);
     router.replace(`?cwd=${encodeURIComponent(cwd)}`, { scroll: false });
   }, [chatWorkspaceCwd, invalidateWorkspaceRestore, router, isMobile, newSessionWorkspaceKind]);
@@ -2216,15 +2272,9 @@ export function AppShell() {
       activeNewSessionDraftKeyRef.current = cwd ? `new:${draftId}:${cwd}` : null;
       setSelectedSession(null);
       setNewSessionCwd(cwd ?? null);
-      if (wasChat) {
-        setNewSessionWorkspaceKind("chat");
-        setFileTabs([]);
-        setEditorLayout(createEditorLayout());
-        setActiveFileTabId(null);
-        setFileTreeOpen(false);
-        setRightPanelOpen(false);
-        setRightPanelExpanded(false);
-      }
+      // A chat is a conversation; the panel is not part of one, so deleting its
+      // last chat leaves the panel exactly as it was.
+      if (wasChat) setNewSessionWorkspaceKind("chat");
       setBranchTree([]);
       setBranchActiveLeafId(null);
       setBranchSwitchLocked(false);
@@ -2241,7 +2291,13 @@ export function AppShell() {
     fileName: string,
     options?: { sourceSessionId?: string | null; modeHint?: "diff" | "edit"; page?: number; revealLine?: number; revealToken?: number; diffSessionId?: string | null; diffCommitSha?: string | null; compareWith?: string | null },
   ) => {
-    if (isChatWorkspaceActive && !(chatFolderCwd && isPathInside(filePath, chatFolderCwd))) return;
+    // A chat reads only its own folder. The panel's folder is the panel's, and a
+    // file the panel is showing is always openable in the panel.
+    if (
+      isChatWorkspaceActive
+      && !(chatFolderCwd && isPathInside(filePath, chatFolderCwd))
+      && !(panelCwd && isPathInside(filePath, panelCwd))
+    ) return;
     const sourceSessionId = options?.sourceSessionId;
     const modeHint = options?.modeHint;
     const diffSessionId = options?.diffSessionId;
@@ -2272,7 +2328,7 @@ export function AppShell() {
     setGitPanelOpen(false);
     // On mobile the file panel is full-screen; close the drawer so it shows.
     if (isMobile) setSidebarOpen(false);
-  }, [chatFolderCwd, isChatWorkspaceActive, isMobile]);
+  }, [chatFolderCwd, isChatWorkspaceActive, isMobile, panelCwd]);
 
   const [copiedSessionField, setCopiedSessionField] = useState<SessionCopyField | null>(null);
   const sessionCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2301,7 +2357,11 @@ export function AppShell() {
   }, [handleOpenFile, selectedSession?.id]);
 
   const handleOpenTerminal = useCallback((cwd: string, options?: { newTab?: boolean }) => {
-    if (isChatWorkspaceActive) return;
+    // A shell belongs to the panel, not to the conversation: it opens in the folder
+    // the panel owns, or the folder a sidebar row explicitly asked for. A chat is a
+    // conversation, so it no longer gets a veto over the panel's shells — the shell
+    // is not the chat's, and the chat's own policy is enforced on the server.
+    if (!cwd) return;
     // The tab strip's `+` asks for a shell, so it gets one. It used to reuse the tab
     // this project already had: on a phone with one terminal open, the button's tap
     // moved the focus into that shell's input field and the strip stayed exactly as it
@@ -2317,11 +2377,12 @@ export function AppShell() {
     // this tap is the gesture iOS demands for the phone's keyboard. A tab created
     // here has none yet: its panel mounts after the gesture ended.
     if (existing) focusTerminalInputFromTouch(existing.id);
-  }, [isChatWorkspaceActive, terminalTabs, isMobile]);
-  // Opening the panel opens the project's shell, not the file list. The tree is
-  // behind its own button in the panel header, and the old default landed a
-  // manual open there, one tap away from a mostly empty "No file open" panel.
-  // A chat has no shell, so a chat panel keeps the tree as its content.
+  }, [terminalTabs, isMobile]);
+  // Opening the panel opens the panel, and nothing else: it does not switch the
+  // folder the file list, the Git view or a shell is on, it does not create a shell,
+  // and it does not touch the conversation. What is shown is what the reader left
+  // there, restored from the panel's own record. A panel with nothing open at all
+  // gets the file list, so the button never lands on an empty box.
   const handleRightPanelToggle = useCallback(() => {
     if (isMobile) {
       setSidebarOpen(false);
@@ -2333,26 +2394,15 @@ export function AppShell() {
       setRightPanelOpen(false);
       return;
     }
-    const liveTerminal = terminalTabs.find((tab) => !tab.closing);
-    if (liveTerminal) {
-      // The tap that opens the panel is the gesture; a mounted terminal has a
-      // field to focus, so a phone gets its keyboard with the panel.
-      focusTerminalInputFromTouch(liveTerminal.id);
-      // Only a panel with nothing shown falls back to the terminal: a file, an
-      // artifact or a side chat the user was reading keeps its tab.
-      if (!activeFileTabId || !panelTabs.some((tab) => tab.id === activeFileTabId)) {
-        setActiveFileTabId(liveTerminal.id);
-      }
-      setRightPanelOpen(true);
-      return;
-    }
-    if (visibleProjectCwd) {
-      handleOpenTerminal(visibleProjectCwd);
-      return;
-    }
-    if (panelTabs.length === 0) setFileTreeOpen(true);
+    if (panelTabs.length === 0 && !fileTreeOpen) setFileTreeOpen(true);
     setRightPanelOpen(true);
-  }, [activeFileTabId, isMobile, panelTabs, rightPanelOpen, terminalTabs, visibleProjectCwd, handleOpenTerminal]);
+    // A shell the panel is already showing has an input field to take the focus,
+    // and this tap is the gesture iOS demands for the phone's keyboard. A shell that
+    // is not the shown tab gets nothing: opening a panel is not a request to move
+    // into a shell.
+    const shownTerminal = terminalTabs.find((tab) => tab.id === activeFileTabId && !tab.closing);
+    if (shownTerminal) focusTerminalInputFromTouch(shownTerminal.id);
+  }, [activeFileTabId, fileTreeOpen, isMobile, panelTabs, rightPanelOpen, terminalTabs]);
 
   // Message cards open artifacts through lib/artifact-store. An automatic open
   // (a streamed artifact just finished) is skipped on mobile, where the panel
@@ -2366,19 +2416,17 @@ export function AppShell() {
   }), [isChatWorkspaceActive, isMobile]);
 
   const selectedSessionId = selectedSession?.id ?? null;
-  // Read by the effect below without re-running it on every tab change.
+  // Read by the effect that drops an out-of-family active tab, without re-running
+  // that effect on every tab change.
   const panelTabsRef = useRef({ fileTabs, terminalTabs });
+  // Artifact tabs are panel content, so a session switch leaves them alone: every
+  // tab names the session its artifact came from (`artifact:<session>:…`) and the
+  // viewer reads that session's file, so the reader reopens what they opened. The
+  // prune this effect used to run dropped every other session's artifact tabs the
+  // moment the sidebar moved.
   useEffect(() => {
     panelTabsRef.current = { fileTabs, terminalTabs };
   });
-  useEffect(() => {
-    setArtifactTabs((tabs) => artifactTabsForSession(tabs, selectedSessionId));
-    setActiveFileTabId((current) => (
-      current?.startsWith("artifact:") && !current.startsWith(`artifact:${selectedSessionId}:`)
-        ? panelTabsRef.current.fileTabs.at(-1)?.id ?? panelTabsRef.current.terminalTabs.at(-1)?.id ?? null
-        : current
-    ));
-  }, [selectedSessionId]);
 
   const handleTerminalClosed = (tab: TerminalTab) => {
     const replacement = tab.closing === "restart" ? newTerminalTab(tab.cwd) : null;
@@ -2386,7 +2434,8 @@ export function AppShell() {
     setTerminalTabs((tabs) => tabs.flatMap((item) => item.id !== tab.id ? [item] : replacement ? [replacement] : []));
     setEditorLayout((prev) => closeTabs(prev, [tab.id]));
     setActiveFileTabId((current) => current !== tab.id ? current : replacement?.id ?? remaining.at(-1)?.id ?? fileTabs.at(-1)?.id ?? null);
-    if (!replacement && !remaining.length && !fileTabs.length && !artifactTabs.length) setRightPanelOpen(false);
+    // Closing a shell does not close the panel: the tabs that are left are what the
+    // reader opened, and a panel that empties itself is not theirs to lose.
   };
 
   const handleCloseFileTab = useCallback((tabId: string) => {
@@ -2396,7 +2445,6 @@ export function AppShell() {
       setSideTabs((tabs) => tabs.filter((tab) => tab.sessionId !== sessionId));
       setEditorLayout((prev) => closeTabs(prev, [tabId]));
       setActiveFileTabId((cur) => cur !== tabId ? cur : fileTabs.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? artifactTabs.at(-1)?.id ?? (remaining.at(-1) ? `agent:${remaining.at(-1)!.sessionId}` : null));
-      if (!remaining.length && !fileTabs.length && !terminalTabs.length && !artifactTabs.length) setRightPanelOpen(false);
       return;
     }
     if (artifactTabs.some((tab) => tab.id === tabId)) {
@@ -2404,7 +2452,6 @@ export function AppShell() {
       setArtifactTabs(remaining);
       setEditorLayout((prev) => closeTabs(prev, [tabId]));
       setActiveFileTabId((cur) => cur !== tabId ? cur : remaining.at(-1)?.id ?? fileTabs.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? null);
-      if (!remaining.length && !fileTabs.length && !terminalTabs.length && !visibleSideTabs.length) setRightPanelOpen(false);
       return;
     }
     if (terminalTabs.some((tab) => tab.id === tabId)) {
@@ -2414,11 +2461,7 @@ export function AppShell() {
     const closing = fileTabs.find((tab) => tab.id === tabId);
     if (closing?.dirty && !window.confirm(translate("files.editorCloseUnsaved"))) return;
     setEditorLayout((prev) => closeTabs(prev, [tabId]));
-    setFileTabs((prev) => {
-      const next = prev.filter((t) => t.id !== tabId);
-      if (next.length === 0 && terminalTabs.length === 0 && artifactTabs.length === 0 && visibleSideTabs.length === 0) setRightPanelOpen(false);
-      return next;
-    });
+    setFileTabs((prev) => prev.filter((t) => t.id !== tabId));
     setActiveFileTabId((cur) => {
       if (cur !== tabId) return cur;
       const remaining = fileTabs.filter((t) => t.id !== tabId);
@@ -2555,21 +2598,15 @@ export function AppShell() {
   // chat reports from ChatWindow once its history has loaded.)
   useReportDesktopReady(showPlaceholder, "placeholder");
 
+  // The conversation's cold-start memory, and nothing else: which chat to reopen.
+  // The right panel is not part of a conversation, so its tabs, its folder, its file
+  // list, its Git view and its open state live in the panel's own record
+  // (`usePanelWorkspace`, called above) and survive the session, the project, the
+  // panel closing and a reload — on the web as well as in the desktop shell.
   useDesktopWorkspaceTabs({
     desktopMode,
-    initialSessionRestored,
-    persistedWorkspace,
     sessionId: selectedSession?.id ?? null,
     cwd: isChatWorkspaceActive ? null : selectedSession?.cwd ?? newSessionCwd ?? activeCwd,
-    showPlaceholder,
-    fileTabs,
-    activeFileTabId,
-    rightPanelOpen,
-    editorLayout,
-    setEditorLayout,
-    setFileTabs,
-    setActiveFileTabId,
-    setRightPanelOpen,
   });
 
   const { workspaceAvailability, unavailableWorkspace, recheckWorkspace } = useWorkspaceAvailability(projectTrustCwd, setModelsRefreshKey);
@@ -3068,7 +3105,7 @@ export function AppShell() {
             ? translate(editorTab.browserPicked ? "files.noPathBrowserPicked" : "files.noPathUntitled")
             : undefined}
           onSaveAs={editorTab.kind === "untitled" ? () => handleSaveUntitledAs(editorTab.id) : undefined}
-          cwd={workbenchCwd ?? undefined}
+          cwd={panelCwd ?? undefined}
           sourceSessionId={editorTab.sourceSessionId}
           diffSessionId={editorTab.diffSessionId}
           diffCommitSha={editorTab.diffCommitSha}
@@ -3115,7 +3152,7 @@ export function AppShell() {
       <div className="right-panel-empty">
         <span>{translate("files.noneOpen")}</span>
         {/* The file list starts hidden; offer it where the panel is empty. */}
-        {workbenchCwd && !fileTreeShown && (
+        {panelFolder && !fileTreeShown && (
           <button type="button" className="right-panel-empty-action" onClick={handleFileTreeToggle}>
             {translate("contextPanel.showFileList")}
           </button>
@@ -3497,11 +3534,13 @@ export function AppShell() {
   }, [desktopMode, handleOpenFile, openPickedBrowserFile, projectPickerStartCwd, translate]);
 
   /**
-   * A folder becomes the project the file list shows: the archived case is
-   * restored first (the sidebar's rule), the composer moves to the folder with
-   * a clean task, and the panel opens with the file list — the point of the
-   * gesture. `newTab` is the web's shape of the same ask: a browser tab per
-   * project, opened at `?cwd=…&files=1`.
+   * A folder becomes the folder the **panel** shows. The archived case is restored
+   * first (the sidebar's rule), the folder is remembered in the opened list, and the
+   * panel opens with the file list — the point of the gesture. The conversation is
+   * not touched: this is the panel's own folder, and a folder picked in the file
+   * list never switches the session, the project or the composer. `newTab` is the
+   * web's shape of the same ask: a browser tab per project, opened at `?cwd=…&files=1`,
+   * where that tab's own panel takes the folder.
    */
   const adoptProjectFolder = useCallback((cwd: string, options: { newTab?: boolean } = {}) => {
     const archivedRoot = archivedProjectRootFor(cwd, sessionCatalog);
@@ -3513,22 +3552,23 @@ export function AppShell() {
       window.open(buildProjectTabUrl(cwd), "_blank", "noopener,noreferrer");
       return;
     }
-    handleNewSession(`project-${Date.now()}`, cwd, "project");
+    // The panel asked for this folder, so the panel takes it: the file list, the Git
+    // view and a new shell move to it, and the panel opens with the file list. Nothing
+    // announces it: the change is the click's own. The conversations are not touched —
+    // no new session, no project swap, no session-list refresh, which used to repaint
+    // the sidebar under a click that was only about the panel.
+    setPanelCwd(cwd);
     setFileTreeOpen(true);
     setRightPanelOpen(true);
-    setRefreshKey((key) => key + 1);
-    appNotify.success({
-      message: translate("files.openedProject", { name: getProjectDisplayName(cwd, availableProjectRoots) ?? (getFileName(cwd) || cwd) }),
-    });
-  }, [availableProjectRoots, handleNewSession, sessionCatalog, translate]);
+  }, [sessionCatalog]);
 
   /**
    * A row of the `Open Project/Folder` menu: the folder the menu named becomes
-   * the project the file list shows. Nothing is switched on the menu's own
-   * authority — the same `/api/cwd/validate` probe the pickers use answers first,
-   * so a folder that was moved, deleted, or that macOS TCC has since refused is
-   * reported and pruned from the list instead of putting the workbench in a path
-   * that opens nothing.
+   * the folder the file list shows, and nothing else. Nothing is switched on the
+   * menu's own authority — the same `/api/cwd/validate` probe the pickers use
+   * answers first, so a folder that was moved, deleted, or that macOS TCC has since
+   * refused is reported and pruned from the list instead of putting the panel in a
+   * path that opens nothing.
    */
   const handleSelectKnownProject = useCallback(async (root: string) => {
     const picked = await chooseProjectDirectory(root);
@@ -3580,18 +3620,19 @@ export function AppShell() {
   /**
    * The `+` menu's rows. The shell owns the actions; TabBar only draws them.
    *
-   * A chat is the exception, and it is the policy, not a filter: a chat has no
-   * shell, and it never switches into a project (`lib/chat-workspace-policy.ts`,
-   * the composer's own project guards), so its menu carries the one row a chat
-   * can honour — a temp file, which belongs to the panel and to no folder. The
-   * file row is dropped for the same reason: `handleOpenFile` refuses a path
-   * outside the chat's own folder, and a row that is always refused is a lie.
+   * These are the panel's rows, so they follow the panel's folder: a chat is a
+   * conversation and the panel is not part of one, so the shell row and the folder
+   * rows stay whatever the conversation is. The only row dropped is the shell, when
+   * the panel has no folder to open one in. Nothing is dropped for the browser's
+   * "Open File…": the desktop's click opens the OS panel and the answer is a path,
+   * the browser's opens the device's own sheet and the answer is bytes and a name the
+   * editor can hold and save back, so the row works on both surfaces and its title
+   * says which sheet is coming.
    */
   const tabOpenMenuItems = useMemo<readonly AppPopoverMenuItem[]>(() => {
-    const cwd = visibleProjectCwd;
-    const isChat = isChatWorkspaceActive;
+    const cwd = panelCwd;
     const items: AppPopoverMenuItem[] = [];
-    if (cwd && !isChat) {
+    if (cwd) {
       items.push({
         id: "terminal",
         label: translate("tabBar.openTerminal"),
@@ -3599,30 +3640,28 @@ export function AppShell() {
         onSelect: () => handleOpenTerminal(cwd, { newTab: true }),
       });
     }
-    if (!isChat) {
-      items.push({
-        id: "open-file",
-        label: translate("tabBar.openFile"),
-        // Desktop: the OS panel, whose answer is a path, so the tab reads and saves at
-        // that path. Browser: the device's own sheet, whose answer is bytes and a name —
-        // a real file the reader can edit, and save back through the handle where the
-        // browser hands one out. Both rows work, and the title says which shape it is,
-        // because a browser never reports where a picked file lives.
-        disabled: false,
-        title: desktopMode
-          ? translate("tabBar.openFileTitle")
-          : translate("tabBar.openFileBrowserTitle"),
-        icon: <OpenMenuFileIcon />,
-        onSelect: () => void handleOpenFileFromComputer(),
-      });
-      items.push({
-        id: "open-folder",
-        label: translate("tabBar.openFolder"),
-        icon: <OpenMenuFolderIcon />,
-        onSelect: () => void handleOpenFolderFromComputer({ newTab: !desktopMode }),
-      });
-    }
-    if (items.length > 0) items.push({ id: "temp-sep", label: "", separator: true });
+    items.push({
+      id: "open-file",
+      label: translate("tabBar.openFile"),
+      // Desktop: the OS panel, whose answer is a path, so the tab reads and saves at
+      // that path. Browser: the device's own sheet, whose answer is bytes and a name —
+      // a real file the reader can edit, and save back through the handle where the
+      // browser hands one out. Both rows work, and the title says which shape it is,
+      // because a browser never reports where a picked file lives.
+      disabled: false,
+      title: desktopMode
+        ? translate("tabBar.openFileTitle")
+        : translate("tabBar.openFileBrowserTitle"),
+      icon: <OpenMenuFileIcon />,
+      onSelect: () => void handleOpenFileFromComputer(),
+    });
+    items.push({
+      id: "open-folder",
+      label: translate("tabBar.openFolder"),
+      icon: <OpenMenuFolderIcon />,
+      onSelect: () => void handleOpenFolderFromComputer({ newTab: !desktopMode }),
+    });
+    items.push({ id: "temp-sep", label: "", separator: true });
     items.push({
       id: "new-temp",
       label: translate("files.newTempFile"),
@@ -3637,9 +3676,8 @@ export function AppShell() {
     handleOpenFileFromComputer,
     handleOpenFolderFromComputer,
     handleOpenTerminal,
-    isChatWorkspaceActive,
     translate,
-    visibleProjectCwd,
+    panelCwd,
   ]);
 
   /**
@@ -3652,11 +3690,11 @@ export function AppShell() {
    */
   const projectMenuRoots = useMemo(
     () => mergeProjectRoots(
-      workbenchCwd ? [workbenchCwd] : [],
+      panelCwd ? [panelCwd] : [],
       addedProjectRoots,
       availableProjectRoots,
     ),
-    [addedProjectRoots, availableProjectRoots, workbenchCwd],
+    [addedProjectRoots, availableProjectRoots, panelCwd],
   );
 
   /**
@@ -3679,7 +3717,7 @@ export function AppShell() {
       // The path is the identity, so it is what the hover says; the label is the
       // name, and a row that reads `pi-desk` twice is the row that says which.
       title: root,
-      checked: root === workbenchCwd,
+      checked: root === panelCwd,
       onSelect: () => void handleSelectKnownProject(root),
     })),
     { id: "tree-sep", label: "", separator: true },
@@ -3696,7 +3734,7 @@ export function AppShell() {
     handleSelectKnownProject,
     projectMenuRoots,
     translate,
-    workbenchCwd,
+    panelCwd,
   ]);
   /**
    * A file menu that asks the Git panel something ("Show File Git History",
@@ -3764,6 +3802,12 @@ export function AppShell() {
     })),
     [availableProjectRoots],
   );
+  // The phone's header carries the project list, because on a phone the header is the
+  // only place the projects appear. A desktop header that the panel and the sidebar
+  // squeezed keeps its own behaviour: the chip stays the chip, the list is the sidebar's,
+  // and the compact rule is about space (the CSS on `data-compact`), never about
+  // replacing a control with a different one.
+  const headerCompactMode = isMobile || headerCompact;
   const topbarProjects = isMobile && appProjectList.length ? appProjectList : null;
   const handleTopbarProjectSelect = useCallback((projectRoot: string) => {
     handleNewSession(`project-${Date.now()}`, projectRoot, "project");
@@ -3935,7 +3979,11 @@ export function AppShell() {
 
   // The workspace can still show a terminal or artifact while a page is open,
   // and the overlay always needs its own visible way back to the page.
-  const showFilePanelToggle = (!isChatWorkspaceActive || Boolean(chatFolderCwd)) && (isMobile || !pageOpen || rightPanelOpen);
+  // The panel's way in is the topbar's control on every width. A chat is a
+  // conversation and the panel is not part of one, so the chat's workspace kind
+  // never removes it: what hides the toggle is a page that covers the chat, and
+  // only while the panel itself is closed.
+  const showFilePanelToggle = isMobile || !pageOpen || rightPanelOpen;
 
   const renderMainFileToggle = () => {
     return (
@@ -4115,6 +4163,7 @@ export function AppShell() {
         <div
           ref={topBarRef}
           className={`app-topbar${macLightsOverTopbar ? " app-topbar--mac-inset" : ""}${!rightPanelOpen ? " app-topbar--panel-closed" : ""}`}
+          data-compact={headerCompactMode ? "true" : undefined}
           {...desktopChrome.dragRegionProps}
           {...windowDrag}
           style={{ display: "flex", alignItems: "center", flexShrink: 0, minHeight: "calc(36px + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)", background: "var(--bg-panel)" }}
@@ -4256,7 +4305,7 @@ export function AppShell() {
                 <path d="M12 8v4" />
                 <path d="M12 16h.01" />
               </svg>
-              {!isMobile && <span>{translate("trust.resourcesNotLoaded")}</span>}
+              {!headerCompactMode && <span>{translate("trust.resourcesNotLoaded")}</span>}
             </button>
           )}
           {showChat && !pageOpen && (
@@ -5229,7 +5278,7 @@ export function AppShell() {
               </svg>
             </button>
           )}
-          {workbenchCwd && (
+          {panelFolder && (
             // Search the workspace's files. The strip is where the panel's views
             // open, and this is one of them: the explorer's box switches to its
             // content mode and the panel fills under it.
@@ -5246,7 +5295,7 @@ export function AppShell() {
               </svg>
             </button>
           )}
-          {workbenchCwd && (
+          {panelFolder && (
             <button
               type="button"
               className={`file-workbench-icon-button file-tree-toggle${fileTreeShown ? " is-active" : ""}`}
@@ -5312,15 +5361,16 @@ export function AppShell() {
               sidebar closes as well as when its own tab is off, and while hidden it
               reads nothing — its queries, its repository list and its watcher stream are
               quiet (the `active` prop, `GitPanelActiveContext`). The one thing that
-              restarts it is the repository: a session of another project on the left
-              sidebar hands it a new `cwd`, and the key remounts it, so a project switch
-              with the sidebar open reloads it. The panel's refresh buttons and the git
-              event stream are what move its data while it stays on the same project. */}
-          {visibleProjectCwd ? (
+              restarts it is the repository: `panelCwd` is the panel's own folder, so a
+              session or a project on the left sidebar never hands it a new one — the
+              panel's `Open Project/Folder` does, and the key remounts it there. The
+              panel's refresh buttons and the git event stream are what move its data
+              while the folder stays. */}
+          {panelFolder ? (
             <div className="git-panel-keepalive" hidden={!rightPanelOpen || !gitPanelOpen}>
               <GitPanel
-                key={visibleProjectCwd}
-                cwd={visibleProjectCwd}
+                key={panelFolder}
+                cwd={panelFolder}
                 active={rightPanelOpen && gitPanelOpen}
                 projects={appProjectList.length ? appProjectList : undefined}
                 onOpenFile={handleGitPanelOpenFile}
@@ -5401,13 +5451,14 @@ export function AppShell() {
           {/* The file list is kept mounted by the same rule as the Git view: opening it
               again shows the tree that is already there (its folders, its expanded rows,
               its changed-files list) instead of listing the folder from disk. Hidden, it
-              reads nothing; a `cwd` of another project — a session of a different
-              project on the left sidebar, with the panel open — is what reloads it, and
-              so is its own refresh button. The column is gated on the folder only, and
-              its toggle hides it with `hidden`, so the tree is not remounted between
-              toggles. It stays mounted while the right sidebar is closed too, so the Git
-              tab's changed-file badge it feeds also keeps its number. */}
-          {workbenchCwd && (
+              reads nothing; a `cwd` of another folder — the panel's own
+              `Open Project/Folder`, never a session or a project picked on the left
+              sidebar — is what reloads it, and so is its own refresh button. The column
+              is gated on the folder only, and its toggle hides it with `hidden`, so the
+              tree is not remounted between toggles. It stays mounted while the right
+              sidebar is closed too, so the Git tab's changed-file badge it feeds also
+              keeps its number. */}
+          {panelFolder && (
             <>
               <div
                 {...fileTreeResizer.separatorProps}
@@ -5520,7 +5571,7 @@ export function AppShell() {
               <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden" }}>
                 <FileExplorer
                   ref={fileExplorerRef}
-                  cwd={workbenchCwd}
+                  cwd={panelFolder}
                   active={rightPanelOpen && fileTreeShown}
                   onOpenFile={handleOpenFile}
                   onAtMention={isChatWorkspaceActive ? undefined : handleAtMention}
@@ -5541,7 +5592,7 @@ export function AppShell() {
                   searchRequest={panelSearchRequest}
                   contentSearchPanel={(scope) => (
                     <WorkspaceSearchPanel
-                      cwd={workbenchCwd}
+                      cwd={panelFolder}
                       scope={scope}
                       getDirtyPaths={getDirtyPaths}
                       isDirtyPath={isDirtyPath}

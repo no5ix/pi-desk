@@ -1,3 +1,98 @@
+# PROGRESS — merged: `wt/dt1-left-right-independent` into `test-merge/test-merge-pi-desk-main`
+
+Target `10d2a3a9` (`test-merge/test-merge-pi-desk-main`), source `ce496cff`
+(`wt/dt1-left-right-independent`). The branch and the target share **two** merge bases —
+`eabe911f` and `e7ec0568` — so `git merge --no-ff` merged against their recursive ancestor.
+Level 1 — Routine, per `docs/merge-verification.md`. Node `v24.22.1`, Darwin arm64,
+`package-lock.json` `sha256` prefix `88a2e68b6f3a5efd` (the merge touches no manifest).
+
+## The merge's shape
+
+Two feature commits in (the branch's third commit is its own merge of the target's
+`b3bc1c92` line), **24 files, `+1 271 / -474`** net against the target. The feature is one
+idea with a wide reach: the right panel stops belonging to the conversation. New
+`lib/panel-workspace.ts` (the record, its parser, its caps) and `hooks/usePanelWorkspace.ts`
+(read once at mount, written on change), `panelCwd`/`panelFolder` replacing `workbenchCwd`
+everywhere the panel reads a folder, `useDesktopWorkspaceTabs` cut down to "which chat to
+reopen", the header measured with a `ResizeObserver` instead of keyed to the window, and the
+conversation's "Load earlier messages" re-asked after a page lands.
+
+Two files conflicted, one hunk each, and both hunks are the same collision: the target's
+`wt/hp2-open-file-header` merge made the panel's `+` menu rows chat-gated and made the web's
+`Open File` row work; the incoming re-homed those same rows under the panel's folder and
+removed the chat gate. `components/AppShell.tsx` and
+`components/AppShell.open-anything.test.mjs` both describe that one menu.
+
+## The resolutions
+
+1. **`components/AppShell.tsx` — the panel's `+` menu.** The incoming's shape wins: the rows are
+   the panel's rows, so they follow `panelCwd` and the conversation's workspace kind drops none of
+   them (a chat is a conversation; the panel is not part of one, and the chat's "no shell" rule is
+   the server's, `lib/chat-workspace-policy.ts`). Inside that shape the target's newer row content
+   is kept: `Open File` is `disabled: false` with the two-shape title (`openFileTitle` /
+   `openFileBrowserTitle`), because the browser's sheet (`lib/browser-file-open`) opens, edits and
+   saves a picked file — the **disabled** web row is the older answer that sent the reader to
+   another app. The separator is pushed unconditionally, as the incoming's flat list needs. The
+   doc comment above the menu was rewritten: it had kept the incoming's "the browser's row is
+   disabled and says why", which the merged code no longer does.
+2. **`components/AppShell.open-anything.test.mjs` — the same menu, asserted.** The incoming's
+   assertions (the rows are the panel's, the shell opens in `panelCwd`, the workspace kind is not a
+   veto) plus the target's (the web row is enabled, names its sheet, and `disabled: !desktopMode`
+   must never come back). Nothing was dropped from either side's list.
+3. **`hooks/useAgentSession.test.mjs` — one side assertion the incoming left red, on its own
+   branch.** `assert.match(cwdChangeSource, /if \(currentProject !== newProject\) \{[\s\S]*?
+   setFileTabs\(\[\]\)/)` pinned a project switch emptying the panel's tabs, which is the exact
+   behaviour this branch removes. Measured: the test passes at the target `10d2a3a9` and fails at
+   `ce496cff`, so the branch shipped it red. It is restated as the new contract in both directions
+   — `doesNotMatch` the tab-emptying switch, `match` that the switch still calls
+   `restoreWorkspaceContext(newProject, cwd)` — and the test's own subject (a stale fresh-session
+   completion cannot replace the active composer) is untouched.
+4. **Docs the merge invalidated.** `docs/agents/fork-chat-workspace.md` said `AppShell` "closes and
+   suppresses project-only chrome" for a chat, that the panel "is reset on every chat switch and
+   when leaving a chat", that the tree hangs off `workbenchCwd`, and that terminals are
+   project-only; `docs/agents/files-and-access.md` keyed the explorer column and its read trigger
+   to `workbenchCwd`. Both now describe the panel as its own workspace, seeded once, gated by
+   `panelFolder` behind `/api/cwd/validate`, with the chat's shell policy on the server. The
+   incoming's three `AGENTS.md` hard-rule bullets merged on their own; the file map gained
+   `lib/panel-workspace.ts` and `hooks/usePanelWorkspace.ts`.
+
+## Checks on the merged tree
+
+- `npm run check:deps` — pass (the worktree's packages match the lockfile).
+- `node_modules/.bin/tsc --noEmit` — clean, 0 errors.
+- `npm run lint` — **0 errors**, 62 warnings (all pre-existing: unused-vars in
+  `lib/project-skills*`, `scripts/prepare-desktop.mjs`); `check:branding` 2/2.
+- Focused unit suite, one run: **78 files, 515 tests — 514 pass, 1 fail, 0 skipped**. The
+  selection is the change surface plus everything that reads the files it rewrote:
+  `lib/panel-workspace.test.mjs`, every `components/AppShell*.test.mjs` (incl. the resolved
+  `open-anything`, `chat-workspace`, `panel-body-kinds`, `right-panel-row`, `untitled-save`,
+  `git-panel`, `terminal-plus`), `components/ChatWindow*.test.mjs`, `components/FileViewer*`,
+  `components/CodeEditor*`, `components/TabBar.git-tab`, `components/FileTreeResizer`,
+  `components/panel-keepalive`, `components/git/panel-reports-2`, `components/fork-extractions`,
+  `components/MarkdownEditorIntegration`, every `hooks/*.test.mjs`.
+- The one failure, `hooks/usePopTransition.test.mjs` → "the popups route through the hook, and
+  keep their node only while closing" (`ChatInput.tsx holds its popup for the exit`), is
+  **pre-existing**: measured red at the target baseline `10d2a3a9` in a detached worktree
+  (`node_modules` linked), red at the merge base `eabe911f` and at the source `ce496cff`, and
+  `usePopTransition(` appears nowhere in `components/ChatInput.tsx` at any of those refs. Neither
+  side of this merge touched that file.
+- Browser specs on the **built** app (`PI_WEB_DESKTOP_BUILD=1`, `E2E_SERVER_MODE=start`, the
+  `__NEXT_PRIVATE_*` vars unset first): `e2e/popover-menu-layer.mjs` **pass** (the portalled
+  strip menu — the resolved rows — hit-tested at a row's centre, plus the demoted pass) and
+  `e2e/mobile-panel-expand.mjs` **pass**.
+- `e2e/git-panel.mjs` **fails** — `desktop: the picked file shows its diff` (`:199`).
+  **Pre-existing**: the same assertion, same line, measured red at the target baseline `10d2a3a9`
+  in its own worktree, built and run the same way. The spec bundles `components/GitPanel.tsx`
+  through a fixture (`e2e/git-panel.fixture.jsx`) and this merge changes no Git component.
+- Not run, per Level 1: the full unit suite, and the other 41 `test:e2e` specs (chat, sidebar,
+  MCP, relay, offline) — outside the change surface.
+
+## State
+
+Merged, verified at Level 1, committed and pushed to `origin/test-merge/test-merge-pi-desk-main`.
+
+---
+
 # PROGRESS — merged: `wt/hp2-open-file-header` into `test-merge/test-merge-pi-desk-main`
 
 Target `a8b6ca6f` (`test-merge/test-merge-pi-desk-main`), source `83f72d3e`, merge base

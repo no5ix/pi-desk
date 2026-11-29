@@ -79,6 +79,14 @@ export const APP_PREF_KEYS = {
   /** Last open session / cwd / file tabs for desktop cold-start restore. */
   workspace: "pi-workspace-v1",
   /**
+   * The right panel's own memory: open, expanded, its folder, its tabs, its shells,
+   * its file list, its Git view and its columns (`lib/panel-workspace.ts`). The
+   * panel belongs to no conversation, so this outlives every session, project and
+   * reload — and closing the panel, which is the panel's own state, not a reason to
+   * forget what was in it.
+   */
+  panelWorkspace: "pi-web:panel-workspace-v1",
+  /**
    * The Markdown editor's switches (list continuation, table of contents, table
    * formatting): one JSON record, read per command, from
    * `lib/editor/markdown/config.ts`. Settings › Markdown writes it.

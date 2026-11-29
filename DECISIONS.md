@@ -1,3 +1,71 @@
+# DECISIONS — merged: `wt/dt1-left-right-independent` into `test-merge/test-merge-pi-desk-main`
+
+## The right panel answers to the panel, and a chat is not a veto over it
+
+**Decision.** The conflict in `components/AppShell.tsx` was taken with the incoming's shape: the
+strip's `+` rows (a shell, a file, a folder) follow `panelCwd`, and no `isChat` gate returns. The
+target's chat gates stay where they are the conversation's own —
+`onAtMention`/`onMentionLines`, `setArtifactOpener`, `handleOpenFile`'s path rule, project trust,
+the branch chip, the worktree bar — and the chat's "no shell" rule stays the server's
+(`lib/chat-workspace-policy.ts`).
+
+**Reason.** The two sides were not two algorithms for one behaviour: the target gated the menu rows
+because they were the *conversation's* workbench rows (`cwd = visibleProjectCwd`, and a chat
+refuses a shell, a project switch, and any path outside its folder). The incoming moved those rows
+onto a folder the conversation does not own, and rewrote `AppShell.chat-workspace.test.mjs` to say
+so; keeping the gate would have re-coupled the panel to the conversation and left the menu offering
+nothing in the panel's most common state (a chat, a panel with its own folder, a reader who just
+wants a shell).
+
+**Alternatives considered.** Keep the gate and let the panel's folder decide: it would mean a chat
+whose panel owns a folder still cannot open a shell there, i.e. the panel is the chat's after all —
+the feature, undone. Gate only the shell row: the shell is the one row the chat policy names, and
+it is the row the panel has always needed; the panel's shell is a PTY in the panel's folder, never
+an agent tool, so the chat policy is not the thing that governs it.
+
+**Trade-off.** The app-level guard in front of a chat's panel shell is gone: a chat's panel can now
+open a terminal in the folder the panel owns. What still refuses a *chat* from touching the
+machine through tools is the server (`lib/chat-workspace-policy.ts`, `lib/chat-shell-block.ts`),
+and `handleOpenFile` still refuses any path outside the chat's folder and outside the panel's
+folder. Documented in `docs/agents/fork-chat-workspace.md` and in the incoming's `AGENTS.md`
+hard-rule bullet, so the next merge of this region reads a rule, not a missing gate.
+
+## Inside the panel-owned menu, the target's browser `Open File` row stays enabled
+
+**Decision.** The incoming's `disabled: !desktopMode` + `openFileNeedsDesktop` row is replaced by
+the target's `disabled: false` row with the two-shape title (`openFileTitle` / `openFileBrowserTitle`).
+
+**Reason.** The target's `wt/hp2-open-file-header` work made the web's row real: the device's own
+sheet answers with bytes and a name, the editor holds it, and a save writes back through the handle
+where the browser hands one out. The incoming's row predates it and only existed to explain that
+another app was needed. Its own test comment says the row must not be a pointer at another app.
+
+**Trade-off.** `tabBar.openFileNeedsDesktop` is now an unused locale key in three languages. It is
+kept: one asserted-absent string in `AppShell.open-anything.test.mjs` reads it, and a locale key
+costs nothing while its sentence may be wanted by a native dialog later.
+
+## Restating the assertion the branch left red, not deleting it
+
+**Decision.** `hooks/useAgentSession.test.mjs` keeps its subject and swaps one side assertion for
+the new contract in both directions: `doesNotMatch` that the project switch empties the panel's
+tabs, `match` that it still calls `restoreWorkspaceContext(newProject, cwd)`.
+
+**Reason.** The branch removed the behaviour and left that line red on its own branch (measured:
+passes at `10d2a3a9`, fails at `ce496cff`). Deleting the assertion would lose the rule; keeping it
+would make the merged tree lie. Naming both halves is what stops the old reset coming back through
+a later merge, and the switch's own job (restore the conversation) stays asserted.
+
+## Level 1, read from the merge's shape
+
+Two conflicted files, one hunk each, and both are the *same* collision — one menu, described twice.
+Everything else auto-merged, the manifest is untouched, and the incoming's feature is a state
+record with its own suite (`lib/panel-workspace.test.mjs`). The target's newer work in the touched
+files (`CodeEditor`, `FileViewer`, `ChatWindow`, `useDesktopWorkspaceTabs`) is asserted by suites
+that ran. Trade-off accepted: no full unit suite, in exchange for 78 files / 515 focused tests,
+typecheck, lint, and two Chromium specs on the built app that drive the resolved menu and the panel.
+
+---
+
 # DECISIONS — merged: `wt/hp2-open-file-header` into `test-merge/test-merge-pi-desk-main`
 
 ## Level 1, read from the merge's shape

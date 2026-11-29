@@ -1351,11 +1351,39 @@ function TextFileViewer({
   onStateChangeRef.current = onStateChange;
   onDirtyChangeRef.current = onDirtyChange;
 
+  /**
+   * Hand the viewer's switches to the shell, as the reader moves them.
+   *
+   * The shell's tab record is what a reload reads, and a reload never runs the
+   * unmount cleanup — reporting only from there meant the word wrap the reader had
+   * just turned on, the view they had switched to, and the place they had scrolled
+   * to were all gone on reload, and the editor came back with the wrap off. A
+   * deliberate switch reports at once; a scroll reports on the pause, so the panel's
+   * record is written on the reader's rhythm and not per pixel.
+   */
+  const stateReportTimerRef = useRef<number | null>(null);
+  const reportViewerState = useCallback((debounceMs = 0) => {
+    const send = () => onStateChangeRef.current?.({ ...viewerStateRef.current });
+    if (stateReportTimerRef.current !== null) {
+      window.clearTimeout(stateReportTimerRef.current);
+      stateReportTimerRef.current = null;
+    }
+    if (debounceMs <= 0) {
+      send();
+      return;
+    }
+    stateReportTimerRef.current = window.setTimeout(() => {
+      stateReportTimerRef.current = null;
+      send();
+    }, debounceMs);
+  }, []);
+
   const updateDisplayMode = useCallback((nextDisplayMode: DisplayMode) => {
     viewerStateRef.current.displayMode = nextDisplayMode;
     displayModeRef.current = nextDisplayMode;
     setDisplayMode(nextDisplayMode);
-  }, []);
+    reportViewerState();
+  }, [reportViewerState]);
 
   const dirty = draft !== null;
   useEffect(() => {
@@ -1419,12 +1447,14 @@ function TextFileViewer({
   }, [filePath, sourceSessionId]);
 
   const toggleWrapLines = useCallback(() => {
-    setWrapLines((current) => {
-      const next = !current;
-      viewerStateRef.current.wrapLines = next;
-      return next;
-    });
-  }, []);
+    // The ref is the state's mirror (the reset effect writes it, the toggle writes it),
+    // so the next value is read from it: a side effect must not sit inside a state
+    // updater, which React is free to run more than once.
+    const next = !viewerStateRef.current.wrapLines;
+    viewerStateRef.current.wrapLines = next;
+    setWrapLines(next);
+    reportViewerState();
+  }, [reportViewerState]);
 
   useEffect(() => {
     const nextState: FileViewerState = {
@@ -1442,6 +1472,10 @@ function TextFileViewer({
     setWrapLines(initialWrapLines);
 
     return () => {
+      if (stateReportTimerRef.current !== null) {
+        window.clearTimeout(stateReportTimerRef.current);
+        stateReportTimerRef.current = null;
+      }
       onStateChangeRef.current?.({ ...viewerStateRef.current });
     };
   }, [
@@ -2641,6 +2675,7 @@ function TextFileViewer({
         onScroll={(event) => {
           viewerStateRef.current.scrollTop = event.currentTarget.scrollTop;
           viewerStateRef.current.scrollLeft = event.currentTarget.scrollLeft;
+          reportViewerState(300);
         }}
         style={{ flex: 1, overflow: "auto", background: "var(--bg)", paddingBottom: data?.truncated ? 48 : undefined }}
       >

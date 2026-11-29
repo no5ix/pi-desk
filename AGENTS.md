@@ -265,6 +265,7 @@ lib/
   local-notification.ts  the macOS notification the server raises, and the installation's switch
   ntfy-publish.ts  publish one ntfy message (the route's Test notice and the announcer)
   project-skills.ts   a project's own `.pi/skills` folder: copy a skill in, flip it, take it out
+  panel-workspace.ts  the right panel's own record (`pi-web:panel-workspace-v1`): open, expanded, `panelCwd`, the file tabs with their mode/wrap/scroll, the shells, the file list, the Git view, the columns and the tab order — the panel belongs to no conversation
   skill-roots.ts      the skill folders of a project and of the user, read by listing and writer
   skill-shadowing.ts  the twin file pi's one-name loader hides, back on the Skills list
   session-prompts.ts  every user prompt with its time and reply, read on demand for the Tasks calendar (fingerprint cache)
@@ -328,6 +329,7 @@ hooks/
   useTheme.ts              theme state
   useBackgroundTasks.ts    the card's state: snapshot, change stream, actions, detail/logs, stale-reply guards
   useElapsedSince.ts       milliseconds since a timestamp, re-read every second; null on the first render so hydration matches
+  usePanelWorkspace.ts     the panel's record: read once at mount (a layout effect, before the first paint), written on change (debounced, with a max wait, a `pagehide` flush and an unmount write)
 ```
 
 ---
@@ -410,6 +412,47 @@ Each one undid a real regression; the linked note has the reasoning.
 - A portalled menu (`AppPopoverMenu`, opened from the tab bar's `+` and the file list's `Open Project/Folder`) wears `z-index: var(--z-popover)`, never the Git context menus' `70`. Those two are drawn *inside* a panel's stacking context, where 70 orders them against their own panel's siblings; `AppPopoverMenu` is portalled to `document.body`, where the right panel is 100 from 960px up and the sidebar is 200 — on 70 the menu painted under the panel that opened it and every row was unreachable. Pinned by `e2e/popover-menu-layer.mjs` (hit-test at a row's centre, plus a demoted pass) and `components/TabBar.open-menu.test.mjs`.
 - AI Merge refuses the states it must not enter **before** `git merge` runs, by name (`AgentMergeFailureReason`): a merge, rebase or cherry-pick already in progress, a detached HEAD, the same branch, a source ref that is gone, uncommitted tracked changes. Inferring them from `MERGE_HEAD` *after* git ran is what opened a session prompted to finish "the merge the app just started" inside a merge it never started. A clean merge is verified as a merge commit (`rev-list --parents`) and pushed only when an upstream exists. A conflicted merge is left mid-merge and handed to a session created by id (`lib/ai-merge-session.ts`) — never through the composer's `pendingAutoPrompt`, which could leave no session, no error and a mid-merge tree. The app never runs `git merge --abort`, `reset --hard`, a discard, or a force-push.
 - A project's identity is its canonical path (`projectKey`), never its display name, and the folders the user opened are persisted in `pi-web:added-projects`: the sidebar's list is derived from sessions on disk and `Open Folder` creates none, so an adopted folder that was not written down disappeared at the next restart. A project row validates through `/api/cwd/validate` before switching and is pruned when the folder is gone.
+
+- The right panel belongs to no conversation. It is never closed by anything but its own
+  controls (the topbar toggle, the strip's `×`, the backdrop, `⌘\`) — not a session pick,
+  not a project switch, not a chat, not a narrow viewport, not closing the last tab; every
+  one of those auto-closes was removed. Its content is its own record,
+  `pi-web:panel-workspace-v1` (`lib/panel-workspace.ts`, `hooks/usePanelWorkspace.ts`):
+  open, expanded, `panelCwd`, the file tabs **with their view mode, word wrap and scroll**,
+  the shells, the file list, the Git view, the columns and the tab order, read once at
+  mount and written on change (debounced, with a max wait and a `pagehide` flush — a
+  reload runs no React cleanup, so a report that waits for unmount is lost). `panelCwd` is
+  the panel's folder: the file list, the Git view and a new shell follow it, and only the
+  panel's `Open Project/Folder` moves it — `handleCwdChange`, `handleSelectSession`,
+  `handleNewSession` and opening the panel never do, **and a folder picked in the file list
+  switches no session** (`adoptProjectFolder` does not call `handleNewSession`). A restored
+  folder is probed through `/api/cwd/validate` before the file list and the Git view read
+  it (`panelFolder` gates them): the server's allow-list knows sessions, project roots and
+  validated picks, and a panel-only folder is in it only after that probe — an unprobed
+  folder is the tree that sat at "No files found" after a reload. `FileViewer` reports its
+  mode, wrap and scroll **as the reader moves them** (reporting only from the unmount
+  cleanup is what turned word wrap off on every reload). `useDesktopWorkspaceTabs` keeps
+  only which chat to reopen. Opening the panel opens the panel, nothing else.
+- The chat's "Load earlier messages" sentinel is asked of one function, `loadOlderPage`, 
+  and it is triggered from two places: the IntersectionObserver (a *crossing* into view) 
+  and a re-check after every page that lands. A prepended page often leaves the sentinel 
+  visible — visible before, visible after, no crossing, no observer callback — and the row 
+  that says "Load earlier" then sits in front of the reader doing nothing, which is the 
+  report that scrolling up did not load the previous content. One cursor is asked once per 
+  page load (`olderAskRef`): a page that came back with no rows leaves the cursor where it 
+  was, and a re-check loop that kept asking it would hammer the server for an answer it 
+  already gave. Pinned by `components/ChatWindow.scroll-anchor.test.mjs`. ([fork-memory](docs/agents/fork-memory.md))
+- The conversation header's responsive rule is keyed to the header's **measured** width,
+  not the window's: AppShell's `ResizeObserver` on `topBarRef` sets `data-compact` at
+  `MOBILE_MAX_WIDTH`, and `.app-topbar[data-compact="true"]` carries the phone's *spacing*
+  (the row stays on one line inside the 48px bar, the title cap and the action padding
+  tighten, the labels ellipsize). Narrow changes the space and never which controls are
+  there: the branch, the project chip and every action stay in the header with the same
+  click and the same tip, and the phone's project list is `isMobile` alone — a desktop
+  header squeezed by the panel that swapped the chip for a project list was the complaint.
+  The window is not the header: an open right panel leaves a 1500px window with a ~500px
+  header, and the chips that cannot shrink (clock, subagent counts, tasks, context ring)
+  spilled past the title column and clipped the actions.
 
 - The panel's tab list is wider than its editors: a terminal tab carries the shell's cwd
   as its `filePath` and the Git view carries the project. `renderPanelGroupBody` gates the

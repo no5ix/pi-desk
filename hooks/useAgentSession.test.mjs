@@ -327,7 +327,14 @@ test("stale fresh-session completion cannot replace the active composer", () => 
     cwdChangeSource,
     /currentProject === newProject\s*&& \(selectedSession !== null \|\| currentFreshCwd === cwd\)/,
   );
-  assert.match(cwdChangeSource, /if \(currentProject !== newProject\) \{[\s\S]*?setFileTabs\(\[\]\)/);
+  // A project switch changes the **conversation**, not the panel: the panel is its own
+  // workspace (`lib/panel-workspace.ts`), so its tabs, its folder, the file list and the
+  // shells stay exactly as the reader left them. What the switch does own is the
+  // conversation's context, and that must still be restored.
+  assert.doesNotMatch(cwdChangeSource, /if \(currentProject !== newProject\) \{[\s\S]*?setFileTabs\(\[\]\)/,
+    "a project switch no longer empties the panel's tabs");
+  assert.match(cwdChangeSource, /if \(currentProject !== newProject\) \{[\s\S]*?restoreWorkspaceContext\(newProject, cwd\)/,
+    "the switch still restores the conversation's last session");
   assert.match(
     appShellSource,
     /useLayoutEffect\(\(\) => \{\s*activeNewSessionDraftKeyRef\.current = newSessionDraftKey;/,

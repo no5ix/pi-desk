@@ -24,9 +24,15 @@ test("the strip's `+` opens a shell, it does not reopen the one that is there", 
   assert.match(appShell, /id: "terminal",[\s\S]*?handleOpenTerminal\(cwd, \{ newTab: true \}\)/,
     "the menu's terminal row is that caller: a new shell, never a focus move into the shell that is there");
   assert.doesNotMatch(appShell, /onNewTerminal=\{/, "the row no longer hands TabBar a single action");
-  // Opening the panel is the other caller, and it keeps the project's existing shell.
-  const toggle = appShell.slice(appShell.indexOf("const handleRightPanelToggle = useCallback"), appShell.indexOf("}, [activeFileTabId, isMobile, panelTabs"));
-  assert.match(toggle, /handleOpenTerminal\(visibleProjectCwd\)/, "the panel toggle keeps the reuse, and says nothing about a new tab");
+  // Opening the panel is no caller at all: the panel shows what the reader left, so
+  // the toggle creates no shell and moves into no shell. A shell the panel is already
+  // showing only gets the focus (the phone's keyboard gesture).
+  const focusCall = "focusTerminalInputFromTouch(shownTerminal.id);";
+  const toggle = appShell.slice(appShell.indexOf("const handleRightPanelToggle = useCallback"), appShell.indexOf(focusCall) + focusCall.length);
+  assert.ok(toggle.length > 200, "the toggle is in AppShell");
+  assert.doesNotMatch(toggle, /handleOpenTerminal\(/, "opening the panel opens the panel: no shell is created, none is switched to");
+  assert.match(toggle, /const shownTerminal = terminalTabs\.find\(\(tab\) => tab\.id === activeFileTabId && !tab\.closing\);[\s\S]*?if \(shownTerminal\) focusTerminalInputFromTouch\(shownTerminal\.id\);/,
+    "only the shell already on screen takes the focus, and only from a tap");
 });
 
 test("two shells in one folder are numbered, a lone shell keeps the folder's name", () => {

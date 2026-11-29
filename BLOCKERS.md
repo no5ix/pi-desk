@@ -1,3 +1,34 @@
+# BLOCKERS — merged: `wt/dt1-left-right-independent` into `test-merge/test-merge-pi-desk-main`
+
+- **Two checks were already red at the target, and stay red.** Both are measured, not assumed:
+  `hooks/usePopTransition.test.mjs` → "the popups route through the hook, and keep their node only
+  while closing" fails on `ChatInput.tsx holds its popup for the exit` (the file contains no
+  `usePopTransition(` at `eabe911f`, `10d2a3a9`, `ce496cff` or the merged tree — the composer's
+  popups were never migrated to the hook), and `e2e/git-panel.mjs` fails at `:199`,
+  `desktop: the picked file shows its diff`, identically at `10d2a3a9` in a detached worktree built
+  and run the same way (the spec bundles `components/GitPanel.tsx` through
+  `e2e/git-panel.fixture.jsx`; this merge changes no Git component). Neither side of this merge
+  touched either file. What would close them: the composer migration the hook's test asks for; and
+  for the Git spec, a fixture run that opens a commit's file row and reports the `.file-diff-line`
+  count it drew, since the fixture answers the panel's own commands.
+- **The panel's reload round trip is measured in Node and in Chromium at a desktop width, not on a
+  phone or in the desktop shell.** `lib/panel-workspace.test.mjs` covers the record's parser, caps
+  and active-tab rule; `e2e/mobile-panel-expand.mjs` and `e2e/popover-menu-layer.mjs` drive the
+  panel and its menu in real Chromium; `e2e/popover-menu-layer.mjs`'s pass covers the resolved
+  rows' click targets. What is **not** measured in a browser: a reload that restores a record with
+  word wrap and a scroll position (`FileViewer`'s report is asserted at source level, and the
+  `pagehide` flush has no harness), a restored folder refused by `/api/cwd/validate` (the probe and
+  its notice are source-level assertions), and the Tauri window's own reload.
+- **The full unit suite was not run on the merged tree.** Level 1 — Routine. The focused run is
+  78 files / 515 tests (514 pass, 1 pre-existing fail), and it includes every suite that reads the
+  files this merge rewrote (`AppShell.tsx`, `ChatWindow.tsx`, `FileViewer.tsx`, `CodeEditor.tsx`,
+  `useDesktopWorkspaceTabs.ts`, `app-prefs.ts`, `lib/i18n/locale-plugins.ts`) plus
+  `components/fork-extractions.test.mjs`, the upstream-movement sentinel. The other 41 `test:e2e`
+  specs (chat, sidebar, MCP, relay, offline) were not run: the change surface is the panel, the
+  header, and the composer's older-history loader.
+
+---
+
 # BLOCKERS — merged: `wt/hp2-open-file-header` into `test-merge/test-merge-pi-desk-main`
 
 - **The language menu can list an app-grammar language only once it has been registered
