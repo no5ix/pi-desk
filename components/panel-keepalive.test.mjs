@@ -30,23 +30,23 @@ const theme = await readFile(new URL("../app/native-theme.css", import.meta.url)
 
 const source = (start, length) => appShell.slice(appShell.indexOf(start), appShell.indexOf(start) + length);
 
-/** The panel body's Git branch: the `{visibleProjectCwd ? (…)` block, found by the view
- *  itself (`{visibleProjectCwd ? (` is also the terminal button's guard elsewhere). */
+/** The panel body's Git branch: the `{panelCwd ? (…)` block, found by the view
+ *  itself (`{panelCwd ? (` is also the terminal button's guard elsewhere). */
 function gitViewBlock() {
   const at = appShell.indexOf('<div className="git-panel-keepalive"');
   assert.ok(at > 0, "the panel keeps the Git view mounted in one place");
-  const from = appShell.lastIndexOf("{visibleProjectCwd ? (", at);
+  const from = appShell.lastIndexOf("{panelCwd ? (", at);
   return appShell.slice(from, at + 1400);
 }
 
 test("the Git view is mounted for its project, not for the panel's open state", () => {
   const block = gitViewBlock();
   assert.ok(block.includes("<GitPanel"), "the view renders for a project folder");
-  assert.ok(!block.includes("visibleProjectCwd && rightPanelOpen"),
+  assert.ok(!block.includes("panelCwd && rightPanelOpen"),
     "closing the right sidebar no longer unmounts it — that unmount was the re-read");
   assert.match(block, /className="git-panel-keepalive" hidden=\{!rightPanelOpen \|\| !gitPanelOpen\}/,
     "the view is hidden when its tab is off **and** when the sidebar is closed");
-  assert.match(block, /key=\{visibleProjectCwd\}/,
+  assert.match(block, /key=\{panelCwd\}/,
     "the repository is the identity: a session of another project remounts the view");
   assert.match(block, /active=\{rightPanelOpen && gitPanelOpen\}/,
     "and the view is told when it is off screen");
@@ -102,7 +102,7 @@ test("a hidden Git view reads nothing, and forgets nothing", () => {
 
 test("the file list is mounted for its folder, and hides with its toggle", () => {
   const at = appShell.indexOf('id="file-tree-panel"');
-  const block = appShell.slice(appShell.lastIndexOf("{workbenchCwd && (", at), at + 1200);
+  const block = appShell.slice(appShell.lastIndexOf("{panelCwd && (", at), at + 1200);
   assert.ok(at > 0 && block.length > 400, "the explorer column is mounted");
   assert.match(block, /className="file-tree-panel"\s*hidden=\{!fileTreeShown\}/,
     "its toggle hides the column, it does not unmount the tree");

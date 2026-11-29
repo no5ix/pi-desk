@@ -43,8 +43,8 @@ test("the Git view has one way in: its tab in the panel's bar, not a second butt
     "the strip's second Git button is gone");
   assert.match(appShell, /file-workbench-icon-button file-tree-toggle/,
     "the file list's toggle stays");
-  assert.match(appShell, /const gitPanelTab: Tab \| null = visibleProjectCwd && !isChatWorkspaceActive/,
-    "the Git tab is built in AppShell, guarded by the project's cwd and the chat workspace flag");
+  assert.match(appShell, /const gitPanelTab: Tab \| null = panelCwd/,
+    "the Git tab is built in AppShell, guarded by the folder the panel itself owns");
   assert.match(appShell, /id: GIT_PANEL_TAB_ID,[\s\S]{0,220}?label: translate\("gitPanel\.title"\)/,
     "the tab names the view");
   assert.match(appShell, /badge: changesCount/,
@@ -56,11 +56,11 @@ test("the Git view has one way in: its tab in the panel's bar, not a second butt
     "the view names itself for the panel's aria (the tab strip is TabBar's own row)");
 });
 
-test("a chat's panel has no Git tab, and no view", () => {
-  assert.match(appShell, /const gitPanelTab: Tab \| null = visibleProjectCwd && !isChatWorkspaceActive/,
-    "the tab is guarded by the project's cwd and the chat workspace flag");
+test("the Git tab and the view are gated on the panel's own folder", () => {
+  assert.match(appShell, /const gitPanelTab: Tab \| null = panelCwd/,
+    "the panel's folder is the gate: a chat, a session, a project pick on the left sidebar removes nothing");
   const at = appShell.indexOf('<div className="git-panel-keepalive"');
-  const view = appShell.slice(appShell.lastIndexOf("{visibleProjectCwd ? (", at));
+  const view = appShell.slice(appShell.lastIndexOf("{panelCwd ? (", at));
   assert.ok(at > 0 && view.length > 200, "the content area's branch is in AppShell");
   assert.ok(/<GitPanel/.test(view.slice(0, 900)), "the view only renders for a project folder");
 });
@@ -72,7 +72,7 @@ test("opening the Git view takes the panel's content area, and gives it back", (
     "and a hidden shell is not told it is active — its xterm must not repaint under the view");
   const at = appShell.indexOf('<div className="git-panel-keepalive"');
   const body = appShell.slice(
-    appShell.lastIndexOf("{visibleProjectCwd ? (", at),
+    appShell.lastIndexOf("{panelCwd ? (", at),
     appShell.indexOf("{terminalTabs.map((tab) => ("),
   );
   assert.ok(body.length > 1200, "the panel's content area is read from AppShell");
@@ -86,7 +86,7 @@ test("opening the Git view takes the panel's content area, and gives it back", (
     "and the mounted view is told when it is off screen, so a hidden view reads nothing");
   // The one automatic reload is the repository: a session of another project on the left
   // sidebar is a new key, which remounts the view and reads that project.
-  assert.match(body, /key=\{visibleProjectCwd\}/,
+  assert.match(body, /key=\{panelCwd\}/,
     "a project switch is the view's remount — the one automatic reload");
   assert.match(appShell, /className="editor-groups"[\s\S]*?hidden=\{gitPanelOpen \|\| terminalTabs\.some\(\(tab\) => tab\.id === activeFileTabId\)\}/,
     "the editors step aside as one block while the Git view (or a shell) is on screen");

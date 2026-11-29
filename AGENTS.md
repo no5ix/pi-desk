@@ -411,6 +411,28 @@ Each one undid a real regression; the linked note has the reasoning.
 - AI Merge refuses the states it must not enter **before** `git merge` runs, by name (`AgentMergeFailureReason`): a merge, rebase or cherry-pick already in progress, a detached HEAD, the same branch, a source ref that is gone, uncommitted tracked changes. Inferring them from `MERGE_HEAD` *after* git ran is what opened a session prompted to finish "the merge the app just started" inside a merge it never started. A clean merge is verified as a merge commit (`rev-list --parents`) and pushed only when an upstream exists. A conflicted merge is left mid-merge and handed to a session created by id (`lib/ai-merge-session.ts`) — never through the composer's `pendingAutoPrompt`, which could leave no session, no error and a mid-merge tree. The app never runs `git merge --abort`, `reset --hard`, a discard, or a force-push.
 - A project's identity is its canonical path (`projectKey`), never its display name, and the folders the user opened are persisted in `pi-web:added-projects`: the sidebar's list is derived from sessions on disk and `Open Folder` creates none, so an adopted folder that was not written down disappeared at the next restart. A project row validates through `/api/cwd/validate` before switching and is pruned when the folder is gone.
 
+- The right panel belongs to no conversation. It is never closed by anything but its own
+  controls (the topbar toggle, the strip's `×`, the backdrop, `⌘\`) — not a session pick,
+  not a project switch, not a chat, not a narrow viewport, not closing the last tab; every
+  one of those auto-closes was removed. Its content is its own record,
+  `pi-web:panel-workspace-v1` (`lib/panel-workspace.ts`, `hooks/usePanelWorkspace.ts`):
+  open, expanded, `panelCwd`, the file tabs, the shells, the file list, the Git view, the
+  columns and the tab order, read once at mount and written on change, on the web as well
+  as in the desktop shell. `panelCwd` is the panel's folder: the file list, the Git view and
+  a new shell follow it, and only the panel's `Open Project/Folder` moves it — `handleCwdChange`,
+  `handleSelectSession`, `handleNewSession` and opening the panel never do, and none of them
+  clears `fileTabs`/`editorLayout` any more (`workbenchCwd` is gone; `conversationCwd` seeds
+  `panelCwd` exactly once). `useDesktopWorkspaceTabs` keeps only which chat to reopen.
+  Opening the panel opens the panel, nothing else.
+- The conversation header's responsive rule is keyed to the header's **measured** width,
+  not the window's: AppShell's `ResizeObserver` on `topBarRef` sets `data-compact` at
+  `MOBILE_MAX_WIDTH`, and `.app-topbar[data-compact="true"]` carries the phone's rules (the
+  branch label leaves the row, the row stays on one line inside the 48px bar, the title cap
+  and the action padding tighten) while `headerCompactMode` gives the project chip the
+  phone's project list. The window is not the header: an open right panel leaves a 1500px
+  window with a ~500px header, and the chips that cannot shrink (clock, subagent counts,
+  tasks, context ring) spilled past the title column and clipped the actions.
+
 - The panel's tab list is wider than its editors: a terminal tab carries the shell's cwd
   as its `filePath` and the Git view carries the project. `renderPanelGroupBody` gates the
   text viewer on an **editor** tab (`editorTab` — no `kind` plus a path, or `kind ===

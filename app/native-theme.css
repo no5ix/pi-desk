@@ -7450,6 +7450,49 @@ html.dark {
   }
 }
 
+/* The phone's header rule, at the width the header itself has.
+ *
+ * Every rule above is keyed to the *window*, and the window is not the header: an
+ * open right panel and the sidebar take the width, so a 1500px window can leave a
+ * 500px header (measured at 590px with a wide panel open). The row's chips that
+ * cannot shrink — the clock, the subagent counts, the background-task chip, the
+ * context ring — then spill past the title column, and the actions at the right
+ * edge are what the main column clips. `components/AppShell.tsx` measures the bar
+ * and sets `data-compact` at the phone's own 640px, so a narrow header gets exactly
+ * the phone's layout: the branch label leaves the row, the row stays on one line
+ * (a bar 48px tall cannot show a third), the title's cap tightens, the project keeps
+ * its icon and a few characters, the clock's gap tightens, and the action chips
+ * slim down. The project chip also gains the phone's project list, in JSX. */
+.app-topbar[data-compact="true"] .app-topbar-title {
+  max-width: min(78%, 420px);
+}
+
+.app-topbar[data-compact="true"] .app-topbar-title > small {
+  display: none;
+}
+
+.app-topbar[data-compact="true"] .app-topbar-branch {
+  display: none;
+}
+
+.app-topbar[data-compact="true"] .app-topbar-subtitle-row {
+  gap: 5px;
+  margin-top: 1px;
+  flex-wrap: nowrap;
+}
+
+.app-topbar[data-compact="true"] .app-topbar-project {
+  min-width: 5em;
+}
+
+.app-topbar[data-compact="true"] .app-topbar-elapsed {
+  gap: 3px;
+}
+
+.app-topbar[data-compact="true"] .app-topbar-actions .native-toolbar-button {
+  padding: 0 7px !important;
+}
+
 /* react-markdown output styles */
 .markdown-body {
   font-size: calc(14px + var(--chat-font-size-offset, 0px));

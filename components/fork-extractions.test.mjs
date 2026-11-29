@@ -188,10 +188,14 @@ const EXTRACTIONS = [
   {
     name: "AppShell fork layers",
     origin: "components/AppShell.tsx",
-    // Desktop cold-start tab restore and the missing-workspace probe stay in hooks.
+    // Desktop cold-start chat memory and the missing-workspace probe stay in hooks;
+    // the right panel's own record (the fork's panel memory, read once and kept
+    // current) lives in hooks/usePanelWorkspace.ts over the record in lib/panel-workspace.ts.
     movedTo: [
       "hooks/useDesktopWorkspaceTabs.ts",
       "hooks/useWorkspaceAvailability.ts",
+      "hooks/usePanelWorkspace.ts",
+      "lib/workspace-state.ts",
     ],
     movedDefinitions: ["workspaceStatusRef"],
     absentFromOrigin: [

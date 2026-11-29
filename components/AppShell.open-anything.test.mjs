@@ -33,10 +33,10 @@ test("the strip's menu offers a terminal, a file, a folder and a temp file", () 
   for (const key of ["tabBar.openTerminal", "tabBar.openFile", "tabBar.openFolder", "files.newTempFile"]) {
     assert.match(items, new RegExp(`translate\\("${key}"\\)`), `the menu has ${key}`);
   }
-  assert.match(items, /if \(cwd && !isChat\) \{[\s\S]*?id: "terminal",[\s\S]*?handleOpenTerminal\(cwd, \{ newTab: true \}\)/,
-    "the terminal row opens a new shell, and only when there is a project to open one in (a chat has no shell)");
-  assert.match(items, /if \(!isChat\) \{[\s\S]*?id: "open-file",[\s\S]*?id: "open-folder",/,
-    "a chat's menu carries neither the file row nor the folder row: the chat's own guards refuse them");
+  assert.match(items, /const cwd = panelCwd;[\s\S]*?if \(cwd\) \{[\s\S]*?id: "terminal",[\s\S]*?handleOpenTerminal\(cwd, \{ newTab: true \}\)/,
+    "the shell row opens in the folder the panel owns, and is dropped only when the panel has no folder");
+  assert.match(items, /id: "open-file",[\s\S]*?id: "open-folder",/,
+    "the menu is the panel's, so the conversation's workspace kind never drops its rows");
   // The desktop app is the only one with an OS open panel that answers with a
   // path. The web's row is not hidden (a hidden row is a missing feature with no
   // explanation) and not left clickable (a clickable row whose click answers "the
@@ -168,13 +168,13 @@ test("the file list's row asks for a project, and carries the tree's own switch"
   assert.match(items, /\.\.\.projectMenuRoots\.map\(\(root\) => \(\{/, "one row per project the app knows");
   assert.match(items, /label: getProjectDisplayName\(root, projectMenuRoots\)/, "named against the whole merged list, so two worktrees of one repo read apart");
   assert.match(items, /title: root,/, "and the canonical path is the row's tooltip: the name is never the identity");
-  assert.match(items, /checked: root === workbenchCwd/, "the current project carries the check");
+  assert.match(items, /checked: root === panelCwd/, "the folder this panel shows carries the check");
   assert.match(items, /onSelect: \(\) => void handleSelectKnownProject\(root\)/, "a row validates the folder, then replaces the folder this list shows");
   assert.match(items, /label: translate\("files\.showGenerated"\),\n\s*checked: fileTreeShowGenerated/, "the generated-folders switch rides in the menu, where the tree's own choices live");
 
   // The list itself: active, added (persisted), session-derived — deduped by path.
   const roots = block("const projectMenuRoots = useMemo", "const filesProjectMenuItems", "the merged project list");
-  assert.match(roots, /mergeProjectRoots\(\n\s*workbenchCwd \? \[workbenchCwd\] : \[\],\n\s*addedProjectRoots,\n\s*availableProjectRoots,/, "the active folder leads, then the folders the user opened, then the projects the sidebar knows");
+  assert.match(roots, /mergeProjectRoots\(\n\s*panelCwd \? \[panelCwd\] : \[\],\n\s*addedProjectRoots,\n\s*availableProjectRoots,/, "the active folder leads, then the folders the user opened, then the projects the sidebar knows");
   assert.match(appShell, /useState<string\[\]>\(\(\) => readAddedProjects\(\)\)/, "the added list is read on the first render, so a restart keeps it");
   assert.match(appShell, /writeAddedProjects\(addedProjectRoots\);/, "and written whenever it changes");
 

@@ -34,5 +34,9 @@ test("desktop-only workspace and health behavior is gated before use", async () 
   assert.match(source, /useDesktopConnection\(desktopMode\)/);
   assert.match(source, /useDesktopWorkspaceTabs\(\{\s*desktopMode,/);
   const workspaceTabsSource = await readFile(new URL("../hooks/useDesktopWorkspaceTabs.ts", import.meta.url), "utf8");
-  assert.match(workspaceTabsSource, /if \(!desktopMode \|\| !workspaceHydrated\) return/);
+  assert.match(workspaceTabsSource, /if \(!desktopMode\) return;/, "the cold-start chat memory is the desktop's; the web has no window to restore");
+  assert.doesNotMatch(workspaceTabsSource, /setFileTabs|setRightPanelOpen|setEditorLayout/,
+    "the panel's tabs are not the conversation's memory: they are the panel's own record");
+  const panelWorkspaceSource = await readFile(new URL("../hooks/usePanelWorkspace.ts", import.meta.url), "utf8");
+  assert.match(panelWorkspaceSource, /if \(!workspaceHydrated\) return;/, "the panel's record is read once, then kept current");
 });
