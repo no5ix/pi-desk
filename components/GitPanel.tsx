@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState } from "@/lib/git/types";
+import type { AiMergeRiskLevel } from "@/lib/ai-merge";
 import { BranchSidebar, type GitRefIdentity } from "./git/branch/BranchSidebar";
 import { remoteBranchNames } from "./git/branch/remote-rows";
 import { LogPanel } from "./git/log/LogPanel";
@@ -80,7 +81,7 @@ interface Props {
    * merge is news; a conflicted checkout is handed to the shell, which starts
    * the session that resolves it. The panel knows git, not sessions.
    */
-  onAiMerge?: (cwd: string, outcome: AgentMergeOutcome, displayRef: string) => void;
+  onAiMerge?: (cwd: string, outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel) => void;
 }
 
 type PanelTab = "log" | "commit";
@@ -542,7 +543,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                     onBusy={setBusy}
                     onChanged={refresh}
                     onCompare={(ref) => current && ref && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
-                    onAiMerge={onAiMerge ? (outcome, displayRef) => onAiMerge(activeCwd, outcome, displayRef) : undefined}
+                    onAiMerge={onAiMerge ? (outcome, displayRef, level) => onAiMerge(activeCwd, outcome, displayRef, level) : undefined}
                     onOpenWorktree={(path) => {
                       setActiveCwd(path);
                       onSwitchRepository?.(path);
@@ -584,7 +585,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   onBusy={setBusy}
                   onChanged={refresh}
                   onCompare={(ref) => current && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
-                  onAiMerge={onAiMerge ? (outcome, displayRef) => onAiMerge(activeCwd, outcome, displayRef) : undefined}
+                  onAiMerge={onAiMerge ? (outcome, displayRef, level) => onAiMerge(activeCwd, outcome, displayRef, level) : undefined}
                   onOpenWorktree={(path) => {
                     setActiveCwd(path);
                     onSwitchRepository?.(path);

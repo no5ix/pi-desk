@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { isImeComposing } from "@/lib/ime";
+import { takeEscape } from "@/hooks/useKeyboardShortcuts";
 import { AppSelect } from "./AppSelect";
 import { APP_PREF_KEYS, type AppPrefKey, getPrefJson, getPref, setPrefJson, setPref } from "@/lib/app-prefs";
 import { errorMessage } from "@/lib/errors";
@@ -452,7 +453,12 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
 
   const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(event)) return;
-    if (event.key === "Escape" && !busy && !closing && !isImeComposing(event)) requestClose();
+    if (event.key === "Escape" && !busy && !closing && !isImeComposing(event)) {
+      // Closing the folder window is the whole gesture: the key is taken, so the app's global Esc
+      // does not stop a run behind the window the reader was dismissing.
+      takeEscape(event);
+      requestClose();
+    }
     // Cmd/Ctrl+Shift+G: the path field, the way a native panel jumps to a folder.
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "g") {
       event.preventDefault();
@@ -746,7 +752,10 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
             }}
             onKeyDown={(event) => {
               event.stopPropagation();
-              if (event.key === "Escape") closeCreateDialog();
+              if (event.key === "Escape") {
+                takeEscape(event);
+                closeCreateDialog();
+              }
             }}
           >
             <form

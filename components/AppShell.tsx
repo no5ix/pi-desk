@@ -152,7 +152,7 @@ import { useProjectBranch, useProjectIdentity, invalidateProjectBranch } from "@
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { ToolEntry } from "@/lib/tool-presets";
-import { planAiMerge, planAiMergePush } from "@/lib/ai-merge";
+import { planAiMerge, planAiMergePush, type AiMergeRiskLevel } from "@/lib/ai-merge";
 import { createAiMergeSession, pushMergedBranch, sendAiMergePrompt } from "@/lib/ai-merge-session";
 import {
   pickNativeSaveTarget,
@@ -844,14 +844,12 @@ export function AppShell() {
   // The running-task index for the controls that are not the card: the composer's disc and the
   // sidebar's running mark (hooks/useBackgroundTasksRunning.ts).
   const bgTasksRunning = useBackgroundTasksRunning();
-  // The conversation's own numbers, read once: the chip wears them and the rule below uses them.
+  // The conversation's own numbers, for the controls that belong to one conversation: the
+  // composer's stop disc and the sidebar's row marks. The title row's chip is keyed on the
+  // **project** instead, which is why its numbers are computed below, next to the project the
+  // header is showing.
   const bgTasksRunningCount = bgTasksRunning.runningIn(selectedSession?.id);
   const bgTasksUnseenFailed = bgTasksRunning.unseenFailedIn(selectedSession?.id);
-  // Nothing running and no unacknowledged failure is a conversation with no background work to
-  // monitor, so the header wears no chip at all: a permanent `0` on every conversation is a badge
-  // that says "nothing" in the row that only carries news. The chip stays mounted while its card is
-  // open, so the card the user is reading never loses the control it hangs under.
-  const bgTasksHasNews = bgTasksRunningCount > 0 || bgTasksUnseenFailed > 0;
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number; floating?: boolean } | null>(null);
   // The header's cards (Agents, System prompt, Tools, Session stats) are mounted by the
   // chip that opens them. The wrapper is held for the shared exit animation, and keeps the
@@ -947,6 +945,13 @@ export function AppShell() {
   const openSessionStatsPanel = useCallback(() => {
     if (isMobile) setSidebarOpen(false);
     setActiveTopPanel("session");
+  }, [isMobile]);
+
+  // The composer opens the task card too: the extension's `/bg-tasks` opens its task manager in
+  // the terminal, and this card is the app's surface for it (lib/background-tasks/command.ts).
+  const openBackgroundTasksPanel = useCallback(() => {
+    if (isMobile) setSidebarOpen(false);
+    setActiveTopPanel("tasks");
   }, [isMobile]);
 
   // The composer opens Settings too: a bare /mcp opens Settings › MCP (useAgentSession).
@@ -1327,6 +1332,21 @@ export function AppShell() {
   // Project-scoped chrome (trust, pickers, window title) must never receive the
   // hidden chat workspace path.
   const visibleProjectCwd = isChatWorkspaceActive ? null : activeCwd;
+  // The title row's background-tasks chip, in the project the header is showing.
+  //
+  // Its numbers are the **project's**, not the selected conversation's: the card it opens lists
+  // every live conversation of this folder, and the chip is on screen in a fresh composer with no
+  // conversation selected, in a conversation whose tasks run in a sibling, and after a page reload
+  // that never opened the card and took no lease. Keyed on the selected conversation alone, the
+  // chip disappeared in all three cases while the tasks kept running.
+  const bgTasksProject = bgTasksRunning.projectCounts(visibleProjectCwd);
+  const bgTasksChipRunning = bgTasksProject.running > 0 ? bgTasksProject.running : bgTasksRunningCount;
+  const bgTasksChipUnseenFailed = bgTasksProject.unseenFailed > 0 ? bgTasksProject.unseenFailed : bgTasksUnseenFailed;
+  // Nothing running and no unacknowledged failure is a project with no background work to monitor,
+  // so the header wears no chip at all: a permanent `0` on every conversation is a badge that says
+  // "nothing" in the row that only carries news. The chip stays mounted while its card is open, so
+  // the card the user is reading never loses the control it hangs under.
+  const bgTasksHasNews = bgTasksChipRunning > 0 || bgTasksChipUnseenFailed > 0;
   // A chat that owns a folder: the conversation's own folder, which the chat may
   // open files from. It is not the panel's folder — the panel owns `panelCwd`, and
   // a chat, like every other conversation, has no way to move it.
@@ -3056,6 +3076,7 @@ export function AppShell() {
             onOpenSession={handleOpenSession}
             onSessionForked={handleSessionForked}
             onOpenSettings={openSettingsSection}
+            onOpenBackgroundTasks={openBackgroundTasksPanel}
             quoteSelectionEnabled={quoteSelectionEnabled}
             initialPrompt={sideChatPrompts[sideTab.sessionId]}
             onInitialPromptConsumed={() => setSideChatPrompts((prompts) => {
@@ -3179,8 +3200,10 @@ export function AppShell() {
    * git has already run by the time this is called: a clean merge is news, a
    * refused merge is git's own words, and a checkout git left **mid-merge**
    * becomes a new session in the same project, whose prompt names the
-   * conflicted paths and the rules for finishing the merge — resolve both
-   * sides, verify, commit, push. The plan is pure (`lib/ai-merge.ts`).
+   * conflicted paths, the level the row chose (L1 Routine / L2 Significant /
+   * L3 High risk, the levels of `docs/merge-verification.md`) and the rules for
+   * finishing the merge — resolve both sides, verify at that level, commit,
+   * push. The plan is pure (`lib/ai-merge.ts`).
    *
    * Three things the first version promised and did not do:
    * - A clean merge stopped at the working tree. The repository's own workflow
@@ -3196,8 +3219,8 @@ export function AppShell() {
    * - Nothing said "the merge session is running", and nothing said the merge
    *   is mid-flight when the session could not start. Both notices exist.
    */
-  const handleAiMerge = useCallback(async (cwd: string, outcome: AgentMergeOutcome, displayRef: string) => {
-    const plan = planAiMerge({ outcome, displayRef, cwd, t: translate });
+  const handleAiMerge = useCallback(async (cwd: string, outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel) => {
+    const plan = planAiMerge({ outcome, displayRef, cwd, level, t: translate });
     const notify = (notice: { kind: "success" | "info" | "warning"; key: string; params: Record<string, string | number> }) => {
       const message = translate(notice.key, notice.params);
       if (notice.kind === "success") appNotify.success({ message });
@@ -4245,8 +4268,8 @@ export function AppShell() {
                 {showChat && !pageOpen && (bgTasksHasNews || activeTopPanel === "tasks") && (
                   <TopbarBackgroundTasksButton
                     ref={topbarTasksRef}
-                    running={bgTasksRunningCount}
-                    unseenFailed={bgTasksUnseenFailed}
+                    running={bgTasksChipRunning}
+                    unseenFailed={bgTasksChipUnseenFailed}
                     title={translate("backgroundTasks.title")}
                     tasksOpen={activeTopPanel === "tasks"}
                     onToggle={() => toggleTopPanel("tasks")}
@@ -4973,6 +4996,7 @@ export function AppShell() {
               onSystemInfoLoaderChange={handleSystemInfoLoaderChange}
               onSessionStatsChange={handleSessionStatsChange}
               onSessionStatsPanelOpen={openSessionStatsPanel}
+              onOpenBackgroundTasks={openBackgroundTasksPanel}
               onOpenSettings={openSettingsSection}
               onContextUsageChange={handleContextUsageChange}
               onExtensionStatusesChange={handleExtensionStatusesChange}

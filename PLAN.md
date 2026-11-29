@@ -1418,3 +1418,46 @@ Acceptance criteria and their state:
 Deliberate scope decisions: the rectangular table padding is kept (scored as an
 intentional difference); the `zola` slugify mode and `toc.omittedFromToc` are
 recorded as gaps, not silently skipped.
+# PLAN — background tasks, AI merge levels, `/bg-tasks`, and the Esc "Canceled" (2026-11-29)
+
+**Branch.** `wt/hp3-bg-aimerge-esc` from `d9c8a6ad` ("merge don't auto reload git view and file list").
+This branch is a fresh checkout: `npm ci` was run here before anything else.
+
+**Reported.**
+
+1. After a page reload the top bar's background-tasks chip is sometimes **gone while tasks are still
+   running**.
+2. The Git view's branch menu: rename `AI Merge` → **`AI merge L1 Routine`**, and on conflicts run
+   the L1 Routine verification.
+3. Add **`AI merge L2 Significant`** — the L2 verification on conflicts.
+4. Add **`AI merge L3 High risk`** — the L3 verification on conflicts.
+5. Sending the extension command `/bg-tasks` from the composer does **nothing**; it should open the
+   app's background-tasks panel.
+6. Pressing `Esc` in the right sidebar / editor / Git view raises
+   `Runtime Canceled … [browser] unhandledRejection: Canceled: Canceled`, beside
+   `no SDK progress for 314s while waiting_model (phase waiting_model, abort disabled)`.
+
+**Levels 2–4 are one decision, not three.** The three labels are the levels of
+`docs/merge-verification.md`; git runs the same merge for all of them, so the level belongs to the
+**reader's prompt** — `lib/ai-merge.ts` writes the level's own verification block into step 3, and
+one `AI_MERGE_LEVELS.map` in the row menu keeps a label from promising a level the prompt does not
+ask for.
+
+## Acceptance criteria
+
+1. **Implemented.** The branch row's menu carries `AI merge L1 Routine`, `AI merge L2 Significant`,
+   `AI merge L3 High risk`; each runs the same pre-flight-guarded git merge, and a conflicted merge
+   starts a session prompted with that level's checks (L1 focused tests + no full suite; L2 focused
+   per area + lint/typecheck + the full unit suite once on the merged tree + integration; L3
+   baseline + full suite + integration/E2E/build + failure classification). A clean merge and a
+   refusal are worded the same at every level.
+2. **Verified.** The chip shows whenever the conversation has background tasks, across a reload,
+   including when the running tasks belong to a conversation the page has not opened yet.
+3. **Verified.** Sending `/bg-tasks` opens the background-tasks panel; no pi-web-only field is added
+   to the extension API.
+4. **Verified.** `Esc` in the right sidebar, the editor and the Git view raises no
+   `unhandledRejection: Canceled`; the abort that Esc causes is caught where it is started.
+5. **Verified.** `node_modules/.bin/tsc --noEmit` clean, `npm run lint` at the baseline count, the
+   touched areas' suites green (`lib/ai-merge.test.mjs`,
+   `components/git/branch/BranchSidebar.ai-merge.test.mjs`, the i18n gates, plus the background-tasks
+   and keyboard suites the investigations name), and the checks that did not run are named.

@@ -11,6 +11,7 @@ import {
 import { useI18n } from "@/hooks/useI18n";
 import { scrollMovesAnchor } from "@/lib/menu-placement";
 import { GitRequestError } from "./git-api";
+import { takeEscape } from "@/hooks/useKeyboardShortcuts";
 
 /**
  * The panel's shared pieces. Menus use the application's `.app-menu` surface
@@ -124,6 +125,10 @@ export function useGitMenu() {
     if (!menu) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        // The menu took the key: dismissing it is the whole gesture. `stopPropagation` keeps the
+        // app's global Esc (window) from running, and `preventDefault` says the same thing to
+        // every listener that asks the question the documented way — `defaultPrevented`.
+        takeEscape(event);
         event.stopPropagation();
         close();
       }
@@ -493,6 +498,9 @@ export function GitDialog({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        // Dismissing the menu is the whole gesture: the key is taken, so the app's global Esc
+        // does not stop a run behind the menu the reader was closing.
+        takeEscape(event);
         event.stopPropagation();
         onClose();
       }

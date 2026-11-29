@@ -107,7 +107,13 @@ export function useProjectIdentity(cwd: string | null | undefined): ProjectIdent
       .then((value) => {
         identityCache.set(cwd, { value, at: Date.now() });
         if (current) setIdentity(value);
-      });
+      })
+      // The tail is the chain's only unhandled step. `setIdentity` renders, and a render that
+      // throws rejects this promise with nobody left holding it — the browser reports that as
+      // `unhandledRejection`, and in WebKit a rejection of a request the page cancelled reads as
+      // `Canceled: Canceled`, the dev overlay's `Runtime Canceled`. The branch chip is not the
+      // place to report a render failure; the shell's own error surface is.
+      .catch(() => undefined);
     return () => { current = false; };
   }, [cwd]);
 
@@ -188,12 +194,15 @@ export function useProjectBranch(cwd: string | null | undefined, seed?: string |
       // was read with. The live read is the answer; this is the label kept while it is in
       // flight, so a chip does not blink out and back on every conversation opened.
       if (seedRef.current) setBranch(seedRef.current);
-      void loadProjectBranch(cwd).then(apply);
+      // `apply` renders, so a render failure rejects this tail with nobody holding it; a promise
+      // the page drops (this hook re-runs on every folder switch) is exactly how a browser ends
+      // up reporting `unhandledRejection` — WebKit names a cancelled request `Canceled`.
+      void loadProjectBranch(cwd).then(apply).catch(() => undefined);
     }
     const poll = () => {
       // A background tab does not show the label, so it does not need it fresh.
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      void refreshProjectBranch(cwd).then(apply);
+      void refreshProjectBranch(cwd).then(apply).catch(() => undefined);
     };
     const timer = setInterval(poll, POLL_INTERVAL_MS);
     // Coming back to the tab is exactly when the name has usually moved.

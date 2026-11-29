@@ -320,13 +320,35 @@ project list.
   names-only row and the shell handing the list down.
 
 
-### AI Merge (`git.branchAiMerge`) — the merge git cannot finish on its own
+### AI Merge (`git.branchAiMergeL1` / `L2` / `L3`) — the merge git cannot finish on its own
 
 - **Where it lives.** The row menu of `components/git/branch/BranchSidebar.tsx`,
-  one item, beside the plain `merge`. The panel runs git and knows nothing about
-  sessions; the shell starts sessions and knows nothing about git;
+  three rows beside the plain `merge`, built by one `AI_MERGE_LEVELS.map`: L1
+  Routine, L2 Significant, L3 High risk. They are the same three levels as
+  `docs/merge-verification.md`, so a merge the app verifies and a merge a
+  developer verifies are read the same way. git runs the **same** merge for all
+  three: the level is what the reader that finishes a conflicted merge is told
+  to verify at, so a clean merge and a refusal are worded identically at every
+  level. `AI_MERGE_LEVEL_KEYS` is the one source of the words (the row's label,
+  the level inside a sentence, the checks), and the panel runs git and knows
+  nothing about sessions; the shell starts sessions and knows nothing about git;
   `lib/ai-merge.ts` is the seam between them, and it is pure, so every answer is
   testable with no repository, no browser and no model (`lib/ai-merge.test.mjs`).
+- **What each level asks the reader to run** (`git.aiMergeVerifyL1/L2/L3`, in
+  every locale pack, dropped into the prompt's step 3):
+  - **L1 Routine** — review the source-to-target diff and the resolution, run
+    the tests that cover the change and its direct callers, typecheck/lint where
+    the change calls for them, and say in words that the target-baseline suite
+    and the full unit suite are *not* run.
+  - **L2 Significant** — focused tests per affected area, lint and typecheck,
+    the full unit suite **once** against the final merged tree, the relevant
+    integration tests.
+  - **L3 High risk** — establish the target baseline first (the policy's record:
+    `target_sha`, `node_version`, `lockfile_sha256`, `test_command`, `platform`,
+    `result`, `report_location`, `completed_at`), the full unit suite on the
+    merged tree, the integration/E2E/build checks the changed surface calls for,
+    and every failure classified against the baseline (new regression,
+    pre-existing, fixed, environment/flaky, infrastructure).
 - **The states are refused *before* git runs, by name.** `mergeWithAgentHandoff`
   probes first and returns an `AgentMergeFailureReason`: `mergeInProgress`,
   `rebaseInProgress`, `cherryPickInProgress`, `detachedHead`, `sameBranch`,
@@ -360,9 +382,10 @@ project list.
   remote-tracking ref (`refs/remotes/origin/feature`) and names it as such in the
   prompt, which is the question the row is really asking.
 - **The prompt is a contract, not a sentence** (`git.aiMergePrompt`, in all three
-  locale packs, filled with the real paths, refs and conflicted list): read the
+  locale packs, filled with the real paths, refs, conflicted list and the level's
+  verification block): read the
   state, resolve all three sides (never one side wholesale, never a surviving
-  conflict marker), verify with the repository's own checks, commit the merge git
+  conflict marker), verify at the level the row chose, commit the merge git
   prepared (no `--no-verify`, no squash), push, report. `git merge --abort` and
   `git push --force` appear only as the things the reader must never do.
 - **Tests.** `lib/git/tests/git-service-ai-merge.test.ts` (a real repository: the

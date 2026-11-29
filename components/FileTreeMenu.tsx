@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { scrollMovesAnchor } from "@/lib/menu-placement";
+import { takeEscape } from "@/hooks/useKeyboardShortcuts";
 
 /**
  * The file tree's row menu.
@@ -79,6 +80,9 @@ export function useFileTreeMenu() {
     if (!menu) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        // Closing the menu is the whole gesture: the key is taken, so the app's global Esc does
+        // not stop a run behind the menu the reader was closing.
+        takeEscape(event);
         event.stopPropagation();
         close();
       }

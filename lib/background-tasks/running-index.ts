@@ -26,6 +26,16 @@ export interface BackgroundTasksRunningEntry {
   unseenFailed: number;
   /** When the extension last said anything about this conversation. */
   observedAt: number;
+  /**
+   * The project the conversation belongs to, as its bridge knows it.
+   *
+   * The title row's chip is a control of the *project*: it is on screen in a fresh composer with
+   * no conversation selected, in a conversation whose own tasks live in a sibling, and after a
+   * page reload that has not opened the card and taken a lease. The counts are per conversation,
+   * so without the project they cannot answer the chip's question — and the card the chip opens
+   * lists the project's conversations, so the number has to be the project's too.
+   */
+  cwd: string | null;
 }
 
 export type BackgroundTasksRunningMap = Record<string, BackgroundTasksRunningEntry>;
@@ -72,12 +82,13 @@ function notify(): void {
  */
 export function recordBackgroundTasksRunning(
   sessionId: string,
-  counts: { running?: number; unseenFailed?: number; unseenKilled?: number; observedAt?: number },
+  counts: { running?: number; unseenFailed?: number; unseenKilled?: number; observedAt?: number; cwd?: string | null },
 ): boolean {
   const current = store();
   const running = Math.max(0, Number(counts.running ?? 0) || 0);
   const unseenFailed = Math.max(0, (Number(counts.unseenFailed ?? 0) || 0) + (Number(counts.unseenKilled ?? 0) || 0));
   const observedAt = Number(counts.observedAt ?? Date.now()) || Date.now();
+  const cwd = typeof counts.cwd === "string" && counts.cwd.length > 0 ? counts.cwd : null;
   const previous = current.entries.get(sessionId);
   if (running === 0 && unseenFailed === 0) {
     if (!previous) return false;
@@ -85,11 +96,11 @@ export function recordBackgroundTasksRunning(
     notify();
     return true;
   }
-  if (previous && previous.running === running && previous.unseenFailed === unseenFailed) {
+  if (previous && previous.running === running && previous.unseenFailed === unseenFailed && previous.cwd === cwd) {
     previous.observedAt = observedAt;
     return false;
   }
-  current.entries.set(sessionId, { running, unseenFailed, observedAt });
+  current.entries.set(sessionId, { running, unseenFailed, observedAt, cwd });
   notify();
   return true;
 }
@@ -126,6 +137,27 @@ export function subscribeBackgroundTasksRunning(listener: (map: BackgroundTasksR
 /** Every conversation with a task running, the number the composer's stop control wears. */
 export function backgroundTasksRunningCount(sessionId: string): number {
   return store().entries.get(sessionId)?.running ?? 0;
+}
+
+/**
+ * The project's numbers: every live conversation of one `cwd`, summed.
+ *
+ * This is the number the title row's chip wears, and the number the card it opens lists. A task
+ * started in conversation A and read in conversation B is the project's news, and so is a task
+ * running while the page shows a fresh composer with no conversation at all — a chip keyed only
+ * on the selected conversation disappears in both cases while the work goes on.
+ */
+export function backgroundTasksCountsForCwd(cwd: string | null | undefined): { running: number; unseenFailed: number } {
+  const empty = { running: 0, unseenFailed: 0 };
+  if (!cwd) return empty;
+  let running = 0;
+  let unseenFailed = 0;
+  for (const entry of store().entries.values()) {
+    if (entry.cwd !== cwd) continue;
+    running += entry.running;
+    unseenFailed += entry.unseenFailed;
+  }
+  return { running, unseenFailed };
 }
 
 export function clearAllBackgroundTasksRunning(): number {

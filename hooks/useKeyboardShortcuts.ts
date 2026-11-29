@@ -17,6 +17,26 @@ export function registerAbortHandler(handler: (() => void) | null): void {
 }
 
 /**
+ * A panel that took Escape: its own close, on its own surface, is the whole key.
+ *
+ * A Git context menu, an anchored picker, a find widget: closing one of those is what the reader
+ * asked for, and the app's global Esc must not also stop a run behind the panel. The global
+ * listener's rule is `event.defaultPrevented` — "something nearer handled this" — so a handler
+ * that closes something has to say so, and a handler that closes something and stays silent stops
+ * the agent as a side effect. It did: an Esc in the right sidebar closed the Git menu, sent
+ * `POST /api/agent/<id> {type:"abort"}` into a run that cannot be aborted, and the pool that
+ * request was sitting in produced the browser's `Canceled` rejection.
+ */
+/**
+ * The rule every panel uses: a key it has consumed is marked handled, so the app's global Esc
+ * (`handleGlobalEscape`) sees `defaultPrevented` and leaves the run alone. A React synthetic event
+ * and a DOM event both answer to it — the seam needs only `preventDefault`.
+ */
+export function takeEscape(event: { preventDefault(): void }): void {
+  event.preventDefault();
+}
+
+/**
  * The global Esc shortcut: stops the running agent, unless the key belongs to
  * something else. Typed into a textarea or input, it is that field's (ChatInput
  * has its own Esc logic). Marked handled already (`defaultPrevented`), it was
@@ -33,7 +53,24 @@ export function handleGlobalEscape(event: KeyboardEvent): boolean {
   if (tag === "TEXTAREA" || tag === "INPUT") return false;
 
   event.preventDefault();
-  globalAbortHandler();
+  // The handler is `() => void`, and every handler registered here is in fact `async`: a stop
+  // request that rejects is its caller's report to make, and a promise nobody holds turns into
+  // the browser's `unhandledRejection` — the dev overlay's `Canceled: Canceled`. The call stays
+  // synchronous (a stop that arrives a microtask late is a stop that arrived late), and only the
+  // rejection is swallowed here: the handler owns the words the reader sees.
+  try {
+    const outcome: unknown = globalAbortHandler();
+    if (outcome instanceof Promise) {
+      outcome.catch((error: unknown) => {
+        // The handler owns the reader's words; this is the channel for what it did not report.
+        // Swallowed in silence, a Stop that fails is invisible — and the rejection, left
+        // unhandled, is what the dev overlay prints as `Canceled: Canceled`.
+        console.error("[pi-web] the Escape stop failed:", error instanceof Error ? error.message : error);
+      });
+    }
+  } catch (error) {
+    console.error("[pi-web] the Escape stop threw:", error instanceof Error ? error.message : error);
+  }
   return true;
 }
 

@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { buildBranchTree, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
+import { AI_MERGE_LEVELS, AI_MERGE_LEVEL_KEYS, type AiMergeRiskLevel } from "@/lib/ai-merge";
 import type { AgentMergeOutcome } from "@/lib/git/types";
 import { filterBranchRows } from "../../ProjectContextMenu";
 import { remoteBranchRows } from "./remote-rows";
@@ -67,11 +68,13 @@ interface Props {
   worktreePaths?: string[];
   /**
    * `AI Merge` finished its git half: the merge is in, the checkout is
-   * **mid-merge**, or git refused. The shell owns what follows — a conflicted
-   * checkout becomes a new session in this project that resolves, verifies,
+   * **mid-merge**, or git refused, and `level` says how hard the reader that
+   * finishes a conflicted one must verify (L1 Routine / L2 Significant /
+   * L3 High risk). The shell owns what follows — a conflicted checkout becomes
+   * a new session in this project that resolves, verifies at that level,
    * commits and pushes (`components/AppShell.tsx`).
    */
-  onAiMerge?: (outcome: AgentMergeOutcome, displayRef: string) => void;
+  onAiMerge?: (outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel) => void;
 }
 
 interface BranchDashboardState {
@@ -172,23 +175,38 @@ export function BranchSidebar({
   /**
    * `AI Merge`: git's own merge first, and when git stops on conflicts the
    * checkout is left mid-merge and handed to the shell, which starts the
-   * session that finishes it. A remote row merges its remote-tracking ref
-   * (`refs/remotes/origin/feature`) — merging a *branch* by its short name
-   * would let git's DWIM create a local one, which is not the question.
+   * session that finishes it **at the level the row named**. A remote row
+   * merges its remote-tracking ref (`refs/remotes/origin/feature`) — merging a
+   * *branch* by its short name would let git's DWIM create a local one, which
+   * is not the question.
+   *
+   * The level changes nothing here: git runs the same merge for all three, and
+   * a merge git finishes needs no verification. It is the conflicted case the
+   * level is for, and the level travels to the plan, which writes it into the
+   * reader's prompt.
    */
-  const aiMerge = async (row: GitBranchRow) => {
+  const aiMerge = async (row: GitBranchRow, level: AiMergeRiskLevel) => {
     const branch = row.remote ? row.info.fullRef : row.name;
     const displayRef = row.remote
       ? row.info.fullRef.replace(/^refs\/remotes\//, "")
       : row.name;
-    onBusy(t("git.branchAiMerge"));
+    onBusy(t(AI_MERGE_LEVEL_KEYS[level].label));
     const outcome = await run<AgentMergeOutcome>("mergeBranchForAgent", { branch });
     onBusy(null);
     await gitCommand(target, "refreshGitState").catch(() => null);
     refreshAll();
     onChanged();
-    if (outcome) onAiMerge?.(outcome, displayRef);
+    if (outcome) onAiMerge?.(outcome, displayRef, level);
   };
+
+  /** The merge's tooltip: both sides of the merge, and what the level verifies. */
+  const aiMergeTitle = (row: GitBranchRow, level: AiMergeRiskLevel) =>
+    t("git.branchAiMergeTitle", {
+      branch: row.remote ? row.info.fullRef.replace(/^refs\/remotes\//, "") : row.name,
+      current: currentBranchName ?? "HEAD",
+      level: t(AI_MERGE_LEVEL_KEYS[level].label),
+      verify: t(AI_MERGE_LEVEL_KEYS[level].verify),
+    });
 
   const branchMenu = (row: GitBranchRow, anchor: Element): GitMenuItem[] => {
     const current = row.info.isCurrent;
@@ -252,15 +270,21 @@ export function BranchSidebar({
       {
         // The merge git cannot finish is finished by a session, so a remote
         // branch is fair game here even though the plain merge is not.
-        id: "ai-merge",
-        label: t("git.branchAiMerge"),
-        title: t("git.branchAiMergeTitle", {
-          branch: row.remote ? row.info.fullRef.replace(/^refs\/remotes\//, "") : row.name,
-          current: currentBranchName ?? "HEAD",
-        }),
-        disabled: current || Boolean(busy),
-        onSelect: () => void aiMerge(row),
+        id: "ai-merge-sep",
+        label: "",
+        separator: true,
       },
+      // The three rows are the repository's own verification levels
+      // (`docs/merge-verification.md`): the same merge, checked at L1 Routine,
+      // L2 Significant or L3 High risk. One map, so a row cannot promise a
+      // level the prompt does not ask for.
+      ...AI_MERGE_LEVELS.map((level) => ({
+        id: `ai-merge-${level}`,
+        label: t(AI_MERGE_LEVEL_KEYS[level].label),
+        title: aiMergeTitle(row, level),
+        disabled: current || Boolean(busy),
+        onSelect: () => void aiMerge(row, level),
+      })),
       {
         id: "rebase",
         label: t("git.branchRebaseOnto"),

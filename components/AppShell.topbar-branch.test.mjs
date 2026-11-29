@@ -39,8 +39,8 @@ test("the branch label names the checkout the conversation works in, live", () =
     "the session's recorded branch seeds the chip; the endpoint answers it");
   assert.match(appShell, /const topBarBranch = isChatWorkspaceActive \|\| pageOpen \? null : activeProjectBranch;/);
   assert.match(hook, /export function useProjectBranch\(cwd: string \| null \| undefined, seed\?: string \| null\)/);
-  assert.match(hook, /if \(seedRef\.current\) setBranch\(seedRef\.current\);\n\s*void loadProjectBranch\(cwd\)\.then\(apply\);/,
-    "the seed is painted while the live read runs, so the chip never blinks out");
+  assert.match(hook, /if \(seedRef\.current\) setBranch\(seedRef\.current\);\n(?:\s*\/\/[^\n]*\n)*\s*void loadProjectBranch\(cwd\)\.then\(apply\)\.catch\(\(\) => undefined\);/,
+    "the seed is painted while the live read runs, so the chip never blinks out; and the chain whose tail renders ends in a catch, so a dropped request cannot surface as an unhandled rejection");
   assert.match(hook, /const seedRef = useRef<string \| null>\(seed \?\? null\);/, "the seed is a label, read when the effect starts");
   assert.match(hook, /}, \[cwd\]\);\n\n  return branch;/,
     "and NOT an effect dependency: a session-list refresh hands a seed naming the branch from BEFORE the switch, and re-running the effect on it reloads the server's cached project endpoint and puts the old name back on the header between polls");

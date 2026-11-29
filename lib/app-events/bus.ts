@@ -49,11 +49,26 @@ export interface AppEventBusEnv {
 }
 
 const handlers = new Map<AppEventTopic, Set<AppEventHandlers>>();
+/**
+ * The last frame of each topic, as this tab heard it.
+ *
+ * A shared stream sends its snapshot when the **leader** opens it, and a tab whose first
+ * subscriber mounts after that connection exists receives no such thing: it is a follower, and
+ * the leader's frames are already in flight. That is the ordinary shape of this app — the
+ * sidebar mounts first, so the title row's background-tasks chip, the composer's disc and the
+ * sidebar's running marks all mount *after* the browser's first `running` frame, and a page
+ * reloaded into a project whose tasks are running painted an app with no marks at all until the
+ * next task event, which may be minutes away. So the bus keeps the newest frame per topic and
+ * hands it to every new subscriber: the stream is the truth, and the last frame is the newest
+ * truth this browser has.
+ */
+const lastFrames = new Map<AppEventTopic, AppEventFrame>();
 let stream: SharedStreamHandle | null = null;
 let pageListeners: (() => void) | null = null;
 
 function dispatch(topic: AppEventTopic, frame: AppEventFrame): void {
   const subscribers = handlers.get(topic);
+  lastFrames.set(topic, frame);
   if (!subscribers) return;
   for (const handler of [...subscribers]) {
     try {
@@ -130,6 +145,17 @@ export function subscribeAppEvent(topic: AppEventTopic, handlersForTopic: AppEve
   }
   set.add(handlersForTopic);
   connect(env);
+  // The news this topic already carried, handed to the subscriber that arrived late. A consumer
+  // whose state is a map of the whole snapshot (the running counts, the scheduled list) applies it
+  // as it would any frame; the stream overwrites it the moment the server says more.
+  const last = lastFrames.get(topic);
+  if (last) {
+    try {
+      handlersForTopic.onEvent(last);
+    } catch {
+      // A consumer that throws on the replay is its own bug to fix; the stream is not theirs.
+    }
+  }
   return () => {
     const current = handlers.get(topic);
     if (!current) return;
@@ -139,6 +165,11 @@ export function subscribeAppEvent(topic: AppEventTopic, handlersForTopic: AppEve
       if (handlers.size === 0) disconnect();
     }
   };
+}
+
+/** The newest frame of one topic this tab has heard, or null. For a late subscriber's first paint. */
+export function lastAppEventFrame(topic: AppEventTopic): AppEventFrame | null {
+  return lastFrames.get(topic) ?? null;
 }
 
 /** The bus's own state, for the Debug panel and the tests. */

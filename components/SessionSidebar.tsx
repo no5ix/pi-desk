@@ -22,6 +22,7 @@ import {
 } from "@/lib/sidebar-subagent-expansion";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
 import { subscribeAppEvent } from "@/lib/app-events/bus";
+import { takeEscape } from "@/hooks/useKeyboardShortcuts";
 import { skillExpansionToCommand } from "@/lib/slash-display";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
 import { useSidebarPins } from "@/hooks/useSidebarPins";
@@ -804,6 +805,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !isImeComposing(event)) {
+        // The menu took the key: the app's global Esc must not stop a run behind it.
+        takeEscape(event);
         setProjectViewMenuOpen(false);
         setProjectViewMenuPos(null);
       }
@@ -843,7 +846,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isImeComposing(event)) close();
+      if (event.key === "Escape" && !isImeComposing(event)) {
+        takeEscape(event);
+        close();
+      }
     };
     // A scroll closes the menu only when it carries the button away — the chat scrolls
     // itself while a session runs, and that is not news for a menu in the sidebar.
@@ -2988,7 +2994,12 @@ function SessionItem({
       if (menuButtonRef.current?.contains(target)) return;
       setMenuOpen(false);
     };
-    const onKeyDown = (ev: KeyboardEvent) => { if (ev.key === "Escape" && !isImeComposing(ev)) setMenuOpen(false); };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape" && !isImeComposing(ev)) {
+        takeEscape(ev);
+        setMenuOpen(false);
+      }
+    };
     // A row's menu is anchored inside the sidebar's own scroll pane, so that pane moving
     // detaches it. The chat pane streaming is not: it closed this menu a second after open.
     const onScroll = (ev: Event) => {
@@ -3081,7 +3092,12 @@ function SessionItem({
           onKeyDown={(e) => {
             if (isImeComposing(e)) return;
             if (e.key === "Enter") commitRename();
-            if (e.key === "Escape") setRenaming(false);
+            if (e.key === "Escape") {
+              // Cancelling the rename is the whole gesture: the key is taken, so the app's global
+              // Esc does not stop a run while the reader was putting a row's name back.
+              takeEscape(e);
+              setRenaming(false);
+            }
           }}
           autoFocus
           style={{
