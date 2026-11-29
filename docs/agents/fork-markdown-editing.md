@@ -113,6 +113,13 @@ editor boundary is one small file with a structural interface.
   each undo as one move. The cursors are Monaco's own `Selection` instances — plain
   objects are rejected — so the bridge takes a `makeCursor` factory from the
   component that loaded Monaco, and `bridge.ts` never imports Monaco.
+- **`Selection` is an orientation, `(anchor, caret)` — not `(start, end)`.** The
+  layer's `CursorState.selection` is an ordered range with the caret in `active`, so
+  a bottom-up drag carries its caret at the range's *start*. A factory that passes
+  `start` then `active` names one place twice for that drag, and Monaco answers with
+  a bare caret: a toolbar bulleted/numbered list click on a selection dragged from
+  the bottom up deleted the selection, while a top-down drag kept it. The anchor is
+  the end `active` is not. Pinned by `components/MarkdownEditorIntegration.test.mjs`.
 - **The edit list Monaco receives is sorted and disjoint.** `executeEdits` sorts the
   ranges itself and throws `Overlapping ranges are not allowed!` when the next one
   starts before the previous ends. A command that works per caret emits one edit per

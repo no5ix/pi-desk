@@ -1,3 +1,28 @@
+# PLAN — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
+Target `test-merge/test-merge-pi-desk-main` at `eabe911f` ("merge: the file panel's two colouring
+engines, fixed, into test-merge/test-merge-pi-desk-main"), source `wt/fix-md-list` at `e7ec0568`
+("docs(markdown): a Selection is an orientation, so a list click keeps a bottom-up selection"). The two
+met at `384ca2ef` ("merge: Markdown All in One, at parity with the reference, into
+test-merge/test-merge-pi-desk-main"): **2 commits in, 4 out**, 5 files, 87 insertions, 6 deletions.
+
+Scope: one reader-visible rule. Selecting a block **from the bottom up** and clicking the toolbar's
+bulleted/numbered list left a bare caret where the selection was; top-down kept it. The fix is ten
+lines in `components/CodeEditor.tsx`, the structural expectation that pins it in
+`components/MarkdownEditorIntegration.test.mjs`, the rule in `docs/agents/fork-markdown-editing.md`,
+and the branch's journal sections.
+
+**Level 1 — Routine** (`docs/merge-verification.md`), as designated, and the shape says so: one code
+file, one behaviour. `components/CodeEditor.tsx` is also the file the target's colouring merge
+rewrote, and the two sides land in **disjoint regions** — the incoming hunk is the Markdown bridge's
+`makeCursor` cursor factory (merged lines 691-708), the target's work is the language/tokenizer loader
+(26-220) — so there was no hunk to arbitrate. No shared runtime, no session file, no persistence,
+no dependency, no lockfile (`sha256 88a2e68b…42aeb` at the base, on both parents and on the merged
+tree), no CSS, no security boundary, no `src-tauri`, no build file.
+
+Acceptance: the toolbar's list command keeps a bottom-up selection in the real editor, the Markdown
+layer and its callers stay green, typecheck and lint stay at the recorded counts, and the fork's
+ownership/extraction guards stay green.
+
 # PLAN — merged: `wt/hp1-cmp-highlight` into `test-merge/test-merge-pi-desk-main`
 Target `test-merge/test-merge-pi-desk-main` at `384ca2ef` ("merge: Markdown All in One, at parity with
 the reference, into test-merge/test-merge-pi-desk-main"), source `wt/hp1-cmp-highlight` at `80dd39b7`

@@ -1,3 +1,107 @@
+# PROGRESS — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
+Target `test-merge/test-merge-pi-desk-main` at `eabe911f` ("merge: the file panel's two colouring
+engines, fixed, into test-merge/test-merge-pi-desk-main"), source `wt/fix-md-list` at `e7ec0568`
+("docs(markdown): a Selection is an orientation, so a list click keeps a bottom-up selection"). The two
+met at `384ca2ef` ("merge: Markdown All in One, at parity with the reference, into
+test-merge/test-merge-pi-desk-main"): **2 commits in, 4 out**, 5 files, 87 insertions, 6 deletions.
+`git merge-tree --write-tree` and `git merge --no-ff` both reported **no conflict**; `git diff --check`
+clean. `package.json` and `package-lock.json` did not move (`sha256 88a2e68b…42aeb`, identical at the
+base, on both parents and on the merged tree), and no SDK, `src-tauri`, `.pi` payload, persistence,
+session-lifecycle, security-boundary, CSS, dependency-resolution or build-file change came in.
+
+What arrives is one rule about a constructor:
+- `a40cce0c` `makeCursor` in `components/CodeEditor.tsx` hands Monaco's `Selection` an **anchor** and a
+  **caret**, not an ordered start and a caret. The layer's `CursorState.selection` is ordered with the
+  caret in `active`, so a bottom-up drag carries `active === selection.start`: the old factory named
+  one place twice, the range came out empty, and the toolbar's bulleted/numbered list answered the
+  reader's selection with a bare caret. The anchor is now the end the caret is not; two structural
+  expectations in `components/MarkdownEditorIntegration.test.mjs` pin the shape.
+- `e7ec0568` the rule and the two rejected alternatives in `docs/agents/fork-markdown-editing.md`
+  (`(start, end, true)` drops the direction, the ordered range alone flips a bottom-up selection to
+  forward).
+
+**Level 1 — Routine** (`docs/merge-verification.md`), as designated. `components/CodeEditor.tsx` is the
+one code file both branches touched, and the combined diff (`git show --cc`) separates them: the
+incoming hunk is the Markdown bridge's cursor factory at merged lines 691-708, the target's colouring
+work is the language/tokenizer loader at 26-220. No hunk needed arbitrating.
+
+## The merge's integrity, measured rather than assumed
+- **The merged delta is the source's delta.** `git diff --numstat HEAD^1 HEAD` and
+  `git diff --numstat 384ca2ef wt/fix-md-list` are identical, file for file and line for line:
+  17/6 `CodeEditor.tsx`, 21/0 `DECISIONS.md`, 36/0 `PROGRESS.md`, 6/0 the structural test, 7/0 the
+  doc — 87 insertions, 6 deletions. Auto-merge dropped no target line and invented none.
+- **The journals kept both texts.** The incoming branch appended its section at the end of
+  `PROGRESS.md` (from line 3527) and of `DECISIONS.md`; this branch prepends. Both texts are
+  byte-identical after the merge, so the merge commit carries no 3 600-line reshuffle.
+- **The fix is red on the tree before the merge.** The merged file keeps the selection; the file from
+  `HEAD^1` loses it, measured in real Monaco (below). Without that pair, a structural test that has
+  never been read by a browser is a shape check, not a behaviour check.
+
+## Checks on the merged tree
+- `npm run check:deps` — **pass**, exit 0: the installed tree matches the merged `package.json`.
+- `node_modules/.bin/tsc --noEmit` — **pass**, exit 0, no output.
+- `npm run lint` — **pass**, exit 0: **0 errors, 71 warnings**, `check:branding` 2/2. 71 is the count
+  recorded at `3530c3d0`, at `wt/fix-md-all-in-one` and at `eabe911f`, so the merge adds no warning.
+- The behaviour's own suites, one run: **669 tests, 658 pass, 0 fail, 11 skipped** — the 11 are the
+  upstream cases the parity harness declares not representable, the same 11 as on the parents. Files:
+  `components/MarkdownEditorIntegration.test.mjs` (the file this fix extends), the Markdown layer
+  (`lib/editor/markdown/*.test.mjs` and `lib/editor/markdown/upstream/*.test.mjs`),
+  `lib/editor/markdown-headings.test.mjs`, the component suite that loads this file
+  (`CodeEditor.completion`, `code-editor-loading`, `code-editor-language-loading`, `CodeEditor.worker`,
+  `FileViewer.editor`, `FileViewer`, `workspace-search`, `git/hook-order`), the colouring engine that
+  shares the file (`lib/ayu-palette`, `lib/source-highlight-window`, `lib/editor/app-grammars`), and
+  the fork's guards (`components/fork-extractions.test.mjs`, `scripts/fork-ownership.test.mjs`).
+- `node e2e/markdown-commands.mjs` — **pass**, exit 0: the Markdown layer over **real Monaco in
+  Chromium**, on the merged `CodeEditor.tsx` — toolbar buttons, list keys, Enter/Tab, the caret an
+  answer leaves, one undo step per command, the capture-phase paste listener. It prints
+  `! page error: Event`, the harness's documented artifact (`e2e/markdown-commands.mjs:81-88`, the
+  worker stub in a bare harness), deliberately ignored, as on the parents.
+- **The reported gesture, measured red/green.** `test-results/md-list-bu.mjs` (scratch, gitignored)
+  bundles `e2e/markdown-commands.fixture.jsx` twice — once against the merged
+  `components/CodeEditor.tsx`, once against `HEAD^1:components/CodeEditor.tsx` — opens each in
+  Chromium, drags the mouse from the end of "plain prose" **up** to "# Notes", reads the selection, and
+  clicks the toolbar's *Bulleted list*:
+  - pre-state, both builds: a range of 5 lines whose `active` **is** the range's start — the exact
+    inverted state the old factory cannot name;
+  - **merged tree**: the list applies (heading and prose take `- `, the already-bulleted `- one` is
+    switched off) and the selection survives as lines 0-4, 31 characters;
+  - **pre-fix tree**: the list applies and the selection is gone — lines 0-0, 0 characters. The report,
+    reproduced.
+
+## Failures
+**None.** Every check that ran on the merged tree is green, so nothing is classified as a regression,
+and no test was weakened to get there. The known tail is the parents' and Level 1 did not re-measure
+it (see `BLOCKERS.md`).
+
+## Baseline evidence
+Reused, not re-measured. Lockfile `sha256 88a2e68b6f3a5efdc39a82eaa4e3a605b0f4341649081b1d2685125b8bf42aeb`
+(unchanged at the base, on both parents and on the merged tree), Node `v24.22.1`, Darwin arm64, and
+`npm run lint` — the recorded **71 warnings** at `eabe911f` matches the merged tree exactly, which is
+the lint comparison Level 1 needs. No fresh full-suite baseline: the recorded `npm test` figures are
+**stale by SHA** (the target advanced twice since), so they are context, never a gate.
+
+The incoming branch recorded no in-repo verification of its own — no `node_modules` in that checkout,
+so typecheck, lint, `npm test`, its own structural test and the Markdown E2E **did not run** there, and
+the fix was checked by regex evaluation plus plain-Node arithmetic. That is why this merge ran all of
+them and added the Monaco pair, rather than trusting the branch tip.
+
+## Not run, and why (Level 1)
+- The full unit suite (`npm test`) and a fresh target-baseline run: Level 1 says not by default, and the
+  merge's shape matches the level — one component, one behaviour, no shared runtime, no persistence, no
+  dependency, no lockfile, no CSS, no security boundary. The fork's ownership/extraction guards ran
+  inside the 669.
+- `npm run build` and `npm run test:e2e` in `start` mode: both need a production build. The one E2E that
+  covers this change bundles its fixture with esbuild and serves it itself, so it ran without a build
+  and without touching a dev server's `.next/dev/lock`.
+- The other 40-odd E2E: the merge touches no composer, sidebar, session, relay, scheduled-task, file
+  panel, Git, desktop or Tauri file; `e2e/markdown-editor-ink.mjs` and `e2e/ayu-theme.mjs` were green on
+  the target's tip at `eabe911f` and this merge moves neither the theme nor the ink.
+
+## State
+Merged (`--no-ff`, no conflict) on top of `eabe911f` and pushed to `origin/test-merge/test-merge-pi-desk-main`.
+`wt/fix-md-list` is fully contained in the target; nothing left to resolve. No blocker opened by this
+merge — see `BLOCKERS.md`, the section above.
+
 # PROGRESS — merged: `wt/hp1-cmp-highlight` into `test-merge/test-merge-pi-desk-main`
 Target `test-merge/test-merge-pi-desk-main` at `384ca2ef` ("merge: Markdown All in One, at parity with
 the reference, into test-merge/test-merge-pi-desk-main"), source `wt/hp1-cmp-highlight` at `80dd39b7`
@@ -3640,3 +3744,39 @@ it is deliberate.
   of mine was wrong while writing them — I put the caret on the second item and
   asserted the split of the first — and the E2E caught it, which is the point of
   running the pure layer's result through real Monaco.
+
+---
+
+## Follow-up on the merged tree: a toolbar list click dropped a bottom-up selection
+
+Reported on `wt/fix-md-list` (base `384ca2ef`, the Markdown All in One merge). Selecting from the
+bottom up and clicking the toolbar's bulleted/numbered list left a bare caret where the selection
+was; selecting from the top down kept it.
+
+**Cause.** `components/CodeEditor.tsx` built the cursors a Markdown answer asks for as
+`new monaco.Selection(start.line, start.column, active.line, active.column)`. Monaco's
+`Selection` is `(selectionStart*, position*)` — an anchor and the caret, with no
+`inverseCursor` normalizing parameter (checked against
+`node_modules/monaco-editor/esm/vs/editor/common/core/selection.js` in a tree that has
+`node_modules`). The layer's `CursorState.selection` is ordered and the caret is `active`, so a
+bottom-up drag has `active === selection.start`: the two arguments named one place, the range came
+out empty, and the editor answered with a caret at the range's start — which is exactly where
+the report's screenshot put it. A top-down drag has `active === selection.end` and passed by
+accident.
+
+**Fix.** The anchor is the end `active` is not: `caretIsEnd ? start : end` goes first, `active`
+second. One file, ten lines.
+
+### Verification
+
+- `node_modules` is absent in this worktree, so `tsc --noEmit`, `npm run lint` and `npm test`
+  **did not run** here, and `node --test components/MarkdownEditorIntegration.test.mjs` cannot
+  start (`Cannot find package 'typescript'`) — the file imports `typescript` and `jiti`. Stated
+  rather than skipped.
+- The two expectations added to that file are source patterns; their regexes were evaluated
+  directly against `components/CodeEditor.tsx` — all three match.
+- The factory's arithmetic, and Monaco's own `(anchor, caret)` plus `Range` normalization, were
+  reproduced in plain Node for the three states (caret at end, caret at start, caret only): the
+  two drags both yield the full range, `LTR` and `RTL`; the caret-only state stays empty.
+- Not measured in real Monaco: `node e2e/markdown-commands.mjs` needs a production build and a
+  `node_modules` in this checkout. It is the check to run next in a tree that has them.

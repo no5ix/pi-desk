@@ -1,3 +1,34 @@
+# BLOCKERS — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
+No blocker opened by this merge. `git merge --no-ff` found no conflict; the merged delta equals the
+source's delta line for line; and every check Level 1 asks for ran and passed on the merged tree
+(`PROGRESS.md`, the section above): `check:deps`, `tsc --noEmit`, `npm run lint` (0 errors, 71 warnings
+— the recorded count), 669 focused tests, `e2e/markdown-commands.mjs` over real Monaco, and a red/green
+measurement of the reported gesture in real Chromium.
+
+## Accepted limit, printed here (not open work)
+- **The bottom-up scenario lives in a scratch harness, not in the committed suite.** The behaviour is
+  pinned in the tree by two structural expectations in `components/MarkdownEditorIntegration.test.mjs`
+  and measured here by `test-results/md-list-bu.mjs`, which is gitignored. The browser scenario for the
+  cursor factory belongs in `e2e/markdown-commands.fixture.jsx` beside the list-key scenarios, in a
+  change of its own — not smuggled into a merge commit. Adding it is the first move of the next
+  Markdown task, and the scratch harness shows the shape: a real upward mouse drag, the toolbar's
+  *Bulleted list*, the selection read back through `__range()`.
+
+## Inherited, and deliberately not closed
+- **The full-suite tail**, unchanged from the parents: `PROGRESS.md` at `3530c3d0` records 19 tail
+  files, 259 tests, 40 fail (composer and source-shape guards, `lib/server-memory`,
+  `lib/rpc-manager-idle-timeout`, `lib/next-config`, `lib/mcp-host`), and the recorded `npm test` on
+  `wt/fix-md-all-in-one` records 38 failures in the same families. Those numbers are **stale by SHA** —
+  the target has advanced since — so they are context, not a gate. Level 1 does not re-run the full
+  suite, and this merge touches no composer, sidebar, session, relay, scheduled, file panel, Git,
+  desktop or Tauri file.
+- **`AGENTS.md`'s file lists under-name the surface** (open, doc only), recorded at the previous merge:
+  `lib/editor/app-grammars.ts`, `lib/editor/language.ts` and `lib/source-highlight-window.ts` are not
+  listed in its `fork-editor-theme` / `editors-and-search` entries. This merge adds no new file, so it
+  leaves that entry exactly as inherited.
+- **11 upstream Markdown cases stay "not representable"** (`zola` slugify mode, `toc.omittedFromToc`) —
+  printed by `node scripts/markdown-compat-report.mjs`, and the same 11 counted as skipped in the 669.
+
 # BLOCKERS — merged: `wt/hp1-cmp-highlight` into `test-merge/test-merge-pi-desk-main`
 No blocker opened by this merge. `git merge --no-ff` found no conflict; the merged delta equals the
 source's delta line for line; and every check Level 1 asks for ran and passed on the merged tree

@@ -1,3 +1,40 @@
+# DECISIONS — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
+
+## Level 1, on the file the merge touches, not on its size
+Ten lines in one component, one of them a comment about a constructor's argument names. The shape is
+what sets the level: no shared runtime, no session lifecycle, no persistence, no dependency, no
+lockfile (`sha256 88a2e68b…` at the base, on both parents and on the merged tree), no CSS, no security
+boundary, no build file. The only risk in the merge is the one file both branches rewrote,
+`components/CodeEditor.tsx`, and the combined diff (`git show --cc`) shows the incoming hunk
+(`makeCursor`) and the target's (the tokenizer loader) sit 470 lines apart. Trade-off accepted: the
+full unit suite does not run, and in its place is the 669-test set that covers the Markdown layer, its
+callers, the colouring engine that shares this file, and the fork's guards, plus typecheck, lint and
+the Markdown E2E in real Monaco.
+
+## The merge measured in Monaco what the incoming branch could not measure
+The incoming branch's own journal says its `node_modules` is absent, so `tsc --noEmit`, `npm run lint`,
+`npm test`, its own structural test and `e2e/markdown-commands.mjs` **never ran there** — it verified
+the fix by evaluating its regexes against the file and reproducing the arithmetic in plain Node. The
+merged tree is the first tree that can run any of it, so the merge ran all of it, and added one
+measurement the branch listed as "the check to run next": a scratch harness
+(`test-results/md-list-bu.mjs`, gitignored) that drags the mouse bottom-up through the real editor,
+clicks the toolbar's bulleted list, and reads the selection back — against the merged file **and**
+against `HEAD^1:components/CodeEditor.tsx`. Merged: the list lands and the range survives (lines
+0-4, 31 characters). Pre-fix: the list lands and the range is gone (lines 0-0, 0 characters). A green
+test that has never been red proves nothing; this one is red on the tree before the merge.
+
+**Trade-off, and its edge.** The harness is not committed. The committed pin stays the structural
+expectation the branch added, because a browser scenario for the cursor factory belongs to
+`e2e/markdown-commands.fixture.jsx` in a change of its own, with the list-key scenarios — not smuggled
+into a merge commit. `BLOCKERS.md` prints that the browser-level scenario is not in the committed
+suite, so the next Markdown task can add it knowingly.
+
+## The journals stay where each branch put them
+The incoming branch **appended** its follow-up section to the end of `PROGRESS.md` (from line 3527) and
+`DECISIONS.md`; this branch prepends. Auto-merge kept both texts byte-identical, which is the same
+rule recorded in the previous merge: a merge commit's diff is read for code, so it must not carry a
+reshuffled 3 600-line journal.
+
 # DECISIONS — merged: `wt/hp1-cmp-highlight` into `test-merge/test-merge-pi-desk-main`
 ## Level 1, read from the merge's shape and not from the line count
 1 739 insertions across 23 files is one surface: the file panel and the two engines that colour a
@@ -2557,3 +2594,24 @@ feel, so the feature is quieter than the code implies. The reference does not
 renumber on a line move at all, so the chord's behaviour is the reference's. The
 E2E measures both facts in the real editor: the chord moves and keeps the numbers;
 the command moves and renumbers.
+
+## A Markdown answer's cursors go to Monaco as (anchor, caret), never (ordered start, caret)
+
+**Decision.** `makeCursor` in `components/CodeEditor.tsx` puts the anchor — the end of the
+ordered range that the caret is not — in `Selection`'s first pair, and the caret in the second.
+
+**Reason.** Monaco's `Selection` constructor takes `(selectionStartLineNumber,
+selectionStartColumn, positionLineNumber, positionColumn)` and stores them; it does not take the
+`inverseCursor` form that the VS Code API documents for `new Range`-like literals. The layer's
+`CursorState` is `(ordered range, active)`, so `(start, active)` is a collapsed range for every
+selection the reader dragged backwards.
+
+**Alternatives considered.** Passing `(start, end, true)` reads better and is the shape the
+public `monaco.IRange` docs suggest — it silently drops the direction here, because this
+constructor ignores a fifth argument. Passing the ordered range alone, with no caret, is what
+the editor's own rules do, and it flips a bottom-up selection to forward: the highlight survives
+and the reader's Shift+arrow continues in the wrong direction.
+
+**Trade-off.** The factory is ten lines with a comment about a constructor's argument names, at
+the one place that can name Monaco's class. That is the cheapest place this rule can live: the
+pure layer already carries the direction, and `bridge.ts` must not import Monaco.

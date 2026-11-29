@@ -689,12 +689,23 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       clipboardText: () => clipboardRef.current,
       // The editor's cursor objects are class instances, so they are built here,
       // where Monaco is loaded: the bridge passes them through untouched.
-      makeCursor: (state) => new monaco.Selection(
-        state.selection.start.line + 1,
-        state.selection.start.column + 1,
-        state.active.line + 1,
-        state.active.column + 1,
-      ),
+      // Monaco's `Selection` is an *orientation*, (anchor, caret), not a (start, end)
+      // range: the layer's `selection` is ordered, so a selection dragged bottom-up
+      // carries its caret at the range's start. Handing over start/caret there names
+      // one place twice and collapses the reader's selection to a caret, while a
+      // top-down drag looks fine. The anchor is the end the caret is not.
+      makeCursor: (state) => {
+        const { start, end } = state.selection;
+        const caret = state.active;
+        const caretIsEnd = caret.line === end.line && caret.column === end.column;
+        const anchor = caretIsEnd ? start : end;
+        return new monaco.Selection(
+          anchor.line + 1,
+          anchor.column + 1,
+          caret.line + 1,
+          caret.column + 1,
+        );
+      },
     });
   }
 
