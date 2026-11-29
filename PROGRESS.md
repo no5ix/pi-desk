@@ -1133,8 +1133,38 @@ The browser's halves are the page's own: `__piPerf.summary()` prints
   app/api/files/*.test.mjs` — 375 pass, 0 fail.
 - `eslint` on the files this task touched: 0 errors.
 
-## The gate that caught a regression of this task
+## The gates that caught this task's own regressions
 
+The full suite ran against the final tree and against the base commit in the same
+environment: base `5f9bace1` 5718 tests / 37 fail, this branch 5789 tests /
+39 fail. The 71 tests this branch adds pass; the two extra failures were this
+branch's, and both are fixed.
+
+- `app/api/git/execute/route.test.mjs` — *"the project folder is validated, and a
+  folder outside the allowed roots yields `REPO_NOT_FOUND`"* expected 200 once the
+  folder was allowed and answered 400. Three caches this branch introduced
+  memoised an **absence**: the repository-root memo, the resolved-repository memo
+  and the workspace discovery memo each stored "no repository here". A checkout
+  appears in exactly the ways the app cannot be told about — `git init` in a
+  terminal, a worktree added, a project folder moved into the allowed roots — and a
+  stored "no" is a panel that keeps denying a repository sitting in front of it,
+  for the whole window. Fixed by storing only what was found, in
+  `lib/git-changes.ts` and `lib/git/workspace.ts` (`03744f8b`): a "yes" is
+  memoised and cleared by the app's writes, uploads and git mutations; a plain
+  folder is asked again, which is the one `git rev-parse` it cost before the memos
+  existed. `lib/git/project-repos-cache.test.mjs` and an extended
+  `lib/git-changes.memo.test.mjs` pin the rule, including the suite's own older
+  assertion that had pinned the sticky "no" — replaced by the stronger behaviour:
+  the checkout that appeared is on the next read, and the counters prove the
+  positive answer is the one that is memoised.
+- `components/AppShell.open-anything.test.mjs` — *"a temp file is created
+  un-named, edited, and written where the OS panel points"* pins that a pathless
+  buffer is never auto-saved. The auto-save machine's one-line `&&` gate was
+  behaviourally right and invisible to the assertion, so the gate is now the two
+  guards it is — still reading the refs, because the machine outlives the render
+  that built it and a gate closed over that render's `untitled` would save a temp
+  buffer the moment the tab is renamed — and the two source assertions follow the
+  move and say so (`24bba8f2`).
 - `lib/fetch-timeout.test.mjs` — *"the panel reads go through the deadline, not a
   bare fetch"* failed on the full-suite run. The mount-time listing refactor had
   threaded the translated deadline sentence into the request as a value, so the
@@ -1142,6 +1172,13 @@ The browser's halves are the page's own: `__piPerf.summary()` prints
   words — and the sentinel stopped seeing them, which is the point of a sentinel.
   Fixed by putting the literal `t("files.listTimeout")` back at the point the
   error is shown (`3e3ff8b6`), with a note saying why the words live there.
+
+## Measurements, after the correctness fixes
+
+`npm run bench:server` again, same machine and repository: the positive memos
+survive the "never cache an absence" rule. The warm change-mark read is 0 ms with
+no process, the warm discovery 0 ms with no process, the warm panel snapshot 21 ms
+with one, and the cold snapshot of 109 branches 966 ms across 73 `git` processes.
 
 ## Known failures that were here first
 

@@ -43,6 +43,7 @@ declare global {
   var __piGitWorkspaceCache: Map<string, { value: WorkspaceRepos; expiresAt: number }> | undefined;
   var __piGitResolvedRepos: Map<string, { value: RepoRuntime | null; expiresAt: number }> | undefined;
   var __piGitProjectRepos: Map<string, { value: ProjectRepoEntry[]; expiresAt: number }> | undefined;
+  var __piGitNestedScan: Map<string, { value: string[]; expiresAt: number }> | undefined;
 }
 
 const REPO_TTL_MS = 5 * 60_000;
@@ -106,6 +107,34 @@ export function invalidateProjectRepos(): void {
 }
 
 /**
+ * A folder's child checkouts, kept for a moment.
+ *
+ * Scanning a folder for the repositories directly inside it is the expensive part
+ * of a discovery — a readdir and, outside a work tree, a `git rev-parse` per child
+ * — and it answers a *list*: the switcher's rows. The per-command answer the panel
+ * must never be lied about is its own `cwd`'s status, and that one is never cached
+ * as a refusal (see `resolveRepoRuntime` and `discoverWorkspaceRepos`). A list can
+ * afford a short window, the same class of staleness the project list already
+ * carries, and `invalidateGitWorkspace()` clears it with the rest.
+ */
+const NESTED_SCAN_TTL_MS = 2_000;
+
+function nestedScanCache(): Map<string, { value: string[]; expiresAt: number }> {
+  if (!globalThis.__piGitNestedScan) globalThis.__piGitNestedScan = new Map();
+  return globalThis.__piGitNestedScan;
+}
+
+async function findNestedRepoRootsCached(cwd: string, options: { onlyWithGitEntry: boolean }): Promise<string[]> {
+  const key = `${cwd}\u0000${options.onlyWithGitEntry ? "git" : "all"}`;
+  const memo = nestedScanCache();
+  const hit = memo.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.value;
+  const roots = await findNestedRepoRoots(cwd, options);
+  memo.set(key, { value: roots, expiresAt: Date.now() + NESTED_SCAN_TTL_MS });
+  return roots;
+}
+
+/**
  * The project list, per session root.
  *
  * The list is a read of the session records, so it belongs to the root those
@@ -128,11 +157,19 @@ export function invalidateGitWorkspace(cwd?: string): void {
     repoRegistry().clear();
     workspaceCache().clear();
     resolvedRepoCache().clear();
+    nestedScanCache().clear();
     invalidateProjectRepos();
     return;
   }
   workspaceCache().delete(path.resolve(cwd));
   repoRegistry().clear();
+  for (const key of [...nestedScanCache().keys()]) {
+    // A child scan is keyed by the folder it walked, and a mutation inside a
+    // checkout can move the children of the folder above it.
+    if (key.startsWith(`${path.resolve(cwd)}\u0000`) || path.resolve(key.split("\u0000")[0]).startsWith(`${path.resolve(cwd)}${path.sep}`)) {
+      nestedScanCache().delete(key);
+    }
+  }
   // The project list is a repository read too: a mutation, a new worktree, a
   // `?refresh=1` on the panel — the switcher's list reloads with the rest, so a
   // reload never leaves a stale project list behind. It is only asked when the
@@ -321,7 +358,7 @@ export async function discoverWorkspaceRepos(cwd: string): Promise<WorkspaceRepo
   // A folder that only contains repositories: list the ones directly inside it.
   // Inside a work tree, only the children that carry a `.git` of their own are
   // asked — see `findNestedRepoRoots`.
-  for (const nested of await findNestedRepoRoots(cacheKey, { onlyWithGitEntry: currentId !== null })) {
+  for (const nested of await findNestedRepoRootsCached(cacheKey, { onlyWithGitEntry: currentId !== null })) {
     await add(nested, false);
   }
 
