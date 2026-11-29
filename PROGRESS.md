@@ -1,3 +1,78 @@
+# PROGRESS — merged: `fix/agent-stream-readiness-liveness` into `test-merge/test-merge-pi-desk-main`
+
+Target `test-merge/test-merge-pi-desk-main` at `40f85b09`, source `fix/agent-stream-readiness-liveness`
+at `f897e81d`. The source was cut from this very target at `40f85b09` and never diverged from it, so
+the merge is a **fast-forward**: **0 commits out, 59 in**, **no conflicts and no conflict
+resolution**, and the merged tree's object id equals the source tip's tree — the target branch now
+holds exactly the tree that was built on the source branch. 260 files, 33 438 insertions, 2 754
+deletions (101 `lib`, 59 `components`, 29 `e2e`, 16 `docs`, 14 `scripts`, 13 `hooks`, 11 `app`, 11
+root, 6 `bin`). `package-lock.json` did not move (`sha256 88a2e68b…42aeb` on both sides),
+`package.json` gains two bench scripts and nothing in `dependencies`, and no SDK, `src-tauri`, `.pi`
+payload, persistence/schema, session-lifecycle, security-boundary, or dependency-resolution change
+came in. What arrives: the stream's readiness timeout and the pressure valve (this branch's own
+subject), the Markdown All in One work (`6d68ce41`), the one diff layout with Select for Compare,
+split editors, Find and Replace and workspace search (`f897e81d`), and AI Merge's refusals, Open
+Project/Folder, the portalled menus' layer and browser Save (`85893550`).
+
+**Level 1 — Routine** (`docs/merge-verification.md`), as designated. The level is justified by the
+merge, not by the size of the incoming diff: with zero divergence there was no overlap to resolve,
+and the merged tree is byte-identical to a tip the source branch verified on its own. So the diff
+was reviewed, the tests that cover the changed behaviour were run, and typecheck and lint ran
+because the project's policy requires them. No full-suite run and no fresh baseline: the baseline
+recorded for the exact target `40f85b09` (`PLAN.md`: `npm test` 39 of 5631 in 18 files; `npm run lint`
+one error at `bin/worktree-port.js:3`) is comparable — same target SHA, same lockfile, same command,
+Darwin arm64, Node v24.22.1.
+
+## Checks on the merged tree
+
+- `npm run check:deps` — **pass**, exit 0: the installed tree matches the merged `package.json`.
+- `node_modules/.bin/tsc --noEmit` — **pass**, exit 0.
+- `npm run lint` — **pass**, exit 0: 0 errors, 71 warnings; `check:branding` 2/2.
+- Focused unit tests — the **89** `*.test.mjs` files the merge touches (of 772 in the tree), one run:
+  **996 tests, 989 pass, 5 fail, 2 skipped** (`/tmp/focused-full.log`).
+- Project-policy guards the merge does not touch, run because it moves fork CSS and the composer's
+  menus: `scripts/ui-menu-consistency.test.mjs`, `scripts/upstream-css-baseline.test.mjs`,
+  `lib/pi-packages.test.mjs`, `scripts/fork-ownership.test.mjs`, `components/fork-extractions.test.mjs`,
+  `components/AppShell.right-panel-row.test.mjs`, `components/SessionSidebar.session-search.test.mjs`,
+  `lib/composer-panel-placement.test.mjs` — **44 tests, 42 pass, 2 fail**, both in
+  `lib/composer-panel-placement.test.mjs`.
+- Not run, per Level 1: the full unit suite, `npm run build`, and `npm run test:e2e` (it refuses
+  while a dev server holds `.next/dev/lock` and its `start` mode needs a production build in
+  `.next-desktop`). The source branch recorded its own e2e runs for the behaviour it ships.
+
+## The 7 failures, classified against the target baseline
+
+Reproduced at the target in a detached worktree — `git worktree add --detach /tmp/pi-desk-base-40f85b09
+40f85b09`, this checkout's `node_modules`, the identical per-file command.
+
+- **Pre-existing (6)** — identical names and counts at `40f85b09`: `components/SessionSidebar.test.mjs`
+  "a project's sessions are pinned through the server's state, not this browser";
+  `components/MobilePwaLayout.test.mjs` "collapses secondary composer chrome while the mobile
+  keyboard is open" and "contains chat content and inputs within the mobile viewport";
+  `hooks/usePopTransition.test.mjs` "the popups route through the hook, and keep their node only
+  while closing"; `lib/composer-panel-placement.test.mjs` "every composer menu goes through the
+  helper" and "a server render falls back to the plain anchoring". Every one greps
+  `components/ChatInput.tsx` for markup that the composer work moved into `ComposerPlusMenu.tsx`
+  (`ChatInput.tsx` carries no `usePopTransition(` and no panel anchoring), and this family is
+  already recorded in `PROGRESS.md` at `:1519`, `:2840`, `:403` and in `PLAN.md` as its own task.
+  Not this merge's, and nothing here was weakened to hide them.
+- **Arrives with the merge, and it is a test artefact (1)** — `lib/next-config.test.mjs` "uses a
+  port-scoped output directory for concurrent development servers". The test does **not exist at
+  `40f85b09`**, so no baseline can vouch for it. It fails standalone on the merged tree for a reason
+  outside the product: the file's three earlier tests import `next.config.ts` through jiti, so when
+  this test sets `NODE_ENV=development` and `PI_WEB_DEV_DIST_DIR=.next-dev-30142` the module is
+  already evaluated and `config.distDir` reads `undefined`. With both variables set at process start
+  the file is **4 tests, 4 pass**, which is what `next.config.ts:11` and `:42` do. The source branch
+  already counts it in its known-failing family (`PROGRESS.md:2844`). Its fix is to run that
+  assertion in a child process or bust the module cache — never to relax the assertion.
+- **Fixed by the merge (1)** — the target's lint error at `bin/worktree-port.js:3`
+  (`@typescript-eslint/no-require-imports`) is not in the merged tree: lint reports 0 errors.
+
+**New regressions: none.** Nothing in the merge is unverified beyond the full-suite, build and e2e
+runs listed above as not run.
+
+---
+
 # PROGRESS — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
 
 Merge of `733a454e` into `40fce743`. The two branches met at `c8468580`: **4 commits in**
