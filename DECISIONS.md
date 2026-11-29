@@ -2070,3 +2070,115 @@ is an expression" is true of that module by design and gets `exprContextCritical
 Both switches stay per module. Never `config.module.parser`: those two warnings are how a
 bundle that cannot see a real dependency reaches a build log, and turning them off app-wide
 would trade the signal for four quieter lines.
+
+## Markdown All in One: a pure layer, and the editor is one small file (2026-11)
+
+The feature is ~5k lines of behaviour and it all runs on Monaco. Writing it against
+Monaco directly would have made it untestable in this repo (there is no browser in
+`node --test`) and unmergeable (the editor boundary would be everywhere). So the
+modules answer `{ edits, selections, notice }` over plain strings, and
+`lib/editor/markdown/bridge.ts` is the whole editor: positions to ranges, an answer
+to `executeEdits`, `trigger` for the editor's own command. Two details of Monaco's
+API forced the shape, and both are features:
+
+- **`executeEdits` wants instances of its `Selection` class**, not plain objects, so
+  the bridge takes a `makeCursor` factory from `CodeEditor.tsx` — the one component
+  that has loaded Monaco. `bridge.ts` therefore imports no Monaco at all, and the
+  interface it declares is structural, which is what lets the fake in
+  `bridge.test.mjs` be 20 lines.
+- **`addAction` wants numbers for keybindings**, not strings. The command list spells
+  chords as text (`"cmd+shift+7"`) because the same string is the tooltip and the
+  test; `keybindings.ts` translates, and an unresolvable chord lands in
+  `unknownChords` (asserted empty by the wiring test). Guessing a key is how a
+  tooltip ends up naming a keystroke that does something else.
+
+The cost is a level of indirection a reader has to learn. The gain is that all 201
+behaviour tests run in a millisecond on strings, and the four bugs this task found
+were all found there.
+
+## One undo step, a clipboard that is handed over, and keys that are simply absent (2026-11)
+
+- **One `executeEdits` per command.** A TOC rewrite is many edits; undone by hand it
+  must be one move. Applying edits and cursors in one call buys that, and the
+  matching rule is `applyResult`: an answer with no edits and no cursor move does
+  not touch the editor at all, because an empty call leaves an undo step that undoes
+  nothing and marks the file dirty for nothing.
+- **The paste listener hands the clipboard to the commands; nothing asks for it.**
+  Cmd+K needs the clipboard for a link's destination. `navigator.clipboard.readText()`
+  from a keystroke means a permission prompt in the middle of typing, so the paste
+  listener stores the text it saw and the bridge exposes it. The listener is on the
+  editor's DOM node in the **capture** phase: Monaco's own paste handler is on a
+  child textarea, and a bubble listener would run after the text is already in.
+- **A switch that is off means the key is not registered.** Not "registered and
+  ignored": the registration effect disposes the whole set and rebuilds it from the
+  settings, so an off switch leaves no keybinding, no palette row, and (for the
+  master switch) no toolbar. A "half on" key would be a key the app swallows and
+  does nothing with.
+- **Every keystroke command can hand its key back.** Enter, Tab, Cmd+K: outside a
+  list, outside a table, on a non-URL selection, `bridge.fallback(editorCommand)`
+  runs Monaco's own command. This is the difference between a Markdown layer and a
+  Markdown editor that has taken over; a palette command never falls back, because
+  the reader named it.
+
+## The reference's behaviour, kept where it is load-bearing (2026-11)
+
+- **`wordRangeAt` is token-based.** A token is a maximal run of non-space
+  characters. Word-character semantics split `**text**` at the asterisks, and the
+  bold toggle then wraps and re-wraps a fragment instead of unwrapping the token
+  under the caret. This is the reference's behaviour, and it cost a full re-read of
+  the completion code's assumptions to get.
+- **The TOC is replaced only when the list is a table of contents** — anchor-shaped
+  rows *and* `commonPrefixRatio + bigramSimilarity > 0.5` against the generated
+  text. The bar is not caution for its own sake: the save hook runs `updateToc`, and
+  a looser rule means saving a file overwrites a hand-written bullet list. Updating
+  also never *creates* a list (`noTocFound`); creation is the explicit `Cmd+Alt+T`.
+- **Renumbering reports the document's coordinates.** `continuationOnEnter` replays
+  its own edits on a scratch copy to number the items below, and keeps `source[]`
+  (working line → document line, `-1` for the lines its Enter created). Line numbers
+  from the scratch copy wrote the numbers one line below the items they belonged to,
+  and the second pass (the command layer's) numbered items against the item just
+  written. One pass, in document coordinates.
+- **Display columns, not `String.length`,** for table padding: CJK cells and emoji
+  pad to the width a reader sees.
+- **No `zola` anchor mode** (the reference's slugifier for it needs a transliterating
+  wasm module that is not in this tree), **and no ES2018 regex**: the tsconfig
+  target is ES2017, so named capture groups and the `s` flag are out; numbered
+  groups and `[\s\S]` are in.
+
+## The editor's own boundaries, found by measuring (2026-02, Markdown All in One)
+
+Four things this feature only learned by running the real Monaco. Each is in the code
+and in `docs/agents/fork-markdown-editing.md`; the note here is the reason.
+
+- **Paste goes on the wrapper, not on the editor.** Monaco handles `paste` in the
+  capture phase on the container it is mounted in and stops it there. A listener on
+  the editor's DOM node — the "obvious" place — never runs: it logged nothing while
+  Monaco pasted. The Markdown listener is on `editorShellRef` (the div above the
+  container), where the capture phase arrives first.
+- **A keyboard Ctrl+V dispatches no paste event at all.** It is Monaco's paste
+  command, reading the clipboard asynchronously. So paste-as-link covers the pastes
+  that do dispatch the event; binding `Cmd+V` and reading the clipboard from a
+  command was declined — a permission prompt on every paste is not a price for a
+  formatting nicety, and the reference extension uses the paste event too.
+- **A keyboard widget owns its keys, so Markdown's chords are taken off while one is
+  open.** Enter in the completion list accepts a completion; that is not negotiable.
+  The set is re-registered without keybindings (the commands stay callable from the
+  toolbar and the palette) because `addAction` cannot express "when the widget is
+  closed" and a precondition that fails at execution time leaves the key consumed.
+  `sync()` re-registers only on a real change: the editor's class churn fires the
+  observer constantly, and adding an id Monaco already has throws inside the
+  callback, which leaves every Markdown key dead — that is how a green unit suite and
+  a dead Enter were both true at once.
+- **The controlled-Monaco loop rewinds the buffer, and it predates this feature.**
+  `CodeEditor`'s `value` effect wrote the prop into the model whenever the two
+  differed, which is exactly the state during fast typing: React hands back the text
+  the editor reported one beat earlier, and the model is already ahead. An Enter that
+  continued a list item, followed by a typed word, left `three` where `- three`
+  belonged. `reportedRef` (the last text this editor reported) makes the effect skip
+  its own words. The file's comment already promised "typing never flows back here";
+  now it is true.
+
+Instrument added for the same reason: `getCursor()`, `getSelectionRange()` and
+`hasCommand(id)` on `CodeEditorHandle`. A scenario that cannot say what it selected,
+where the caret is and whether the command is registered cannot say what a key did —
+every one of the four findings above came from printing exactly those three things.

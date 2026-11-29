@@ -1,0 +1,194 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
+import { createJiti } from "jiti";
+
+/**
+ * The Markdown All in One layer, wired to the app.
+ *
+ * The pure modules (`lib/editor/markdown/*`) are tested for behaviour; this file
+ * guards the wiring, which no type check catches:
+ *
+ *  - the editor registers the commands, their keys, and the paste rule, and stops
+ *    doing all of that for a non-Markdown buffer, a read-only buffer, or a switch
+ *    that is off;
+ *  - the file viewer shows the toolbar where a reader can find it, and shows a
+ *    command's answer;
+ *  - the Settings panel owns the switches the editor re-registers from;
+ *  - every command and every notice has the words to say it in, in English (the
+ *    registry test keeps the other locales level with it).
+ *
+ * The wiring is asserted on the sources, in this app's established way: a merge
+ * that drops a registration, a listener, or a mount fails here, not in a browser.
+ */
+
+const jiti = createJiti(import.meta.url);
+const { MARKDOWN_COMMANDS } = await jiti.import("../lib/editor/markdown/commands.ts");
+const { englishMessages: enMessages } = await jiti.import("../lib/i18n/locale-plugins.ts");
+
+const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
+
+const editor = read("CodeEditor.tsx");
+const viewer = read("FileViewer.tsx");
+const toolbar = read("MarkdownToolbar.tsx");
+const settingsSection = read("MarkdownEditingSection.tsx");
+const settingsPanel = read("SettingsPanel.tsx");
+const prefs = readFileSync(new URL("../lib/app-prefs.ts", import.meta.url), "utf8");
+const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+
+test("the editor registers the Markdown commands, and only where they belong", () => {
+  assert.match(editor, /registerMarkdownCommands\(editor, bridge, markdownSettings, monaco\)/);
+  assert.match(editor, /if \(language !== "markdown" \|\| readOnly\) return;/,
+    "a plain text buffer and a read-only buffer get no Markdown keys");
+  // Registration is disposable as a set: a settings change takes every key off
+  // before putting the new set on, so a switch that went off cannot leave a key.
+  assert.match(editor, /const registration = registerMarkdownCommands/);
+  assert.match(editor, /registration\.dispose\(\)/);
+  assert.match(editor, /\[ready, filePath, language, readOnly, markdownSettings\]/,
+    "the set is rebuilt when the file, the language, the read-only flag or the switches change");
+});
+
+test("a keystroke the Markdown layer does not want reaches the editor's own command", () => {
+  // The fallback is the whole reason Enter, Tab and Cmd+K still work outside a
+  // list: `commands.ts` hands the keystroke over, and the bridge triggers it.
+  assert.match(readFileSync(new URL("../lib/editor/markdown/commands.ts", import.meta.url), "utf8"),
+    /bridge\.fallback\(hand\.id, hand\.args\)/);
+  assert.match(readFileSync(new URL("../lib/editor/markdown/commands.ts", import.meta.url), "utf8"),
+    /keystroke\("pi\.markdown\.list\.newline", "markdown\.command\.listNewline", \["enter"\], \{ id: "type", args: \{ text: "\\n" \} \},/,
+    "Enter handed back is the editor's type with a newline: a bare type swallows the key");
+  assert.match(readFileSync(new URL("../lib/editor/markdown/bridge.ts", import.meta.url), "utf8"),
+    /editor\.trigger\("pi\.markdown", commandId, args \?\? null\)/);
+});
+
+test("paste-as-link runs before Monaco's own paste, and the clipboard text reaches the commands", () => {
+  // The capture phase is the point: Monaco's textarea handler is a child, and a
+  // bubble listener would run after the paste already happened.
+  assert.match(editor, /addEventListener\("paste", onPaste as EventListener, true\)/);
+  assert.match(editor, /removeEventListener\("paste", onPaste as EventListener, true\)/);
+  assert.match(editor, /event\.preventDefault\(\)/);
+  assert.match(editor, /clipboardText: \(\) => clipboardRef\.current/);
+});
+
+test("a Markdown answer is one undo step, with the caret where the command asked", () => {
+  const bridge = readFileSync(new URL("../lib/editor/markdown/bridge.ts", import.meta.url), "utf8");
+  assert.match(bridge, /editor\.executeEdits\("pi\.markdown", edits, cursors/);
+  // The cursors are Monaco's own class: plain objects are not accepted, and the
+  // only place that can name them is the component that loaded Monaco.
+  assert.match(editor, /new monaco\.Selection\(/);
+  // A notice-only answer must not touch the buffer: an empty edit list would add
+  // an undo step that undoes nothing and would mark the file dirty for nothing.
+  assert.match(readFileSync(new URL("../lib/editor/markdown/commands.ts", import.meta.url), "utf8"),
+    /if \(result\.edits\.length === 0 && result\.selections\.length === 0\) return;/);
+});
+
+test("saving refreshes an existing table of contents, and the save itself is unchanged", () => {
+  const save = editor.match(/editor\.addCommand\(monaco\.KeyMod\.CtrlCmd \| monaco\.KeyCode\.KeyS, \(\) => \{[\s\S]*?\n      \}\);/);
+  assert.ok(save, "the Cmd+S command is still the app's save");
+  assert.match(save[0], /if \(languageRef\.current === "markdown"\)/);
+  assert.match(save[0], /applyMarkdownSaveHooks\(bridge, markdownSettingsRef\.current\)/);
+  assert.match(save[0], /onSaveRef\.current\?\.\(\);/, "the save runs after the hook, and always");
+});
+
+test("the toolbar offers the commands over a Markdown buffer, and the command's answer is shown", () => {
+  assert.match(viewer, /<MarkdownToolbar/);
+  assert.match(viewer, /\{isMarkdown \? \(\n              <MarkdownToolbar/);
+  assert.match(viewer, /editorRef\.current\?\.runCommand\(id\)/,
+    "a button runs the editor's command, so the change is one undo step");
+  assert.match(viewer, /setMarkdownNotice\(notice\)/);
+  assert.match(viewer, /className="markdown-toolbar-notice" role="status"/);
+  assert.match(viewer, /window\.setTimeout\(\(\) => setMarkdownNotice\(null\), 4000\)/,
+    "the notice is a sentence, not a banner that stays");
+});
+
+test("the toolbar draws its labels and chords from the command list, never its own copy", () => {
+  // The palette row, the tooltip and the key are one record in `commands.ts`. Two
+  // spellings of one command is how a tooltip ends up naming a key that does
+  // something else.
+  assert.match(toolbar, /MARKDOWN_COMMANDS/);
+  assert.match(toolbar, /t\(command\.titleKey\)/);
+  assert.match(toolbar, /command\.keybindings/);
+  assert.match(toolbar, /chordLabel\(keys, isMac\)/);
+  // The row is the feature's front door, so the master switch closes it.
+  assert.match(toolbar, /if \(!settings\.enabled\) return null;/);
+});
+
+test("every toolbar row is a real command, with a glyph of its own", () => {
+  // An id the command list does not have renders an empty box, and a command with
+  // no glyph is a blank square in the row. The row's table is data, so it is
+  // checked as data: the file is a component, so the data part is transpiled out
+  // of it (the app's established way of running a component's pure pieces).
+  const block = toolbar.slice(toolbar.indexOf("const ICONS"), toolbar.indexOf("/** The command list"));
+  assert.ok(block.length > 200, "the row's tables were found in the source");
+  const code = ts.transpileModule(`${block}\nexports.TOOLBAR_COMMAND_IDS = GROUPS.flat();\nexports.TOOLBAR_ICON_IDS = Object.keys(ICONS);`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(code, { exports });
+  const ids = new Set(MARKDOWN_COMMANDS.map((command) => command.id));
+  const icons = new Set(exports.TOOLBAR_ICON_IDS);
+  assert.ok(exports.TOOLBAR_COMMAND_IDS.length >= 15, `the row offers a set of commands (${exports.TOOLBAR_COMMAND_IDS.length})`);
+  for (const id of exports.TOOLBAR_COMMAND_IDS) {
+    assert.ok(ids.has(id), `${id} is a command the app registers`);
+    assert.ok(icons.has(id), `${id} has a glyph in the row`);
+  }
+  assert.equal(new Set(exports.TOOLBAR_COMMAND_IDS).size, exports.TOOLBAR_COMMAND_IDS.length, "no command twice in the row");
+});
+
+test("the switches live in Settings, and the editor hears about them", () => {
+  assert.match(settingsPanel, /<MarkdownEditingSection \/>/);
+  assert.match(settingsSection, /saveMarkdownSettings\(patch\)/);
+  assert.match(settingsSection, /AppSelect/);
+  assert.match(settingsSection, /ConfigSwitch/);
+  // One pref key, in the app's preference store; the editor re-reads on the
+  // event the write dispatches, and on the storage event from another tab.
+  assert.match(prefs, /markdownEditing: "pi-web:markdown-editing"/);
+  const config = readFileSync(new URL("../lib/editor/markdown/config.ts", import.meta.url), "utf8");
+  assert.match(config, /window\.dispatchEvent\(new Event\(MARKDOWN_SETTINGS_CHANGED\)\)/);
+  const hook = readFileSync(new URL("../hooks/useMarkdownSettings.ts", import.meta.url), "utf8");
+  assert.match(hook, /addEventListener\(MARKDOWN_SETTINGS_CHANGED, refresh\)/);
+  assert.match(hook, /event\.key === APP_PREF_KEYS\.markdownEditing/);
+});
+
+test("every command and notice has words in English", () => {
+  // A command whose title key is missing renders its key in the palette and the
+  // tooltip; a notice whose key is missing tells the reader "markdown.notice.*".
+  // Neither tsc nor the registry test sees these, because the keys are built in
+  // the command list, not at a t() call site.
+  const messages = enMessages;
+  const sources = [
+    "../lib/editor/markdown/commands.ts",
+    "../lib/editor/markdown/formatting.ts",
+    "../lib/editor/markdown/toc.ts",
+    "../lib/editor/markdown/tables.ts",
+    "../lib/editor/markdown/lists.ts",
+  ].map((path) => readFileSync(new URL(path, import.meta.url), "utf8"));
+  const keys = new Set();
+  for (const command of MARKDOWN_COMMANDS) keys.add(command.titleKey);
+  for (const source of sources) {
+    for (const match of source.matchAll(/"(markdown\.notice\.[A-Za-z0-9]+)"/g)) keys.add(match[1]);
+  }
+  for (const key of keys) {
+    const text = messages[key];
+    assert.ok(typeof text === "string" && text.length > 0, `${key} has no English words`);
+  }
+  assert.ok(keys.size >= 30, `the command list is wired (${keys.size} keys checked)`);
+});
+
+test("the Markdown row and the notice style through the palette, not literals", () => {
+  for (const rule of [".markdown-editor-toolbar", ".markdown-toolbar-group", ".markdown-toolbar-button", ".markdown-toolbar-notice"]) {
+    assert.ok(css.includes(rule), `${rule} is in the fork sheet`);
+  }
+  const block = css.slice(css.indexOf(".markdown-editor-toolbar"), css.indexOf(".markdown-toolbar-notice") + 400);
+  assert.ok(!/#[0-9a-fA-F]{3,6}|rgba?\(/.test(block), "no literal colour in the toolbar rules");
+  assert.match(block, /var\(--border\)/);
+  assert.match(block, /var\(--bg-panel\)/);
+});
+
+test("the settings section and the toolbar are mounted where the app's rules apply", () => {
+  // No raw <select>, no inline style values: the app's own picker and classes.
+  assert.ok(!/<select/.test(settingsSection), "form choices go through AppSelect");
+  assert.ok(!/style=\{\{/.test(toolbar), "the toolbar carries no inline styling");
+  assert.match(css, /\.settings-markdown-choice \{[\s\S]*\}/);
+});

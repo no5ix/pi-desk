@@ -775,3 +775,60 @@ The fix that follows from the table is a short-TTL, event-invalidated memo of th
 git answer per directory in a fork-owned module (the file `lib/file-access.ts`
 already caches its roots for 5 s the same way), plus skipping git where there is
 no work tree to ask. That keeps `lib/file-tree-visibility.ts` upstream's.
+
+---
+
+# PLAN — Markdown All in One (`wt/md-all-in-one`, 2026-11)
+
+Branch `wt/md-all-in-one`, base `fix/agent-stream-readiness-liveness` at
+`5f9bace19493e817acbd34afa02e13c6f8bd8ed7` (verified as the branch tip before the
+first edit). Worktree `/Users/lynx/Documents/github/pi-desk-worktrees/wt-md-all-in-one`.
+
+Give the app the user-facing behaviour of the VS Code extension
+`yzhang-gh/vscode-markdown` (Markdown All in One), implemented natively on Monaco.
+The extension at `/tmp/vscode-markdown` is the reference for behaviour; none of its
+code is ported, and nothing VS Code-specific (its `workspace`/`commands`/
+`configuration` APIs, its `showWindow` notices, its `substitutionTypes` wasm) is
+adopted.
+
+## Acceptance criteria
+
+1. **Implemented.** List editing: Enter continuation for bullet / ordered / CJK
+   (`1、`) / task items inside block quotes and outside fenced code; an empty item
+   outdents then leaves the list; Shift+Enter inserts a line inside an item;
+   Cmd+Enter inserts an item above; Backspace outdents or leaves; Tab and
+   Cmd+]/Cmd+[ indent and outdent with the adaptive unit; ordered lists renumber;
+   bullet/ordered/task toggles and the marker cycle.
+2. **Implemented.** Formatting: bold, italic, strikethrough, code span (wrap and
+   unwrap, with the caret/token rules), code block, headings (up / down / cycle,
+   ATX and setext, closing hashes), blockquote, horizontal rule, link, image,
+   paste-a-URL-over-a-selection-as-a-link, math block.
+3. **Implemented.** Table of contents: create, update in place (list-shape +
+   similarity gate, `<!-- omit in toc -->`, six slugify modes), section numbering
+   add/remove, optional update on save. Tables: the column formatter, all-tables,
+   display-width padding for CJK and emoji, the packed delimiter row.
+4. **Implemented.** Discoverability: the `pi.markdown.*` command list (palette), the
+   toolbar row above a Markdown buffer with its chords, the switches in
+   Settings › General, and translated words for every command and every notice.
+5. **Verified.** `tsc --noEmit` clean; `npm run lint` introduces no new error or
+   warning; the Markdown layer's own tests and the wiring test pass; the full unit
+   suite shows no failure introduced by this work (classified against the baseline
+   recorded in `PROGRESS.md`).
+6. **Verified.** Non-Markdown editor behaviour is untouched: the save command, word
+   completion, the heading-level paint, undo history, model lifecycle. A keystroke
+   the Markdown layer does not claim reaches the editor's own command.
+7. **Implemented.** Documentation: `docs/agents/fork-markdown-editing.md` and its
+   entry in `AGENTS.md`.
+
+**Measured (2026-02, this tree).** `tsc --noEmit` clean · `npm run lint` 0 errors /
+46 warnings (the baseline count) · `node --experimental-strip-types --test
+lib/editor/markdown/*.test.mjs components/MarkdownEditorIntegration.test.mjs`
+**214/214** · `lib/i18n/*.test.mjs` **12/12** · `node e2e/markdown-commands.mjs`
+passes against the real Monaco · full unit suite **5930 tests / 37 fail**, and the
+same 37 names fail on a detached worktree at the base commit `5f9bace1…`
+(**5718 / 37**) — the two lists are byte-identical, so nothing here introduced a
+failure. Logs: `/tmp/md-suite-full.log`, `/tmp/md-suite-baseline.log`.
+Criterion 6 (non-Markdown editor behaviour) rests on the editor e2e set —
+`editor-undo`, `editor-layout`, `editor-find`, `file-editor`,
+`markdown-editor-ink`, `long-paste` — because this work changed
+`components/CodeEditor.tsx`.
