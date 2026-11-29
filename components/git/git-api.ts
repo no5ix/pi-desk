@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openSharedEventStream } from "@/lib/scheduled-tasks/shared-stream";
 import { fetchWithDeadline, isRequestTimeout } from "@/lib/fetch-timeout";
+import { perf } from "@/lib/perf-marks";
 import { useI18n } from "@/hooks/useI18n";
 import type { BranchInfo, CherryPickState, MergeState, RemoteBranchGroup } from "@/lib/git/types";
 
@@ -391,8 +392,10 @@ export function useGitInitialState(
     const timeoutMs = defaultGitCommandDeadlineMs("getBranches");
     const slowTimer = setTimeout(() => setSlow(true), GIT_SLOW_READ_MS);
     const deadlineMessage = translateRef.current("git.readTimedOut", { seconds: Math.round(timeoutMs / 1000) });
+    const done = perf.start("git.snapshot");
     void gitCommand<GitInitialState>(target, "getGitInitialState", {}, undefined, { timeoutMs, deadlineMessage })
       .then((snapshot) => {
+        done({ ok: true });
         if (request !== requestRef.current) return;
         setData(snapshot);
         setError(null);
@@ -400,6 +403,7 @@ export function useGitInitialState(
         setSlow(false);
       })
       .catch((snapshotError: unknown) => {
+        done({ ok: false, timedOut: isRequestTimeout(snapshotError) });
         if (request !== requestRef.current) return;
         setData(null);
         setError(snapshotError instanceof GitRequestError

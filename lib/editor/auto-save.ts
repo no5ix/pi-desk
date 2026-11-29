@@ -39,6 +39,8 @@
  * pointed at the server.
  */
 
+import { perf } from "../perf-marks";
+
 export type AutoSavePhase = "clean" | "dirty" | "saving" | "saved" | "conflict" | "error";
 
 /** The viewer's write: the route's answer, in the shape the editor cares about. */
@@ -178,11 +180,20 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     inFlight = { token: write, revision, content, overwrite };
     stats.writes += 1;
     phase("saving", null);
+    // A save's own milliseconds, next to the editor's: the typist's felt pause is
+    // the quiet period plus this request, and the queue behind it.
+    const done = perf.start("editor.save", { bytes: content.length, overwrite });
     const running = env.write(inFlight.content, baseMtime, { overwrite })
-      .then((result) => settle(write, result), (error: unknown) => settle(write, {
-        ok: false,
-        message: error instanceof Error ? error.message : String(error),
-      }));
+      .then((result) => {
+        done({ ok: result.ok, code: result.ok ? "wrote" : result.code ?? "failed" });
+        return settle(write, result);
+      }, (error: unknown) => {
+        done({ ok: false, code: "threw" });
+        return settle(write, {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
     inFlightPromise = running;
     return running;
   };

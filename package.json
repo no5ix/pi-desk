@@ -48,6 +48,8 @@
     "release:manifest": "node scripts/write-component-versions.mjs",
     "release:verify": "node scripts/verify-release-components.mjs",
     "drift": "node scripts/measure-fork-drift.mjs",
+    "bench:editor": "node scripts/monaco-bundle-size.mjs",
+    "bench:server": "node scripts/server-work-bench.mjs",
     "memory:bench": "node scripts/memory-bench.mjs",
     "preview-runtime": "node scripts/build-preview-runtime.mjs",
     "desktop:check-payload": "node scripts/check-packaged-payload.mjs",

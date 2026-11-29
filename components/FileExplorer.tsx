@@ -32,6 +32,7 @@ import {
 import { getDesktopPlatform } from "@/lib/desktop-window";
 import { childDirectoriesOf, directoryCache } from "@/lib/file-listing-cache";
 import { fetchWithDeadline, isRequestTimeout, PANEL_READ_TIMEOUT_MS } from "@/lib/fetch-timeout";
+import { perf } from "@/lib/perf-marks";
 import { revealLabelKey } from "@/lib/file-context-menu";
 import { copyText } from "@/lib/clipboard";
 
@@ -188,7 +189,20 @@ async function fetchRawEntries(dirPath: string, showHidden: boolean, options: Li
  * answered from the cache instead of waiting on a request and a git spawn.
  */
 async function fetchEntries(dirPath: string, showHidden = false, force = false, options: ListingRequestOptions = {}): Promise<FileNode[]> {
+  // What the tree's first row waited for, and whether the cache answered. The
+  // listing itself is a directory read plus `git check-ignore` (and a
+  // `git ls-files` when something matched), so the split between the cache and
+  // the request is the number that matters.
+  const statsBefore = directoryCache.stats();
+  const done = perf.start("files.listing", { forced: force });
   const entries = await directoryCache.list(dirPath, showHidden, () => fetchRawEntries(dirPath, showHidden, options), { force });
+  const statsAfter = directoryCache.stats();
+  done({
+    entries: entries.length,
+    fromCache: statsAfter.hits > statsBefore.hits,
+    request: statsAfter.fetches > statsBefore.fetches,
+    joined: statsAfter.inflightJoins > statsBefore.inflightJoins,
+  });
   const children = childDirectoriesOf(entries, dirPath, (entry) => entry.name, (entry) => entry.isDir);
   // A small folder is worth having whole; a big one (a home directory, a
   // workspace root) is prefetched only at its top, so the tree never spends the

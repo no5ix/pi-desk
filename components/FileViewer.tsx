@@ -10,6 +10,7 @@ import { calmCodeTheme, markdownCodeTheme } from "@/lib/code-theme";
 import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
 import { isEditableExtension } from "@/lib/editor/language";
 import { createAutoSave, type AutoSaveDocument, type AutoSaveWriteResult } from "@/lib/editor/auto-save";
+import { perf } from "@/lib/perf-marks";
 import ReactMarkdown from "react-markdown";
 import {
   DOCX_PREVIEW_MAX_BYTES,
@@ -1440,9 +1441,14 @@ function TextFileViewer({
 
   const fetchContent = useCallback((filePath: string, offset = 0) => {
     const requestId = ++contentRequestRef.current;
+    // The half of "opening a file" that is the app's own read: the bytes, not the
+    // editor. `editor.monaco.load` and `editor.create` in `CodeEditor.tsx` are the
+    // other halves, and `__piPerf.summary()` puts the three side by side.
+    const done = perf.start("file.open.content", { streamed: offset > 0 });
     return fetch(getFileApiUrl(filePath, "read", sourceSessionId, { offset: offset || undefined }))
       .then((r) => r.json())
       .then((d: FileData & { error?: string }) => {
+        done({ bytes: d.size ?? d.content?.length ?? 0, ok: !d.error });
         if (requestId !== contentRequestRef.current) return null;
         if (d.error) {
           setError(d.error);
@@ -1457,6 +1463,7 @@ function TextFileViewer({
         return d;
       })
       .catch((e) => {
+        done({ ok: false });
         if (requestId !== contentRequestRef.current) return null;
         setError(String(e));
         return null;
