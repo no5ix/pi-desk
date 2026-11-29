@@ -16,9 +16,15 @@ test("the lines a diff leaves out between hunks are marked in both layouts and i
   assert.match(message, /if \(row\.type === "gap"\) return \[<DiffGapRow key=\{`\$\{rowIndex\}-g`\} count=\{row\.count\} \/>\];/);
   assert.match(message, /return <DiffGapRow key=\{rowIndex\} count=\{row\.count\} spanBoth \/>;/);
   assert.match(message, /count === null \? "⋯" : diffGapLabel\(count, t\)/);
-  const viewer = await read("./FileViewer.tsx");
+  // The app's one diff view lives in its own module now: the file panel, the Git
+  // view and a comparison tab all paint through it. The rule it carries is the
+  // same one F7 left behind — a gap is a marked band, in the unified column and
+  // in the split grid alike.
+  const viewer = await read("./DiffView.tsx");
   assert.match(viewer, /if \(row\.type === "gap"\) return \[\{ type: "gap", count: row\.count \}\];/);
-  assert.match(viewer, /seg\.count === null \? "⋯" : diffGapLabel\(seg\.count, t\)/);
+  const gapLabels = viewer.match(/count === null \? "⋯" : diffGapLabel\(count, t\)/g) ?? [];
+  assert.equal(gapLabels.length, 2, 'both layouts mark the lines the patch left out');
+  assert.match(viewer, /className="file-diff-gap file-diff-split-span"/);
   const theme = await read("../app/native-theme.css");
   assert.match(theme, /\.patch-diff-gap \{/);
 });
@@ -26,11 +32,16 @@ test("the lines a diff leaves out between hunks are marked in both layouts and i
 test("a diff's rows carry keys, so the list does not warn", async () => {
   // The renderer maps segments, and the collapsed "lines the patch left out" row
   // is one of them: a map that returns an unkeyed element is a console warning on
-  // every diff, and a warning the app ships with is one nobody reads later.
-  const viewer = await read("./FileViewer.tsx");
-  assert.match(viewer, /if \(seg\.hidden\) \{\s*const result = \(\s*<div key=\{si\} className="file-diff-gap">/, "the gap row is keyed");
-  assert.match(viewer, /return <div key=\{si\}>\{lines\}<\/div>;/, "the block of lines is keyed");
-  assert.match(viewer, /<div\n              key=\{li\}\n              className=\{`file-diff-line/);
+  // every diff, and a warning the app ships with is one nobody reads later. The
+  // renderer moved out of the file viewer into `components/DiffView.tsx` with the
+  // app's one diff view, and it now maps twice — the unified column's segments and
+  // the split grid's rows — so the rule is read there, over both layouts.
+  const viewer = await read("./DiffView.tsx");
+  assert.match(viewer, /return <div className="file-diff-gap" key=\{si\}>/, "the unified gap row is keyed");
+  assert.match(viewer, /return \(\s*<div key=\{si\}>/, "the block of lines is keyed");
+  assert.match(viewer, /<div className=\{`file-diff-line\$\{kind\}`\} key=\{li\}>/, "every unified line is keyed");
+  assert.match(viewer, /<div className="file-diff-gap file-diff-split-span" key=\{rowIndex\}>/, "the split gap band is keyed");
+  assert.match(viewer, /<div className="file-diff-split-row" key=\{rowIndex\}>/, "every split row is keyed");
 });
 
 

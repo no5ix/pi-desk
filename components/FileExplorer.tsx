@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, useState, useCallback, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties } from "react";
+import { forwardRef, useState, useCallback, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import { getFileIcon, FolderIcon } from "./FileIcons";
 import { DismissButton } from "./DismissButton";
 import {
@@ -11,6 +11,7 @@ import {
   joinFilePath,
   normalizeFilePathSlashes,
 } from "@/lib/file-paths";
+import { compareSourceAfterDelete, compareSourceAfterMove } from "@/lib/file-compare-ui";
 import type { GitFileStatus, GitFileStatusKind, GitStatusResponse } from "@/lib/git-types";
 import type { FileIndexEntry } from "@/lib/file-fuzzy";
 import { uploadFiles, type DroppedItem, type UploadConflictStrategy, type UploadError, type UploadResponse } from "@/lib/file-upload-client";
@@ -103,10 +104,28 @@ interface Props {
   onChangesCountChange?: (count: number) => void;
   fileSearchOpen?: boolean;
   onFileSearchOpenChange?: (open: boolean) => void;
+  /** The workspace content search, drawn by the shell in this box's space. */
+  contentSearchPanel?: (scope: string | null) => ReactNode;
+  /**
+   * The shell raises this to open the search box in a mode: the panel strip's
+   * magnifier and ⌘⇧F. The token counts presses, so the same request twice opens
+   * the box again rather than repeating something already answered.
+   */
+  searchRequest?: { mode: "names" | "content"; token: number } | null;
   /** Also list what Git ignores, dimmed (the explorer bar's switch). */
   showHidden?: boolean;
   /** "Select for Compare": the panel opens the diff between these two files. */
-  onCompareFiles?: (left: string, right: string) => void;
+
+  /**
+   * The two presses, handed to the shell that owns the mark (`lib/file-compare-ui.ts`).
+   * The explorer's row menu and the tab bar's menu are the same workflow seen from two
+   * surfaces, and a mark kept inside the explorer is news to neither of them.
+   */
+  onCompareAction: (filePath: string) => void;
+  /** The file marked as the comparison's baseline, kept by the shell. */
+  compareSource: string | null;
+  /** A rename takes the mark with the file; a delete drops it. */
+  onCompareSourceChange: (source: string | null) => void;
   /** The git history of one path, in the Git panel. */
   onShowFileHistory?: (filePath: string) => void;
   /** Git blame for one path. */
@@ -1032,7 +1051,11 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   fileSearchOpen = false,
   onFileSearchOpenChange,
   showHidden = false,
-  onCompareFiles,
+  contentSearchPanel,
+  searchRequest,
+  onCompareAction,
+  compareSource,
+  onCompareSourceChange,
   onShowFileHistory,
   onGitBlame,
   gitPanelOpen = false,
@@ -1056,6 +1079,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSummary, setUploadSummary] = useState<UploadSummary | null>(null);
   const [pendingConflict, setPendingConflict] = useState<PendingConflict | null>(null);
+  /** What the search box searches: the index of names, or the files' contents. */
+  const [searchMode, setSearchMode] = useState<"names" | "content">("names");
   const [searchQuery, setSearchQuery] = useState("");
 
   /* ─── the row menu: every file and folder carries its own menu button ─── */
@@ -1081,8 +1106,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [deleteError, setDeleteError] = useState<string | null>(null);
   /** Cut and Copy mark rows here; a folder's menu pastes them into itself. */
   const [clipboard, setClipboard] = useState<{ paths: string[]; mode: "cut" | "copy" } | null>(null);
-  /** The file "Select for Compare" marked first; the second pick opens the diff. */
-  const [compareSource, setCompareSource] = useState<string | null>(null);
 
   const [searchPaths, setSearchPaths] = useState<string[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -1101,7 +1124,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   // Reuse the cached, bounded file index used by @ mentions.
   useEffect(() => {
-    if (!fileSearchOpen) return;
+    if (!fileSearchOpen || searchMode !== "names") return;
     const query = searchQuery.trim();
     if (!query) {
       setSearchPaths([]);
@@ -1125,12 +1148,23 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         .finally(() => { if (!controller.signal.aborted) setSearchLoading(false); });
     }, 150);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [cwd, fileSearchOpen, searchQuery]);
+  }, [cwd, fileSearchOpen, searchQuery, searchMode]);
 
-  // Focus the search input whenever the search panel opens.
+  // Focus the search input whenever the search panel opens. The content panel
+  // focuses its own field, so this one does not steal it.
   useEffect(() => {
-    if (fileSearchOpen) searchInputRef.current?.focus();
-  }, [fileSearchOpen]);
+    if (fileSearchOpen && searchMode === "names") searchInputRef.current?.focus();
+  }, [fileSearchOpen, searchMode]);
+
+  /** The shell's request: open the box, in names or in contents. */
+  const lastSearchTokenRef = useRef(0);
+  useEffect(() => {
+    const request = searchRequest;
+    if (!request || request.token === lastSearchTokenRef.current) return;
+    lastSearchTokenRef.current = request.token;
+    setSearchMode(request.mode);
+    onFileSearchOpenChange?.(true);
+  }, [searchRequest, onFileSearchOpenChange]);
 
   /** A folder whose menu started the search: only what sits under it is listed. */
   const [searchScope, setSearchScope] = useState<string | null>(null);
@@ -1338,13 +1372,20 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     if (!name || name === node) return;
     setOpBusy(previous.path);
     void runFileOp(previous.path, { op: "rename", name })
-      .then(() => {
+      .then((payload) => {
         setNotice(t("files.renameDone", { name }));
         setOpError(null);
+        // A rename moves the file the comparison may be pointed at: the mark follows
+        // it (and a folder's rename moves every file under it), so "Compare with"
+        // does not later ask for a path that is gone.
+        const movedTo = typeof payload.path === "string" && payload.path
+          ? payload.path
+          : previous.path.slice(0, previous.path.length - node.length) + name;
+        onCompareSourceChange(compareSourceAfterMove(compareSource, previous.path, movedTo));
       })
       .catch((error: unknown) => opFailed(t("files.rename"), error))
       .finally(() => setOpBusy(null));
-  }, [opFailed, renaming, runFileOp, t]);
+  }, [compareSource, onCompareSourceChange, opFailed, renaming, runFileOp, t]);
 
   const startCreate = useCallback((directory: string, kind: "file" | "directory") => {
     setRenaming(null);
@@ -1382,10 +1423,13 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         setConfirmDelete(null);
         setNotice(t("files.deleteDone", { name: confirmDelete.name }));
         setOpError(null);
+        // A deleted baseline cannot be a comparison's side: drop the mark, rather
+        // than keep a press that can only fail.
+        onCompareSourceChange(compareSourceAfterDelete(compareSource, target));
       })
       .catch((error: unknown) => setDeleteError(error instanceof Error ? error.message : String(error)))
       .finally(() => setDeleting(false));
-  }, [confirmDelete, runFileOp, t]);
+  }, [compareSource, confirmDelete, onCompareSourceChange, runFileOp, t]);
 
   const copyPath = useCallback((filePath: string, relative: boolean) => {
     const text = relative ? (getRelativeFilePath(filePath, cwd) || filePath) : filePath;
@@ -1428,8 +1472,10 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   }, [clipboard, opFailed, runFileOp, t]);
 
   /** "Find in Folder…": the tree's own search, restricted to this folder. */
+  /** "Find in Folder": the explorer's row menu asks for the content search. */
   const findInFolder = useCallback((directory: string) => {
     setSearchScope(directory);
+    setSearchMode("content");
     onFileSearchOpenChange?.(true);
   }, [onFileSearchOpenChange]);
 
@@ -1525,16 +1571,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         id: "compare",
         label: marked ? t("files.compareWith", { name: marked }) : t("files.compareSelect"),
         hint: compareSource === node.fullPath ? t("files.compareMarked") : undefined,
-        disabled: !onCompareFiles,
-        onSelect: () => {
-          if (marked && compareSource) {
-            onCompareFiles?.(compareSource, node.fullPath);
-            setCompareSource(null);
-          } else {
-            setCompareSource(node.fullPath);
-            setNotice(t("files.compareMarkedName", { name: node.name }));
-          }
-        },
+        disabled: !onCompareAction,
+        onSelect: () => onCompareAction(node.fullPath),
       });
     }
     items.push({ id: "copyPath", label: t("fileMenu.copyPath"), onSelect: () => copyPath(node.fullPath, false) });
@@ -1579,7 +1617,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     return items;
   }, [
     canReveal, compareSource, clipboard, copyPath, cwd, downloadFile, findInFolder, gitPanelOpen,
-    onAtMention, onCompareFiles, onGitBlame, onGitPanelOpenChange, onShowFileHistory, opBusy,
+    onAtMention, onCompareAction, onGitBlame, onGitPanelOpenChange, onShowFileHistory, opBusy,
     pasteInto, revealInTree, revealPath, startCreate, startRename, t,
   ]);
 
@@ -1965,7 +2003,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
             </button>
           )}
         </div>
-        {hasSearchQuery && (
+        {hasSearchQuery && searchMode === "names" && (
           <div style={{ paddingTop: 3 }}>
             {searchLoading && <div role="status" style={{ padding: "6px 2px", fontSize: "var(--fs-micro)", color: "var(--text-dim)" }}>{t("sidebar.searchingFiles")}</div>}
             {!searchLoading && searchError && <div role="alert" style={{ padding: "6px 2px", fontSize: "var(--fs-micro)", color: "var(--danger)" }}>{t("i18n.networkError")}</div>}
@@ -2014,6 +2052,34 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
               </div>
             )}
           </div>
+        )}
+        {/* Two searches, one box. The names search rides the cached index the `@`
+            menu uses and answers as you type; the content search walks the
+            workspace, so it is a mode of its own, with its own switches, file
+            filters and replace row (the panel is the shell's: the app's
+            `components/WorkspaceSearchPanel.tsx`). */}
+        <div className="file-search-mode" role="group" aria-label={t("sidebar.searchMode")}>
+          <button
+            type="button"
+            className={`file-search-mode-button${searchMode === "names" ? " is-active" : ""}`}
+            aria-pressed={searchMode === "names"}
+            title={t("sidebar.searchNamesHint")}
+            onClick={() => setSearchMode("names")}
+          >
+            {t("sidebar.searchModeNames")}
+          </button>
+          <button
+            type="button"
+            className={`file-search-mode-button${searchMode === "content" ? " is-active" : ""}`}
+            aria-pressed={searchMode === "content"}
+            title={t("sidebar.searchContentHint")}
+            onClick={() => setSearchMode("content")}
+          >
+            {t("sidebar.searchModeContent")}
+          </button>
+        </div>
+        {searchMode === "content" && contentSearchPanel && (
+          <div className="file-search-content">{contentSearchPanel(searchScope)}</div>
         )}
       </div>
       )}

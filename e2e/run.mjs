@@ -18,6 +18,7 @@ import { checkSidebarBreakpoint } from "./sidebar-breakpoint.mjs";
 import { checkMcpManager } from "./mcp-manager.mjs";
 import { checkMissingWorkspace, MISSING_WORKSPACE, missingWorkspaceReply } from "./missing-workspace.mjs";
 import { checkCodeBackground } from "./code-background.mjs";
+import { checkPanelTerminalTabLoop } from "./panel-terminal-tab-loop.mjs";
 import { checkSettingsExit } from "./settings-exit.mjs";
 import { createE2EServerEnv } from "../scripts/e2e-server-env.mjs";
 
@@ -560,6 +561,10 @@ try {
       await checkSettingsExit(page);
       await checkSidebarBreakpoint(page);
       await checkMcpManager(page, { agentDir, cwd: project });
+      // Last, because it seeds the panel's sessionStorage and navigates on its own: a
+      // load that restores a terminal tab must open a shell, not an editor for the
+      // folder, and must not run a render loop.
+      await checkPanelTerminalTabLoop(page, { base, cwd: project, label: `${viewport.width}px panel` });
     }
     assert.deepEqual(errors, [], `Browser errors at width ${viewport.width}`);
     console.log(`PASS: ${viewport.width}px browser pagination, branch, markdown, code, tool call, and conversation navigation`);

@@ -336,6 +336,48 @@ const FORK_FEATURES = [
     markers: ["file-tab-bar", "file-tab-label", "file-tab-close"],
   },
   {
+    // The app's search and replace are this fork's: the matcher engine, the route
+    // that reads and writes the workspace's files, the panel and the client. A
+    // clean upstream merge that drops one leaves the explorer's search box a names
+    // box with no content mode, no results and no replace.
+    name: "search: the workspace search engine and its route",
+    file: "lib/text-search.ts",
+    markers: ["export function compileQuery", "export function globMatchesPath", "export function checkReplacementTarget", "export function replaceMatches"],
+  },
+  {
+    name: "search: the workspace search route",
+    file: "app/api/files/search/route.ts",
+    markers: ["export async function POST", "MAX_REPLACE_TARGETS", "writeProjectFile"],
+  },
+  {
+    name: "search: the results panel and its client",
+    file: "components/WorkspaceSearchPanel.tsx",
+    markers: ["export function WorkspaceSearchPanel", "useWorkspaceSearch(", "workspace-search-refusals"],
+  },
+  {
+    name: "search: the client that asks, and drops a late reply",
+    file: "hooks/useWorkspaceSearch.ts",
+    markers: ["export function useWorkspaceSearch", "requestIdRef", "fetchWithDeadline"],
+  },
+  {
+    // Split editors, the compare workflow and the global diff layout are this
+    // fork's; each engine's rules live in its own test, and the marker here is
+    // that the file exists at all.
+    name: "editors: the group layout engine",
+    file: "lib/editor-groups.ts",
+    markers: ["export function splitGroup", "export function moveTab", "export function persistedEditorLayout"],
+  },
+  {
+    name: "compare: the Select for Compare rules",
+    file: "lib/file-compare-ui.ts",
+    markers: ["export function compareActionFor", "export function compareTabId", "export function compareSourceAfterMove"],
+  },
+  {
+    name: "diff: the one display mode every diff reads",
+    file: "lib/diff-view-mode.ts",
+    markers: ["export function readDiffViewMode", "export function writeDiffViewMode", "export function resolveDiffLayout"],
+  },
+  {
     name: "Scheduled entry in the sidebar",
     file: "components/SessionSidebar.tsx",
     // The row under New Session, and the filter that keeps scheduled runs out of the

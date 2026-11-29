@@ -83,6 +83,13 @@ test("New restores the draft after session navigation and workspace auto-restore
         getLastOpenSession: (key) => key === cwd ? session.id : null,
         clearLastOpen() {},
         workspaceKeyOf: (value) => value.projectKey ?? value.cwd,
+        // The panel's columns are module-scope helpers, not state: a project switch
+        // resets them, so the slice that runs here needs the factory the shell calls.
+        createEditorLayout: () => ({
+          groups: [{ id: "editor-group-1", tabIds: [], activeTabId: null }],
+          activeGroupId: "editor-group-1",
+          ratio: 0.5,
+        }),
         useEffect: () => {},
         useCallback: (callback) => callback,
         useGlobalKeyboardShortcuts() {},

@@ -25,6 +25,7 @@ import { subscribeAppEvent } from "@/lib/app-events/bus";
 import { skillExpansionToCommand } from "@/lib/slash-display";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
 import { useSidebarPins } from "@/hooks/useSidebarPins";
+import { useStableList } from "@/hooks/useStableList";
 import { useI18n } from "@/hooks/useI18n";
 import { formatCompactRelativeTime, formatRelativeTime } from "@/lib/i18n/format";
 import { createPortal } from "react-dom";
@@ -1424,7 +1425,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     allProjects.filter((group) => !archivedProjectRoots.has(group.projectRoot)),
     (group) => pinnedProjects.has(group.projectRoot),
   );
-  const activeProjectRoots = activeProjects.map((group) => group.projectRoot);
+  // The project list is rebuilt on every render (grouping, archiving, pinning
+  // are plain derivations), so the roots go through a content-stable list:
+  // the report to the shell below is keyed on this, and a fresh array each
+  // render would report on every render of the shell.
+  const activeProjectRoots = useStableList(activeProjects.map((group) => group.projectRoot));
   const projectDisplayNames = getProjectDisplayNames(activeProjectRoots);
   // A search looks inside the archive too, and unfolds it to show the matches.
   const archivedProjects = allProjects.filter((group) => archivedProjectRoots.has(group.projectRoot));
@@ -1442,10 +1447,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     const [rootNode] = buildSessionTree([family.root, ...family.subagents]);
     if (rootNode) timelineRootNodes.set(family.root.id, rootNode);
   }
+  // The shell lists these roots in its project pickers. This fires when the
+  // projects change, never on a render that changed nothing: keyed on the
+  // rebuilt project list, every shell render reported the same roots again, the
+  // shell's state update re-rendered this sidebar, and the report came back —
+  // React's "Maximum update depth exceeded".
   useEffect(() => {
-    const projectRoots = activeProjects.map((group) => group.projectRoot);
-    onProjectsChange?.(projectRoots);
-  }, [activeProjects, onProjectsChange]);
+    onProjectsChange?.(activeProjectRoots);
+  }, [activeProjectRoots, onProjectsChange]);
   // Sessions of every worktree in the selected project are shown together
   const selectedProjectObject = projectFor(selectedCwd);
   const selectedProjectRoot = selectedProjectObject?.kind === "project"

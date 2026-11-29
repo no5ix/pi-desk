@@ -11,6 +11,7 @@ import { parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } 
 import { encodeFilePathForApi } from "@/lib/file-paths";
 import { isExternalMarkdownHref, markdownAppUrlTransform, markdownDocumentRehypePlugins, markdownImageAddress, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUrlTransform, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
+import { usableImageSrc } from "@/lib/image-src";
 import { copyText } from "@/lib/clipboard";
 import { ImagePreview } from "./ImagePreview";
 import { MermaidBlock, CodeBlock } from "./MermaidBlock";
@@ -52,9 +53,11 @@ function MarkdownImage({
   delete props.node;
   const href = typeof src === "string" ? src : undefined;
   const filePath = href ? resolveLocalFileHref(href, cwd) : null;
-  const imageSrc = filePath
+  // A target-less image (`![]()`) has nothing to fetch: the empty string is the
+  // page's own URL, so the element gets no `src` at all.
+  const imageSrc = usableImageSrc(filePath
     ? `/api/files/${encodeFilePathForApi(filePath)}?type=read`
-    : href;
+    : href) ?? undefined;
   // `![](take.wav)` is how a model shows a sound or clip it made, and an <img>
   // cannot play it (C9). The file API already streams both with range requests.
   const mediaPath = filePath ?? href?.split(/[?#]/, 1)[0] ?? "";

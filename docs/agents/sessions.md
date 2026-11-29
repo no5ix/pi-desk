@@ -165,6 +165,21 @@ The body keeps the text's layout, as pi's TUI does (`MarkdownBody`'s `keepTextLa
 - Tooltips are native `title`s, and the browser hides and shows again one whose text changes, so a tick rewriting it made every tooltip flicker each second. While the mouse rests on a titled element inside the panel, `DebugPanel` renders a held copy of the page, server and samples readings (taken when the mouse reached that element; readings go on underneath) and lets go on another element or on leaving the panel. Mouse only: touch has no tooltips, and a tap would freeze the view. One boxed label per SSE stream ("SSE"), liveness provider (its name), file watch and terminal ("File", "Term"; also in the meter's slots), not icons, which did not read as SSE: filled for this page, outlined for other pages, dashed while a stream still starts. The sessions the server holds something for are listed like the sidebar (project groups, subagents under their root, the chat's row first with the sidebar's short accent bar instead of a status dot, its badges there like every other row's rather than in the card), with the sidebar's own spinner and awaiting dot. The sidebar itself shows nothing: labels there crowded the rows and covered only the rendered ones. A phone 481-517px wide may lose the stats button's ↑/↓ counts to its container query once the 36px icon is there.
 
 ## Session sidebar: project groups, pins and archive
+- **The project roots the shell knows** (`onProjectsChange` → `handleProjectsChange` →
+  `availableProjectRoots`): the sidebar reports the roots of its unarchived project groups, so the
+  shell's own pickers (the composer's project switch, Open Anything, the worktree bar) name projects
+  the way the sidebar does. The project list is rebuilt on every render — grouping, archiving and
+  pinning are plain derivations, not memos — so the report is keyed on `useStableList(...)`, which keeps
+  one array while the content is unchanged. Keyed on the rebuilt list, every shell render reported the
+  same roots, the shell's state update re-rendered the sidebar, and the report came back: React's
+  "Maximum update depth exceeded" (22 reports in a 15 s window before the fix, 3 after — mount, the
+  StrictMode remount and the list load). The shell keeps its own content compare and returns the
+  previous array, so a report of unchanged projects schedules no render. Never key a report to the shell
+  on a value the render body rebuilds.
+  Files: `hooks/useStableList.ts`, the report in `components/SessionSidebar.tsx`, `handleProjectsChange`
+  in `components/AppShell.tsx`. Pinned by `components/SessionSidebar.projects-report.test.mjs`,
+  `hooks/useStableList.test.mjs` and `e2e/sidebar-project-report.mjs` (a browser fixture of the same
+  wiring: 77 shell renders and one report with the fix, 153 shell renders and 77 reports without it).
 - **Add project** (`handleAddProject`): in a browser tab the click opens the app's own folder window —
   `DirectoryPicker` titled "Choose folder", folders only, starting at the project in use, with a rail of
   places (Home, Documents, Desktop, Downloads, the folders pinned in the window, the folders taken in it),

@@ -5,7 +5,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { patchForFile } from "@/lib/patch";
 import { joinFilePath } from "@/lib/file-paths";
 import type { CommitNode, DiffFile } from "@/lib/git/types";
-import { DiffView } from "../../FileViewer";
+import { DiffView } from "../../DiffView";
 import { refChips } from "./ref-chips";
 import { gitCommand, useGitMutation, type GitTarget } from "../git-api";
 import {
@@ -24,9 +24,11 @@ import { GitMenu } from "../git-ui";
  * One commit: its message, its author, its files, and its diff.
  *
  * Branchshift's commit detail, with the diff painted by the app's own renderer
- * (`DiffView` in `components/FileViewer.tsx`) — one diff renderer for the app,
- * as the existing Git view's test insists. The file list is the ported backend's
- * (`getCommitFiles`); one file's section is cut by the shared patch parser.
+ * (`DiffView` in `components/DiffView.tsx`) — one diff renderer for the app, as
+ * the existing Git view's test insists. The renderer reads the app's diff display
+ * mode, so a commit's diff is split or unified with the rest of the app. The file
+ * list is the ported backend's (`getCommitFiles`); one file's section is cut by
+ * the shared patch parser.
  */
 
 interface Props {

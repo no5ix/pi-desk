@@ -16,6 +16,10 @@
   --fw-bold: 700;
   /* Hairlines: one device pixel on retina, where a CSS pixel is two. */
   --hairline: 1px;
+  /* How long a revealed line keeps its flash. The viewer scrolled to the line a
+     search result named; the flash is the sentence that says it arrived, and the
+     component's timer (REVEAL_FLASH_MS) is the same number. */
+  --reveal-flash: 1.4s;
   /* The Git panel's synced chip: a branch and its remote sitting on the same
      commit. The colour is an asked-for one, and it lives here so the panel's
      section of this file names tokens and carries no literal colour. */
@@ -3492,6 +3496,110 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 
 .git-panel-keepalive[hidden] {
   display: none;
+}
+
+/* ── the panel's editor groups: the split editor ───────────────────────────
+   One column is the panel as it has always been; two are the split. Each column
+   is a tab strip and a body, and each keeps its own active tab — the split's
+   whole point is two documents read at once, so one shared "active" would make
+   the other column's strip a lie. The divider is the columns' own; the panel's
+   header row keeps the panel's controls and the way back to one column.
+
+   The Git view and the terminals are not in a column: the Git view is the panel
+   talking about a repository, and a terminal's pty is one process the panel keeps
+   mounted once, at the panel level. */
+.editor-groups {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.editor-groups[hidden] {
+  display: none;
+}
+
+.editor-group-column {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.editor-group-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.editor-group-strip {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 34px;
+  min-width: 0;
+  padding: 0 2px 0 0;
+  border-bottom: var(--hairline) solid var(--border);
+  background: var(--bg-panel);
+}
+
+.editor-group-strip > .file-tab-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.editor-group-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin: 0 2px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.editor-group-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.editor-group-resizer {
+  flex: 0 0 6px;
+  align-self: stretch;
+  cursor: col-resize;
+  border-left: var(--hairline) solid var(--border);
+  border-right: var(--hairline) solid var(--border);
+  background: transparent;
+  touch-action: none;
+}
+
+.editor-group-resizer:hover,
+.editor-group-resizer:active {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.right-panel-split-label {
+  min-width: 0;
+  padding: 0 10px;
+  color: var(--text-muted);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Several files in one split patch: each file's block is separated, so the reader
+   knows where one patch's rows stop and the next one's start. */
+.file-diff-split-file + .file-diff-split-file {
+  border-top: var(--hairline) solid var(--border);
 }
 
 /* Git changes header: list / tree switch (F2). */
@@ -14416,6 +14524,135 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   flex-shrink: 0;
 }
 
+/* The patch's own type: mono, at the file viewer's reading size. It is a rule of
+   the diff surface, not of the component that renders it, so the unified column,
+   the split grid and the empty state read as one document. */
+.file-diff-view {
+  width: max-content;
+  min-width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+}
+
+.file-diff-empty {
+  padding: 12px 16px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+}
+
+/* A patch of several files names each one above its hunks; the split layout names
+   both sides always, because "which side is which" is the question two columns
+   raise. */
+.file-diff-file-head {
+  padding: 5px 12px;
+  border-top: var(--hairline) solid var(--border);
+  border-bottom: var(--hairline) solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The split layout: two columns of one row, so a change reads as one row moving
+   rather than two lines stacked. The two columns share the row's grid template,
+   so every row of the patch lands on the same centre line. Content wraps inside
+   its column: a split view that scrolls sideways twice is two scrollbars the
+   reader has to keep in step. */
+.file-diff-split {
+  width: 100%;
+  min-width: 0;
+}
+
+.file-diff-split-row,
+.file-diff-split-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.file-diff-split-head-side {
+  padding: 5px 10px;
+  border-bottom: var(--hairline) solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-diff-split-head-side:first-child {
+  border-right: var(--hairline) solid var(--border);
+}
+
+.file-diff-split-hunk {
+  padding: 2px 12px;
+  border-top: var(--hairline) solid var(--border);
+  border-bottom: var(--hairline) solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+}
+
+.file-diff-split-cell {
+  display: flex;
+  min-width: 0;
+  border-left: 3px solid transparent;
+}
+
+.file-diff-split-cell.is-added {
+  background: var(--diff-added-bg);
+  border-left-color: var(--diff-added);
+}
+
+.file-diff-split-cell.is-removed {
+  background: var(--diff-deleted-bg);
+  border-left-color: var(--diff-deleted);
+}
+
+/* The side with no line at this row. It is not a blank row: it says the other
+   side has something here, so it wears the panel's recess and never a line wash. */
+.file-diff-split-cell.is-empty {
+  background: var(--bg-panel);
+}
+
+.file-diff-split-cell-number {
+  width: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border-right: var(--hairline) solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.file-diff-split-cell-content {
+  min-width: 0;
+  padding: 0 10px 0 8px;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The diff's layout switch rides in the pane's toolbar beside the Source / Diff /
+   Edit switch, and is the Settings row's control in another place. */
+.diff-layout-switch {
+  flex-shrink: 0;
+}
+
+
 @media (max-width: 640px) {
   .chat-live-files {
     padding: 0 10px;
@@ -17374,6 +17611,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    its own: the host takes the panel's space and the Monaco div fills the host.
    Without this the editor measures a few pixels and paints a strip. */
 .code-editor-host {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
@@ -18688,4 +18926,457 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex-shrink: 0;
   color: var(--success);
   animation: agent-run-pulse 1.6s var(--ease-native) infinite;
+}
+
+/* ── Find and replace ────────────────────────────────────────────────────────
+   Two surfaces, one engine (`lib/text-search.ts`). The floating widget belongs
+   to the open file and edits Monaco's buffer, so it survives an unsaved draft;
+   the workspace panel lists files and matches and replaces on disk, and refuses
+   the files an editor holds. Both read the same switches: case, word, expression. */
+
+/* The explorer's search box carries two searches; the row under the field is the
+   switch between them, so the box never grows a second control surface. */
+.file-search-mode {
+  display: flex;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.file-search-mode-button {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 8px;
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-micro);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+}
+
+.file-search-mode-button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.file-search-mode-button.is-active {
+  border-color: var(--border);
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.file-search-content {
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.workspace-search {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 0 6px;
+}
+
+.workspace-search-query-row,
+.workspace-search-replace-row,
+.workspace-search-filters-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.workspace-search-input,
+.workspace-search-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-caption);
+}
+
+.workspace-search-input:focus,
+.workspace-search-filter-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.workspace-search-filter-input {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+}
+
+.workspace-search-options {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.workspace-search-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+}
+
+.workspace-search-option:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.workspace-search-option.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+}
+
+.workspace-search-button {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), border-color var(--dur-fast) var(--ease-native);
+}
+
+.workspace-search-button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--text-dim);
+}
+
+.workspace-search-button:disabled {
+  color: var(--text-dim);
+  cursor: default;
+}
+
+.workspace-search-button.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  color: var(--danger);
+}
+
+.workspace-search-confirm {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.workspace-search-notice {
+  font-size: var(--fs-caption);
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.workspace-search-notice.is-warning {
+  color: var(--warning);
+}
+
+.workspace-search-notice.is-danger {
+  color: var(--danger);
+}
+
+.workspace-search-results {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  border-top: var(--hairline) solid var(--border);
+}
+
+.workspace-search-file {
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.workspace-search-file-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 4px;
+  font-size: var(--fs-caption);
+}
+
+/* The file row is a result too: clicking it opens the file at its first match, so
+   the row is a button and takes the match rows' affordance. */
+button.workspace-search-file-head {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+button.workspace-search-file-head:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.workspace-search-file-name {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.workspace-search-file-dir {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+}
+
+.workspace-search-file-count,
+.workspace-search-file-more {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-micro);
+}
+
+.workspace-search-file-dirty {
+  flex-shrink: 0;
+  color: var(--warning);
+  font-size: var(--fs-micro);
+}
+
+.workspace-search-match {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 1px 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.workspace-search-match:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.workspace-search-match-line {
+  flex-shrink: 0;
+  min-width: 2.5em;
+  text-align: right;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+}
+
+.workspace-search-match-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+}
+
+.workspace-search-match-hit {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--text);
+}
+
+.workspace-search-refusals {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace-search-refusals li {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-micro);
+}
+
+.workspace-search-refusal-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.workspace-search-refusal-reason {
+  flex-shrink: 0;
+  color: var(--warning);
+}
+
+.workspace-search-empty,
+.workspace-search-hint {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+}
+
+.workspace-search-hint {
+  padding-top: 4px;
+  border-top: var(--hairline) solid var(--border);
+}
+
+/* The open file's Find. It floats inside the editor, owns no panel row, and
+   closes on Escape. The card treatment is the app's popover ink: the same
+   blur, hairline and shadow every floating surface wears. */
+.editor-find {
+  position: absolute;
+  top: 8px;
+  right: 18px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: calc(100% - 28px);
+  padding: 5px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-panel) 92%, transparent);
+  box-shadow: var(--shadow-popover);
+  backdrop-filter: blur(18px) saturate(125%);
+}
+
+.editor-find-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.editor-find-input {
+  flex: 1 1 auto;
+  min-width: 40px;
+  height: 22px;
+  padding: 0 6px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+}
+
+.editor-find-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.editor-find-count {
+  flex-shrink: 0;
+  min-width: 4.5em;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--fs-micro);
+}
+
+.editor-find-count.is-empty,
+.editor-find-message {
+  color: var(--warning);
+}
+
+.editor-find-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+}
+
+.editor-find-icon:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.editor-find-icon.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+}
+
+.editor-find-icon:disabled {
+  color: var(--text-dim);
+  cursor: default;
+}
+
+.editor-find-message {
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+}
+
+.editor-find-summary {
+  flex-shrink: 0;
+  font-size: var(--fs-micro);
+}
+
+.editor-find-summary.is-warning {
+  color: var(--warning);
+}
+
+/* Monaco paints these over the text, so the inks are the editor's own: the
+   accent at two strengths, the active match the stronger of the two. */
+.editor-find-match {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.editor-find-match-active {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 46%, transparent);
+  outline: var(--hairline) solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+/* The line a reveal request jumped to — a workspace search result, a link's line.
+   One fade, two surfaces: the source view's row (`.file-source-line.is-revealed`)
+   and Monaco's painted line (the decoration's class). A jump that lands silently
+   reads as a click that did nothing. */
+@keyframes reveal-line-flash {
+  from { background: color-mix(in srgb, var(--accent) 38%, transparent); }
+  to { background: color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+
+.file-source-line.is-revealed {
+  animation: reveal-line-flash var(--reveal-flash) ease-out;
+}
+
+.editor-revealed-line {
+  animation: reveal-line-flash var(--reveal-flash) ease-out;
 }

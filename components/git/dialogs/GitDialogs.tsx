@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { AppSelect } from "../../AppSelect";
 import type { BlameHunk, BlameResult } from "@/lib/git/blame";
-import { DiffView } from "../../FileViewer";
+import { DiffView } from "../../DiffView";
 import { gitCommand, useGitMutation, useGitQuery, type GitTarget } from "../git-api";
 import {
   GitCheckbox,

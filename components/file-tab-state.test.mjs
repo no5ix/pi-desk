@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { openFileTab, saveFileViewerState } from "./file-tab-state.ts";
+import { openFileTab, saveFileViewerState, setTabDraft, setTabDirty } from "./file-tab-state.ts";
 
 const tabA = {
   id: "file:/repo/a.ts",
@@ -119,4 +119,66 @@ test("opening a PDF without a page fragment clears a previous jump", () => {
   const [next] = openFileTab([{ ...tabA, page: 12 }], openA);
   assert.equal(next.page, undefined);
   assert.equal(next.viewerRevision, 1);
+});
+
+// The panel's tab list is wider than its editors: a terminal tab carries the shell's
+// cwd as its `filePath`, and the Git view carries the project. A viewer mounted for
+// one reports a buffer and a dirty flag for a tab the shell has no *file* tab for.
+// `tabs.map` answers a brand new array on every call, so such a report hands the shell
+// a new state every render, the render re-fires the report, and the page is stuck in
+// React's "Maximum update depth exceeded" — one cycle per frame, at every load that
+// restored a terminal tab. The reducers refuse the address.
+test("an editor's answer with no tab behind it changes nothing", () => {
+  const tabs = [tabA, tabB];
+  const terminalTabId = "term:9f2c";
+  assert.strictEqual(setTabDraft(tabs, terminalTabId, "typed words"), tabs,
+    "the same array, not a mapped copy: a new array here is a shell render, and the render re-fires the answer");
+  assert.strictEqual(setTabDirty(tabs, terminalTabId, true), tabs,
+    "the same rule for the dirty flag");
+});
+
+test("the buffer and the flag travel to one tab, and only when they move", () => {
+  const tabs = [tabA, tabB];
+
+  const typed = setTabDraft(tabs, tabB.id, "typed words");
+  assert.notStrictEqual(typed, tabs);
+  assert.equal(typed[1].draft, "typed words");
+  assert.strictEqual(typed[0], tabA, "the other tab is untouched: two columns are two documents");
+  assert.strictEqual(setTabDraft(typed, tabB.id, "typed words"), typed, "the same buffer twice changes nothing");
+  const saved = setTabDraft(typed, tabB.id, null);
+  assert.notStrictEqual(saved, typed);
+  assert.equal(saved[1].draft, null, "a save clears the buffer");
+  assert.strictEqual(saved[0], tabA, "and still touches one tab");
+
+  const dirtied = setTabDirty(typed, tabB.id, true);
+  assert.equal(dirtied[1].dirty, true);
+  assert.strictEqual(setTabDirty(dirtied, tabB.id, true), dirtied, "a flag the tab already carries is the same news");
+  assert.strictEqual(setTabDirty(dirtied, tabA.id, false), dirtied, "a clean tab is not rewritten by a clean report");
+});
+test("a reveal on a tab that is already open records the line and keeps the viewer mounted", () => {
+  const [next] = openFileTab([tabA], { ...openA, revealLine: 40, revealToken: 1 });
+  assert.equal(next.revealLine, 40);
+  assert.equal(next.revealToken, 1);
+  // The jump is an instruction, not a mode: no revision bump, so a buffer the
+  // reader was typing keeps its undo history and its scroll.
+  assert.equal(next.viewerRevision, 0);
+  assert.deepEqual(next.viewerState, tabA.viewerState);
+});
+test("the same result pressed again is a new request, and the tab hears it", () => {
+  const once = openFileTab([tabA], { ...openA, revealLine: 40, revealToken: 1 });
+  const twice = openFileTab(once, { ...openA, revealLine: 40, revealToken: 2 });
+  assert.notStrictEqual(twice, once, "a repeated request must not be swallowed");
+  assert.equal(twice[0].revealToken, 2);
+  assert.equal(twice[0].revealLine, 40);
+  assert.equal(twice[0].viewerRevision, 0);
+});
+test("a new result in the open file moves the line without remounting the viewer", () => {
+  const once = openFileTab([tabA], { ...openA, revealLine: 40, revealToken: 1 });
+  const next = openFileTab(once, { ...openA, revealLine: 128, revealToken: 3 });
+  assert.equal(next[0].revealLine, 128);
+  assert.equal(next[0].viewerRevision, 0);
+});
+test("an ordinary open keeps a previous reveal alone", () => {
+  const tabs = [{ ...tabA, revealLine: 40, revealToken: 1 }];
+  assert.strictEqual(openFileTab(tabs, openA), tabs);
 });

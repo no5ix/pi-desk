@@ -56,6 +56,8 @@ interface UseGlobalKeyboardShortcutsOptions {
   onToggleSidebar?: () => void;
   /** Called by ⌘L / Ctrl+L; browsers reserve the macOS Cmd+L variant. */
   onFocusComposer?: () => void;
+  /** Called by ⌘⇧F / Ctrl+Shift+F: search the workspace's files. */
+  onOpenWorkspaceSearch?: () => void;
 }
 
 /**
@@ -81,6 +83,21 @@ export function handleShortcutActivation(event: KeyboardEvent, key: string): boo
 }
 
 /**
+ * ⌘⇧F / Ctrl+Shift+F: search the workspace's files — the Find-in-Files accelerator
+ * every editor with a workspace search uses, and the one the keyboard reference
+ * lists. Shift is the whole key: plain ⌘F belongs to the open file's own Find
+ * widget (Monaco's), and taking it here would leave the editor unsearchable.
+ * Returns whether it took the key.
+ */
+export function handleWorkspaceSearchShortcut(event: KeyboardEvent, onOpenWorkspaceSearch: (() => void) | undefined): boolean {
+  if (event.key.toLowerCase() !== "f" || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return false;
+  if (event.defaultPrevented || !onOpenWorkspaceSearch) return false;
+  event.preventDefault();
+  onOpenWorkspaceSearch();
+  return true;
+}
+
+/**
  * Register global keyboard shortcuts for the application.
  *
  * Shortcuts handled here:
@@ -91,6 +108,8 @@ export function handleShortcutActivation(event: KeyboardEvent, key: string): boo
  *   ⌘/ / Ctrl+/      – show keyboard shortcuts
  *   ⌘B  / Ctrl+B     – toggle the sidebar (non-macOS browsers may reserve it)
  *   ⌘L  / Ctrl+L     – focus the composer (macOS browsers may reserve it)
+ *   ⌘⇧F / Ctrl+Shift+F – search the workspace's files (plain ⌘F is the open
+ *                      file's own Find widget, so the Shift is the whole key)
  *
  * Note: Esc inside <textarea> or <input> is deliberately NOT handled here.
  * ChatInput manages its own Esc logic (closing slash / @ file menus, stopping
@@ -109,6 +128,7 @@ export function useGlobalKeyboardShortcuts(
     onShortcutHelp,
     onToggleSidebar,
     onFocusComposer,
+    onOpenWorkspaceSearch,
   } = options;
 
   useEffect(() => {
@@ -135,6 +155,9 @@ export function useGlobalKeyboardShortcuts(
       }
 
       if (handleOpenSettingsShortcut(e, onOpenSettings)) return;
+
+      // ---- Cmd/Ctrl+Shift+F: search the workspace's files ----
+      if (handleWorkspaceSearchShortcut(e, onOpenWorkspaceSearch)) return;
 
       if (handleShortcutActivation(e, "/") && onShortcutHelp) {
         e.preventDefault();
@@ -174,5 +197,6 @@ export function useGlobalKeyboardShortcuts(
     onOpenSettings,
     onShortcutHelp,
     onToggleSidebar,
+    onOpenWorkspaceSearch,
   ]);
 }

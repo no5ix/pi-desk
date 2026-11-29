@@ -85,19 +85,29 @@ test("a temp file is created un-named, edited, and written where the OS panel po
   // The same two guards, the same rule — naming a pathless buffer is a decision.
   assert.match(fileViewer, /if \(untitledRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
     "no auto-save of a pathless buffer: naming it is a decision, not a side effect");
-  assert.match(fileViewer, /const saved = await onSaveAs\(\);/, "Cmd/S hands the save to the shell, which owns the tabs");
+  // The shell owns the tabs, and the panel reads the saver through a ref, so the
+  // window's keystroke listener is bound once for every column's tab.
+  assert.match(fileViewer, /const saved = await saveAs\(\);/, "Cmd/S hands the save to the shell, which owns the tabs (the callback is read from the ref, so the keystroke listener is registered once)");
   assert.match(fileViewer, /setSaveState\(dirty \? "dirty" : "clean"\);/, "a cancel leaves the buffer dirty, exactly as it was");
   assert.match(fileViewer, /if \(untitled\) \{\n\s*void saveUntitled\(\);/, "and the gesture is Save As, not a write beside a path it does not have");
   assert.match(fileViewer, /const canEdit = untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\);/, "a nameless buffer is editable: there is no extension to refuse it");
 
-  const saver = block("const saveActiveUntitledTab = useCallback", "const handleOpenFileFromComputer = useCallback", "the Save As callback");
-  assert.match(saver, /handleSaveUntitledAs\(activeFileTabId \?\? ""\)/, "the shell saves the tab that is active");
-  const viewer = block("<FileViewer\n              key=", "watchEnabled={rightPanelOpen}", "the viewer's props");
-  assert.match(viewer, /onSaveAs=\{activeFileTab\.kind === "untitled" \? saveActiveUntitledTab : undefined\}/,
-    "a memoized Save As: the viewer keeps Cmd/S+S on a window listener, and a new function per render re-registers it");
-  assert.match(viewer, /untitled=\{activeFileTab\.kind === "untitled"\}/, "AppShell tells the viewer this tab has no path");
-  assert.match(viewer, /initialDraft=\{activeFileTab\.draft \?\? null\}/, "switching tabs keeps the buffer");
-  assert.match(appShell, /\) : \(activeFileTab\?\.filePath \|\| activeFileTab\?\.kind === "untitled"\) \? \(/, "a tab with no path is allowed to reach the viewer");
+  const saver = block("const handleSaveUntitledAs = useCallback", "const handleOpenFileFromComputer = useCallback", "the Save As callback");
+  assert.match(saver, /setFileTabs\(\(prev\) => prev\.filter\(\(item\) => item\.id !== tabId\)\);[\s\S]*?handleOpenFile\(destPath, getFileName\(destPath\) \|\| destPath, \{ modeHint: "edit" \}\);/,
+    "and the temp tab becomes the file tab for the file that now exists");
+  const viewer = block("<FileViewer\n          key=", "watchEnabled={rightPanelOpen}", "the viewer's props");
+  assert.match(viewer, /onSaveAs=\{editorTab\.kind === "untitled" \? \(\) => handleSaveUntitledAs\(editorTab\.id\) : undefined\}/,
+    "the Save As is the tab the column shows, so a temp file in the right column saves its own buffer");
+  assert.match(fileViewer, /const saveAsRef = useRef\(onSaveAs\);/, "the viewer keeps Cmd/S+S on one window listener and reads the saver through a ref: a per-tab closure must not re-register the listener every render");
+  assert.match(viewer, /untitled=\{editorTab\.kind === "untitled"\}/, "AppShell tells the viewer this tab has no path");
+  assert.match(viewer, /initialDraft=\{editorTab\.draft \?\? null\}/, "switching tabs, or columns, keeps the buffer");
+  // A tab with no path reaches the viewer only as a temp file. `filePath` alone is
+  // not "a document": a terminal tab carries the shell's cwd there, and a viewer
+  // for it reads a directory and reports a dirty state for a tab the shell has no
+  // file tab for — one shell render per report (AppShell.panel-body-kinds).
+  assert.match(appShell, /if \(editorTab\)/, "the column shows a viewer for an editor tab");
+  assert.match(appShell, /const editorTab = tab && \(tab\.kind === "untitled" \|\| \(!tab\.kind && tab\.filePath\)\) \? tab : null;/,
+    "a temp file (no path) and a file tab (no kind) are the editors; a terminal, Git, artifact or side tab is not");
 });
 
 test("a picked file is authorized by the desktop route, not by the panel's say-so", () => {

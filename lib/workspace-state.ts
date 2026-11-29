@@ -1,4 +1,5 @@
 import { getInitialNavigation, type InitialNavigation } from "./initial-navigation.ts";
+import type { PersistedEditorGroup } from "./editor-groups.ts";
 
 import type { FileViewerDisplayMode } from "./file-viewer-state.ts";
 export type PersistedFileTab = {
@@ -14,6 +15,14 @@ export type PersistedWorkspace = {
   fileTabs: PersistedFileTab[];
   activeFileTabId: string | null;
   rightPanelOpen: boolean;
+  /**
+   * The panel's editor groups (`lib/editor-groups.ts`): which tabs sit in which
+   * column, and what each column is showing. A workspace from before the split
+   * stores none of this and restores as one column, which is what it was.
+   */
+  editorGroups?: PersistedEditorGroup[];
+  activeGroupId?: string;
+  splitRatio?: number;
 };
 
 /**

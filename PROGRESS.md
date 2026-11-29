@@ -1,3 +1,128 @@
+# PROGRESS — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
+
+Merge of `733a454e` into `40fce743`. The two branches met at `c8468580`: **4 commits in**
+(65 files, 8065 insertions, 472 deletions), **26 out** (65 files). Level **1 — Routine**
+(`docs/merge-verification.md`): the incoming is one product area — the file panel's editors
+(split editor groups, Select for Compare, the app's one diff layout with a unified/split
+switch, Find and Replace) and the workspace's search — plus its engines (`lib/text-search.ts`,
+`lib/editor-groups.ts`, `lib/diff-view-mode.ts`, `lib/file-compare-ui.ts`,
+`lib/workspace-search.ts`), its route, its tests, its e2e and its docs. No dependency
+resolution, persistence/schema, session lifecycle, SDK API, security boundary, or shared
+runtime moved, so the policy's Level 1 applies: the diff and the conflict resolution reviewed
+by hand, focused tests on the changed behaviour and its callers, typecheck, lint. No
+full-suite run and no fresh baseline — and none was needed: the lockfile did not move, so the
+cached baseline for `c8468580` (recorded below) stays comparable for the failures that are not
+this merge's.
+
+## The overlap, and what the merge review found
+
+Both sides moved **17** files and **9** of them conflicted.
+
+- **`components/CodeEditor.tsx`** — three hunks, each a union, because the two sides added
+  two different editor features and share one file. The target built the Markdown layer
+  (`runCommand`, `hasCommand`, `getSelectionRange`, `isMarkdown` on the imperative handle,
+  the `doneCreate` perf marker, the ⌘S handler that refreshes a table of contents); the
+  incoming added Find (`openFind` on the handle, the ⌘F command that seeds the widget with
+  the caret's word, the `modelRef` the search walks). Resolution keeps both. The incoming's
+  own hunk registered ⌘S **twice** (its second registration is the merge base's line it kept)
+  — the merged tree binds ⌘S once, the target's Markdown-aware handler, because two
+  registrations of one Monaco command run the save twice. The `modelRef.current =
+  editor.getModel()` line is kept: in this tree the editor is created without a model and the
+  model effect assigns `modelRef`, so the line answers `null` at creation and is correct
+  wherever a model is already attached.
+- **`components/FileViewer.tsx`** — three hunks. (1) The Markdown image element: both sides
+  fixed the same bug — an image with no target rendered **the page** as an image — with two
+  different guards (`markdownImageAddress`, which also drops a `data:` URL, and
+  `usableImageSrc`, which drops an empty/blank/absent src and is pinned by
+  `lib/image-src.test.mjs` to be called in this file). The merged element runs **both**:
+  `markdownImageAddress(usableImageSrc(imageSrc) ?? undefined)`, and no `<img>` at all when
+  the address is empty. (2) The target's copy of `diffLines`/`DiffView` (150 lines) is
+  deleted: the incoming moved the diff view to `components/DiffView.tsx` and rewrote it as
+  the app's one diff with a unified **and** split layout, so keeping the target's copy would
+  have restored the second diff renderer the extraction exists to prevent. Verified that the
+  target never evolved its copy — its region is byte-identical to the merge base's except the
+  `key={si}` on a collapsed-context row, and `components/DiffView.tsx` carries keys on every
+  mapped row. (3) The two new state rows (`markdownNotice`, `findOpen`) are both kept.
+- **`components/AppShell.open-anything.test.mjs`** — one hunk, resolved **per assertion**.
+  The target moved the auto-save gate into the auto-save machine's `enabled`, written on refs,
+  and rewrote the assertion to the refs (`untitledRef.current` / `displayModeRef.current`);
+  the incoming's assertion still greps the pre-refactor shape, which no longer exists in the
+  tree. Both sides then asserted Cmd/S with a different call — the incoming moved the shell's
+  Save-As behind `saveAsRef` so the window keystroke listener binds once per column, and that
+  is the shape in the merged file. So: the target's guard assertion, and the incoming's
+  Save-As assertion, each with the sentence that explains the shape it reads. Both match the
+  merged `FileViewer.tsx`.
+- **`components/MessageView.tsx`** — the hunk is a comment: both sides added the same
+  `if (!src) return null;` guard on an image block with no bytes, in different words. One
+  copy of the code, the target's comment (it names the tool-result galleries that share the
+  rule). `lib/image-src.test.mjs`'s MessageView assertion passes on the merged file.
+- **`package.json`** — `test:e2e` is a union of the two lists: the target's
+  `popover-menu-layer` / `mobile-panel-expand` / Markdown-editor entries stay, and the
+  incoming's `sidebar-project-report` is inserted at the position it holds on its own branch
+  (47 entries).
+- **`AGENTS.md`** — union of the hard-rule bullets: the target's portalled-menu layer, AI
+  Merge refusals and `projectKey` rules, plus the incoming's panel tab-kind gate
+  (a terminal tab's `filePath` is the shell's cwd; the viewer is gated on an **editor** tab).
+  `next dev` rewrites the block at the end of this file; it is committed with the merge so the
+  tree stays clean.
+- **`PLAN.md`, `PROGRESS.md`, `BLOCKERS.md`** — each keeps **both** sides in full, the
+  target's live sections first and the incoming's own sections above the
+  `## History — earlier branches` marker, whose sentence now names the sections above it.
+  Nothing was cut, no note re-labelled.
+- **`components/patch-layout.test.mjs`** — merged by git, and **its subject moved under it**.
+  The target's `"a diff's rows carry keys, so the list does not warn"` greps
+  `FileViewer.tsx`; the incoming moved that renderer to `components/DiffView.tsx`. The
+  auto-merge left a green-looking suite reading a file that no longer paints a diff, and the
+  assertion failed on the merged tree ("the gap row is keyed"). It follows the move and is
+  widened, not deleted: it reads `DiffView.tsx` and now covers the split grid too (the row, the
+  hunk header and the gap band), because the renderer maps twice where it used to map once.
+  This is `fork-extractions.test.mjs`'s failure mode seen from the other side — a clean
+  auto-merge that leaves a source-shape guard pointed at the file the code left.
+- **Reviewed, merged by git, no hunk**: `app/native-theme.css` (the target +551 lines, the
+  incoming +691; a selector census over the merged sheet finds **0** selectors that appear
+  more than once in the merged file and only once on each side — the 96 repeats are the
+  responsive overrides that already existed), `components/AppShell.tsx`,
+  `components/FileExplorer.tsx`, `components/MarkdownBody.tsx` (which ends up composing both
+  image guards, as the file panel now does), `lib/i18n/locale-plugins.ts`,
+  `components/FileViewer.editor.test.mjs`, `DECISIONS.md`. A six-line-window scan over every
+  auto-merged overlap found **no** block duplicated in the merged tree that does not already
+  repeat on one side, so git stitched them without pasting a feature in twice.
+
+## Verification log (Level 1)
+
+- `node_modules/.bin/tsc --noEmit` (uncached, `tsconfig.tsbuildinfo` removed): **clean, 0
+  diagnostics**, 19.8 s.
+- `node node_modules/eslint/bin/eslint.js .`: **0 errors, 71 warnings**. The warnings are the
+  branches' existing set (unused vars in files neither side authored).
+- `node --test lib/branding.test.mjs`: **2/2 pass** (`npm run lint`'s second gate).
+- `node --test` over the focused suites — the incoming's engines (`lib/diff-view-mode`,
+  `lib/editor-groups`, `lib/file-compare-ui`, `lib/text-search`, `lib/workspace-search`,
+  `lib/image-src`, `lib/markdown`), its route (`app/api/files/search/route.test.mjs`), its
+  panel tests, and every test that reads a conflicted file (`AppShell.*` 7 files,
+  `FileViewer.*` 4 files, `patch-layout`, `file-tab-state`, `MessageView`, `MarkdownBody`,
+  `SessionSidebar.projects-report`, `fork-extractions`), the target's Markdown/editor suites
+  (`lib/editor/markdown/*`, `MarkdownEditorIntegration`), and the CSS/branding guards
+  (`upstream-css-baseline`, `ui-menu-consistency`): **595 tests, 595 pass, 0 fail**, exit 0.
+  The first run of this set failed exactly one test — the moved keys assertion above — and the
+  fix is part of the merge, so the tree committed here is the tree that measured 595/595.
+- Not run, and why: the full unit suite and a fresh target baseline (Level 1 does not ask for
+  them; the lockfile and the test command did not move), and the incoming's browser e2e
+  (`e2e/workspace-search-reveal.mjs`, `e2e/sidebar-project-report.mjs`, the tab-loop check
+  inside `e2e/run.mjs`): the incoming's own notes record the dev-mode suite aborting before
+  the panel section on its branch (`e2e/run.mjs:419`, a `test/E2E Model` label assertion), and
+  `E2E_SERVER_MODE=start` needs a production build. CI is the gate for the suite.
+
+## The merge that was aborted from outside this session
+
+The first merge in this checkout ran to the conflict state, and while the hunks were being
+resolved an external actor (the VS Code Git SCM is open on this working tree) ran
+`git merge --abort`: `git reflog` shows `40fce743 HEAD@{0}: reset: moving to HEAD`, the
+conflict markers vanished from `components/CodeEditor.tsx`, and the file matched `HEAD` —
+the work was gone. Recorded because it is a hazard of this checkout, not a defect of the
+merge: the second merge resolved the same hunks and staged them one file at a time.
+
+---
+
 # PROGRESS — merged: `wt/aimerge-openfilefolder` into `fix/agent-stream-readiness-liveness`
 
 Merge of `7d024de2` into `ccd4734b`. The two branches met at `c8468580`: **2 commits in**
@@ -212,6 +337,229 @@ branches this one was cut from are kept under the history marker.
   implemented and read-reviewed, not exercised in a Tauri runtime here.
 - The full suite's classification against the branch baseline is recorded in PROGRESS when the
   run lands.
+
+# PROGRESS — `wt/vsc-jb-compare-find-split` (this task)
+
+Dated **2026-11-29**. The long history below is inherited from the branch's earlier
+merged tasks and is preserved unchanged.
+
+## 2026-11-29 (later) — a search result opens the file at its line; a target-less image stops fetching the page
+
+Base `cae5e626` (this branch's tip at the start of the fix).
+
+**Symptom (the user's `npm run dev` console).** Two reports. (1) Clicking a result in
+the explorer's content-search panel did not take the reader to the match. (2) React
+printed `An empty string ("") was passed to the src attribute …` from an element
+rendered inside `renderPanelGroupBody` (`components/AppShell.tsx:4979`).
+
+**Root cause (1).** `openFileTab` (`components/file-tab-state.ts`) returned the tab
+array untouched for a tab that already existed when nothing *describing* the tab had
+changed — `sourceUnchanged && !modeHint && !pageChanged && !diffSourceChanged` — and
+that early return sat **above** the `revealLine` write. So the first open of a file
+carried the line and every later request was dropped: a result in the file that is
+already the active tab, and the same row pressed twice, did nothing. Two follow-on
+gaps: no token existed, so a repeated request restated an unchanged prop and the
+viewer's effect never re-ran; and a preview-first file (`.md`, `.html`, `.csv`,
+`.tsv`) opened in the one view that has no lines, where the reveal was a documented
+no-op — the reader landed at the top of a 200-line document.
+
+**Fix (1).** A reveal is a **request**, not a description: `revealLine` + `revealToken`
+are applied to an existing tab (no `viewerRevision` bump, so the viewer never remounts
+and an unsaved buffer keeps its undo history), numbered per press in
+`handleOpenSearchResult` (`components/AppShell.tsx`). `components/FileViewer.tsx`
+obeys it in every view that can show a line — source scrolls the row and flashes it,
+edit reveals it in Monaco, **preview switches to source** and lands there, diff stays
+honest (a file line is not a diff row) — and a line past the loaded chunk fetches the
+rest **once per request** (`revealChunkRef`) before landing. The panel's file row is a
+result too: it opens the file at its first match. One `@keyframes` and one
+`--reveal-flash` token in `app/native-theme.css` serve both surfaces.
+
+**Root cause (2).** Three renderers built an image URL themselves and handed React
+`src=""` when the document names no target (`![]()`), or when a streamed image block
+carries no bytes: `src=""` is a **relative** URL, so the browser requests the page and
+the app's own HTML lands in an `<img>`. The file panel's preview, the chat's markdown,
+and the user message's image gallery (whose two sibling galleries already had the
+`if (!src) return null` guard, and this one did not).
+
+**Fix (2).** `lib/image-src.ts` — `usableImageSrc()` answers `null` for an empty/blank
+src, and the element gets no attribute at all. The three sites go through it.
+
+**Verification.**
+- `node_modules/.bin/tsc --noEmit`: clean.
+- `eslint` over the changed files: **0 errors** (26 pre-existing warnings). Repo-wide
+  `npm run lint` reports 7883 errors that are **all inside the generated
+  `.next-dev-30142/` and `.next-dev-30143/` output directories** of concurrent dev
+  servers, not in source; the gate this branch uses (0 errors) holds for the tree's
+  sources.
+- Focused: `components/workspace-search.test.mjs`, `components/file-tab-state.test.mjs`,
+  `lib/image-src.test.mjs` → **27 tests, 27 pass**.
+- Full unit suite (`npm test`'s file set), final tree: **5805 tests, 5764 pass,
+  38 fail**. The same command at this task's base commit `cae5e626` (a detached
+  worktree, this checkout's `node_modules`): **5798 tests, 5757 pass, 38 fail**, and
+  the failing **title sets are identical** — nothing new broke, nothing was masked;
+  the seven extra tests are this task's (`lib/image-src.test.mjs` 2,
+  `components/file-tab-state.test.mjs` 4, the reveal/CSS test in
+  `components/workspace-search.test.mjs` 1). Every failure is a composer /
+  chat-input / model-selector / tool-preset / popup / `next-config` source-shape test
+  in an area this task never touches — the branch already recorded these 38.
+- The new check **fails on the pre-fix tree**, which is the point of writing it: with
+  this task's sources shelved (`git stash push` of the ten tracked files),
+  `e2e/workspace-search-reveal.mjs` stops at `.file-source-line.is-revealed`, and a
+  focused control of the two user-visible halves fails at
+  `(a) the same result in the already-open file jumps again (scrollTop 84)` — the file
+  opened and stayed at the top, which is what the report described. The same control
+  passes on the fixed tree (`control: both halves jump`).
+- New browser check `e2e/workspace-search-reveal.mjs` (drives a dev server over a
+  project it writes under the home tree): the source-first file reveals line 190 and
+  scrolls; the **same row clicked a second time** reveals and scrolls again; the
+  preview-first file switches to source and reveals line 165; the file's own row opens
+  the file; and a preview of `![]()` leaves **zero** `img[src=""]` elements in the DOM
+  with no React empty-`src` line in the console. Run:
+  `E2E_BASE_URL=http://127.0.0.1:30142 node e2e/workspace-search-reveal.mjs`.
+- The tree was shelved and restored twice for the controls; after each pop `git status`
+  listed only this task's files. The checkout's pre-existing `package-lock.json` and
+  `tsconfig.json` edits are not this task's and were never staged.
+
+**Limits of what was verified**
+
+- The **flash** is asserted as a DOM class plus the CSS rule, not looked at by an eye:
+  its brightness in the two themes, in a narrow panel, and on a phone is unjudged.
+- The **edit-mode** (Monaco) reveal rides the same handle the Find widget uses and the
+  decoration pattern this fix copies; the e2e drives the source and preview paths, so
+  no browser has seen the flashed line inside the editor.
+- The empty-`src` fix is measured in the **file panel's preview** (the reported site);
+  the chat's markdown and the user-message gallery are pinned by source assertion, and
+  a streamed image block that arrives with no bytes was not reproduced in a live run.
+- A diff-mode result still opens at the top of the diff by design (a file line is not a
+  row of a diff); nothing maps the line into the diff's rows.
+
+## 2026-11-29 (later) — a restored terminal tab stopped feeding the shell's renders
+
+Base `9681fdc0` (this branch's tip at the start of the fix).
+
+**Symptom (the user's `npm run dev` console, port 30143).** Repeated
+`Maximum update depth exceeded`, first at `components/GitPanel.tsx:210:7`
+(`setRepos`), then many times at `AppShell.useCallback[handleFileDirtyChange]`
+(`components/AppShell.tsx:1173:5`) called from `TextFileViewer.useEffect`
+(`components/FileViewer.tsx:1231:5`).
+
+**Root cause.** The panel's tab list is wider than its editors: one `Tab[]` carries
+files, terminals, artifacts, side chats and the Git view, and a terminal tab's
+`filePath` is the shell's cwd (`terminalPanelTabs`). The split-editor commit gave each
+column its own renderer (`renderPanelGroupBody`) whose viewer branch asked
+`tab && (tab.filePath || tab.kind === "untitled")` — before the terminal check, which
+sat at the end of the function. So a load that restored a terminal tab (the panel keeps
+its tabs in `sessionStorage`) mounted a `FileViewer` for a **directory**, and the viewer
+reported `dirty` for a tab id the shell has no *file* tab for. `handleFileDirtyChange`
+answered with `prev.map(...)`, which is a brand new array on every call: the new array
+rendered the shell, the shell handed the viewer a fresh `onDirtyChange` arrow, the
+report effect (deps `[dirty, onDirtyChange]`) fired again — one cycle per frame. The
+GitPanel frames in the log are the same flush, not a second loop.
+
+**Fix, in three defences.**
+
+1. `renderPanelGroupBody` gates the viewer on `editorTab` — a file tab (no `kind`) with
+   a path, or a temp buffer (`kind === "untitled"`) — and returns `null` for a terminal
+   tab **before** that branch.
+2. `components/file-tab-state.ts` gained `setTabDraft` / `setTabDirty`: an answer whose
+   id matches no file tab, or whose value the tab already carries, returns the **same**
+   array. `handleFileDraftChange` / `handleFileDirtyChange` delegate to them, so a future
+   caller cannot restore the loop by writing `prev.map` inline.
+3. `FileViewer` reports the dirty flag through `onDirtyChangeRef` and its effect depends
+   on `[dirty]` alone (the pattern the file already used for `onStateChangeRef`).
+
+**Evidence.**
+
+- Reproduced and measured in a real browser (Playwright, dev server, sessionStorage
+  seeded with one restored terminal tab, six seconds of console capture): **HEAD = 6
+  loop warnings; fixed tree = 0**. The tab strip shows the shell's tab and no editor for
+  the folder.
+- `node_modules/.bin/tsc --noEmit`: clean. `npm run lint`: clean.
+- Focused unit tests (`node --test` over the panel/tab/editor files): pass.
+- `e2e/panel-terminal-tab-loop.mjs` (new, wired into `e2e/run.mjs` at desktop width, last in
+  the width's list) is the permanent browser check: seed the restore, open the app, count the
+  loop, and require that no text viewer is shown for the folder. Measured on its own against
+  a dev server: **fails at `9681fdc0`** (5 loop warnings), **passes here**.
+- The full `E2E_SERVER_MODE=dev node e2e/run.mjs` suite **aborts before the panel checks**: at
+  `e2e/run.mjs:419` in this tree (`test/E2E Model` label in a fixture session, 0 where 1 is
+  expected). With this fix's three source files and the `run.mjs` wiring stashed, the same
+  suite in the same worktree aborts at `run.mjs:418` — the same assertion, one line earlier
+  because of the added import — so the abort is **pre-existing on this branch** (the feature
+  task's own note says no browser run happened), not this fix. Clearing the shell's provider
+  environment (`ANTHROPIC_*`, `PI_*`) does not change it. Consequence: the suite's panel
+  section, and so the new check in-suite, has not been measured end to end; `E2E_SERVER_MODE=start`
+  would need a production build.
+- The dirty and draft channel, in the same browser: open a file from the panel's tree, switch
+  to Edit, type → the tab's dirty dot appears, identically at `9681fdc0`, with 0 loop warnings.
+  The headless Cmd+S did not write the file at `9681fdc0` either, so that is not a regression here.
+
+## Environment
+
+- Worktree `/Users/lynx/Documents/github/pi-desk-worktrees/wt-vsc-jb-compare-find-split`,
+  branch `wt/vsc-jb-compare-find-split`, base `c8468580`.
+- `npm ci` run in this worktree; `node_modules/.bin/tsc`, `next`, `esbuild`, Playwright present.
+- Baseline: a detached worktree of `c8468580` at `/tmp/wt-base-baseline` (same Node,
+  same lockfile, same command) for the full unit suite.
+
+## What was built
+
+1. **Global diff display mode** — `lib/diff-view-mode.ts` (store, `pi-diff-view-mode`),
+   `hooks/useDiffViewMode.ts` (`useEffectiveDiffViewMode`), `components/DiffView.tsx`
+   (`DiffView` + `DiffLayoutSwitch`, unified and split); consumed by
+   `components/FileViewer.tsx`, `components/git/log/CommitDetail.tsx`,
+   `components/git/dialogs/GitDialogs.tsx`; split CSS in `app/native-theme.css`.
+2. **Compare** — `lib/file-compare-ui.ts` (action, tab id `compare:<a>:<b>`, labels,
+   move/delete rules, self-compare refused); `AppShell` owns `compareSource` and the
+   handlers; `FileExplorer` is a surface (row menu, rename, delete); `TabBar` carries
+   the tab menu; `FileViewer` runs `/api/files/compare` and keeps the compare contract
+   in `pending` / `ok` / `identical` / `failed` (denied, missing, too-large, binary,
+   load-failed).
+3. **Split editors** — `lib/editor-groups.ts`; `AppShell.editorLayout` authoritative,
+   `activeFileTabId` derived from the active column, its setter writes through the
+   layout; split / close / move / focus / ratio / close-group / close-others /
+   close-to-right; `buildTabMenu`; per-column strips and bodies
+   (`renderPanelGroupBody`); group resizer; `editorGroups` / `activeGroupId` /
+   `splitRatio` in `lib/workspace-state.ts` restored by `hooks/useDesktopWorkspaceTabs.ts`.
+4. **Find and replace** — `lib/text-search.ts` (inline flags, Unicode word boundaries,
+   glob dialect, preview rows, `$1`/`\n` expansion, `preserveCase`, fingerprint guard,
+   caps); `lib/workspace-file-list.ts` shared with `app/api/file-index/route.ts`;
+   `app/api/files/search/route.ts` (search + replace, roots, realpath, `.git` and
+   credential stores skipped, bounded concurrency, refuses stale / missing / dirty /
+   too-large / binary / denied, writes via `writeProjectFile`); `lib/workspace-search.ts`
+   + `hooks/useWorkspaceSearch.ts` (debounce 320 ms, request token, `fetchWithDeadline`);
+   `components/WorkspaceSearchPanel.tsx` in the explorer's box (`Names`/`Content`);
+   the widget in `components/CodeEditor.tsx` (⌘F, Enter / Shift+Enter / Escape,
+   replace-all in the **model** via one `executeEdits` from the engine's offsets,
+   decorations capped); `revealLine` on the tab (`components/file-tab-state.ts`,
+   `TabBar`) honoured by `FileViewer`; ⌘⇧F in `hooks/useKeyboardShortcuts.ts` and the
+   shortcut reference; CSS `.workspace-search-*`, `.editor-find*`, `.file-search-mode*`;
+   ~78 i18n keys in en / zh-CN / zh-TW.
+
+## Verification evidence
+
+- `node_modules/.bin/tsc --noEmit`: clean.
+- `npm run lint`: **0 errors**, 71 warnings (the tree carried warnings before; the
+  gate is errors). `npm run check:branding`: 2 pass.
+- `node --test scripts/ui-menu-consistency.test.mjs`: 3 pass.
+- `node --experimental-strip-types --test app/css-variables.test.mjs lib/ayu-palette.test.mjs`:
+  7 pass (five undefined CSS tokens I had introduced were fixed).
+- i18n `registry` + `usage` + `format`: pass (key parity across locales, placeholders).
+- `components/fork-extractions.test.mjs`: 75 pass, with the four new regions added as
+  ownership entries.
+- Focused suite of this task's tests: **173 tests, 173 pass, 0 fail**.
+- Full unit suite on the final tree (`npm test`'s file set): **5788 tests, 5749 pass,
+  38 fail**; the base commit under the same command: **5720 tests, 5681 pass, 38 fail**.
+  The failing-test **title sets are identical** — no new failure, none fixed.
+
+## Limits of what was verified
+
+- No browser run: the split editors, the floating widget, the split diff and the
+  results panel have not been looked at in a viewport.
+- `e2e/editor-find.mjs` (untracked draft) does not run; see `BLOCKERS.md`.
+- Large-workspace behaviour is unit-tested, not measured on a real repository.
+
+
+---
 
 # PROGRESS — merged: `bak/25fix-agent-stream-readiness-liveness` into `fix/agent-stream-readiness-liveness`
 
@@ -1460,10 +1808,13 @@ in isolation):
 ---
 ## History — earlier branches (inherited notes, not this task)
 
-Kept for provenance. The sections above are `wt/aimerge-openfilefolder` (AI Merge, the
-`+` menu, Open Project/Folder) and the load-and-feel-faster work of
-`fix/agent-stream-readiness-liveness`; everything below was written by the branches
-these were cut from and is labelled by them.
+Kept for provenance. The sections above are this merge
+(`wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`), the incoming
+branch's own journal — `wt/vsc-jb-compare-find-split` (one diff layout, Select for Compare,
+split editors, Find and Replace, workspace search) — then `wt/aimerge-openfilefolder` (AI
+Merge, the `+` menu, Open Project/Folder) and the load-and-feel-faster work of
+`fix/agent-stream-readiness-liveness`; everything below was written by the branches these
+were cut from and is labelled by them.
 
 # PROGRESS — merged: `bak/25fix-agent-stream-readiness-liveness` into `fix/agent-stream-readiness-liveness`
 

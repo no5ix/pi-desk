@@ -31,6 +31,10 @@ export interface Tab {
   initialDisplayMode?: FileViewerDisplayMode;
   /** PDF page requested by the link that opened this tab (`#page=N`). */
   page?: number;
+  /** Scroll the viewer to this line: a workspace search result the reader clicked. */
+  revealLine?: number;
+  /** The request that asked for that line, so the same result clicked twice jumps twice. */
+  revealToken?: number;
   /** Unsaved edits in the file this tab holds: the tab says so, and closing asks. */
   dirty?: boolean;
   /** The buffer, kept by the shell so a tab switch does not lose it. */
@@ -53,14 +57,27 @@ interface Props {
   openMenuItems?: readonly AppPopoverMenuItem[];
   /** A2: drop `source` before or after `target`; tabs drag only when it is set. */
   onReorderTab?: (source: string, target: string, after: boolean) => void;
+  /**
+   * A tab's own menu, built by the shell for the tab under the pointer.
+   *
+   * The rows reach outside the bar — the panel's split, the other group, the
+   * comparison, a buffer the shell owns and closing asks about — so the shell owns
+   * them and the bar only draws them, exactly as it draws the `+` menu's rows. A
+   * right-click, the menu key, or Shift+F10 on a focused tab opens it.
+   */
+  buildTabMenu?: (tab: Tab) => readonly AppPopoverMenuItem[];
+  /** The menu's name for the accessibility tree. */
+  tabMenuLabel?: string;
 }
 
-export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuItems, onReorderTab }: Props) {
+export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuItems, onReorderTab, buildTabMenu, tabMenuLabel }: Props) {
   const { t } = useI18n();
   const barRef = useRef<HTMLDivElement>(null);
   const draggedId = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null);
   const openMenu = useAnchoredMenu({ minWidth: 260 });
+  const tabMenu = useAnchoredMenu({ minWidth: 260 });
+  const [tabMenuTab, setTabMenuTab] = useState<Tab | null>(null);
 
   // Flag which edges have tabs scrolled past them; the CSS turns each flag
   // into a fade, so a tab sliding under the chips beside the bar dissolves
@@ -167,6 +184,15 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuIte
               }
             }}
             onClick={() => onSelectTab(tab.id)}
+            onContextMenu={(event) => {
+              if (!buildTabMenu) return;
+              // The tab is the subject of the menu, and the menu is the tab's own
+              // affordance: no second control surface in a 28-pixel strip.
+              event.preventDefault();
+              event.stopPropagation();
+              setTabMenuTab(tab);
+              tabMenu.toggle(event.currentTarget);
+            }}
             onMouseDown={(event) => {
               if (event.button === 1) event.preventDefault();
             }}
@@ -268,6 +294,20 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuIte
           items={openMenuItems ?? []}
           width={openMenu.width}
           onClose={openMenu.close}
+        />
+      )}
+      {tabMenu.mounted && tabMenu.pos && tabMenuTab && buildTabMenu && (
+        <AppPopoverMenu
+          menuRef={tabMenu.menuRef}
+          pos={tabMenu.pos}
+          closing={tabMenu.closing}
+          label={tabMenuLabel ?? t("tabBar.openMenuTitle")}
+          items={buildTabMenu(tabMenuTab)}
+          width={tabMenu.width}
+          onClose={() => {
+            tabMenu.close();
+            setTabMenuTab(null);
+          }}
         />
       )}
     </div>

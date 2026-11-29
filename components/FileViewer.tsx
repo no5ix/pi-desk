@@ -27,11 +27,12 @@ import { DelimitedTable } from "./DelimitedTable";
 import { subscribeFileWatch } from "@/lib/file-watch-channel";
 import { isDelimitedTablePath } from "@/lib/delimited-table";
 import { parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
+import { usableImageSrc } from "@/lib/image-src";
 import { parseFrontmatter } from "@/lib/frontmatter";
 import { markdownImageAddress, markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
 import { FrontmatterCard } from "./FrontmatterCard";
-import { diffGapLabel, parseUnifiedPatch } from "@/lib/patch";
+import { DiffView, DiffLayoutSwitch } from "./DiffView";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
 import { useI18n } from "@/hooks/useI18n";
@@ -116,13 +117,17 @@ function MarkdownPreviewImage(props: ComponentPropsWithoutRef<"img"> & { node?: 
     : null;
   // A path inside the project is served by the file API; a remote one loads as
   // written. The URL has no revision in it, so the same document asks for the
-  // same bytes — a re-render must not look like a reload.
-  const imageSrc = imagePath ? getFileApiUrl(imagePath, "read", sourceSessionId) : src;
-  // A reference with no address — written empty (`![]()`, `![]( )`, `![]("")`) or
-  // with a scheme the URL transform drops, a `data:` URL — leaves an empty src,
-  // and the browser resolves that against the page: the whole page comes back as
-  // an image. A document that names no image shows no image.
-  const address = markdownImageAddress(typeof imageSrc === "string" ? imageSrc : undefined);
+  // same bytes — a re-render must not look like a reload. A document that names
+  // no target (`![]()`, `![]( )`, `![]("")`) gets no image at all: an empty `src`
+  // is the page's own URL, so the browser would fetch the app's HTML into the
+  // element. Both guards apply — `usableImageSrc` drops a src that is empty,
+  // blank or absent, `markdownImageAddress` drops a target the URL transform
+  // cannot serve (a `data:` URL) — and a reference with nothing behind it draws
+  // nothing.
+  const imageSrc = imagePath
+    ? getFileApiUrl(imagePath, "read", sourceSessionId)
+    : (typeof src === "string" ? src : undefined);
+  const address = markdownImageAddress(usableImageSrc(imageSrc) ?? undefined);
   if (!address) return null;
   // Dynamic local paths are served directly by the file API.
   // eslint-disable-next-line @next/next/no-img-element
@@ -164,6 +169,18 @@ interface Props {
   initialDisplayMode?: DisplayMode;
   /** PDF page to open on first render (`#page=N` from a markdown link). */
   initialPage?: number;
+  /**
+   * Scroll to this line when the file is on screen: a workspace search result the
+   * reader clicked. It is a one-shot instruction, not a mode — the tab records it,
+   * the viewer obeys it, and the reader's own scroll position is kept afterwards.
+   */
+  revealLine?: number;
+  /**
+   * Which reveal request asked for that line. The line is the address, the token
+   * is the asking: the same result clicked twice is two jumps, and a file that is
+   * already the active tab still moves.
+   */
+  revealToken?: number;
   initialState?: FileViewerState;
   onStateChange?: (state: FileViewerState) => void;
   watchEnabled?: boolean;
@@ -207,6 +224,8 @@ interface FileData {
 }
 
 const SOURCE_HIGHLIGHT_MAX_LINES = 1_000;
+/** How long a revealed line keeps its flash: long enough to catch the eye mid-scroll. */
+const REVEAL_FLASH_MS = 1400;
 const DISPLAY_MODE_LABELS: Record<DisplayMode, string> = {
   source: "Source",
   preview: "Preview",
@@ -220,6 +239,26 @@ const DIFF_DENIAL_KEYS: Record<string, string> = {
   "link-escapes-root": "files.diffDenied.linkEscapesRoot",
   "parent-segment": "files.diffDenied.parentSegment",
   "unresolvable": "files.diffDenied.unresolvable",
+};
+
+/**
+ * How a "Select for Compare" tab ended. `pending` covers the read of the pair, so
+ * a comparison is never shown as a plain file while its answer is still coming.
+ */
+type CompareState =
+  | { status: "pending" }
+  | { status: "ok" }
+  | { status: "identical" }
+  | { status: "failed"; code?: CompareFailureCode };
+
+/** The codes `app/api/files/compare` answers a refused comparison with. */
+type CompareFailureCode = "DENIED" | "NOT_FOUND" | "TOO_LARGE" | "BINARY";
+
+const COMPARE_FAILURE_KEYS: Record<CompareFailureCode, string> = {
+  DENIED: "files.compareDenied",
+  NOT_FOUND: "files.compareMissing",
+  TOO_LARGE: "files.compareTooLarge",
+  BINARY: "files.compareBinary",
 };
 
 const FILE_CODE_STYLE: CSSProperties = {
@@ -600,17 +639,6 @@ function FileViewerToolbar({
   );
 }
 
-type DiffLine = {
-  type: "unchanged" | "removed" | "added";
-  text: string;
-  oldLineNo: number | null;
-  newLineNo: number | null;
-} | {
-  // Unchanged lines the diff leaves out between two hunks; null when it carries no numbers.
-  type: "gap";
-  count: number | null;
-};
-type DiffTextLine = Exclude<DiffLine, { type: "gap" }>;
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -618,156 +646,6 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function diffLines(patch: string): DiffLine[] {
-  const files = parseUnifiedPatch(patch);
-  if (!files) return [];
-
-  return files.flatMap((file) => file.rows.flatMap((row): DiffLine[] => {
-    if (row.type === "hunk") return [];
-    if (row.type === "gap") return [{ type: "gap", count: row.count }];
-    if (row.left.type === "context" && row.right.type === "context") {
-      return [{
-        type: "unchanged",
-        text: row.right.text,
-        oldLineNo: row.left.lineNo,
-        newLineNo: row.right.lineNo,
-      }];
-    }
-
-    const lines: DiffLine[] = [];
-    if (row.left.type === "removed") {
-      lines.push({
-        type: "removed",
-        text: row.left.text,
-        oldLineNo: row.left.lineNo,
-        newLineNo: null,
-      });
-    }
-    if (row.right.type === "added") {
-      lines.push({
-        type: "added",
-        text: row.right.text,
-        oldLineNo: null,
-        newLineNo: row.right.lineNo,
-      });
-    }
-    return lines;
-  }));
-}
-
-/**
- * The app's one single-column diff view: a unified patch in, painted lines out.
- *
- * Exported because a commit's diff is the same thing to read as a file's diff: the
- * right panel's Git view (components/GitPanel.tsx) hands it a commit's patch, or one
- * file's section of it, and gets the same collapsed context, gutter and markers.
- * A second diff renderer is what this prevents.
- */
-export function DiffView({ patch }: { patch: string }) {
-  const { t } = useI18n();
-  const diff = diffLines(patch);
-
-  const hasChanges = diff.some((l) => l.type === "removed" || l.type === "added");
-  if (!hasChanges) {
-    return (
-      <div style={{ padding: "12px 16px", fontSize: "var(--fs-caption)", color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
-        {t("i18n.noChanges")}
-      </div>
-    );
-  }
-
-  // Render with context: show 3 lines around each change, collapse the rest
-  const CONTEXT = 3;
-  const changed = new Set(diff.flatMap((l, i) => (l.type === "removed" || l.type === "added" ? [i] : [])));
-  const visible = new Set<number>();
-  for (const ci of changed) {
-    for (let j = Math.max(0, ci - CONTEXT); j <= Math.min(diff.length - 1, ci + CONTEXT); j++) {
-      visible.add(j);
-    }
-  }
-
-  const segments: Array<{ hidden: true; count: number | null } | { hidden: false; lines: DiffTextLine[] }> = [];
-  let i = 0;
-  while (i < diff.length) {
-    const line = diff[i];
-    if (line.type === "gap") {
-      // Between two hunks: lines the patch itself left out.
-      segments.push({ hidden: true, count: line.count });
-      i++;
-      continue;
-    }
-    if (visible.has(i)) {
-      const block: DiffTextLine[] = [];
-      while (i < diff.length && visible.has(i) && diff[i].type !== "gap") {
-        block.push(diff[i] as DiffTextLine);
-        i++;
-      }
-      segments.push({ hidden: false, lines: block });
-    } else {
-      let count = 0;
-      while (i < diff.length && !visible.has(i) && diff[i].type !== "gap") {
-        count++;
-        i++;
-      }
-      segments.push({ hidden: true, count });
-    }
-  }
-
-  return (
-    <div
-      className="file-diff-view"
-      style={{
-        width: "max-content",
-        minWidth: "100%",
-        ...FILE_CODE_STYLE,
-      }}
-    >
-      {segments.map((seg, si) => {
-        if (seg.hidden) {
-          const result = (
-            <div key={si} className="file-diff-gap">
-              {seg.count === null ? "⋯" : diffGapLabel(seg.count, t)}
-            </div>
-          );
-          return result;
-        }
-        const lines = seg.lines.map((line, li) => {
-          /* Added and removed lines are states of the row, so their wash, rail
-             and sign ink live with the row's other rules in the stylesheet —
-             palette tokens, the same greens and reds the editor's diff gutter
-             uses. */
-          const kind = line.type === "added" ? " is-added" : line.type === "removed" ? " is-removed" : "";
-          const prefix =
-            line.type === "added" ? "+" : line.type === "removed" ? "-" : " ";
-
-          return (
-            <div
-              key={li}
-              className={`file-diff-line${kind}`}
-            >
-              <span
-                className="file-diff-line-number"
-              >
-                {line.type === "removed" ? line.oldLineNo : line.newLineNo}
-              </span>
-              <span
-                className="file-diff-line-prefix"
-              >
-                {prefix}
-              </span>
-              <span
-                className="file-diff-line-content"
-              >
-                {line.text || "\u00a0"}
-              </span>
-            </div>
-          );
-        });
-        return <div key={si}>{lines}</div>;
-      })}
-    </div>
-  );
-}
 
 function ImageViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Props) {
   const { t } = useI18n();
@@ -1216,6 +1094,8 @@ export function FileViewer({
   initialDisplayMode,
   initialState,
   initialPage,
+  revealLine,
+  revealToken,
   onStateChange,
   watchEnabled = true,
   onDirtyChange,
@@ -1256,7 +1136,7 @@ export function FileViewer({
   if (isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} />;
 }
 
 function TextFileViewer({
@@ -1273,6 +1153,8 @@ function TextFileViewer({
   initialDisplayMode,
   initialState,
   onStateChange,
+  revealLine,
+  revealToken,
   watchEnabled = true,
   onDirtyChange,
   initialDraft,
@@ -1294,6 +1176,22 @@ function TextFileViewer({
    * situations, and the panel names the one it is in.
    */
   const [gitDiffDenial, setGitDiffDenial] = useState<string | null>(null);
+  /**
+   * A "Select for Compare" tab's own answer, and the reason it is kept apart from
+   * the git diff above.
+   *
+   * A comparison ends in one of five ways beyond "here is the patch": the two files
+   * are identical, one of them is no longer on disk, one is binary, one is over the
+   * size cap, one is outside the folders this app may read. All five used to look
+   * the same as "this file has no change": `hasDiff` went false, the Diff mode left
+   * the mode switch, the tab demoted itself to the source view — and "Compare with
+   * X" opened a plain text editor. That is the bug this state exists to kill: the
+   * comparison tab keeps its Diff mode whatever the answer, and the pane says which
+   * answer it is.
+   */
+  const [compareState, setCompareState] = useState<CompareState | null>(
+    compareWith ? { status: "pending" } : null,
+  );
   const [sessionDiff, setSessionDiff] = useState<SessionFileDiffResponse | null>(null);
   const [sessionDiffLoading, setSessionDiffLoading] = useState(false);
   const [sessionDiffResolved, setSessionDiffResolved] = useState(false);
@@ -1336,6 +1234,8 @@ function TextFileViewer({
   /** What the last Markdown command had to say, in its own translated words. */
   const [markdownNotice, setMarkdownNotice] = useState<string | null>(null);
   const markdownNoticeTimer = useRef<number | null>(null);
+  /** The open file's Find widget. ⌘F (or the viewer's key handler) opens it. */
+  const [findOpen, setFindOpen] = useState(false);
   const draftRef = useRef<string | null>(null);
   const baseMtimeRef = useRef<string | null>(null);
   /** The auto-save machine for this document identity (see `lib/editor/auto-save.ts`). */
@@ -1358,9 +1258,15 @@ function TextFileViewer({
     scrollLeft: initialScrollLeft,
   });
   const onStateChangeRef = useRef(onStateChange);
+  // The shell hands the dirty report as a fresh arrow on every render, so the report
+  // goes through a ref and the effect answers only to `dirty` itself. With the
+  // callback in the dependency list, every shell render re-fired the report, and a
+  // report the shell answered with a new tab array is a render loop.
+  const onDirtyChangeRef = useRef(onDirtyChange);
   const [selectedLineRange, setSelectedLineRange] = useState<SelectedLineRange | null>(null);
 
   onStateChangeRef.current = onStateChange;
+  onDirtyChangeRef.current = onDirtyChange;
 
   const updateDisplayMode = useCallback((nextDisplayMode: DisplayMode) => {
     viewerStateRef.current.displayMode = nextDisplayMode;
@@ -1373,8 +1279,8 @@ function TextFileViewer({
     draftRef.current = draft;
   }, [draft]);
   useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+    onDirtyChangeRef.current?.(dirty);
+  }, [dirty]);
 
   const setDraftAndDirty = useCallback((value: string | null) => {
     setDraft(value);
@@ -1557,12 +1463,24 @@ function TextFileViewer({
    * stays on a cancel — nothing was written, and a document that empties
    * itself when the dialog is dismissed is a lost afternoon.
    */
+  /**
+   * The shell's Save As, read through a ref.
+   *
+   * The panel has columns, and each column's temp tab carries its own saver, so this
+   * prop is a closure made for one tab. A window listener that depends on the prop
+   * unbinds and rebinds on every render of every column; the ref keeps the one
+   * listener reading the saver the tab has now.
+   */
+  const saveAsRef = useRef(onSaveAs);
+  useEffect(() => { saveAsRef.current = onSaveAs; }, [onSaveAs]);
+
   const saveUntitled = useCallback(async () => {
-    if (!onSaveAs) return;
+    const saveAs = saveAsRef.current;
+    if (!saveAs) return;
     setSaveState("saving");
     setSaveMessage(null);
     try {
-      const saved = await onSaveAs();
+      const saved = await saveAs();
       if (saved) {
         setDraftAndDirty(null);
         setSaveState("saved");
@@ -1573,7 +1491,7 @@ function TextFileViewer({
       setSaveState("error");
       setSaveMessage(saveError instanceof Error ? saveError.message : String(saveError));
     }
-  }, [dirty, onSaveAs, setDraftAndDirty]);
+  }, [dirty, setDraftAndDirty]);
 
   // Cmd/Ctrl+S saves from anywhere in the viewer, including the editor itself
   // (which binds it too, for a save started inside the buffer).
@@ -1611,16 +1529,35 @@ function TextFileViewer({
     // two files as they sit on disk, which `/api/files/compare` answers with
     // `git diff --no-index`. The same Diff mode renders it.
     if (compareWith) {
+      setCompareState({ status: "pending" });
       try {
         const params = new URLSearchParams({ a: targetPath, b: compareWith });
         const response = await fetch(`/api/files/compare?${params.toString()}`);
-        const next = await response.json() as { patch?: string; identical?: boolean; error?: string };
+        const next = await response.json() as {
+          patch?: string;
+          identical?: boolean;
+          error?: string;
+          code?: CompareFailureCode;
+        };
         if (requestId !== gitDiffRequestRef.current) return;
+        if (!response.ok) {
+          // A refusal is the answer, not a missing diff: the pane names it and the
+          // tab stays a comparison.
+          setGitDiff(null);
+          setCompareState({ status: "failed", code: next.code });
+          return;
+        }
         setGitDiff(response.ok && typeof next.patch === "string"
-          ? { supported: true, patch: next.identical ? "" : next.patch }
+          ? { supported: true, patch: next.patch }
           : null);
+        setCompareState(typeof next.patch === "string"
+          ? { status: next.identical ? "identical" : "ok" }
+          : { status: "failed" });
       } catch {
-        if (requestId === gitDiffRequestRef.current) setGitDiff(null);
+        if (requestId === gitDiffRequestRef.current) {
+          setGitDiff(null);
+          setCompareState({ status: "failed" });
+        }
       } finally {
         if (requestId === gitDiffRequestRef.current) {
           setGitDiffLoading(false);
@@ -1702,6 +1639,7 @@ function TextFileViewer({
     setData(null);
     setGitDiff(null);
     setGitDiffResolved(false);
+    setCompareState(compareWith ? { status: "pending" } : null);
     setSessionDiff(null);
     setSessionDiffResolved(diffSessionId ? false : true);
     setPreferGitDiff(false);
@@ -1714,7 +1652,7 @@ function TextFileViewer({
     return () => {
       active = false;
     };
-  }, [filePath, fetchContent, sourceSessionId, diffSessionId, untitled]);
+  }, [filePath, fetchContent, sourceSessionId, diffSessionId, compareWith, untitled]);
 
   const synchronize = () => {
     void fetchContent(filePath);
@@ -1764,30 +1702,47 @@ function TextFileViewer({
 
   const hasGitDiff = gitDiff?.supported === true && typeof gitDiff.patch === "string";
   const hasSessionDiff = sessionDiff?.supported === true && typeof sessionDiff.patch === "string";
+  // A comparison tab is its own kind of view: its answer is `compareState`, and
+  // the answer is never "no diff, here is the file".
+  const isCompareTab = Boolean(compareWith);
+  const compareSettled = !isCompareTab || (compareState !== null && compareState.status !== "pending");
+  const compareFailed = isCompareTab && compareState?.status === "failed";
+  const compareIdentical = isCompareTab && compareState?.status === "identical";
+  /** The refused pair, in the pack's words for the code the route answered with. */
+  const compareFailureKey = compareState?.status === "failed" && compareState.code
+    ? COMPARE_FAILURE_KEYS[compareState.code]
+    : "files.compareLoadFailed";
+  /** Both sides of a comparison, in the pane and in the tab's tooltip. */
+  const compareLabel = compareWith ? `${filePath} \u2194 ${compareWith}` : "";
   // Which record the diff view shows. The session's own wins when it exists: the
   // `Edited files` card that opened this tab counted those calls, and a change the
   // agent committed leaves no git diff to show. A file with both offers the switch.
   const diffSource: "session" | "git" = hasSessionDiff && !preferGitDiff ? "session" : "git";
   const activeDiff: GitFileDiffResponse | null = diffSource === "session" ? sessionDiff : gitDiff;
   const hasDiff = diffSource === "session" ? hasSessionDiff : hasGitDiff;
-  const diffResolved = gitDiffResolved && (!diffSessionId || sessionDiffResolved);
+  const diffResolved = gitDiffResolved && compareSettled && (!diffSessionId || sessionDiffResolved);
   const diffLoading = gitDiffLoading || (Boolean(diffSessionId) && sessionDiffLoading);
   const isDeletedDiff = hasDiff && activeDiff?.status === "deleted";
 
   useEffect(() => {
     // A refusal is not "this file has no change": the diff mode stays, and the
-    // pane says what the refusal was.
-    if (diffResolved && !hasDiff && !gitDiffDenial && displayMode === "diff") updateDisplayMode("source");
-  }, [displayMode, diffResolved, hasDiff, gitDiffDenial, updateDisplayMode]);
+    // pane says what the refusal was. The same rule covers a comparison whose
+    // pair could not be read: `Compare with X` that quietly became a text editor
+    // is the regression this line guards.
+    if (diffResolved && !hasDiff && !gitDiffDenial && !compareFailed && displayMode === "diff") {
+      updateDisplayMode("source");
+    }
+  }, [displayMode, diffResolved, hasDiff, gitDiffDenial, compareFailed, updateDisplayMode]);
 
   // Wait for the diff requests before restoring diff mode so the unresolved
   // placeholder cannot immediately demote it back to source.
   useEffect(() => {
-    if (requestedInitialDisplayMode === "diff" && hasDiff && !autoDiffAppliedRef.current) {
-      autoDiffAppliedRef.current = true;
-      updateDisplayMode("diff");
-    }
-  }, [requestedInitialDisplayMode, hasDiff, updateDisplayMode]);
+    if (autoDiffAppliedRef.current) return;
+    if (requestedInitialDisplayMode !== "diff") return;
+    if (!hasDiff && !compareFailed) return;
+    autoDiffAppliedRef.current = true;
+    updateDisplayMode("diff");
+  }, [requestedInitialDisplayMode, hasDiff, compareFailed, updateDisplayMode]);
 
   const markdownPreview = useMemo(
     () => (data?.language === "markdown" ? normalizeDisplayMath(data.content) : ""),
@@ -1888,6 +1843,66 @@ function TextFileViewer({
     : displayMode === "preview" && !hasPreview
       ? "source"
       : displayMode;
+
+  /**
+   * Jump to the line a search result named.
+   *
+   * The request is honoured in every view that can show the line:
+   *
+   * - **source** — the row is scrolled to the middle and flashed, so the eye finds
+   *   the line the panel named.
+   * - **edit** — Monaco reveals the line, puts the caret on it and flashes it.
+   * - **preview** — the rendered document has no lines, so the viewer goes to
+   *   source first: a reader who clicked line 1284 asked for a line, and the
+   *   preview cannot show one. (The outline's own jump stays in the preview, where
+   *   a heading *is* an element.)
+   * - **diff** — a line of the file is not a row of a diff. The file opens and the
+   *   reader switches, which is the honest outcome and not a silent miss.
+   *
+   * The token is the asking, so the same result pressed twice jumps twice, even
+   * when the tab already carries that line. A large file is read in chunks, so a
+   * line past the loaded text asks for the rest once and lands when it arrives.
+   */
+  const revealDoneRef = useRef<number | null>(null);
+  const revealChunkRef = useRef<number | null>(null);
+  const revealFlashRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (revealFlashRef.current !== null) window.clearTimeout(revealFlashRef.current);
+  }, []);
+  useEffect(() => {
+    if (!revealLine || revealLine < 1 || loading || data === null) return;
+    const request = revealToken ?? revealLine;
+    if (revealDoneRef.current === request) return;
+    if (effectiveDisplayMode === "preview") {
+      updateDisplayMode("source");
+      return;
+    }
+    if (effectiveDisplayMode === "diff") return;
+    if (data.truncated && revealLine > data.content.split("\n").length) {
+      if (revealChunkRef.current === request) return;
+      revealChunkRef.current = request;
+      void fetchContent(filePath, data.nextOffset);
+      return;
+    }
+    revealDoneRef.current = request;
+    const line = revealLine;
+    const frame = window.requestAnimationFrame(() => {
+      if (effectiveDisplayMode === "edit") {
+        editorRef.current?.revealLine(line);
+        return;
+      }
+      const node = contentRef.current?.querySelector<HTMLElement>(`[data-line-number="${line}"]`);
+      if (!node) return;
+      node.scrollIntoView({ block: "center", behavior: "smooth" });
+      node.classList.add("is-revealed");
+      if (revealFlashRef.current !== null) window.clearTimeout(revealFlashRef.current);
+      revealFlashRef.current = window.setTimeout(() => {
+        node.classList.remove("is-revealed");
+        revealFlashRef.current = null;
+      }, REVEAL_FLASH_MS);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [revealLine, revealToken, loading, data, effectiveDisplayMode, filePath, fetchContent, updateDisplayMode]);
   const useLightweightSource = sourceLines.length > SOURCE_HIGHLIGHT_MAX_LINES
     && !(effectiveDisplayMode === "diff" && hasDiff)
     && !(effectiveDisplayMode === "preview" && hasPreview);
@@ -2082,7 +2097,10 @@ function TextFileViewer({
       : [
           "source",
           ...(hasPreview ? ["preview" as const] : []),
-          ...(hasDiff ? ["diff" as const] : []),
+          // A comparison tab always offers Diff: its answer can be a patch, an
+          // "identical" sentence, or a refusal, and all three are about the pair,
+          // not about this file on its own.
+          ...(hasDiff || isCompareTab ? ["diff" as const] : []),
           ...(canEdit ? ["edit" as const] : []),
         ];
   const metadata = untitled
@@ -2241,6 +2259,10 @@ function TextFileViewer({
               })}
             </div>
           )}
+          {/* The diff's layout is the app's one diff display mode, and this is the
+              same control the Settings row is: switching it here repaints every
+              diff in the app, open tabs included. */}
+          {effectiveDisplayMode === "diff" && <DiffLayoutSwitch />}
           {/* A file the agent changed and the working tree also changed: both
               records exist, so the diff view says which one it shows and swaps. */}
           {effectiveDisplayMode === "diff" && hasSessionDiff && hasGitDiff && (
@@ -2400,6 +2422,8 @@ function TextFileViewer({
             ) : null}
             <CodeEditor
               ref={editorRef}
+              findOpen={findOpen ? true : undefined}
+              onFindOpenChange={setFindOpen}
               filePath={filePath}
               value={draft ?? content}
               // The buffer the editor must show. While the file's read is in flight
@@ -2418,6 +2442,13 @@ function TextFileViewer({
               onSave={() => void saveDraft()}
             />
           </div>
+        ) : effectiveDisplayMode === "diff" && compareFailed ? (
+          <div className="file-diff-denied" role="status">
+            <span className="file-diff-denied-title">{t(compareFailureKey)}</span>
+            <span className="file-diff-denied-path">{compareLabel}</span>
+          </div>
+        ) : effectiveDisplayMode === "diff" && compareIdentical ? (
+          <div className="file-diff-empty" role="status">{t("files.compareIdentical")}</div>
         ) : effectiveDisplayMode === "diff" && gitDiffDenial ? (
           <div className="file-diff-denied" role="status">
             <span className="file-diff-denied-title">{t(DIFF_DENIAL_KEYS[gitDiffDenial] ?? "files.diffDenied.unresolvable")}</span>
@@ -2425,6 +2456,9 @@ function TextFileViewer({
           </div>
         ) : effectiveDisplayMode === "diff" && hasDiff ? (
           <>
+            {isCompareTab && (
+              <div className="file-diff-source-note">{compareLabel}</div>
+            )}
             {diffSource === "session" && (
               <div className="file-diff-source-note">
                 {t("files.diffFromSession", { count: sessionDiff?.changes ?? 0 })}

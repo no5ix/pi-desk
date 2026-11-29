@@ -15,6 +15,14 @@ import {
 } from "@/lib/editor/ayu-monokai";
 import { completeWords, collectDocumentWords, prefixAtCaret } from "@/lib/editor/word-completions";
 import { markdownHeadingLevelsOfText } from "@/lib/editor/markdown-headings";
+import { useI18n } from "@/hooks/useI18n";
+import {
+  MAX_FILE_PREVIEW_MATCHES,
+  compileQuery,
+  findMatches,
+  replaceMatches,
+} from "@/lib/text-search";
+
 import { languageForPath } from "@/lib/editor/language";
 import { perf } from "@/lib/perf-marks";
 import {
@@ -25,6 +33,23 @@ import {
 } from "@/lib/editor/markdown/bridge";
 import { runMarkdownCommand } from "@/lib/editor/markdown/commands";
 import { useMarkdownSettings } from "@/hooks/useMarkdownSettings";
+
+/**
+ * How many matches the widget paints. Past this the list is cut and the widget
+ * says so: Monaco's decorations are DOM, and a query that matches every line of a
+ * generated file would take the tab with it.
+ */
+const FIND_DECORATION_CAP = MAX_FILE_PREVIEW_MATCHES * 50;
+
+/** How long a revealed line keeps its flash, matching the source view's own flash. */
+const REVEAL_FLASH_MS = 1400;
+
+/** Why a query cannot run, in the panel's words (the engine names the reason). */
+function findNoticeOf(reason: string, message: string): { key: string; params: Record<string, string | number> } {
+  if (reason === "invalid-regex") return { key: "search.invalidRegex", params: { message } };
+  if (reason === "too-long") return { key: "editor.findQueryTooLong", params: { message } };
+  return { key: "search.emptyQuery", params: {} };
+}
 
 /** The one theme name this app registers, built from the vendored theme file. */
 /**
@@ -319,6 +344,8 @@ export interface CodeEditorHandle {
    */
   getSelectionRange(): { start: { line: number; column: number }; end: { line: number; column: number }; active: { line: number; column: number }; text: string } | null;
   isMarkdown(): boolean;
+  /** Open the Find widget (the shell's Cmd/Ctrl+F asks for this). */
+  openFind(): void;
 }
 
 interface Props {
@@ -338,6 +365,16 @@ interface Props {
   loading?: boolean;
   /** Line to reveal and focus, for a blame jump. */
   revealLine?: number;
+  /**
+   * The open file's Find and Replace. The widget is the app's, not Monaco's: it
+   * answers to the same expression rules as the workspace search
+   * (`lib/text-search.ts`), and its replace edits the **model** — a draft the
+   * reader typed is searched and replaced as it stands, the tab's dirty mark
+   * follows the change, and nothing reaches disk until they save. Monaco's own
+   * widget knows neither of those rules, and its replace works on the file.
+   */
+  findOpen?: boolean;
+  onFindOpenChange?: (open: boolean) => void;
   /** Keeps the panel's scroll position across a tab switch. */
   onScroll?: (top: number) => void;
   minHeight?: number;
@@ -352,6 +389,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   wordWrap = false,
   loading = false,
   revealLine,
+  findOpen,
+  onFindOpenChange,
   onScroll,
   minHeight = 240,
 }, ref) {
@@ -374,6 +413,26 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const onSaveRef = useRef(onSave);
   const [failed, setFailed] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [findOpenState, setFindOpenState] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findReplacement, setFindReplacement] = useState("");
+  const [findCase, setFindCase] = useState(false);
+  const [findWord, setFindWord] = useState(false);
+  const [findRegex, setFindRegex] = useState(false);
+  const [findActive, setFindActive] = useState(0);
+  const [findCount, setFindCount] = useState(0);
+  const [findNotice, setFindNotice] = useState<{ key: string; params?: Record<string, string | number> } | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const findDataRef = useRef<ReturnType<typeof findMatches> | null>(null);
+  const findActiveRef = useRef(0);
+  const findStateRef = useRef({ open: false, query: "", replacement: "", caseSensitive: false, wholeWord: false, regex: false });
+  const decorationsRef = useRef<string[]>([]);
+  /** The one line a reveal request jumped to, painted until the flash ends. */
+  const revealDecorationsRef = useRef<ReturnType<NonNullable<typeof editorRef.current>["createDecorationsCollection"]> | null>(null);
+  const revealTimerRef = useRef<number | null>(null);
+  const modelRef = useRef<import("monaco-editor/esm/vs/editor/editor.api").editor.ITextModel | null>(null);
+  const open = findOpen ?? findOpenState;
+  findStateRef.current = { open, query: findQuery, replacement: findReplacement, caseSensitive: findCase, wholeWord: findWord, regex: findRegex };
   onChangeRef.current = onChange;
   onSaveRef.current = onSave;
   // Read by effects that must not write the buffer, without those effects re-running
@@ -382,6 +441,181 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   loadingRef.current = loading;
 
   const language = useMemo(() => languageForPath(filePath), [filePath]);
+  const { t } = useI18n();
+
+  const setFindOpen = (next: boolean) => {
+    // Controlled when the shell owns the widget (a file tab's Cmd/Ctrl+F reaches
+    // it through the viewer), uncontrolled when the editor's own key opened it.
+    if (findOpen === undefined) setFindOpenState(next);
+    onFindOpenChange?.(next);
+  };
+
+  /** The query as the engine compiles it — the same rules the workspace panel uses,
+   *  including the inline `(?i)` flags, the word boundaries and the escaping. */
+  const compileFind = () => compileQuery({
+    query: findQuery,
+    caseSensitive: findCase,
+    wholeWord: findWord,
+    regex: findRegex,
+  });
+
+  const revealMatch = (index: number) => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    const match = findDataRef.current?.matches[index];
+    if (!editor || !monaco || !match) return;
+    editor.revealRangeInCenter(new monaco.Range(
+      match.line,
+      match.column,
+      match.line,
+      match.column + Math.max(1, match.matchText.length),
+    ));
+    editor.setPosition({ lineNumber: match.line, column: match.column });
+  };
+
+  const clearFindDecorations = () => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    decorationsRef.current = editor.deltaDecorations(decorationsRef.current, []);
+  };
+
+  const drawFindDecorations = () => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    const data = findDataRef.current;
+    if (!editor || !monaco) return;
+    if (!data || data.matches.length === 0) {
+      clearFindDecorations();
+      return;
+    }
+    // The matches are painted up to a cap and the widget says what it stopped at:
+    // a query that hits 40k times is 40k DOM decorations, and a tab that hangs on
+    // a search is worse than one that admits it drew the first thousand.
+    const shown = Math.min(data.matches.length, FIND_DECORATION_CAP);
+    const decorations = [];
+    for (let index = 0; index < shown; index += 1) {
+      const match = data.matches[index]!;
+      const active = index === findActiveRef.current;
+      decorations.push({
+        range: new monaco.Range(
+          match.line,
+          match.column,
+          match.line,
+          match.column + Math.max(1, match.matchText.length),
+        ),
+        options: {
+          inlineClassName: active ? "editor-find-match-active" : "editor-find-match",
+          className: active ? "editor-find-match-active" : "editor-find-match",
+        },
+      });
+    }
+    decorationsRef.current = editor.deltaDecorations(decorationsRef.current, decorations);
+  };
+
+  const stepFind = (direction: number) => {
+    const matches = findDataRef.current?.matches;
+    if (!matches || matches.length === 0) return;
+    const next = (findActiveRef.current + direction + matches.length) % matches.length;
+    findActiveRef.current = next;
+    setFindActive(next);
+    revealMatch(next);
+    drawFindDecorations();
+  };
+
+  /**
+   * Replace every match **in the buffer**, in one Monaco edit. The model is the
+   * file as the reader sees it, so an unsaved draft is replaced as it stands; the
+   * change goes through `executeEdits` (one undo, and the tab's dirty mark), and
+   * nothing reaches disk until the reader saves. The characters come from the
+   * engine's own `replaceMatches`, so `$1`, `\n` and the kept case shape mean the
+   * same thing here as they do in the workspace panel.
+   */
+  const replaceAllInFile = () => {
+    const model = modelRef.current;
+    const monaco = monacoRef.current;
+    const editor = editorRef.current;
+    const state = findStateRef.current;
+    if (!model || model.isDisposed() || !monaco || !state.open) return;
+    const compiled = compileQuery({
+      query: state.query,
+      caseSensitive: state.caseSensitive,
+      wholeWord: state.wholeWord,
+      regex: state.regex,
+    });
+    if (!compiled.ok) {
+      setFindNotice(findNoticeOf(compiled.reason, compiled.message));
+      return;
+    }
+    const result = replaceMatches(model.getValue(), compiled, state.replacement, {
+      // A case-insensitive search that replaces `FOO` and `Foo` with one word
+      // keeps each source word's shape, rather than flattening both.
+      preserveCase: !state.caseSensitive && !state.regex,
+    });
+    if (result.count === 0) return;
+    const edits = result.replacements.map((edit) => {
+      const from = model.getPositionAt(edit.start);
+      const to = model.getPositionAt(edit.end);
+      return {
+        range: new monaco.Range(from.lineNumber, from.column, to.lineNumber, to.column),
+        text: edit.text,
+      };
+    });
+    editor?.executeEdits("find-replace", edits);
+    setFindNotice(null);
+  };
+
+  // The matches follow the buffer, the query and the switches. The file is
+  // searched exactly as the workspace panel searches it, so the two surfaces
+  // cannot disagree about what a query means.
+  useEffect(() => {
+    if (!open) {
+      findDataRef.current = null;
+      setFindCount(0);
+      clearFindDecorations();
+      return;
+    }
+    const model = modelRef.current;
+    // The model is the editor's, and it goes away with the editor: a search that
+    // runs against a disposed one throws, and the widget would take the tab down.
+    if (!model || model.isDisposed() || !modelFileRef.current || findQuery.length === 0) {
+      findDataRef.current = null;
+      setFindCount(0);
+      clearFindDecorations();
+      setFindNotice(null);
+      return;
+    }
+    const compiled = compileFind();
+    if (!compiled.ok) {
+      findDataRef.current = null;
+      setFindCount(0);
+      clearFindDecorations();
+      setFindNotice(findNoticeOf(compiled.reason, compiled.message));
+      return;
+    }
+    const result = findMatches(model.getValue(), compiled, { limit: FIND_DECORATION_CAP });
+    findDataRef.current = result;
+    findActiveRef.current = 0;
+    setFindActive(0);
+    setFindCount(result.matches.length);
+    setFindNotice(result.truncated
+      ? { key: "editor.findTruncated", params: { shown: FIND_DECORATION_CAP } }
+      : null);
+    drawFindDecorations();
+    if (result.matches.length > 0) revealMatch(0);
+    // `value` is the disk text the model was given; a keystroke lands on the model
+    // and `onChange` mirrors it into `value`, so the search follows the buffer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, findQuery, findCase, findWord, findRegex, value, ready]);
+
+  useEffect(() => {
+    if (!open) {
+      clearFindDecorations();
+      setFindNotice(null);
+      return;
+    }
+    const timer = window.setTimeout(() => findInputRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
   /**
    * The Markdown editing settings, live. Each switch is a registered keybinding,
@@ -512,6 +746,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         }
         onSaveRef.current?.();
       });
+      // Find belongs to the editor: ⌘F opens the widget and the caret's word is
+      // the query, which is the way every editor seeds it.
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyF, () => {
+        const editor = editorRef.current;
+        const selection = editor?.getSelection();
+        const word = selection && !selection.isEmpty()
+          ? (editor?.getModel()?.getValueInRange(selection) ?? "")
+          : "";
+        if (word) setFindQuery(word);
+        setFindOpen(true);
+        findInputRef.current?.focus();
+      });
+      modelRef.current = editor.getModel();
       subscription = editor.onDidChangeModelContent(() => {
         const text = editor.getModel()?.getValue() ?? "";
         reportedRef.current = text;
@@ -527,6 +774,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       disposed = true;
       subscription?.dispose();
       scrollSubscription?.dispose();
+      if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current);
+      revealDecorationsRef.current?.clear();
+      revealDecorationsRef.current = null;
       editorRef.current?.dispose();
       editorRef.current = null;
       modelFileRef.current = null;
@@ -534,6 +784,33 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     // The editor is created once; file and option changes are applied below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /**
+   * Paint the line a reveal request landed on, for the length of the flash.
+   *
+   * The source view's rows get the same treatment (a class on the row). A jump that
+   * lands silently is a jump the reader reads as a failed click: the file did open,
+   * the caret did move, and nothing said so.
+   */
+  const flashRevealedLine = (line: number) => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco) return;
+    const model = editor.getModel();
+    if (!model) return;
+    const collection = revealDecorationsRef.current ?? editor.createDecorationsCollection([]);
+    revealDecorationsRef.current = collection;
+    const safeLine = Math.min(Math.max(line, 1), Math.max(model.getLineCount(), 1));
+    collection.set([{
+      range: new monaco.Range(safeLine, 1, safeLine, model.getLineMaxColumn(safeLine)),
+      options: { isWholeLine: true, className: "editor-revealed-line" },
+    }]);
+    if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = window.setTimeout(() => {
+      collection.clear();
+      revealTimerRef.current = null;
+    }, REVEAL_FLASH_MS);
+  };
 
   // A new file replaces the model, so undo history, cursor and folding belong
   // to one file rather than to the panel.
@@ -548,10 +825,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     const model = monaco.editor.getModel(monaco.Uri.file(filePath))
       ?? monaco.editor.createModel(value, language, monaco.Uri.file(filePath));
     editor.setModel(model);
+    modelRef.current = model;
+    editor.setModel(model);
     if (revealLine) {
       editor.revealLineInCenter(revealLine);
       editor.setPosition({ lineNumber: revealLine, column: 1 });
       editor.focus();
+      flashRevealedLine(revealLine);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath, ready, language, revealLine]);
@@ -689,6 +969,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       editor.revealLineInCenter(line);
       editor.setPosition({ lineNumber: line, column: 1 });
       editor.focus();
+      flashRevealedLine(line);
     },
     getCursor() {
       const position = editorRef.current?.getPosition();
@@ -734,6 +1015,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         }),
       };
     },
+    openFind() {
+      setFindOpen(true);
+      findInputRef.current?.focus();
+    },
+    // The handle is built once with the editor: `setFindOpen` closes over props
+    // that only say which side owns the flag, and the refs it touches are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 
   return (
@@ -744,7 +1032,79 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           The editor did not start: {failed}
         </div>
       ) : null}
-      <span className="sr-only">{AYU_MONOKAI_NAME} theme</span>
+      {open ? (
+        <div
+          className="editor-find"
+          role="search"
+          aria-label={t("editor.findToggle")}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setFindOpen(false);
+              editorRef.current?.focus();
+            }
+          }}
+        >
+          <div className="editor-find-row">
+            <input
+              ref={findInputRef}
+              className="editor-find-input"
+              value={findQuery}
+              spellCheck={false}
+              aria-label={t("editor.findQuery")}
+              placeholder={t("editor.findQuery")}
+              onChange={(event) => setFindQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                stepFind(event.shiftKey ? -1 : 1);
+              }}
+            />
+            <span className={`editor-find-count${findCount === 0 ? " is-empty" : ""}`} aria-live="polite">
+              {findCount === 0
+                ? t("editor.findNoMatches")
+                : t("editor.findSummary", { current: findActive + 1, total: findCount })}
+            </span>
+            <button type="button" className={`editor-find-icon${findCase ? " is-active" : ""}`} title={t("editor.findCase")} aria-pressed={findCase} onClick={() => setFindCase((on) => !on)}>Aa</button>
+            <button type="button" className={`editor-find-icon${findWord ? " is-active" : ""}`} title={t("editor.findWord")} aria-pressed={findWord} onClick={() => setFindWord((on) => !on)}>W</button>
+            <button type="button" className={`editor-find-icon${findRegex ? " is-active" : ""}`} title={t("editor.findRegex")} aria-pressed={findRegex} onClick={() => setFindRegex((on) => !on)}>*.</button>
+            <button type="button" className="editor-find-icon" title={t("editor.findPrevious")} onClick={() => stepFind(-1)} disabled={findCount === 0}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 14l6-6 6 6" /></svg>
+            </button>
+            <button type="button" className="editor-find-icon" title={t("editor.findNext")} onClick={() => stepFind(1)} disabled={findCount === 0}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 10l6 6 6-6" /></svg>
+            </button>
+            <button type="button" className="editor-find-icon" title={t("editor.findClose")} onClick={() => setFindOpen(false)}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+          {!readOnly ? (
+            <div className="editor-find-row editor-find-row--replace">
+              <input
+                className="editor-find-input"
+                value={findReplacement}
+                spellCheck={false}
+                aria-label={t("editor.findReplace")}
+                placeholder={t("editor.findReplace")}
+                onChange={(event) => setFindReplacement(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  replaceAllInFile();
+                }}
+              />
+              <button type="button" className="editor-find-icon" title={t("editor.replaceAllInFile")} onClick={replaceAllInFile} disabled={findCount === 0}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6h10l6 6-6 6H4" /><path d="M4 12h7" /></svg>
+              </button>
+            </div>
+          ) : null}
+          {findNotice ? (
+            <div className="editor-find-message">{t(findNotice.key, findNotice.params)}</div>
+          ) : null}
+        </div>
+      ) : null}
+      <span className="sr-only">{AYU_MONOKAI_NAME} theme</span>      <span className="sr-only">{AYU_MONOKAI_NAME} theme</span>
     </div>
   );
 });

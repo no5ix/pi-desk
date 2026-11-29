@@ -1,3 +1,76 @@
+# DECISIONS — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
+
+1. **Level 1 — Routine, with no full suite and no fresh baseline.** The incoming is one product
+   area (the file panel's editors and the workspace's search) plus its engines, tests, e2e and
+   docs: no dependency resolution, persistence/schema, session lifecycle, SDK API, security
+   boundary, or shared runtime. What moved that the policy cares about is UI state and pure
+   engines. So the run is: hand review of the diff and of every hunk, focused suites over the
+   changed behaviour and its callers, typecheck, lint, branding. The lockfile did not move, so
+   the cached baseline recorded for the merge base stays comparable for failures that are not
+   this merge's. Considered and declined: a full `npm test` on the merged tree — the size of the
+   diff makes it tempting, and Level 1 does not ask for it, and the incoming's branch already
+   carries a measured failing set with the same shape as the target's.
+
+2. **`CodeEditor.tsx` and `FileViewer.tsx` are unions, not weavings.** The two sides added two
+   unrelated features to one component each (the Markdown layer; Find and the compare/split
+   panel), so each hunk keeps both members, both `addCommand` bindings and both state rows.
+   The one place a union would be a bug is the save key: the incoming's hunk registered
+   **⌘S twice** (its own line plus the merge base's), so the merged tree binds it once, through
+   the target's handler that also refreshes a Markdown table of contents. Two registrations run
+   the save twice, and a save that writes twice is a race on the file.
+
+3. **The target's second diff renderer is deleted, not kept beside the incoming's.** The
+   incoming moved `DiffView` out of `FileViewer.tsx` into `components/DiffView.tsx` and rewrote
+   it with a split layout, a shared mode store and `DiffLayoutSwitch`; `fork-extractions.test.mjs`
+   names that module as the fork's, and `AppShell.git-panel.test.mjs` asserts the Git view
+   imports it. Keeping the target's copy in the file viewer would have restored exactly the
+   second renderer the extraction exists to prevent, and the two would disagree about layout.
+   Checked first, because the choice is only safe if the target never evolved its copy: its
+   region is byte-identical to the merge base's except the `key={si}` on a collapsed-context
+   row, and the new module keys every mapped row.
+
+4. **Both image guards are composed in one element, instead of choosing a side.** The target's
+   `markdownImageAddress` (drops an empty address and a `data:` URL, renders nothing) and the
+   incoming's `usableImageSrc` (drops an empty, blank, null or absent src) fix the same bug from
+   two ends, and each is pinned by its own test — `lib/markdown.test.mjs` and
+   `lib/image-src.test.mjs`, the latter grepping this file for the guard call. Picking one side
+   would have failed the other's test for a reason no reader can see; the merged element runs
+   `markdownImageAddress(usableImageSrc(imageSrc) ?? undefined)` and draws nothing when the
+   address is empty. `MarkdownBody.tsx` ends up composing the same two by the same accident of
+   the merge, which is the consistency the guard's own doc asks for.
+
+5. **A test whose subject moved follows the move, and is widened — never deleted.** The target's
+   "a diff's rows carry keys" grepped `FileViewer.tsx`; the renderer now lives in
+   `DiffView.tsx`, so the assertion reads that file and covers **both** layouts (the unified
+   segment rows and the split grid's rows, hunk headers and gap bands). This is the failure mode
+   `fork-extractions.test.mjs` exists for, seen from the other side: a clean auto-merge that
+   leaves a source-shape guard looking at the file the code left. The rule is unchanged; the
+   coordinates are.
+
+6. **The auto-save assertions were settled per rule, not per side.** Both sides assert "no
+   auto-save of a pathless buffer" in a different shape — the target's reads the refs the
+   auto-save machine's `enabled` gate uses, the incoming's reads the pre-refactor locals — and
+   the merged tree has the target's refs and the incoming's `saveAsRef`. So the guard assertion
+   is the target's and the Cmd/S assertion is the incoming's, each with the sentence naming the
+   shape it reads. An all-or-nothing `--ours`/`--theirs` here would have left a green suite
+   asserting code that is not in the tree.
+
+7. **`package.json`'s `test:e2e` is a union, with the incoming's entry in its own position.**
+   The two sides added different e2e scripts; the merge keeps all 47 and puts
+   `sidebar-project-report` after `sidebar-fold`, where it sits on its branch, so the next merge
+   of the same region sees the same order.
+
+8. **The journals keep both sides whole, and the history marker is rewritten by hand.**
+   `PLAN.md`, `PROGRESS.md` and `BLOCKERS.md` each carry this merge's section on top, the
+   target's live sections, the incoming branch's own sections, and below the
+   `## History — earlier branches` marker the inherited notes. The marker's sentence names the
+   three sections above it, because a merge that inserts sections makes the old sentence — "the
+   section above is `wt/aimerge-openfilefolder`" — false. Its maintenance is manual on purpose:
+   the marker's job is to close the live sections, so anything pushed under it stops being live
+   work, and a merge has to read it to notice.
+
+---
+
 # DECISIONS — merged: `wt/aimerge-openfilefolder` into `fix/agent-stream-readiness-liveness`
 
 1. **`PROGRESS.md` keeps both journals, target's first, and the history marker names both.**
@@ -83,6 +156,102 @@
     repository's own commands literal.
 
 # DECISIONS
+
+## 2026-11-29 (later) — the reveal request, and the image with no target
+
+- **A reveal is a request, so it carries a token.** `revealLine` alone cannot express
+  "jump again": the tab already holds the line, the prop is unchanged, the viewer's
+  effect never re-runs. Trade-off: one more field on `Tab` and on `openFileTab`'s
+  input, and one more condition in a guard that is deliberately generous about
+  returning the same array (that identity is what keeps the shell from re-rendering).
+  The alternative — bumping `viewerRevision` to force a remount — was rejected: a
+  remount throws away an unsaved buffer's undo history for the sake of a scroll.
+- **A preview-first file switches to source for a line jump.** The alternatives were
+  mapping a source line to a rendered node inside the preview (a second, fragile
+  line↔node model, where the match text is not addressable), or leaving the reader at
+  the top with a comment that the preview has no lines — the behaviour this fix
+  replaces, which the user read as a broken click. Trade-off: a click changes the
+  reader's chosen mode; the switch is visible and the preview is one click away. The
+  outline's own jump keeps working in the preview, where a heading *is* an element.
+- **A reveal is not persisted.** `lib/workspace-state.ts` keeps `filePath`/`label` per
+  tab and `revealLine`/`revealToken` stay out of it on purpose: a cold start that
+  jumps to a line the reader clicked yesterday is a bug with extra steps.
+- **The empty-src rule is one helper, not three inline checks.** `lib/image-src.ts`
+  exists so the file panel's preview, the chat's markdown and the message galleries
+  cannot drift apart, and it answers `null` — React omits the attribute — rather than
+  dropping the element, so the alt text and the document's layout survive. A target is
+  not a cosmetic detail: `src=""` resolves to the page, so a chat that renders `![]()`
+  was making the browser download the app's own HTML into an image element.
+- **The match's column stays in the panel.** `Match` carries `column`/`matchText`, and
+  opening a result at its *line* plus a row flash is the news. Threading a column
+  through the panel's callback, `handleOpenFile`, `openFileTab`, `Tab` and the viewer
+  buys a tighter cursor position for five wider signatures, so the row is what flashes.
+
+## 2026-11-29 (later) — the panel's terminal tab, and the shell's render loop
+
+- **Three defences for one loop, not one.** The kind gate in `renderPanelGroupBody` is
+  the fix; the tab-state reducers refusing an address they do not recognise, and the
+  viewer reporting through a ref, are the same rule at the two other places that can
+  rebuild it. Trade-off: three places to read instead of one line. Chosen because every
+  one of them is a public seam — a new tab kind, a new panel surface, a new parent of
+  `FileViewer` — and the bug costs the whole page, not one panel.
+- **The tab list stays one list.** Files, terminals, artifacts, side chats and the Git
+  view keep travelling in one `Tab[]` because the strip, the drag order and persistence
+  are built on it; the *renderer* is what classifies. The alternative — separate lists
+  per kind — would touch the tab bar, the layout engine and the desktop workspace
+  restore for a display bug.
+- **`setTabDraft` bails on an identical buffer, not only on an unknown tab.** A viewer
+  that reports the words it already gave is saying nothing, and the only safe answer to
+  "nothing" is the same array. Cost: a caller that wanted a forced re-render from the
+  shell must go through a channel that changes something.
+- **The browser check is an e2e, not a unit test.** The failure is a render loop: a
+  source-shape test pins the shape, but only a load that restores a terminal tab
+  measures the frames. `e2e/panel-terminal-tab-loop.mjs` runs at desktop width, last in
+  the width's list, because it seeds `sessionStorage` and navigates on its own.
+
+## 2026-11-29 — the diff layout, compare, split editors and Find & Replace (`wt/vsc-jb-compare-find-split`)
+
+- **The diff layout is one app-wide store, not a per-tab choice.** Trade-off: a
+  reader who wants one file split and another unified cannot have it. Chosen
+  because the app shipped three diff surfaces that each remembered their own
+  layout, so the setting was a hint and the reader's fix was a click per tab.
+- **The compare baseline belongs to the shell, not the explorer.** The row menu and
+  the tab menu are two surfaces of one workflow; two states would be two answers to
+  "compare with what". The explorer applies the rename/delete rules through
+  `lib/file-compare-ui.ts` and hands the shell the result.
+- **A split moves a tab; it never copies it.** Two editors on one document would be
+  two unsaved drafts of one file with one save. The cost: no side-by-side view of
+  two halves of the same file, which a real diff view covers.
+- **`editorLayout` is the single record and `activeFileTabId` is a reader of it.**
+  Cheaper than touching every panel consumer, and it makes the derived value
+  unforgeable. `setActiveFileTabId` is a stable callback that only writes through
+  functional updates, so the existing dependency arrays cannot capture a stale one
+  (documented at the definition).
+- **Terminals and the Git view stay panel-level.** A terminal is one pty kept
+  mounted; the Git view is repository state. Both would be duplicated and killed by
+  a per-column model.
+- **`lib/text-search.ts` is the only matcher.** The route, the panel and the editor
+  widget ask it. A second matcher answers the same query twice, differently — the
+  regression this pins.
+- **The workspace replace refuses a dirty file by path, and the editor's widget
+  replaces the buffer.** The panel cannot see a draft, only the disk; writing the
+  file under an open buffer eats the draft. The refusal is listed by name, and the
+  open file's own widget is the way to replace in a draft.
+- **Case-insensitive replace keeps the source's shape** (`FOO`→`BAR`, `Foo`→`Bar`).
+  Trade-off: a reader who wants everything lowercase must ask case-sensitively.
+- **A glob pattern naming a folder excludes what is under it** (`node_modules`,
+  `dist/`). The literal reading (exclude a file named `dist`) is never what the
+  reader means.
+- **Truncation is always said** (`truncated`, `listingTruncated`, the decoration cap
+  in the widget). A partial answer presented as the whole answer is the failure mode
+  of every bounded search.
+- **The untracked `e2e/editor-find.mjs` draft was left alone** and its contract
+  rewritten as `components/workspace-search.test.mjs`. Adopting it would have meant
+  inventing two harness modules and a fixture for a widget shape this task did not
+  build, in an environment that cannot install vite or download Chromium.
+
+
+---
 
 ## 2026-11-28 — five UI fixes from the screenshots (wt/ui-enhancement)
 

@@ -7,6 +7,12 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { APP_PREF_KEYS, setPrefJson } from "@/lib/app-prefs";
 import { workspaceFileTabsMatchContext, type PersistedWorkspace } from "@/lib/workspace-state";
+import {
+  createEditorLayout,
+  layoutFromPersisted,
+  persistedEditorLayout,
+  type EditorLayout,
+} from "@/lib/editor-groups";
 import type { Tab } from "@/components/TabBar";
 
 interface UseDesktopWorkspaceTabsOptions {
@@ -20,6 +26,9 @@ interface UseDesktopWorkspaceTabsOptions {
   fileTabs: Tab[];
   activeFileTabId: string | null;
   rightPanelOpen: boolean;
+  /** The panel's editor groups: the columns, and what each one is showing. */
+  editorLayout: EditorLayout;
+  setEditorLayout: Dispatch<SetStateAction<EditorLayout>>;
   setFileTabs: Dispatch<SetStateAction<Tab[]>>;
   setActiveFileTabId: Dispatch<SetStateAction<string | null>>;
   setRightPanelOpen: Dispatch<SetStateAction<boolean>>;
@@ -27,7 +36,8 @@ interface UseDesktopWorkspaceTabsOptions {
 
 export function useDesktopWorkspaceTabs({
   desktopMode, initialSessionRestored, persistedWorkspace, sessionId, cwd, showPlaceholder,
-  fileTabs, activeFileTabId, rightPanelOpen, setFileTabs, setActiveFileTabId, setRightPanelOpen,
+  fileTabs, activeFileTabId, rightPanelOpen, editorLayout, setEditorLayout,
+  setFileTabs, setActiveFileTabId, setRightPanelOpen,
 }: UseDesktopWorkspaceTabsOptions) {
   const [workspaceHydrated, setWorkspaceHydrated] = useState(() => !desktopMode);
 
@@ -55,6 +65,21 @@ export function useDesktopWorkspaceTabs({
       }));
       setFileTabs(tabs);
       const activeId = persistedWorkspace.activeFileTabId;
+      // The columns come back with the tabs. A record from before the split, or one
+      // whose groups name tabs that are not being reopened, resolves to what the
+      // panel can actually show — never to a column with a tab no strip lists.
+      const restoredLayout = layoutFromPersisted(
+        {
+          groups: persistedWorkspace.editorGroups ?? [],
+          activeGroupId: persistedWorkspace.activeGroupId ?? "",
+          ratio: persistedWorkspace.splitRatio ?? 0.5,
+        },
+        tabs.map((tab) => tab.id),
+      ) ?? createEditorLayout(
+        tabs.map((tab) => tab.id),
+        activeId && tabs.some((tab) => tab.id === activeId) ? activeId : (tabs[0]?.id ?? null),
+      );
+      setEditorLayout(restoredLayout);
       setActiveFileTabId(
         activeId && tabs.some((tab) => tab.id === activeId)
           ? activeId
@@ -71,6 +96,7 @@ export function useDesktopWorkspaceTabs({
     sessionId,
     cwd,
     showPlaceholder,
+    setEditorLayout,
     setFileTabs,
     setActiveFileTabId,
     setRightPanelOpen,
@@ -90,6 +116,10 @@ export function useDesktopWorkspaceTabs({
       })),
       activeFileTabId,
       rightPanelOpen,
+      ...(() => {
+        const layout = persistedEditorLayout(editorLayout);
+        return { editorGroups: layout.groups, activeGroupId: layout.activeGroupId, splitRatio: layout.ratio };
+      })(),
     } satisfies PersistedWorkspace);
   }, [
     workspaceHydrated,
@@ -99,5 +129,6 @@ export function useDesktopWorkspaceTabs({
     fileTabs,
     activeFileTabId,
     rightPanelOpen,
+    editorLayout,
   ]);
 }

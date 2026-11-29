@@ -1,3 +1,38 @@
+# PLAN — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
+
+Base: `40fce743` on `fix/agent-stream-readiness-liveness`; the source is
+`wt/vsc-jb-compare-find-split` at `733a454e`, the two met at `c8468580`. Scope: bring in the
+incoming branch's four commits — one diff layout with a unified/split switch, Select for
+Compare, split editor groups, Find and Replace, workspace search — keeping every feature the
+target built since the merge base (the Markdown All in One layer, the auto-save machine, the
+perf work, the AI Merge refusals, the portalled-menu layer). The sections below are this
+merge; the journals keep the branches' own notes, and the earlier branches' notes stay below
+the history marker.
+
+## Acceptance criteria
+
+1. **The incoming's features arrive whole.** The diff view, the compare rules, the editor
+   groups, the search engine, the search route, the panel and the clients exist at the
+   merged tip with their tests. Status: implemented; `components/fork-extractions.test.mjs`
+   pins the six new engines by marker.
+2. **Nothing the target built since the base is reverted.** The Markdown layer's handle
+   (`runCommand`, `hasCommand`, `getSelectionRange`, `isMarkdown`), the ⌘S table-of-contents
+   hook, the auto-save machine's ref guards, the perf markers, the AI Merge refusals and the
+   portalled-menu layer all survive. Status: implemented; the CodeEditor and FileViewer
+   hunks are unions and the merged assertions read the target's shapes.
+3. **One implementation per job.** One diff renderer (`components/DiffView.tsx`) — the
+   target's copy inside `FileViewer.tsx` is removed, not kept beside it; one image-source rule
+   composed from both guards, not two components with two rules; one ⌘S command.
+   Status: implemented.
+4. **Every test that reads a merged file matches the merged file.** No assertion was weakened
+   to pass: the two auto-save assertions were chosen per rule against the code in the tree.
+   Status: implemented, verified by the focused suites.
+5. **Verification at the chosen level.** Level 1 — Routine: typecheck, lint, branding, and
+   the focused suites over the changed behaviour and its callers. Status: typecheck, lint and
+   branding verified; the focused suites are recorded in `PROGRESS.md`.
+
+---
+
 # PLAN — `wt/aimerge-openfilefolder`: AI Merge, the tab bar's `+`, Open Project/Folder
 
 Base: `289fa799` (the branch's own feature commit) on `main`. Scope: four areas the user
@@ -60,14 +95,91 @@ notes below the marker.
 
 No new menu surface, no new CSS sheet (fork rules: `app/native-theme.css` only), no second
 composer control, no upstream merge as a side effect.
+# PLAN — VS Code / JetBrains features on `wt/vsc-jb-compare-find-split`
+
+Branch `wt/vsc-jb-compare-find-split`, base `c8468580b7445ca8970919ec97f263ef20aa2acb`
+(merge-base with `main`: `ea16f269`). No new branch, no rebase, no push to a
+protected branch. **The sections far below this one belong to earlier merged tasks
+on this branch's history and are kept as-is.**
+
+## Acceptance criteria
+
+1. **Global diff display mode** — one app-wide `Unified`/`Split` choice, persisted,
+   read by every diff surface, open views change with it.
+   *Criterion:* every diff renderer reads the same store; a focused test covers
+   read / write / subscribe / resolve. — **verified**
+2. **Select for Compare / Compare With** — mark a file, compare it with another, a
+   real compare tab with a real label; identical, missing, binary, oversized, denied
+   and stale handled; rename and delete keep the mark honest. — **verified**
+3. **Split editors** — independent groups, each with its own active tab; tab
+   movement, split ratio, tab menus, persistence; a dirty buffer is never dropped
+   silently. — **verified**
+4. **Find and replace (JetBrains-inspired; MIT `jbsearch` as the model)** — floating
+   editor widget; workspace results; current-file and cross-workspace replace; case /
+   word / regex; include/exclude; navigation; large-workspace caps; a replacement
+   never writes under an unsaved buffer. — **verified**
+5. Integration, focused + broader tests, typecheck, lint, docs, commit, push, report
+   with limitations. — **done, except that no browser run happened**
+
+## Deliberate scope cuts
+
+- The untracked draft `e2e/editor-find.mjs` is left as it is: it targets Monaco's
+  `.find-widget`, needs a fixture and two harness modules that do not exist, and
+  needs a vite bundle + Chromium download that are not available here. Its static
+  assertions were rewritten as `components/workspace-search.test.mjs` in the repo's
+  own style instead of being adopted.
+- No second diff renderer, no second matcher, no per-tab diff layout, no tab copying
+  in a split — each is a rule in `docs/agents/editors-and-search.md`.
+
+# PLAN — a restored terminal tab stopped feeding the shell's renders (2026-11-29, later)
+
+Branch `wt/vsc-jb-compare-find-split`, base `9681fdc0` (the tip when the fix started).
+The report was the dev server's console: repeated `Maximum update depth exceeded`,
+attributed to `GitPanel.tsx:210` (`setRepos`) and to `AppShell.tsx:1173`
+(`handleFileDirtyChange`) called from `FileViewer.tsx:1231`.
+
+## Acceptance criteria for this fix
+
+1. **No render loop on a load that restores a terminal tab** — a browser that opens the
+   panel on a restored shell says nothing of the kind. — **verified** (Playwright: 6 loop
+   warnings at `9681fdc0`, 0 in the fixed tree), pinned by `e2e/panel-terminal-tab-loop.mjs`.
+   In the full dev E2E suite the new check is unreachable: that suite aborts earlier at
+   `e2e/run.mjs:419`, and it aborts at the same assertion (`run.mjs:418`) with this fix
+   stashed — pre-existing on the branch. See `BLOCKERS.md`.
+2. **A terminal tab is a shell, not a document** — the column shows no text viewer for its
+   folder, and the terminal stays mounted below the columns. — **verified** (the e2e's DOM
+   assertion, `components/AppShell.panel-body-kinds.test.mjs`).
+3. **The loop cannot be rebuilt from one call site** — an editor answer addressed to a tab
+   the shell has no file tab for, or carrying a value the tab already has, changes nothing;
+   the viewer's report does not re-fire on the parent's render. — **verified**
+   (`components/file-tab-state.test.mjs`, `AppShell.panel-body-kinds.test.mjs`).
+4. **The panel's editors, buffers, viewer state, Git view, search wiring and restore still
+   behave** — the focused suites (`file-tab-state`, `file-viewer-state`, `open-anything`,
+   `FileViewer.editor`, `FileViewer.diff-denied`, `git-panel`, `workspace-memory`,
+   `tab-session`, `terminal`, `terminal-plus`, `workspace-search`, `editor-groups`,
+   `text-search`) pass; `tsc --noEmit` clean; `npm run lint` clean. — **verified**
+
+## Out of scope for this fix
+
+- The Git panel's own reads. Its frames in the report are the same runaway flush: the panel
+  mounts once (`key={visibleProjectCwd}`), `useGitQuery` keys on values, `useGitEvents` on a
+  stream name, and nothing in it reads on a timer.
+- The ~34 unrelated failures this branch's unit suite already has (the composer fixture tests
+  and the MCP sign-in route). They fail identically at `9681fdc0`; nothing in the fix touches
+  those files.
+- A wider tab model. The panel's tab list stays one list — the strip, the drag order and the
+  desktop restore are built on it — and the column's renderer is what classifies a tab.
 
 
 ---
 
 ## History — earlier branches (inherited notes, not this task)
 
-Kept for provenance. The section above is `wt/aimerge-openfilefolder`; everything below
-was written by the branches this one was cut from and is labelled by them.
+Kept for provenance. The sections above are this merge
+(`wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`), the incoming
+branch's own plan (`wt/vsc-jb-compare-find-split`: the diff layout, Select for Compare,
+split editors, Find and Replace, workspace search) and `wt/aimerge-openfilefolder`;
+everything below was written by the branches these were cut from and is labelled by them.
 
 # PLAN — merged: `wt/ui-enhancement` into the stream readiness branch
 

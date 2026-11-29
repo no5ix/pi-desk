@@ -7,6 +7,14 @@ interface OpenFileTabInput {
   /** The mode the tab opens in: a diff, or the editor. */
   modeHint?: "diff" | "edit";
   page?: number;
+  /** Jump the viewer to this line (a workspace search result). */
+  revealLine?: number;
+  /**
+   * Which reveal request this is. A line is an instruction, and pressing the same
+   * result twice is a second instruction: without a token the tab already holds
+   * the line, the prop does not change, and the viewer never moves.
+   */
+  revealToken?: number;
   sourceSessionId?: string | null;
   /** Show the diff this session recorded, not the working tree's. */
   diffSessionId?: string | null;
@@ -30,6 +38,8 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       compareWith: input.compareWith,
       initialDisplayMode: input.modeHint,
       page: input.page,
+      revealLine: input.revealLine,
+      revealToken: input.revealToken,
       viewerState: input.modeHint ? {
         displayMode: input.modeHint,
         wrapLines: false,
@@ -45,11 +55,18 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
   );
   const sourceUnchanged = !sourceChanged;
   const pageChanged = existing.page !== input.page;
+  // A reveal is a request, not a description of the tab: a new token is news even
+  // when the line is the one the tab already carries, and the file is the one the
+  // reader is looking at. Swallowing it is how a search result stops answering.
+  const revealChanged = input.revealLine !== undefined
+    && (input.revealToken !== undefined
+      ? existing.revealToken !== input.revealToken
+      : existing.revealLine !== input.revealLine);
   const diffSourceChanged =
     (input.diffSessionId !== undefined && existing.diffSessionId !== input.diffSessionId)
     || (input.diffCommitSha !== undefined && existing.diffCommitSha !== input.diffCommitSha)
     || (input.compareWith !== undefined && existing.compareWith !== input.compareWith);
-  if (sourceUnchanged && !input.modeHint && !pageChanged && !diffSourceChanged) return tabs;
+  if (sourceUnchanged && !input.modeHint && !pageChanged && !diffSourceChanged && !revealChanged) return tabs;
 
   return tabs.map((tab) => {
     if (tab.id !== input.tabId) return tab;
@@ -73,6 +90,15 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
     if (pageChanged) {
       next.page = input.page;
       bumpRevision = true;
+    }
+    // A search result's line is an instruction, not a mode: the tab records it and
+    // the viewer scrolls to it. No revision bump — a tab does not remount for a
+    // jump, so a buffer the reader was typing keeps its undo history.
+    if (input.revealLine !== undefined) {
+      if (tab.revealLine !== input.revealLine) next.revealLine = input.revealLine;
+      if (input.revealToken !== undefined && tab.revealToken !== input.revealToken) {
+        next.revealToken = input.revealToken;
+      }
     }
     if (input.modeHint) {
       next.initialDisplayMode = input.modeHint;
@@ -101,4 +127,30 @@ export function saveFileViewerState(
   const next = [...tabs];
   next[index] = { ...next[index], viewerState };
   return next;
+}
+
+/**
+ * The editor's answer, addressed by tab id: the buffer, and whether it is unsaved.
+ *
+ * Both start from the same rule, and the rule is load-bearing: **an answer the list
+ * cannot use changes nothing** — no tab with that id, or the value the tab already
+ * carries.
+ * `tabs.map` is a brand new array on every call, so an answer addressed to an id the
+ * list does not hold — a viewer mounted for a terminal tab, whose `filePath` is the
+ * shell's cwd — hands the shell a new state on every render, and the render re-fires
+ * the answer. That is not a slow panel, it is React's "Maximum update depth exceeded"
+ * at one cycle per frame, which is what a restored terminal tab used to open.
+ */
+export function setTabDraft(tabs: Tab[], tabId: string, draft: string | null): Tab[] {
+  const current = tabs.find((tab) => tab.id === tabId);
+  if (!current || current.draft === draft) return tabs;
+  return tabs.map((tab) => (tab.id === tabId ? { ...tab, draft } : tab));
+}
+
+/** The dirty flag, kept on the tab so the tab bar says so and closing asks. A flag
+ *  the tab already carries is the same news, so it changes nothing. */
+export function setTabDirty(tabs: Tab[], tabId: string, dirty: boolean): Tab[] {
+  const current = tabs.find((tab) => tab.id === tabId);
+  if (!current || Boolean(current.dirty) === dirty) return tabs;
+  return tabs.map((tab) => (tab.id === tabId ? { ...tab, dirty } : tab));
 }

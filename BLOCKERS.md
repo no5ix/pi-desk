@@ -1,3 +1,39 @@
+# BLOCKERS — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
+
+- **The incoming branch's browser e2e is not measured by this merge (open).**
+  `e2e/workspace-search-reveal.mjs`, `e2e/sidebar-project-report.mjs` and the
+  `checkPanelTerminalTabLoop` step the incoming added inside `e2e/run.mjs` were not run here:
+  the incoming's own notes record the dev-mode suite aborting **before** the panel section on
+  its branch (`e2e/run.mjs:419`, the `test/E2E Model` label, count 0 — reproduced with the
+  branch's own files stashed, so it predates the fix), and `E2E_SERVER_MODE=start` needs a
+  production build, which is a Level 3 cost. What *is* verified here is the same behaviour at
+  the unit seam: the panel's tab-kind gate, the reveal-at-line contract, the search route, and
+  the project-report render (`components/AppShell.panel-body-kinds.test.mjs`,
+  `components/workspace-search.test.mjs`, `app/api/files/search/route.test.mjs`,
+  `components/SessionSidebar.projects-report.test.mjs`). CI runs the suite; the panel section
+  is where to look first if it is still red.
+- **An outside actor aborted the first merge in this checkout (resolved, recorded 2026-11-29).**
+  The merge reached the conflict state and, mid-resolution, `git reflog` recorded
+  `40fce743 HEAD@{0}: reset: moving to HEAD` — the markers disappeared and the conflicted files
+  returned to `HEAD`. VS Code's Git SCM is open on this working tree, and its *Abort Merge*
+  command is exactly this reset. Nothing of the merge survived that first pass; the second pass
+  resolved the same 9 hunks and staged each file as it was resolved. What it costs: a merge
+  driven in this checkout must stage files as it goes, and check `git status` before committing.
+- **The incoming's uncommitted files in its own worktree are not part of this merge (not a
+  defect).** `wt-vsc-jb-compare-find-split` carries an uncommitted `package-lock.json` and
+  `tsconfig.json`. A merge takes commits, not a checkout's working tree, so they stay where
+  they are; `npm ci` comparability for this merge is the **committed** lockfile, which did not
+  move.
+
+## Carried from the sections below, unchanged by this merge
+
+- The desktop halves of the native panels are still not exercised in a Tauri runtime, and the
+  web `Open File` path stays desktop-only by construction.
+- The dev-mode E2E suite's `test/E2E Model` assertion (the bullet above) and the
+  provider-credential / launcher-path test families the notes describe stay open.
+
+---
+
 # BLOCKERS — `wt/aimerge-openfilefolder`
 
 ## Desktop-only behaviour is not exercised in a Tauri runtime (open)
@@ -15,6 +51,47 @@ menu, the temp-file save, Open File outside a project, and the project row.
 writes only through a handle the user picked. So `Open File` is desktop-only by construction
 and disabled on web, and a web temp-file save in Safari/Firefox is a download. Pinned by
 `components/AppShell.open-anything.test.mjs` so the row cannot silently become clickable again.
+- **No open blocker for the terminal-tab render loop (2026-11-29, later).** Reproduced at
+  `9681fdc0` in a real browser (6 `Maximum update depth exceeded` warnings on a load that
+  restores a terminal tab), fixed, and measured at 0 in the fixed tree. The suite's
+  pre-existing failures are listed below and are unrelated to the files this fix touched.
+- **The dev E2E suite on this branch aborts before the panel checks (2026-11-29, later).**
+  `E2E_SERVER_MODE=dev node e2e/run.mjs` stops at `e2e/run.mjs:419` (`test/E2E Model` label,
+  count 0, expected 1). With this fix's source files and the `run.mjs` wiring stashed, the same
+  suite in the same worktree stops at `run.mjs:418` — the same assertion, one line earlier from
+  the added import — and clearing the shell's provider environment (`ANTHROPIC_*`, `PI_*`) does
+  not change it. So it is pre-existing on the branch, not this fix, and `E2E_SERVER_MODE=start`
+  needs a production build to compare with CI. Consequence: the suite's panel section,
+  including the new `e2e/panel-terminal-tab-loop.mjs` in-suite, has not been measured end to
+  end; the new check was measured on its own against a dev server (fails at `9681fdc0`, passes
+  here). No external decision is needed for this task's acceptance criteria.
+
+# BLOCKERS — `wt/vsc-jb-compare-find-split` (this task, 2026-11-29)
+
+No open blocker. The list below this line belongs to earlier merged tasks.
+
+- **Two delegate investigations failed / timed out** (an architecture map of the
+  search infrastructure and of the editor tab layer): tasks `da0f9a28…`,
+  `dff169a1…` exit 1; `d4e40485…`, `dc4eab88…` exit 143 after 1200 s.
+  Alternative taken: read the code directly (`AppShell`, `FileExplorer`,
+  `FileViewer`, `TabBar`, `CodeEditor`, `file-tab-state`, `workspace-state`,
+  `file-index`, the compare route). Every integration point used here came from
+  that reading. No external decision is needed.
+- **The full unit suite fails 38 tests on the base commit.** Reproduced on a
+  detached worktree of `c8468580` at `/tmp/wt-base-baseline` with the identical
+  command, Node and lockfile. The branch's failing-title set is identical
+  (composer / sidebar / port-scoping), so none of them belong to this work.
+- **`e2e/editor-find.mjs` cannot run here.** It imports
+  `lib/editor-find-layout.mjs` and `lib/editor-find-theme.mjs` (absent), reads
+  `e2e/editor-find.fixture.jsx` (absent), and needs a vite bundle in
+  `e2e/fixtures/node_modules` plus a Chromium download (unavailable). It measures
+  `.find-widget` (Monaco's widget) while this task's widget is `.editor-find`.
+  Left untouched as the user's draft; its static contract was rewritten as
+  `components/workspace-search.test.mjs`, and the gap is recorded in
+  `docs/agents/editors-and-search.md`.
+
+
+---
 
 # BLOCKERS
 
@@ -315,8 +392,11 @@ Monaco build's async suggest/worker wiring in this harness, not the app's editor
 ---
 ## History — earlier branches (inherited notes, not this task)
 
-Kept for provenance. The section above is `wt/aimerge-openfilefolder`; everything below
-was written by the branches this one was cut from and is labelled by them.
+Kept for provenance. The sections above are this merge
+(`wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`),
+`wt/vsc-jb-compare-find-split` (the diff layout, Select for Compare, split editors, Find and
+Replace, workspace search) and `wt/aimerge-openfilefolder`; everything below was written by
+the branches these were cut from and is labelled by them.
 
 # BLOCKERS
 
