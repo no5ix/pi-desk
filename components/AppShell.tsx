@@ -1702,6 +1702,11 @@ export function AppShell() {
     router.replace(`?cwd=${encodeURIComponent(cwd)}`, { scroll: false });
   }, [chatWorkspaceCwd, invalidateWorkspaceRestore, router, isMobile, newSessionWorkspaceKind]);
 
+  // The sidebar's project roots, kept for the shell's own pickers. The list is
+  // compared by content and the previous array is returned when nothing moved,
+  // so a report of the same projects is no news and schedules no render. (The
+  // sidebar keeps its reported list reference stable for the same reason; a
+  // new array on every render of either side is a render loop.)
   const handleProjectsChange = useCallback((projectRoots: string[]) => {
     setAvailableProjectRoots((previous) => (
       previous.length === projectRoots.length && previous.every((root, index) => root === projectRoots[index])
