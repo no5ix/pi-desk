@@ -278,6 +278,69 @@ const notices = await page.evaluate(() => window.__notices);
 assert.equal(notices.at(-1), "markdown.notice.noHeadings", "the command answered with its notice key");
 assert.equal(await buffer(), beforeNotice, "and the answer wrote nothing");
 
+// ── 8b. Two carets inside one word: the doubled range is the editor's problem ──
+// A command that works per caret emits one edit per caret, and two carets inside
+// the same token ask for the same range twice. Monaco answers that list with
+// `Overlapping ranges are not allowed!` (it sorts the ranges and throws when the
+// next starts before the previous ends), so the bridge has to hand over what the
+// pure model writes: the marks once. The carets are added the way a reader adds
+// them — Alt+click — and the command is the toolbar's own button.
+await page.evaluate(() => window.__set("double caret here\n"));
+await page.waitForTimeout(400);
+
+/** Click at a character of a visible line: `needle` plus `offset` characters in. */
+async function clickAt(needle, offset) {
+  const at = await page.evaluate(({ needle, offset }) => {
+    // A line is a run of token spans, and a caret splits a token, so the column is
+    // counted across the line's text nodes: the character a reader aims at is one
+    // position in the line, whatever span Monaco happens to have put it in.
+    const line = [...document.querySelectorAll(".view-line")]
+      .find((element) => (element.textContent ?? "").includes(needle));
+    if (!line) return null;
+    const column = (line.textContent ?? "").indexOf(needle) + offset;
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let seen = 0;
+    let node = walker.nextNode();
+    while (node) {
+      const length = node.textContent?.length ?? 0;
+      if (seen + length >= column) break;
+      seen += length;
+      node = walker.nextNode();
+    }
+    if (!node) return null;
+    const spot = document.createRange();
+    spot.setStart(node, column - seen);
+    spot.setEnd(node, column - seen);
+    const box = spot.getBoundingClientRect();
+    return { x: box.left, y: box.top + box.height / 2 };
+  }, { needle, offset });
+  assert.ok(at, `the editor shows a line with ${JSON.stringify(needle)}`);
+  await page.mouse.click(at.x + 1, at.y);
+  await page.waitForTimeout(120);
+}
+
+/** A second caret, the way a reader adds one: Alt+click. */
+async function addCursorAt(needle, offset) {
+  // The modifier is held around the click: Playwright's per-click `modifiers`
+  // reaches the page as a plain click, and Monaco only adds a cursor when the
+  // modifier is down while it reads the mouse event.
+  await page.keyboard.down("Alt");
+  await clickAt(needle, offset);
+  await page.keyboard.up("Alt");
+}
+
+await clickAt("double", 1);
+await addCursorAt("double", 5);
+assert.equal(await page.locator(".cursors-layer .cursor").count(), 2, "Alt+click added the second caret inside the same word");
+await page.locator(".markdown-toolbar-button").first().click();
+await page.waitForTimeout(350);
+const doubled = await buffer();
+assert.match(doubled, /\*\*double\*\* caret here/, `the word carries one pair of marks: ${JSON.stringify(doubled)}`);
+assert.equal(doubled.split("**").length - 1, 2, "and the second caret's edit over the same range wrote nothing extra");
+// The bridge focuses the editor, so both carets are visible again: the command
+// kept the reader's multi-cursor, it did not collapse it to one.
+assert.equal(await page.locator(".cursors-layer .cursor").count(), 2, "both carets are still carets");
+
 // ── 9. The feature is off means the keys are not registered ──────────────────
 await page.evaluate(() => {
   window.localStorage.setItem("pi-web:markdown-editing", JSON.stringify({ enabled: false }));
@@ -299,7 +362,7 @@ await page.evaluate(() => {
 await page.waitForTimeout(400);
 assert.ok((await page.locator(".markdown-toolbar-button").count()) > 0, "and the switch back on puts them all back");
 
-console.log("Markdown All in One: keys, buttons, paste, TOC, table, notices and the switches, in the editor.");
+console.log("Markdown All in One: keys, buttons, paste, TOC, table, notices, two carets in one word and the switches, in the editor.");
 await browser.close();
 server.close();
 

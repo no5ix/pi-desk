@@ -49,6 +49,16 @@ editor boundary is one small file with a structural interface.
   each undo as one move. The cursors are Monaco's own `Selection` instances — plain
   objects are rejected — so the bridge takes a `makeCursor` factory from the
   component that loaded Monaco, and `bridge.ts` never imports Monaco.
+- **The edit list Monaco receives is sorted and disjoint.** `executeEdits` sorts the
+  ranges itself and throws `Overlapping ranges are not allowed!` when the next one
+  starts before the previous ends. A command that works per caret emits one edit per
+  caret, so two carets inside the same word (Alt+click adds the second) ask for the
+  same range twice — a bold over them threw, and the whole command was lost. The one
+  rule lives in `document.ts`'s `normalizeEdits`: sort by start, keep the first of
+  any overlap, drop the rest — and `applyEdits` skips exactly the same pieces, so the
+  editor writes the text the pure tests assert on. The caret a dropped edit asked for
+  names a place in a document that never existed, so the bridge clamps the cursors
+  to the text the kept edits produce.
 - **A switch that is off means the key is not registered at all.** The registration
   effect is rebuilt on every settings change and disposes the whole set, so a
   disabled switch cannot leave a key behind and no Markdown command is in the
@@ -191,7 +201,11 @@ keys. The ids are stable: they are Monaco's action ids, and the palette shows th
 
 - `lib/editor/markdown/*.test.mjs` — the pure layer (205 tests): list editing,
   formatting toggles, slugify, headings, TOC, tables, the command layer against a
-  fake editor, the bridge against a fake Monaco, the chord translation.
+  fake editor, the bridge against a fake Monaco, the chord translation. The fake
+  Monaco enforces `executeEdits`' contract — it sorts the ranges, throws on the ones
+  that overlap, and returns the text it would write — so an edit list Monaco would
+  reject fails in `node --test`, not in the browser, and the bridge's own tests
+  assert that the text it hands over is `applyEdits`' text.
 - `components/MarkdownEditorIntegration.test.mjs` — the wiring: registration and its
   gates, the paste listener's capture phase, one-undo-step application, the save
   hook's order, the toolbar's mount and its notice, the settings section's mount,
@@ -202,7 +216,10 @@ keys. The ids are stable: they are Monaco's action ids, and the palette shows th
   `e2e/markdown-commands.fixture.jsx`) — the real Monaco: the row's buttons, Enter
   continuation and its prose hand-back, bold by key and by button with one undo
   step, the list switch, the TOC, the table, a DOM paste becoming a link, the
-  notice's words, the master switch. Two things the harness has to get right, both
+  notice's words, the master switch, and two carets inside one word bolded by the
+  toolbar (the second added with Alt+click held down — Playwright's per-click
+  `modifiers` arrives as a plain click, so the key is held around it), which is what
+  catches a doubled range reaching the real editor. Two things the harness has to get right, both
   pinned in that file:
   - the fixture bundles Monaco's stylesheet (`fixture.css`, linked next to the app's
     sheet) — with the CSS read as text, `.overflow-guard` loses its `position:

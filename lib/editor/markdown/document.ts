@@ -190,30 +190,69 @@ function lineOffsets(doc: MarkdownDocument): number[] {
   return offsets;
 }
 
+/** An edit lifted into offsets, which is what the two appliers compare. */
+interface OffsetEdit {
+  start: number;
+  end: number;
+  edit: TextEdit;
+}
+
 /**
- * Apply edits to the text, in document order.
- *
- * Overlapping edits are a bug in the command that produced them, and applying
- * them in order would corrupt the document, so they are refused: the last edit
- * in the list wins over the one it overlaps, which is what the commands never
- * do, and a command that produced an overlap loses one edit rather than writing
- * text over text.
+ * Every edit as an offset range, in document order. An edit whose end sits
+ * before its start is dropped: it names no range, and the appliers below would
+ * write the document backwards.
  */
-export function applyEdits(doc: MarkdownDocument, edits: readonly TextEdit[]): string {
-  const pieces: { start: number; end: number; text: string }[] = [];
+function offsetEdits(doc: MarkdownDocument, edits: readonly TextEdit[]): OffsetEdit[] {
+  const pieces: OffsetEdit[] = [];
   for (const edit of edits) {
     const start = offsetAt(doc, edit.range.start);
     const end = offsetAt(doc, edit.range.end);
     if (end < start) continue;
-    pieces.push({ start, end, text: edit.text });
+    pieces.push({ start, end, edit });
   }
   pieces.sort((a, b) => a.start - b.start || a.end - b.end);
+  return pieces;
+}
+
+/**
+ * The same edits in document order, with the ones that land inside an earlier
+ * one taken out.
+ *
+ * A command that works per caret produces one edit per caret, and two carets
+ * inside the same token ask for the same range twice (bold over one word with
+ * two cursors in it is the everyday case). Applying an edit over text an earlier
+ * edit already replaced would write text over text, so the earlier edit wins and
+ * the later one is dropped — a word gets its marks once, not twice.
+ *
+ * This is also the shape Monaco's `executeEdits` accepts: it sorts the list
+ * itself and throws `Overlapping ranges are not allowed!` when the next range
+ * starts before the previous one ends. The bridge normalizes with this function
+ * and `applyEdits` skips the same pieces, so the editor and the model always
+ * write the same text, and the tests that assert on `applyEdits` describe what
+ * the reader sees.
+ */
+export function normalizeEdits(doc: MarkdownDocument, edits: readonly TextEdit[]): TextEdit[] {
+  const kept: TextEdit[] = [];
+  let cursor = 0;
+  for (const piece of offsetEdits(doc, edits)) {
+    if (piece.start < cursor) continue;
+    kept.push(piece.edit);
+    cursor = piece.end;
+  }
+  return kept;
+}
+
+/**
+ * Apply edits to the text, in document order, dropping the ones that overlap an
+ * earlier edit (see `normalizeEdits`).
+ */
+export function applyEdits(doc: MarkdownDocument, edits: readonly TextEdit[]): string {
   const parts: string[] = [];
   let cursor = 0;
-  for (const piece of pieces) {
+  for (const piece of offsetEdits(doc, edits)) {
     if (piece.start < cursor) continue;
     parts.push(doc.text.slice(cursor, piece.start));
-    parts.push(piece.text);
+    parts.push(piece.edit.text);
     cursor = piece.end;
   }
   parts.push(doc.text.slice(cursor));

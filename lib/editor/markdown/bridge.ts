@@ -13,7 +13,7 @@
 
 import type { MarkdownCommand, MarkdownEditorBridge } from "./commands.ts";
 import { MARKDOWN_COMMANDS, runMarkdownCommand, runMarkdownPaste } from "./commands.ts";
-import { createDocument, type CommandResult, type CursorState } from "./document.ts";
+import { applyEdits, clampCursor, createDocument, normalizeEdits, type CommandResult, type CursorState } from "./document.ts";
 import type { MarkdownEditingSettings } from "./config.ts";
 import { chordsToKeybindings, type KeybindingApi } from "./keybindings.ts";
 
@@ -121,9 +121,24 @@ export function createMonacoBridge(
     document: () => createDocument(editor.getValue()),
     selections: () => fromMonacoSelections(editor.getSelections()),
     apply(result: CommandResult) {
-      const edits: MonacoEdit[] = result.edits.map((edit) => ({ range: toRange(edit.range), text: edit.text }));
-      const cursors = options.makeCursor
-        ? result.selections.map(options.makeCursor)
+      const doc = createDocument(editor.getValue());
+      // Monaco's `executeEdits` answers a list where one edit lands inside another
+      // with `Overlapping ranges are not allowed!`, and a command run over several
+      // carets produces exactly that the moment two carets sit in the same token
+      // (a bold over one word with two cursors inside it). Dropping the later edit
+      // is what the pure model does — the same rule, in `normalizeEdits` — so the
+      // editor writes the text the commands' own tests assert on.
+      const kept = normalizeEdits(doc, result.edits);
+      const edits: MonacoEdit[] = kept.map((edit) => ({ range: toRange(edit.range), text: edit.text }));
+      // A caret the dropped edit asked for names a place in a document that never
+      // existed, so the carets are put in the text the kept edits produce, where
+      // every one of them exists.
+      const written = kept.length === result.edits.length
+        ? null
+        : createDocument(applyEdits(doc, kept));
+      const makeCursor = options.makeCursor;
+      const cursors = makeCursor
+        ? result.selections.map((state) => makeCursor(written ? clampCursor(written, state) : state))
         : [];
       // One call, so one command is one undo step. The source names the layer, so
       // the editor's own change events say where a change came from.
