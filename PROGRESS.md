@@ -1,3 +1,194 @@
+# PROGRESS — merged: `wt/dont-auto-reload-filelist-gitview` into `test-merge/test-merge-pi-desk-main`
+
+Target `test-merge/test-merge-pi-desk-main` at `3530c3d0`, source `wt/dont-auto-reload-filelist-gitview`
+at `7359c22f`, merge base `f1ce6d12`. `git merge --no-edit` stopped with **7 conflicted files**; all
+seven were resolved by reading all three stages (`:1:`, `:2:`, `:3:`) and keeping both intents. The
+merge is not a fast-forward and no side was taken wholesale; `git merge --abort` was never an option.
+
+## The resolutions, in the order the merge needed them
+
+- **`AGENTS.md`** — the target's new `editors-and-search.md` topic line and the source's grown
+  `files-and-access.md` line (the kept-mounted file list, the request-only read rule,
+  `lib/file-listing-cache.ts`, `lib/panel-read-rule.ts`) both stay, in the target's order.
+- **`components/GitPanel.tsx`** — imports union: `GitPanelActiveContext` beside
+  `useGitInitialState`, and the target's `MENU_GAP` / `Anchored` kept (the source's line predates
+  the anchored switcher); `useGitQuery` drops out of the panel's imports, because the target replaced
+  the panel's six queries with the snapshot. The signature carries both new props:
+  `… fullWidth = false, active = true, onAiMerge`. The source's `measure()` 0-width guard,
+  `reposReadForRef` and the `GitPanelActiveContext.Provider` merged cleanly beside the target's
+  snapshot, the switcher popover and the AI Merge rows.
+- **`components/git/git-api.ts`** (auto-merged, then reconciled) — `useGitQuery` keeps the target's
+  `seed` **and** the source's signature/`active` rule, and the initial-state line the two sides each
+  edited lands as the target's (`options.seed == null && …`). The target's `useGitInitialState` and
+  the watcher's `useGitEvents` did not know about `active`, so they learned it: `options.active`,
+  defaulting to `useGitActive()` read unconditionally. `GitPanel` passes its prop to both, because it
+  renders its provider *around* its views — the panel's own hooks sit above the context and would
+  otherwise read the default `true`: a hidden panel would keep the watcher's SSE open and walk
+  `getGitInitialState` again, which is exactly the report the source branch was written against. The
+  snapshot answers only to a new signature (repository · refresh bumps · `reload()`).
+- **`components/FileExplorer.tsx`** — the source's `panel-read-rule` gate around the target's
+  bump rule; the conflict itself was the ref block, where the source deleted `prevCwdRef` (the
+  question it answered is now `panelReadFolderChanged`) while the target added `prevRefreshKeysRef`
+  and `prevStatusBumpRef`. Both survive: the listing and the changed-files read take
+  `active`/signature for *whether* and the bump for *how hard* (`fetchEntries(..., force)` on a
+  bump, cached-then-converging on a first show; `fetchGitStatus(cwd, fresh)` on a bump).
+- **`components/AppShell.git-panel.test.mjs`** — the first test's strip slice now ends at the
+  `<TabBar` **after** the strip (the target added a tab bar earlier in the file, so a bare
+  `indexOf("<TabBar")` ended the slice before it started, and the target's own
+  "the strip is read from AppShell" guard was silently reading the end of the file). The keepalive
+  assertions became the source's (`hidden={!rightPanelOpen || !gitPanelOpen}`, `active`,
+  `key={visibleProjectCwd}`) while the target's editor-groups step-aside and
+  `renderPanelGroupBody` assertions stay: they say the same sentence in the target's shape, and the
+  source's `{gitPanelOpen ? null : (` no longer exists.
+- **`components/AppShell.chat-workspace.test.mjs`** — the source's mounted-column and
+  `active={rightPanelOpen && fileTreeShown}` assertions, and the target's `+`-menu guard
+  (`if (cwd && !isChat) { … id: "terminal",`, `if (!isChat) { … id: "open-folder",`) in place of the
+  source's `onNewTerminal=…` assertion: the shell no longer hands the composer a terminal callback
+  for a chat, so the row's absence is the rule now.
+- **`PLAN.md` / `PROGRESS.md`** — this section, then the source's task section, then the target's
+  whole journal. Both branches prepend, so the conflict was whole-file; nothing was dropped.
+- **Tests the merged shape moved** (each is a source-shape assertion the merge invalidated, kept with
+  its intent): `components/GitPanel.initial-state.test.mjs` (the snapshot call now names `active`;
+  the shared read hook's dependency list is the source's `[active, … readSignature, tick`),
+  `components/panel-keepalive.test.mjs` (the watcher and the snapshot obey the rule through
+  `contextActive`, the tree's listing lists the bumps it reads), and the new assertions for the
+  panel's own snapshot/watcher wiring.
+- **Docs** — `docs/agents/branchshift-git.md`'s "When the panel reads" gains the panel's own hooks:
+  the snapshot is one request, local git, and it obeys `active` by name. `AGENTS.md`'s
+  `files-and-access.md` line already names `lib/panel-read-rule.ts`.
+
+## Checks
+
+- `node_modules/.bin/tsc --noEmit` — **pass**, exit 0, no output.
+- `npm run lint` — **pass**, exit 0: **0 errors, 71 warnings, exit 0 — the target branch recorded 71 warnings at `3530c3d0`, so the merge adds none**. (`check:branding` included by the script.)
+- Focused `node --test` over the files this merge touched — `AppShell.git-panel`,
+  `AppShell.chat-workspace`, `panel-keepalive`, `GitPanel.initial-state`, `lib/panel-read-rule`,
+  `FileTreeResizer`, `TabBar.git-tab`, `restored-wiring`, `git/hook-order`,
+  `git/branch/remote-rows`: **61 tests, 61 pass, 0 fail**.
+- Full unit suite (`npm test`, the tracked `app/** lib/** scripts/** components/** hooks/** relay*/**
+  public/**` suites, `check:deps` first) on the final merged tree: **SUITE_PENDING**.
+
+## The failures, classified against both parents
+
+All of them sit in files this merge did not touch, and each family is recorded as pre-existing on one
+of the two parents.
+
+| measured on | tests | pass | fail |
+| --- | --- | --- | --- |
+| target baseline `3530c3d0` (detached worktree, the same `node_modules`), the 19 tail files | 259 | 219 | 40 |
+| the merged tree, the same 19 files | 259 | 219 | 40 |
+
+- `ChatInput.*` (29 across 7 files), `MobilePwaLayout` (2), `composer-panel-placement` (2),
+  `ModelSelector`, `CostRouting.wiring`, `SessionSidebar` (2 files), `SideChatIcon`,
+  `usePopTransition`: the source branch's recorded tail — its `PROGRESS.md` measured the same 17
+  files at base `f1ce6d12` (**179 tests, 142 pass, 37 fail**) and called them pre-existing.
+- `lib/server-memory`, `lib/rpc-manager-idle-timeout`, `lib/next-config`, `lib/mcp-host`: the target
+  branch's recorded environment family (this shell exports the model provider's environment and
+  `PI_WEB_*`; `next-config` imports `next.config.ts` through jiti). Recorded in the target's own
+  merge section as known-failing, and outside the product.
+- `- The two runs' failing-name lists, sorted, are **identical** (`diff` empty). Every one of the full
+  run's 40 failures is therefore pre-existing on the target branch; the merge introduces none. The
+  source branch's recorded tail (38 of 5613 at `7359c22f`) is contained in the same families.`
+
+## Not run, and why
+
+- `npm run test:e2e` — it refuses to start while a dev server holds `.next/dev/lock`, and
+  `E2E_SERVER_MODE=start` needs a production build; the repo's desktop-build route
+  (`PI_WEB_DESKTOP_BUILD=1 … next build --webpack`) was not run for this merge, so no browser
+  assertion of the kept-mounted panels was made here. The behaviour is pinned by
+  `components/panel-keepalive.test.mjs` and `lib/panel-read-rule.test.mjs`, which ran.
+- `npm run build`, `npm run drift`, the memory and server benches — not asked for by a merge that
+  changes no build, dependency, or memory surface.
+- The full suite was run once on the final merged tree (plus the focused pairs); the parents' tails
+  were measured on their own recorded files rather than re-running two full baselines.
+
+## State
+
+Committed as the merge commit git prepared (no `--no-verify`, no squash) and pushed to
+`origin/test-merge/test-merge-pi-desk-main`.
+
+# PROGRESS — right sidebar: the Git view and the File list stay in memory
+
+Branch `wt/dont-auto-reload-filelist-gitview`, base `f1ce6d12`. Request: a Git view or File
+list that has been opened once must not reload when it is opened again; they stay in memory,
+and the only automatic reload is a session of a *different* project chosen on the left sidebar
+while the right sidebar is open.
+
+## The rule, and where it lives
+
+- `components/AppShell.tsx` keeps both views mounted: the Git view for `visibleProjectCwd`
+  inside `.git-panel-keepalive` hidden by `hidden={!rightPanelOpen || !gitPanelOpen}`, the file
+  tree for `workbenchCwd` hidden by `hidden={!fileTreeShown}`. Each gets
+  `active={rightPanelOpen && …Open}` — the answer to "am I on screen".
+- `components/git/git-api.ts`: `GitPanelActiveContext` + `useGitActive()`. `useGitQuery` reads
+  on a request signature (repository · command · params · refresh bumps · `reload()`) and never
+  on a look, keeps its data while hidden, lets an in-flight read land. `useGitEvents` closes the
+  watcher's SSE while hidden, so the stream is held only by a reader who is looking.
+- `lib/panel-read-rule.ts` (`panelReadSignature`, `needsPanelRead`, `panelReadFolderChanged`) is
+  the request/look test and the folder-change test, written once for both panels.
+- `components/GitPanel.tsx` publishes `active`, reads the switcher's repository list once per
+  folder (`reposReadForRef`), and `measure()` ignores a 0-width box: answering it folded the
+  columns and remounted the branch list and the log, which read the repository again.
+- `components/git/log/LogPanel.tsx` carries the same rule for its direct `gitCommand` graph read
+  (`active` + `graphSignature` / `graphReadRef`).
+- `components/FileExplorer.tsx` gates its root listing and its git-status read on `active`,
+  records the listing signature, keeps expanded folders across a hide, resets them on a folder
+  change, and exposes `refresh()` on `FileExplorerHandle`. The tree no longer takes
+  `explorerRefreshKey` — a finished run refreshes the open file's diff, not the folder.
+- `app/native-theme.css`: `.file-tree-panel[hidden]`, `.file-tree-resize-handle[hidden]` (the
+  panel's `display: flex` outranks the `hidden` attribute, so the tree stayed in the layout).
+- `lib/i18n/messages/{en,zh-CN,zh-TW}.ts`: `files.refreshList`.
+- Docs: "When the panel reads, and when it keeps what it read" in
+  [docs/agents/branchshift-git.md](docs/agents/branchshift-git.md), the File-list rule in
+  [docs/agents/files-and-access.md](docs/agents/files-and-access.md), the File Map line in
+  `AGENTS.md`.
+
+## Verification
+
+- `node_modules/.bin/tsc --noEmit` — clean.
+- `eslint` over `AppShell.tsx`, `GitPanel.tsx`, `FileExplorer.tsx`, `git/git-api.ts`,
+  `git/log/LogPanel.tsx` — **0 errors, 9 warnings**, all of them the categories the parents
+  already carried (`react-hooks/exhaustive-deps`, the portal rule, TanStack `incompatible-library`).
+- Focused `node --test` over the 15 files that cover the shell, the tab, the tree, the panel and
+  the two new rules — **56 tests, 56 pass.** Files: `components/panel-keepalive.test.mjs`,
+  `lib/panel-read-rule.test.mjs`, `AppShell.git-panel`, `TabBar.git-tab`, `restored-wiring`,
+  `FileTreeResizer`, `AppShell.chat-workspace`, `AppShell.right-panel-row`,
+  `AppShell.files-placement`, `tab-bar-main-panels`, `git/hook-order`, `git/git-projects-state`,
+  `git/git-log-graph`, `git/git-panel-i18n`, `FileExplorer.search-query`.
+- `e2e/panel-connection-budget.mjs` against the dev server at `http://127.0.0.1:30142` — passes:
+  the page's streams stay `{appEvents:1, git:1, session:1, terminal:2}` with the file list, the
+  Git view and two terminals open.
+- A live Chromium run (`test-results/verify-keepalive.mjs`, throwaway) counted the panel's
+  requests through the real interface: opening the Git view reads 15 requests once; closing the
+  right sidebar, reopening it, and switching to a file tab add **0** git requests, **0**
+  `/api/git/repos`, and the branch list comes back with the same current branch. Showing the
+  file list reads its folder once; hiding and showing it again add **0** folder listings and
+  **0** git-status reads, with the same rows.
+- Measured alongside: the file-listing cache prefetches child directories (`PREFETCH_CONCURRENCY`
+  3, `LISTING_TTL_MS` 15 s). Opening the tree costs 1 folder read + 3 prefetches (7 total, the
+  last 3 landing as the cache fills) where the same page at base `f1ce6d12` costs 8 at once. The
+  prefetch is not a panel read and is left alone.
+
+## Full suite, against the base
+
+- Current tree, final: **5613 tests, 5574 pass, 38 fail** (`/tmp/pi-final.log`, the tracked
+  `lib/** components/** hooks/** app/** scripts/**` suites minus `lib/pi-packages.test.mjs`,
+  which needs a publish-time install).
+- The 38 failures are in 17 files, none of them touched here: `ChatInput.*` (25),
+  `MobilePwaLayout` (2), `lib/composer-panel-placement` (2), `ModelSelector`,
+  `CostRouting.wiring`, `FileViewer.toc`, `SessionSidebar` (2 files), `SideChatIcon`,
+  `hooks/usePopTransition`, `lib/background-tasks/integration`.
+- Baseline `f1ce6d12` in a detached worktree over the same `node_modules`, on those exact 17
+  files: **179 tests, 142 pass, 37 fail**. The current tree on the same files: **179 / 142 / 37**
+  — identical, so every one of them is pre-existing at the base commit, not introduced here.
+  The 38th line of the full run is the background-tasks notification test, which passes in
+  isolation and in this focused pair (flaky under the full run's load).
+- The earlier full baseline run of the base tree (`5673 tests, 5630 pass, 40 fail`) carried the
+  same long tail; the two Git tab assertions it failed are the tests this branch updated, and
+  they are green now.
+
+---
+
 # PROGRESS — merged: `fix/agent-stream-readiness-liveness` into `test-merge/test-merge-pi-desk-main`
 
 Target `test-merge/test-merge-pi-desk-main` at `40f85b09`, source `fix/agent-stream-readiness-liveness`

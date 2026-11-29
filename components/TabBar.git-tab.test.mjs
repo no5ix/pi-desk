@@ -70,8 +70,10 @@ test("picking a tab is the panel's mutual exclusion, in both directions", async 
 
 test("switching to the Git tab and back does not read the repository again", async () => {
   const shell = await read("./AppShell.tsx");
-  assert.match(shell, /className="git-panel-keepalive" hidden=\{!gitPanelOpen\}/,
-    "the view is hidden, not unmounted, while another tab is shown");
+  assert.match(shell, /className="git-panel-keepalive" hidden=\{!rightPanelOpen \|\| !gitPanelOpen\}/,
+    "the view is hidden, not unmounted, while another tab is shown — and while the sidebar is closed");
+  assert.match(shell, /active=\{rightPanelOpen && gitPanelOpen\}/,
+    "and the kept view is told it is off screen, so a hidden view reads nothing");
   assert.match(shell, /<GitPanel\s*key=\{visibleProjectCwd\}/,
     "it is remounted only when the repository changes");
 });

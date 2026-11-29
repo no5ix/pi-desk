@@ -32,8 +32,8 @@ const commitPanel = await readFile(new URL("./git/commit/CommitPanel.tsx", impor
  */
 
 test("the panel's opening state is one request", () => {
-  assert.match(panel, /const snapshot = useGitInitialState\(target, \{ deps: \[refreshToken\] \}\);/,
-    "the state arrives as one snapshot, refreshed on the events stream and on the panel's own reload");
+  assert.match(panel, /const snapshot = useGitInitialState\(target, \{ deps: \[refreshToken\], active \}\);/,
+    "the state arrives as one snapshot, refreshed on the events stream and on the panel's own reload — and only while the view is on screen (components/panel-keepalive.test.mjs)");
   for (const command of ["getBranches", "getRemoteBranches", "getMergeState", "getRebaseState", "getCherryPickState", "getConflictFiles"]) {
     assert.ok(
       !new RegExp(`useGitQuery<[^>]*>\\(target, "${command}"`).test(panel),
@@ -97,6 +97,6 @@ test("the branch tree takes the panel's answer instead of asking twice", () => {
   assert.match(gitApi, /if \(options\.seed != null && !seededRef\.current\.has\(seedKey\)\) \{/, "once");
   assert.match(gitApi, /seededRef\.current\.add\(seedKey\);/, "and remembers it");
   const queryEffect = gitApi.slice(gitApi.indexOf("export function useGitQuery"), gitApi.indexOf("export function useGitInitialState"));
-  assert.match(queryEffect, /\[target\?\.cwd, target\?\.repoId, command, paramsKey, enabled, tick/,
-    "a refresh, a new target, or a new page of params reads git for real");
+  assert.match(queryEffect, /\[active, target\?\.cwd, target\?\.repoId, command, paramsKey, enabled, readSignature, tick/,
+    "a refresh, a new target, or a new page of params reads git for real — a view merely shown again does not");
 });

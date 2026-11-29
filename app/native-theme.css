@@ -791,6 +791,15 @@
   border-left: var(--hairline) solid var(--border);
 }
 
+/* The file list is kept mounted while its toggle is off, so that opening it again is a
+   look at the folders already listed and not a fresh read (`components/AppShell.tsx`).
+   `hidden` therefore has to beat the `display: flex` above, and the column's resize
+   handle hides with it. */
+.file-tree-panel[hidden],
+.file-tree-resize-handle[hidden] {
+  display: none;
+}
+
 /* Column resize handles between the three panes (desktop only).
    A 7px invisible hit area straddling the pane boundary; a thin 1px
    line tints on hover and darkens slightly while dragging. */

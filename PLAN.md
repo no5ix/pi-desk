@@ -1,3 +1,111 @@
+# PLAN — merged: `wt/dont-auto-reload-filelist-gitview` into `test-merge/test-merge-pi-desk-main`
+
+Target `test-merge/test-merge-pi-desk-main` at `3530c3d0`, source `wt/dont-auto-reload-filelist-gitview`
+at `7359c22f` ("fix: the right sidebar's Git view and File list stay in memory between opens"). The
+two met at `f1ce6d12` ("docs: define risk-based merge verification"): the target branch carries 47
+commits the source never saw (AI Merge and the composer's `+` menu, split editor groups, the one diff
+layout, workspace content search, the panel's one-request opening snapshot, the anchored repository
+switcher), and the source carries one commit the target never saw.
+
+Scope: keep the incoming rule — the right sidebar's Git view and file list stay in memory between
+opens, and a read is a request, not a look — on top of the target's shape of the same files.
+
+## Acceptance criteria
+
+1. **Implemented.** Every conflict keeps both branches' behaviour. The kept-mounted views and the
+   request-only read rule arrive together with the target's one-request snapshot, the AI Merge row,
+   the anchored repository switcher, the split editors and the content search; no side was taken
+   wholesale, and no conflict marker remains (`git diff --check` clean).
+2. **Implemented.** The read rule is **one** rule after the merge: a hidden view starts no read and
+   forgets nothing, and a view shown again re-reads nothing that its signature already answered.
+   That includes the target's own panel-level reads — the opening snapshot and the watcher stream —
+   which the incoming branch's context cannot reach, so they take `active` by name.
+3. **Implemented.** The tree's two read rules compose: the incoming signature gate (a look is not a
+   listing) and the target's bump rule (a refresh bump is a *forced* listing, a first show is a
+   cached one that a forced read then converges).
+4. **Implemented.** A finished run keeps its channel: `explorerRefreshKey` feeds `FileViewer`'s
+   `gitRefreshKey` and nothing in the tree; the reader's own refresh button (`files.refreshList`) is
+   the tree's way to ask for a read.
+5. **In progress → verified.** `tsc --noEmit`, `npm run lint`, the focused tests for every file this
+   merge touched, and the full unit suite classified against the tails both parents recorded.
+   Evidence and the classification in `PROGRESS.md`.
+6. **Pending.** The merge is committed with the message git prepared and pushed to
+   `origin/test-merge/test-merge-pi-desk-main`.
+
+## The seven conflicts, and what each became
+
+| File | Both sides wanted | Resolution |
+| --- | --- | --- |
+| `AGENTS.md` | target: the `editors-and-search.md` topic line; source: the `files-and-access.md` line grown with the kept-mounted rule and its two files | both lines, in the target's order |
+| `components/GitPanel.tsx` | target: `useGitInitialState`, the anchored switcher (`MENU_GAP`, `Anchored`), `onAiMerge`; source: `GitPanelActiveContext`, the `active` prop, the 0-width measure guard, the read-once repository list | union: both imports, both props (`… fullWidth = false, active = true, onAiMerge`), and the source's measure/repos guards kept next to the target's snapshot and menu code |
+| `components/FileExplorer.tsx` | target: `prevRefreshKeysRef` / `prevStatusBumpRef` (a bump is forced, a mount is cached) and the removal-free listing; source: `panel-read-rule` signature gate, `active`, `FileExplorerHandle.refresh()` | the source's gate around the target's bump rule; `prevCwdRef` goes away because `panelReadFolderChanged` answers the same question |
+| `components/AppShell.git-panel.test.mjs` | target: the tab-strip slice, the editor-groups step-aside block, `renderPanelGroupBody`; source: the keepalive's `hidden`/`active`/`key` and a `body` slice anchored on `{visibleProjectCwd ? (` | one test that reads the strip to the `<TabBar` **after** it, keeps the target's step-aside assertions, and adds the source's three keep-mounted assertions |
+| `components/AppShell.chat-workspace.test.mjs` | target: the `+`-menu chat guard assertions (a chat gets no terminal, folder, or outside-file row); source: the mounted explorer column and `active` on the tree, and its `onNewTerminal` assertion | the source's column and `active` assertions; the `onNewTerminal` assertion becomes the target's `+`-menu guard, because the shell no longer offers a terminal row to a chat at all |
+| `PLAN.md` / `PROGRESS.md` | both branches prepended their own task section to the same file | this section, then the source's section, then the target's whole history — nothing dropped |
+
+## Decisions the merge had to make
+
+- **The panel's own reads are above its own context.** `GitPanel` renders `GitPanelActiveContext`
+  *around* its views, so the context answers for `BranchSidebar`, `LogPanel` and `CommitPanel` — and
+  not for the panel itself. The source's commit closes the watcher stream while the view is hidden,
+  and the target's panel reads its opening snapshot and that stream. So `useGitEvents` and
+  `useGitInitialState` take `options.active`, defaulting to the context, and `GitPanel` hands them
+  its prop. The hook is called unconditionally (`const contextActive = useGitActive()`), because
+  `options.active ?? useGitActive()` is a conditional hook call and eslint says so.
+- **The snapshot gets the signature rule too.** `useGitInitialState` records the signature it
+  answered (repository · refresh bumps · `reload()`) so a panel that comes back on screen keeps the
+  snapshot it read: the target's one-request opening read, obeying the source's rule.
+- **The two FileExplorer rules stack, they do not compete.** The signature decides *whether* to
+  list; the bump decides *how*: a bump is `force`, a first show paints from the 15-second directory
+  cache and converges on a forced read in the same tick. The status read keeps the same split through
+  its `fresh` parameter. Both effects list `refreshKey`/`treeRefreshKey` in their dependency arrays
+  (the `refreshToken` string is those two joined) so `react-hooks/exhaustive-deps` sees the request
+  the effect reads.
+- **`useGitQuery` needed no decision** — it kept the target's `seed` (the snapshot answers once per
+  target + command + parameters) and the source's signature and `active` gating, and both survive
+  because they guard different things.
+
+# PLAN — the right sidebar's Git view and file list stay in memory
+
+Branch `wt/dont-auto-reload-filelist-gitview`, base `f1ce6d12` ("docs: define risk-based
+merge verification"). Sections below are earlier tasks on this branch, kept as history.
+
+The report, in the user's words: *"when i opened the right sidebar Git view or File list
+once, don't automatically reload it, they should stay in memory. only when the right
+sidebar is open and i switch to a session in a different project on the left sidebar, they
+should automatically reload"*
+
+What was happening:
+
+- The Git view was mounted on `visibleProjectCwd && rightPanelOpen`. Closing the right
+  sidebar unmounted it, so every open re-read the repository (branches, remotes, merge /
+  rebase / cherry-pick state, conflicts, the repository list, the 200-commit graph page).
+- The file list was mounted on `workbenchCwd && fileTreeShown`, so its toggle unmounted the
+  tree: the listing, the folders the reader opened and the changed-files list were gone, and
+  the remount forced a fresh root listing.
+- On top of that, every finished agent run bumped `explorerRefreshKey`, which forced the
+  root listing, the changed-files list and every open folder to re-read — a reload the
+  reader never asked for.
+
+## Acceptance criteria
+
+1. **Implemented.** Opening the Git view, the file list, or the right sidebar shows what
+   was already there. Neither view is unmounted by its own toggle, by a panel tab switch,
+   nor by closing the right sidebar.
+2. **Implemented.** A hidden view reads nothing: no git command, no directory listing, no
+   changed-files read, and no long-lived Git watcher stream. Data it already has is kept.
+3. **Implemented.** With the right sidebar open, choosing a session of a **different
+   project** in the left sidebar reloads both views (the repository / folder changed).
+   Nothing else reloads them by itself — not a finished run, not a tab switch, not an open.
+4. **Implemented.** The reader keeps a way to ask for a read: the Git panel's own refresh
+   buttons, and a new refresh button in the file list's toolbar (`files.refreshList`,
+   `FileExplorerHandle.refresh()`).
+5. **Implemented.** A finished run still refreshes the open file's diff
+   (`FileViewer`'s `gitRefreshKey`); only the tree leaves that channel.
+6. **In progress → verified.** Typecheck, lint, the focused unit tests, and the full unit
+   suite compared against the base commit `f1ce6d12` in the same tree. Evidence in
+   `PROGRESS.md`.
+
 # PLAN — merged: `wt/vsc-jb-compare-find-split` into `fix/agent-stream-readiness-liveness`
 
 Base: `40fce743` on `fix/agent-stream-readiness-liveness`; the source is

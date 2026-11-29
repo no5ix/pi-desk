@@ -32,10 +32,10 @@ const cssSection = css.slice(cssSectionStart);
 const cssRules = cssSection.replace(/\/\*[\s\S]*?\*\//g, "");
 
 test("the Git view has one way in: its tab in the panel's bar, not a second button", () => {
-  const strip = appShell.slice(
-    appShell.indexOf("className={`right-panel-tab-strip"),
-    appShell.indexOf("<FileTabs"),
-  );
+  const stripAt = appShell.indexOf("className={`right-panel-tab-strip");
+  // The strip and the tab bar it carries: the end anchor is the `<TabBar` **after** the
+  // strip, because the shell renders a tab bar earlier too (the editor group's own strip).
+  const strip = appShell.slice(stripAt, appShell.indexOf("<TabBar", stripAt));
   assert.ok(strip.length > 200, "the strip is read from AppShell");
   // The strip used to carry a bare Git glyph beside the file list's toggle, doing the
   // Git tab's job a few pixels away. One control per view: the tab is the way in.
@@ -52,15 +52,16 @@ test("the Git view has one way in: its tab in the panel's bar, not a second butt
   // The view names the region its control points at. The control moved into the panel's
   // tab strip (TabBar draws the tab), so what AppShell can be held to is the tab; the
   // region itself is the view's own promise, and it is checked where it is made.
-  assert.match(panel, /className="git-panel" id="git-panel" role="region"/,
-    "the view names itself for the panel's aria");
+  assert.match(panel, /className="git-panel" id="git-panel" role="region" aria-label=\{t\("gitPanel\.title"\)\}/,
+    "the view names itself for the panel's aria (the tab strip is TabBar's own row)");
 });
 
 test("a chat's panel has no Git tab, and no view", () => {
   assert.match(appShell, /const gitPanelTab: Tab \| null = visibleProjectCwd && !isChatWorkspaceActive/,
     "the tab is guarded by the project's cwd and the chat workspace flag");
-  const view = appShell.slice(appShell.indexOf("{visibleProjectCwd && rightPanelOpen ? ("));
-  assert.ok(view.length > 200, "the content area's branch is in AppShell");
+  const at = appShell.indexOf('<div className="git-panel-keepalive"');
+  const view = appShell.slice(appShell.lastIndexOf("{visibleProjectCwd ? (", at));
+  assert.ok(at > 0 && view.length > 200, "the content area's branch is in AppShell");
   assert.ok(/<GitPanel/.test(view.slice(0, 900)), "the view only renders for a project folder");
 });
 
@@ -69,16 +70,24 @@ test("opening the Git view takes the panel's content area, and gives it back", (
     "a shell is hidden while the Git view is on screen");
   assert.match(appShell, /active=\{rightPanelOpen && tab\.id === activeFileTabId && !gitPanelOpen\}/,
     "and a hidden shell is not told it is active — its xterm must not repaint under the view");
+  const at = appShell.indexOf('<div className="git-panel-keepalive"');
   const body = appShell.slice(
-    appShell.indexOf("{visibleProjectCwd && rightPanelOpen ? ("),
+    appShell.lastIndexOf("{visibleProjectCwd ? (", at),
     appShell.indexOf("{terminalTabs.map((tab) => ("),
   );
+  assert.ok(body.length > 1200, "the panel's content area is read from AppShell");
   assert.ok(/<GitPanel/.test(body.slice(0, 900)), "the Git view is the branch's first case");
-  // The view is not unmounted by its own toggle: closing the Git view inside an
-  // open sidebar hides it, so reopening is a look at the same read of the
-  // repository. Closing the sidebar is the boundary that starts a fresh read.
-  assert.match(body, /className="git-panel-keepalive" hidden=\{!gitPanelOpen\}/,
-    "the view is hidden, not unmounted, while its toggle is off");
+  // The view is kept mounted — across its own toggle **and** across the whole right
+  // sidebar. Both hide it, and hidden it reads nothing: opening it again is the same
+  // read of the repository, not a fresh one (the report: every open read git again).
+  assert.match(body, /className="git-panel-keepalive" hidden=\{!rightPanelOpen \|\| !gitPanelOpen\}/,
+    "the view is hidden, not unmounted, while its toggle or the sidebar is off");
+  assert.match(body, /active=\{rightPanelOpen && gitPanelOpen\}/,
+    "and the mounted view is told when it is off screen, so a hidden view reads nothing");
+  // The one automatic reload is the repository: a session of another project on the left
+  // sidebar is a new key, which remounts the view and reads that project.
+  assert.match(body, /key=\{visibleProjectCwd\}/,
+    "a project switch is the view's remount — the one automatic reload");
   assert.match(appShell, /className="editor-groups"[\s\S]*?hidden=\{gitPanelOpen \|\| terminalTabs\.some\(\(tab\) => tab\.id === activeFileTabId\)\}/,
     "the editors step aside as one block while the Git view (or a shell) is on screen");
   assert.match(appShell, /const renderPanelGroupBody = \(group: EditorGroup\) => \{[\s\S]*?className="session-chat-panel"[\s\S]*?className="right-panel-empty"/,
@@ -235,7 +244,8 @@ test("the panel's menus are the application's menu surface, and they behave", ()
 
 test("the columns split, and stack when the panel is too narrow for them", () => {
   assert.match(panel, /NARROW_BREAKPOINT/, "the width the split gives way at is named");
-  assert.match(panel, /clientWidth < NARROW_BREAKPOINT/, "measured on the panel's own box, not the window");
+  assert.match(panel, /host\.clientWidth/, "measured on the panel's own box, not the window");
+  assert.match(panel, /width < NARROW_BREAKPOINT/, "and compared to the named breakpoint");
   assert.match(panel, /ResizeObserver/, "and re-measured when the panel is dragged");
   assert.match(panel, /gridTemplateColumns: `\$\{split\}px 6px minmax\(0, 1fr\)`/,
     "the split is a grid column, so the log side cannot be squeezed to nothing");

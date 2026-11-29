@@ -67,10 +67,11 @@ test("chat composer and project picker cannot switch back into a project", () =>
 test("a chat with a folder shows that folder in the right panel, but never a terminal", () => {
   assert.match(source, /const chatFolderCwd = isChatWorkspaceActive && selectedSession\?\.chatFolder \? selectedSession\.cwd : null;/);
   assert.match(source, /const workbenchCwd = visibleProjectCwd \?\? chatFolderCwd;/);
-  assert.match(source, /\{workbenchCwd && fileTreeShown && \(/);
-  assert.match(source, /cwd=\{workbenchCwd\}\s*onOpenFile=\{handleOpenFile\}/);
-  // The `+` menu's rows are the chat's guard now: no terminal, no folder, no
-  // outside file — the chat's panel is offered nothing it would refuse.
+  assert.match(source, /\{workbenchCwd && \(/, "the panel's explorer column is the folder's, and stays mounted");
+  assert.match(source, /cwd=\{workbenchCwd\}\s*active=\{rightPanelOpen && fileTreeShown\}\s*onOpenFile=\{handleOpenFile\}/,
+    "a chat folder's tree is told when it is on screen, so a hidden tree lists nothing");
+  // No project, and no terminal row: the `+` menu's rows are the chat's guard, so the
+  // chat's panel is offered nothing it would refuse (no shell, no folder, no outside file).
   assert.match(source, /if \(cwd && !isChat\) \{[\s\S]*?id: "terminal",/);
   assert.match(source, /if \(!isChat\) \{[\s\S]*?id: "open-folder",/);
   // The composer's @ completion is off in chats, so the panel offers no @mention either.

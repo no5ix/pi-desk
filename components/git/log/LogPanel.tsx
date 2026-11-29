@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n } from "@/hooks/useI18n";
 import type { CommitNode, GraphData, GraphLayoutResult } from "@/lib/git/types";
-import { gitCommand, useGitMutation, useGitQuery, type GitTarget } from "../git-api";
+import { gitCommand, useGitActive, useGitMutation, useGitQuery, type GitTarget } from "../git-api";
 import {
   GitErrorLine,
   GitIconButton,
@@ -264,7 +264,19 @@ export function LogPanel({
 
   const paramsKey = JSON.stringify(params);
 
+  // The commit list is the panel's heaviest read (a 200-commit first page), so it obeys
+  // the panel's keep-in-memory rule: read it when the view is first shown, when the
+  // repository, the filters, the selected ref or a refresh moves it — never because the
+  // view was simply opened again. `useGitQuery` applies the same rule to the panel's
+  // named reads; the graph is read through `gitCommand`, so it carries the rule here.
+  const active = useGitActive();
+  const graphReadRef = useRef<string | null>(null);
+  const graphSignature = `${target.cwd}\u0000${target.repoId ?? ""}\u0000${paramsKey}\u0000${refreshToken}`;
+
   useEffect(() => {
+    if (!active) return;
+    if (graphReadRef.current === graphSignature) return;
+    graphReadRef.current = graphSignature;
     const request = ++requestRef.current;
     setLoading(true);
     setUnavailableRef(null);
@@ -290,7 +302,7 @@ export function LogPanel({
         setLoadError(cause instanceof Error ? cause.message : String(cause));
         setLoading(false);
       });
-  }, [target, paramsKey, refreshToken]);
+  }, [active, target, paramsKey, refreshToken, graphSignature]);
 
   const loadMore = async () => {
     if (loadingMore || !hasMore || snapshot == null) return;

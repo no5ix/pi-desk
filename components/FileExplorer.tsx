@@ -32,6 +32,7 @@ import {
 } from "./FileTreeMenu";
 import { getDesktopPlatform } from "@/lib/desktop-window";
 import { childDirectoriesOf, directoryCache } from "@/lib/file-listing-cache";
+import { needsPanelRead, panelReadFolderChanged, panelReadSignature } from "@/lib/panel-read-rule";
 import { fetchWithDeadline, isRequestTimeout, PANEL_READ_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import { perf } from "@/lib/perf-marks";
 import { revealLabelKey } from "@/lib/file-context-menu";
@@ -95,6 +96,14 @@ interface FileNode {
 
 interface Props {
   cwd: string;
+  /**
+   * Whether the list is on screen. The shell keeps the tree mounted while the right
+   * sidebar is closed and while its own toggle is off, so opening it again is a look at
+   * the folders that are already there: a hidden tree lists nothing, and showing it
+   * again is not a new listing. The reads are the first show, a `cwd` of another
+   * project, the hidden-entries switch and the tree's own refresh button.
+   */
+  active?: boolean;
   onOpenFile: (filePath: string, fileName: string, options?: OpenFileOptions) => void;
   refreshKey?: number;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
@@ -137,6 +146,13 @@ interface Props {
 
 export interface FileExplorerHandle {
   openUploadPicker: () => void;
+  /**
+   * Read the tree again — the reader's own refresh, the one that replaces the automatic
+   * reload the panel used to do on every finished run. It bumps the tree's refresh key,
+   * so the root, the changed-files list and every open folder re-list; a collapsed
+   * folder stays collapsed and reads when it next opens.
+   */
+  refresh: () => void;
 }
 
 type UploadPhase = "idle" | "checking" | "uploading";
@@ -1041,6 +1057,7 @@ function ChangesViewToggleIcon({ mode }: { mode: ChangesViewMode }) {
 
 export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileExplorer({
   cwd,
+  active = true,
   onOpenFile,
   refreshKey,
   onAtMention,
@@ -1112,7 +1129,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [searchError, setSearchError] = useState(false);
   const [searchExpanded, setSearchExpanded] = useState<Set<string>>(new Set());
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const prevCwdRef = useRef<string | null>(null);
   /** The last refresh bumps the tree answered: a bump is a refresh, a mount is not. */
   const prevRefreshKeysRef = useRef<string>(`${refreshKey}|${treeRefreshKey}`);
   /** The same, for the git status read. */
@@ -1644,6 +1660,9 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     openUploadPicker() {
       if (!uploadBusy) uploadInputRef.current?.click();
     },
+    refresh() {
+      setTreeRefreshKey((key) => key + 1);
+    },
   }), [uploadBusy]);
 
   useEffect(() => {
@@ -1652,9 +1671,22 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   useEffect(() => () => onUploadBusyChange?.(false), [onUploadBusyChange]);
 
+  // The root listing, with the panel's keep-in-memory rule (the tree is kept mounted by
+  // `components/AppShell.tsx`). It lists when the tree is first shown, when its folder
+  // changes — a session of a different project on the left sidebar, with the panel open
+  // — when the hidden-entries switch moves, and on the tree's own refresh. A hidden tree
+  // lists nothing, and showing a listed tree again is not a listing: that was the
+  // report, that every open of the file list read the folder from disk again.
+  const listedSignatureRef = useRef<string | null>(null);
   useEffect(() => {
-    const cwdChanged = prevCwdRef.current !== cwd;
-    prevCwdRef.current = cwd;
+    if (!active) return;
+    const asked = { cwd, variant: showHidden ? "generated" : "plain", token: refreshToken };
+    if (!needsPanelRead(listedSignatureRef.current, asked)) {
+      // Nothing asked for a new listing: the folders already on screen are the answer.
+      return;
+    }
+    const cwdChanged = panelReadFolderChanged(listedSignatureRef.current, cwd);
+    listedSignatureRef.current = panelReadSignature(asked);
 
     // Reset expanded state only when cwd changes, not on refreshKey bumps
     if (cwdChanged) {
@@ -1716,9 +1748,20 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     fetchEntries(cwd, showHidden, false, { deadlineMessage }).then(apply, fail);
     void fetchEntries(cwd, showHidden, true, { deadlineMessage }).then(apply, () => undefined);
     return () => { cancelled = true; };
-  }, [cwd, refreshKey, treeRefreshKey, showHidden, t]);
+    // `refreshToken` is the two bumps joined, so it names them; they are listed so the
+    // rule sees the request the effect reads (`bumped` compares the pair).
+  }, [active, cwd, refreshKey, treeRefreshKey, refreshToken, showHidden, t]);
 
+  // The changed-files list follows the same rule: it is read with the tree, not every
+  // time the tree is looked at. The tree's refresh button moves `refreshToken`, and a
+  // file the tree itself wrote invalidates its directory, so the list is never stale in
+  // a way the reader caused.
+  const gitStatusSignatureRef = useRef<string | null>(null);
   useEffect(() => {
+    if (!active) return;
+    const asked = { cwd, token: refreshToken };
+    if (!needsPanelRead(gitStatusSignatureRef.current, asked)) return;
+    gitStatusSignatureRef.current = panelReadSignature(asked);
     let cancelled = false;
     // A refresh bump is a fresh look; a mount takes the status the server read a
     // moment ago. Two panels that open in one tick — the tree and the topbar —
@@ -1740,7 +1783,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         }
       });
     return () => { cancelled = true; };
-  }, [cwd, refreshKey, treeRefreshKey]);
+    // The same pair of bumps the `fresh` flag above compares.
+  }, [active, cwd, refreshKey, treeRefreshKey, refreshToken]);
 
   useEffect(() => {
     onChangesCountChange?.(gitFiles.length);

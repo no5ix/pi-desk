@@ -461,6 +461,11 @@ export function AppShell() {
   const handleSearchTargetHandled = useCallback((target: { sessionId: string; entryId: string }) => {
     setSearchTarget((current) => current === target ? null : current);
   }, []);
+  // A finished run's signal to the file tabs: a diff a run moved re-reads. The file list
+  // is deliberately **not** on this channel any more — the report was that opening the
+  // Git view or the file list read them again by themselves, so the tree keeps what it
+  // listed and answers only its folder, its switches and its own refresh button
+  // (components/FileExplorer.tsx).
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   // The panel's Git view: one open flag, and the view itself owns its three levels
   // (components/GitPanel.tsx). Nothing is read while it is closed — the view reads on
@@ -5086,17 +5091,21 @@ export function AppShell() {
         {/* Only the active viewer is mounted. Lightweight per-tab state is restored on activation. */}
         <div ref={panelBodyRef} className="right-panel-body" style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden", paddingBottom: "env(safe-area-inset-bottom)" }}>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-          {/* The Git view stays mounted for as long as the right sidebar is open, and
-              hides when its own toggle is off. Closing the Git view and opening it
-              again is a look at the same repository, not a reason to read it from
-              disk again — the panel's refresh buttons and the git event stream are
-              what move its data. Closing the whole sidebar is the boundary: the next
-              open starts from a fresh read. */}
-          {visibleProjectCwd && rightPanelOpen ? (
-            <div className="git-panel-keepalive" hidden={!gitPanelOpen}>
+          {/* The Git view is kept mounted: opening it is a look at the repository it
+              already read, not a fresh read from disk. It hides when the whole right
+              sidebar closes as well as when its own tab is off, and while hidden it
+              reads nothing — its queries, its repository list and its watcher stream are
+              quiet (the `active` prop, `GitPanelActiveContext`). The one thing that
+              restarts it is the repository: a session of another project on the left
+              sidebar hands it a new `cwd`, and the key remounts it, so a project switch
+              with the sidebar open reloads it. The panel's refresh buttons and the git
+              event stream are what move its data while it stays on the same project. */}
+          {visibleProjectCwd ? (
+            <div className="git-panel-keepalive" hidden={!rightPanelOpen || !gitPanelOpen}>
               <GitPanel
                 key={visibleProjectCwd}
                 cwd={visibleProjectCwd}
+                active={rightPanelOpen && gitPanelOpen}
                 projects={appProjectList.length ? appProjectList : undefined}
                 onOpenFile={handleGitPanelOpenFile}
                 onOpenFileGitDiff={handleGitPanelOpenFileDiff}
@@ -5173,19 +5182,30 @@ export function AppShell() {
         </div>
       
         {/* Explorer column — always-on project file tree */}
-          {workbenchCwd && fileTreeShown && (
+          {/* The file list is kept mounted by the same rule as the Git view: opening it
+              again shows the tree that is already there (its folders, its expanded rows,
+              its changed-files list) instead of listing the folder from disk. Hidden, it
+              reads nothing; a `cwd` of another project — a session of a different
+              project on the left sidebar, with the panel open — is what reloads it, and
+              so is its own refresh button. The column is gated on the folder only, and
+              its toggle hides it with `hidden`, so the tree is not remounted between
+              toggles. It stays mounted while the right sidebar is closed too, so the Git
+              tab's changed-file badge it feeds also keeps its number. */}
+          {workbenchCwd && (
             <>
               <div
                 {...fileTreeResizer.separatorProps}
                 aria-controls="file-tree-panel"
                 className={`panel-resize-handle file-tree-resize-handle${fileTreeResizer.isResizing ? " is-resizing" : ""}`}
                 data-resize-handle="file-tree"
+                hidden={!fileTreeShown}
                 title={`${translate("layout.resizeFileTree")}: ${translate("layout.resizeHint")}`}
               />
               <div
                 ref={fileTreeResizer.panelRef}
                 id="file-tree-panel"
                 className="file-tree-panel"
+                hidden={!fileTreeShown}
                 style={{ "--file-tree-width": `${fileTreeResizer.width}px` } as React.CSSProperties}
               >
               <div className="context-panel-files-toolbar">
@@ -5251,6 +5271,17 @@ export function AppShell() {
                 )}
                 <button
                   type="button"
+                  onClick={() => fileExplorerRef.current?.refresh()}
+                  title={translate("files.refreshList")}
+                  aria-label={translate("files.refreshList")}
+                  className="context-panel-files-action"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6V5.4H10.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
                   onClick={() => fileExplorerRef.current?.openUploadPicker()}
                   disabled={explorerUploadBusy}
                   title={translate("sidebar.uploadFilesTitle")}
@@ -5274,8 +5305,8 @@ export function AppShell() {
                 <FileExplorer
                   ref={fileExplorerRef}
                   cwd={workbenchCwd}
+                  active={rightPanelOpen && fileTreeShown}
                   onOpenFile={handleOpenFile}
-                  refreshKey={explorerRefreshKey}
                   onAtMention={isChatWorkspaceActive ? undefined : handleAtMention}
                   onAtMentions={isChatWorkspaceActive ? undefined : handleAtMentions}
                   onUploadBusyChange={setExplorerUploadBusy}
