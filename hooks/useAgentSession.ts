@@ -17,7 +17,7 @@ import { attachmentAwareTitle, splitAttachedFiles } from "@/lib/chat-attachments
 import { isPromptRejectedError, sendAgentCommand } from "@/lib/agent-client";
 import { mergeComposerQueueSnapshot, type ComposerQueueActionResult, type PendingComposerMessage } from "@/lib/composer-queue-types";
 import { sampleClientMemory } from "@/lib/client-memory";
-import { fetchWithRetry } from "@/lib/fetch-timeout";
+import { fetchWithRetry, fetchWithDeadline, isRequestTimeout, STOP_REQUEST_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import type { ModelScopeWarning } from "@/lib/model-scope-warnings";
 import { rememberScrollPosition, sessionScrollTops } from "@/lib/scroll-memory";
 import {
@@ -42,6 +42,7 @@ import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
 import { CODEMODE_TOOL_NAME, getCodemodeProgress } from "@/lib/codemode-view";
 import { updateExtensionWidgets } from "@/lib/extension-widgets";
 import { bareMcpOpensSettings } from "@/lib/mcp-command";
+import { bgTasksCommandOpensPanel } from "@/lib/background-tasks/command";
 import type { SettingsSection } from "@/lib/settings-navigation";
 import type { CacheWarmingInfo, ExtensionStatusItem, LeafChangeOptions, RoutedModelInfo } from "@/lib/types";
 import {
@@ -213,7 +214,12 @@ export interface SlashCommandInfo {
 
 export type BuiltinSlashCommandResult =
   | { handled: false }
-  | { handled: true; message?: string; error?: string; action?: "openSessionStats" | "openSettings" | "openSideChat" };
+  | {
+    handled: true;
+    message?: string;
+    error?: string;
+    action?: "openSessionStats" | "openSettings" | "openSideChat" | "openBackgroundTasks";
+  };
 
 /** How a run ended, for completion feedback: `aborted` when it was stopped rather than finished. */
 export interface AgentEndInfo {
@@ -253,6 +259,14 @@ export interface UseAgentSessionOptions {
     loader: ((kind: "system" | "tools" | "mcp") => Promise<void>) | null,
   ) => void;
   onSessionStatsPanelOpen?: () => void;
+  /**
+   * Opens the header's background-tasks card.
+   *
+   * `pi-background-tasks` registers `/bg-tasks` to open its task manager, a terminal component;
+   * this is the app's surface for the same thing, so the command opens the card (see
+   * `lib/background-tasks/command.ts` for when the command belongs to it).
+   */
+  onOpenBackgroundTasks?: () => void;
   /** Opens Settings on a section; a bare `/mcp` the built-in MCP extension owns opens Settings › MCP. */
   onOpenSettings?: (section: SettingsSection) => void;
   setToolPreset?: (preset: ToolPreset) => void;
@@ -421,6 +435,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
     session, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
     modelsRefreshKey, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
+    onOpenBackgroundTasks,
     onOpenSettings, chatWorkspace = false, loadedWindow,
   } = opts;
   const { t } = useI18n();
@@ -1324,11 +1339,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const loadSlashCommands = useCallback(async () => (await requestSlashCommands()) ?? [], [requestSlashCommands]);
 
-  // The list a bare /mcp is decided by: the request under way (the palette starts
+  // The list a composer command is decided by: the request under way (the palette starts
   // one as "/mcp" is typed, often still unanswered at Enter), else the list already
   // loaded, else a new request. Null when it cannot be read: guessing would either
   // swallow another extension's /mcp or send one Settings should have taken.
-  const slashCommandsForMcp = useCallback(async (): Promise<SlashCommandInfo[] | null> => {
+  const slashCommandsForCommand = useCallback(async (): Promise<SlashCommandInfo[] | null> => {
     const pending = slashCommandsLoadRef.current;
     const known = slashCommandsRef.current;
     if (!pending && known.length > 0) return known;
@@ -2372,11 +2387,33 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return;
     }
     try {
-      await sendAgentCommand(sid, { type: "abort" });
+      // Stop is the one command whose answer depends on a run that may be stuck: a run in
+      // `waiting_model` with the stall abort disabled unwinds when the provider answers, which
+      // can be minutes or never. Asked without a deadline, the request sits in the browser's
+      // small connection pool until the page goes away, where the browser cancels it and WebKit
+      // rejects with `Canceled` — the dev overlay's `Runtime Canceled`, and one of the six
+      // connections held for the whole stall. The deadline gives the connection back and says
+      // what is true: the app asked, and the run has not answered.
+      const response = await fetchWithDeadline(
+        `/api/agent/${encodeURIComponent(sid)}`,
+        STOP_REQUEST_TIMEOUT_MS,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "abort" }),
+        },
+        { message: t("chat.stopStalled") },
+      );
+      const body = (await response.json().catch(() => ({}) as unknown)) as { error?: string };
+      if (!response.ok || body.error) throw new Error(body.error ?? `HTTP ${response.status}`);
     } catch (e) {
       console.error("Failed to abort:", e);
+      addNotice({
+        type: "warning",
+        message: isRequestTimeout(e) ? t("chat.stopStalled") : t("chat.stopFailed"),
+      });
     }
-  }, []);
+  }, [addNotice, t]);
 
   const { handleAbortRetry, handleSetAutomation } = useSessionAutomationActions<AgentStateResponse>({
     sessionIdRef, setAutomation, addNotice, resync: syncLiveModel,
@@ -2790,10 +2827,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           // onSend leaves no "/mcp" bubble and no sidebar row for a new chat; a
           // streaming run is not touched.
           if (args || !onOpenSettings) return { handled: false };
-          const commands = await slashCommandsForMcp();
+          const commands = await slashCommandsForCommand();
           if (!commands || !bareMcpOpensSettings(commands)) return { handled: false };
           onOpenSettings("mcp");
           return complete({ handled: true, action: "openSettings" });
+        }
+
+        case "bg-tasks": {
+          // The extension's `/bg-tasks` opens its task manager, which is a TUI component: sent
+          // here it draws its rows as text in the chat. The app has the same surface as the
+          // header's card, fed by the extension's own host frames, so the command opens that —
+          // and only when the extension owns the command (`lib/background-tasks/command.ts`): a
+          // prompt template named `bg-tasks` expands, and another extension's command of the same
+          // name belongs to its owner. No pi-web-only field is asked of the extension.
+          const commands = await slashCommandsForCommand();
+          if (!commands || !bgTasksCommandOpensPanel(`/${commandName}${args ? ` ${args}` : ""}`, commands)) {
+            return { handled: false };
+          }
+          onOpenBackgroundTasks?.();
+          return complete({ handled: true, action: "openBackgroundTasks" });
         }
 
         case "copy": {
@@ -2836,7 +2888,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       if (commandName === "compact") setIsCompacting(false);
     }
-  }, [activeLeafId, addNotice, reportCompactFailure, ensureNewSession, startSideChat, isCompacting, loadModels, loadSession, loadSlashCommands, loadTools, promoteNewSession, onOpenSettings, onSessionForked, onSessionStatsPanelOpen, slashCommandsForMcp, setAutomation, setCompactNotice]);
+  }, [activeLeafId, addNotice, reportCompactFailure, ensureNewSession, startSideChat, isCompacting, loadModels, loadSession, loadSlashCommands, loadTools, promoteNewSession, onOpenSettings, onSessionForked, onSessionStatsPanelOpen, slashCommandsForCommand, setAutomation, setCompactNotice]);
 
   // Let AgentSession.prompt decide atomically whether to queue against the
   // current run or start a new turn if it settled while the request was in

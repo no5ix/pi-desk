@@ -18,41 +18,44 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { subscribeAppEvent } from "@/lib/app-events/bus";
+import {
+  projectCounts as projectCountsOf,
+  runningBySession as runningBySessionOf,
+  runningCountsFromSessions as toCounts,
+  type BackgroundTasksRunningCounts as RunningCounts,
+} from "@/lib/background-tasks/running-view";
+import { fetchWithDeadline, PANEL_READ_TIMEOUT_MS } from "@/lib/fetch-timeout";
 
 interface RunningFrame {
   type?: string;
-  sessions?: Record<string, { running?: number; unseenFailed?: number }>;
-}
-
-/** What the extensions report per conversation: running tasks and unacknowledged failures. */
-interface RunningCounts {
-  running: number;
-  unseenFailed: number;
-}
-
-function toCounts(sessions: RunningFrame["sessions"]): Record<string, RunningCounts> {
-  const counts: Record<string, RunningCounts> = {};
-  for (const [sessionId, entry] of Object.entries(sessions ?? {})) {
-    const running = Number(entry?.running ?? 0) || 0;
-    const unseenFailed = Number(entry?.unseenFailed ?? 0) || 0;
-    if (running > 0 || unseenFailed > 0) counts[sessionId] = { running, unseenFailed };
-  }
-  return counts;
+  sessions?: Record<string, { running?: number; unseenFailed?: number; cwd?: string | null }>;
 }
 
 export function useBackgroundTasksRunning(): {
-  /** `{ sessionId: { running, unseenFailed } }`, only for conversations with news. */
+  /** `{ sessionId: { running, unseenFailed, cwd } }`, only for conversations with news. */
   counts: Record<string, RunningCounts>;
   /** The same numbers for the sidebar's rows: `{ sessionId: runningCount }`. */
   runningBySession: Record<string, number>;
   runningIn: (sessionId: string | null | undefined) => number;
   unseenFailedIn: (sessionId: string | null | undefined) => number;
+  /**
+   * The project's numbers: the sum over every live conversation of one folder.
+   *
+   * The title row's chip is a control of the project — it is on screen in a fresh composer, in a
+   * conversation whose tasks live in a sibling, and after a reload that never opened the card —
+   * and the card it opens lists the project's conversations, so the chip wears this, not the
+   * selected conversation's own entry.
+   */
+  projectCounts: (cwd: string | null | undefined) => { running: number; unseenFailed: number };
 } {
   const [counts, setCounts] = useState<Record<string, RunningCounts>>({});
 
   useEffect(() => {
     let mounted = true;
-    void fetch("/api/background-tasks/running")
+    // The first paint is a nicety, and it is one of the reads queued behind the page's
+    // long-lived streams: asked without a deadline it can sit for minutes (measured) and the
+    // chip shows nothing while the frame stream it feeds has already answered.
+    void fetchWithDeadline("/api/background-tasks/running", PANEL_READ_TIMEOUT_MS)
       .then((response) => (response.ok ? response.json() : null))
       .then((data: { sessions?: RunningFrame["sessions"] } | null) => {
         if (mounted && data) setCounts(toCounts(data.sessions));
@@ -81,13 +84,14 @@ export function useBackgroundTasksRunning(): {
     (sessionId: string | null | undefined) => (sessionId ? counts[sessionId]?.unseenFailed ?? 0 : 0),
     [counts],
   );
+  const projectCounts = useCallback(
+    (cwd: string | null | undefined) => projectCountsOf(counts, cwd),
+    [counts],
+  );
   // The same numbers for the sidebar's rows, as a plain `{ sessionId: runningCount }` map: the
   // row wears a mark and a count in its tooltip, and asks for its own conversation
   // (components/BackgroundTasksRunningContext.tsx).
-  const runningBySession = useMemo(
-    () => Object.fromEntries(Object.entries(counts).map(([sessionId, entry]) => [sessionId, entry.running])),
-    [counts],
-  );
+  const runningBySession = useMemo(() => runningBySessionOf(counts), [counts]);
 
-  return { counts, runningBySession, runningIn, unseenFailedIn };
+  return { counts, runningBySession, runningIn, unseenFailedIn, projectCounts };
 }

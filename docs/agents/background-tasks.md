@@ -125,10 +125,33 @@ label, in every language. The numbers are the extension's own,
 streamed (see the running feed below): a chip with no entry in the index shows a plain zero and
 wears no marks, because a badge the app cannot back up is a claim.
 
-**No news, no chip.** `AppShell` renders the control only when the conversation's index entry
-reports a running task or an unacknowledged failure (`bgTasksHasNews`), or while the card it opens
-is open — a card always keeps the control it hangs under. A chip that sits at `0` on every
+**No news, no chip — and the news is the *project's*.** `AppShell` renders the control only when
+there is a running task or an unacknowledged failure to show (`bgTasksHasNews`), or while the card
+it opens is open — a card always keeps the control it hangs under. A chip that sits at `0` on every
 conversation is a badge that says "nothing" in the row that only carries news.
+
+**The chip's number is the sum of the folder the header is showing**, with the selected
+conversation's own entry as the fallback: `bgTasksRunning.projectCounts(visibleProjectCwd)`
+(`lib/background-tasks/running-view.ts`, pure; `backgroundTasksCountsForCwd` is the server's same
+sum over its own index). The card the chip opens lists the folder's conversations, and the chip is
+on screen in a fresh composer with no conversation selected, in a conversation whose background
+work runs in a sibling, and on a page reload that never opened the card and took no lease — keyed
+on `selectedSession?.id` alone it read `0` in all three and hid while the tasks ran. The fallback
+is what keeps a **chat** working: a chat is not a project, so `visibleProjectCwd` is null there and
+the conversation's own numbers are the only ones that exist. The sidebar's rows keep asking about
+**their own** conversation (`BackgroundTasksRunningProvider` carries the per-conversation map): a
+project's sum on every row of the project is the same bug in the other direction.
+`components/AppShell.topbar-background-tasks.test.mjs` and `lib/background-tasks/running-view.test.mjs`
+pin the pair.
+
+**A control that mounts after the news gets the newest frame.** The counts arrive over the app's
+one `pi-web:app-events` stream, and a stream is opened on demand, so a subscriber that mounts after
+the last frame used to paint zero and hide the chip until the next task changed: the frame cache in
+`lib/app-events/bus.ts` keeps the newest frame per topic and hands it to a new subscriber on
+`subscribeAppEvent`, and `lastAppEventFrame(topic)` reads it. A snapshot topic's newest frame *is*
+its state, so replaying one is what the topic's contract promises; the hook also seeds from
+`/api/background-tasks/running` through `fetchWithDeadline`, because a first paint queued behind
+the page's long-lived streams has no server to time it out.
 
 `components/BackgroundTasksPanel.tsx` is the card, in **two pages in one track**: the list (counts,
 the five status filters, one row per task, a stop on every running row), and the task's
@@ -236,6 +259,28 @@ refused, and the `subscribe` answer — which carries the registry's counts — 
 `onCounts` listeners so the chip's first paint is what is running now, not zero until the next
 change. A lease dies (a `closed` frame, a `LEASE_INVALID`) and the client drops its cached facts,
 so the next lease reports the state as it is, and `dispose()` releases the lease.
+
+**A bridge records the folder with its counts** (`recordBackgroundTasksRunning(sessionId, {…,
+cwd})`), because the running index is per conversation and the chip is per project: without the
+folder the index cannot answer the chip's question, and a conversation that never learned one joins
+no project's sum — an invented project is a wrong number on every chip in the app.
+
+## `/bg-tasks` opens this card
+
+`pi-background-tasks` registers `/bg-tasks` (and `/tasks`, and its dock shortcuts) whose handler
+opens its task manager — `ctx.ui.custom`, a TUI component. Sent to a browser session it draws its
+rows as text lines in the chat, which is not a card and not this app's surface.
+`hooks/useAgentSession.ts` answers the command by opening the card (`onOpenBackgroundTasks`, wired
+in `components/AppShell.tsx` to `setActiveTopPanel("tasks")`, and passed to the side chat's panel
+chat too), and `lib/background-tasks/command.ts` says when the command belongs to that mapping: the
+command's name **and** its `sourceInfo` naming `pi-background-tasks`, read the way every composer
+command is read from `get_commands` — the same discipline as `lib/mcp-command.ts`'s `builtin:mcp`.
+So a prompt template named `bg-tasks` still expands, a skill stays `skill:bg-tasks`, another
+extension's command of the same name runs its own handler, and with the extension absent the message
+is sent: a card with no numbers to show is a worse answer than the message. **No field was added to
+the extension API** — the app maps a command the extension already registers onto the surface it
+already has, and `/bg-tasks <taskId>` opens the card on the project's list, where the task is a row.
+`lib/background-tasks/command.test.mjs` and `hooks/mcp-slash-command.test.mjs` pin it.
 
 ## The finished task is announced by the card, not by the chat or a burst
 

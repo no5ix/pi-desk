@@ -482,6 +482,25 @@ shared radius, spacing and semantic colors in both themes.
 `lib/notification-store.ts` and `components/AppNoticeShelf.tsx` own cross-surface shell notices (`appNotify.info/success/warning/error`). They queue and expire automatically, but a notice with an action stays until dismissed so the action cannot vanish. Keep errors beside the affected control when position carries meaning; use the shelf when the action comes from a global surface such as the sidebar or workspace shell. Do not claim Undo in one of these notices unless the data path really restores the original state — session DELETE currently unlinks files and cascades subagents, so it has no safe client-side undo.
 
 ## Keyboard shortcuts
+
+**Escape belongs to the surface that closes on it.** The global Escape stops the running agent, and
+its one test is `event.defaultPrevented` (`handleGlobalEscape`). A menu, a picker, a panel, a Find
+widget, a rename field or a folder window that closes on Escape must therefore **mark the key
+taken** — `takeEscape(event)` (exported from this file, and it accepts a DOM or a React synthetic
+event) or a plain `preventDefault()` — before it closes. A surface that closes and says nothing
+performs two actions for one key: it dismisses what the reader was dismissing *and* stops a run
+behind it, which is the path that ended at the dev overlay's `Runtime Canceled` /
+`unhandledRejection: Canceled: Canceled` from the right sidebar and the Git view (the Stop request
+went into a run that cannot unwind, `phase waiting_model, abort disabled`; the browser held the
+request until the page went away and WebKit cancelled it). The consequence is stated and accepted:
+with a menu open, Escape dismisses it and a run needs a second Escape. `components/escape-ownership.test.mjs`
+walks every surface that closes on Escape and fails when one stops claiming the key;
+`hooks/useKeyboardShortcuts.test.mjs` pins the global handler's side — a stop that rejects is caught
+**and reported** (`console.error`) where the key was taken, never left as an unhandled rejection.
+`hooks/useAnchoredMenu.ts` covers every anchored menu of the app in one place; the Git menus
+(`components/git/git-ui.tsx`) listen in the capture phase, so they claim the key before the shell
+ever sees it.
+
 `hooks/useKeyboardShortcuts.ts` owns app-level shortcuts. Cmd/Ctrl+\ closes the right workspace (never bare `\`), Cmd/Ctrl+/ opens the shortcut reference dialog, Cmd/Ctrl+B toggles the sidebar, and Cmd/Ctrl+L focuses the composer. Browser-reserved variants may not fire in the web build; the desktop shell receives them. Help must not layer over Settings or let another global shortcut fire through it: pass the other callbacks as `undefined` while it is open, then focus the dialog, capture Escape (so closing it does not also stop a run), and keep Tab inside the dialog.
 The sidebar project tree nests only subagent runs and side chats under the session that started them (`buildSessionTree()` in `lib/sidebar-session-nodes.ts`); a fork (`relation.kind: "fork"`) is a row of its own beside its source, with the fork glyph and "Forked from …" in its tooltip, so it keeps its own pin / archive / Fork menu and is never hidden by folding its source. A fork's own subagents nest under the fork. Children start folded: the row's toggle shows their count, the folded row still carries their running and selected state, and the ids of rows the user unfolded live in localStorage (`pi-web:expanded-subagent-rows`, newest 300; `lib/sidebar-subagent-expansion.ts`, read through `useSyncExternalStore` so the first render matches the server's all-folded HTML). A selected child unfolds the rows above it (#237).
 

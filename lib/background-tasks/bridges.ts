@@ -85,6 +85,9 @@ export function attachBackgroundTasksBridge(
       running: counts.running,
       unseenFailed: counts.unseenFailed,
       observedAt,
+      // The bridge is the only place the conversation's project is known on this path, and the
+      // title row's chip is a control of the project, not of one conversation.
+      cwd: bridge.cwd,
     });
     // A finished task announces nothing on its own. The card is where a finished task is read — the
     // row moves, a failure wears its mark, the log is there — and the conversation's notice waits

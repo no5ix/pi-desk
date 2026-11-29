@@ -4,6 +4,7 @@ import { useState, useCallback, useMemo, useRef, useEffect, type CSSProperties }
 import type { BranchPreview, LeafChangeOptions, SessionEntry, SessionTreeNode } from "@/lib/types";
 import { useI18n } from "@/hooks/useI18n";
 import { usePopTransition } from "@/hooks/usePopTransition";
+import { takeEscape } from "@/hooks/useKeyboardShortcuts";
 
 interface Props {
   tree: SessionTreeNode[];
@@ -167,6 +168,8 @@ function BranchSummaryForm({ onConfirm, onCancel }: { onConfirm: (customInstruct
         onChange={(event) => setInstructions(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            // Dismissing this dialog is the whole gesture; the key is taken.
+            takeEscape(event);
             event.stopPropagation();
             onCancel();
           }

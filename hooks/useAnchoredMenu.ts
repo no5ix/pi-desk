@@ -11,6 +11,7 @@ import {
   scrollMovesAnchor,
 } from "@/lib/menu-placement";
 import { usePopTransition } from "./usePopTransition";
+import { takeEscape } from "./useKeyboardShortcuts";
 
 export interface AnchoredMenuPos {
   top: number;
@@ -100,7 +101,13 @@ export function useAnchoredMenu(options: { minWidth?: number; maxHeight?: number
       closeMenu();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isImeComposing(event)) closeMenu();
+      if (event.key === "Escape" && !isImeComposing(event)) {
+        // The menu took the key: closing it is the whole gesture. Without this the app's global
+        // Esc runs next and stops a run behind the menu the reader was dismissing (an anchored
+        // menu lives in the right sidebar, the Git view and every picker).
+        takeEscape(event);
+        closeMenu();
+      }
     };
     const onScroll = (event: Event) => {
       if (scrollMovesAnchor(event.target, anchorRef.current)) closeMenu();

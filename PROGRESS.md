@@ -3324,3 +3324,101 @@ framed on the Markdown preview in `components/FileViewer.tsx`.
   asserted the outline disc's class expression with one `}` more than the JSX writes, so it
   could never match — red on the base commit as well. The assertion now matches the code it
   describes: **5/5**.
+
+## Background-tasks chip, AI merge levels, `/bg-tasks`, and the Escape `Canceled` (2026-11-29)
+
+Branch `wt/hp3-bg-aimerge-esc`, base `d9c8a6ad` ("merge don't auto reload git view and file list").
+Four reports, one branch: the title row's background-tasks chip vanishing on reload; the Git branch
+menu's single `AI Merge` becoming the repository's three verification levels; the extension's
+`/bg-tasks` doing nothing in the composer; and Escape in the right sidebar / editor / Git view
+ending at `Runtime Canceled` + `unhandledRejection: Canceled: Canceled` with
+`no SDK progress for 314s while waiting_model (phase waiting_model, abort disabled)` in the server log.
+
+### Root causes found
+
+- **The chip was keyed on the selected conversation, and the card it opens is the project's.**
+  `AppShell` gated the control on `bgTasksRunning.runningIn(selectedSession?.id)`. The counts are per
+  conversation (`lib/background-tasks/running-index.ts`), so a fresh composer (no conversation), a
+  conversation whose work runs in a sibling, and a reload that never opened the card and took no
+  lease all read `0` — and the chip hid while tasks ran. The running feed's frame carried no folder,
+  so the index could not answer the chip's question at all.
+- **A subscriber that mounts after the news heard nothing.** `lib/app-events/bus.ts` delivered
+  forward only; the counts are a snapshot topic, and a control mounted after the last frame painted
+  zero until the next task changed.
+- **Escape that closes a panel also stopped a run.** `handleGlobalEscape`'s rule is
+  `defaultPrevented`, and the menus, pickers, the workspace search panel, the file tree menu, the
+  sidebar's rows, the branch navigator and the folder window all closed **without** claiming the key
+  (some only `stopPropagation()`, which the documented rule does not read). The Stop that Escape then
+  sent went into a run in `waiting_model` with the stall abort disabled — the default
+  (`DEFAULT_RUN_STALL_ABORT_MS = 0`) — so the request hung until the page went away, WebKit cancelled
+  it, and nothing was holding the promise: `Canceled: Canceled`. `fetchWithDeadline` abandoned its
+  promise with nobody catching it, and `useProjectBranch`'s request chains ended in a `then` that
+  renders (an unhandled tail).
+- **`/bg-tasks` opened a TUI component.** `pi-background-tasks` registers `bg-tasks` whose handler
+  calls `ctx.ui.custom` (`node_modules/pi-background-tasks/dist/src/extension.js:625,399`); in a
+  browser that is text lines in the chat, not the app's card.
+
+### Implemented
+
+- **The chip's numbers are the project's** — `backgroundTasksCountsForCwd` server-side,
+  `lib/background-tasks/running-view.ts` (pure: `runningCountsFromSessions`, `runningBySession`,
+  `projectCounts`) in the browser, the bridge records `cwd` with its counts, `AppShell` uses
+  `projectCounts(visibleProjectCwd)` with the conversation's own numbers as the fallback (a chat has
+  no project). The sidebar's rows keep the per-conversation map.
+- **The app-events bus caches the newest frame per topic** and replays it to a new subscriber
+  (`lastAppEventFrame`), and the running hook's seed read goes through `fetchWithDeadline`.
+- **Three AI merge levels** (`lib/ai-merge.ts`: `AiMergeRiskLevel`, `AI_MERGE_LEVELS`,
+  `AI_MERGE_LEVEL_KEYS`; `planAiMerge(…, { level })`): `AI merge L1 Routine`, `AI merge L2
+  Significant`, `AI merge L3 High risk` as one `AI_MERGE_LEVELS.map` in
+  `components/git/branch/BranchSidebar.tsx`, the level forwarded through `components/GitPanel.tsx`
+  into `AppShell`'s `handleAiMerge`. Git runs the same merge at every level; only the conflicted
+  prompt carries the level's verification block (`git.aiMergeVerifyL1/2/3`), and the notice names the
+  level. `en` / `zh-CN` / `zh-TW` carry the labels, the short names and the blocks.
+- **`/bg-tasks` opens the card.** `lib/background-tasks/command.ts` decides when the command belongs
+  to the mapping (name **and** `sourceInfo` naming `pi-background-tasks`, from `get_commands`, the
+  way `lib/mcp-command.ts` reads `builtin:mcp`); `hooks/useAgentSession.ts` answers it with
+  `onOpenBackgroundTasks`, wired through `ChatWindow` / `SessionChatPanel` to `AppShell`'s
+  `setActiveTopPanel("tasks")`. No extension-API field was added (an exploratory `component` field on
+  the custom UI request was removed again for exactly that reason).
+- **Escape belongs to the surface that closes on it.** `takeEscape(event)` is exported and used by
+  `hooks/useAnchoredMenu.ts`, `components/git/git-ui.tsx` (both menus, capture phase),
+  `WorkspaceSearchPanel`, `SessionSidebar` (three menus + rename), `FileTreeMenu`, `BranchNavigator`,
+  `ProjectPicker`, `DirectoryPicker` (panel + create-folder dialog).
+- **Stop has a deadline, and the reader is told.** `handleAbort` asks through
+  `fetchWithDeadline(url, STOP_REQUEST_TIMEOUT_MS = 20_000)` and reports `chat.stopStalled` /
+  `chat.stopFailed`; `handleGlobalEscape` catches and **reports** a rejecting/throwing handler
+  (`console.error`) instead of swallowing it; `fetchWithDeadline` marks its abandoned promise
+  handled; `useProjectBranch`'s chains end in a catch. The server's stall policy is untouched.
+- **Docs**: `docs/agents/background-tasks.md` (the chip's project numbers, the frame replay, the
+  bridge's `cwd`, `/bg-tasks`), `docs/agents/fork-ui.md` (the Escape ownership rule),
+  `docs/agents/client-platform.md` (Stop's deadline and the connection budget),
+  `docs/agents/branchshift-git.md` (the three levels). `DECISIONS.md` carries the trade-offs.
+
+### Verified
+
+- `node --test lib/ai-merge.test.mjs components/git/branch/BranchSidebar.ai-merge.test.mjs lib/i18n/usage.test.mjs lib/i18n/registry.test.mjs` → **28 pass / 0 fail** (new: the three rows' labels read from the real English pack; each level's verification block lands in the prompt; the notice names the level; clean and refused merges are level-insensitive).
+- `node --experimental-strip-types --test lib/background-tasks/*.test.mjs lib/app-events/bus.test.mjs` → the index records `cwd` and sums it per project (new case), the bus replays the newest frame to a late subscriber (new case), `running-view.test.mjs` (new, 5 cases) and `command.test.mjs` (new, 3 cases) pass.
+- `node --test hooks/mcp-slash-command.test.mjs` → **15 pass / 0 fail** (new: `/bg-tasks` opens the card with no notice and no request; a template's `/bg-tasks` is sent; with the extension absent the message is sent; `AppShell` wires the callback to the state it owns).
+- `node --test components/escape-ownership.test.mjs` → **4 pass** (every named surface claims the key; the global handler reports a rejected stop; the branch reads end in a catch; Stop goes through the deadline).
+- `node --experimental-strip-types --test lib/fetch-timeout.test.mjs hooks/useKeyboardShortcuts.test.mjs` → **21 pass** (a deadline that wins leaves no unhandled rejection; a caller's own cancellation stays its own; an async rejecting handler is received and reported; `takeEscape` keeps the global Esc from stopping the agent).
+- `node --test components/AppShell.topbar-background-tasks.test.mjs` → **4 pass**.
+- `node_modules/.bin/tsc --noEmit` on the final tree → **clean**. It caught a real one here: the
+  three-row menu had been written as a spread inside an object literal, so the Git branch menu did
+  not compile — a source-assert test stayed green over it, which is why the typecheck is part of
+  this suite and not an afterthought.
+- `npm run lint` → **0 errors / 72 warnings**, and **no warning in a file this task touched** (the
+  72 are in `lib/git/*`, `lib/project-skills*`, `scripts/prepare-desktop.mjs` and friends).
+- `node --experimental-strip-types --test lib/git/git-service-ai-merge.test.mjs` → **11 pass / 0
+  fail** on real git repositories: the git side of the AI merge is unchanged by the levels, which is
+  the point (a clean merge and a refusal read the same at L1, L2 and L3).
+
+### Not yet verified
+
+- The browser cases, all runtime-only: chip visible after a reload with tasks running in this and in
+  a sibling conversation; Escape in the right sidebar, the editor's Find and the Git view raising no
+  `Canceled`; `/bg-tasks` opening the card. `e2e/background-tasks-card.mjs` covers the chip and the
+  card, not the reload case.
+- The full unit suite on the final tree (running as a background task when this was written; its
+  numbers belong in the list above).
+- A conflicted merge end to end on a scratch repo at each level (`lib/git/tests/git-service-ai-merge.test.ts`
+  covers the git side; the session prompt is checked in `lib/ai-merge.test.mjs`).

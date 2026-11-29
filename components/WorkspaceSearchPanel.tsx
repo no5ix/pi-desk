@@ -127,7 +127,17 @@ export function WorkspaceSearchPanel({ cwd, scope, getDirtyPaths, onOpenResult, 
   const notices = useMemo(() => search.notices, [search.notices]);
 
   return (
-    <div className="workspace-search" onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
+    <div
+      className="workspace-search"
+      onKeyDown={(event) => {
+        // Closing this panel is the whole gesture: the key is taken, so the app's global Esc
+        // does not stop a run behind the panel the reader was dismissing.
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onClose();
+        }
+      }}
+    >
       <div className="workspace-search-query-row">
         <input
           ref={queryFieldRef}

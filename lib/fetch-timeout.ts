@@ -16,6 +16,19 @@
 export const DEFAULT_FETCH_TIMEOUT_MS = 6_000;
 
 /**
+ * Stop's own request, bounded.
+ *
+ * Stop asks a run to unwind, and the server's answer arrives when the run has unwound. A run
+ * whose phase is `waiting_model` with the stall abort disabled answers a Stop whenever the
+ * provider does — minutes, or never — so an unbounded Stop leaves the browser holding a request
+ * until the page goes away, where the browser cancels it. WebKit rejects that with a `Canceled`
+ * the dev overlay prints as `Runtime Canceled` / `unhandledRejection: Canceled: Canceled`, and
+ * the composer's Stop control sits disabled in the meantime. The deadline gives the connection
+ * back and lets the caller say, in the app's words, that the stop has not been answered.
+ */
+export const STOP_REQUEST_TIMEOUT_MS = 20_000;
+
+/**
  * A read the reader is looking at, in a panel that lists a project or reads a
  * repository.
  *
@@ -105,6 +118,12 @@ export async function fetchWithDeadline(
     }, timeoutMs);
   });
   const run = (async () => (fetchImpl ?? fetch)(url, { ...init, signal: controller.signal }))();
+  // A request the deadline outran is no longer anyone's promise. The race settled with the
+  // timeout's own error, and the abort the deadline issues makes `run` reject a moment later —
+  // in WebKit with a `DOMException` whose message is `Canceled`, and the Next dev overlay prints
+  // that as `Runtime Canceled` / `unhandledRejection: Canceled: Canceled`. Nothing is left to
+  // receive it, so it must be marked handled here; the caller keeps the `RequestTimeoutError`.
+  run.catch(() => undefined);
   try {
     return await Promise.race([run, deadline]);
   } finally {

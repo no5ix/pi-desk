@@ -3,10 +3,13 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { bareMcpOpensSettings } from "../lib/mcp-command.ts";
+import { bgTasksCommandOpensPanel } from "../lib/background-tasks/command.ts";
 
 // A bare /mcp opens Settings › MCP when pi's built-in MCP extension owns it, or
-// when the session has no /mcp at all (ADR 0006, lib/mcp-command.ts). These tests
-// run the hook's own callbacks, taken from its source, against stubbed state.
+// when the session has no /mcp at all (ADR 0006, lib/mcp-command.ts). The extension's
+// /bg-tasks opens the header's task card, the app's surface for the extension's task
+// manager (lib/background-tasks/command.ts). These tests run the hook's own callbacks,
+// taken from its source, against stubbed state.
 
 const read = async (path) => (await readFile(new URL(path, import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const hookSource = await read("./useAgentSession.ts");
@@ -38,7 +41,7 @@ function callbackSource(name) {
   }).outputText.trim().replace(/;$/, "");
 }
 
-const CALLBACKS = ["replaceSlashCommands", "clearSlashCommands", "requestSlashCommands", "slashCommandsForMcp", "handleBuiltinSlashCommand"];
+const CALLBACKS = ["replaceSlashCommands", "clearSlashCommands", "requestSlashCommands", "slashCommandsForCommand", "handleBuiltinSlashCommand"];
 const compiled = Object.fromEntries(CALLBACKS.map((name) => [
   name,
   // The callbacks read hook state as free variables; `with` resolves them from the scope.
@@ -55,14 +58,16 @@ function deferred() {
   return { promise, resolve };
 }
 
-function hook({ commands = [], pending = null, getCommands = async () => ({ commands: [] }), openSettings = true } = {}) {
-  const calls = { notices: [], opened: [], requests: [], lists: [], errors: [], loading: [] };
+function hook({ commands = [], pending = null, getCommands = async () => ({ commands: [] }), openSettings = true, openTasks = true } = {}) {
+  const calls = { notices: [], opened: [], tasks: 0, requests: [], lists: [], errors: [], loading: [] };
   const scope = {
     sessionIdRef: { current: "session-1" },
     ensureNewSession: async () => "session-1",
     addNotice: (notice) => calls.notices.push(notice),
     onOpenSettings: openSettings ? (section) => calls.opened.push(section) : undefined,
+    onOpenBackgroundTasks: openTasks ? () => { calls.tasks += 1; } : undefined,
     bareMcpOpensSettings,
+    bgTasksCommandOpensPanel,
     slashCommandsRef: { current: commands },
     slashCommandsLoadRef: { current: pending },
     slashCommandsGenerationRef: { current: 0 },
@@ -235,8 +240,58 @@ test("the /mcp case returns before anything a prompt does, and the list ref has 
 
 test("AppShell opens Settings on the section the chat asks for", () => {
   assert.match(chatWindowSource, /onOpenSettings\?: \(section: SettingsSection\) => void;/);
-  assert.match(chatWindowSource, /onSessionStatsPanelOpen,\n\s+onOpenSettings,\n\s+deferInitialScroll/);
+  assert.match(chatWindowSource, /onSessionStatsPanelOpen,\n\s+onOpenBackgroundTasks,\n\s+onOpenSettings,\n\s+deferInitialScroll/);
   assert.match(appShellSource, /const openSettingsSection = useCallback\(\(section: SettingsSection\) => \{\n\s+openSettings\(section\);\n\s+\}, \[openSettings\]\);/,
     "the route into Settings goes through the open helper, which cancels an exit in flight");
   assert.match(appShellSource, /onOpenSettings=\{openSettingsSection\}/);
+});
+
+test("AppShell opens the task card on the state the chat asks for", () => {
+  // The card is one state of the header's panels; the command and the chip open the same thing.
+  assert.match(chatWindowSource, /onOpenBackgroundTasks\?: \(\) => void;/, "the chat asks the shell for the card");
+  assert.match(
+    appShellSource,
+    /const openBackgroundTasksPanel = useCallback\(\(\) => \{[\s\S]{0,160}?setActiveTopPanel\("tasks"\);/,
+    "the shell opens the card it already owns, with the phone's sidebar rule",
+  );
+  assert.match(appShellSource, /onOpenBackgroundTasks=\{openBackgroundTasksPanel\}/, "the main chat is wired");
+  // The side chat's panel chat is a ChatWindow too, so it asks for the same card.
+  const panelProps = appShellSource.slice(appShellSource.indexOf("<SessionChatPanel"), appShellSource.indexOf("<SessionChatPanel") + 1600);
+  assert.match(panelProps, /onOpenBackgroundTasks=\{openBackgroundTasksPanel\}/, "the panel chat is wired");
+});
+
+const bgTasks = {
+  name: "bg-tasks",
+  source: "extension",
+  sourceInfo: { path: "/project/node_modules/pi-background-tasks/extensions/index.js", source: "npm:pi-background-tasks@0.9.0" },
+};
+const bgTasksTemplate = { name: "bg-tasks", source: "prompt", sourceInfo: { path: "/project/.pi/prompts/bg-tasks.md", source: "project" } };
+
+test("the extension's /bg-tasks opens the task card, with no notice and no request", async () => {
+  const { run, calls } = hook({ commands: [deploy, bgTasks] });
+  assert.deepEqual(await run("/bg-tasks"), { handled: true, action: "openBackgroundTasks" });
+  assert.equal(calls.tasks, 1, "the card opens");
+  // complete() says nothing for a command that opens a panel: the card is the answer.
+  assert.deepEqual(calls.notices, []);
+  assert.deepEqual(calls.requests, [], "the command is not sent, so the extension draws no terminal component here");
+
+  // The form with a task id: the card opens on the project's list, and the task is in it.
+  const second = hook({ commands: [bgTasks] });
+  assert.deepEqual(await second.run("/bg-tasks 01a227a5"), { handled: true, action: "openBackgroundTasks" });
+  assert.equal(second.calls.tasks, 1);
+});
+
+test("a /bg-tasks the extension does not own is sent, as its owner expects", async () => {
+  // A prompt template named bg-tasks: pi expands it, and a card opened here would pre-empt it.
+  const template = hook({ commands: [bgTasksTemplate] });
+  assert.deepEqual(await template.run("/bg-tasks"), { handled: false }, "the message goes to the template");
+  assert.equal(template.calls.tasks, 0, "and no card opens");
+
+  // The extension is not installed: the card has no numbers to show.
+  const absent = hook({ commands: [deploy] });
+  assert.deepEqual(await absent.run("/bg-tasks"), { handled: false }, "no extension, no card");
+
+  // Without the command list there is nothing to attribute the command to, so nothing is taken.
+  const noList = hook({ commands: [], getCommands: async () => { throw new Error("get_commands failed"); } });
+  assert.deepEqual(await noList.run("/bg-tasks"), { handled: false }, "a list the hook cannot read sends the message");
 });

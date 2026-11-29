@@ -31,27 +31,33 @@ function slice(source, start, end, label) {
 
 test("every branch row offers AI Merge, and a remote branch is a first-class target", () => {
   const menu = slice(branchSidebar, "const branchMenu = (row: GitBranchRow", "const tagMenu = (name: string, hash: string)", "the row menu");
-  const item = slice(menu, 'id: "ai-merge"', 'id: "rebase"', "the AI Merge row");
-  assert.match(item, /label: t\("git\.branchAiMerge"\)/, "the label");
-  assert.match(item, /title: t\("git\.branchAiMergeTitle", \{[\s\S]*?branch: row\.remote \? row\.info\.fullRef\.replace\(\/\^refs\\\/remotes\\\//, "the tooltip names both sides of the merge: the branch picked, the branch checked out");
+  const item = slice(menu, "...AI_MERGE_LEVELS.map((level) => ({", 'id: "rebase"', "the AI Merge rows");
+  assert.match(item, /id: `ai-merge-\$\{level\}`/, "one row per level, keyed by the level");
+  assert.match(item, /label: t\(AI_MERGE_LEVEL_KEYS\[level\]\.label\)/, "the label names the level, so the row says how hard the merge will be checked");
+  assert.match(item, /title: aiMergeTitle\(row, level\)/, "the tooltip names both sides of the merge and what that level verifies");
   assert.match(item, /disabled: current \|\| Boolean\(busy\)/, "everything but the branch you are on");
-  assert.match(item, /onSelect: \(\) => void aiMerge\(row\)/, "the row asks; it decides nothing");
+  assert.match(item, /onSelect: \(\) => void aiMerge\(row, level\)/, "the row asks with its level, and decides nothing else");
+  // The three rows are one map over the seam's own levels: a row cannot promise a
+  // level the plan does not know, and a label cannot drift from the prompt.
+  assert.match(branchSidebar, /import \{ AI_MERGE_LEVELS, AI_MERGE_LEVEL_KEYS, type AiMergeRiskLevel \} from "@\/lib\/ai-merge";/, "the levels come from the seam, `lib/ai-merge.ts`");
+  assert.match(plan, /export const AI_MERGE_LEVELS: readonly AiMergeRiskLevel\[\] = \["routine", "significant", "high"\]/, "three levels, in the menu's order");
+  assert.match(plan, /routine: \{ label: "git\.branchAiMergeL1", short: "git\.aiMergeLevelL1", verify: "git\.aiMergeVerifyL1" \}/, "one key set per level: the row's label, the level inside a sentence, the checks");
   // The plain merge refuses remote rows (git's DWIM would invent a local branch);
   // AI Merge merges the remote-tracking ref, so the remote row is fair game.
   assert.match(menu, /id: "merge",[\s\S]*?disabled: current \|\| row\.remote/, "the plain merge is disabled for a remote row");
   assert.doesNotMatch(item, /disabled:[^\n]*row\.remote/, "AI Merge is not");
 
-  const run = slice(branchSidebar, "const aiMerge = async (row: GitBranchRow)", "const branchMenu = (row: GitBranchRow", "the handler");
+  const run = slice(branchSidebar, "const aiMerge = async (row: GitBranchRow, level: AiMergeRiskLevel)", "const branchMenu = (row: GitBranchRow", "the handler");
   assert.match(run, /const branch = row\.remote \? row\.info\.fullRef : row\.name;/, "a remote row merges `refs/remotes/origin/…`, not a short name git would DWIM into a new local branch");
-  assert.match(run, /run<AgentMergeOutcome>\("mergeBranchForAgent", \{ branch \}\)/, "git runs first, in the panel's own repository");
-  assert.match(run, /onBusy\(t\("git\.branchAiMerge"\)\);[\s\S]*?onBusy\(null\);/, "the row says it is working, and stops saying it");
-  assert.match(run, /refreshAll\(\);[\s\S]*?onChanged\(\);[\s\S]*?if \(outcome\) onAiMerge\?\.\(outcome, displayRef\);/, "the panel refreshes from git's state, then hands the outcome up");
+  assert.match(run, /run<AgentMergeOutcome>\("mergeBranchForAgent", \{ branch \}\)/, "git runs first, in the panel's own repository, and runs the same merge for every level — the level is what the reader verifies at, not what git does");
+  assert.match(run, /onBusy\(t\(AI_MERGE_LEVEL_KEYS\[level\]\.label\)\);[\s\S]*?onBusy\(null\);/, "the row says which level it is running, and stops saying it");
+  assert.match(run, /refreshAll\(\);[\s\S]*?onChanged\(\);[\s\S]*?if \(outcome\) onAiMerge\?\.\(outcome, displayRef, level\);/, "the panel refreshes from git's state, then hands the outcome and the level up");
 });
 
 test("the ask travels up: BranchSidebar → GitPanel (with the repository) → AppShell", () => {
-  assert.match(branchSidebar, /onAiMerge\?: \(outcome: AgentMergeOutcome, displayRef: string\) => void;/, "the row hands the outcome up, typed");
-  assert.match(gitPanel, /onAiMerge\?: \(cwd: string, outcome: AgentMergeOutcome, displayRef: string\) => void;/, "GitPanel adds the repository it is showing");
-  const forwards = gitPanel.match(/onAiMerge=\{onAiMerge \? \(outcome, displayRef\) => onAiMerge\(activeCwd, outcome, displayRef\) : undefined\}/g) ?? [];
+  assert.match(branchSidebar, /onAiMerge\?: \(outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel\) => void;/, "the row hands the outcome and its level up, typed");
+  assert.match(gitPanel, /onAiMerge\?: \(cwd: string, outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel\) => void;/, "GitPanel adds the repository it is showing");
+  const forwards = gitPanel.match(/onAiMerge=\{onAiMerge \? \(outcome, displayRef, level\) => onAiMerge\(activeCwd, outcome, displayRef, level\) : undefined\}/g) ?? [];
   assert.equal(forwards.length, 2, "the local list and the remote list are both wired — a remote row is the interesting case");
   assert.match(appShell, /onAiMerge=\{handleAiMerge\}/, "the shell owns the outcome");
 
@@ -61,7 +67,7 @@ test("the ask travels up: BranchSidebar → GitPanel (with the repository) → A
 
 test("git's answers, the push a clean merge earns, and the one session a conflict earns", () => {
   const handler = slice(appShell, "const handleAiMerge = useCallback", "// ── the tab bar's `+`", "the shell's handler");
-  assert.match(handler, /planAiMerge\(\{ outcome, displayRef, cwd, t: translate \}\)/, "the decision is `lib/ai-merge.ts`'s, not a branch in the JSX");
+  assert.match(handler, /planAiMerge\(\{ outcome, displayRef, cwd, level, t: translate \}\)/, "the decision is `lib/ai-merge.ts`'s, not a branch in the JSX, and the level travels with it");
   assert.match(handler, /if \(notice\.kind === "success"\) appNotify\.success/, "a clean merge is a notice");
   assert.match(handler, /else if \(notice\.kind === "warning"\) appNotify\.warning/, "a refused merge is the refusal's own words");
 
@@ -98,6 +104,8 @@ test("git's answers, the push a clean merge earns, and the one session a conflic
   assert.match(plan, /export function planAiMergePush\(/, "the push's outcome is the pure module's too, so its wording is testable");
   assert.match(plan, /export function formatConflictList\(conflicts: readonly string\[\]\): string/, "the conflicted paths become the prompt's list");
   assert.match(plan, /if \(conflicts\.length === 0\) return "- \(see `git status`\)"/, "and an empty list still points the reader at git status — a rename/delete conflict has no both-sides path to name");
+  assert.match(plan, /const levelName = t\(levelKeys\.short\);[\s\S]*?verify: t\(levelKeys\.verify\)/, "the level's own checks go into the prompt, and the notice says which level is running");
+  assert.match(plan, /kind: "conflicts",\n\s*level,/, "the conflicted answer is the one that carries the level into a prompt: a merge git finished needs no verification, and a refusal touched nothing");
 });
 test("git runs a plain merge, refuses the states it must not enter, and leaves a conflicted one mid-merge", () => {
   const service = slice(gitService, "async mergeWithAgentHandoff(branchName: string)", "async rebase(onto: string)", "the service method");
@@ -124,11 +132,11 @@ test("git runs a plain merge, refuses the states it must not enter, and leaves a
   assert.match(service, /const conflicts = await this\.getConflictFiles\(\)\.catch\(\(\) => \[\]\);[\s\S]*?status: "conflicts"/, "conflicted: the paths, and the checkout exactly where git stopped it");
   assert.match(gitService, /async getConflictFiles\(\): Promise<string\[\]> \{[\s\S]{0,200}"--diff-filter=U"/, "the paths come from the unmerged index (`git diff --diff-filter=U`), which names a rename/delete conflict by a path");
 });
-test("the prompt is the contract with the reader that finishes the merge", () => {
+test("the prompt is the contract with the reader that finishes the merge, at the level the row chose", () => {
   // The prompt is what the app hands the session, so its content is the contract:
-  // the state to read, all three sides, the repository's own checks, the commit,
-  // the push, and the prohibitions. It travels with the rest of the Git UI, so
-  // every locale pack carries it.
+  // the state to read, all three sides, the level's checks, the commit, the push,
+  // and the prohibitions. It travels with the rest of the Git UI, so every locale
+  // pack carries it — the three verification blocks with it.
   const prompts = pack.match(/"git\.aiMergePrompt": ".*",\n/g) ?? [];
   assert.equal(prompts.length, 3, `one prompt per locale pack, got ${prompts.length}`);
   const en = prompts[0];
@@ -145,14 +153,41 @@ test("the prompt is the contract with the reader that finishes the merge", () =>
     assert.ok(en.includes(phrase), `the prompt tells the reader: ${phrase}`);
   }
   assert.match(en, /never leave a conflict marker/i, "no conflict marker may survive");
-  assert.match(en, /typecheck, lint, the focused tests/, "verify with the repository's own checks");
+  assert.match(en, /verification level \{level\}/, "the prompt names the level the row asked for, so the reader knows what it is graded on");
+  assert.match(en, /3\. \{verify\}/, "the verification step is the level's own block, not one size for every merge");
   assert.match(en, /MERGE_HEAD` exists/, "the reader is told the repository is mid-merge, by the file that says so");
   assert.ok(en.includes("never `git merge --abort`"), "the session is told to finish the merge, never to throw it away");
   assert.match(en, /[Pp]ush the branch/, "and to push, the repository's last step");
   assert.match(en, /[Ff]orce-push/, "and never to force-push");
   assert.match(en, /Report at the end/, "and to report what it did, checks and results included");
+
+  // The three blocks are the repository's own levels (`docs/merge-verification.md`),
+  // with the cost of each named: L1 does not pay for the full suite, L2 pays for it
+  // once on the merged tree, L3 pays for the baseline and the classification.
+  const verify = pack.match(/"git\.aiMergeVerifyL[123]": ".*",\n/g) ?? [];
+  assert.equal(verify.length, 9, `three verification blocks per locale pack, got ${verify.length}`);
+  const [l1, l2, l3] = verify;
+  assert.match(l1, /Level 1 — Routine/, "L1 is named as the repository's Level 1");
+  assert.match(l1, /typecheck, lint, the focused tests/, "L1 runs the checks the change calls for");
+  assert.match(l1, /[Dd]o not run the target-baseline suite or the full unit suite/, "and says out loud what L1 must not run");
+  assert.match(l2, /Level 2 — Significant/, "L2 is named as the repository's Level 2");
+  assert.match(l2, /focused tests for each affected area/, "L2 covers every area the merge touched");
+  assert.match(l2, /full unit suite once against the final merged tree/, "L2 runs the full suite once, on the merged tree");
+  assert.match(l2, /integration tests relevant to the change/, "and the integration tests the change calls for");
+  assert.match(l3, /Level 3 — High risk/, "L3 is named as the repository's Level 3");
+  assert.match(l3, /target baseline/, "L3 establishes the baseline it compares against");
+  assert.match(l3, /target_sha, node_version, lockfile_sha256, test_command, platform, result, report_location, completed_at/, "and records the baseline the policy asks for");
+  assert.match(l3, /classify it as a new regression, a pre-existing failure, a fixed failure/, "and classifies every failure against the baseline");
   for (const key of [
-    "git.branchAiMerge",
+    "git.branchAiMergeL1",
+    "git.branchAiMergeL2",
+    "git.branchAiMergeL3",
+    "git.aiMergeLevelL1",
+    "git.aiMergeLevelL2",
+    "git.aiMergeLevelL3",
+    "git.aiMergeVerifyL1",
+    "git.aiMergeVerifyL2",
+    "git.aiMergeVerifyL3",
     "git.branchAiMergeTitle",
     "git.aiMergeMerged",
     "git.aiMergeMergedCommit",

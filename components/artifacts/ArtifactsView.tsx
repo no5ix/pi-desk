@@ -534,6 +534,9 @@ export function ArtifactsView({ runningCount, onOpenInConversation, onContinueIn
                       event.preventDefault();
                       void submitContinue();
                     } else if (event.key === "Escape") {
+                      // The row's inline prompt is dismissed, and that is the whole gesture: a
+                      // global Esc behind it would stop a run the reader never meant to touch.
+                      event.preventDefault();
                       setContinueIndex(null);
                     }
                   }}

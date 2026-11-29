@@ -6,6 +6,7 @@ import { AnimatedDropdown, PathLabel, displayCwd } from "./path-ui";
 import { isTauriDesktop } from "@/lib/desktop-updater";
 import { selectDirectoryNative } from "@/lib/desktop-window";
 import { isImeComposing } from "@/lib/ime";
+import { takeEscape } from "@/hooks/useKeyboardShortcuts";
 import { useI18n } from "@/hooks/useI18n";
 import { errorMessage } from "@/lib/errors";
 import { useProjectBranches } from "@/hooks/useProjectBranches";
@@ -295,6 +296,9 @@ export function ProjectPicker({ recentProjects, selectedCwd, selectedProject, ho
               onChange={(e) => setProjectFilter(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape" && !isImeComposing(e)) {
+                  // Clearing the filter, and closing the picker, is the whole gesture: the key is
+                  // taken, so the app's global Esc does not stop a run behind the picker.
+                  takeEscape(e);
                   e.stopPropagation();
                   if (projectFilter) setProjectFilter("");
                   else closeDropdown();

@@ -2394,3 +2394,62 @@ Instrument added for the same reason: `getCursor()`, `getSelectionRange()` and
 `hasCommand(id)` on `CodeEditorHandle`. A scenario that cannot say what it selected,
 where the caret is and whether the command is registered cannot say what a key did —
 every one of the four findings above came from printing exactly those three things.
+
+## Background-tasks chip, AI merge levels, `/bg-tasks`, and Escape (2026-11-29, `wt/hp3-bg-aimerge-esc`)
+
+- **The merge levels change the reader's instructions, not git.** `AI merge L1 Routine`,
+  `AI merge L2 Significant` and `AI merge L3 High risk` run the identical `git merge`; only the
+  conflicted case, where a session finishes the merge, carries the level's verification block
+  (`git.aiMergeVerifyL1/2/3`, from `docs/merge-verification.md`). A level that changed the git
+  operation would be a different feature — and the clean merge and every refusal read the same in
+  all three, which is what `lib/ai-merge.test.mjs` asserts. The three menu rows are one
+  `AI_MERGE_LEVELS.map`, and `AI_MERGE_LEVEL_KEYS` in `lib/ai-merge.ts` is the single source of
+  label, sentence label and verification block, so a row cannot advertise a level its prompt does
+  not ask for.
+- **The title row's chip counts the project, with the conversation's numbers as the fallback.**
+  The chip opens the card that lists a folder's conversations, and it is on screen in a fresh
+  composer, in a sibling conversation, and on a reload that never opened the card; keyed on
+  `selectedSession?.id` alone it read `0` in all three and hid while tasks ran. The server sums its
+  own index by `cwd` (`backgroundTasksCountsForCwd`), the running feed's frame carries `cwd` per
+  conversation, and the browser sums it the same way (`lib/background-tasks/running-view.ts`,
+  pure). The fallback is what keeps a **chat** working, where there is no project
+  (`visibleProjectCwd` is null). The accepted trade-off: the number includes conversations the
+  reader is not looking at — the same set the card shows, which is the point.
+- **The app-events bus replays its newest frame to a late subscriber.** A stream is opened on
+  demand, so a control that mounts after the news (`/api/app-events`) heard nothing until the next
+  change; the background-task counts are a snapshot topic, so the newest frame *is* its state. The
+  alternative — a REST seed per consumer — is what the card does, and the hook keeps that for its
+  first paint too. One entry per topic, last value wins; nothing is queued, and a topic that never
+  spoke replays nothing.
+- **Escape that closes a surface is the whole gesture, so the surface takes the key.**
+  `handleGlobalEscape`'s one rule is `defaultPrevented`; a panel that closes and says nothing gives
+  the reader two actions for one key: dismiss the panel *and* stop a run. `takeEscape(event)`
+  (exported from `hooks/useKeyboardShortcuts.ts`, DOM or React event) is that claim, and it is now
+  used by the Git menus, every anchored menu, the workspace search panel, the sidebar's menus and
+  rename, the file tree's menu, the branch navigator, the project pickers and the folder window.
+  The cost is stated plainly: with a menu open, Escape dismisses it and a run needs a second
+  Escape. That is the intended reading of the key, and it is the path that ended in the dev
+  overlay's `Runtime Canceled` / `unhandledRejection: Canceled: Canceled`.
+- **Stop's request has a deadline, and the reader is told when it is not answered.**
+  `handleAbort` asks through `fetchWithDeadline(url, STOP_REQUEST_TIMEOUT_MS)` (20s). A run in
+  `waiting_model` with the stall abort disabled (`DEFAULT_RUN_STALL_ABORT_MS = 0`, the shipped
+  default) unwinds when the provider answers — minutes, or never — so an unbounded Stop held one
+  of the browser's six connections for the whole stall and was cancelled at the page's death: the
+  `Canceled` in the report. Abandoning the request is not abandoning the stop — the server keeps
+  unwinding — so the notice says which of the two happened (`chat.stopStalled` / `chat.stopFailed`),
+  and `fetchWithDeadline` marks the abandoned promise handled so nothing leaks behind it. The
+  policy of not aborting a stalled run on the server is untouched: that is a product decision, not
+  a keyboard fix.
+- **`/bg-tasks` opens the app's card; no field was added to the extension API.** The extension's
+  command opens a TUI component (`ctx.ui.custom`), which in a browser is text lines. The card is the
+  app's surface for the same thing, fed by the extension's own host frames, so the composer answers
+  the command with the card — keyed on the command's name **and** its `sourceInfo` naming
+  `pi-background-tasks` (`lib/background-tasks/command.ts`), the way `/mcp` is keyed on
+  `builtin:mcp`. A prompt template named `bg-tasks` still expands, another extension's command of
+  the same name still runs, and with the extension absent the message is sent: a card with no
+  numbers is a worse answer than the message.
+- **A display read that ends in a render ends in a catch.** `useProjectBranch`'s chains end in
+  `setIdentity`/`setBranch`; a chain whose tail is a `then` has nobody left to receive a rejection,
+  and this hook re-runs on every folder switch, so it is exactly the code that drops in-flight
+  requests. The tail catch does not report — a render failure is the shell's error surface to
+  speak through, not a branch chip's.

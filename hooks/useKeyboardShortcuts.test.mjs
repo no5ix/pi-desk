@@ -5,6 +5,7 @@ import {
   handleOpenSettingsShortcut,
   handleShortcutActivation,
   registerAbortHandler,
+  takeEscape,
 } from "./useKeyboardShortcuts.ts";
 
 function keydown(key, { tagName = "BUTTON", defaultPrevented = false } = {}) {
@@ -88,4 +89,66 @@ test("accelerator shortcuts require a primary modifier and reject taken keys", (
   assert.equal(handleShortcutActivation(activation("\\", { ctrlKey: true, altKey: true }), "\\"), false);
   assert.equal(handleShortcutActivation(activation("\\", { ctrlKey: true, defaultPrevented: true }), "\\"), false);
   assert.equal(handleShortcutActivation(activation("/", { metaKey: true }), "\\"), false);
+});
+
+test("a stop that rejects is not an unhandled rejection", async () => {
+  // The handlers registered here are `async` in practice: `handleAbort` is. A stop request that
+  // rejects — a run that cannot be aborted, a request the browser cancelled with WebKit's
+  // `Canceled` — must be reported by the handler that made it, never by the process.
+  let ran = 0;
+  let reported = 0;
+  const realError = console.error;
+  console.error = (...args) => { reported += 1; void args; };
+  registerAbortHandler(async () => {
+    ran += 1;
+    throw new Error("Canceled");
+  });
+  const leaked = [];
+  const observe = (reason) => { leaked.push(reason); };
+  process.on("unhandledRejection", observe);
+  try {
+    const event = keydown("Escape");
+    assert.equal(handleGlobalEscape(event), true);
+    assert.equal(ran, 1, "the stop is asked for synchronously, not a microtask late");
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off("unhandledRejection", observe);
+    registerAbortHandler(null);
+    console.error = realError;
+  }
+  assert.deepEqual(leaked, [], "the rejected stop is answered here, not by the process");
+  assert.equal(reported, 1, "and it is said out loud: a Stop that fails silently is the bug this file exists for");
+});
+
+test("a handler that throws is reported, and the key is still taken", () => {
+  const realError = console.error;
+  let reported = 0;
+  console.error = (...args) => { reported += 1; void args; };
+  registerAbortHandler(() => { throw new Error("Canceled"); });
+  try {
+    const event = keydown("Escape");
+    assert.equal(handleGlobalEscape(event), true);
+    assert.equal(event.defaultPrevented, true);
+  } finally {
+    registerAbortHandler(null);
+    console.error = realError;
+  }
+  assert.equal(reported, 1, "the throw is reported");
+});
+
+test("takeEscape is the rule every panel uses, and the global Esc respects it", () => {
+  let stopped = 0;
+  registerAbortHandler(() => { stopped += 1; });
+  try {
+    // The Git view's context menu, an anchored picker, the workspace search panel: they close on
+    // Escape, and closing is the whole gesture.
+    const event = keydown("Escape");
+    takeEscape(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(handleGlobalEscape(event), false);
+    assert.equal(stopped, 0, "no run is stopped behind a panel the reader was dismissing");
+  } finally {
+    registerAbortHandler(null);
+  }
 });
