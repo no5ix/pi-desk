@@ -196,8 +196,15 @@ function loadMonaco(language: string): Promise<MonacoModule> {
       };
     }
     const monaco = await import("monaco-editor/esm/vs/editor/editor.api");
-    await import("monaco-editor/esm/vs/editor/editor.all");
-    await loadLanguageTokenizer(language);
+    // The editor's contributions and this file's tokenizer are independent
+    // modules: the tokenizer is a `editor.api` consumer and `editor.all` registers
+    // the editor's own features, so neither waits for the other. Fetched one after
+    // the other, the first paint of an editor paid two round trips for what the
+    // network answers in one.
+    await Promise.all([
+      import("monaco-editor/esm/vs/editor/editor.all"),
+      loadLanguageTokenizer(language),
+    ]);
     if (!configured) {
       configured = true;
       monaco.editor.defineTheme(EDITOR_THEME, {

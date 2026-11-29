@@ -75,3 +75,15 @@ test("the whole set is the fallback, never the opening", () => {
   assert.match(source, /monaco = await loadMonaco\(language\);/, "the editor is created with the file's language");
   assert.match(loader, /await load\(\)\.catch\(/, "a tokenizer that fails to load leaves the file readable, and is tried again");
 });
+
+test("the contributions and the tokenizer arrive together, not in a queue", () => {
+  const loader = source.slice(source.indexOf("const monaco = await import"), source.indexOf("if (!configured)"));
+  assert.match(loader, /await Promise\.all\(\[\s*import\("monaco-editor\/esm\/vs\/editor\/editor\.all"\),\s*loadLanguageTokenizer\(language\),\s*\]\);/,
+    "the editor's features and the file's language are two independent modules, fetched in one round trip");
+  assert.ok(
+    !/await import\("monaco-editor\/esm\/vs\/editor\/editor\.all"\);\s*\n\s*await loadLanguageTokenizer\(language\);/.test(source),
+    "one after the other is the waterfall this replaces: an editor waited for two fetches to paint",
+  );
+  assert.match(source, /const monaco = await import\("monaco-editor\/esm\/vs\/editor\/editor\.api"\);\s*\n\s*\/\/[^\n]*\n[\s\S]*?await Promise\.all\(/,
+    "the api still comes first: the contributions and the tokenizer are its consumers");
+});
