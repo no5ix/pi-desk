@@ -46,6 +46,15 @@ export interface PersistedPanelFileTab {
   compareWith?: string | null;
   /** The mode the tab was in: source, preview, diff, edit. */
   displayMode?: FileViewerDisplayMode;
+  /**
+   * The viewer's own switches: word wrap, and where the reader had scrolled.
+   * Prose wraps by default and code does not, so a record that does not carry the
+   * choice answers "off" for a code file the reader had wrapped — and a reload
+   * turned the wrap off under them. The scroll is the same reader's place.
+   */
+  wrapLines?: boolean;
+  scrollTop?: number;
+  scrollLeft?: number;
   /** A PDF page the link that opened the tab asked for. */
   page?: number;
 }
@@ -155,6 +164,13 @@ function readFileTabs(value: unknown): PersistedPanelFileTab[] {
     if (typeof record.page === "number" && Number.isFinite(record.page) && record.page > 0) {
       tab.page = Math.floor(record.page);
     }
+    if (typeof record.wrapLines === "boolean") tab.wrapLines = record.wrapLines;
+    if (typeof record.scrollTop === "number" && Number.isFinite(record.scrollTop) && record.scrollTop > 0) {
+      tab.scrollTop = Math.floor(record.scrollTop);
+    }
+    if (typeof record.scrollLeft === "number" && Number.isFinite(record.scrollLeft) && record.scrollLeft > 0) {
+      tab.scrollLeft = Math.floor(record.scrollLeft);
+    }
     // The same file opened plainly and opened as a compare are two tabs; the same
     // file twice in one shape is one tab.
     if (tabs.some((existing) => panelFileTabId(existing) === panelFileTabId(tab))) continue;
@@ -259,6 +275,9 @@ export function panelActiveTabId(workspace: PanelWorkspace): string | null {
   const terminalIds = new Set(workspace.terminalTabs.map((tab) => tab.id));
   if (active && (fileIds.has(active) || terminalIds.has(active))) return active;
   if (active === PANEL_GIT_TAB_ID && workspace.gitOpen) return active;
-  return workspace.fileTabs.at(-1) ? panelFileTabId(workspace.fileTabs.at(-1))
-    : workspace.terminalTabs.at(-1)?.id ?? (workspace.gitOpen ? PANEL_GIT_TAB_ID : null);
+  const lastFile = workspace.fileTabs.at(-1);
+  if (lastFile) return panelFileTabId(lastFile);
+  const lastTerminal = workspace.terminalTabs.at(-1);
+  if (lastTerminal) return lastTerminal.id;
+  return workspace.gitOpen ? PANEL_GIT_TAB_ID : null;
 }

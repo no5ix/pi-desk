@@ -7,6 +7,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { APP_PREF_KEYS, getPref, setPrefJson } from "@/lib/app-prefs";
+import { wrapsByDefault } from "@/lib/file-viewer-state";
 import {
   panelActiveTabId,
   panelFileTabId,
@@ -72,6 +73,9 @@ export function panelWorkspaceRecord(options: UsePanelWorkspaceOptions): PanelWo
         diffCommitSha: tab.diffCommitSha ?? null,
         compareWith: tab.compareWith ?? null,
         displayMode: tab.initialDisplayMode ?? tab.viewerState?.displayMode,
+        wrapLines: tab.viewerState?.wrapLines,
+        scrollTop: tab.viewerState?.scrollTop,
+        scrollLeft: tab.viewerState?.scrollLeft,
         page: tab.page,
       })),
     terminalTabs: options.terminalTabs.map((tab) => ({ id: tab.id, cwd: tab.cwd })),
@@ -93,8 +97,18 @@ function fileTabsFromWorkspace(workspace: PanelWorkspace): Tab[] {
     compareWith: tab.compareWith ?? null,
     initialDisplayMode: tab.displayMode,
     page: tab.page,
+    // The tab's own viewer switches, not a stand-in. Prose wraps by default and
+    // code does not, so a record that carries no choice falls in with the file's
+    // default; a record that says "wrapped" must reopen wrapped, which is what the
+    // reader left. `viewerState` is only asserted when the mode is known, so a tab
+    // that never mounted a viewer keeps the viewer's own file-kind defaults.
     viewerState: tab.displayMode
-      ? { displayMode: tab.displayMode, wrapLines: false, scrollTop: 0, scrollLeft: 0 }
+      ? {
+          displayMode: tab.displayMode,
+          wrapLines: tab.wrapLines ?? wrapsByDefault(tab.filePath),
+          scrollTop: tab.scrollTop ?? 0,
+          scrollLeft: tab.scrollLeft ?? 0,
+        }
       : undefined,
     viewerRevision: 0,
   }));
@@ -106,8 +120,11 @@ function terminalTabsFromWorkspace(workspace: PanelWorkspace): TerminalTab[] {
 
 /** A tab switch, a scroll, a keystroke in an editor's draft: the record is written
  *  after the panel settles, not per change — the record is small, but a write per
- *  keystroke is a JSON stringify of the whole panel on every key. */
+ *  keystroke is a JSON stringify of the whole panel on every key. A reader who keeps
+ *  scrolling must not starve the write forever, so a change older than the max wait
+ *  lands at once: a reload must never read a record from before the last second. */
 const PANEL_WRITE_DEBOUNCE_MS = 250;
+const PANEL_WRITE_MAX_WAIT_MS = 1000;
 
 export interface PanelWorkspaceRestore {
   /** True once the panel's record has been read (and applied, when there was one). */
@@ -179,13 +196,19 @@ export function usePanelWorkspace(options: UsePanelWorkspaceOptions): PanelWorks
   }, []);
 
   const latestRecordRef = useRef<PanelWorkspace | null>(null);
+  const pendingSinceRef = useRef<number | null>(null);
   useEffect(() => {
     if (!workspaceHydrated) return;
     const record = panelWorkspaceRecord(options);
     latestRecordRef.current = record;
+    const first = pendingSinceRef.current ?? Date.now();
+    pendingSinceRef.current = first;
+    const elapsed = Date.now() - first;
+    const wait = elapsed >= PANEL_WRITE_MAX_WAIT_MS ? 0 : Math.min(PANEL_WRITE_DEBOUNCE_MS, PANEL_WRITE_MAX_WAIT_MS - elapsed);
     const id = window.setTimeout(() => {
+      pendingSinceRef.current = null;
       setPrefJson(APP_PREF_KEYS.panelWorkspace, record);
-    }, PANEL_WRITE_DEBOUNCE_MS);
+    }, wait);
     return () => window.clearTimeout(id);
     // The record is exactly these fields; the options object is new every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -194,6 +217,17 @@ export function usePanelWorkspace(options: UsePanelWorkspaceOptions): PanelWorks
     panelCwd, rightPanelOpen, rightPanelExpanded, fileTreeOpen, gitPanelOpen,
     panelTabOrder, fileTabs, terminalTabs, activeFileTabId, editorLayout,
   ]);
+  // A reload never runs React cleanups, so a change made in the debounce window is
+  // lost with the page: the reader toggles word wrap, reloads, and the editor comes
+  // back with the wrap off. `pagehide` is what a reload and a tab close both fire, and
+  // it is the last moment the page can write.
+  useEffect(() => {
+    const flush = () => {
+      if (latestRecordRef.current) setPrefJson(APP_PREF_KEYS.panelWorkspace, latestRecordRef.current);
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
   // Leave the page (a desktop window close, a hard navigation) with the record
   // written, not with a pending timer: the panel's memory is the point of it.
   useEffect(() => () => {

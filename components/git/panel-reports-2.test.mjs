@@ -56,9 +56,9 @@ await test("2. the phone's header names the project and opens the app's projects
   assert.match(tip, /const close = useCallback\(/, "the shared tip knows how to close, for a tip that became a list");
 
   assert.match(appShell, /const appProjectList = useMemo\(/, "the shell builds the app's project list — the sidebar's own project roots");
-  assert.match(appShell, /const topbarProjects = headerCompactMode && appProjectList\.length \? appProjectList : null;/,
-    "the phone's header takes it, and so does a header the panel and the sidebar squeezed — measured, not the window");
-  assert.match(appShell, /const headerCompactMode = isMobile \|\| headerCompact;/, "narrow is measured off the bar itself (ResizeObserver), then drives data-compact");
+  assert.match(appShell, /const topbarProjects = isMobile && appProjectList\.length \? appProjectList : null;/,
+    "the phone's header is the surface that takes the project list; a desktop header that is merely narrow keeps the chip it has when it is wide, with the same click and the same tip");
+  assert.match(appShell, /const headerCompactMode = isMobile \|\| headerCompact;/, "narrow is measured off the bar itself (ResizeObserver), and it drives spacing, never which control is there");
   assert.match(appShell, /getProjectDisplayName\(root, availableProjectRoots\)/, "with the sidebar's names");
   assert.match(appShell, /onSelectProject=\{topbarProjects \? handleTopbarProjectSelect : undefined\}/, "and it is wired, only when there is a list");
   assert.match(appShell, /handleNewSession\(`project-\$\{Date\.now\(\)\}`, projectRoot, "project"\)/, "picking one opens a session in that project");

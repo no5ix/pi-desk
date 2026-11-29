@@ -26,7 +26,7 @@ test("a narrow panel collapses the tree only while something is viewed", () => {
   // squeezes the viewer until its toolbar clips. The column is hidden by the `hidden`
   // attribute and not unmounted: the tree keeps its listing between the toggles
   // (components/panel-keepalive.test.mjs).
-  assert.match(appShellSource, /\{panelCwd && \(/);
+  assert.match(appShellSource, /\{panelFolder && \(/);
   assert.match(appShellSource, /className="file-tree-panel",?\s*hidden=\{!fileTreeShown\}/);
   assert.match(appShellSource, /data-resize-handle="file-tree"\s*hidden=\{!fileTreeShown\}|hidden=\{!fileTreeShown\}[\s\S]{0,200}?data-resize-handle="file-tree"/);
   assert.doesNotMatch(appShellSource, /\{panelCwd && fileTreeOpen && \(/);

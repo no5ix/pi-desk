@@ -15,14 +15,26 @@ function block(open, start = source.indexOf(open)) {
 }
 
 test("an older page is prepended with the row the viewport stands on, recorded first", () => {
-  const sentinel = block("  // IntersectionObserver on the sentinel div at the top of the message list.");
-  const capture = sentinel.indexOf("captureScrollAnchor(container);");
-  const fetch = sentinel.indexOf("loadContext(sid, activeLeafId, oldestId)");
+  // The load is one function, and it is asked of two triggers: the observer (a
+  // crossing into view) and the panel's own re-check after a page lands (a sentinel
+  // that stays visible across a prepend is not a crossing, and no callback comes).
+  const loader = block("  const loadOlderPage = useCallback(() => {");
+  const capture = loader.indexOf("captureScrollAnchor(container);");
+  const fetch = loader.indexOf("loadContext(sid, activeLeafId, oldestId)");
   assert.notEqual(capture, -1, "the prepend must record the anchor row");
   assert.notEqual(fetch, -1);
   assert.ok(capture < fetch, "the anchor is the view before the page arrives: recording it after the fetch measures the moved viewport");
   // The distance is kept as the fallback for a window with no rendered rows.
-  assert.match(sentinel, /prevScrollDistanceRef\.current = captureScrollDistance/);
+  assert.match(loader, /prevScrollDistanceRef\.current = captureScrollDistance/);
+  // One cursor is asked once, and the page is only asked for a sentinel in view.
+  assert.match(loader, /if \(!oldestId \|\| olderAskRef\.current === oldestId\) return;/,
+    "a cursor that came back with no rows is not hammered for the answer it already got");
+  assert.match(loader, /if \(row\.bottom <= box\.top \|\| row\.top >= box\.bottom\) return;/,
+    "the re-check asks only for a sentinel the reader can see, measured off the container");
+  assert.match(source, /if \(!entries\[0\]\?\.isIntersecting\) return;\n\s*loadOlderPage\(\);/,
+    "the observer is a trigger, not the loader");
+  assert.match(source, /window\.setTimeout\(loadOlderPage, 80\)/,
+    "and the panel re-asks once the prepended rows, their heights and the anchor settled");
 });
 
 test("the re-attach is a layout effect, and the row beats the saved distance", () => {

@@ -7450,7 +7450,7 @@ html.dark {
   }
 }
 
-/* The phone's header rule, at the width the header itself has.
+/* The phone's spacing rule, at the width the header itself has.
  *
  * Every rule above is keyed to the *window*, and the window is not the header: an
  * open right panel and the sidebar take the width, so a 1500px window can leave a
@@ -7458,11 +7458,17 @@ html.dark {
  * cannot shrink — the clock, the subagent counts, the background-task chip, the
  * context ring — then spill past the title column, and the actions at the right
  * edge are what the main column clips. `components/AppShell.tsx` measures the bar
- * and sets `data-compact` at the phone's own 640px, so a narrow header gets exactly
- * the phone's layout: the branch label leaves the row, the row stays on one line
- * (a bar 48px tall cannot show a third), the title's cap tightens, the project keeps
- * its icon and a few characters, the clock's gap tightens, and the action chips
- * slim down. The project chip also gains the phone's project list, in JSX. */
+ * and sets `data-compact` at the phone's own 640px, so a narrow header gets the
+ * phone's spacing: the title's cap tightens, the row stays on one line (a bar 48px
+ * tall cannot show a third), the clock's gap tightens and the action chips slim
+ * down.
+ *
+ * What does **not** change is what the controls are and what they do. A phone's
+ * header swaps the project chip for the project list because it is the only place
+ * a phone shows projects; a desktop header that is merely narrow keeps the chip it
+ * has when it is wide, the branch it has when it is wide, and the same clicks and
+ * tips — the compact rule is about space, and a control that is cut is ellipsized,
+ * never removed. (The JSX keeps the phone's list on `isMobile` alone.) */
 .app-topbar[data-compact="true"] .app-topbar-title {
   max-width: min(78%, 420px);
 }
@@ -7471,17 +7477,17 @@ html.dark {
   display: none;
 }
 
-.app-topbar[data-compact="true"] .app-topbar-branch {
-  display: none;
-}
-
 .app-topbar[data-compact="true"] .app-topbar-subtitle-row {
   gap: 5px;
   margin-top: 1px;
+  /* A narrow header keeps its row on one line — `[folder] project  [branch] branch
+     [clock] 1h50m` under the session name — and the labels are the parts that
+     ellipsize. Wrapping here stacks the header three lines tall in a 48px bar. */
   flex-wrap: nowrap;
 }
 
 .app-topbar[data-compact="true"] .app-topbar-project {
+  /* The project keeps its icon and a few characters, so the branch is what gets cut. */
   min-width: 5em;
 }
 

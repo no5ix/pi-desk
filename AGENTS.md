@@ -416,22 +416,41 @@ Each one undid a real regression; the linked note has the reasoning.
   not a project switch, not a chat, not a narrow viewport, not closing the last tab; every
   one of those auto-closes was removed. Its content is its own record,
   `pi-web:panel-workspace-v1` (`lib/panel-workspace.ts`, `hooks/usePanelWorkspace.ts`):
-  open, expanded, `panelCwd`, the file tabs, the shells, the file list, the Git view, the
-  columns and the tab order, read once at mount and written on change, on the web as well
-  as in the desktop shell. `panelCwd` is the panel's folder: the file list, the Git view and
-  a new shell follow it, and only the panel's `Open Project/Folder` moves it — `handleCwdChange`,
-  `handleSelectSession`, `handleNewSession` and opening the panel never do, and none of them
-  clears `fileTabs`/`editorLayout` any more (`workbenchCwd` is gone; `conversationCwd` seeds
-  `panelCwd` exactly once). `useDesktopWorkspaceTabs` keeps only which chat to reopen.
-  Opening the panel opens the panel, nothing else.
+  open, expanded, `panelCwd`, the file tabs **with their view mode, word wrap and scroll**,
+  the shells, the file list, the Git view, the columns and the tab order, read once at
+  mount and written on change (debounced, with a max wait and a `pagehide` flush — a
+  reload runs no React cleanup, so a report that waits for unmount is lost). `panelCwd` is
+  the panel's folder: the file list, the Git view and a new shell follow it, and only the
+  panel's `Open Project/Folder` moves it — `handleCwdChange`, `handleSelectSession`,
+  `handleNewSession` and opening the panel never do, **and a folder picked in the file list
+  switches no session** (`adoptProjectFolder` does not call `handleNewSession`). A restored
+  folder is probed through `/api/cwd/validate` before the file list and the Git view read
+  it (`panelFolder` gates them): the server's allow-list knows sessions, project roots and
+  validated picks, and a panel-only folder is in it only after that probe — an unprobed
+  folder is the tree that sat at "No files found" after a reload. `FileViewer` reports its
+  mode, wrap and scroll **as the reader moves them** (reporting only from the unmount
+  cleanup is what turned word wrap off on every reload). `useDesktopWorkspaceTabs` keeps
+  only which chat to reopen. Opening the panel opens the panel, nothing else.
+- The chat's "Load earlier messages" sentinel is asked of one function, `loadOlderPage`, 
+  and it is triggered from two places: the IntersectionObserver (a *crossing* into view) 
+  and a re-check after every page that lands. A prepended page often leaves the sentinel 
+  visible — visible before, visible after, no crossing, no observer callback — and the row 
+  that says "Load earlier" then sits in front of the reader doing nothing, which is the 
+  report that scrolling up did not load the previous content. One cursor is asked once per 
+  page load (`olderAskRef`): a page that came back with no rows leaves the cursor where it 
+  was, and a re-check loop that kept asking it would hammer the server for an answer it 
+  already gave. Pinned by `components/ChatWindow.scroll-anchor.test.mjs`. ([fork-memory](docs/agents/fork-memory.md))
 - The conversation header's responsive rule is keyed to the header's **measured** width,
   not the window's: AppShell's `ResizeObserver` on `topBarRef` sets `data-compact` at
-  `MOBILE_MAX_WIDTH`, and `.app-topbar[data-compact="true"]` carries the phone's rules (the
-  branch label leaves the row, the row stays on one line inside the 48px bar, the title cap
-  and the action padding tighten) while `headerCompactMode` gives the project chip the
-  phone's project list. The window is not the header: an open right panel leaves a 1500px
-  window with a ~500px header, and the chips that cannot shrink (clock, subagent counts,
-  tasks, context ring) spilled past the title column and clipped the actions.
+  `MOBILE_MAX_WIDTH`, and `.app-topbar[data-compact="true"]` carries the phone's *spacing*
+  (the row stays on one line inside the 48px bar, the title cap and the action padding
+  tighten, the labels ellipsize). Narrow changes the space and never which controls are
+  there: the branch, the project chip and every action stay in the header with the same
+  click and the same tip, and the phone's project list is `isMobile` alone — a desktop
+  header squeezed by the panel that swapped the chip for a project list was the complaint.
+  The window is not the header: an open right panel leaves a 1500px window with a ~500px
+  header, and the chips that cannot shrink (clock, subagent counts, tasks, context ring)
+  spilled past the title column and clipped the actions.
 
 - The panel's tab list is wider than its editors: a terminal tab carries the shell's cwd
   as its `filePath` and the Git view carries the project. `renderPanelGroupBody` gates the

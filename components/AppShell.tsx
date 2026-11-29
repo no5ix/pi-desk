@@ -1316,6 +1316,43 @@ export function AppShell() {
     panelCwdSeededRef.current = true;
     setPanelCwd(conversationCwd);
   }, [conversationCwd, panelCwd, panelWorkspaceRestored]);
+  // The panel's folder comes back from the panel's own record, and a folder is only
+  // listable when the server's file-access allow-list knows it — the sessions on disk,
+  // the project roots, and the folders a picker validated. The conversation used to be
+  // the thing that carried a folder into that list; the panel is on its own now, so a
+  // restored folder is probed the way the pickers probe one, once, before the file list
+  // and the Git view are asked to read it. A folder that answers "gone" is reported
+  // with its reason and left, not listed as an empty folder.
+  const panelCwdProbeRef = useRef<string | null>(null);
+  const [panelCwdReady, setPanelCwdReady] = useState(true);
+  useEffect(() => {
+    if (!panelCwd) {
+      panelCwdProbeRef.current = null;
+      setPanelCwdReady(true);
+      return;
+    }
+    if (panelCwdProbeRef.current === panelCwd) return;
+    const asked = panelCwd;
+    panelCwdProbeRef.current = asked;
+    setPanelCwdReady(false);
+    void (async () => {
+      const picked = await chooseProjectDirectory(asked);
+      // A folder the reader picked in the meantime owns the answer.
+      if (panelCwdProbeRef.current !== asked) return;
+      if (picked.status !== "picked") {
+        setAddedProjectRoots((list) => removeAddedProject(list, asked));
+        appNotify.warning({
+          message: translate("files.projectUnavailable", { path: asked, reason: picked.reason }),
+        });
+        setPanelCwd(null);
+      }
+      setPanelCwdReady(true);
+    })();
+  }, [panelCwd, translate]);
+  // The folder the panel's views may read: its own folder, and only once the probe
+  // answered. The record keeps the folder itself, so a probe in flight never writes
+  // an empty panel into the panel's memory.
+  const panelFolder = panelCwdReady ? panelCwd : null;
   // The Git view is a tab of the panel's bar, pinned for as long as the panel's
   // folder is a repository. Selecting it takes the panel's content area from the
   // file, terminal, artifact and side-chat tabs; selecting one of those gives it
@@ -1323,11 +1360,11 @@ export function AppShell() {
   // decides opening the view, and closing the tab hides the view rather than
   // removing the tab — the keepalive below keeps the repository read, so switching
   // tabs is not a reason to read it again.
-  const gitPanelTab: Tab | null = panelCwd
+  const gitPanelTab: Tab | null = panelFolder
     ? {
         id: GIT_PANEL_TAB_ID,
         label: translate("gitPanel.title"),
-        filePath: panelCwd,
+        filePath: panelFolder,
         kind: "git",
         badge: changesCount,
       }
@@ -3068,7 +3105,7 @@ export function AppShell() {
       <div className="right-panel-empty">
         <span>{translate("files.noneOpen")}</span>
         {/* The file list starts hidden; offer it where the panel is empty. */}
-        {panelCwd && !fileTreeShown && (
+        {panelFolder && !fileTreeShown && (
           <button type="button" className="right-panel-empty-action" onClick={handleFileTreeToggle}>
             {translate("contextPanel.showFileList")}
           </button>
@@ -3288,11 +3325,13 @@ export function AppShell() {
   }, [desktopMode, handleOpenFile, projectPickerStartCwd, translate]);
 
   /**
-   * A folder becomes the project the file list shows: the archived case is
-   * restored first (the sidebar's rule), the composer moves to the folder with
-   * a clean task, and the panel opens with the file list — the point of the
-   * gesture. `newTab` is the web's shape of the same ask: a browser tab per
-   * project, opened at `?cwd=…&files=1`.
+   * A folder becomes the folder the **panel** shows. The archived case is restored
+   * first (the sidebar's rule), the folder is remembered in the opened list, and the
+   * panel opens with the file list — the point of the gesture. The conversation is
+   * not touched: this is the panel's own folder, and a folder picked in the file
+   * list never switches the session, the project or the composer. `newTab` is the
+   * web's shape of the same ask: a browser tab per project, opened at `?cwd=…&files=1`,
+   * where that tab's own panel takes the folder.
    */
   const adoptProjectFolder = useCallback((cwd: string, options: { newTab?: boolean } = {}) => {
     const archivedRoot = archivedProjectRootFor(cwd, sessionCatalog);
@@ -3304,23 +3343,23 @@ export function AppShell() {
       window.open(buildProjectTabUrl(cwd), "_blank", "noopener,noreferrer");
       return;
     }
-    handleNewSession(`project-${Date.now()}`, cwd, "project");
     // The panel asked for this folder, so the panel takes it: the file list, the Git
-    // view and a new shell move to it, and the panel opens with the file list — the
-    // point of the gesture. Nothing announces it: the change is the click's own.
+    // view and a new shell move to it, and the panel opens with the file list. Nothing
+    // announces it: the change is the click's own. The conversations are not touched —
+    // no new session, no project swap, no session-list refresh, which used to repaint
+    // the sidebar under a click that was only about the panel.
     setPanelCwd(cwd);
     setFileTreeOpen(true);
     setRightPanelOpen(true);
-    setRefreshKey((key) => key + 1);
-  }, [handleNewSession, sessionCatalog]);
+  }, [sessionCatalog]);
 
   /**
    * A row of the `Open Project/Folder` menu: the folder the menu named becomes
-   * the project the file list shows. Nothing is switched on the menu's own
-   * authority — the same `/api/cwd/validate` probe the pickers use answers first,
-   * so a folder that was moved, deleted, or that macOS TCC has since refused is
-   * reported and pruned from the list instead of putting the workbench in a path
-   * that opens nothing.
+   * the folder the file list shows, and nothing else. Nothing is switched on the
+   * menu's own authority — the same `/api/cwd/validate` probe the pickers use
+   * answers first, so a folder that was moved, deleted, or that macOS TCC has since
+   * refused is reported and pruned from the list instead of putting the panel in a
+   * path that opens nothing.
    */
   const handleSelectKnownProject = useCallback(async (root: string) => {
     const picked = await chooseProjectDirectory(root);
@@ -3549,12 +3588,13 @@ export function AppShell() {
     })),
     [availableProjectRoots],
   );
-  // The phone's header row, at any width the header is that narrow: the project chip
-  // carries the project list, the branch label leaves the row, and the row stops
-  // wrapping to a third line (the CSS hangs off `data-compact`). Measured, so the
-  // panel and the sidebar taking the window's width counts.
+  // The phone's header carries the project list, because on a phone the header is the
+  // only place the projects appear. A desktop header that the panel and the sidebar
+  // squeezed keeps its own behaviour: the chip stays the chip, the list is the sidebar's,
+  // and the compact rule is about space (the CSS on `data-compact`), never about
+  // replacing a control with a different one.
   const headerCompactMode = isMobile || headerCompact;
-  const topbarProjects = headerCompactMode && appProjectList.length ? appProjectList : null;
+  const topbarProjects = isMobile && appProjectList.length ? appProjectList : null;
   const handleTopbarProjectSelect = useCallback((projectRoot: string) => {
     handleNewSession(`project-${Date.now()}`, projectRoot, "project");
   }, [handleNewSession]);
@@ -5024,7 +5064,7 @@ export function AppShell() {
               </svg>
             </button>
           )}
-          {panelCwd && (
+          {panelFolder && (
             // Search the workspace's files. The strip is where the panel's views
             // open, and this is one of them: the explorer's box switches to its
             // content mode and the panel fills under it.
@@ -5041,7 +5081,7 @@ export function AppShell() {
               </svg>
             </button>
           )}
-          {panelCwd && (
+          {panelFolder && (
             <button
               type="button"
               className={`file-workbench-icon-button file-tree-toggle${fileTreeShown ? " is-active" : ""}`}
@@ -5112,11 +5152,11 @@ export function AppShell() {
               panel's `Open Project/Folder` does, and the key remounts it there. The
               panel's refresh buttons and the git event stream are what move its data
               while the folder stays. */}
-          {panelCwd ? (
+          {panelFolder ? (
             <div className="git-panel-keepalive" hidden={!rightPanelOpen || !gitPanelOpen}>
               <GitPanel
-                key={panelCwd}
-                cwd={panelCwd}
+                key={panelFolder}
+                cwd={panelFolder}
                 active={rightPanelOpen && gitPanelOpen}
                 projects={appProjectList.length ? appProjectList : undefined}
                 onOpenFile={handleGitPanelOpenFile}
@@ -5204,7 +5244,7 @@ export function AppShell() {
               tree is not remounted between toggles. It stays mounted while the right
               sidebar is closed too, so the Git tab's changed-file badge it feeds also
               keeps its number. */}
-          {panelCwd && (
+          {panelFolder && (
             <>
               <div
                 {...fileTreeResizer.separatorProps}
@@ -5317,7 +5357,7 @@ export function AppShell() {
               <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden" }}>
                 <FileExplorer
                   ref={fileExplorerRef}
-                  cwd={panelCwd}
+                  cwd={panelFolder}
                   active={rightPanelOpen && fileTreeShown}
                   onOpenFile={handleOpenFile}
                   onAtMention={isChatWorkspaceActive ? undefined : handleAtMention}
@@ -5338,7 +5378,7 @@ export function AppShell() {
                   searchRequest={panelSearchRequest}
                   contentSearchPanel={(scope) => (
                     <WorkspaceSearchPanel
-                      cwd={panelCwd}
+                      cwd={panelFolder}
                       scope={scope}
                       getDirtyPaths={getDirtyPaths}
                       isDirtyPath={isDirtyPath}

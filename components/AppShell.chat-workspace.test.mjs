@@ -70,8 +70,8 @@ test("chat composer and project picker cannot switch back into a project", () =>
 test("the right panel shows the folder the panel owns, and a chat seeds it once", () => {
   assert.match(source, /const chatFolderCwd = isChatWorkspaceActive && selectedSession\?\.chatFolder \? selectedSession\.cwd : null;/);
   assert.match(source, /const \[panelCwd, setPanelCwd\] = useState<string \| null>\(null\);/, "the panel owns its folder — no conversation, no session pick moves it");
-  assert.match(source, /\{panelCwd && \(/, "the panel's explorer column is the panel's folder, and stays mounted");
-  assert.match(source, /cwd=\{panelCwd\}\s*active=\{rightPanelOpen && fileTreeShown\}\s*onOpenFile=\{handleOpenFile\}/,
+  assert.match(source, /\{panelFolder && \(/, "the panel's explorer column is the panel's folder, and stays mounted");
+  assert.match(source, /cwd=\{panelFolder\}\s*active=\{rightPanelOpen && fileTreeShown\}\s*onOpenFile=\{handleOpenFile\}/,
     "the panel's tree is told when it is on screen, so a hidden tree lists nothing");
   // The conversation seeds the folder once, when the panel has none; after that only
   // the panel's own `Open Project/Folder` (and the tab it was opened for) changes it.

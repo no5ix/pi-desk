@@ -1040,6 +1040,50 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     window.setTimeout(() => applyScrollAnchor(container), 450);
   }, [applyScrollAnchor, scrollContainerRef]);
 
+  // The older history the reader scrolls into. The sentinel row at the top of the
+  // list is asked of one function, and that function is called from two places.
+  //
+  // An IntersectionObserver reports a *crossing*. After a page is prepended the
+  // sentinel is usually pushed out of view and the next scroll-up crosses it back
+  // in, and that is the common path. It is not the only one: a short page, a tall
+  // viewport, or an anchor row that is itself near the top leaves the sentinel
+  // visible across the whole prepend — visible before, visible after, no crossing,
+  // no callback. The row that says "Load earlier messages" then sits in front of
+  // the reader and does nothing until they scroll away and back. So the panel
+  // re-asks after every loaded page, measuring the sentinel against the container.
+  //
+  // One cursor is asked once. A page that came back with no rows leaves the cursor
+  // where it was, and a re-check loop that kept asking it would hammer the server
+  // for the answer it already got.
+  const olderAskRef = useRef<string | null>(null);
+  useEffect(() => {
+    olderAskRef.current = null;
+  }, [session?.id, activeLeafId]);
+  const loadOlderPage = useCallback(() => {
+    const container = scrollContainerRef.current;
+    const sentinel = sentinelRef.current;
+    if (!container || !sentinel) return;
+    if (loadingOlderRef.current) return;
+    if (!hasEarlierMessages) return;
+    const oldestId = historyCursor;
+    if (!oldestId || olderAskRef.current === oldestId) return;
+    const sid = session?.id ?? sessionIdRef.current;
+    if (!sid) return;
+    const row = sentinel.getBoundingClientRect();
+    const box = container.getBoundingClientRect();
+    if (row.bottom <= box.top || row.top >= box.bottom) return;
+    olderAskRef.current = oldestId;
+    loadingOlderRef.current = true;
+    captureScrollAnchor(container);
+    prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
+    void loadContext(sid, activeLeafId, oldestId).finally(() => {
+      loadingOlderRef.current = false;
+    });
+  }, [
+    activeLeafId, captureScrollAnchor, hasEarlierMessages, historyCursor, loadContext,
+    scrollContainerRef, sessionIdRef, session?.id,
+  ]);
+
   // IntersectionObserver on the sentinel div at the top of the message list.
   // When it becomes visible, load the next page of older messages.
   useEffect(() => {
@@ -1049,27 +1093,19 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
-        // No older history loaded yet: fetch the previous page from the server
-        // and prepend it (loadContext handles prepend + scroll anchoring).
-        // Skip while a page is already loading or nothing older exists.
-        if (loadingOlderRef.current) return;
-        if (!hasEarlierMessages) return;
-        const oldestId = historyCursor;
-        if (!oldestId) return;
-        const sid = session?.id ?? sessionIdRef.current;
-        if (!sid) return;
-        loadingOlderRef.current = true;
-        captureScrollAnchor(container);
-        prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
-        void loadContext(sid, activeLeafId, oldestId).finally(() => {
-          loadingOlderRef.current = false;
-        });
+        loadOlderPage();
       },
       { root: container, threshold: 0 }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [historyCursor, hasEarlierMessages, session, activeLeafId, loadContext, sessionIdRef, scrollContainerRef, captureScrollAnchor]);
+  }, [loadOlderPage, scrollContainerRef]);
+  // The page that just landed may have left the sentinel in view: re-ask it (a tick
+  // later, so the prepended rows, their heights and the scroll anchor are settled).
+  useEffect(() => {
+    const id = window.setTimeout(loadOlderPage, 80);
+    return () => window.clearTimeout(id);
+  }, [loadOlderPage, messages.length]);
 
   // Keep the rendered window at least as large as what's loaded, so prepended
   // (older) pages stay visible instead of being sliced off the top. Bounded by

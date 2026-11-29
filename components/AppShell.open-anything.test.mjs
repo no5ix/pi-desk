@@ -130,7 +130,14 @@ test("a picked folder becomes the project the file list shows, per platform", ()
   assert.match(adopt, /const archivedRoot = archivedProjectRootFor\(cwd, sessionCatalog\);\n\s*if \(archivedRoot\) restoreProjectRoot\(archivedRoot\);/, "the sidebar's archived-project rule, first: opening a folder that was archived brings it back");
   assert.match(adopt, /setAddedProjectRoots\(\(list\) => upsertAddedProject\(list, cwd\)\);/, "a folder the user chose is remembered: the sidebar's projects come from the sessions on disk, and this gesture creates none, so the folder vanished on the next restart");
   assert.match(adopt, /window\.open\(buildProjectTabUrl\(cwd\), "_blank", "noopener,noreferrer"\);/, "the web opens a tab per project");
-  assert.match(adopt, /handleNewSession\(`project-\$\{Date\.now\(\)\}`, cwd, "project"\);/, "the desktop swaps this project in place, with a clean task");
+  // The folder is the panel's. Picking it in the file list must not switch the
+  // conversation: no new session, no project swap, no composer reset, no session-list
+  // refresh under the click. The web's shape of the ask (a tab per project) is the one
+  // that opens a conversation, and it opens a new tab — never this one.
+  assert.doesNotMatch(adopt, /handleNewSession\(/, "a panel folder pick never touches the conversation");
+  assert.doesNotMatch(adopt, /setRefreshKey/, "and it never repaints the session list");
+  assert.match(adopt, /setPanelCwd\(cwd\);\n\s*setFileTreeOpen\(true\);\n\s*setRightPanelOpen\(true\);/,
+    "the panel takes the folder, opens, and shows the file list — the point of the gesture");
   assert.match(adopt, /setFileTreeOpen\(true\);\n\s*setRightPanelOpen\(true\);/, "with the file list, which is the point of the gesture");
 
   // A project row is not trusted on the menu's say-so: a folder that was moved,
