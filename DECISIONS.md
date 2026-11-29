@@ -1,5 +1,35 @@
 # DECISIONS
 
+## 2026-11-29 (later) — the reveal request, and the image with no target
+
+- **A reveal is a request, so it carries a token.** `revealLine` alone cannot express
+  "jump again": the tab already holds the line, the prop is unchanged, the viewer's
+  effect never re-runs. Trade-off: one more field on `Tab` and on `openFileTab`'s
+  input, and one more condition in a guard that is deliberately generous about
+  returning the same array (that identity is what keeps the shell from re-rendering).
+  The alternative — bumping `viewerRevision` to force a remount — was rejected: a
+  remount throws away an unsaved buffer's undo history for the sake of a scroll.
+- **A preview-first file switches to source for a line jump.** The alternatives were
+  mapping a source line to a rendered node inside the preview (a second, fragile
+  line↔node model, where the match text is not addressable), or leaving the reader at
+  the top with a comment that the preview has no lines — the behaviour this fix
+  replaces, which the user read as a broken click. Trade-off: a click changes the
+  reader's chosen mode; the switch is visible and the preview is one click away. The
+  outline's own jump keeps working in the preview, where a heading *is* an element.
+- **A reveal is not persisted.** `lib/workspace-state.ts` keeps `filePath`/`label` per
+  tab and `revealLine`/`revealToken` stay out of it on purpose: a cold start that
+  jumps to a line the reader clicked yesterday is a bug with extra steps.
+- **The empty-src rule is one helper, not three inline checks.** `lib/image-src.ts`
+  exists so the file panel's preview, the chat's markdown and the message galleries
+  cannot drift apart, and it answers `null` — React omits the attribute — rather than
+  dropping the element, so the alt text and the document's layout survive. A target is
+  not a cosmetic detail: `src=""` resolves to the page, so a chat that renders `![]()`
+  was making the browser download the app's own HTML into an image element.
+- **The match's column stays in the panel.** `Match` carries `column`/`matchText`, and
+  opening a result at its *line* plus a row flash is the news. Threading a column
+  through the panel's callback, `handleOpenFile`, `openFileTab`, `Tab` and the viewer
+  buys a tighter cursor position for five wider signatures, so the row is what flashes.
+
 ## 2026-11-29 (later) — the panel's terminal tab, and the shell's render loop
 
 - **Three defences for one loop, not one.** The kind gate in `renderPanelGroupBody` is

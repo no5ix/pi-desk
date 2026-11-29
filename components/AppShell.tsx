@@ -2176,7 +2176,7 @@ export function AppShell() {
   const handleOpenFile = useCallback((
     filePath: string,
     fileName: string,
-    options?: { sourceSessionId?: string | null; modeHint?: "diff" | "edit"; page?: number; revealLine?: number; diffSessionId?: string | null; diffCommitSha?: string | null; compareWith?: string | null },
+    options?: { sourceSessionId?: string | null; modeHint?: "diff" | "edit"; page?: number; revealLine?: number; revealToken?: number; diffSessionId?: string | null; diffCommitSha?: string | null; compareWith?: string | null },
   ) => {
     if (isChatWorkspaceActive && !(chatFolderCwd && isPathInside(filePath, chatFolderCwd))) return;
     const sourceSessionId = options?.sourceSessionId;
@@ -2194,6 +2194,7 @@ export function AppShell() {
       modeHint,
       page,
       revealLine: options?.revealLine,
+      revealToken: options?.revealToken,
       sourceSessionId,
       diffSessionId,
       diffCommitSha,
@@ -2721,10 +2722,21 @@ export function AppShell() {
   );
   const isDirtyPath = useCallback((filePath: string) => dirtyPathSet.has(filePath), [dirtyPathSet]);
 
-  /** A result row: the file, in the panel, at the line the match is on. */
+  /**
+   * A result row: the file, in the panel, at the line the match is on.
+   *
+   * The token numbers each request. The line is the address and the token is the
+   * asking, so the same row clicked twice (or a row in a file that is already the
+   * active tab) moves the viewer again instead of restating a line it already has.
+   */
+  const revealTokenRef = useRef(0);
   const handleOpenSearchResult = useCallback((absolutePath: string, _relativePath: string, line: number) => {
     setGitPanelOpen(false);
-    handleOpenFile(absolutePath, getFileName(absolutePath) || absolutePath, { revealLine: line });
+    revealTokenRef.current += 1;
+    handleOpenFile(absolutePath, getFileName(absolutePath) || absolutePath, {
+      revealLine: line,
+      revealToken: revealTokenRef.current,
+    });
   }, [handleOpenFile]);
 
   // ── the panel's editor groups: split, move, focus, close ────────────────
@@ -2995,6 +3007,7 @@ export function AppShell() {
           initialDisplayMode={editorTab.initialDisplayMode}
           initialPage={editorTab.page}
           revealLine={editorTab.revealLine}
+          revealToken={editorTab.revealToken}
           initialState={editorTab.viewerState}
           initialDraft={editorTab.draft ?? null}
           onDraftChange={(draft) => handleFileDraftChange(editorTab.id, draft)}

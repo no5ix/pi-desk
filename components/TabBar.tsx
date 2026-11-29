@@ -33,6 +33,8 @@ export interface Tab {
   page?: number;
   /** Scroll the viewer to this line: a workspace search result the reader clicked. */
   revealLine?: number;
+  /** The request that asked for that line, so the same result clicked twice jumps twice. */
+  revealToken?: number;
   /** Unsaved edits in the file this tab holds: the tab says so, and closing asks. */
   dirty?: boolean;
   /** The buffer, kept by the shell so a tab switch does not lose it. */

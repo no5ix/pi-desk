@@ -24,6 +24,7 @@ import { DelimitedTable } from "./DelimitedTable";
 import { subscribeFileWatch } from "@/lib/file-watch-channel";
 import { isDelimitedTablePath } from "@/lib/delimited-table";
 import { parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
+import { usableImageSrc } from "@/lib/image-src";
 import { parseFrontmatter } from "@/lib/frontmatter";
 import { markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
@@ -113,11 +114,15 @@ function MarkdownPreviewImage(props: ComponentPropsWithoutRef<"img"> & { node?: 
     : null;
   // A path inside the project is served by the file API; a remote one loads as
   // written. The URL has no revision in it, so the same document asks for the
-  // same bytes — a re-render must not look like a reload.
-  const imageSrc = imagePath ? getFileApiUrl(imagePath, "read", sourceSessionId) : src;
+  // same bytes — a re-render must not look like a reload. A document that names
+  // no target (`![]()`) gets no `src`: an empty one is the page's own URL, and
+  // the browser would fetch the app's HTML into the element.
+  const imageSrc = imagePath
+    ? getFileApiUrl(imagePath, "read", sourceSessionId)
+    : (typeof src === "string" ? src : undefined);
   // Dynamic local paths are served directly by the file API.
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={imageSrc} alt={alt ?? ""} loading="lazy" {...rest} />;
+  return <img src={usableImageSrc(imageSrc) ?? undefined} alt={alt ?? ""} loading="lazy" {...rest} />;
 }
 
 const MARKDOWN_PREVIEW_COMPONENTS = {
@@ -161,6 +166,12 @@ interface Props {
    * the viewer obeys it, and the reader's own scroll position is kept afterwards.
    */
   revealLine?: number;
+  /**
+   * Which reveal request asked for that line. The line is the address, the token
+   * is the asking: the same result clicked twice is two jumps, and a file that is
+   * already the active tab still moves.
+   */
+  revealToken?: number;
   initialState?: FileViewerState;
   onStateChange?: (state: FileViewerState) => void;
   watchEnabled?: boolean;
@@ -204,6 +215,8 @@ interface FileData {
 }
 
 const SOURCE_HIGHLIGHT_MAX_LINES = 1_000;
+/** How long a revealed line keeps its flash: long enough to catch the eye mid-scroll. */
+const REVEAL_FLASH_MS = 1400;
 const DISPLAY_MODE_LABELS: Record<DisplayMode, string> = {
   source: "Source",
   preview: "Preview",
@@ -1061,6 +1074,7 @@ export function FileViewer({
   initialState,
   initialPage,
   revealLine,
+  revealToken,
   onStateChange,
   watchEnabled = true,
   onDirtyChange,
@@ -1101,7 +1115,7 @@ export function FileViewer({
   if (isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} />;
 }
 
 function TextFileViewer({
@@ -1119,6 +1133,7 @@ function TextFileViewer({
   initialState,
   onStateChange,
   revealLine,
+  revealToken,
   watchEnabled = true,
   onDirtyChange,
   initialDraft,
@@ -1745,25 +1760,62 @@ function TextFileViewer({
   /**
    * Jump to the line a search result named.
    *
-   * The request is honoured in the two views that show a file's text — Monaco, and
-   * the source view's rows. A preview renders the document, not its lines, so a
-   * line number has no target there and the reader is left at the top of the file
-   * they asked for, which is the honest outcome and not a silent miss.
+   * The request is honoured in every view that can show the line:
+   *
+   * - **source** — the row is scrolled to the middle and flashed, so the eye finds
+   *   the line the panel named.
+   * - **edit** — Monaco reveals the line, puts the caret on it and flashes it.
+   * - **preview** — the rendered document has no lines, so the viewer goes to
+   *   source first: a reader who clicked line 1284 asked for a line, and the
+   *   preview cannot show one. (The outline's own jump stays in the preview, where
+   *   a heading *is* an element.)
+   * - **diff** — a line of the file is not a row of a diff. The file opens and the
+   *   reader switches, which is the honest outcome and not a silent miss.
+   *
+   * The token is the asking, so the same result pressed twice jumps twice, even
+   * when the tab already carries that line. A large file is read in chunks, so a
+   * line past the loaded text asks for the rest once and lands when it arrives.
    */
+  const revealDoneRef = useRef<number | null>(null);
+  const revealChunkRef = useRef<number | null>(null);
+  const revealFlashRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (revealFlashRef.current !== null) window.clearTimeout(revealFlashRef.current);
+  }, []);
   useEffect(() => {
     if (!revealLine || revealLine < 1 || loading || data === null) return;
+    const request = revealToken ?? revealLine;
+    if (revealDoneRef.current === request) return;
+    if (effectiveDisplayMode === "preview") {
+      updateDisplayMode("source");
+      return;
+    }
+    if (effectiveDisplayMode === "diff") return;
+    if (data.truncated && revealLine > data.content.split("\n").length) {
+      if (revealChunkRef.current === request) return;
+      revealChunkRef.current = request;
+      void fetchContent(filePath, data.nextOffset);
+      return;
+    }
+    revealDoneRef.current = request;
     const line = revealLine;
     const frame = window.requestAnimationFrame(() => {
-      if (effectiveDisplayMode === "edit" && editorRef.current) {
-        editorRef.current.revealLine(line);
+      if (effectiveDisplayMode === "edit") {
+        editorRef.current?.revealLine(line);
         return;
       }
-      if (effectiveDisplayMode !== "source") return;
-      const node = contentRef.current?.querySelector(`[data-line-number="${line}"]`);
-      node?.scrollIntoView({ block: "center", behavior: "smooth" });
+      const node = contentRef.current?.querySelector<HTMLElement>(`[data-line-number="${line}"]`);
+      if (!node) return;
+      node.scrollIntoView({ block: "center", behavior: "smooth" });
+      node.classList.add("is-revealed");
+      if (revealFlashRef.current !== null) window.clearTimeout(revealFlashRef.current);
+      revealFlashRef.current = window.setTimeout(() => {
+        node.classList.remove("is-revealed");
+        revealFlashRef.current = null;
+      }, REVEAL_FLASH_MS);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [revealLine, loading, data, effectiveDisplayMode]);
+  }, [revealLine, revealToken, loading, data, effectiveDisplayMode, filePath, fetchContent, updateDisplayMode]);
   const useLightweightSource = sourceLines.length > SOURCE_HIGHLIGHT_MAX_LINES
     && !(effectiveDisplayMode === "diff" && hasDiff)
     && !(effectiveDisplayMode === "preview" && hasPreview);

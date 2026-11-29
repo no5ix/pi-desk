@@ -488,6 +488,9 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
     <div data-image-gallery style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: content ? 8 : 0 }}>
       {imageBlocks.map((img, i) => {
         const src = imageSource(img);
+        // A block whose bytes have not arrived has no URL: `src=""` is the page's
+        // own address, and the browser would fetch the app into the element.
+        if (!src) return null;
         return (
           <ImagePreview key={i} src={src}>
             {/* eslint-disable-next-line @next/next/no-img-element */}

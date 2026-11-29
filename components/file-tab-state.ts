@@ -9,6 +9,12 @@ interface OpenFileTabInput {
   page?: number;
   /** Jump the viewer to this line (a workspace search result). */
   revealLine?: number;
+  /**
+   * Which reveal request this is. A line is an instruction, and pressing the same
+   * result twice is a second instruction: without a token the tab already holds
+   * the line, the prop does not change, and the viewer never moves.
+   */
+  revealToken?: number;
   sourceSessionId?: string | null;
   /** Show the diff this session recorded, not the working tree's. */
   diffSessionId?: string | null;
@@ -33,6 +39,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       initialDisplayMode: input.modeHint,
       page: input.page,
       revealLine: input.revealLine,
+      revealToken: input.revealToken,
       viewerState: input.modeHint ? {
         displayMode: input.modeHint,
         wrapLines: false,
@@ -48,11 +55,18 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
   );
   const sourceUnchanged = !sourceChanged;
   const pageChanged = existing.page !== input.page;
+  // A reveal is a request, not a description of the tab: a new token is news even
+  // when the line is the one the tab already carries, and the file is the one the
+  // reader is looking at. Swallowing it is how a search result stops answering.
+  const revealChanged = input.revealLine !== undefined
+    && (input.revealToken !== undefined
+      ? existing.revealToken !== input.revealToken
+      : existing.revealLine !== input.revealLine);
   const diffSourceChanged =
     (input.diffSessionId !== undefined && existing.diffSessionId !== input.diffSessionId)
     || (input.diffCommitSha !== undefined && existing.diffCommitSha !== input.diffCommitSha)
     || (input.compareWith !== undefined && existing.compareWith !== input.compareWith);
-  if (sourceUnchanged && !input.modeHint && !pageChanged && !diffSourceChanged) return tabs;
+  if (sourceUnchanged && !input.modeHint && !pageChanged && !diffSourceChanged && !revealChanged) return tabs;
 
   return tabs.map((tab) => {
     if (tab.id !== input.tabId) return tab;
@@ -80,8 +94,11 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
     // A search result's line is an instruction, not a mode: the tab records it and
     // the viewer scrolls to it. No revision bump — a tab does not remount for a
     // jump, so a buffer the reader was typing keeps its undo history.
-    if (input.revealLine !== undefined && tab.revealLine !== input.revealLine) {
-      next.revealLine = input.revealLine;
+    if (input.revealLine !== undefined) {
+      if (tab.revealLine !== input.revealLine) next.revealLine = input.revealLine;
+      if (input.revealToken !== undefined && tab.revealToken !== input.revealToken) {
+        next.revealToken = input.revealToken;
+      }
     }
     if (input.modeHint) {
       next.initialDisplayMode = input.modeHint;

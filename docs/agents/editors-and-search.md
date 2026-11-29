@@ -156,6 +156,40 @@ control surface. It opens from the panel strip's magnifier, from a folder row's
 ⌘⇧F / Ctrl+Shift+F. A replace-all asks once and confirms on the second press, and
 every refusal is listed under its own name.
 
+### Clicking a result: the file opens **at the line**
+
+A result row and the file's own row (its first match) both go through
+`handleOpenSearchResult`, which writes `revealLine` and a **`revealToken`** onto
+the tab (`components/file-tab-state.ts`, `TabBar`). The line is the address and the
+token is the asking: without the token a second click on the same row, or a row in
+the file that is already the active tab, restates a line the tab already carries and
+the viewer never moves — which is exactly how this first shipped.
+
+`components/FileViewer.tsx` honours the request in every view that can show a line:
+
+- **source** — the row is scrolled to the middle and flashed (`.is-revealed`);
+- **edit** — Monaco reveals the line, puts the caret on it and flashes it
+  (`.editor-revealed-line`, one `createDecorationsCollection`, cleared on the
+  flash's timer and on unmount);
+- **preview** — the rendered document has no lines, so the viewer **switches to
+  source** first: a reader who clicked line 1284 asked for a line. (The outline's
+  own jump stays in the preview, where a heading *is* an element.)
+- **diff** — a line of the file is not a row of a diff; the file opens and the
+  reader switches, which is the honest outcome and not a silent miss.
+
+A large file is read in chunks, so a line past the loaded text asks for the rest
+**once per request** (`revealChunkRef`) and lands when the answer arrives. The flash
+length is one token (`--reveal-flash`) and one keyframe in `app/native-theme.css`;
+the component's timer (`REVEAL_FLASH_MS`) is the same number. No reveal bumps the
+viewer's `viewerRevision`: a tab does not remount for a jump, so an unsaved buffer
+keeps its undo history.
+
+A markdown preview's image goes through `lib/image-src.ts`: a document that writes
+`![]()` has no target, and `src=""` is the page's own URL — the browser downloads
+the app's HTML into the element and React calls it out. The guard answers `null`
+and the attribute is left off (the chat's markdown, the file preview, and the user
+message's image gallery all go through it).
+
 ### The open file's Find widget
 
 `components/CodeEditor.tsx` draws it. Cmd/Ctrl+F opens it (with the selection as
@@ -173,7 +207,8 @@ Decorations are capped (`FIND_DECORATION_CAP`) and the widget says what it stopp
 at. A query the engine cannot run is reported with the engine's reason.
 
 Tests: `lib/text-search.test.mjs`, `app/api/files/search/route.test.mjs`,
-`lib/workspace-search.test.mjs`, `components/workspace-search.test.mjs`.
+`lib/workspace-search.test.mjs`, `components/workspace-search.test.mjs`,
+`components/file-tab-state.test.mjs`, `lib/image-src.test.mjs`.
 
 ### Attribution
 

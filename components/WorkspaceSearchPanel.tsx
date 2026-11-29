@@ -106,6 +106,12 @@ export function WorkspaceSearchPanel({ cwd, scope, getDirtyPaths, onOpenResult, 
     onOpenResult(file.absPath ?? file.path, file.path, match.line);
   }, [onOpenResult]);
 
+  /** The file row: the file itself, at its first match. */
+  const openFile = useCallback((file: FileMatchRow) => {
+    const first = file.matches[0];
+    onOpenResult(file.absPath ?? file.path, file.path, first ? first.line : 1);
+  }, [onOpenResult]);
+
   const runReplace = useCallback(() => {
     if (!canReplace) return;
     if (!confirmReplace) {
@@ -258,7 +264,12 @@ export function WorkspaceSearchPanel({ cwd, scope, getDirtyPaths, onOpenResult, 
         <div className="workspace-search-results">
           {search.files.map((file) => (
             <div className="workspace-search-file" key={file.path}>
-              <div className="workspace-search-file-head">
+              <button
+                type="button"
+                className="workspace-search-file-head"
+                onClick={() => openFile(file)}
+                title={`${file.path} — ${t("search.openFileHint")}`}
+              >
                 <span className="workspace-search-file-name">{file.path.split("/").pop()}</span>
                 <span className="workspace-search-file-dir">
                   {file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "."}
@@ -267,7 +278,7 @@ export function WorkspaceSearchPanel({ cwd, scope, getDirtyPaths, onOpenResult, 
                 {isDirtyPath(file.absPath ?? file.path) && (
                   <span className="workspace-search-file-dirty" title={t("search.refusal.dirty")}>●</span>
                 )}
-              </div>
+              </button>
               {file.matches.map((match) => (
                 <MatchRow
                   key={`${file.path}:${match.start}`}

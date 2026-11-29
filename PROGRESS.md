@@ -3,6 +3,96 @@
 Dated **2026-11-29**. The long history below is inherited from the branch's earlier
 merged tasks and is preserved unchanged.
 
+## 2026-11-29 (later) — a search result opens the file at its line; a target-less image stops fetching the page
+
+Base `cae5e626` (this branch's tip at the start of the fix).
+
+**Symptom (the user's `npm run dev` console).** Two reports. (1) Clicking a result in
+the explorer's content-search panel did not take the reader to the match. (2) React
+printed `An empty string ("") was passed to the src attribute …` from an element
+rendered inside `renderPanelGroupBody` (`components/AppShell.tsx:4979`).
+
+**Root cause (1).** `openFileTab` (`components/file-tab-state.ts`) returned the tab
+array untouched for a tab that already existed when nothing *describing* the tab had
+changed — `sourceUnchanged && !modeHint && !pageChanged && !diffSourceChanged` — and
+that early return sat **above** the `revealLine` write. So the first open of a file
+carried the line and every later request was dropped: a result in the file that is
+already the active tab, and the same row pressed twice, did nothing. Two follow-on
+gaps: no token existed, so a repeated request restated an unchanged prop and the
+viewer's effect never re-ran; and a preview-first file (`.md`, `.html`, `.csv`,
+`.tsv`) opened in the one view that has no lines, where the reveal was a documented
+no-op — the reader landed at the top of a 200-line document.
+
+**Fix (1).** A reveal is a **request**, not a description: `revealLine` + `revealToken`
+are applied to an existing tab (no `viewerRevision` bump, so the viewer never remounts
+and an unsaved buffer keeps its undo history), numbered per press in
+`handleOpenSearchResult` (`components/AppShell.tsx`). `components/FileViewer.tsx`
+obeys it in every view that can show a line — source scrolls the row and flashes it,
+edit reveals it in Monaco, **preview switches to source** and lands there, diff stays
+honest (a file line is not a diff row) — and a line past the loaded chunk fetches the
+rest **once per request** (`revealChunkRef`) before landing. The panel's file row is a
+result too: it opens the file at its first match. One `@keyframes` and one
+`--reveal-flash` token in `app/native-theme.css` serve both surfaces.
+
+**Root cause (2).** Three renderers built an image URL themselves and handed React
+`src=""` when the document names no target (`![]()`), or when a streamed image block
+carries no bytes: `src=""` is a **relative** URL, so the browser requests the page and
+the app's own HTML lands in an `<img>`. The file panel's preview, the chat's markdown,
+and the user message's image gallery (whose two sibling galleries already had the
+`if (!src) return null` guard, and this one did not).
+
+**Fix (2).** `lib/image-src.ts` — `usableImageSrc()` answers `null` for an empty/blank
+src, and the element gets no attribute at all. The three sites go through it.
+
+**Verification.**
+- `node_modules/.bin/tsc --noEmit`: clean.
+- `eslint` over the changed files: **0 errors** (26 pre-existing warnings). Repo-wide
+  `npm run lint` reports 7883 errors that are **all inside the generated
+  `.next-dev-30142/` and `.next-dev-30143/` output directories** of concurrent dev
+  servers, not in source; the gate this branch uses (0 errors) holds for the tree's
+  sources.
+- Focused: `components/workspace-search.test.mjs`, `components/file-tab-state.test.mjs`,
+  `lib/image-src.test.mjs` → **27 tests, 27 pass**.
+- Full unit suite (`npm test`'s file set), final tree: **5805 tests, 5764 pass,
+  38 fail**. The same command at this task's base commit `cae5e626` (a detached
+  worktree, this checkout's `node_modules`): **5798 tests, 5757 pass, 38 fail**, and
+  the failing **title sets are identical** — nothing new broke, nothing was masked;
+  the seven extra tests are this task's (`lib/image-src.test.mjs` 2,
+  `components/file-tab-state.test.mjs` 4, the reveal/CSS test in
+  `components/workspace-search.test.mjs` 1). Every failure is a composer /
+  chat-input / model-selector / tool-preset / popup / `next-config` source-shape test
+  in an area this task never touches — the branch already recorded these 38.
+- The new check **fails on the pre-fix tree**, which is the point of writing it: with
+  this task's sources shelved (`git stash push` of the ten tracked files),
+  `e2e/workspace-search-reveal.mjs` stops at `.file-source-line.is-revealed`, and a
+  focused control of the two user-visible halves fails at
+  `(a) the same result in the already-open file jumps again (scrollTop 84)` — the file
+  opened and stayed at the top, which is what the report described. The same control
+  passes on the fixed tree (`control: both halves jump`).
+- New browser check `e2e/workspace-search-reveal.mjs` (drives a dev server over a
+  project it writes under the home tree): the source-first file reveals line 190 and
+  scrolls; the **same row clicked a second time** reveals and scrolls again; the
+  preview-first file switches to source and reveals line 165; the file's own row opens
+  the file; and a preview of `![]()` leaves **zero** `img[src=""]` elements in the DOM
+  with no React empty-`src` line in the console. Run:
+  `E2E_BASE_URL=http://127.0.0.1:30142 node e2e/workspace-search-reveal.mjs`.
+- The tree was shelved and restored twice for the controls; after each pop `git status`
+  listed only this task's files. The checkout's pre-existing `package-lock.json` and
+  `tsconfig.json` edits are not this task's and were never staged.
+
+**Limits of what was verified**
+
+- The **flash** is asserted as a DOM class plus the CSS rule, not looked at by an eye:
+  its brightness in the two themes, in a narrow panel, and on a phone is unjudged.
+- The **edit-mode** (Monaco) reveal rides the same handle the Find widget uses and the
+  decoration pattern this fix copies; the e2e drives the source and preview paths, so
+  no browser has seen the flashed line inside the editor.
+- The empty-`src` fix is measured in the **file panel's preview** (the reported site);
+  the chat's markdown and the user-message gallery are pinned by source assertion, and
+  a streamed image block that arrives with no bytes was not reproduced in a live run.
+- A diff-mode result still opens at the top of the diff by design (a file line is not a
+  row of a diff); nothing maps the line into the diff's rows.
+
 ## 2026-11-29 (later) — a restored terminal tab stopped feeding the shell's renders
 
 Base `9681fdc0` (this branch's tip at the start of the fix).

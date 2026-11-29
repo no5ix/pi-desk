@@ -155,3 +155,30 @@ test("the buffer and the flag travel to one tab, and only when they move", () =>
   assert.strictEqual(setTabDirty(dirtied, tabB.id, true), dirtied, "a flag the tab already carries is the same news");
   assert.strictEqual(setTabDirty(dirtied, tabA.id, false), dirtied, "a clean tab is not rewritten by a clean report");
 });
+test("a reveal on a tab that is already open records the line and keeps the viewer mounted", () => {
+  const [next] = openFileTab([tabA], { ...openA, revealLine: 40, revealToken: 1 });
+  assert.equal(next.revealLine, 40);
+  assert.equal(next.revealToken, 1);
+  // The jump is an instruction, not a mode: no revision bump, so a buffer the
+  // reader was typing keeps its undo history and its scroll.
+  assert.equal(next.viewerRevision, 0);
+  assert.deepEqual(next.viewerState, tabA.viewerState);
+});
+test("the same result pressed again is a new request, and the tab hears it", () => {
+  const once = openFileTab([tabA], { ...openA, revealLine: 40, revealToken: 1 });
+  const twice = openFileTab(once, { ...openA, revealLine: 40, revealToken: 2 });
+  assert.notStrictEqual(twice, once, "a repeated request must not be swallowed");
+  assert.equal(twice[0].revealToken, 2);
+  assert.equal(twice[0].revealLine, 40);
+  assert.equal(twice[0].viewerRevision, 0);
+});
+test("a new result in the open file moves the line without remounting the viewer", () => {
+  const once = openFileTab([tabA], { ...openA, revealLine: 40, revealToken: 1 });
+  const next = openFileTab(once, { ...openA, revealLine: 128, revealToken: 3 });
+  assert.equal(next[0].revealLine, 128);
+  assert.equal(next[0].viewerRevision, 0);
+});
+test("an ordinary open keeps a previous reveal alone", () => {
+  const tabs = [{ ...tabA, revealLine: 40, revealToken: 1 }];
+  assert.strictEqual(openFileTab(tabs, openA), tabs);
+});

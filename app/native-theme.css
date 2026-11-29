@@ -16,6 +16,10 @@
   --fw-bold: 700;
   /* Hairlines: one device pixel on retina, where a CSS pixel is two. */
   --hairline: 1px;
+  /* How long a revealed line keeps its flash. The viewer scrolled to the line a
+     search result named; the flash is the sentence that says it arrived, and the
+     component's timer (REVEAL_FLASH_MS) is the same number. */
+  --reveal-flash: 1.4s;
   /* The Git panel's synced chip: a branch and its remote sitting on the same
      commit. The colour is an asked-for one, and it lives here so the panel's
      section of this file names tokens and carries no literal colour. */
@@ -19010,6 +19014,22 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font-size: var(--fs-caption);
 }
 
+/* The file row is a result too: clicking it opens the file at its first match, so
+   the row is a button and takes the match rows' affordance. */
+button.workspace-search-file-head {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+button.workspace-search-file-head:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
 .workspace-search-file-name {
   flex-shrink: 0;
   font-weight: 600;
@@ -19241,4 +19261,21 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   border-radius: 2px;
   background: color-mix(in srgb, var(--accent) 46%, transparent);
   outline: var(--hairline) solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+/* The line a reveal request jumped to — a workspace search result, a link's line.
+   One fade, two surfaces: the source view's row (`.file-source-line.is-revealed`)
+   and Monaco's painted line (the decoration's class). A jump that lands silently
+   reads as a click that did nothing. */
+@keyframes reveal-line-flash {
+  from { background: color-mix(in srgb, var(--accent) 38%, transparent); }
+  to { background: color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+
+.file-source-line.is-revealed {
+  animation: reveal-line-flash var(--reveal-flash) ease-out;
+}
+
+.editor-revealed-line {
+  animation: reveal-line-flash var(--reveal-flash) ease-out;
 }

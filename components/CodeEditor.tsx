@@ -32,6 +32,9 @@ import { languageForPath } from "@/lib/editor/language";
  */
 const FIND_DECORATION_CAP = MAX_FILE_PREVIEW_MATCHES * 50;
 
+/** How long a revealed line keeps its flash, matching the source view's own flash. */
+const REVEAL_FLASH_MS = 1400;
+
 /** Why a query cannot run, in the panel's words (the engine names the reason). */
 function findNoticeOf(reason: string, message: string): { key: string; params: Record<string, string | number> } {
   if (reason === "invalid-regex") return { key: "search.invalidRegex", params: { message } };
@@ -281,6 +284,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const findActiveRef = useRef(0);
   const findStateRef = useRef({ open: false, query: "", replacement: "", caseSensitive: false, wholeWord: false, regex: false });
   const decorationsRef = useRef<string[]>([]);
+  /** The one line a reveal request jumped to, painted until the flash ends. */
+  const revealDecorationsRef = useRef<ReturnType<NonNullable<typeof editorRef.current>["createDecorationsCollection"]> | null>(null);
+  const revealTimerRef = useRef<number | null>(null);
   const modelRef = useRef<import("monaco-editor/esm/vs/editor/editor.api").editor.ITextModel | null>(null);
   const open = findOpen ?? findOpenState;
   findStateRef.current = { open, query: findQuery, replacement: findReplacement, caseSensitive: findCase, wholeWord: findWord, regex: findRegex };
@@ -575,6 +581,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       disposed = true;
       subscription?.dispose();
       scrollSubscription?.dispose();
+      if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current);
+      revealDecorationsRef.current?.clear();
+      revealDecorationsRef.current = null;
       editorRef.current?.dispose();
       editorRef.current = null;
       modelFileRef.current = null;
@@ -582,6 +591,33 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     // The editor is created once; file and option changes are applied below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /**
+   * Paint the line a reveal request landed on, for the length of the flash.
+   *
+   * The source view's rows get the same treatment (a class on the row). A jump that
+   * lands silently is a jump the reader reads as a failed click: the file did open,
+   * the caret did move, and nothing said so.
+   */
+  const flashRevealedLine = (line: number) => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco) return;
+    const model = editor.getModel();
+    if (!model) return;
+    const collection = revealDecorationsRef.current ?? editor.createDecorationsCollection([]);
+    revealDecorationsRef.current = collection;
+    const safeLine = Math.min(Math.max(line, 1), Math.max(model.getLineCount(), 1));
+    collection.set([{
+      range: new monaco.Range(safeLine, 1, safeLine, model.getLineMaxColumn(safeLine)),
+      options: { isWholeLine: true, className: "editor-revealed-line" },
+    }]);
+    if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = window.setTimeout(() => {
+      collection.clear();
+      revealTimerRef.current = null;
+    }, REVEAL_FLASH_MS);
+  };
 
   // A new file replaces the model, so undo history, cursor and folding belong
   // to one file rather than to the panel.
@@ -600,6 +636,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       editor.revealLineInCenter(revealLine);
       editor.setPosition({ lineNumber: revealLine, column: 1 });
       editor.focus();
+      flashRevealedLine(revealLine);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath, ready, language, revealLine]);
@@ -686,6 +723,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       editor.revealLineInCenter(line);
       editor.setPosition({ lineNumber: line, column: 1 });
       editor.focus();
+      flashRevealedLine(line);
     },
     getValue() {
       return editorRef.current?.getValue() ?? "";
