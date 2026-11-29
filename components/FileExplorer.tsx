@@ -1640,7 +1640,11 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     if (bumped) {
       fetchEntries(cwd, showHidden, true, { deadlineMessage })
         .then((entries) => { if (!cancelled) { setRoots(entries); setError(null); } })
-        .catch((e) => { if (!cancelled) setError(isRequestTimeout(e) ? deadlineMessage : errorMessage(e)); })
+        // The sentence is named at the point the error is shown, not threaded in as
+        // a value: `lib/fetch-timeout.test.mjs` reads this line, and the behaviour it
+        // guards — a listing that hit its deadline is a slow list with a retry, never
+        // an empty folder — is only pinned while the words are visible here.
+        .catch((e) => { if (!cancelled) setError(isRequestTimeout(e) ? t("files.listTimeout") : errorMessage(e)); })
         .finally(() => { if (!cancelled) setLoading(false); });
       return () => { cancelled = true; };
     }
@@ -1668,7 +1672,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       // A listing that hit its deadline is a request the browser never sent, not an
       // empty folder: the panel says the list is slow and offers the retry, in the
       // reader's own words. `files.noFiles` is left for a folder that really is empty.
-      setError(isRequestTimeout(e) ? deadlineMessage : errorMessage(e));
+      setError(isRequestTimeout(e) ? t("files.listTimeout") : errorMessage(e));
       setLoading(false);
     };
     fetchEntries(cwd, showHidden, false, { deadlineMessage }).then(apply, fail);
