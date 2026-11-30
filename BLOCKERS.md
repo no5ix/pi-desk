@@ -1,3 +1,58 @@
+# BLOCKERS — Settings › Editor, all of Monaco (`wt-monaco-conf-expose`)
+
+No open blocker. The acceptance criteria in `PLAN.md` are implemented and verified
+(`PROGRESS.md`), the unit suites and typecheck pass, and the browser measurement runs
+inside `npm run test:e2e`.
+
+## Accepted limits, printed here (not open work)
+
+- **The branch's starting tree is not green: 37 tests fail at `a8b6ca6f`.** Measured in a
+  clean worktree (`../wt-monaco-baseline`, `npm ci`, `npm test` → 6 389 pass / 37 fail /
+  14 skipped, exit 1). They are the composer family (`components/ChatInput.*`,
+  `ModelSelector`, `MobilePwaLayout`, `SideChatIcon`, `CostRouting.wiring`,
+  `SessionSidebar.project-row`, `hooks/usePopTransition`,
+  `lib/composer-panel-placement`), one `lib/next-config` port/distDir test and the
+  `scripts/ui-menu-consistency` inventory — source-shape guards over files this task does
+  not touch. My tree was compared to that set by name: 9 additions, all mine, all fixed,
+  none of the 37 traded away. Not fixed here because they are not this feature's and
+  fixing them blind would mean rewriting the composer's guards.
+- **A suite piped into `tail` reports `tail`'s exit code.** The first "full suite exit 0"
+  in `PROGRESS.md` is withdrawn for that reason; the entry says so.
+- **A headless browser does not deliver the letter of a modifier chord.** Control and Alt
+  keydowns arrive, the `K` does not, and `mod+shift+o` is Chrome's bookmark manager.
+  `e2e/editor-settings.mjs` therefore measures the bound chord through Monaco's own
+  keybinding service, using the key code a real keydown of that letter reported, and the
+  file's checks say so. What is *not* covered by a browser is Chromium's own delivery of
+  exotic chords; the resolver, the command service and the editor are covered.
+- **The platform the harness runs on is a Mac reporting as Linux.** Monaco's
+  `platform.OS` comes from `navigator.userAgent`, so the e2e pins the UA per page and
+  asserts both mappings of `mod` (`ctrl` on the Linux page, `meta` on the Mac page)
+  instead of trusting the machine. A real macOS/Windows desktop is not driven here.
+- **A page hosting Monaco reports `Uncaught [object Event]`.** Pre-existing: measured
+  against the pre-task `CodeEditor` in the same harness, at the same Monaco line, with
+  none of this feature loaded. The e2e tolerates exactly that signature and fails on
+  anything new; upstream Monaco's `Emitter.unexpectedErrorHandler` is where it comes from.
+- **One watcher test can wedge the runner under load.** `app/api/files/watch-all-route.test.mjs`
+  ("a change names the file that moved, and a sibling's change names nothing") timed out at
+  8 004 ms in a full-suite run that had an unrelated dev server loading the machine, and the
+  runner never advanced past that file — 33 minutes, no lint. Alone it passes 3 / 3, and the
+  suite finishes in under 2 minutes on an idle machine. Not this feature's code
+  (`lib/file-watch-registry.ts`); reported here so the next reader does not re-investigate it.
+- **One more test fails in a loaded full-suite run than in a clean one.**
+  `lib/background-tasks/integration.test.mjs` ("a conversation with background tasks is
+  announced once, when it ends — never when a task does") failed once in the 6 496-test run
+  and passes **4 / 4 standalone, three times over**. Timers at the pi-package integration
+  seam, in the class this branch already records (`PROGRESS.md`, the wedge above); no file
+  in this diff touches background tasks. Not investigated further.
+- **The catalog is 249 rows of a 283-option documented surface.** The 34 others are
+  entries in `EDITOR_OPTION_EXCLUSIONS` (an app-owned option, a diagnostic, an internal,
+  a duplicate of a row), each with its reason, and the test fails when a Monaco bump adds
+  an id nobody has judged.
+
+---
+
+# Inherited blockers (previous task, superseded)
+
 # BLOCKERS — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
 No blocker opened by this merge. `git merge --no-ff` found no conflict; the merged delta equals the
 source's delta line for line; and every check Level 1 asks for ran and passed on the merged tree

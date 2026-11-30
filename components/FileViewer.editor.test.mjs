@@ -54,11 +54,14 @@ await test("the save is a PUT to the file API, against the disk time the file wa
   assert.match(viewer, /void fetchContent\(filePath\);/, "the buffer is re-read after a save");
 });
 
-await test("Cmd and Ctrl+S save while the file is open in the editor", () => {
+await test("Cmd and Ctrl+S save while the file is open in the editor", async () => {
   assert.match(viewer, /if \(displayMode !== "edit"\) return;/);
   assert.match(viewer, /event\.key\.toLowerCase\(\) !== "s"/);
   assert.match(viewer, /window\.addEventListener\("keydown", onKeyDown, true\)/, "capture, so the editor's own binding is not the only path");
-  assert.match(editor, /monaco\.KeyMod\.CtrlCmd \| monaco\.KeyCode\.KeyS/, "and inside Monaco itself");
+  assert.match(editor, /id: "pi\.editor\.save"/, "and inside Monaco itself: the app's Save command, registered on the editor");
+  const { PI_DESK_COMMANDS } = await import("../lib/editor/settings/keybindings.ts");
+  assert.equal(PI_DESK_COMMANDS.find((command) => command.id === "pi.editor.save")?.key, "mod+s",
+    "and its chord is the record's, `mod+s`: Cmd on a Mac, Ctrl on the rest");
 });
 
 await test("a change on disk never overwrites what the user typed", () => {
@@ -91,23 +94,25 @@ await test("a tab with unsaved changes says so, and closing it asks first", () =
   assert.match(shell, /if \(closing\?\.dirty && !window\.confirm\(translate\("files\.editorCloseUnsaved"\)\)\) return;/);
 });
 
-await test("completion is the document's words, with nothing from a language service", () => {
-  assert.match(editor, /wordBasedSuggestions: "off"/);
+await test("completion is the document's words, with nothing from a language service", async () => {
+  const { EMPTY_SETTINGS_FILE, monacoOptionsFor } = await import("../lib/editor/settings/store.ts");
+  const options = monacoOptionsFor(EMPTY_SETTINGS_FILE, {});
+  assert.equal(options.wordBasedSuggestions, "off", "the record's default: Monaco's own word list stays off");
   // The kind an item carries decides whether Monaco keeps it: the suggest model
   // builds a disabled-kinds set from the `editor.suggest.*` switches and drops
   // matching items, silently, with the popup reading "No suggestions". The
   // document's words are `CompletionItemKind.Text`, so `showWords` is on — the
   // word provider Monaco would own is the one switched off above.
-  assert.match(editor, /showWords: true/, "the kind our items carry stays enabled");
+  assert.equal(options.suggest.showWords, true, "the kind our items carry stays enabled");
   assert.match(editor, /CompletionItemKind\.Text/, "the document's words are Text items, not Keywords");
   assert.match(editor, /import \{ completeWords, collectDocumentWords, prefixAtCaret \} from "@\/lib\/editor\/word-completions"/);
   assert.match(editor, /completeWords\(cached\.index, prefix, \{ excludeWord: prefix \}\)/);
   assert.match(editor, /monaco\.languages\.registerCompletionItemProvider\("\*"/);
-  assert.match(editor, /tabCompletion: "on"/, "Tab completes, as Sublime's did");
+  assert.equal(options.tabCompletion, "on", "Tab completes, as Sublime's did");
   // Enter is the newline the typist asked for. Monaco's default commits the
   // selected suggestion on Enter, which turned a finished line into a word from
   // the list; the list is accepted with Tab and dismissed with Escape.
-  assert.match(editor, /acceptSuggestionOnEnter: "off"/, "Enter never accepts a suggestion");
+  assert.equal(options.acceptSuggestionOnEnter, "off", "Enter never accepts a suggestion");
   // A reload replaces the buffer with an edit over the full range, not a model
   // flush: setValue drops the undo history, which is why Cmd+Z went dead after a
   // save (the refetch re-stated the older text and the model was flushed twice).

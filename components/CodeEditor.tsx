@@ -32,8 +32,17 @@ import {
   handleMarkdownPaste,
   registerMarkdownCommands,
 } from "@/lib/editor/markdown/bridge";
-import { runMarkdownCommand } from "@/lib/editor/markdown/commands";
+import { MARKDOWN_COMMANDS, runMarkdownCommand } from "@/lib/editor/markdown/commands";
 import { useMarkdownSettings } from "@/hooks/useMarkdownSettings";
+import {
+  applyEditorSettingsTo,
+  editorOptionsOf,
+  readEditorSettings,
+  registerEditorCommands,
+  registerMonacoEditor,
+  syncMonacoWithEditorSettings,
+} from "@/lib/editor/settings/apply";
+import { markdownChordOverrides, subscribeKeybindings } from "@/lib/editor/settings/keybindings";
 
 /**
  * How many matches the widget paints. Past this the list is cut and the widget
@@ -481,6 +490,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const revealDecorationsRef = useRef<ReturnType<NonNullable<typeof editorRef.current>["createDecorationsCollection"]> | null>(null);
   const revealTimerRef = useRef<number | null>(null);
   const modelRef = useRef<import("monaco-editor/esm/vs/editor/editor.api").editor.ITextModel | null>(null);
+  /**
+   * The teardowns of the editor's registrations (the settings registry, the
+   * commands, the module sync). Kept in a ref because the create effect runs once
+   * and its cleanup must be able to reach them after an async load.
+   */
+  const stopRefs = useRef<(() => void)[]>([]);
   const open = findOpen ?? findOpenState;
   findStateRef.current = { open, query: findQuery, replacement: findReplacement, caseSensitive: findCase, wholeWord: findWord, regex: findRegex };
   onChangeRef.current = onChange;
@@ -733,92 +748,87 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       if (disposed || !hostRef.current) return;
       monacoLoadedOnce = true;
       monacoRef.current = monaco;
+      // Settings › Editor owns the editor's options. The record is read at creation
+      // and every live editor is registered with `lib/editor/settings/apply.ts`, so a
+      // change in the panel reaches this editor through `updateOptions` — not through
+      // a rebuild, which would drop the cursor, the selection and the undo stack.
       const doneCreate = perf.start("editor.create", { language, lines: value.split("\n").length });
+      const settingsFile = readEditorSettings();
+      const options = editorOptionsOf(settingsFile, { languageId: language, fileName: filePath });
       const editor = monaco.editor.create(hostRef.current, {
+        ...options,
         value,
         language,
         theme: EDITOR_THEME,
-        readOnly,
-        automaticLayout: true,
-        minimap: { enabled: false },
-        scrollBeyondLastLine: false,
-        smoothScrolling: true,
-        cursorBlinking: "smooth",
-        cursorSmoothCaretAnimation: "on",
-        renderLineHighlight: "all",
-        lineNumbersMinChars: 3,
-        glyphMargin: false,
-        folding: true,
-        foldingStrategy: "indentation",
-        bracketPairColorization: { enabled: true },
-        guides: { bracketPairs: true, indentation: true },
-        matchBrackets: "always",
-        wordWrap: wordWrap ? "on" : "off",
-        padding: { top: 8, bottom: 8 },
-        scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false },
-        overviewRulerBorder: false,
-        hideCursorInOverviewRuler: true,
-        overviewRulerLanes: 0,
-        renderWhitespace: "selection",
-        renderControlCharacters: false,
-        links: true,
-        // The document's own words, nothing else. `showWords` is the filter for
-        // the `Text` kind these completions carry, so it stays true: the words
-        // provider Monaco would register for it is switched off above
-        // (`wordBasedSuggestions: "off"`), and the kinds named below are the
-        // built-in lists this editor has no use for.
-        wordBasedSuggestions: "off",
-        quickSuggestions: { other: true, comments: false, strings: false },
-        suggest: {
-          showWords: true,
-          showKeywords: false,
-          showSnippets: false,
-          showClasses: false,
-          showFunctions: false,
-          showVariables: false,
-          localityBonus: true,
-          preview: false,
-        },
-        // Sublime's Tab: it completes inside a word and accepts a visible
-        // suggestion; with nothing to complete it indents as usual.
-        tabCompletion: "on",
-        /* Enter is the newline the typist is asking for, never an acceptance: the
-         * word list is accepted with Tab and dismissed with Escape, so a line
-         * ending mid-suggestion does not silently pick a word. Monaco's own
-         * "Enter commits the selected suggestion" is the default that made a typed
-         * newline become `formatCommitTime`. */
-        acceptSuggestionOnEnter: "off",
-        acceptSuggestionOnCommitCharacter: false,
-        multiCursorModifier: "alt",
-        accessibilitySupport: "auto",
+        // The app knows when a file is not to be written, and a view-level wrap
+        // toggle is the reader's gesture for the open file: both sit above the
+        // record, which sets the baseline every editor starts from.
+        readOnly: readOnly || settingsFile.global["editor.readOnly"] === true,
+        wordWrap: wordWrap ? "on" : (options["wordWrap"] as "on" | "off" | "wordWrapColumn" | "bounded"),
         ariaLabel: `Editing ${filePath}`,
-        unicodeHighlight: { ambiguousCharacters: false, invisibleCharacters: false },
-        stickyScroll: { enabled: false },
       });
       editorRef.current = editor;
       doneCreate({ readOnly });
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-        // The Markdown layer's one silent contribution to a save: refresh an
-        // existing table of contents when the switch says so. A command that
-        // answers nothing leaves the buffer untouched, so a plain save stays plain.
-        if (languageRef.current === "markdown") {
-          const bridge = markdownBridge();
-          if (bridge) applyMarkdownSaveHooks(bridge, markdownSettingsRef.current);
-        }
-        onSaveRef.current?.();
+      // Pi Desk's two editor commands. Their chords are not written here: the
+      // record in Settings › Editor › Keyboard Shortcuts names them, and the
+      // registration takes them from there, so a rebind has one way to happen and an
+      // unbind leaves the command in the palette with no key.
+      const unregisterCommands = registerEditorCommands(editor, [
+        {
+          id: "pi.editor.save",
+          label: t("editor.command.save"),
+          precondition: "editorTextFocus",
+          contextMenuGroupId: "1_modification",
+          contextMenuOrder: 5,
+          run: () => {
+            // The Markdown layer's one silent contribution to a save: refresh an
+            // existing table of contents when the switch says so. A command that
+            // answers nothing leaves the buffer untouched, so a plain save stays plain.
+            if (languageRef.current === "markdown") {
+              const bridge = markdownBridge();
+              if (bridge) applyMarkdownSaveHooks(bridge, markdownSettingsRef.current);
+            }
+            onSaveRef.current?.();
+          },
+        },
+        {
+          // Find belongs to the editor: ⌘F opens the widget and the caret's word is
+          // the query, which is the way every editor seeds it.
+          id: "pi.editor.find",
+          label: t("editor.command.find"),
+          precondition: "editorTextFocus",
+          contextMenuGroupId: "1_modification",
+          contextMenuOrder: 6,
+          run: () => {
+            const editor = editorRef.current;
+            const selection = editor?.getSelection();
+            const word = selection && !selection.isEmpty()
+              ? (editor?.getModel()?.getValueInRange(selection) ?? "")
+              : "";
+            if (word) setFindQuery(word);
+            setFindOpen(true);
+            findInputRef.current?.focus();
+          },
+        },
+      ]);
+      // This editor, and every other one on the page, is registered so a settings
+      // change lands on all of them; the sync is one per Monaco module.
+      const unregisterEditor = registerMonacoEditor(monaco, editor, () => {
+        const model = editor.getModel();
+        const uri = model?.uri;
+        return {
+          languageId: model?.getLanguageId() ?? languageRef.current,
+          fileName: uri?.path || filePath,
+        };
       });
-      // Find belongs to the editor: ⌘F opens the widget and the caret's word is
-      // the query, which is the way every editor seeds it.
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyF, () => {
-        const editor = editorRef.current;
-        const selection = editor?.getSelection();
-        const word = selection && !selection.isEmpty()
-          ? (editor?.getModel()?.getValueInRange(selection) ?? "")
-          : "";
-        if (word) setFindQuery(word);
-        setFindOpen(true);
-        findInputRef.current?.focus();
-      });
+      const stopSync = syncMonacoWithEditorSettings(monaco);
+      // The page's subscription is deliberately not in the teardown list: the sync is
+      // one per Monaco module, and every editor mounting gets the *same* stop back.
+      // Closing one file's viewer would otherwise unsubscribe the whole page, and the
+      // editor that stayed open would stop following the record. `stopSync` is kept in
+      // scope so the reader can see it is a page-scoped handle, not this editor's.
+      void stopSync;
+      stopRefs.current = [unregisterCommands, unregisterEditor];
       modelRef.current = editor.getModel();
       subscription = editor.onDidChangeModelContent(() => {
         const text = editor.getModel()?.getValue() ?? "";
@@ -833,6 +843,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     })();
     return () => {
       disposed = true;
+      stopRefs.current.forEach((stop) => stop());
+      stopRefs.current = [];
       subscription?.dispose();
       scrollSubscription?.dispose();
       if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current);
@@ -887,7 +899,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       ?? monaco.editor.createModel(value, language, monaco.Uri.file(filePath));
     editor.setModel(model);
     modelRef.current = model;
-    editor.setModel(model);
+    // A new file is a new scope: the language layer, the file globs and the file's
+    // own indentation all hang off the model that is now in the editor.
+    applyEditorSettingsTo(editor);
     if (revealLine) {
       editor.revealLineInCenter(revealLine);
       editor.setPosition({ lineNumber: revealLine, column: 1 });
@@ -928,8 +942,26 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
-    editor.updateOptions({ readOnly, wordWrap: wordWrap ? "on" : "off" } as never);
-  }, [readOnly, wordWrap]);
+    // The record is the baseline; the app's two overrides sit on top of it. The
+    // registry covers a settings change, and this effect covers the props and the
+    // file the editor moved to.
+    const file = readEditorSettings();
+    const options = editorOptionsOf(file, { languageId: language, fileName: filePath });
+    editor.updateOptions({
+      ...options,
+      readOnly: readOnly || file.global["editor.readOnly"] === true,
+      wordWrap: wordWrap ? "on" : (options["wordWrap"] as string),
+    } as never);
+  }, [readOnly, wordWrap, filePath, language]);
+
+  /**
+   * Bumped when the keybinding record changes, so the Markdown effect below
+   * re-registers its commands with the user's chords. The bridge's own trigger is
+   * the DOM (a keyboard widget opening); a rebind changes no class, so the record
+   * is what has to wake this up.
+   */
+  const [keybindingVersion, setKeybindingVersion] = useState(0);
+  useEffect(() => subscribeKeybindings(() => setKeybindingVersion((version) => version + 1)), []);
 
   /**
    * Markdown All in One: the commands, their keys, and paste-as-link.
@@ -941,6 +973,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
    * hands its keystroke back to the editor's own command (`commands.ts`), so Enter
    * in prose, Backspace outside a list and Cmd+] on plain text behave exactly as
    * they did before this layer existed.
+   *
+   * A command the shortcuts page has rebound is registered with the user's chord,
+   * not the built-in one: an action's keybinding is registered at this moment, so
+   * the chord written here is the chord that wins. A command the page unbound is
+   * registered with no key at all and stays in the command palette.
    */
   useEffect(() => {
     const editor = editorRef.current;
@@ -951,7 +988,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     if (!bridge) return;
     const monaco = monacoRef.current;
     if (!monaco) return;
-    const registration = registerMarkdownCommands(editor, bridge, markdownSettings, monaco);
+    const registration = registerMarkdownCommands(editor, bridge, markdownSettings, monaco, MARKDOWN_COMMANDS, markdownChordOverrides());
 
     // Paste over a selection whose clipboard is a single URL becomes a link. The
     // listener is on the container in the capture phase, so it runs before
@@ -976,7 +1013,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       node?.removeEventListener("paste", onPaste as EventListener, true);
       registration.dispose();
     };
-  }, [ready, filePath, language, readOnly, markdownSettings]);
+  }, [ready, filePath, language, readOnly, markdownSettings, keybindingVersion]);
 
   // The Settings panel writes the switches; the hook listens, and the effect above
   // re-registers the commands when the settings object changes.

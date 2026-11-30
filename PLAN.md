@@ -1,3 +1,136 @@
+# PLAN — Expose all Monaco editor settings (branch `wt/monaco-conf-expose`)
+
+Base: `a8b6ca6ff101a07db31717bd7f1f9f75ccf69e06` ("merge: a toolbar list command keeps a bottom-up
+selection, into test-merge/test-merge-pi-desk-main"), 2026-11-30 00:40:43 +0700. Worktree
+`wt-monaco-conf-expose`; `npm ci` run here (node_modules was absent). Monaco installed: **0.52.2**.
+
+## Scope
+
+One new top-level Settings section, **Editor**, that carries every user-configurable Monaco option
+plus a VS Code-style Keyboard Shortcuts editor as a subsection *inside* Editor. Nothing else gains a
+top-level entry.
+
+## What exists today (inspected)
+
+- One Monaco instance factory: `components/CodeEditor.tsx` (`loadMonaco()` → `editor.api` +
+  `editor.all` + one language tokenizer; `monaco.editor.create` at line 737 with ~35 hard-coded
+  options; `updateOptions` only for `readOnly`/`wordWrap`). No other `editor.create` / diff editor
+  in the app (`components/FileViewer.tsx` is the only caller of `CodeEditor`).
+- Settings architecture: `lib/settings-navigation.ts` (`SETTINGS_SECTION_VALUES`, last-section and
+  last-selection persistence in `pi-web:settings-navigation`), `components/SettingsPanel.tsx`
+  (`SETTINGS_SECTION_ITEMS`, tabs + phone home + `sectionHost`), `components/SettingsUi.tsx`
+  (`ConfigSplitView`/`ConfigSidebar`/`ConfigSidebarItem`/`ConfigDetailStack`/`ConfigSwitch`/
+  `ConfigNotice`/…), `components/AppSelect.tsx` (the app's select; raw `<select>` is banned),
+  persistence in `lib/app-prefs.ts` (localStorage), the JSON-record pattern of
+  `lib/editor/markdown/config.ts` (validate-and-merge + a `window` change event + the cross-tab
+  `storage` event).
+- Keybindings today: `lib/editor/markdown/keybindings.ts` (`"cmd+shift+7"` → Monaco number, chord
+  labels per platform), `lib/editor/markdown/bridge.ts:registerMarkdownCommands` (per-editor
+  `addAction`), `components/CodeEditor.tsx` (`addCommand` for ⌘S / ⌘F), `hooks/useKeyboardShortcuts.ts`
+  for app-level chords (⌘, ⌘N ⌘⇧F Esc).
+
+## The real APIs in the installed Monaco (checked against 0.52.2, not from memory)
+
+- `IEditorOptions` (editor.api.d.ts:3105) = 148 properties, nested groups: `scrollbar`, `minimap`,
+  `find`, `stickyScroll`, `suggest` (40), `quickSuggestions`, `parameterHints`, `hover`, `comments`,
+  `guides`, `unicodeHighlight`, `bracketPairColorization`, `inlineSuggest`, `inlayHints`, `lightbulb`,
+  `dropIntoEditor`, `pasteAs`, `padding`, `smartSelect`, `gotoLocation`.
+  `IStandaloneEditorConstructionOptions` adds `model/value/language/theme/ariaContainerElement/…`;
+  `IGlobalEditorOptions` adds `tabSize`, `insertSpaces`, `detectIndentation`, `trimAutoWhitespace`,
+  `largeFileOptimizations`, `wordBasedSuggestions*`, `stablePeek`, `maxTokenizationLineLength`.
+- Keybinding surface: `monaco.editor.addKeybindingRule(s)` → `IKeybindingRule {keybinding, command,
+  commandArgs, when}` returning `IDisposable`. The standalone service registers dynamic rules at
+  **weight 1000** (`standaloneServices.js:317`), so they win over built-in bindings and can unbind
+  one with `command: null`. `editor.addCommand` / `editor.addAction` are per editor;
+  `editor.getSupportedActions()` → `IEditorAction {id,label,alias,metadata,isSupported(),run(args)}`.
+- Consequence found in the source (`bridge.ts` documents it too): a per-editor `addAction` keybinding
+  registers *below* a built-in, so user chords go through the global
+  `addKeybindingRules` path, which is also the shape of VS Code's `keybindings.json`
+  (`key`/`command`/`when`/`args`).
+
+## Design
+
+1. **Generated, version-exact key data** — `scripts/generate-monaco-keys.mjs` reads the installed
+   package: the `KeyCode` enum from `monaco.d.ts`, the modifier bits and the
+   `KeyCodeToStrMap`/`LABELS` from `esm/vs/base/common/keybindings.js`, the version from
+   `package.json`, and the built-in default chords by scanning
+   `esm/vs/editor/**` for `id: '…'` + `keybindings: [KeyMod.X | KeyCode.Y]`. Output:
+   `lib/editor/settings/monaco-generated.ts` (keycodes, labels, modifier bits, default keybinding
+   table). A test regenerates it and fails on drift, so the table cannot rot.
+2. **Chord model** (`lib/editor/settings/keys.ts`) — `"alt+down"` ⇄ Monaco number, canonical order,
+   per-platform display (`⌥↓` / `Alt+↓`), validation, `CtrlCmd` resolves per platform (⌘ on macOS,
+   Ctrl elsewhere).
+3. **Catalog** (`lib/editor/settings/catalog.ts`) — one row per exposed option: the VS Code setting
+   id, the Monaco option path (`["minimap","enabled"]`), value type, control, range, Monaco default,
+   Pi Desk default, section, i18n keys, and a `caveat` for options that need a language service.
+   Sections: general, appearance, typography, indentation, formatting, cursor-scrolling,
+   suggestions, navigation, folding, advanced.
+4. **Store** (`lib/editor/settings/store.ts`) — one localStorage record per layer, validated on read
+   (the `mergeMarkdownSettings` pattern): defaults → global → language (`"[typescript]"`) → file.
+   Every write dispatches `pi-web:editor-settings-changed`; the cross-tab `storage` event covers a
+   second window; the desktop and the web share the same code path (WebView localStorage), and the
+   desktop mirror of the theme's `set_ui_theme` is not copied here (the editor's state belongs to the
+   device that edits it, like the Markdown switches).
+5. **Effective values + indentation** (`resolveEditorOptions(monaco, {languageId, filePath, props})`)
+   — merges the layers, then converts to the nested Monaco object; `detectIndentation` is forced off
+   for a scope whose `tabSize`/`insertSpaces` the user set explicitly (VS Code's own rule), and the
+   UI says so on that row.
+6. **Apply** (`lib/editor/settings/apply.ts`) — one `updateOptions` per change (no editor
+   recreation; the catalog records the one option that needs one), applied to *every* live editor
+   through `monaco.editor.getEditors()`, so a tab mounted later reads the same store at create time.
+7. **Keybinding engine** (`lib/editor/settings/keybindings.ts` + `apply.ts`) — entries
+   `{key, command, when?, args?, source}`; rules registered once per page with
+   `monaco.editor.addKeybindingRules`, disposed and rebuilt on every change; unbind with
+   `command: null`; conflicts computed against user entries, Monaco's built-in defaults, and the
+   app-level chords; Pi Desk commands (the `pi.markdown.*` list, the app's save/find) are listed as a
+   separate source; VS Code `keybindings.json` import/export in the JSON pane.
+8. **UI** — `components/EditorSettings.tsx` (the section: subsection rail + rows + search + reset),
+   `components/EditorKeybindings.tsx` (the shortcut table and its record editor),
+   `components/EditorSettingsJson.tsx` (the JSON views). Section id `editor`, one tab in
+   `SETTINGS_SECTION_ITEMS`, one phone-home row, one `sectionHost`.
+
+## Acceptance criteria — all verified
+
+1. **Settings nav shows `Editor` exactly once; Keyboard Shortcuts is a subsection inside it; every
+   Monaco option lives there. — verified.** `lib/settings-navigation.ts` carries one `editor`
+   section; `components/SettingsPanel.tsx` one item, one phone-home row, one `sectionHost`; the
+   keyboard and the JSON are pages of `EditorSettings`. 8 structural checks in
+   `components/EditorSettings.section.test.mjs`. Coverage over the option set: 249 rows plus
+   `EDITOR_OPTION_EXCLUSIONS` = the 283 documented options, both directions checked by
+   `monaco-source.test.mjs`.
+2. **Changing a setting changes real Monaco behaviour — verified in a browser, not from a mock.**
+   `e2e/editor-settings.mjs` (42 checks) measures the rendered font size, the painted minimap's
+   width, the rendered line count under word wrap, the model's tabSize/insertSpaces under each
+   layer, the resolver's chord words on a Linux and a Mac page, a bound chord and its unbind, and a
+   reload. Added to `npm run test:e2e`.
+3. **Settings persist across a reload, apply to every live editor at once, and to editors created
+   later. — verified.** The reload check and the two paths (a record seeded before the editor is
+   created, and a change to an open editor) are separate passes in the same file; the live-editor
+   fan-out is measured with two editors open, and in `apply.test.mjs`/`store.test.mjs`.
+4. **Precedence files → language → global → Pi Desk default, with the effective value shown and
+   per-scope reset. — verified.** Measured in the browser (a language layer beats Global, a files
+   layer beats the language layer, a Markdown buffer takes the Global value) and in `store.test.mjs`;
+   the indentation rule (including the model write, the model-service answer, and the hand-back) is
+   pinned in `apply.test.mjs`.
+5. **Keybindings: assign, change, remove, `when`, `args`, conflicts, defaults, platform display.
+   — verified.** 9 tests in `keybindings.test.mjs`, 6 in `keys.test.mjs`, and the browser's resolver
+   probe on two platforms.
+6. **Typecheck, lint, the fork's guards, i18n parity, the editor e2e files stay green; the Markdown
+   layer, find, save, ⌘S/⌘F are untouched. — verified** (i18n usage/registry 5 pass; Markdown bridge
+   14 pass; `tsc --noEmit` exit 0; the full `npm test` + `npm run lint` result is recorded in
+   `PROGRESS.md`).
+7. **Committed and pushed to `origin wt/monaco-conf-expose`. — see `PROGRESS.md` for the commit and
+   the remote ref.**
+
+## Order of work
+
+generated key data → chord model → catalog + defaults → store + resolver → apply + keybinding engine
+→ unit tests → UI + i18n + CSS → CodeEditor wiring → e2e → full verification → commit/push.
+
+---
+
+# Inherited plan (previous task, superseded)
+
 # PLAN — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
 Target `test-merge/test-merge-pi-desk-main` at `eabe911f` ("merge: the file panel's two colouring
 engines, fixed, into test-merge/test-merge-pi-desk-main"), source `wt/fix-md-list` at `e7ec0568`

@@ -1,3 +1,189 @@
+# PROGRESS — Settings › Editor, all of Monaco, on `wt-monaco-conf-expose`
+
+Base `a8b6ca6f` ("merge: a toolbar list command keeps a bottom-up selection, into
+test-merge/test-merge-pi-desk-main"), 2026-11-30 00:40:43 +0700, in the worktree
+`wt-monaco-conf-expose` (its own `npm ci`; Monaco **0.52.2**). The earlier plan in this
+file is inherited work and is marked as such below.
+
+## State: implemented, verified, not yet committed
+
+One Settings entry, **Editor**, holding the option sections, the Keyboard Shortcuts page
+and the JSON record. Nothing else gained a top-level entry.
+
+| what | count |
+| --- | --- |
+| generated tables (`monaco-generated.ts`) | 130 key codes, 228 default keybindings, 163 actions, 36 actions with no chord, 283 documented options, Monaco `0.52.2` |
+| catalog rows | **249** rows in 10 sections; every documented option is a row **or** an entry in `EDITOR_OPTION_EXCLUSIONS` with a sentence of reason |
+| i18n | **158** keys added to `en`, `zh-CN`, `zh-TW`; row names are derived from the id, with optional per-locale overrides |
+| unit tests | **48** in `lib/editor/settings/` (apply 8, catalog.defaults 6, keybindings 9, keys 6, monaco-source 7, store 10, generated 2) + **8** structural in `components/EditorSettings.section.test.mjs` + **5** i18n + **14** Markdown bridge + the four `CodeEditor.tsx` guards (34) |
+| browser | `e2e/editor-settings.mjs`: **42 checks**, three pages (a live Linux page, a seeded record, a Mac page), added to `npm run test:e2e` (48 entries) |
+| typecheck | `node_modules/.bin/tsc --noEmit` exit 0 |
+
+## What the browser added to the design (the reason it is worth its runtime)
+
+Four things the unit tests could not see, each measured before it was written down:
+
+1. **Indentation is page-global in the standalone build.** An editor's options feed the
+   shared editor configuration, and the model service applies that configuration to
+   *every* model. The first design put a `*.ts` `tabSize` layer in the editor options;
+   with a Markdown editor open on the same page, the TypeScript model came out
+   `tabSize 5`, on tabs — the other editor's numbers. The fix: the editor options carry
+   the **Global** layer's indentation, a language/files layer writes **its own file's
+   model**, the registration answers the model service's write on
+   `model.onDidChangeOptions` (writing back only when the numbers differ), and a layer
+   that is removed hands the model back with `model.detectIndentation(defaults)`. All
+   four are pinned in `apply.test.mjs`, including the model-switch case.
+2. **`mod` is the platform's primary modifier, and the resolver proves it in words.**
+   Monaco 0.52 keys its resolver by chord words (`"ctrl+alt+K"`, `"shift+meta+O"`) after
+   translating the API number for the platform it read from `navigator.userAgent`. The
+   e2e runs the same record on a Linux page and on a Mac page and asserts the two keys.
+   A headless Chromium on a Mac reports `Macintosh`, so a Control chord there matches a
+   rule that says `meta` — which is exactly the mapping the page promises, and is now
+   measured rather than argued.
+3. **A headless browser swallows the letter of a modifier chord** (Control and Alt
+   arrive, the `K` does not), and `mod+shift+o` is Chrome's bookmark manager. The chord
+   is therefore dispatched through Monaco's own keybinding service using the key code a
+   real keydown of that letter reported, and the file uses a chord no browser takes.
+
+One pre-existing signature is tolerated, with its measurement recorded: a page hosting
+Monaco reports `Uncaught [object Event]` from Monaco's `Emitter.unexpectedErrorHandler`.
+The pre-task `CodeEditor` in the same harness reports the same Monaco line with none of
+this feature loaded, so the e2e allows that one message and fails on anything new.
+
+Reading the create path with the wiring finished found a fifth, in the same file's
+teardown: `syncMonacoWithEditorSettings(monaco)` is one handle per **Monaco module**, so
+every editor mounting receives the *same* stop function, and the create path had put it
+in its own cleanup list. Closing one file's viewer would have unsubscribed the whole page
+and left the editors that stayed open following nothing. The teardown now releases only
+the editor's own handles, pinned from both sides: `apply.test.mjs` shows a registration
+teardown leaves the page subscribed and the remaining editor following, and
+`EditorSettings.section.test.mjs` fails if the shared handle goes back into the list.
+
+## Checks run
+
+```
+node --experimental-strip-types --test lib/editor/settings/*.test.mjs        48 pass / 0 fail
+node --experimental-strip-types --test components/EditorSettings.section.test.mjs  8 / 0
+node --experimental-strip-types --test lib/i18n/usage.test.mjs lib/i18n/registry.test.mjs  5 / 0
+node --experimental-strip-types --test lib/editor/markdown/bridge.test.mjs   14 / 0
+node --experimental-strip-types --test components/CodeEditor.completion.test.mjs \
+  components/FileViewer.editor.test.mjs components/MarkdownEditorIntegration.test.mjs \
+  components/workspace-search.test.mjs                                       34 / 0
+node e2e/editor-settings.mjs                                                 42 checks, pass
+node_modules/.bin/tsc --noEmit                                               exit 0
+node --test app/api/files/watch-all-route.test.mjs                            7 / 0, three runs
+# baseline, clean worktree at a8b6ca6f
+npm test                                                                      6 389 / 37 / 14, exit 1
+# this tree, after the fixes (task bf2028fb5: npm test, npm run lint, tsc)
+```
+
+Full-suite, lint and typecheck results for the tree as committed are recorded below the
+line above when `bf2028fb5` lands; the runs print their own exit codes
+(`/tmp/final-test-3.txt`, `/tmp/final-lint-3.txt`, `/tmp/final-tsc-3.txt`).
+
+## Files this task owns
+
+New: `scripts/generate-monaco-keys.mjs`, `scripts/lib/monaco-source-scan.mjs`,
+`lib/editor/settings/{monaco-generated,catalog,keys,store,keybindings,apply}.ts` and their
+six test files, `components/EditorSettings.tsx`, `components/EditorKeybindings.tsx`,
+`components/EditorSettingsJson.tsx`, `components/EditorSettings.section.test.mjs`,
+`e2e/editor-settings.mjs`, `e2e/editor-settings.fixture.jsx`,
+`docs/agents/fork-editor-settings.md`.
+
+Changed: `lib/settings-navigation.ts` (the `editor` section, allowed without a project),
+`components/SettingsPanel.tsx` (one entry, one host, its icon), `components/CodeEditor.tsx`
+(created from the record; the hard-coded option block and the two `addCommand` calls are
+gone), `lib/editor/markdown/bridge.ts` (chord overrides), `lib/app-prefs.ts` (the two
+pref keys), `app/native-theme.css` (the Editor block), `lib/i18n/messages/{en,zh-CN,zh-TW}.ts`,
+`package.json` (the e2e entry), `AGENTS.md` (the pointer and the hard rule),
+`PLAN.md`, `PROGRESS.md`, `DECISIONS.md`, `BLOCKERS.md`.
+
+Staged as 36 paths, **13 620 insertions, 87 deletions** (`git diff --cached --stat`) — the
+generated table is 4 596 of those lines. No build output, no `test-results`, no `.pi/tasks`
+in the set.
+
+## The suite, read by its exit code this time
+
+The first combined run (`npm test` then `npm run lint`) **wedged** at 33 minutes: one test
+of `app/api/files/watch-all-route.test.mjs` ("a change names the file that moved, and a
+sibling's change names nothing") failed at its 8 004 ms timeout and the runner never
+advanced past that file, so the git-route files and everything after them never ran, and
+lint never started. Run alone, that file passes **3 / 3** (7 tests), with an unrelated dev
+server from another worktree loading the machine; the same suite completed in 1 m 51 s –
+2 m 16 s on every other run. Classified as a load-sensitive watcher test that leaks a
+handle into the runner, not as this feature's code (`lib/file-watch-registry.ts` is not in
+this diff).
+
+The earlier "full suite, exit 0" entry in this file is **withdrawn**: that run was piped
+into `tail`, so its exit code was `tail`'s. Piping a suite to read it is how 37 failures
+became a green line. Every run below prints its own exit code.
+
+### The baseline, measured in a clean worktree
+
+`git worktree add ../wt-monaco-baseline HEAD` at `a8b6ca6f`, `npm ci` (exit 0),
+`npm test`: **6 440 tests, 6 389 pass, 37 fail, 14 skipped, exit 1** (`/tmp/baseline-test.txt`).
+So the branch's own starting tree is not green: the 37 are the composer family
+(`ChatInput.*`, `ModelSelector`, `MobilePwaLayout`, `SideChatIcon`, `CostRouting`,
+`SessionSidebar.project-row`, `usePopTransition`, `composer-panel-placement`), one
+`next-config` port/distDir test and the `ui-menu-consistency` inventory — all of them
+source-shape guards reading files this task does not touch.
+
+### What this task added, and what it cost
+
+My tree's run (before the fixes) failed **46**; the set difference against the baseline is
+exactly **9**, and every one is mine and now fixed:
+
+| the guard | cause | the fix |
+| --- | --- | --- |
+| `ui-menu-consistency`: no browser-native select/datalist | the layer-name fields used `<datalist>` | `AppCombobox` (the app's free-text field with its own suggestion plate) |
+| `AppShell.git-panel`: "no pixel font size — the app has `--fs-*` tokens" | 24 literal font sizes in the new CSS section | every one is now `--fs-micro / --fs-caption / --fs-small / --fs-body / --fs-title` |
+| `FileViewer.editor`: "Cmd and Ctrl+S … inside Monaco itself" | the key moved from `editor.addCommand` to the record | asserts `pi.editor.save` registered on the editor **and** the record's `mod+s` |
+| `workspace-search`: the Find widget's key | same transfer | asserts `pi.editor.find` + the record's `mod+f`, and the body opens the app's widget |
+| `FileViewer.editor`, `CodeEditor.completion` (×2): Tab / Enter / the quiet word list | the literals moved into the record | assert the payload the editor is created with, `monacoOptionsFor(EMPTY_SETTINGS_FILE, {})` |
+| `MarkdownEditorIntegration` (×2): the command set, the save | the 6-argument registration, the save command, the deps list | updated to the new shape, including the rebound-chord dependency |
+
+None of the 37 pre-existing failures disappeared: the fixes are additions, not trades.
+
+**The four guards were restored at the new place, not deleted.** Their intent — the
+typist's Tab, Enter as a newline, the document's words as the completion source, ⌘S as the
+app's save, ⌘F as the app's Find — is asserted from the record and the payload, which is
+stronger than a literal in a component: it is the object Monaco is handed.
+
+### The parity table, found by reading the guards
+
+Chasing the `wordBasedSuggestions: "off"` guard led to an audit of the whole 45-line option
+block that left `CodeEditor.tsx`, against what a fresh install sends Monaco. **Six values
+had drifted**: `editor.automaticLayout` (Monaco's default is `false`; without it an editor
+in a resizing panel keeps the width it was born with), `editor.renderLineHighlight`
+(`all` → `line`), `editor.renderControlCharacters`, `editor.bracketPairColorization.enabled`
+(the schema default is not a literal, so the generator nulls it and nothing said "on"),
+`editor.multiCursorModifier` (Alt-click cursors → Ctrl-click) and
+`editor.unicodeHighlight.{ambiguousCharacters,invisibleCharacters}` (off → on, i.e.
+look-alike squiggles on every CJK file, in an app whose UI ships in three languages).
+All six are declared on their rows now, and the audit is a test:
+`lib/editor/settings/catalog.defaults.test.mjs` carries the old literals as `SHIPPED` and
+fails on any drift (46 keys, 0 diffs).
+
+`npm test`, `npm run lint` and `tsc --noEmit` on the fixed tree — task `bf2028fb5`, 2 m 2 s:
+
+```
+npm test            exit 1   6 496 tests · 6 444 pass · 38 fail · 14 skipped
+npm run lint        exit 0   72 problems (0 errors, 72 warnings)
+tsc --noEmit        exit 0
+```
+
+Against the baseline's 37, the tree's 38 leave **one** name not in the baseline:
+`lib/background-tasks/integration.test.mjs` — "a conversation with background tasks is
+announced once, when it ends — never when a task does". Standalone it passes **4 / 4 three
+times over**; it is the pi-package integration seam with timers, in the same class as the
+load-sensitive tests this branch already records, and the diff touches no background-task
+file. The nine failures the tree had added are gone, and the nine the guards named are the
+ones fixed above.
+
+---
+
+# Inherited progress (previous task, superseded)
+
 # PROGRESS — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
 Target `test-merge/test-merge-pi-desk-main` at `eabe911f` ("merge: the file panel's two colouring
 engines, fixed, into test-merge/test-merge-pi-desk-main"), source `wt/fix-md-list` at `e7ec0568`

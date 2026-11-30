@@ -84,6 +84,17 @@ export const APP_PREF_KEYS = {
    * `lib/editor/markdown/config.ts`. Settings › Markdown writes it.
    */
   markdownEditing: "pi-web:markdown-editing",
+  /**
+   * Settings › Editor: the Monaco option record — the global layer, the per
+   * language layers, the per file globs. `lib/editor/settings/store.ts` reads and
+   * validates it; `lib/editor/settings/apply.ts` turns it into Monaco options.
+   */
+  editorSettings: "pi-web:editor-settings",
+  /**
+   * Settings › Editor › Keyboard Shortcuts: the keybindings the user changed,
+   * keyed by the command each entry retargets. `lib/editor/settings/keybindings.ts`.
+   */
+  editorKeybindings: "pi-web:editor-keybindings",
 } as const;
 
 export type AppPrefKey = (typeof APP_PREF_KEYS)[keyof typeof APP_PREF_KEYS];
