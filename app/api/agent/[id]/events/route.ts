@@ -39,7 +39,20 @@ export async function GET(
     // missing/non-directory cwd. HTTP 204 tells EventSource not to reconnect.
     const sessionCwd = readSessionHeader(filePath)?.cwd;
     if (!isSessionCwdAvailable(sessionCwd)) {
-      return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+      // A one-shot startup_error is understood by AgentEventConnection and stops
+      // its own retry loop. A bare 204 can still reach its onerror handler, which
+      // would schedule another manual attempt even though EventSource itself stops.
+      const unavailable = {
+        type: "startup_error",
+        errorMessage: `The original project folder is unavailable: ${sessionCwd}. Conversation history is still readable, but this session cannot start a runtime until the folder is restored.`,
+      };
+      return new Response(`data: ${JSON.stringify(unavailable)}\\n\\n`, {
+        headers: {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
+        },
+      });
     }
     sessionPromise = startRpcSession(id, filePath, undefined).then((result) => result.session);
   }
