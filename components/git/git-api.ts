@@ -80,12 +80,26 @@ export const GIT_COMMAND_DEADLINE_MS = 20_000;
 export const GIT_LOG_DEADLINE_MS = 30_000;
 /** A refresh signal needs no answer; it is fire-and-forget, so it must not hold a socket. */
 export const GIT_STATE_DEADLINE_MS = 5_000;
+/**
+ * A remote is network, not a disk.
+ *
+ * The 20 s default is measured against local git (the file's own numbers); a
+ * `git fetch` of a repository with many refs, over a VPN, on a machine that is
+ * asleep, legitimately takes longer than that. Fetching is the panel's read that
+ * reaches out, so it gets the long answer window — and it is the only thing the
+ * panel's "read again" button does first.
+ */
+export const GIT_FETCH_DEADLINE_MS = 120_000;
 /** Past this, the loading row says so: a read that answers in a second never shows it. */
 export const GIT_SLOW_READ_MS = 8_000;
 
 const SLOW_GIT_READS = new Set(["getGraphData", "loadMoreLog", "getLog", "getDiff", "getFileHistory", "getCommitFiles"]);
+/** The commands that reach the remote: `git fetch`, in its two shapes. */
+const NETWORK_GIT_READS = new Set(["fetchAll", "fetchBranch"]);
 
 export function defaultGitCommandDeadlineMs(command: string): number {
+  if (NETWORK_GIT_READS.has(command)) return GIT_FETCH_DEADLINE_MS;
+
   // The commit list's first page is `getGraphData` (components/git/log/LogPanel.tsx), not
   // `getLog`; naming only the latter would leave the panel's own longest read on the
   // default, and a 5 000-commit first page is real work.
@@ -446,7 +460,11 @@ export function useGitInitialState(
   // explicit reloads. A read happens for a new signature, never because the view was
   // shown again (`lib/panel-read-rule.ts` is this rule in plain data).
   const readSignatureRef = useRef<string | null>(null);
-  const readSignature = `${target?.cwd ?? ""}\u0000${target?.repoId ?? ""}\u0000${JSON.stringify(deps)}\u0000${tick}`;
+  // The repository on its own, apart from the refresh bumps: a new one is a new
+  // answer, not a refresh of the old one.
+  const targetSignature = `${target?.cwd ?? ""}\u0000${target?.repoId ?? ""}`;
+  const lastTargetRef = useRef<string | null>(null);
+  const readSignature = `${targetSignature}\u0000${JSON.stringify(deps)}\u0000${tick}`;
 
   useEffect(() => {
     if (!target) {
@@ -467,6 +485,17 @@ export function useGitInitialState(
     setLoading(true);
     setSlow(false);
     setError(null);
+    // The repository the panel was handed is a new read, and the last repository's
+    // answers must not sit under it while that read is in flight. The views take this
+    // snapshot as their **seed** (`BranchSidebar`'s `branchesSeed`), and a seed taken
+    // for a repository that has not answered yet is the previous repository's branch
+    // list: the panel's switcher moved to a new checkout, and the branch tree kept the
+    // old one's names until the refresh button was pressed. A refresh bump keeps the
+    // answer (the panel must not blank on every watcher burst); a new repository does not.
+    if (lastTargetRef.current !== null && lastTargetRef.current !== targetSignature) {
+      setData(null);
+    }
+    lastTargetRef.current = targetSignature;
     const timeoutMs = defaultGitCommandDeadlineMs("getBranches");
     const slowTimer = setTimeout(() => setSlow(true), GIT_SLOW_READ_MS);
     const deadlineMessage = translateRef.current("git.readTimedOut", { seconds: Math.round(timeoutMs / 1000) });

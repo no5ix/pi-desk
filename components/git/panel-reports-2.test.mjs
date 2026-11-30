@@ -10,6 +10,8 @@ const read = (rel) => readFile(new URL(`../../${rel}`, import.meta.url), "utf8")
 
 const css = await read("app/native-theme.css");
 const logPanel = await read("components/git/log/LogPanel.tsx");
+const gitPanel = await read("components/GitPanel.tsx");
+const branchSidebar = await read("components/git/branch/BranchSidebar.tsx");
 const appShell = await read("components/AppShell.tsx");
 const chip = await read("components/TopbarProjectChip.tsx");
 const tip = await read("components/TopbarTip.tsx");
@@ -31,9 +33,12 @@ function phoneRule(selector) {
 await test("1. the phone keeps the panel's expand button, in the corner it has on the desktop", () => {
   // Upstream hides it on a phone (the panel already spans the width). The Git
   // panel is the view that wants the whole screen, and the top-right corner of
-  // the mobile panel was empty.
+  // the mobile panel was empty. The panel's header row is the right bar's **one**
+  // expand control — the Git view's header carries no copy of it.
   const block = phoneRule(".file-panel-expand-button");
   assert.match(block, /\.file-panel-expand-button \{\s*\n\s*display: inline-flex;/, "the button is shown on a phone");
+  assert.doesNotMatch(gitPanel, /onToggleFullWidth|file-panel-expand-button/,
+    "the Git view's header draws no second expand button");
   assert.match(block, /\.right-panel-container\.right-panel-open\.right-panel-full-width \{[\s\S]*?top: 0;[\s\S]*?height: var\(--app-viewport-height, 100dvh\);/,
     "expanded is the whole viewport; not expanded leaves the chat's topbar above it");
   // The unexpanded state carries `!important`: the panel's phone block pins the
@@ -41,6 +46,41 @@ await test("1. the phone keeps the panel's expand button, in the corner it has o
   // leaves the topbar above it has to beat that weight.
   assert.match(block, /\.right-panel-container\.right-panel-open:not\(\.right-panel-full-width\) \{[\s\S]*?top: 52px !important;[\s\S]*?height: auto !important;/,
     "and the two states differ, so the button does something");
+});
+
+await test("1b. the Git view has one read-again button, and it is the header's", () => {
+  // The Branches and Commits section headers each used to carry a refresh of their
+  // own, and none of the three fetched: they re-read git's **local** refs, so a
+  // branch pushed on another machine never appeared and every button answered
+  // "nothing changed". The header's button is the one press, and it runs
+  // `git fetch` for the checkout's remotes before it re-reads.
+  assert.match(gitPanel, /onClick=\{\(\) => void fetchAndReload\(\)\}/,
+    "the header's button fetches the remotes, then re-reads the repository");
+  assert.match(gitPanel, /gitCommand\(target, "fetchAll"/, "through the command table's fetch");
+  assert.equal((gitPanel.match(/label=\{t\("gitPanel\.reloadFetchTitle"\)\}/g) ?? []).length, 1,
+    "one label, one button: the panel's header");
+  assert.doesNotMatch(branchSidebar, /RefreshIcon/,
+    "the Branches header carries no read-again button of its own");
+  assert.doesNotMatch(logPanel, /RefreshIcon/,
+    "and neither does the Commits header: the header's press re-reads both");
+});
+
+await test("1c. the remote branches start folded, and the fold opens for what the reader asked for", () => {
+  // A real remote lists every branch anyone ever pushed. The rows a reader taps are
+  // the local ones, so REMOTE opens folded — with its count on the header, because
+  // the number is the reason to open it.
+  assert.match(branchSidebar, /const DEFAULT_SECTION_COLLAPSED: Readonly<Record<string, boolean>> = \{ remote: true \};/,
+    "the default is one constant, named");
+  assert.match(branchSidebar, /useState<Record<string, boolean>>\(\{ \.\.\.DEFAULT_SECTION_COLLAPSED \}\)/,
+    "the tree starts that way, not open");
+  assert.match(branchSidebar, /setSectionCollapsed\(\{ \.\.\.DEFAULT_SECTION_COLLAPSED \}\);/,
+    "and a repository switch starts folded again, not open with the last project's names");
+  // The fold must never hide what the reader asked for: a search that matches a remote
+  // branch, and a remote ref the log is filtered by, open the section.
+  assert.match(branchSidebar, /if \(!\(query\.length > 0 \|\| selected\?\.type === "remote"\)\) return;/,
+    "a search result and a picked remote ref open the fold");
+  assert.match(branchSidebar, /setSectionCollapsed\(\(current\) => \(current\.remote \? \{ \.\.\.current, remote: false \} : current\)\)/,
+    "and the write is a no-op when the section is already open");
 });
 
 await test("2. the phone's header names the project and opens the app's projects", () => {

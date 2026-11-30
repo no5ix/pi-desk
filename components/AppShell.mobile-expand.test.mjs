@@ -5,7 +5,7 @@ import test from "node:test";
 const read = async (file) => (await readFile(new URL(file, import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
 /**
- * The phone's expand button, in the shell's own words.
+ * The right panel's expand control, in the shell's own words.
  *
  * Upstream hides the panel's expand button on a phone, because there the card
  * already spans the width. This fork keeps it: the Git view (a branch tree, a
@@ -14,6 +14,10 @@ const read = async (file) => (await readFile(new URL(file, import.meta.url), "ut
  * computed the full-width class with `&& !isMobile`, and the phone's CSS pinned the
  * card to the viewport with `top: 0 !important`. The button was pressed, its state
  * moved, and the card did not.
+ *
+ * One expand control in the right bar, and it is the panel header row's. The Git
+ * view's header used to carry a copy of it, and the reader had two buttons for one
+ * width — the copy is what these assertions keep out.
  *
  * `e2e/mobile-panel-expand.mjs` measures the boxes in a real browser at 390px.
  * These assertions keep the shell's rule — the class, the words, the state — which
@@ -52,6 +56,21 @@ test("the phone's button says what it does, in three languages", async () => {
     const hits = packs.match(new RegExp(`"${key}": "[^"]+"`, "g")) ?? [];
     assert.equal(hits.length, 3, `${key} exists in en, zh-CN and zh-TW`);
   }
+});
+
+test("one expand control in the right bar: the panel row's, never the Git view's", async () => {
+  const shell = await read("./AppShell.tsx");
+  const gitPanel = await read("./GitPanel.tsx");
+  assert.match(shell, /className="file-panel-expand-button"/,
+    "the panel's header row carries the right bar's expand button");
+  assert.match(shell, /onClick=\{handleRightPanelExpandToggle\}/,
+    "and it is wired to the width switch, in this file, once");
+  assert.equal((shell.match(/className="file-panel-expand-button"/g) ?? []).length, 1,
+    "one expand button in the shell, not a copy per row");
+  assert.doesNotMatch(gitPanel, /onToggleFullWidth|file-panel-expand-button/,
+    "the Git view's header has no copy of it: one button, one width");
+  assert.doesNotMatch(shell, /onToggleFullWidth=\{handleRightPanelExpandToggle\}/,
+    "and the shell does not hand the Git view the switch to draw a second one");
 });
 
 test("the phone's card leaves the conversation above it, and expanded is the screen", async () => {

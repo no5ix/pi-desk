@@ -28,6 +28,17 @@ editor boundary is one small file with a structural interface.
 
 ## The rules that are not obvious from the code
 
+- **The header's Markdown menu is offered for the document on screen, and for no
+  other.** The commands live in one icon button in the panel's header row
+  (`components/MarkdownMenuButton.tsx`), and the shell gates it on
+  `panelMarkdownCommands` (`components/AppShell.tsx`): the viewer publishes its
+  commands per tab (`editorCommandsRef`), and the gate answers `null` while the Git
+  view holds the panel body or a shell tab is active — the same rule that hides the
+  editor groups. Keyed on `activeFileTabId` alone, the button sat in the header over
+  the Git view and offered rows that change a buffer nobody can see.
+  `components/panel-file-workflow.test.mjs` and
+  `components/MarkdownEditorIntegration.test.mjs` pin the gate.
+
 - **The reference suite is the arbiter, and it is checked in.** Upstream
   `yzhang-gh/vscode-markdown` ships ~300 editor scenarios built from its own
   `testCommand` calls. `scripts/import-upstream-markdown-tests.mjs` reads that

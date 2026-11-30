@@ -85,6 +85,17 @@ interface BranchDashboardState {
   favorites: Record<string, string[]>;
 }
 
+/**
+ * The tree's sections as they start: LOCAL open, REMOTE folded.
+ *
+ * A real remote lists every branch anyone ever pushed, and the rows a reader taps day
+ * to day are the local ones — the remote list is a lookup, not the working set. The
+ * folded header still wears the count, so "36" is news the reader can see before
+ * opening it, and the section's own row is the way in. The fold never hides something
+ * the reader asked for: a search, or a remote ref the log is filtered by, opens it.
+ */
+const DEFAULT_SECTION_COLLAPSED: Readonly<Record<string, boolean>> = { remote: true };
+
 function identity(row: BranchRow, fullRef: string): GitRefIdentity {
   return {
     type: row.remote ? "remote" : "local",
@@ -111,7 +122,7 @@ export function BranchSidebar({
   const { menu, open, close } = useGitMenu();
   const [filter, setFilter] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({});
+  const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({ ...DEFAULT_SECTION_COLLAPSED });
   const [dialog, setDialog] = useState<null | { kind: "create"; from: string } | { kind: "rename"; name: string } | { kind: "tag"; from: string }>(null);
   const { run, busy, error, clearError } = useGitMutation(target);
   const branches = useGitQuery<import("@/lib/git/types").BranchInfo[]>(target, "getBranches", {}, { deps: [refreshToken], seed: branchesSeed });
@@ -155,7 +166,7 @@ export function BranchSidebar({
   useEffect(() => {
     setFilter("");
     setCollapsed(new Set());
-    setSectionCollapsed({});
+    setSectionCollapsed({ ...DEFAULT_SECTION_COLLAPSED });
     treeSeedStampRef.current = null;
   }, [target.cwd, target.repoId]);
 
@@ -187,6 +198,19 @@ export function BranchSidebar({
     treeSeedStampRef.current = stamp;
     setCollapsed(defaultCollapsedGroups(rows));
   }, [localRows, remoteRows, target.cwd, target.repoId, currentBranchName]);
+
+  /**
+   * The remote fold never hides what the reader asked for.
+   *
+   * A search that matches a remote branch, and a remote ref the log is filtered by,
+   * open the section: a folded row the reader has already picked, or a result behind a
+   * fold, is a tree that answers nothing. The updater hands back the same object when
+   * the section is already open, so a render that changes nothing stays a no-op.
+   */
+  useEffect(() => {
+    if (!(query.length > 0 || selected?.type === "remote")) return;
+    setSectionCollapsed((current) => (current.remote ? { ...current, remote: false } : current));
+  }, [query, selected]);
 
   const filteredTags = useMemo(() => {
     const list = tags.data ?? [];
@@ -467,9 +491,9 @@ export function BranchSidebar({
         <GitIconButton label={t("git.collapseAll")} onClick={allCollapsed} disabled={localItems.length === 0}>
           <ExpandIcon />
         </GitIconButton>
-        <GitIconButton label={t("gitPanel.reload")} onClick={refreshAll} disabled={branches.loading}>
-          <RefreshIcon />
-        </GitIconButton>
+        {/* No "read again" here. The Git view's header owns the one button that
+            fetches the remotes and re-reads; a copy per section is three buttons that
+            the reader must each press to learn the same thing. */}
       </div>
 
       <div className="git-search-row">
@@ -857,14 +881,6 @@ function TagIcon() {
     <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
       <path d="M2.5 2.5h5.6l5.4 5.4-5.6 5.6-5.4-5.4z" fill="none" stroke="currentColor" strokeWidth="1.2" />
       <circle cx="5.4" cy="5.4" r="1" fill="currentColor" />
-    </svg>
-  );
-}
-
-function RefreshIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6V5.4H10.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

@@ -111,8 +111,8 @@ test("the header's menu offers the commands, and the command's answer is said on
   // is the viewer's, so the wiring is a pair: the viewer publishes the commands of
   // the document it mounted, and the shell asks for them by tab.
   assert.match(shell, /<MarkdownMenuButton/);
-  assert.match(shell, /editorCommandsRef\.current\.get\(activeFileTabId \?\? ""\)\?\.enabled/,
-    "the button is offered only for the document on screen");
+  assert.match(shell, /panelMarkdownCommands\?\.enabled/,
+    "the button is offered only for the document on screen: over the Git view, or a shell, it is not there");
   assert.match(shell, /onCommands=\{\(commands\) => registerEditorCommands\(editorTab\.id, commands\)\}/);
   assert.match(shell, /editorCommandsRef\.current\.get\(tab\)\?\.runMarkdown\(commandId\)/,
     "the row runs in the tab that is active, not in whichever editor registered last");

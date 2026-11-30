@@ -163,6 +163,7 @@ import type { ToolEntry } from "@/lib/tool-presets";
 import { planAiMerge, planAiMergePush, type AiMergeRiskLevel } from "@/lib/ai-merge";
 import { createAiMergeSession, pushMergedBranch, sendAiMergePrompt } from "@/lib/ai-merge-session";
 import {
+  forgetWebSaveHandle,
   pickNativeSaveTarget,
   recallWebSaveHandle,
   rememberWebSaveHandle,
@@ -583,6 +584,9 @@ export function AppShell() {
    * answers `right-panel-full-width` at phone width with the viewport. The desktop
    * rule (`!isMobile`) used to keep the class off the phone, so the button was
    * pressed, its state moved, and the card did not change.
+   *
+   * One expand control in the right bar, and it is this one: the Git view's header
+   * carries no second one.
    */
   const rightPanelViewportFull = rightPanelOpen && rightPanelExpanded && isMobile;
   const rightPanelExpandedVisual = rightPanelFullWidth || rightPanelViewportFull;
@@ -1146,6 +1150,29 @@ export function AppShell() {
   // Files unmount when inactive; workspace terminals stay mounted until closed.
   const [fileTabs, setFileTabs] = useState<Tab[]>([]);
   /**
+   * The tabs whose browser handed over a **live** file handle, in this page's memory.
+   *
+   * `lib/browser-save.ts` keeps the handles keyed by tab id, in a Map the render
+   * cannot watch. The render has to know which documents can write themselves — the
+   * control's word, and whether the viewer gets a writer at all — so the ids are
+   * mirrored here. A reload drops them (a `FileSystemFileHandle` is not
+   * serializable), and the tab's Save goes back to asking the panel: the browser's
+   * rule, and the reason the mirror is state and not a constant.
+   */
+  const [liveSaveHandles, setLiveSaveHandles] = useState<Set<string>>(() => new Set());
+  const markSaveHandleLive = useCallback((tabId: string) => {
+    setLiveSaveHandles((prev) => (prev.has(tabId) ? prev : new Set(prev).add(tabId)));
+  }, []);
+  const forgetSaveHandle = useCallback((tabId: string) => {
+    forgetWebSaveHandle(tabId);
+    setLiveSaveHandles((prev) => {
+      if (!prev.has(tabId)) return prev;
+      const next = new Set(prev);
+      next.delete(tabId);
+      return next;
+    });
+  }, []);
+  /**
    * The tabs as the tab-addressed decisions see them, read through a ref.
    *
    * "Is this file already open?" is a question a click answers, not a value the
@@ -1329,8 +1356,20 @@ export function AppShell() {
    * and opening the panel itself never move it.
    */
   const [panelCwd, setPanelCwd] = useState<string | null>(null);
+  /**
+   * The folder the **Git view** reads, and its own.
+   *
+   * The Git view's head switches a repository, a worktree, a project; that is the
+   * view's own move, and the file list keeps showing the folder it was given. The
+   * file list's `Open Project/Folder` is the mirror image: it moves the tree and
+   * never the repository the Git view has open. Two views the reader switches on
+   * their own need two folders, so the panel owns two and records both — a single
+   * shared folder made one click move a panel view the click never named.
+   */
+  const [gitCwd, setGitCwd] = useState<string | null>(null);
   const { hydrated: panelWorkspaceRestored } = usePanelWorkspace({
     panelCwd,
+    panelGitCwd: gitCwd,
     rightPanelOpen,
     rightPanelExpanded,
     fileTreeOpen,
@@ -1341,6 +1380,7 @@ export function AppShell() {
     activeFileTabId,
     editorLayout,
     setPanelCwd,
+    setPanelGitCwd: setGitCwd,
     setRightPanelOpen,
     setRightPanelExpanded,
     setFileTreeOpen,
@@ -1401,65 +1441,98 @@ export function AppShell() {
     panelCwdSeededRef.current = true;
     setPanelCwd(conversationCwd);
   }, [conversationCwd, panelCwd, panelWorkspaceRestored]);
-  // The panel's folder comes back from the panel's own record, and a folder is only
+  /**
+   * The Git view's first folder, once: the folder the panel already shows, falling
+   * back to the conversation's project for a panel that has never had one. After the
+   * seed the file list has no way to move it — only the Git view's own switcher does.
+   * A folder the probe reported gone clears the seed, so the view falls back on the
+   * panel's folder rather than leaving its own button with nothing to open.
+   */
+  const gitCwdSeededRef = useRef(false);
+  useEffect(() => {
+    if (gitCwd !== null) {
+      gitCwdSeededRef.current = true;
+      return;
+    }
+    if (gitCwdSeededRef.current || !panelWorkspaceRestored) return;
+    const seed = panelCwd ?? conversationCwd;
+    if (!seed) return;
+    gitCwdSeededRef.current = true;
+    setGitCwd(seed);
+  }, [conversationCwd, gitCwd, panelCwd, panelWorkspaceRestored]);
+  // The panel's folders come back from the panel's own record, and a folder is only
   // listable when the server's file-access allow-list knows it — the sessions on disk,
   // the project roots, and the folders a picker validated. The conversation used to be
   // the thing that carried a folder into that list; the panel is on its own now, so a
-  // restored folder is probed the way the pickers probe one, once, before the file list
-  // and the Git view are asked to read it. A folder that answers "gone" is reported
-  // with its reason and left, not listed as an empty folder.
-  const panelCwdProbeRef = useRef<string | null>(null);
+  // restored folder is probed the way the pickers probe one, once, before the view that
+  // reads it is asked to. A folder that answers "gone" is reported with its reason and
+  // left, not listed as an empty folder. Each of the panel's two folders is probed on
+  // its own, because each is a different view's folder.
+  const panelProbeRef = useRef<{ panel: string | null; git: string | null }>({ panel: null, git: null });
   const [panelCwdReady, setPanelCwdReady] = useState(true);
+  const [gitCwdReady, setGitCwdReady] = useState(true);
   useEffect(() => {
-    if (!panelCwd) {
-      panelCwdProbeRef.current = null;
-      setPanelCwdReady(true);
-      return;
-    }
-    if (panelCwdProbeRef.current === panelCwd) return;
-    const asked = panelCwd;
-    panelCwdProbeRef.current = asked;
-    setPanelCwdReady(false);
-    void (async () => {
-      const picked = await chooseProjectDirectory(asked);
-      // A folder the reader picked in the meantime owns the answer.
-      if (panelCwdProbeRef.current !== asked) return;
-      if (picked.status !== "picked") {
-        setAddedProjectRoots((list) => removeAddedProject(list, asked));
-        appNotify.warning({
-          message: translate("files.projectUnavailable", { path: asked, reason: picked.reason }),
-        });
-        setPanelCwd(null);
+    const folders: readonly {
+      key: "panel" | "git";
+      cwd: string | null;
+      setReady: (ready: boolean) => void;
+      forget: () => void;
+    }[] = [
+      { key: "panel", cwd: panelCwd, setReady: setPanelCwdReady, forget: () => setPanelCwd(null) },
+      { key: "git", cwd: gitCwd, setReady: setGitCwdReady, forget: () => { gitCwdSeededRef.current = false; setGitCwd(null); } },
+    ];
+    for (const folder of folders) {
+      const asked = folder.cwd;
+      if (panelProbeRef.current[folder.key] === asked) continue;
+      panelProbeRef.current[folder.key] = asked;
+      if (!asked) {
+        folder.setReady(true);
+        continue;
       }
-      setPanelCwdReady(true);
-    })();
-  }, [panelCwd, translate]);
-  // The folder the panel's views may read: its own folder, and only once the probe
-  // answered. The record keeps the folder itself, so a probe in flight never writes
+      folder.setReady(false);
+      void (async () => {
+        const picked = await chooseProjectDirectory(asked);
+        // A folder the reader picked in the meantime owns the answer.
+        if (panelProbeRef.current[folder.key] !== asked) return;
+        if (picked.status !== "picked") {
+          setAddedProjectRoots((list) => removeAddedProject(list, asked));
+          appNotify.warning({
+            message: translate("files.projectUnavailable", { path: asked, reason: picked.reason }),
+          });
+          folder.forget();
+        }
+        folder.setReady(true);
+      })();
+    }
+  }, [panelCwd, gitCwd, translate]);
+  // The folders the panel's views may read: their own folders, and only once the probe
+  // answered. The record keeps the folders themselves, so a probe in flight never writes
   // an empty panel into the panel's memory.
   const panelFolder = panelCwdReady ? panelCwd : null;
-  // The Git view is a tab of the panel's bar, pinned for as long as the panel's
-  // folder is a repository. Selecting it takes the panel's content area from the
-  // file, terminal, artifact and side-chat tabs; selecting one of those gives it
-  // back. The tab carries the count of changed files, because that number is what
-  // decides opening the view, and closing the tab hides the view rather than
-  // removing the tab — the keepalive below keeps the repository read, so switching
-  // tabs is not a reason to read it again.
-  const gitPanelTab: Tab | null = panelFolder
-    ? {
-        id: GIT_PANEL_TAB_ID,
-        label: translate("gitPanel.title"),
-        filePath: panelFolder,
-        kind: "git",
-        badge: changesCount,
-      }
-    : null;
+  // The Git view's folder, gated the same way. It is not `panelFolder`: the file list's
+  // pick and the Git view's pick are separate gestures with separate answers.
+  const gitFolder = gitCwdReady ? gitCwd : null;
+  // The Git view is **not** a tab of the bar: it is the strip's button, right after
+  // the file list's toggle, and that button wears the count of changed files (the
+  // number that decides opening the view). A view that opens from the tab row is
+  // picked beside the documents and closes only by its own row; the button sits with
+  // the panel's other views, and picking any tab hands the content area back
+  // (`handleSelectPanelTab`). The record still stores the view's id
+  // (`PANEL_GIT_TAB_ID`) for its open state, and the keepalive below keeps the
+  // repository read, so switching tabs is not a reason to read it again.
   const panelTabs: Tab[] = useMemo(() => orderPanelTabs([...fileTabs, ...terminalPanelTabs, ...artifactTabs.map(artifactPanelTab), ...visibleSideTabs.map((tab) => {
     const member = familyMembers?.find((session) => session.id === tab.sessionId);
     const label = member ? sideChatTitle(member, translate("sideChat.title"), familyMembers ?? []) : translate("sideChat.title");
     return { id: `agent:${tab.sessionId}`, label, filePath: label, kind: "side" as const };
-  }), ...(gitPanelTab ? [gitPanelTab] : [])], panelTabOrder), [fileTabs, terminalPanelTabs, artifactTabs, visibleSideTabs, familyMembers, translate, panelTabOrder, gitPanelTab]);
+  })], panelTabOrder), [fileTabs, terminalPanelTabs, artifactTabs, visibleSideTabs, familyMembers, translate, panelTabOrder]);
   const panelTabById = useMemo(() => new Map(panelTabs.map((tab) => [tab.id, tab])), [panelTabs]);
+  /**
+   * The Git button's words: what pressing it does now, and the number that is the
+   * reason to press it. The count is in the label, not only on the badge (the badge
+   * is `aria-hidden`, the way the tab's count was), so the number is spoken.
+   */
+  const gitPanelTitle = translate(gitPanelOpen ? "gitPanel.hide" : "gitPanel.show")
+    + (changesCount > 0 ? ` — ${translate("sidebar.changedFiles", { count: changesCount })}` : "");
   /**
    * The tabs a drag may not move: the Git view.
    *
@@ -2527,12 +2600,15 @@ export function AppShell() {
     if (closing?.dirty && !window.confirm(translate("files.editorCloseUnsaved"))) return;
     setEditorLayout((prev) => closeTabs(prev, [tabId]));
     setFileTabs((prev) => prev.filter((t) => t.id !== tabId));
+    // A closed document's browser handle is nobody's business: keeping it holds a
+    // grant to a file no tab points at, and a tab id reused later would inherit it.
+    forgetSaveHandle(tabId);
     setActiveFileTabId((cur) => {
       if (cur !== tabId) return cur;
       const remaining = fileTabs.filter((t) => t.id !== tabId);
       return remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? artifactTabs.at(-1)?.id ?? null;
     });
-  }, [fileTabs, terminalTabs, artifactTabs, visibleSideTabs]);
+  }, [fileTabs, terminalTabs, artifactTabs, visibleSideTabs, forgetSaveHandle]);
 
   // --- C1: side chats in right-panel tabs ---
   // Restored once from this browser tab, then written back on every change.
@@ -2791,25 +2867,39 @@ export function AppShell() {
   // picking one of those hands it back. Closing the tab hides the view — the tab
   // is pinned to the repository, so it stays in the bar. The view itself is never
   // unmounted by a tab switch (the keepalive), so this is a look away, not a reload.
-  const handleSelectPanelTab = useCallback((tabId: string) => {
-    if (tabId === GIT_PANEL_TAB_ID) {
-      // The row is the view's own on/off. It wears no close button (a pinned row a
-      // drag can land on, with a × on it, is a row that closes itself), so pressing
-      // the row that is showing is how the view is put away — and pressing it again
-      // brings the view back, with the repository it had already read.
-      if (gitPanelOpen) {
-        setGitPanelOpen(false);
-        return;
-      }
-      if (isMobile) setSidebarOpen(false);
-      setTopMoreOpen(false);
-      setGitPanelOpen(true);
-      setRightPanelOpen(true);
+  /**
+   * The strip's Git button: the view's one way in and out.
+   *
+   * It sits after the file list's toggle, wears the changed-file count, and is the
+   * view's own on/off — press it while the view is shown and the view goes away,
+   * press it again and the view comes back with the repository it had already read
+   * (the keepalive keeps the panel mounted, so this is a look away, not a reload).
+   */
+  const handleGitPanelToggle = useCallback(() => {
+    if (gitPanelOpen) {
+      setGitPanelOpen(false);
       return;
     }
+    if (isMobile) setSidebarOpen(false);
+    setTopMoreOpen(false);
+    setGitPanelOpen(true);
+    setRightPanelOpen(true);
+  }, [gitPanelOpen, isMobile]);
+
+  const handleSelectPanelTab = useCallback((tabId: string) => {
+    if (tabId === GIT_PANEL_TAB_ID) {
+      // The record can name the Git view as the panel's active tab (its open state
+      // is stored under that id). It is the strip's button now, so pressing it goes
+      // through the button's own handler.
+      handleGitPanelToggle();
+      return;
+    }
+    // The panel shows one thing at a time: picking any tab hands the content area
+    // back from the Git view, so a reader switching tabs never has to put the Git
+    // view away first.
     setGitPanelOpen(false);
     setActiveFileTabId(tabId);
-  }, [gitPanelOpen, isMobile]);
+  }, [handleGitPanelToggle]);
   const handleClosePanelTab = useCallback((tabId: string) => {
     if (tabId === GIT_PANEL_TAB_ID) {
       setGitPanelOpen(false);
@@ -2817,6 +2907,40 @@ export function AppShell() {
     }
     handleCloseFileTab(tabId);
   }, [handleCloseFileTab]);
+
+  /**
+   * Which tab a strip lights, given the tab it would light by itself.
+   *
+   * The panel shows one thing at a time, and the lit tab is how the strip says which.
+   * While the Git view holds the content area the strip's Git button is lit, so a file
+   * row lit at the same time says two documents are on screen — the reader clicks the
+   * row they can see and nothing moves. Passing the Git view's own id lights nothing:
+   * the view is the strip's **button** now, so that id is never a row in the strip.
+   * Picking any row clears `gitPanelOpen` (`handleSelectPanelTab`), so the button goes
+   * dark in the same click the tab lights — one lit thing in the panel, both directions.
+   */
+  const stripActiveTabId = useCallback(
+    (tabId: string | null | undefined): string => (gitPanelOpen ? GIT_PANEL_TAB_ID : tabId) ?? "",
+    [gitPanelOpen],
+  );
+
+  /**
+   * The Markdown menu's gate: the editor that is **on screen**, or nothing.
+   *
+   * The strip lights one document and the body shows one document, and the Git view
+   * and a shell hold the body while they are open. Keying the menu on `activeFileTabId`
+   * alone kept the button in the header over the Git view and over a terminal: rows
+   * that change a buffer the reader is not looking at, in the header of a view that
+   * has nothing to do with Markdown.
+   */
+  const panelMarkdownCommands = useMemo(() => {
+    if (gitPanelOpen) return null;
+    if (terminalTabs.some((tab) => tab.id === activeFileTabId)) return null;
+    return editorCommandsRef.current.get(activeFileTabId ?? "") ?? null;
+    // The commands live in a ref: the tick is the news that one arrived, moved or left,
+    // so it is a dependency the rule cannot see.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gitPanelOpen, terminalTabs, activeFileTabId, editorCommandsTick]);
 
   // ── "Select for Compare" / "Compare with X" ─────────────────────────────
   /**
@@ -3061,12 +3185,14 @@ export function AppShell() {
     handleSplitRatioChange((event.clientX - rect.left) / rect.width);
   }, [handleSplitRatioChange]);
 
-  /** One column's tab strip — the split wears one per column, the panel has its own. */
-  const renderGroupStrip = (group: EditorGroup, index: number) => (
+  /** One column's tab strip — the split wears one per column, the panel has its own.
+   *  The strip needs no column number: the lit-row rule (`stripActiveTabId`) is the
+   *  panel's, and the whole editor-group row is hidden while the Git view is shown. */
+  const renderGroupStrip = (group: EditorGroup) => (
     <div className="editor-group-strip">
       <TabBar
         tabs={tabsForGroup(group)}
-        activeTabId={(index === 0 && gitPanelOpen ? GIT_PANEL_TAB_ID : group.activeTabId) ?? ""}
+        activeTabId={stripActiveTabId(group.activeTabId)}
         onSelectTab={handleSelectPanelTab}
         onCloseTab={handleClosePanelTab}
         openMenuItems={tabOpenMenuItems}
@@ -3185,15 +3311,23 @@ export function AppShell() {
             return noteKey ? translate(noteKey) : undefined;
           })()}
           // The viewer's Save asks the shell for a place only for a document that has
-          // none of its own: a scratch buffer, and a file the browser picked (whose
-          // Save opens the panel again every time, when the browser gave no handle).
-          // A document with a path, or with a handle this page holds, needs no saver.
-          onSaveAs={needsSaveTarget(persistenceForTab(editorTab), Boolean(editorTab.filePath))
+          // none of its own: a scratch buffer, and a file the browser picked in a
+          // browser that cannot write it back. A document with a path, or with a live
+          // handle this page holds, needs no saver and never sees a panel.
+          onSaveAs={needsSaveTarget(persistenceForTab(editorTab), hasDocumentTarget(editorTab))
             ? () => handleSaveUntitledAs(editorTab.id)
+            : undefined}
+          // The writer for the document the server cannot reach: the browser's picked
+          // file, written back through its handle. With it the picked file is an
+          // ordinary document — it saves itself a second after the typing stops, and
+          // `Cmd/S+S` writes the very file the reader chose. Without it there is
+          // nothing to write to, and the gesture stays the shell's Save As.
+          onWriteDocument={writesPickedDocumentTab(editorTab)
+            ? (buffer: string) => writePickedDocument(editorTab.id, buffer)
             : undefined}
           // The word on the control is the rule, not the tab's shape: a document the
           // app can write where it lies is "Save"; one that needs a place is "Save As".
-          saveLabelKey={writesThroughShell(persistenceForTab(editorTab), Boolean(editorTab.filePath))
+          saveLabelKey={writesThroughShell(persistenceForTab(editorTab), hasDocumentTarget(editorTab))
             ? "files.save"
             : "files.saveAs"}
           cwd={panelCwd ?? undefined}
@@ -3464,7 +3598,15 @@ export function AppShell() {
       (tab) => tab.kind === "untitled" && tab.browserPicked === true && tab.label === name,
     );
     const id = existing?.id ?? nextUntitledDocumentId();
-    if (picked.handle) rememberWebSaveHandle(id, picked.handle);
+    if (picked.handle) {
+      rememberWebSaveHandle(id, picked.handle);
+      markSaveHandleLive(id);
+    } else {
+      // A pick through the sheet that gives no handle (the `<input type=file>`
+      // fallback) leaves the tab with nothing to write back to: its Save is the
+      // panel again, and the tab must not claim a writer it does not have.
+      forgetSaveHandle(id);
+    }
     openUntitledDocumentTab({
       id,
       label: name,
@@ -3478,7 +3620,7 @@ export function AppShell() {
     appNotify.success({
       message: translate(picked.handle ? "files.openedFromDevice" : "files.openedFromDeviceCopy", { name }),
     });
-  }, [nextUntitledDocumentId, openUntitledDocumentTab, translate]);
+  }, [forgetSaveHandle, markSaveHandleLive, nextUntitledDocumentId, openUntitledDocumentTab, translate]);
 
   /**
    * The temp file's `Cmd/S+S`. Desktop: the OS **save** panel, then a write of
@@ -3559,6 +3701,7 @@ export function AppShell() {
           setFileTabs((prev) => prev.map((item) => (item.id === tabId
             ? { ...item, label: chosen.name, persistence: "browser-file-handle" as const }
             : item)));
+          markSaveHandleLive(tabId);
           appNotify.success({ message: translate("files.savedTo", { name: chosen.name }) });
           return true;
         } catch (error) {
@@ -3572,6 +3715,7 @@ export function AppShell() {
           if (!target) return false;
           await writeWithHandle(target.handle, buffer);
           rememberWebSaveHandle(tabId, target.handle);
+          markSaveHandleLive(tabId);
           // The tab is the file the user named: the label follows the panel, and
           // the next `Cmd/S+S` writes the same file without asking.
           setFileTabs((prev) => prev.map((item) => (item.id === tabId
@@ -3611,7 +3755,62 @@ export function AppShell() {
       appNotify.error({ message: translate("files.saveFailed", { message: errorMessage(error) }) });
       return false;
     }
-  }, [convertUntitledTabToFile, desktopMode, fileTabs, translate]);
+  }, [convertUntitledTabToFile, desktopMode, fileTabs, markSaveHandleLive, translate]);
+
+  /**
+   * The write for a document the server cannot reach: a file the browser picked,
+   * written back through the handle the browser handed for it.
+   *
+   * This is what makes a picked file an ordinary document. The viewer owns the buffer
+   * and the auto-save machine, the shell owns the handle, so the machine asks for the
+   * write and gets the answer in the shape it judges (`ok`, and the reason when it is
+   * not). No panel and no copy: `Cmd/S+S` and the quiet second after the last
+   * keystroke both land on the file the user chose.
+   *
+   * A handle that is gone — the page reloaded, the grant was revoked, the file moved
+   * out from under the tab — is reported, not papered over. The machine stops its
+   * loop and the row says why; the reader's next explicit Save goes through the panel
+   * and names the file again. A write that quietly did nothing is the bug this refuses.
+   */
+  const writePickedDocument = useCallback(async (tabId: string, buffer: string): Promise<{ ok: boolean; message?: string }> => {
+    const handle = recallWebSaveHandle(tabId);
+    if (!handle) {
+      forgetSaveHandle(tabId);
+      return { ok: false, message: translate("files.saveHandleGone") };
+    }
+    try {
+      await writeWithHandle(handle, buffer);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: errorMessage(error) };
+    }
+  }, [forgetSaveHandle, translate]);
+
+  /**
+   * Where a document's text lives: a path on this server, or the handle this page
+   * holds for the tab. The panel's Save decides from this, and so does the word on
+   * the control — see `lib/editor/document-persistence.ts`.
+   */
+  const hasDocumentTarget = useCallback(
+    (tab: Tab) => Boolean(tab.filePath) || liveSaveHandles.has(tab.id),
+    [liveSaveHandles],
+  );
+
+  /**
+   * A pathless tab this page can write **where it lies**: the browser's picked file
+   * with a live handle. That document, and only that document, is allowed to save
+   * itself. A scratch buffer's path is a decision the reader makes (naming a file is
+   * not a side effect of typing), and a picked file in a browser that gave no handle
+   * has no way home, so a Save that wrote one silently would be a copy nobody asked
+   * for — and one that promised to have written the file would be a lie.
+   */
+  const writesPickedDocumentTab = useCallback(
+    (tab: Tab) => tab.kind === "untitled"
+      && !tab.filePath
+      && persistenceForTab(tab) === "browser-file-handle"
+      && liveSaveHandles.has(tab.id),
+    [liveSaveHandles],
+  );
 
   /**
    * "Open File…", on every device the app runs on.
@@ -3676,13 +3875,32 @@ export function AppShell() {
       window.open(buildProjectTabUrl(cwd), "_blank", "noopener,noreferrer");
       return;
     }
-    // The panel asked for this folder, so the panel takes it: the file list, the Git
-    // view and a new shell move to it, and the panel opens with the file list. Nothing
+    // The panel asked for this folder, so the panel takes it: the file list and a new
+    // shell move to it, and the panel opens with the file list. The Git view does not:
+    // it reads its own repository (`gitCwd`), and a click on the tree's project row is
+    // not a request to switch a checkout the reader has open in the Git view. Nothing
     // announces it: the change is the click's own. The conversations are not touched —
     // no new session, no project swap, no session-list refresh, which used to repaint
     // the sidebar under a click that was only about the panel.
     setPanelCwd(cwd);
     setFileTreeOpen(true);
+    setRightPanelOpen(true);
+  }, [sessionCatalog]);
+
+  /**
+   * The Git view's repository switcher chose a checkout: a worktree of this
+   * repository, or one of the app's projects. Only the Git view moves: its branch
+   * list, its log and its work-tree state are that checkout's, so it remounts on the
+   * new repository and an old repository's answers never sit under them. The file list
+   * keeps the folder it was given — a branch pick is not a request to browse a
+   * different tree — and the conversation is not touched either.
+   */
+  const handleGitPanelSwitchRepository = useCallback((cwd: string) => {
+    const archivedRoot = archivedProjectRootFor(cwd, sessionCatalog);
+    if (archivedRoot) restoreProjectRoot(archivedRoot);
+    setAddedProjectRoots((list) => upsertAddedProject(list, cwd));
+    gitCwdSeededRef.current = true;
+    setGitCwd(cwd);
     setRightPanelOpen(true);
   }, [sessionCatalog]);
 
@@ -3865,18 +4083,31 @@ export function AppShell() {
    * "Git Blame"). It opens the panel and names the file; the panel consumes the
    * request and clears it, so switching tabs away and back does not re-apply a
    * filter the user has since cleared.
+   *
+   * The row lives in the file list, so the file belongs to the folder that tree shows
+   * — and the Git view reads its **own** repository, which may be a different one. The
+   * request is an explicit ask about this file, so the view goes to the tree's folder
+   * with it: a history of a file the view's repository does not know is an empty panel
+   * with no reason for it.
    */
   const [gitFileRequest, setGitFileRequest] = useState<{ kind: "history" | "blame"; path: string } | null>(null);
-  const handleShowFileHistory = useCallback((filePath: string) => {
+  const openGitFileRequest = useCallback((kind: "history" | "blame", filePath: string) => {
+    if (panelCwd) {
+      gitCwdSeededRef.current = true;
+      setGitCwd(panelCwd);
+    }
     setRightPanelOpen(true);
     setGitPanelOpen(true);
-    setGitFileRequest({ kind: "history", path: filePath });
-  }, []);
-  const handleFileGitBlame = useCallback((filePath: string) => {
-    setRightPanelOpen(true);
-    setGitPanelOpen(true);
-    setGitFileRequest({ kind: "blame", path: filePath });
-  }, []);
+    setGitFileRequest({ kind, path: filePath });
+  }, [panelCwd]);
+  const handleShowFileHistory = useCallback(
+    (filePath: string) => openGitFileRequest("history", filePath),
+    [openGitFileRequest],
+  );
+  const handleFileGitBlame = useCallback(
+    (filePath: string) => openGitFileRequest("blame", filePath),
+    [openGitFileRequest],
+  );
   const activeCwdName = visibleProjectCwd ? getFileName(visibleProjectCwd) || visibleProjectCwd : null;
   // Which project the header's folder belongs to. A linked worktree is not a new
   // project: the label names its repository (`tab-to-find`, not the worktree's folder)
@@ -5365,7 +5596,7 @@ export function AppShell() {
             ) : (
               <TabBar
                 tabs={panelTabs}
-                activeTabId={gitPanelOpen ? GIT_PANEL_TAB_ID : activeFileTabId ?? ""}
+                activeTabId={stripActiveTabId(activeFileTabId)}
                 onSelectTab={handleSelectPanelTab}
                 onCloseTab={handleClosePanelTab}
                 openMenuItems={tabOpenMenuItems}
@@ -5379,7 +5610,7 @@ export function AppShell() {
               as long as the document on screen is a Markdown buffer the editor owns.
               It used to be a strip of fifteen buttons above the editor: it cost the
               document a line, and the same commands were already on the keys. */}
-          {editorCommandsRef.current.get(activeFileTabId ?? "")?.enabled ? (
+          {panelMarkdownCommands?.enabled ? (
             <MarkdownMenuButton
               key={`markdown-menu-${editorCommandsTick}`}
               run={(commandId) => {
@@ -5450,10 +5681,36 @@ export function AppShell() {
               </svg>
             </button>
           )}
-          {/* The Git view's way in is its tab in the strip above (TabBar draws the row
-              with the changed-file count on it). The strip used to carry a second,
-              smaller Git button beside the file list's toggle: two controls for one
-              view, one of them a bare glyph with the same job as the tab next to it. */}
+          {panelFolder && (
+            // The Git view's way in: the strip's button, in the row of the panel's
+            // views and straight after the file list's toggle. It wears the number of
+            // changed files, because that number is the reason to open the view, and
+            // pressing it is the view's own on/off.
+            <button
+              type="button"
+              className={`file-workbench-icon-button git-panel-toggle${gitPanelOpen ? " is-active" : ""}`}
+              onClick={handleGitPanelToggle}
+              title={gitPanelTitle}
+              aria-label={gitPanelTitle}
+              aria-pressed={gitPanelOpen}
+              aria-controls="git-panel"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="6" cy="5" r="2.25" />
+                <circle cx="6" cy="19" r="2.25" />
+                <circle cx="18" cy="9" r="2.25" />
+                <path d="M6 7.25v9.5" />
+                <path d="M18 11.25c0 3.5-3 4.75-6 5.25" />
+              </svg>
+              {changesCount > 0 ? (
+                <span className="git-panel-toggle-badge" data-count={changesCount} aria-hidden="true">
+                  {changesCount > 99 ? "99+" : changesCount}
+                </span>
+              ) : null}
+            </button>
+          )}
+          {/* The right bar's one expand control: this row. The Git view's header has
+              no copy of it, so the panel has one width switch and not two. */}
           <button
             type="button"
             className="file-panel-expand-button"
@@ -5500,25 +5757,24 @@ export function AppShell() {
               sidebar closes as well as when its own tab is off, and while hidden it
               reads nothing — its queries, its repository list and its watcher stream are
               quiet (the `active` prop, `GitPanelActiveContext`). The one thing that
-              restarts it is the repository: `panelCwd` is the panel's own folder, so a
-              session or a project on the left sidebar never hands it a new one — the
-              panel's `Open Project/Folder` does, and the key remounts it there. The
-              panel's refresh buttons and the git event stream are what move its data
-              while the folder stays. */}
-          {panelFolder ? (
+              restarts it is the repository, and `gitFolder` is the **Git view's own**
+              folder: a session, a project, and the file list's `Open Project/Folder`
+              never hand it a new one — only the view's own switcher does, and the key
+              remounts it there. The panel's refresh buttons and the git event stream are
+              what move its data while the repository stays. */}
+          {gitFolder ? (
             <div className="git-panel-keepalive" hidden={!rightPanelOpen || !gitPanelOpen}>
               <GitPanel
-                key={panelFolder}
-                cwd={panelFolder}
+                key={gitFolder}
+                cwd={gitFolder}
                 active={rightPanelOpen && gitPanelOpen}
                 projects={appProjectList.length ? appProjectList : undefined}
+                onSwitchRepository={handleGitPanelSwitchRepository}
                 onOpenFile={handleGitPanelOpenFile}
                 onOpenFileGitDiff={handleGitPanelOpenFileDiff}
                 fileHistoryPath={gitFileRequest?.kind === "history" ? gitFileRequest.path : null}
                 blameRequestPath={gitFileRequest?.kind === "blame" ? gitFileRequest.path : null}
                 onGitFileRequestDone={() => setGitFileRequest(null)}
-                fullWidth={rightPanelFullWidth}
-                onToggleFullWidth={handleRightPanelExpandToggle}
                 onAiMerge={handleAiMerge}
               />
             </div>
@@ -5567,7 +5823,7 @@ export function AppShell() {
                     : undefined}
                   onPointerDownCapture={() => handleFocusGroup(group.id)}
                 >
-                  {panelIsSplit ? renderGroupStrip(group, index) : null}
+                  {panelIsSplit ? renderGroupStrip(group) : null}
                   <div className="editor-group-body">{renderPanelGroupBody(group)}</div>
                 </div>
               </Fragment>

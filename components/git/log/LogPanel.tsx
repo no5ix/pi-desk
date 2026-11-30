@@ -523,13 +523,9 @@ export function LogPanel({
         >
           <FilterIcon />
         </GitIconButton>
-        <GitIconButton label={t("gitPanel.reload")} onClick={() => {
-          setSnapshot(null);
-          void gitCommand(target, "refreshGitState").catch(() => null);
-          onChanged();
-        }}>
-          <RefreshIcon />
-        </GitIconButton>
+        {/* No "read again" here. The Git view's header owns the one button that
+            fetches the remotes and re-reads, and its refresh re-reads this list: a
+            copy in the section header is a second press for the same news. */}
       </div>
 
       {showFilters ? (
@@ -675,13 +671,7 @@ export function LogPanel({
                   open(event.currentTarget, commitMenu(commit), pointerFrom(event));
                 }}
               >
-                <span className="git-log-refs">
-                  {refChips(commit.refs).map((chip) => (
-                    <span key={chip.key} className={`git-ref-chip ${chip.className}`}>
-                      {chip.label}
-                    </span>
-                  ))}
-                </span>
+                <CommitRefChips className="git-log-refs" refs={commit.refs} />
                 <span className="git-log-subject" title={commit.subject}>
                   {commit.subject}
                 </span>
@@ -730,20 +720,12 @@ export function LogPanel({
 }
 
 import { CommitDetail } from "./CommitDetail";
-import { refChips } from "./ref-chips";
+import { CommitRefChips } from "./RefChips";
 
 function FilterIcon() {
   return (
     <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
       <path d="M2.5 3.6h11M4.4 8h7.2M6.4 12.4h3.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function RefreshIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6V5.4H10.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

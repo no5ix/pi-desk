@@ -9,7 +9,7 @@ import { remoteBranchNames } from "./git/branch/remote-rows";
 import { LogPanel } from "./git/log/LogPanel";
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog, ConflictDialog, PushDialog } from "./git/dialogs/GitDialogs";
-import { fetchGitRepos, gitCommand, GitPanelActiveContext, useGitEvents, useGitInitialState, type GitRepoList, type GitTarget } from "./git/git-api";
+import { fetchGitRepos, gitCommand, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, type GitRepoList, type GitTarget } from "./git/git-api";
 import { MENU_GAP } from "@/lib/menu-placement";
 import { GitIconButton, GitState, GitTabs, type Anchored } from "./git/git-ui";
 
@@ -58,11 +58,6 @@ interface Props {
   /** The app's own project list, for the switcher's Projects group: the sidebar's
    *  rows, in the sidebar's order, with the sidebar's display names. */
   projects?: { path: string; name: string }[];
-  /** The panel's own way to take the full width. On a phone the panel is already
-   *  full width, and the header's button is the only expand control that sits
-   *  where a reader looks for it: above the content, at the right. */
-  onToggleFullWidth?: () => void;
-  fullWidth?: boolean;
   /** A worktree of the same repository, selected from the switcher. */
   onSwitchRepository?: (cwd: string) => void;
   /**
@@ -92,7 +87,7 @@ const SPLIT_STORAGE_KEY = "pi-git-split";
 const SPLIT_MIN = 170;
 const SPLIT_MAX = 420;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, onToggleFullWidth, fullWidth = false, active = true, onAiMerge }: Props) {
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   const [tab, setTab] = useState<PanelTab>("log");
@@ -230,6 +225,73 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     setRefreshToken((value) => value + 1);
     void gitCommand(target, "refreshGitState").catch(() => null);
   }, [target]);
+
+  /**
+   * The panel's "read again" is a fetch, then a read.
+   *
+   * The refresh buttons used to re-read only what git knows **locally**: the opening
+   * snapshot names itself local-only (`useGitInitialState`), so a branch pushed on
+   * another machine stayed invisible — the tree, the ahead/behind numbers and the
+   * commits all answered from refs nobody had asked the remote about, and the reader
+   * pressed the button and saw the same screen. `fetchAll` runs `git fetch` for the
+   * checkout's remotes, and the refresh that follows is what moves the rows. A fetch
+   * is the panel's only remote read, and it runs only where the reader pressed it.
+   *
+   * One press is one fetch: the button is disabled while it runs, and a second press
+   * (a slow remote, an impatient reader) does not queue a second `git fetch`. The
+   * answer — fetched, or git's words about why not — sits in the panel's status row
+   * until the next press: the panel owns no timer, so nothing here fades on a clock.
+   */
+  const [fetching, setFetching] = useState(false);
+  const [fetchNotice, setFetchNotice] = useState<string | null>(null);
+  const fetchInFlightRef = useRef(false);
+
+  /**
+   * The one "read again" in the view: the header's button.
+   *
+   * The section headers (Branches, Commits) used to carry a copy each, and all three
+   * re-read only what git knows **locally** — the opening snapshot names itself
+   * local-only (`useGitInitialState`) — so a branch pushed on another machine stayed
+   * invisible and three buttons said "nothing changed". One button, and it fetches:
+   * `git fetch` for the checkout's remotes, then the panel's refresh, which is what
+   * moves the branch rows, their ahead/behind numbers and the commit graph.
+   *
+   * One press is one fetch: the button is disabled while it runs, so an impatient
+   * reader does not queue a second `git fetch`. The answer — fetched, or git's words
+   * about why not — sits in the panel's status row until the next press: the panel
+   * owns no timer, so nothing here fades on a clock.
+   */
+  /**
+   * Fetch the remotes, then re-read. `fetchAndReload` is the header button's handler.
+   */
+  const fetchAndReload = useCallback(async () => {
+    if (fetchInFlightRef.current) return;
+    fetchInFlightRef.current = true;
+    setFetchNotice(null);
+    setFetching(true);
+    setBusy(t("gitPanel.fetchRunning"));
+    let notice: string;
+    try {
+      // A remote is network: the reads' 20 s deadline is measured against local git,
+      // so a fetch gets its own (`GIT_FETCH_DEADLINE_MS`).
+      await gitCommand(target, "fetchAll", {}, undefined, { timeoutMs: GIT_FETCH_DEADLINE_MS });
+      notice = t("gitPanel.fetchDone");
+    } catch (error) {
+      // git's own words: a private repository that needs a credential, an offline
+      // machine, a remote that is gone. The panel's failure rows say what git said.
+      const message = error instanceof GitRequestError && error.message
+        ? error.message
+        : t("gitPanel.fetchFailedUnknown");
+      notice = t("gitPanel.fetchFailed", { message });
+    }
+    // The fetch is what moved the remote-tracking refs: only now is a re-read worth
+    // its cost, and it is the same refresh every other press of these buttons runs.
+    fetchInFlightRef.current = false;
+    setFetching(false);
+    setBusy(null);
+    refresh();
+    setFetchNotice(notice);
+  }, [refresh, t, target]);
 
   // The event stream says "the repository moved", and the panel re-reads. The
   // batching (one read per watcher burst) lives in `useGitEvents`: this view
@@ -381,7 +443,11 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             title={activeCwd}
           >
             <span className="git-repo-name">{(activeCwd.split("/").pop() ?? activeCwd)}</span>
-            <span className="git-repo-branch">{current?.name ?? t("git.detached")}</span>
+            {/* The branch of the repository the panel is reading. Switching to another
+                repository clears the panel's snapshot (its answers belong to the
+                checkout they were read for), so a read in flight says so: "detached HEAD"
+                is a fact about HEAD, and during a switch it would be a lie. */}
+            <span className="git-repo-branch">{current?.name ?? (snapshot.loading ? t("git.branchesLoading") : t("git.detached"))}</span>
             <ChevronIcon open={reposOpen} />
           </button>
           {reposOpen ? (
@@ -484,21 +550,14 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             <span className="git-badge">{conflicts.data?.length}</span>
           ) : null}
         </GitIconButton>
-        {onToggleFullWidth ? (
-          <GitIconButton
-            label={t(fullWidth ? "gitPanel.restoreWidth" : "gitPanel.expandWidth")}
-            onClick={onToggleFullWidth}
-            active={fullWidth}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d={fullWidth ? "M4 9V4h5M20 15v5h-5M4 15v5h5M20 9V4h-5" : "M15 4h5v5M9 20H4v-5M20 15v5h-5M4 9V4h5"} />
-            </svg>
-          </GitIconButton>
-        ) : null}
-        <GitIconButton label={t("gitPanel.reload")} onClick={refresh}>
+        <GitIconButton
+          label={t("gitPanel.reloadFetchTitle")}
+          title={t("gitPanel.reloadFetchTitle")}
+          onClick={() => void fetchAndReload()}
+          disabled={fetching}
+        >
           <RefreshIcon />
-        </GitIconButton>
-      </div>
+        </GitIconButton>      </div>
 
       <GitOperationBanner
         target={target}
@@ -677,6 +736,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           <span className="git-status-item">{branches.loading ? t("git.branchesLoading") : t("git.detached")}</span>
         )}
         <span className="git-toolbar-spacer" />
+        {fetchNotice ? <span className="git-status-item git-status-dim">{fetchNotice}</span> : null}
         <span className="git-status-item git-status-dim">{t("git.eventsLive")}</span>
       </div>
 

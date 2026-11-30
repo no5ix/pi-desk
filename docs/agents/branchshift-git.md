@@ -283,9 +283,28 @@ thing a reader needs, with the Git panel one tap away.
 ## The panel's geometry on a phone, and the row menus (bs2)
 - **The phone's expand button expands.** The strip's expand button is kept at phone width (upstream hides it: the card already spans the width) because the Git view — a branch tree, a commit list, a diff — cannot live in a short card. On a phone "expanded" is the viewport, so `AppShell` computes `rightPanelViewportFull = rightPanelOpen && rightPanelExpanded && isMobile` and the same `right-panel-full-width` class carries it; `rightPanelExpandedVisual` is what the button's pressed state, icon and word follow (`files.expandViewport` / `files.shrinkPanel`, three packs). The state is cleared when the panel closes and when the shell kind crosses, never merely because the shell is a phone — clearing it on every phone render is what made the press do nothing.
 - The phone's CSS must carry `!important` to be seen at all: the panel's phone block pins the card with `top: 0 !important; height: 100dvh !important`, so the unexpanded card's `top: 52px !important; height: auto !important` (which leaves the chat's topbar above it) needs the same weight. `components/AppShell.mobile-expand.test.mjs` pins that; `e2e/mobile-panel-expand.mjs` measures the boxes at 390px (button in the header row's right end, press → viewport, press → card) and includes an un-fixed pass where the press must change nothing.
+- **One expand control in the right bar, and it is the panel header row's.** The Git view's header used to carry a copy of the strip's expand button (`onToggleFullWidth`), so the panel had two buttons for one width and the reader had to find which one was lit. `GitPanel` takes no `onToggleFullWidth`/`fullWidth` prop and draws no expand glyph; `components/AppShell.mobile-expand.test.mjs` keeps the copy out.
+- **One "read again" in the Git view, and it fetches.** The panel header, the Branches header and the Commits header each carried a refresh, and all three re-read only what git knows **locally** — the opening snapshot names itself local-only (`useGitInitialState`) — so a branch pushed on another machine never appeared and every button answered "nothing changed". The header's button is the one press (`gitPanel.reloadFetchTitle`): `fetchAndReload` runs `fetchAll` (a `git fetch` of the checkout's remotes, on `GIT_FETCH_DEADLINE_MS` — the 20 s reads' deadline is measured against local git), then the panel's `refresh()`, and the answer (fetched, or git's words about why not) sits in the panel's status row until the next press. The panel owns **no timer**, so the sentence does not fade on a clock (the `nothing reads git on a timer` assertion in `components/git/panel-reports.test.mjs`). `BranchSidebar`/`LogPanel` have no refresh button and no `RefreshIcon`; `components/git/panel-reports-2.test.mjs` pins one label, one button.
+- **The REMOTE section opens folded** (`DEFAULT_SECTION_COLLAPSED` in `components/git/branch/BranchSidebar.tsx`): a real remote lists every branch anyone ever pushed, and the rows a reader taps are the local ones. The folded header keeps its count, and the fold opens itself for anything the reader asked for — a search that matches a remote branch, or a remote ref the log is filtered by — because a result behind a fold is a tree that answers nothing. A repository switch re-applies the default (a search typed for the last repository hides every row of this one).
 - Two harness facts that cost hours once: a phone viewport needs `<meta name="viewport">` (without it the page lays out at 980px and every `max-width: 640px` rule misses), and the app's three stylesheets must be served as three `<link>`s — concatenated into one sheet, one parse error takes the rest down and the phone rules silently stop applying.
 - **Row menus open at their row.** `anchorTo` (`components/git/git-ui.tsx`, exported for the check) places a branch/commit menu at `max(MENU_MARGIN, row.left)`, from the row's left edge and not the kebab's; the pop-in transform means a browser check measures the settled box, after the animation. `e2e/git-menu-alignment.mjs` measures three panel widths × every row, and a kebab-anchored pass shows the old placement so the check can see the bug.
 - **A mouse menu opens under the pointer; a keyboard menu keeps the row's left edge.** The row is the anchor when a key opened the menu — the reader is reading the row, and a menu at the row continues that line. When a mouse opened it, the pointer is the anchor: a right-click at the row's right end, in a row that runs the panel's width, opened a menu 400px away from the hand that asked for it, and the eye had to find the menu before the second click. `pointerFrom(event)` (`components/git/git-ui.tsx`) returns the click's point and returns nothing for a click the keyboard synthesised (`detail === 0`), so Enter on a focused row is a keyboard menu; `anchorTo` takes the point, clamps it into the viewport and keeps the box off the window's edges. Measured in `e2e/git-menu-alignment.mjs`: a menu must land within a short step of the pointer and inside the window, at every row and panel width, while the keyboard pass stays at the row's edge.
+- **The branch menu's two network rows are always pressable, and they name the remote.**
+  "Update from its upstream" and "Fetch its remote" used to be `disabled` on the row of
+  the branch checked out here (and "Fetch its remote" on every local row), and
+  `GitMenu` renders a disabled row as a disabled `<button>`: the click landed on a
+  control that answers nothing, so pressing either row on the current branch was the
+  report "nothing happened". Both are real operations for every row — `updateBranch`
+  pulls the current branch into the checkout it is standing in, and a remote-tracking
+  row is updated by fetching the remote that owns it — and `git fetch` takes a
+  **remote**, never a branch, so the remote is derived, never guessed:
+  `branchRemoteName` (`components/git/branch/branch-remote.ts`) reads it from the row's
+  ref (`refs/remotes/origin/feature`) or its configured upstream (`origin/feature`),
+  falling back to `origin`, and the row names it in its tooltip. Passing the branch name
+  (the old `{ branch: row.name }`) asked git for a remote called `feature`, so even the
+  enabled row did nothing visible. A branch git itself refuses to move — checked out in
+  another worktree, no configured upstream, a non-fast-forward — answers with git's own
+  sentence in the panel's error row, which is the honest version of a silent click.
 - **A menu's labels start at the row's left edge, not its middle.** A `<button>` is `text-align: center` in the browser's own sheet, and a menu row's label inherits that: the branch menu read as a column of centred headlines whose left edges line up with nothing, widest in the widest menu. The shared row rule in `app/native-theme.css` (`.app-menu :is(button[role="menuitem" | menuitemcheckbox | menuitemradio | option])`) says `text-align: start`, so every menu in the app is a list. It is a rule of the shared surface, not of the Git panel: `.git-repo-row` and `.project-picker-option` had already declared their own `text-align: left`, which is why those lists looked right while the branch and commit menus did not. `e2e/git-menu-alignment.mjs` measures every label box against its row's content edge (past the row's 2px focus-ring border and its padding) and fills its content width, and a centred pass reproduces the old look so the check can see it.
 
 ## The repo switcher's Projects group
@@ -295,6 +314,20 @@ worktrees — a worktree is its own checkout, so each is a row with its branch a
 its `worktree` tag), and below them the **Projects** group, which is the app's own
 project list.
 
+- **What it switches is the Git view, and nothing else.** The panel keeps two folders:
+  `panelCwd` (gated as `panelFolder`) is the file list's and a new shell's, `gitCwd`
+  (gated as `gitFolder`) is the Git view's. The switcher writes `gitCwd` — the view
+  remounts on the new repository, the tree keeps its folder — and the file list's
+  `Open Project/Folder` writes `panelCwd` and never touches the checkout the reader has
+  open in the Git view. Both folders are recorded (`gitCwd` beside `cwd` in
+  `pi-web:panel-workspace-v1`), both are probed through `/api/cwd/validate` before
+  their view reads them, and `gitCwd` is seeded once from the panel's folder (then from
+  the conversation's project for a panel that never had one) so a first run opens a
+  Git view on something. The one gesture that moves both is a file menu's "Show File
+  Git History" / "Git Blame": it names a file in the tree, so the view goes to the
+  tree's folder to answer it. Pinned by `components/AppShell.git-panel.test.mjs`,
+  `components/panel-keepalive.test.mjs`, `components/TabBar.git-tab.test.mjs`,
+  `lib/panel-workspace.test.mjs`.
 - **The menu is the window's, not the panel's.** It is a `position: fixed` popover placed from the button and clamped into the viewport, sized by its rows (`width: max-content`, `max-width: calc(100vw - 16px)`). Built inside the panel, its width was the panel's: the panel is a side card, and a project name or a branch name — `wt-ui-enhancement`, `feature/relay-pairing-approval` — is longer than that, so the list the reader uses to choose a repository arrived with every name cut short. A popover that can be wider than the card that opens it is the same rule the composer's menus follow (`lib/composer-panel-placement.ts`). Escape and a pointerdown outside close it; `components/AppShell.git-panel.test.mjs` (12) pins the placement, the viewport clamp and the closing.
 - **The list is the sidebar's list.** `AppShell` builds `appProjectList` from
   `availableProjectRoots` (the sidebar's roots, in the sidebar's order, named by
@@ -377,6 +410,22 @@ project list.
   refuses, each raise a notice that states the merge is still in progress and
   gives the two commands (`git merge --abort`, `git merge --continue`).
   Nothing here ever runs `git merge --abort`, a `reset --hard`, or a discard.
+- **The two network rows are always pressable, and they name the remote.** "Update from
+  its upstream" and "Fetch its remote" used to be `disabled` on the row of the branch
+  checked out here (and "Fetch its remote" on every local row): `GitMenu` renders a
+  disabled row as a disabled `<button>`, so the click landed on a control that answers
+  nothing — the report was "nothing happened". Both are real operations for any row:
+  `updateBranch` pulls the current branch into the checkout it is standing in, and a
+  remote-tracking row is updated by fetching the remote that owns it. `git fetch` takes
+  a **remote**, never a branch, so the remote is derived and never guessed:
+  `branchRemoteName` (`components/git/branch/branch-remote.ts`) reads it out of the
+  row's ref (`refs/remotes/origin/feature`) or its configured upstream
+  (`origin/feature`), falling back to `origin`, and the row says which remote it
+  fetches in its tooltip. Passing the branch name (the old `{ branch: row.name }`)
+  asked git for a remote called `feature`, so even the enabled row did nothing visible.
+  A branch git itself refuses to move — checked out in another worktree, no configured
+  upstream, a non-fast-forward — answers with git's own sentence in the panel's error
+  row, which is the honest version of a silent click.
 - **Remote rows are first-class.** The plain merge is disabled for a remote row
   because git's DWIM would invent a local branch; AI Merge merges the
   remote-tracking ref (`refs/remotes/origin/feature`) and names it as such in the

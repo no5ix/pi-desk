@@ -160,8 +160,10 @@ test("a document's persistence is written on the tab, and the header asks the re
   assert.match(shell, /persistence: "workspace-file" as const/, "Save As ends the scratch life");
   assert.match(shell, /persistencePathNoteKey\(persistenceForTab\(editorTab\), editorTab\.filePath \?\? ""\)/,
     "the header's sentence comes from the record, not from the tab's label");
-  assert.match(shell, /needsSaveTarget\(persistenceForTab\(editorTab\), Boolean\(editorTab\.filePath\)\)/,
-    "the shell offers a saver exactly where a target is needed");
+  assert.match(shell, /needsSaveTarget\(persistenceForTab\(editorTab\), hasDocumentTarget\(editorTab\)\)/,
+    "the shell offers a saver exactly where a target is needed — and a target is a path **or** the handle this page holds for the tab, so the browser's picked file is never asked for a place twice");
+  assert.match(shell, /onWriteDocument=\{writesPickedDocumentTab\(editorTab\)\n\s*\? \(buffer: string\) => writePickedDocument\(editorTab\.id, buffer\)\n\s*: undefined\}/,
+    "a picked file with a live handle is handed a writer: the viewer's machine writes that file, so Cmd+S saves itself and auto-save runs");
 });
 
 test("a pathless document is in the panel's record, text and all", async () => {
@@ -193,8 +195,10 @@ test("the Markdown commands left the editor's surface and the notice strip with 
   assert.ok(!/MarkdownToolbar|markdown-toolbar|markdownNotice/.test(viewer),
     "no row of fifteen buttons, and no strip under it, above the buffer");
   assert.match(shell, /<MarkdownMenuButton/);
-  assert.match(shell, /editorCommandsRef\.current\.get\(activeFileTabId \?\? ""\)\?\.enabled/,
+  assert.match(shell, /panelMarkdownCommands\?\.enabled/,
     "the menu is offered for the document on screen, and for no other");
+  assert.match(shell, /if \(gitPanelOpen\) return null;\n\s*if \(terminalTabs\.some\(\(tab\) => tab\.id === activeFileTabId\)\) return null;/,
+    "over the Git view, or over a shell, the Markdown button is gone: its rows edit a buffer nobody is looking at");
   assert.match(menu, /MARKDOWN_COMMANDS/);
   assert.match(menu, /t\(command\.titleKey\)/);
   assert.match(menu, /chordLabel\(keys, isMac\)/, "the row's key is the key that is registered");
@@ -218,8 +222,8 @@ test("one Ctrl+S answers one document, and a new file's Save asks for a place", 
     "a keypress that arrives through an editor is the editor's, which has answered it");
   assert.match(viewer, /row\.addEventListener\("keydown", saveFromGesture\)/,
     "the handler is the viewer's own row, not the window");
-  assert.match(viewer, /onSave=\{\(\) => void \(untitled \? saveUntitled\(\) : saveDraft\(\)\)\}/,
-    "the editor's own Save routes by what the document is");
+  assert.match(viewer, /onSave=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/,
+    "the editor's own Save routes by what the document is: a place of its own (path or handle) is written, a document with none is named");
   assert.match(viewer, /saveLabelKey=\{saveLabelKey\}/,
     "the untitled branch is the one that renders a pathless document, and it carries the word");
 });
