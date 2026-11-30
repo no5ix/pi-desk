@@ -4894,6 +4894,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   --segment-gap: var(--choice-row-gap);
   --segment-radius: calc(var(--choice-row-radius) + var(--segment-inset));
   --segment-selected: var(--surface-elevated);
+  /* The border between two segments of a flush strip. It sits a tier below the panel's
+     `--border` in purpose and a tier above it in strength: the strip's plates are 7% ink,
+     so an edge the colour of `--border` (8–12%) vanished into them and the segments read
+     as one plate. A deep gray, mixed from black, so the line is darker than every plate it
+     separates — the same direction a groove between two raised keys goes in both themes. */
+  --segment-seam: rgba(0, 0, 0, 0.32);
   --menu-radius: calc(var(--choice-row-radius) + var(--choice-inset) + 1px);
   --menu-inset: var(--choice-inset);
   --menu-row-radius: var(--choice-row-radius);
@@ -4904,6 +4910,9 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 
 html.dark {
   --segment-selected: color-mix(in srgb, var(--surface-elevated) 90%, white);
+  /* Deeper than the light theme's: the plates here are 7% white over a near-black page,
+     so a light line reads as a lit seam and a black one is the deep gray the strip wants. */
+  --segment-seam: rgba(0, 0, 0, 0.55);
 }
 
 /* Config lists share menu geometry, including selected + adjacent hover.
@@ -16721,10 +16730,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 /* The border between two segments of a segmented strip: a full-height 1px line in the
-   themed border ink on the leading edge of every segment after the first, so the line
-   runs the whole height of the button and meets its top and bottom edges. Both strips
-   are flush rows (gap 0, every segment as tall as the row), so the line needs no inset
-   and meets nothing that is rounded.
+   strip's seam ink (`--segment-seam`, a deep gray in both themes) on the leading edge of
+   every segment after the first, so the line runs the whole height of the button and
+   meets its top and bottom edges. Both strips are flush rows (gap 0, every segment as
+   tall as the row), so the line needs no inset and meets nothing that is rounded.
 
    A pseudo-element, not a real border: the glyph tabs are a fixed square (their width is
    the control height) so a border would widen them, the lit segment already spends its
@@ -16738,7 +16747,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   bottom: 0;
   left: 0;
   width: 1px;
-  background: var(--border);
+  background: var(--segment-seam);
   pointer-events: none;
 }
 
