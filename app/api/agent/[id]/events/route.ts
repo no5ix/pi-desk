@@ -1,5 +1,6 @@
 import { createAgentEventStream } from "@/lib/agent-event-stream";
-import { resolveSessionPath } from "@/lib/session-reader";
+import { readSessionHeader, resolveSessionPath } from "@/lib/session-reader";
+import { isSessionCwdAvailable } from "@/lib/session-runtime-availability";
 import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { isValidLivenessHolder } from "@/lib/session-liveness";
 import { describeStreamClient } from "@/lib/stream-client";
@@ -30,6 +31,16 @@ export async function GET(
       return new Response("Session not found", { status: 404 });
     }
     if (req.signal.aborted) return new Response(null, { status: 204 });
+    // Reading a persisted conversation is independent of its original cwd. Starting
+    // the Pi runtime here would initialize SettingsManager/extensions in that cwd;
+    // if a worktree was deleted, those SDK initializers can recreate it (including
+    // .pi/tasks) and turn a readable historical session into a phantom project.
+    // Keep an already-live wrapper above, but do not start a new runtime for a
+    // missing/non-directory cwd. HTTP 204 tells EventSource not to reconnect.
+    const sessionCwd = readSessionHeader(filePath)?.cwd;
+    if (!isSessionCwdAvailable(sessionCwd)) {
+      return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+    }
     sessionPromise = startRpcSession(id, filePath, undefined).then((result) => result.session);
   }
 
