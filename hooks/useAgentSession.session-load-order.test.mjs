@@ -25,7 +25,7 @@ test("a read applies only while its ticket is the newest", () => {
   assert.ok(load, "loadSession body found");
   const applies = load[0].match(/if \(!isCurrent\(\)\) return null;/g) ?? [];
   assert.equal(applies.length, 2, "the transcript apply and the agent-state apply both respect the guard");
-  assert.match(load[0], /if \(isCurrent\(\)\) setError\(String\(e\)\);/, "a superseded failure never paints an error over the fresh read");
+  assert.match(load[0], /if \(isCurrent\(\)\) \{[\s\S]*?historyRes = await fetchWithRetry/, "a current primary-read failure attempts the history-only fallback, while stale failures are ignored");
 });
 
 test("the fast paths that keep the view stable stay intact", () => {
