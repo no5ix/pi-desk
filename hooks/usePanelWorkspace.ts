@@ -8,7 +8,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { APP_PREF_KEYS, getPref, setPrefJson } from "@/lib/app-prefs";
 import { wrapsByDefault } from "@/lib/file-viewer-state";
+import { isPathlessDocument, persistenceForTab } from "@/lib/editor/document-persistence";
 import {
+  MAX_PANEL_DOCUMENT_TEXT,
   panelActiveTabId,
   panelFileTabId,
   readPanelWorkspace,
@@ -61,8 +63,24 @@ export function panelWorkspaceRecord(options: UsePanelWorkspaceOptions): PanelWo
     gitOpen: options.gitPanelOpen,
     activeTabId: options.activeFileTabId,
     tabOrder: [...options.panelTabOrder],
+    // A document the disk does not know is recorded beside the file tabs, with its
+    // text. A file tab is a pointer to bytes on disk; a scratch buffer and a file the
+    // browser picked have no bytes on disk, and a record that skipped them threw the
+    // draft away at the reload — `Untitled-1` came back empty, and the picked file
+    // came back as nothing at all.
+    documentTabs: options.fileTabs
+      .filter((tab) => tab.kind === "untitled" && isPathlessDocument(tab.persistence, tab.filePath))
+      .map((tab) => ({
+        id: tab.id,
+        label: tab.label,
+        // Capped on the way in, as the reader caps it on the way out: a device's
+        // storage is a shared budget, and one enormous buffer should not spend all of
+        // it on a record the reader would refuse.
+        text: (tab.draft ?? "").slice(0, MAX_PANEL_DOCUMENT_TEXT),
+        persistence: persistenceForTab(tab),
+      })),
     fileTabs: options.fileTabs
-      // A terminal, an artifact, a side chat and an untitled buffer are not file
+      // A terminal, an artifact, a side chat and a pathless document are not file
       // tabs: the first three carry their own kind and the last has no path.
       .filter((tab) => !tab.kind && typeof tab.filePath === "string" && tab.filePath)
       .map((tab) => ({
@@ -83,6 +101,33 @@ export function panelWorkspaceRecord(options: UsePanelWorkspaceOptions): PanelWo
     activeGroupId: layout.activeGroupId,
     splitRatio: layout.ratio,
   };
+}
+
+/**
+ * The record's pathless documents, in the shape the shell's strip holds.
+ *
+ * The tab comes back **dirty** when it has text: the record is the only place this
+ * buffer exists, and a tab that claimed to be saved would let the reader close it
+ * without a word and take the text with it. `initialDisplayMode: "edit"` is the
+ * document's only view — there is nothing on disk to read, diff, or preview.
+ *
+ * A handle the browser handed out is not in the record (it is a grant to one tab in
+ * one page), so a picked file that used to write back comes back read-only and its
+ * Save opens the panel again. The name and the bytes come back; the grant does not.
+ */
+function documentTabsFromWorkspace(workspace: PanelWorkspace): Tab[] {
+  return workspace.documentTabs.map((tab): Tab => ({
+    id: tab.id,
+    label: tab.label,
+    filePath: "",
+    kind: "untitled",
+    persistence: tab.persistence,
+    browserPicked: tab.persistence === "browser-file-handle" || tab.persistence === "browser-file-readonly",
+    draft: tab.text,
+    dirty: tab.text !== "",
+    initialDisplayMode: "edit",
+    viewerRevision: 0,
+  }));
 }
 
 /** The tabs of a record, in the shape the shell's strip holds. */
@@ -153,7 +198,7 @@ export function usePanelWorkspace(options: UsePanelWorkspaceOptions): PanelWorks
   useLayoutEffect(() => {
     const workspace = readPanelWorkspace(getPref(APP_PREF_KEYS.panelWorkspace));
     if (workspace) {
-      const tabs = fileTabsFromWorkspace(workspace);
+      const tabs = [...fileTabsFromWorkspace(workspace), ...documentTabsFromWorkspace(workspace)];
       const shells = terminalTabsFromWorkspace(workspace);
       const activeTabId = panelActiveTabId(workspace);
       const tabIds = [...tabs.map((tab) => tab.id), ...shells.map((tab) => tab.id)];

@@ -16,6 +16,25 @@ export interface FileViewerState {
   scrollLeft: number;
 }
 
+/**
+ * What one mounted document's editor can do, and whether it will do it now.
+ *
+ * The panel's header row is the shell's, and the editor is the viewer's. The
+ * header's Markdown menu is drawn by the shell and runs in the viewer, so the
+ * viewer publishes this while it is mounted and clears it when it unmounts.
+ *
+ * `enabled` is the state of the **view**, not of the command: a Markdown buffer
+ * sitting in the preview, in a diff, or read-only has the commands registered and
+ * the menu put away, because running one there would edit a document the reader is
+ * not editing.
+ */
+export interface FileViewerCommands {
+  /** Run one command from the Markdown registry in this document's editor. */
+  runMarkdown: (id: string) => void;
+  /** True while the editor is showing a Markdown buffer it owns. */
+  enabled: boolean;
+}
+
 // The extensions the read endpoint reports as `markdown`/`html` and the viewer
 // can render. Keep in step with EXT_TO_LANGUAGE in app/api/files/[...path].
 const PREVIEW_FIRST_EXTENSIONS = new Set(["md", "mdx", "html", "htm", "csv", "tsv"]);

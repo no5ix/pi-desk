@@ -886,3 +886,29 @@ None of the 37 is Markdown, and none is this task's:
   lint run competing for CPU. It passes 3/3 standalone in well under a second and
   passed in the earlier full run of the same branch. Flaky under load, and it is a
   timing assertion in a scheduler test with no Markdown in sight.
+
+---
+
+# BLOCKERS — the panel's file list, its editors, and what Save may promise (`wt/bg-file-scroll`)
+
+- **`app/api/background-tasks/running/route.test.mjs` is red, and hangs the suite.** Measured at
+  `ae66b10f`, the base of this branch, and not touched by it: the route's running frame carries
+  `"cwd":null`
+  (`lib/background-tasks/running-index.ts:38,91,103` at the base) while the file's first expectation is
+  the regex `^data: \{"type":"running","sessions":\{"session-c":\{"running":1,"unseenFailed":0,
+  "observedAt":500\}\}\}\n\n$` — the shape from before the frame grew `cwd`. Two of its three tests
+  fail, and the file then never exits ("Promise resolution is still pending but the event loop has
+  already resolved"), so `npm test` — which runs with `--test-timeout=0` — blocks there and prints
+  nothing after it. `git diff --name-only` over this task covers no file under `app/api/` and no file
+  under `lib/background-tasks/`. What would close it: the expectation updated to the frame the
+  running index actually publishes, and the subscription closed on the test's own teardown so the
+  process ends. This branch's full-suite run therefore excludes this file and the one below (787 of
+  788 files run, listed in `PROGRESS.md`).
+- **`app/api/files/watch-all-route.test.mjs` occupies a worker forever under suite load.** Run by
+  itself: 7 tests, exit 0. In a suite run it stalled — one worker sat on this file for 40 minutes
+  with `--test-timeout=180000` in force, because the timeout applies to a test, not to a process that
+  will not exit (the file's own "Ignores its signal" race leaves a promise that never settles). It is
+  already listed as a load flake in this file's history (the PROGRESS notes at the merged runs name a
+  title from this file that appeared only in a merged run). Not this task's surface: no `app/api/`
+  file is in its diff. What would close it: the route's subscription released on the test's teardown,
+  so the file's process ends.

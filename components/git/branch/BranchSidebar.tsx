@@ -16,6 +16,7 @@ import {
   GitRowMenuButton,
   GitState,
   GitTextInput,
+  pointerFrom,
   useGitMenu,
   type GitMenuItem,
   type GitMenuPoint,
@@ -522,11 +523,15 @@ export function BranchSidebar({
                 onKeyDown={(event) => {
                   if (event.key === "Enter") onSelect({ type: "tag", name: tag.name, fullRef: tag.fullRef });
                 }}
-                // Right click belongs to the browser (Safari: Back, Reload,
-                // Inspect…). A git menu on the row's own ⋮, where the user looks
-                // for it — see the Log's commit row, same rule.
+                      // A right-click on a row is the row's menu: the same list its ⋮ opens, built
+      // by the same function, opened under the pointer. `stopPropagation` keeps the
+      // desktop's document-wide native menu from opening a second menu over it, and
+      // `preventDefault` is what says the row answered the gesture. Right-clicking
+      // a row that answered nothing was the report.
                 onContextMenu={(event) => {
+                  event.preventDefault();
                   event.stopPropagation();
+                  open(event.currentTarget, tagMenu(tag.name, tag.targetCommitHash), pointerFrom(event));
                 }}
               >
                 <span className="git-branch-mark"><TagIcon /></span>
@@ -669,10 +674,15 @@ function BranchRowView({
       onKeyDown={(event) => {
         if (event.key === "Enter") onOpen();
       }}
-      // No git menu on right click: `preventDefault` takes the browser's menu
-      // away, and the user wants theirs. The row's ⋮ opens the git menu.
+            // A right-click on a row is the row's menu: the same list its ⋮ opens, built
+      // by the same function, opened under the pointer. `stopPropagation` keeps the
+      // desktop's document-wide native menu from opening a second menu over it, and
+      // `preventDefault` is what says the row answered the gesture. Right-clicking
+      // a row that answered nothing was the report.
       onContextMenu={(event) => {
+        event.preventDefault();
         event.stopPropagation();
+        onMenu(event.currentTarget, pointerFrom(event));
       }}
     >
       <span className="sidebar-project-context-menu-branch-mark">

@@ -312,8 +312,64 @@ export function continuationOnEnter(
     };
   }
 
+  // A paragraph that is wrapped keeps its place. The list and the quote above own
+  // their own prefixes; this is the case neither of them claims: prose written
+  // under a list item, or inside an indented block. The editor's own newline puts
+  // the next line at the margin (its `full` auto-indent reads Markdown's own
+  // indentation rules, which de-indent a paragraph that follows a list item), so
+  // the reader's second line lands a level to the left of the first — the text
+  // that was at one column moves to another while they type. The layer takes the
+  // keystroke and repeats the line's own indentation **once**, which is the only
+  // indentation the new line gets: the editor's newline is not run on top of it,
+  // and nothing is added to the prefix.
+  const paragraph = paragraphContinuation(doc, at, parsed);
+  if (paragraph) return paragraph;
+
   return null;
 }
+
+/**
+ * A newline that keeps an indented paragraph's alignment, or null when the
+ * keystroke belongs to the editor.
+ *
+ * The rule is the line's own leading whitespace, copied once. Nothing is computed
+ * from a tab stop, a list level, or the language's indentation rules: the reader
+ * is continuing the text they are looking at, and the text stays where it is.
+ */
+export function paragraphContinuation(
+  doc: MarkdownDocument,
+  at: TextPosition,
+  parsed: ParsedLine,
+): CommandResult | null {
+  const indent = parsed.indent;
+  // Nothing to keep: the paragraph starts at the margin, and the editor's own
+  // newline puts the next line at the margin too. Leaving the keystroke to the
+  // editor is what a plain paragraph at the margin has always done.
+  if (indent.length === 0) return null;
+  const line = lineText(doc, at.line);
+  // A caret inside the indentation itself is a caret moving around the document,
+  // not the end of a line being continued.
+  if (at.column < indent.length) return null;
+  // A line of whitespace continues nothing.
+  const text = line.slice(indent.length);
+  if (text.trim() === "") return null;
+  // The shapes that are not prose: a heading, a table row, raw HTML, a fence. Each
+  // has its own Enter, and the table formatter owns its rows.
+  if (PARAGRAPH_LINE_REJECTS.some((pattern) => pattern.test(line))) return null;
+  return {
+    edits: [{ range: range(at, at), text: `\n${indent}` }],
+    selections: [caret(at.line + 1, indent.length)],
+  };
+}
+
+/** The lines that are not a paragraph: the markers own their own newline. */
+const PARAGRAPH_LINE_REJECTS: readonly RegExp[] = [
+  /^\s*#{1,6}(\s|$)/,       // an ATX heading
+  /^\s*[|]/,               // a table row
+  /^\s*(?:`{3,}|~{3,})/,   // a fence
+  /^\s*<[A-Za-z!/]/,       // raw HTML
+  /^\s*(?:=+|-{3,})\s*$/,  // a setext heading's underline
+];
 
 /**
  * Shift+Enter inside a list item: a newline that carries the item's own prefix,

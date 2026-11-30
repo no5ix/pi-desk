@@ -72,7 +72,7 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-page.on("pageerror", (error) => console.log("  ! page error:", error.message));
+page.on("pageerror", (error) => console.log("  ! page error:", error?.stack ?? error?.message ?? error));
 page.on("console", (message) => {
   const line = message.text();
   if (message.type() === "error") console.log("  ! console error:", line.slice(0, 200));
@@ -118,6 +118,15 @@ async function focusEditor() {
 }
 
 /** Caret at the start of the first line containing `needle`; `at: "end"` puts it at the line's end. */
+/** Open the header's menu and press one of its rows — the reader's own gesture. */
+async function openMarkdownRow(label) {
+  await page.locator(".markdown-menu-button").click();
+  const row = page.locator('[role="menuitem"]').filter({ hasText: label }).first();
+  await row.waitFor();
+  await row.click();
+  await page.waitForTimeout(220);
+}
+
 async function goTo(needle, at = "start") {
   const placed = { found: await page.evaluate((text) => window.__goTo(text), needle) };
   assert.ok(placed.found, `the file has a line containing ${JSON.stringify(needle)}`);
@@ -129,12 +138,21 @@ async function goTo(needle, at = "start") {
 
 await focusEditor();
 
-// ── 1. The toolbar is the feature's front door ───────────────────────────────
-const buttons = await page.locator(".markdown-toolbar-button").count();
-assert.ok(buttons >= 15, `the row offers the commands (${buttons} buttons)`);
-const boldTitle = await page.locator(".markdown-toolbar-button").first().getAttribute("title");
-assert.match(boldTitle ?? "", /Bold/, "the button names its command");
-assert.match(boldTitle ?? "", /Ctrl\+B|⌘B/, "and shows the chord it is bound to");
+// ── 1. The header's menu is the feature's front door ─────────────────────────
+// One icon-only button in the file's header, and the commands inside it. The row of
+// fifteen buttons above the editor cost the document a line, and the same commands
+// were already on the keys; a command the reader cannot *find* is the reason the row
+// existed, so the count that matters is one button that opens every command.
+const headerButtons = await page.locator(".markdown-menu-button").count();
+assert.equal(headerButtons, 1, "one button in the file's header");
+await page.locator(".markdown-menu-button").click();
+const menuRows = await page.locator('[role="menuitem"]').count();
+assert.ok(menuRows >= 15, `the menu offers the commands (${menuRows} rows)`);
+const boldHint = (await page.locator('[role="menuitem"]').filter({ hasText: "Bold" })
+  .locator(".app-popover-menu-hint").allTextContents()).join(" ");
+assert.match(boldHint, /Ctrl\+B|⌘B/, "a row shows the chord that does the same thing");
+await page.keyboard.press("Escape");
+await page.waitForTimeout(150);
 assert.equal(await page.evaluate(() => window.__markdown()), true, "the editor knows a .md file is Markdown");
 
 // ── 2. Enter inside a list, by key ───────────────────────────────────────────
@@ -171,7 +189,7 @@ const beforeButton = await buffer();
 await goTo("plain prose");
 await page.keyboard.press("Home");
 await page.keyboard.press("Shift+End");
-await page.locator(".markdown-toolbar-button").first().click();
+await openMarkdownRow("Bold");
 await page.waitForTimeout(250);
 assert.match(await buffer(), /\*\*plain prose.*\*\*/, "the toolbar's bold button wrapped the selection");
 await focusEditor();
@@ -332,7 +350,7 @@ async function addCursorAt(needle, offset) {
 await clickAt("double", 1);
 await addCursorAt("double", 5);
 assert.equal(await page.locator(".cursors-layer .cursor").count(), 2, "Alt+click added the second caret inside the same word");
-await page.locator(".markdown-toolbar-button").first().click();
+await openMarkdownRow("Bold");
 await page.waitForTimeout(350);
 const doubled = await buffer();
 assert.match(doubled, /\*\*double\*\* caret here/, `the word carries one pair of marks: ${JSON.stringify(doubled)}`);
@@ -423,7 +441,7 @@ await page.evaluate(() => {
   window.dispatchEvent(new Event("pi-web:markdown-settings-changed"));
 });
 await page.waitForTimeout(400);
-assert.equal(await page.locator(".markdown-toolbar-button").count(), 0, "the master switch takes the row away");
+assert.equal(await page.locator(".markdown-menu-button").count(), 0, "the master switch takes the menu away");
 await page.evaluate(() => window.__set("- one\n"));
 await page.waitForTimeout(300);
 await goTo("- one", "end");
@@ -436,7 +454,7 @@ await page.evaluate(() => {
   window.dispatchEvent(new Event("pi-web:markdown-settings-changed"));
 });
 await page.waitForTimeout(400);
-assert.ok((await page.locator(".markdown-toolbar-button").count()) > 0, "and the switch back on puts them all back");
+assert.ok((await page.locator(".markdown-menu-button").count()) > 0, "and the switch back on puts the menu back");
 
 console.log("Markdown All in One: keys, buttons, paste, TOC, table, the list keys the reference owns, notices, two carets in one word and the switches, in the editor.");
 await browser.close();

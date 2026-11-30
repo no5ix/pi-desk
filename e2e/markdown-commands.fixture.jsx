@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useRef, useState } from "react";
 import { CodeEditor } from "@/components/CodeEditor";
-import { MarkdownToolbar } from "@/components/MarkdownToolbar";
+import { MarkdownMenuButton } from "@/components/MarkdownMenuButton";
 import { I18nProvider } from "@/hooks/useI18n";
 
 /**
@@ -63,8 +63,11 @@ function App() {
   return (
     <I18nProvider>
       <div style={{ height: "720px", width: "940px" }}>
-        <MarkdownToolbar
-          onCommand={(id) => {
+        {/* The header's menu, as the shell mounts it: one button, and the rows run
+            the editor's commands through the editor's handle. The notices the rows
+            answer with are collected the way the app's notice shelf collects them. */}
+        <MarkdownMenuButton
+          run={(id) => {
             window.__notices.push(ref.current?.runCommand(id) ?? null);
           }}
         />

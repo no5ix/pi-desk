@@ -1461,3 +1461,47 @@ ask for.
    touched areas' suites green (`lib/ai-merge.test.mjs`,
    `components/git/branch/BranchSidebar.ai-merge.test.mjs`, the i18n gates, plus the background-tasks
    and keyboard suites the investigations name), and the checks that did not run are named.
+
+---
+
+# PLAN — the panel's file list, its editors, and what Save may promise (2026-11, `wt/bg-file-scroll`)
+
+Base `ae66b10f` on `test-merge/test-merge-pi-desk-main`. Scope is the panel's file work: the file
+list after a reload, the project's own row, the Markdown toolbar's replacement, the new file and the
+browser-picked file's Save, the dirty tab's layout, the Git tab's pin, the row menus, the Markdown
+list keys, and the syntax colouring race. Level 2 per `docs/merge-verification.md` (shared state in
+the panel record, a new save rule, several components). Node `v24.22.1`.
+
+## Acceptance criteria
+
+1. **A list that is opened fills.** The tree asks for the folder once, survives its own re-run, a
+   StrictMode double mount, and the locale arriving after the first paint; a superseded answer never
+   paints. Status: **verified** in Chromium by `e2e/file-list-restore.mjs` (restore asks and fills;
+   a warm reopen asks for nothing; a remount asks once).
+2. **The project has a row.** The tree's top names the folder it is showing, opens by default, and
+   the root is never listed a second time. Status: **verified** (`e2e/file-list-restore.mjs`,
+   `components/panel-file-workflow.test.mjs`).
+3. **The list header promises nothing.** The filter box that filtered nothing is gone; the row names
+   the list and opens the search that works. Status: **verified** (source assertions).
+4. **A right-click is answered.** File rows, branch, tag and commit rows open the app's own menu at
+   the pointer. Status: **verified** (`e2e/file-list-restore.mjs` for the tree; source assertions
+   plus `components/git/panel-reports.test.mjs` for the Git rows).
+5. **Save says what it can do.** A scratch buffer asks for a place; a browser-picked file with a
+   handle writes back, without one asks again; a file with a path auto-saves. The word on the
+   control follows the rule. Status: **verified** in Chromium by `e2e/file-save-lifecycle.mjs`
+   (including "the scratch buffer never reaches the files API").
+6. **An open editor's Ctrl+S is answered once**, by the editor, in the document under the caret.
+   Status: **verified** (`e2e/file-save-lifecycle.mjs` plus the source assertions on the listener's
+   scope and `onSave`'s routing).
+7. **The Markdown commands are reachable without a strip.** One header row, a menu of the registry's
+   own rows, refusals on the notice shelf. Status: **verified** (`e2e/markdown-commands.mjs`,
+   `components/MarkdownEditorIntegration.test.mjs`).
+8. **Enter under a list item keeps the prose where it is.** Status: **verified**
+   (`lib/editor/markdown/lists.test.mjs`, nested, tab-indented and wrapped).
+9. **A tab's dot does not shove its neighbours; the Git tab is not a drag target; clicking the Git
+   tab that is showing closes the view.** Status: **verified** (`e2e/git-tab.mjs`,
+   `lib/panel-tab-order.test.mjs`).
+10. **No React hook order change, no crash, no leaked registration.** Status: **verified** — the
+    viewer's hooks all sit above its early returns (source assertion), `tsc --noEmit` clean,
+    `npm run lint` 0 errors, `npm run build` clean, the unit suite and the browser suites as
+    recorded in `PROGRESS.md`.

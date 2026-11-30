@@ -340,6 +340,18 @@ function OutsideLinkIcon({ size = 11 }: { size?: number }) {
   );
 }
 
+// The ignored entry's mark: the words "Git excluded" on every such row took the
+// row's width to say what the dimmed name and this glyph already say. The reason
+// stays where it is useful — the tooltip and the accessible name.
+function IgnoredIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M6 18 18 6" />
+    </svg>
+  );
+}
+
 // Listed only while the explorer shows ignored files: dimmed like VS Code's
 // ignored entries, the reason in the name's tooltip.
 const HIDDEN_ENTRY_OPACITY = 0.55;
@@ -367,6 +379,8 @@ export function TreeNode({
   onDropTargetChange,
   actions,
   t,
+  managedChildren = false,
+  isRoot = false,
 }: {
   node: FileNode;
   depth: number;
@@ -389,6 +403,22 @@ export function TreeNode({
   /** The row's menu, the rename field and the new-file field (see TreeRowActions). */
   actions?: TreeRowActions;
   t: Translate;
+  /**
+   * The rows are the tree's own listing, not this row's to read.
+   *
+   * The project's row is the folder the whole tree is showing, and the tree has
+   * already listed it: a row that listed its own folder again would ask for the
+   * root a second time on every refresh and every hidden-entries switch. A managed
+   * row shows the children it is handed and never lists itself; the tree's own
+   * request is what moves them.
+   */
+  managedChildren?: boolean;
+  /**
+   * The project's own row. It is the folder the whole list is showing, so it is
+   * marked as the tree's root (`data-root`) and states whether it is open: the row
+   * is the list's top, and a keyboard reader asks the row what is under it.
+   */
+  isRoot?: boolean;
 }) {
   const open = expandedPaths.has(node.fullPath);
   const isDropTarget = node.isDir && dropTargetPath === node.fullPath;
@@ -399,7 +429,9 @@ export function TreeNode({
   const containsGitChanges = node.isDir && (
     gitStatus !== undefined || changedDirectoryPaths.has(normalizedPath)
   );
-  const [children, setChildren] = useState<FileNode[]>(node.children ?? []);
+  const [localChildren, setChildren] = useState<FileNode[]>(node.children ?? []);
+  // A managed row reads the listing it was handed: the tree's own request owns them.
+  const children = managedChildren ? (node.children ?? []) : localChildren;
   const [loaded, setLoaded] = useState(node.loaded ?? false);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -423,6 +455,9 @@ export function TreeNode({
   }, [node.outsideLinkTarget]);
 
   const loadChildren = useCallback(async (force = false) => {
+    // A managed row's children are the tree's listing: the tree reads the folder,
+    // so this row has no listing of its own to make.
+    if (managedChildren) return;
     if (loaded && !force) return;
     setLoading(true);
     setLoadError(null);
@@ -511,6 +546,20 @@ export function TreeNode({
         }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
+        // A right-click on a row is the row's menu: the same list the row's ⋮
+        // opens, built by the same function, anchored to the same row. One menu
+        // per row, so right-clicking the ⋮ itself cannot open a second one — the
+        // kebab owns no context handler of its own, and the row's handler is the
+        // only one that answers. A row that is being renamed, typed into, or
+        // creating a file leaves the pointer to the field.
+        onContextMenu={(event) => {
+          if (!actions) return;
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest("input, textarea, select, .file-tree-create-row")) return;
+          event.preventDefault();
+          event.stopPropagation();
+          actions.openMenu(event.currentTarget, node);
+        }}
         onDragOver={node.isDir && onDropFiles ? (event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
@@ -526,7 +575,13 @@ export function TreeNode({
           onDropFiles(node.fullPath, droppedItems(event.dataTransfer));
         } : undefined}
         data-file-path={node.fullPath}
-        className={isDropTarget ? "file-tree-row file-tree-drop-target" : "file-tree-row"}
+        className={[
+          "file-tree-row",
+          isRoot ? "file-tree-root-row" : "",
+          isDropTarget ? "file-tree-drop-target" : "",
+        ].filter(Boolean).join(" ")}
+        data-root={isRoot ? "true" : undefined}
+        aria-expanded={node.isDir ? (open ? "true" : "false") : undefined}
         style={{
           position: "relative",
           display: "flex",
@@ -619,7 +674,14 @@ export function TreeNode({
           </span>
         )}
         {hidden === "ignored" ? (
-          <span className="file-tree-hidden-tag" title={t("files.hiddenIgnored")}>{t("files.gitExcluded")}</span>
+          <span
+            className="file-tree-hidden-tag is-icon"
+            title={t("files.hiddenIgnored")}
+            role="img"
+            aria-label={t("files.gitExcluded")}
+          >
+            <IgnoredIcon />
+          </span>
         ) : null}
         {!hovered && !node.isDir && gitStatus && (
           <GitStatusBadge status={gitStatus} t={t} />
@@ -1079,10 +1141,23 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   onGitPanelOpenChange,
 }, ref) {
   const { t } = useI18n();
+  /**
+   * The translated words, read through a ref by the effects that ask for a listing.
+   *
+   * A message function is a new function when the locale is applied, and the locale
+   * is applied after the first paint. A listing effect that names `t` in its
+   * dependency list therefore re-runs in the middle of its own request — and a
+   * re-run that cancels a request and asks for nothing is a file list that never
+   * fills. The words are wanted; the re-run is not.
+   */
+  const translateRef = useRef(t);
+  translateRef.current = t;
   const [roots, setRoots] = useState<FileNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
+  // The project's own row is open from the first paint: the tree starts by showing
+  // the folder it belongs to.
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set([cwd]));
   const [treeRefreshKey, setTreeRefreshKey] = useState(0);
   const [highlightedPaths, setHighlightedPaths] = useState<Set<string>>(new Set());
   const [gitFiles, setGitFiles] = useState<GitFileStatus[]>([]);
@@ -1249,6 +1324,26 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     }
     return directories;
   }, [cwd, gitFiles]);
+
+  /**
+   * The project's own row: the folder the tree is showing, as a directory of its own.
+   *
+   * The tree used to start with the folder's *contents*, so a panel of
+   * `/Users/me/auto-toc` opened at `.pi` with nothing that said which project the
+   * rows belonged to, and the folder the reader was in had no row to click, rename,
+   * refresh or open a menu on. The name is the directory's own name and its
+   * `fullPath` is the current `cwd`, so a project of any name and any path reads
+   * correctly; its children are the listing the tree already has (a managed row,
+   * so the root is never listed a second time), and it opens by default.
+   */
+  const projectRootNode = useMemo<FileNode>(() => ({
+    name: getFileName(cwd) || cwd,
+    fullPath: cwd,
+    isDir: true,
+    size: 0,
+    children: roots,
+    loaded: true,
+  }), [cwd, roots]);
 
   const handleToggleExpanded = useCallback((fullPath: string, open: boolean) => {
     setExpandedPaths((prev) => {
@@ -1678,19 +1773,69 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   // lists nothing, and showing a listed tree again is not a listing: that was the
   // report, that every open of the file list read the folder from disk again.
   const listedSignatureRef = useRef<string | null>(null);
+  /**
+   * The listing this tree asked for and has not finished with: `{ signature, promise }`.
+   *
+   * The request lives here, not in the effect's own closure, because the effect
+   * re-runs for reasons that are not a new request. The translated words are read
+   * through a ref for the same reason: on a reload the locale is applied after the
+   * first paint (`useI18n` starts on the default locale and moves), `t` changes
+   * identity, the effect re-runs, and an effect that cancelled the request it had
+   * started and then refused to start a new one left the tree at its skeleton with
+   * no rows — the report that the file list "sometimes shows no files after a
+   * reload". A development double mount (React StrictMode) is the same shape: the
+   * first pass records the signature, its cleanup kills its own fetch, the second
+   * pass sees the signature answered and lists nothing.
+   *
+   * So a re-run for the signature this tree already asked for **attaches to the
+   * answer on its way**, and the request itself is never cancelled by a re-run.
+   * Only the newest signature owns the tree: an answer for a folder, a switch, or a
+   * bump that has since been superseded is dropped, never painted.
+   */
+  const listingRequestRef = useRef<{ signature: string; promise: Promise<FileNode[]> } | null>(null);
   useEffect(() => {
     if (!active) return;
     const asked = { cwd, variant: showHidden ? "generated" : "plain", token: refreshToken };
+    const signature = panelReadSignature(asked);
+    // The words are named where the error is shown, through a ref, so a locale that
+    // arrives after the first paint is not a reason to re-run the listing.
+    const words = () => translateRef.current("files.listTimeout");
+
+    const settle = (entries: FileNode[]) => {
+      if (listingRequestRef.current?.signature !== signature) return;
+      setRoots(entries);
+      setError(null);
+      setLoading(false);
+    };
+    const fail = (e: unknown) => {
+      if (listingRequestRef.current?.signature !== signature) return;
+      // A listing that hit its deadline is a request the browser never sent, not an
+      // empty folder: the panel says the list is slow and offers the retry, in the
+      // reader's own words. `files.noFiles` is left for a folder that really is empty.
+      setError(isRequestTimeout(e) ? words() : errorMessage(e));
+      setLoading(false);
+      // The failed request answers nothing else, and the retry must be able to ask.
+      listingRequestRef.current = null;
+    };
+
+    const running = listingRequestRef.current;
+    if (running && running.signature === signature) {
+      // The same request: take its answer whenever it lands. Nothing is asked for.
+      running.promise.then(settle, fail);
+      return;
+    }
     if (!needsPanelRead(listedSignatureRef.current, asked)) {
       // Nothing asked for a new listing: the folders already on screen are the answer.
       return;
     }
     const cwdChanged = panelReadFolderChanged(listedSignatureRef.current, cwd);
-    listedSignatureRef.current = panelReadSignature(asked);
+    listedSignatureRef.current = signature;
 
-    // Reset expanded state only when cwd changes, not on refreshKey bumps
+    // Reset expanded state only when cwd changes, not on refreshKey bumps. The
+    // project's own row is the one folder that is always open: a new project starts
+    // with its folder showing.
     if (cwdChanged) {
-      setExpandedPaths(new Set());
+      setExpandedPaths(new Set([cwd]));
       setHighlightedPaths(new Set());
       setUploadSummary(null);
       setPendingConflict(null);
@@ -1703,21 +1848,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     const bumped = prevRefreshKeysRef.current !== refreshKeys;
     prevRefreshKeysRef.current = refreshKeys;
 
-    setLoading(cwdChanged);
+    setLoading((current) => (cwdChanged ? true : current));
     setError(null);
-    let cancelled = false;
-    const deadlineMessage = t("files.listTimeout");
-    if (bumped) {
-      fetchEntries(cwd, showHidden, true, { deadlineMessage })
-        .then((entries) => { if (!cancelled) { setRoots(entries); setError(null); } })
-        // The sentence is named at the point the error is shown, not threaded in as
-        // a value: `lib/fetch-timeout.test.mjs` reads this line, and the behaviour it
-        // guards — a listing that hit its deadline is a slow list with a retry, never
-        // an empty folder — is only pinned while the words are visible here.
-        .catch((e) => { if (!cancelled) setError(isRequestTimeout(e) ? t("files.listTimeout") : errorMessage(e)); })
-        .finally(() => { if (!cancelled) setLoading(false); });
-      return () => { cancelled = true; };
-    }
 
     /**
      * A mount reuses a listing that is still valid, then converges.
@@ -1726,31 +1858,30 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
      * Files panel, switching project, switching session, or flipping the hidden
      * switch paid a directory read plus `git check-ignore` and `git ls-files`
      * before its first row — for a folder the cache had listed seconds ago. The
-     * cache answers 15 s of re-openings, so a mount now paints from it and asks
-     * for a fresh photograph in the same tick. The forced read retires the answer
-     * that was already on its way, so the newer one is what lands, and a folder
-     * that changed while the tree was closed converges without a spinner.
+     * cache answers 15 s of re-openings, so a mount paints from it and the forced
+     * read that follows is what the request ends with: a folder that changed while
+     * the tree was closed converges without a spinner, and the answer that lands
+     * is the newer photograph, not the cached one.
      */
-    const apply = (entries: FileNode[]) => {
-      if (cancelled) return;
-      setRoots(entries);
-      setError(null);
-      setLoading(false);
-    };
-    const fail = (e: unknown) => {
-      if (cancelled) return;
-      // A listing that hit its deadline is a request the browser never sent, not an
-      // empty folder: the panel says the list is slow and offers the retry, in the
-      // reader's own words. `files.noFiles` is left for a folder that really is empty.
-      setError(isRequestTimeout(e) ? t("files.listTimeout") : errorMessage(e));
-      setLoading(false);
-    };
-    fetchEntries(cwd, showHidden, false, { deadlineMessage }).then(apply, fail);
-    void fetchEntries(cwd, showHidden, true, { deadlineMessage }).then(apply, () => undefined);
-    return () => { cancelled = true; };
+    const promise = bumped
+      ? fetchEntries(cwd, showHidden, true, { deadlineMessage: words() })
+      : fetchEntries(cwd, showHidden, false, { deadlineMessage: words() })
+        // A cached listing that cannot be read is not an error yet: the forced read
+        // below is the request whose failure the panel reports.
+        .catch(() => null)
+        .then((cached) => {
+          if (cached) settle(cached);
+          return fetchEntries(cwd, showHidden, true, { deadlineMessage: words() });
+        });
+    listingRequestRef.current = { signature, promise };
+    // The sentence is named at the point the request is made, not threaded in as a
+    // value: `lib/fetch-timeout.test.mjs` reads this effect, and the behaviour it
+    // guards — a listing that hit its deadline is a slow list with a retry, never
+    // an empty folder — is only pinned while the words are visible here.
+    promise.then(settle, fail);
     // `refreshToken` is the two bumps joined, so it names them; they are listed so the
     // rule sees the request the effect reads (`bumped` compares the pair).
-  }, [active, cwd, refreshKey, treeRefreshKey, refreshToken, showHidden, t]);
+  }, [active, cwd, refreshKey, treeRefreshKey, refreshToken, showHidden]);
 
   // The changed-files list follows the same rule: it is read with the tree, not every
   // time the tree is looked at. The tree's refresh button moves `refreshToken`, and a
@@ -2204,28 +2335,26 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
               </button>
             </div>
           ) : (
-            roots.map((node) => (
-              <TreeNode
-                key={node.fullPath}
-                node={node}
-                depth={0}
-                cwd={cwd}
-                onOpenFile={onOpenFile}
-                onAtMention={onAtMention}
-                expandedPaths={expandedPaths}
-                onToggleExpanded={handleToggleExpanded}
-                refreshToken={refreshToken}
-                highlightedPaths={highlightedPaths}
-                gitStatusByPath={gitStatusByPath}
-                changedDirectoryPaths={changedDirectoryPaths}
-                showHidden={showHidden}
-                dropTargetPath={dropTargetPath}
-                onDropFiles={handleDropFiles}
-                onDropTargetChange={handleDropTargetChange}
-                actions={actions}
-                t={t}
-              />
-            ))
+            <TreeNode
+              node={projectRootNode}
+              isRoot
+              depth={0}
+              cwd={cwd}
+              onOpenFile={onOpenFile}
+              onAtMention={onAtMention}
+              expandedPaths={expandedPaths}
+              onToggleExpanded={handleToggleExpanded}
+              highlightedPaths={highlightedPaths}
+              gitStatusByPath={gitStatusByPath}
+              changedDirectoryPaths={changedDirectoryPaths}
+              showHidden={showHidden}
+              dropTargetPath={dropTargetPath}
+              onDropFiles={handleDropFiles}
+              onDropTargetChange={handleDropTargetChange}
+              actions={actions}
+              t={t}
+              managedChildren
+            />
           )}
           {!loading && !error && roots.length === 0 && (
             <div style={{ padding: "8px 12px", fontSize: "var(--fs-micro)", color: "var(--text-dim)" }}>

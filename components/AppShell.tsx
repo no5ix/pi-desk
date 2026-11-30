@@ -16,7 +16,7 @@ import type { MenuAnchor } from "@/lib/menu-placement";
 import { useScheduledRunNotifications } from "@/hooks/useScheduledRunNotifications";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { clearDraft, registerDraftMirror } from "@/lib/draft-store";
-import { movePanelTab, orderPanelTabs } from "@/lib/panel-tab-order";
+import { isPinnedPanelTabId, movePanelTab, orderPanelTabs } from "@/lib/panel-tab-order";
 import {
   activeGroup,
   closeTabs,
@@ -39,6 +39,7 @@ import {
   type EditorGroup,
   type EditorLayout,
 } from "@/lib/editor-groups";
+import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import { TabBar, type Tab } from "./TabBar";
 import { compareActionFor, compareTabLabel } from "@/lib/file-compare-ui";
 import { LazyTerminalPanel as TerminalPanel, preloadTerminalPanel } from "./LazyTerminalPanel";
@@ -150,7 +151,14 @@ import type { ChatInputHandle } from "./ChatInput";
 import type { FileExplorerHandle } from "./FileExplorer";
 import { useProjectBranch, useProjectIdentity, invalidateProjectBranch } from "@/hooks/useProjectBranch";
 import type { SessionStatsInfo } from "@/lib/pi-types";
-import type { FileViewerState } from "@/lib/file-viewer-state";
+import type { FileViewerCommands, FileViewerState } from "@/lib/file-viewer-state";
+import {
+  needsSaveTarget,
+  persistencePathNoteKey,
+  persistenceForTab,
+  writesThroughShell,
+  type DocumentPersistence,
+} from "@/lib/editor/document-persistence";
 import type { ToolEntry } from "@/lib/tool-presets";
 import { planAiMerge, planAiMergePush, type AiMergeRiskLevel } from "@/lib/ai-merge";
 import { createAiMergeSession, pushMergedBranch, sendAiMergePrompt } from "@/lib/ai-merge-session";
@@ -387,6 +395,32 @@ export function AppShell() {
   pageOpenRef.current = pageOpen;
   const [explorerUploadBusy, setExplorerUploadBusy] = useState(false);
   const fileExplorerRef = useRef<FileExplorerHandle>(null);
+  /**
+   * What the mounted editors can do, keyed by tab.
+   *
+   * The Markdown menu is a control in the panel's header row, and the header row is
+   * the shell's; the editors are the file viewer's. Each mounted viewer publishes its
+   * commands and takes them back when it unmounts, so the menu is offered for the
+   * document on screen: a closed tab leaves no menu behind, a Markdown buffer in the
+   * preview or in a diff offers no rows, and a row never runs in an editor nobody is
+   * looking at — the split's second column has an editor of its own.
+   */
+  const editorCommandsRef = useRef(new Map<string, FileViewerCommands>());
+  const [editorCommandsTick, setEditorCommandsTick] = useState(0);
+  const registerEditorCommands = useCallback((tabId: string, commands: FileViewerCommands | null) => {
+    const map = editorCommandsRef.current;
+    if (commands === null) {
+      if (!map.delete(tabId)) return;
+    } else {
+      const previous = map.get(tabId);
+      map.set(tabId, commands);
+      // The command closures are rewritten whenever the view moves; the header's
+      // menu only changes with the view. A registration that says the same thing is
+      // not news, and a tick per keystroke of every editor is.
+      if (previous && previous.enabled === commands.enabled) return;
+    }
+    setEditorCommandsTick((tick) => tick + 1);
+  }, []);
   // The panel is a preview surface; keep the file index hidden until asked for.
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
   // Measured width of the panel body; drives the narrow-panel auto-collapse.
@@ -405,7 +439,6 @@ export function AppShell() {
   // The user reopened the tree while the panel is narrow; cleared whenever the
   // panel crosses the threshold, so widening and narrowing again re-collapses.
   const [fileTreeNarrowOverride, setFileTreeNarrowOverride] = useState(false);
-  const [fileExplorerQuery, setFileExplorerQuery] = useState("");
   /** The tree's switch for the convention-hidden folders (node_modules, dist, …). */
   const [fileTreeShowGenerated, setFileTreeShowGenerated] = useState(() =>
     getPrefBool(APP_PREF_KEYS.fileTreeShowGenerated, false));
@@ -1427,6 +1460,18 @@ export function AppShell() {
     return { id: `agent:${tab.sessionId}`, label, filePath: label, kind: "side" as const };
   }), ...(gitPanelTab ? [gitPanelTab] : [])], panelTabOrder), [fileTabs, terminalPanelTabs, artifactTabs, visibleSideTabs, familyMembers, translate, panelTabOrder, gitPanelTab]);
   const panelTabById = useMemo(() => new Map(panelTabs.map((tab) => [tab.id, tab])), [panelTabs]);
+  /**
+   * The tabs a drag may not move: the Git view.
+   *
+   * The row is the view's own way in and out, appended after the documents, and the
+   * app re-appends it each time the view opens. An order that put it elsewhere is an
+   * order the app overwrites, and a drop beside it is a place that does not exist —
+   * so the strip's drag refuses both, and says nothing (see `lib/panel-tab-order.ts`).
+   */
+  const pinnedPanelTabIds = useMemo(
+    () => new Set(panelTabs.filter((tab) => tab.kind === "git").map((tab) => tab.id)),
+    [panelTabs],
+  );
   /**
    * Every tab the panel lists, in the column that holds it. The Git view is the
    * panel's own tab, not an editor, so it rides in the strip of the first column
@@ -2748,6 +2793,14 @@ export function AppShell() {
   // unmounted by a tab switch (the keepalive), so this is a look away, not a reload.
   const handleSelectPanelTab = useCallback((tabId: string) => {
     if (tabId === GIT_PANEL_TAB_ID) {
+      // The row is the view's own on/off. It wears no close button (a pinned row a
+      // drag can land on, with a × on it, is a row that closes itself), so pressing
+      // the row that is showing is how the view is put away — and pressing it again
+      // brings the view back, with the repository it had already read.
+      if (gitPanelOpen) {
+        setGitPanelOpen(false);
+        return;
+      }
       if (isMobile) setSidebarOpen(false);
       setTopMoreOpen(false);
       setGitPanelOpen(true);
@@ -2756,7 +2809,7 @@ export function AppShell() {
     }
     setGitPanelOpen(false);
     setActiveFileTabId(tabId);
-  }, [isMobile]);
+  }, [gitPanelOpen, isMobile]);
   const handleClosePanelTab = useCallback((tabId: string) => {
     if (tabId === GIT_PANEL_TAB_ID) {
       setGitPanelOpen(false);
@@ -3018,7 +3071,12 @@ export function AppShell() {
         onCloseTab={handleClosePanelTab}
         openMenuItems={tabOpenMenuItems}
         onReorderTab={(source, target, after) => {
-          setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after));
+          // A pinned row is not a tab to drag and not a slot to drop into: the app
+          // appends the Git view itself, so an order that moved it is an order the
+          // app overwrites, and a cross-column drop would put the view in a column
+          // with no document of its own to show.
+          if (isPinnedPanelTabId(source, pinnedPanelTabIds) || isPinnedPanelTabId(target, pinnedPanelTabIds)) return;
+          setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after, pinnedPanelTabIds));
           setEditorLayout((prev) => {
             const from = groupOfTab(prev, source);
             const to = groupOfTab(prev, target);
@@ -3122,10 +3180,22 @@ export function AppShell() {
           // A buffer with no path, and a file the browser picked, say so in the space a
           // file's folders occupy: the name is all a browser reports, and a Save that
           // writes somewhere new is a fact the header should not hide until the panel opens.
-          pathNote={editorTab.kind === "untitled"
-            ? translate(editorTab.browserPicked ? "files.noPathBrowserPicked" : "files.noPathUntitled")
+          pathNote={(() => {
+            const noteKey = persistencePathNoteKey(persistenceForTab(editorTab), editorTab.filePath ?? "");
+            return noteKey ? translate(noteKey) : undefined;
+          })()}
+          // The viewer's Save asks the shell for a place only for a document that has
+          // none of its own: a scratch buffer, and a file the browser picked (whose
+          // Save opens the panel again every time, when the browser gave no handle).
+          // A document with a path, or with a handle this page holds, needs no saver.
+          onSaveAs={needsSaveTarget(persistenceForTab(editorTab), Boolean(editorTab.filePath))
+            ? () => handleSaveUntitledAs(editorTab.id)
             : undefined}
-          onSaveAs={editorTab.kind === "untitled" ? () => handleSaveUntitledAs(editorTab.id) : undefined}
+          // The word on the control is the rule, not the tab's shape: a document the
+          // app can write where it lies is "Save"; one that needs a place is "Save As".
+          saveLabelKey={writesThroughShell(persistenceForTab(editorTab), Boolean(editorTab.filePath))
+            ? "files.save"
+            : "files.saveAs"}
           cwd={panelCwd ?? undefined}
           sourceSessionId={editorTab.sourceSessionId}
           diffSessionId={editorTab.diffSessionId}
@@ -3149,6 +3219,8 @@ export function AppShell() {
           // else to be known by, and two pathless tabs keyed by the empty string are one
           // document that rewrites the other.
           documentKey={editorTab.id}
+          tabId={editorTab.id}
+          onCommands={(commands) => registerEditorCommands(editorTab.id, commands)}
           languageOverride={editorTab.languageOverride ?? null}
           onLanguageChange={(language) => handleFileLanguageChange(editorTab.id, language)}
           indentOverride={editorTab.indentOverride ?? null}
@@ -3288,8 +3360,12 @@ export function AppShell() {
     label: string;
     text: string;
     browserPicked?: boolean;
+    /** What a Save may promise for this document (see `lib/editor/document-persistence`). */
+    persistence?: DocumentPersistence;
   }) => {
     const { id, label, text, browserPicked = false } = options;
+    const persistence = options.persistence
+      ?? (browserPicked ? "browser-file-readonly" as const : "scratch" as const);
     setFileTabs((prev) => {
       const existing = prev.find((tab) => tab.id === id);
       if (!existing) {
@@ -3301,13 +3377,14 @@ export function AppShell() {
           draft: text,
           dirty: text !== "",
           browserPicked,
+          persistence,
           initialDisplayMode: "edit" as const,
         }];
       }
       // The same tab asked for again (the same document picked twice): the tab is the
       // document, so its content is replaced and no second copy of the words opens.
       return prev.map((tab) => (tab.id === id
-        ? { ...tab, label, draft: text, dirty: text !== "", browserPicked, initialDisplayMode: "edit" as const }
+        ? { ...tab, label, draft: text, dirty: text !== "", browserPicked, persistence, initialDisplayMode: "edit" as const }
         : tab));
     });
     setActiveFileTabId(id);
@@ -3339,6 +3416,9 @@ export function AppShell() {
       id,
       label: translate("files.untitledTab", { index: untitledIndexOfTabId(id) ?? 1 }),
       text: "",
+      // A scratch buffer: nothing on disk, and Cmd/S+S is the act that gives it a
+      // path. Named here, so the record and the header agree from the first keystroke.
+      persistence: "scratch",
     });
   }, [nextUntitledDocumentId, openUntitledDocumentTab, translate]);
 
@@ -3385,7 +3465,16 @@ export function AppShell() {
     );
     const id = existing?.id ?? nextUntitledDocumentId();
     if (picked.handle) rememberWebSaveHandle(id, picked.handle);
-    openUntitledDocumentTab({ id, label: name, text: read.text, browserPicked: true });
+    openUntitledDocumentTab({
+      id,
+      label: name,
+      text: read.text,
+      browserPicked: true,
+      // The browser gave a name and bytes. Where it also gave a live handle, Save
+      // writes that file back; where it did not (Safari, Firefox), Save can only ever
+      // write a new one, and the tab says which of the two it is.
+      persistence: picked.handle ? "browser-file-handle" : "browser-file-readonly",
+    });
     appNotify.success({
       message: translate(picked.handle ? "files.openedFromDevice" : "files.openedFromDeviceCopy", { name }),
     });
@@ -3435,8 +3524,12 @@ export function AppShell() {
           ...tab,
           filePath,
           label: getFileName(filePath) || filePath,
+          // The buffer is a file now: the path is the document's, the server can read
+          // and write it, and every later Cmd/S+S is the ordinary file save. `kind`
+          // goes with the buffer's old life; so does the note that said "not saved yet".
           kind: undefined,
           browserPicked: undefined,
+          persistence: "workspace-file" as const,
           draft: buffer,
           dirty: true,
           initialDisplayMode: "edit" as const,
@@ -3460,6 +3553,12 @@ export function AppShell() {
         // "Save" of a file this panel already chose: straight to it, no dialog.
         try {
           await writeWithHandle(chosen, buffer);
+          // The handle writes the file the browser named, and the tab is that file
+          // for as long as this page holds the grant: the header says the name, and
+          // the next Cmd/S+S writes the same bytes to the same place.
+          setFileTabs((prev) => prev.map((item) => (item.id === tabId
+            ? { ...item, label: chosen.name, persistence: "browser-file-handle" as const }
+            : item)));
           appNotify.success({ message: translate("files.savedTo", { name: chosen.name }) });
           return true;
         } catch (error) {
@@ -3475,7 +3574,9 @@ export function AppShell() {
           rememberWebSaveHandle(tabId, target.handle);
           // The tab is the file the user named: the label follows the panel, and
           // the next `Cmd/S+S` writes the same file without asking.
-          setFileTabs((prev) => prev.map((item) => (item.id === tabId ? { ...item, label: target.fileName } : item)));
+          setFileTabs((prev) => prev.map((item) => (item.id === tabId
+            ? { ...item, label: target.fileName, persistence: "browser-file-handle" as const }
+            : item)));
           appNotify.success({ message: translate("files.savedToFile", { name: target.fileName }) });
           return true;
         } catch (error) {
@@ -5268,12 +5369,26 @@ export function AppShell() {
                 onSelectTab={handleSelectPanelTab}
                 onCloseTab={handleClosePanelTab}
                 openMenuItems={tabOpenMenuItems}
-                onReorderTab={(source, target, after) => setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after))}
+                onReorderTab={(source, target, after) => setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after, pinnedPanelTabIds))}
                 buildTabMenu={buildTabMenu}
                 tabMenuLabel={translate("tabMenu.title")}
               />
             )}
           </div>
+          {/* The Markdown commands, in one icon-only row of the file's header, for
+              as long as the document on screen is a Markdown buffer the editor owns.
+              It used to be a strip of fifteen buttons above the editor: it cost the
+              document a line, and the same commands were already on the keys. */}
+          {editorCommandsRef.current.get(activeFileTabId ?? "")?.enabled ? (
+            <MarkdownMenuButton
+              key={`markdown-menu-${editorCommandsTick}`}
+              run={(commandId) => {
+                const tab = activeFileTabId;
+                if (!tab) return;
+                editorCommandsRef.current.get(tab)?.runMarkdown(commandId);
+              }}
+            />
+          ) : null}
           {panelIsSplit && (
             <button
               type="button"
@@ -5500,16 +5615,32 @@ export function AppShell() {
                 style={{ "--file-tree-width": `${fileTreeResizer.width}px` } as React.CSSProperties}
               >
               <div className="context-panel-files-toolbar">
-                <div className="context-panel-file-filter-wrap">
-                  <input
-                    className="context-panel-file-filter"
-                    value={fileExplorerQuery}
-                    onChange={(event) => setFileExplorerQuery(event.target.value)}
-                    placeholder={translate("sidebar.filterFiles")}
-                    aria-label={translate("sidebar.filterFiles")}
-                    spellCheck={false}
-                  />
-                </div>
+                {/* The list names itself, as the Git view and the terminals do. The
+                    row used to open with a field that filtered nothing, so the panel
+                    had a control and no name; the name is the useful half. */}
+                <span className="context-panel-files-toolbar-title" role="heading" aria-level={2}>
+                  {translate("files.filesHeaderLabel")}
+                </span>
+                {/* The field this row used to carry filtered nothing: its value went
+                    into a piece of state no listing read, and the list grew no shorter
+                    as it was typed in. The filter that works is the tree's own — names
+                    as you type, and the workspace's content search — and this is the
+                    row that opens it. One icon, and no box that promises a thing it
+                    does not do. */}
+                <button
+                  type="button"
+                  onClick={() => setExplorerSearchOpen(!explorerSearchOpen)}
+                  disabled={!panelFolder}
+                  title={translate("sidebar.searchFilesPlaceholder")}
+                  aria-label={translate("sidebar.searchFiles")}
+                  aria-pressed={explorerSearchOpen}
+                  className={`context-panel-files-action${explorerSearchOpen ? " is-active" : ""}`}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7" />
+                    <path d="m20 20-4-4" />
+                  </svg>
+                </button>
                 {changesCount > 0 && (
                   <button
                     type="button"

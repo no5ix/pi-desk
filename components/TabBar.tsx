@@ -7,6 +7,7 @@ import { AppPopoverMenu, type AppPopoverMenuItem } from "./AppPopoverMenu";
 import { useAnchoredMenu } from "@/hooks/useAnchoredMenu";
 import { useI18n } from "@/hooks/useI18n";
 import type { FileViewerDisplayMode, FileViewerState } from "@/lib/file-viewer-state";
+import type { DocumentPersistence } from "@/lib/editor/document-persistence";
 import type { IndentSetting } from "@/lib/editor/document-settings";
 
 export interface Tab {
@@ -44,6 +45,17 @@ export interface Tab {
    * shows the name and says so where a desktop tab shows a path.
    */
   browserPicked?: boolean;
+  /**
+   * Where this document's text lives, and what a Save may therefore promise: a path
+   * in the workspace, a file the native shell handed out, a browser-picked file with
+   * a handle that writes back, the same without a handle, or nothing at all.
+   *
+   * `kind: "untitled"` and `browserPicked` cannot say this between them, and the tab
+   * is what the save key reads. `Untitled-3` with a path is a scratch buffer that has
+   * been saved; a picked file with a name is a document whose Save opens a panel
+   * every time. The name is not the fact — see `lib/editor/document-persistence.ts`.
+   */
+  persistence?: DocumentPersistence;
   /** The buffer, kept by the shell so a tab switch does not lose it. */
   draft?: string | null;
   /**
@@ -151,6 +163,12 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuIte
     <div ref={barRef} className="file-tab-bar" role="tablist" aria-label="Open files">
       {tabs.map((tab) => {
         const isActive = tab.id === activeTabId;
+        // The Git view's tab is pinned: it belongs beside the file list's own
+        // control, it is a glyph and a count and nothing else, and the strip's
+        // drag order has no power over it. Its content is a repository, not a
+        // document, so it is never dragged into a column, never dropped on, and
+        // never closed by the strip's × — the tab is the view's place in the bar.
+        const isPinned = tab.kind === "git";
         return (
           <div
             key={tab.id}
@@ -161,8 +179,9 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuIte
             aria-controls={tab.kind === "git" ? "git-panel" : undefined}
             tabIndex={isActive || (!activeTabId && tabs[0].id === tab.id) ? 0 : -1}
             data-tab-id={tab.id}
+            data-pinned={isPinned ? "true" : undefined}
             title={tab.kind === "git" && tab.badge ? `${tab.filePath} — ${t("sidebar.changedFiles", { count: tab.badge })}` : tab.kind === "untitled" ? t("files.untitledTitle") : tab.filePath}
-            draggable={Boolean(onReorderTab)}
+            draggable={Boolean(onReorderTab) && !isPinned}
             onDragStart={(event) => {
               if (!onReorderTab) return;
               draggedId.current = tab.id;
@@ -170,7 +189,11 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuIte
               event.dataTransfer.setData("text/plain", tab.id);
             }}
             onDragOver={(event) => {
+              if (!onReorderTab) return;
               if (!draggedId.current || draggedId.current === tab.id) return;
+              // A pinned tab is not a drop point: a tab dropped on it would land at
+              // the strip's head, which is exactly the place the drag must not take.
+              if (isPinned) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = "move";
               const rect = event.currentTarget.getBoundingClientRect();
@@ -179,6 +202,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuIte
             }}
             onDrop={(event) => {
               if (!draggedId.current || draggedId.current === tab.id) return;
+              if (isPinned) return;
               event.preventDefault();
               event.stopPropagation();
               const rect = event.currentTarget.getBoundingClientRect();
@@ -264,19 +288,23 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuIte
                 {tab.badge > 99 ? "99+" : tab.badge}
               </span>
             ) : null}
-            {tab.dirty ? (
-              <span
-                className="file-tab-dirty"
-                role="img"
-                aria-label={t("files.editorDirty")}
-                title={t("files.editorDirty")}
-              />
-            ) : null}
+            {/* The unsaved mark always takes its room: a tab that grew seven
+                pixels and a gap when the first keystroke landed pushed every tab
+                beside it along the strip. A clean document keeps the same box,
+                invisible. */}
+            <span
+              className={`file-tab-dirty${tab.dirty ? " is-dirty" : " is-clean"}`}
+              role={tab.dirty ? "img" : undefined}
+              aria-label={tab.dirty ? t("files.editorDirty") : undefined}
+              title={tab.dirty ? t("files.editorDirty") : undefined}
+              aria-hidden={tab.dirty ? undefined : true}
+            />
             <button
               className="file-tab-close"
               draggable={false}
               onDragStart={(event) => event.stopPropagation()}
               disabled={tab.closing}
+              hidden={isPinned}
               onClick={(e) => { e.stopPropagation(); onCloseTab(tab.id); }}
               title={t(tab.kind === "terminal" ? "terminal.close" : tab.kind === "git" ? "gitPanel.hide" : "i18n.close")}
               aria-label={`${t(tab.kind === "terminal" ? "terminal.close" : tab.kind === "git" ? "gitPanel.hide" : "i18n.close")} ${tab.label}`}

@@ -750,6 +750,9 @@ export const zhTWLocale: LocalePlugin = {
     "files.insertPath": "將路徑插入聊天",
     "files.mention": "提及",
     "files.download": "下載檔案",
+    "files.save": "儲存",
+    "files.saveAs": "另存新檔",
+    "files.filesHeaderLabel": "檔案清單",
     "files.sourceHighlightStops": "語法著色到第 {lines} 行為止，之後的內容是純文字",
     "files.binary": "二進位",
     "files.binaryNoPreview": "二進位檔案，無法預覽。下載後開啟。",
@@ -2022,6 +2025,7 @@ export const zhTWLocale: LocalePlugin = {
     // Markdown All in One：編輯命令、快速鍵與提示文案。工具欄與命令清單使用同一組鍵，
     // 按鈕文案不會與對應快速鍵的行為脫節。
     "markdown.toolbar": "Markdown",
+    "markdown.menu.title": "Markdown 命令",
     "markdown.command.toggleBold": "粗體",
     "markdown.command.toggleItalic": "斜體",
     "markdown.command.toggleStrikethrough": "刪除線",

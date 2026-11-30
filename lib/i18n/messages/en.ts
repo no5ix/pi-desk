@@ -750,6 +750,9 @@ export const enLocale: LocalePlugin = {
     "files.insertPath": "Insert path into chat",
     "files.mention": "mention",
     "files.download": "Download file",
+    "files.save": "Save",
+    "files.saveAs": "Save As",
+    "files.filesHeaderLabel": "File List",
     "files.sourceHighlightStops": "Syntax colour stops at {lines} lines — the rest of the file is plain text",
     "files.binary": "binary",
     "files.binaryNoPreview": "Binary file: no preview. Download it to open it.",
@@ -2023,6 +2026,7 @@ export const enLocale: LocalePlugin = {
     // The toolbar and the command list draw their labels from the same keys, so a
     // button cannot drift from the keystroke that does the same thing.
     "markdown.toolbar": "Markdown",
+    "markdown.menu.title": "Markdown commands",
     "markdown.command.toggleBold": "Bold",
     "markdown.command.toggleItalic": "Italic",
     "markdown.command.toggleStrikethrough": "Strikethrough",

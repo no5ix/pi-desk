@@ -122,8 +122,17 @@ test("the file list reads on a request: first show, another project, its own ref
     "shown again with the same request: the folders on screen are the answer");
   assert.match(tree, /const cwdChanged = panelReadFolderChanged\(listedSignatureRef\.current, cwd\);/,
     "another project's folder is a new listing, and the opened folders are the old project's");
-  assert.match(tree, /\}, \[active, cwd, refreshKey, treeRefreshKey, refreshToken, showHidden, t\]\);/,
+  assert.match(tree, /\}, \[active, cwd, refreshKey, treeRefreshKey, refreshToken, showHidden\]\);/,
     "the folder, the generated-folders switch and the tree's refresh are the requests");
+  // The translated words used to be a dependency. `useI18n` starts on the default
+  // locale and moves when the app's language is applied, which is after the first
+  // paint, so on every reload the listing effect re-ran in the middle of its own
+  // fetch, and its cleanup cancelled the request its guard then reported as answered:
+  // a file list that showed no files. The words are read through a ref, and the
+  // request lives in a ref the re-run attaches to.
+  assert.doesNotMatch(tree, /, showHidden, t\]\);/,
+    "the locale is not a reason to re-list a folder");
+  assert.match(tree, /listingRequestRef/, "the request outlives the effect's own re-run");
 
   const gitRead = fileExplorer.slice(fileExplorer.indexOf("const gitStatusSignatureRef"), fileExplorer.indexOf("const gitStatusSignatureRef") + 900);
   assert.match(gitRead, /if \(!active\) return;/, "the changed-files list is quiet while the tree is hidden");

@@ -32,7 +32,8 @@ const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8
 
 const editor = read("CodeEditor.tsx");
 const viewer = read("FileViewer.tsx");
-const toolbar = read("MarkdownToolbar.tsx");
+const menu = read("MarkdownMenuButton.tsx");
+const shell = read("AppShell.tsx");
 const settingsSection = read("MarkdownEditingSection.tsx");
 const settingsPanel = read("SettingsPanel.tsx");
 const prefs = readFileSync(new URL("../lib/app-prefs.ts", import.meta.url), "utf8");
@@ -97,49 +98,74 @@ test("saving refreshes an existing table of contents, and the save itself is unc
   assert.match(save[0], /onSaveRef\.current\?\.\(\);/, "the save runs after the hook, and always");
 });
 
-test("the toolbar offers the commands over a Markdown buffer, and the command's answer is shown", () => {
-  assert.match(viewer, /<MarkdownToolbar/);
-  assert.match(viewer, /\{isMarkdown \? \(\n              <MarkdownToolbar/);
+test("the header's menu offers the commands, and the command's answer is said once", () => {
+  // The menu is the shell's control (the header row is the shell's) and the editor
+  // is the viewer's, so the wiring is a pair: the viewer publishes the commands of
+  // the document it mounted, and the shell asks for them by tab.
+  assert.match(shell, /<MarkdownMenuButton/);
+  assert.match(shell, /editorCommandsRef\.current\.get\(activeFileTabId \?\? ""\)\?\.enabled/,
+    "the button is offered only for the document on screen");
+  assert.match(shell, /onCommands=\{\(commands\) => registerEditorCommands\(editorTab\.id, commands\)\}/);
+  assert.match(shell, /editorCommandsRef\.current\.get\(tab\)\?\.runMarkdown\(commandId\)/,
+    "the row runs in the tab that is active, not in whichever editor registered last");
+  // The viewer publishes on mount and takes the offer back on unmount: a closed tab
+  // leaves no menu, and a hidden column's editor is not the one that runs a row.
+  assert.match(viewer, /onCommandsRef\.current\?\.\(\{[\s\S]*?enabled: isMarkdown && canEdit && effectiveDisplayMode === "edit",/);
+  assert.match(viewer, /return \(\) => onCommandsRef\.current\?\.\(null\);/);
   assert.match(viewer, /editorRef\.current\?\.runCommand\(id\)/,
-    "a button runs the editor's command, so the change is one undo step");
-  assert.match(viewer, /setMarkdownNotice\(notice\)/);
-  assert.match(viewer, /className="markdown-toolbar-notice" role="status"/);
-  assert.match(viewer, /window\.setTimeout\(\(\) => setMarkdownNotice\(null\), 4000\)/,
-    "the notice is a sentence, not a banner that stays");
+    "a row runs the editor's command, so the change is one undo step");
+  // The strip of Markdown is gone, and so is the sentence strip under it: the answer
+  // a refusal needs is said on the app's notice shelf, once.
+  assert.doesNotMatch(viewer, /MarkdownToolbar|markdownNotice|markdown-toolbar-notice/,
+    "no toolbar row, no notice strip: the editor's surface carries no row of its own");
+  assert.match(viewer, /appNotify\.warning\(\{ message: t\(notice\) \}\)/);
 });
 
-test("the toolbar draws its labels and chords from the command list, never its own copy", () => {
-  // The palette row, the tooltip and the key are one record in `commands.ts`. Two
-  // spellings of one command is how a tooltip ends up naming a key that does
-  // something else.
-  assert.match(toolbar, /MARKDOWN_COMMANDS/);
-  assert.match(toolbar, /t\(command\.titleKey\)/);
-  assert.match(toolbar, /command\.keybindings/);
-  assert.match(toolbar, /chordLabel\(keys, isMac\)/);
-  // The row is the feature's front door, so the master switch closes it.
-  assert.match(toolbar, /if \(!settings\.enabled\) return null;/);
+test("the header's menu draws its labels and chords from the command list, never its own copy", () => {
+  // The row's words, the row's key and the key that is registered are one record in
+  // `commands.ts`. Two spellings of one command is how a row ends up naming a key
+  // that does something else.
+  assert.match(menu, /MARKDOWN_COMMANDS/);
+  assert.match(menu, /t\(command\.titleKey\)/);
+  assert.match(menu, /command\.keybindings/);
+  assert.match(menu, /chordLabel\(keys, isMac\)/);
+  // The master switch closes the door: with the feature off, the keys are not
+  // registered, and a row that did nothing would be worse than no row.
+  assert.match(menu, /if \(!settings\.enabled\) return null;/);
 });
 
-test("every toolbar row is a real command, with a glyph of its own", () => {
-  // An id the command list does not have renders an empty box, and a command with
-  // no glyph is a blank square in the row. The row's table is data, so it is
-  // checked as data: the file is a component, so the data part is transpiled out
+test("every menu row is a real command, with a glyph of its own", () => {
+  // An id the command list does not have renders a label with no glyph, and a command
+  // with no id in the list renders nothing at all. The menu's tables are data, so
+  // they are checked as data: the file is a component, so the data is transpiled out
   // of it (the app's established way of running a component's pure pieces).
-  const block = toolbar.slice(toolbar.indexOf("const ICONS"), toolbar.indexOf("/** The command list"));
-  assert.ok(block.length > 200, "the row's tables were found in the source");
-  const code = ts.transpileModule(`${block}\nexports.TOOLBAR_COMMAND_IDS = GROUPS.flat();\nexports.TOOLBAR_ICON_IDS = Object.keys(ICONS);`, {
+  const block = menu.slice(menu.indexOf("const ICONS"), menu.indexOf("function isMacPlatform"));
+  assert.ok(block.length > 200, "the menu's tables were found in the source");
+  const code = ts.transpileModule(`${block}\nexports.MENU_COMMAND_IDS = SECTIONS.flat();\nexports.MENU_ICON_IDS = Object.keys(ICONS);`, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
   }).outputText;
   const exports = {};
   vm.runInNewContext(code, { exports });
   const ids = new Set(MARKDOWN_COMMANDS.map((command) => command.id));
-  const icons = new Set(exports.TOOLBAR_ICON_IDS);
-  assert.ok(exports.TOOLBAR_COMMAND_IDS.length >= 15, `the row offers a set of commands (${exports.TOOLBAR_COMMAND_IDS.length})`);
-  for (const id of exports.TOOLBAR_COMMAND_IDS) {
+  const icons = new Set(exports.MENU_ICON_IDS);
+  assert.ok(exports.MENU_COMMAND_IDS.length >= 15, `the menu offers a set of commands (${exports.MENU_COMMAND_IDS.length})`);
+  for (const id of exports.MENU_COMMAND_IDS) {
     assert.ok(ids.has(id), `${id} is a command the app registers`);
-    assert.ok(icons.has(id), `${id} has a glyph in the row`);
+    assert.ok(icons.has(id), `${id} has a glyph in the menu`);
   }
-  assert.equal(new Set(exports.TOOLBAR_COMMAND_IDS).size, exports.TOOLBAR_COMMAND_IDS.length, "no command twice in the row");
+  assert.equal(new Set(exports.MENU_COMMAND_IDS).size, exports.MENU_COMMAND_IDS.length, "no command twice in the menu");
+});
+
+test("the menu draws its labels and chords from the command list, never its own copy", () => {
+  // The row's label, its hint and its action are one record in `commands.ts`. Two
+  // spellings of one command is how a hint ends up naming a key that does something
+  // else. The menu is presentation: it reads the registry and runs what it finds.
+  assert.match(menu, /MARKDOWN_COMMANDS/);
+  assert.match(menu, /t\(command\.titleKey\)/, "the label is the registry's key, translated at render");
+  assert.match(menu, /command\.keybindings/, "the hint is the registered binding");
+  assert.match(menu, /chordLabel\(/, "and it is spelled the way the app spells a chord");
+  // The menu is the feature's front door, so the master switch closes it.
+  assert.match(menu, /if \(!settings\.enabled\) return null;/);
 });
 
 test("the switches live in Settings, and the editor hears about them", () => {
@@ -182,19 +208,23 @@ test("every command and notice has words in English", () => {
   assert.ok(keys.size >= 30, `the command list is wired (${keys.size} keys checked)`);
 });
 
-test("the Markdown row and the notice style through the palette, not literals", () => {
-  for (const rule of [".markdown-editor-toolbar", ".markdown-toolbar-group", ".markdown-toolbar-button", ".markdown-toolbar-notice"]) {
+test("the Markdown menu's row styles through the family and the palette, not literals", () => {
+  // The strip's rules left with the strip. What remains is one icon row in the file's
+  // header: the app's shared icon-button family with a width of its own, and its card
+  // is the shared `.app-menu` surface every menu in the app wears.
+  for (const rule of [".file-workbench-icon-button", ".markdown-menu-button", ".app-menu"]) {
     assert.ok(css.includes(rule), `${rule} is in the fork sheet`);
   }
-  const block = css.slice(css.indexOf(".markdown-editor-toolbar"), css.indexOf(".markdown-toolbar-notice") + 400);
-  assert.ok(!/#[0-9a-fA-F]{3,6}|rgba?\(/.test(block), "no literal colour in the toolbar rules");
-  assert.match(block, /var\(--border\)/);
-  assert.match(block, /var\(--bg-panel\)/);
+  const at = css.indexOf(".markdown-menu-button {");
+  assert.ok(at > 0, "the menu row has rules of its own");
+  const block = css.slice(at, at + 700);
+  assert.ok(!/#[0-9a-fA-F]{3,6}|rgba?\(/.test(block), "no literal colour in the menu row's rules");
+  assert.ok(!/\.markdown-(editor-)?toolbar/.test(css), "the strip's rules are gone from the sheet with the strip");
 });
 
-test("the settings section and the toolbar are mounted where the app's rules apply", () => {
+test("the settings section and the menu are mounted where the app's rules apply", () => {
   // No raw <select>, no inline style values: the app's own picker and classes.
   assert.ok(!/<select/.test(settingsSection), "form choices go through AppSelect");
-  assert.ok(!/style=\{\{/.test(toolbar), "the toolbar carries no inline styling");
+  assert.ok(!/style=\{\{/.test(menu), "the menu carries no inline styling");
   assert.match(css, /\.settings-markdown-choice \{[\s\S]*\}/);
 });

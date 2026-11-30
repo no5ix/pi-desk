@@ -750,6 +750,9 @@ export const zhCNLocale: LocalePlugin = {
     "files.insertPath": "将路径插入聊天",
     "files.mention": "提及",
     "files.download": "下载文件",
+    "files.save": "保存",
+    "files.saveAs": "另存为",
+    "files.filesHeaderLabel": "文件列表",
     "files.sourceHighlightStops": "语法着色到第 {lines} 行为止，之后的内容是纯文本",
     "files.binary": "二进制",
     "files.binaryNoPreview": "二进制文件，无法预览。下载后打开。",
@@ -2022,6 +2025,7 @@ export const zhCNLocale: LocalePlugin = {
     // Markdown All in One：编辑命令、快捷键与提示文案。工具栏和命令列表用同一批键，
     // 按钮文案不会和对应快捷键的行为脱节。
     "markdown.toolbar": "Markdown",
+    "markdown.menu.title": "Markdown 命令",
     "markdown.command.toggleBold": "加粗",
     "markdown.command.toggleItalic": "斜体",
     "markdown.command.toggleStrikethrough": "删除线",

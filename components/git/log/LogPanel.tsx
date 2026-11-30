@@ -13,6 +13,7 @@ import {
   GitTabs,
   formatFullTime,
   formatLogDate,
+  pointerFrom,
   useGitMenu,
   type GitMenuItem,
   type GitMenuState,
@@ -661,12 +662,17 @@ export function LogPanel({
                 onClick={(event) => selectRow(commit, event)}
                 onDoubleClick={() => onOpenFileAtRevision(commit.hash, "")}
                 // No git menu on right click: the browser's own menu belongs to
-                // the user (Safari: Back, Reload, Inspect…), and a panel that
-                // calls preventDefault takes it away. The row's ⋮ is the git
-                // menu, and that is where the git menu lives.
+                // A right-click on a row is the row's menu: the same list its ⋮
+                // opens, built by the same function, opened under the pointer.
+                // `stopPropagation` keeps the desktop's document-wide native menu
+                // from opening a second menu over it; `preventDefault` says the row
+                // answered the gesture. Selecting the commit is kept: the row under
+                // the pointer is the row the reader is looking at.
                 onContextMenu={(event) => {
+                  event.preventDefault();
                   event.stopPropagation();
                   setSelectedHash(commit.hash);
+                  open(event.currentTarget, commitMenu(commit), pointerFrom(event));
                 }}
               >
                 <span className="git-log-refs">

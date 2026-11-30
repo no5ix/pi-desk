@@ -21,8 +21,16 @@ const cn = await read("lib/i18n/messages/zh-CN.ts");
 const tw = await read("lib/i18n/messages/zh-TW.ts");
 
 await test("the row Git ignores says so, and dims, like the reference explorer", () => {
-  assert.match(explorer, /\{hidden === "ignored" \?\s*\(\s*\n\s*<span className="file-tree-hidden-tag" title=\{t\("files\.hiddenIgnored"\)\}>\{t\("files\.gitExcluded"\)\}<\/span>/,
-    "a marked row carries the note");
+  // The note is a mark now. The words "Git excluded" on every ignored row took 70px
+  // from a narrow column, and the dimmed name plus the glyph already said it; the
+  // sentence stays where it is useful — the tooltip and the accessible name.
+  assert.match(explorer,
+    /hidden === "ignored" \? \(\s*<span\s+className="file-tree-hidden-tag is-icon"\s+title=\{t\("files\.hiddenIgnored"\)\}/,
+    "a marked row carries the mark, with the reason in its tooltip");
+  assert.match(explorer, /aria-label=\{t\("files\.gitExcluded"\)\}/,
+    "and the mark is spoken: its accessible name is the full sentence");
+  assert.doesNotMatch(explorer, /className="file-tree-hidden-tag" title=\{t\("files\.hiddenIgnored"\)\}>\{t\("files\.gitExcluded"\)\}/,
+    "the words no longer occupy the row");
   assert.match(explorer, /const hidden = node\.hidden \?\? parentHidden;/,
     "a row inside an ignored folder inherits the reason");
   assert.match(css, /\.file-tree-hidden-tag \{[\s\S]*?background: var\(--bg-hover\);[\s\S]*?color: var\(--text-dim\);[\s\S]*?font-size: var\(--fs-micro\);/,

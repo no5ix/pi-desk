@@ -30,14 +30,24 @@ test("every listing goes through the cache, and the raw request lives in one pla
 
 test("the tree's refresh asks again; a mount paints from the cache and converges", async () => {
   const explorer = await read("./FileExplorer.tsx");
-  assert.match(explorer, /if \(bumped\) \{[\s\S]*?fetchEntries\(cwd, showHidden, true, \{ deadlineMessage \}\)/,
+  assert.match(explorer,
+    /const promise = bumped\n\s*\? fetchEntries\(cwd, showHidden, true, \{ deadlineMessage: words\(\) \}\)/,
     "a refresh bump — the reader's, a write's, a git event's — is a forced read: the cache window never hides a refresh");
   assert.match(explorer, /const refreshKeys = `\$\{refreshKey\}\|\$\{treeRefreshKey\}`;/,
     "the bump is what tells a refresh from an opening");
-  assert.match(explorer, /fetchEntries\(cwd, showHidden, false, \{ deadlineMessage \}\)\.then\(apply, fail\);/,
+  assert.match(explorer,
+    /: fetchEntries\(cwd, showHidden, false, \{ deadlineMessage: words\(\) \}\)[\s\S]{0,400}if \(cached\) settle\(cached\);/,
     "an opening takes the listing the cache already has: a project, a session, a panel tab, a hidden-switch flip");
-  assert.match(explorer, /void fetchEntries\(cwd, showHidden, true, \{ deadlineMessage \}\)\.then\(apply, \(\) => undefined\);/,
+  assert.match(explorer,
+    /\.then\(\(cached\) => \{[\s\S]{0,300}return fetchEntries\(cwd, showHidden, true, \{ deadlineMessage: words\(\) \}\);/,
     "and asks for a fresh photograph in the same tick, so a folder changed while the tree was closed converges — and the forced read retires the answer that was on its way");
+  // The request itself outlives the effect's own re-run, and an answer for a signature
+  // that has been superseded is dropped: a re-run that cancelled its own fetch and then
+  // reported the signature answered is the file list that showed no files after a reload.
+  assert.match(explorer, /listingRequestRef\.current = \{ signature, promise \};/,
+    "the listing is recorded while it is in flight, for the re-run to attach to");
+  assert.match(explorer, /if \(listingRequestRef\.current\?\.signature !== signature\) return;/,
+    "a superseded answer never paints the tree");
 });
 
 test("a folder's children are prefetched, within a bound", async () => {

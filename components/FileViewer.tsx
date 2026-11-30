@@ -20,7 +20,6 @@ import {
   type IndentSetting,
 } from "@/lib/editor/document-settings";
 import { languageForPath } from "@/lib/editor/language";
-import { MarkdownToolbar } from "./MarkdownToolbar";
 import { isEditableExtension } from "@/lib/editor/language";
 import {
   baseFromStamp,
@@ -63,12 +62,13 @@ import { appNotify } from "@/lib/notification-store";
 import {
   resolveInitialFileDisplayMode,
   resolveInitialWrapLines,
+  type FileViewerCommands,
   type FileViewerDisplayMode as DisplayMode,
   type FileViewerState,
 } from "@/lib/file-viewer-state";
 import { errorMessage } from "@/lib/errors";
 
-export type { FileViewerState } from "@/lib/file-viewer-state";
+export type { FileViewerCommands, FileViewerState } from "@/lib/file-viewer-state";
 
 /**
  * The Markdown preview's renderers, at module scope on purpose.
@@ -230,11 +230,40 @@ interface Props {
   /** The shell's "Save As": native panel, write, tell us whether it happened. */
   onSaveAs?: () => Promise<boolean>;
   /**
+   * What the shell's write is called, in the reader's language.
+   *
+   * A scratch buffer's write opens the OS panel and picks a place, and the word for
+   * that is "Save As". A file the browser picked, on a browser that handed over a
+   * handle, writes that file where it lies, and the word for that is "Save" — a
+   * control that says "Save As" while it overwrites the open file teaches the
+   * reader to fear the control. The shell knows which document this is
+   * (`lib/editor/document-persistence.ts`); the viewer only says the word.
+   */
+  saveLabelKey?: "files.save" | "files.saveAs";
+  /**
    * The document's identity, handed to the editor: its text buffer, its language, its
    * indentation and its scroll position are keyed by this, and the key cannot be the
    * path for a buffer that has none. The shell passes the tab's id.
    */
   documentKey?: string;
+  /**
+   * The tab this document belongs to, for the shell's command registration. The
+   * shell asks for commands by tab, so a hidden editor is never the one that runs
+   * the header's Markdown row.
+   */
+  tabId?: string;
+  /**
+   * The commands this document's editor runs, handed to the shell while it is
+   * mounted and cleared when it unmounts.
+   *
+   * The Markdown menu lives in the file's header — the panel's header row, which
+   * is the shell's — and the editor is ours. The shell cannot reach a Monaco
+   * instance it does not own, and the viewer cannot draw into a row it does not
+   * own, so the viewer publishes what its editor can do and the shell asks for it
+   * by tab. A closed tab leaves no menu behind, and a menu row never runs a
+   * command in an editor nobody is looking at.
+   */
+  onCommands?: (commands: FileViewerCommands | null) => void;
   /**
    * The syntax language the reader chose for this document, over the one its extension
    * implies. It lives on the tab, because the panel shows one document at a time and
@@ -1167,7 +1196,10 @@ export function FileViewer({
   untitled = false,
   untitledName,
   onSaveAs,
+  saveLabelKey,
   documentKey,
+  tabId,
+  onCommands,
   languageOverride,
   onLanguageChange,
   indentOverride,
@@ -1188,6 +1220,8 @@ export function FileViewer({
         onDirtyChange={onDirtyChange}
         onStateChange={onStateChange}
         documentKey={documentKey}
+        tabId={tabId}
+        onCommands={onCommands}
         languageOverride={languageOverride}
         onLanguageChange={onLanguageChange}
         indentOverride={indentOverride}
@@ -1196,6 +1230,7 @@ export function FileViewer({
         untitled
         untitledName={untitledName}
         onSaveAs={onSaveAs}
+        saveLabelKey={saveLabelKey}
       />
     );
   }
@@ -1211,7 +1246,7 @@ export function FileViewer({
   if (isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} tabId={tabId} onCommands={onCommands} saveLabelKey={saveLabelKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} />;
 }
 
 function TextFileViewer({
@@ -1237,7 +1272,10 @@ function TextFileViewer({
   untitled = false,
   untitledName,
   onSaveAs,
+  saveLabelKey,
   documentKey,
+  tabId,
+  onCommands,
   languageOverride,
   onLanguageChange,
   indentOverride,
@@ -1312,9 +1350,6 @@ function TextFileViewer({
   const [saveState, setSaveState] = useState<"clean" | "dirty" | "saving" | "saved" | "conflict" | "error">("clean");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [externalChange, setExternalChange] = useState(false);
-  /** What the last Markdown command had to say, in its own translated words. */
-  const [markdownNotice, setMarkdownNotice] = useState<string | null>(null);
-  const markdownNoticeTimer = useRef<number | null>(null);
   /** The open file's Find widget. ⌘F (or the viewer's key handler) opens it. */
   const [findOpen, setFindOpen] = useState(false);
   const draftRef = useRef<string | null>(null);
@@ -1663,25 +1698,47 @@ function TextFileViewer({
     }
   }, [dirty, setDraftAndDirty]);
 
-  // Cmd/Ctrl+S saves from anywhere in the viewer, including the editor itself
-  // (which binds it too, for a save started inside the buffer).
+  /**
+   * Cmd/Ctrl+S, for the part of the viewer that is not the editor.
+   *
+   * This used to be a `keydown` listener on `window`, in **capture**, in every viewer
+   * the panel keeps mounted. Every mounted document answered the key: Ctrl+S in one
+   * file saved every open file, and asked the OS panel for every scratch buffer in
+   * the strip — and with the editor's own binding added, a press inside a buffer was
+   * answered twice. One gesture has one owner:
+   *
+   *  - the editor owns it while the caret is in a buffer. Monaco's binding is scoped
+   *    to the focused editor, and `onSave` routes it by what the document is
+   *    (`untitled ? saveUntitled() : saveDraft()`);
+   *  - this handler owns it when the keypress is inside **this** viewer and not
+   *    inside an editor — the read view, the toolbar, the status row. It is attached
+   *    to the viewer's own row, so a viewer mounted in a hidden column, and a viewer
+   *    in the other column, are not asked.
+   *
+   * A keypress that arrives through an editor is left to the editor, which has
+   * already answered it.
+   */
+  const saveFromGesture = useCallback((event: KeyboardEvent) => {
+    if (displayModeRef.current !== "edit") return;
+    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest(".monaco-editor")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (untitledRef.current) {
+      void saveUntitled();
+      return;
+    }
+    void saveDraft();
+  }, [saveDraft, saveUntitled]);
+
+  const viewerRowRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (displayMode !== "edit") return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
-      event.preventDefault();
-      event.stopPropagation();
-      // A temp file has no path to save to, so the gesture asks for one: the OS
-      // save panel writes the buffer, and the shell turns the tab into a file.
-      if (untitled) {
-        void saveUntitled();
-        return;
-      }
-      void saveDraft();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [saveDraft, saveUntitled, displayMode, untitled]);
+    const row = viewerRowRef.current;
+    if (!row) return;
+    row.addEventListener("keydown", saveFromGesture);
+    return () => row.removeEventListener("keydown", saveFromGesture);
+  }, [saveFromGesture]);
 
   // The editor saves itself, one second after the typing stops. A Save button in a
   // row of its own asked the reader to press it for every keystroke they made; the
@@ -2323,6 +2380,53 @@ function TextFileViewer({
     [cwd, filePath, sourceSessionId, onOpenFile],
   );
 
+  // The editor's own state, and the shell's command channel, are read here — above
+  // the loading, error and empty returns below. A hook under a `return` is a hook the
+  // first render never calls, and the render after that one is a changed hook order:
+  // React throws, and the blank panel that follows points at nothing. The viewer's
+  // first render is the loading card, so this is not a corner case — it is the opening
+  // of every file.
+  const canEdit = untitled || (!isBinary && !isDeletedDiff && isEditableExtension(filePath));
+
+  /**
+   * Publish this document's commands to the shell, for as long as it is mounted.
+   *
+   * The Markdown menu is a control in the file's header, and the header is the
+   * shell's row; the editor, and the document it holds, are ours. So the viewer
+   * says what its editor can do, keyed by the tab the shell gave it, and takes the
+   * offer back when it unmounts — a closed tab leaves no menu behind.
+   *
+   * `enabled` is the view's state, not the command's: a Markdown buffer that is in
+   * the preview, in a diff, or not editable at all has its commands registered and
+   * the menu put away, because running one there would write into a document the
+   * reader is not editing. The editor handle is read at the moment of the row, so
+   * the command runs in the editor that is on screen and in nobody else's.
+   */
+  const onCommandsRef = useRef(onCommands);
+  useEffect(() => {
+    onCommandsRef.current = onCommands;
+  }, [onCommands]);
+  useEffect(() => {
+    const publish = () => onCommandsRef.current?.({
+      runMarkdown: (id) => {
+        const notice = editorRef.current?.runCommand(id);
+        if (!notice) return;
+        // The command's own words, in the app's voice. Every one of them is a
+        // refusal and a way in (a link needs a URL on the clipboard, a table of
+        // contents has to be created before it can be updated), so the sentence
+        // must be said; it is the strip above the editor that is gone.
+        appNotify.warning({ message: t(notice) });
+      },
+      enabled: isMarkdown && canEdit && effectiveDisplayMode === "edit",
+    });
+    publish();
+    return () => onCommandsRef.current?.(null);
+    // `t` is a dependency: a row's refusal is said in the language the reader reads
+    // in, and a command published before a language change would keep answering in
+    // the language the app left.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabId, documentId, isMarkdown, canEdit, effectiveDisplayMode, t]);
+
   if (loading || (requestedInitialDisplayMode === "diff" && diffLoading && !data)) {
     return (
       <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: "var(--fs-body)" }}>
@@ -2339,16 +2443,10 @@ function TextFileViewer({
     );
   }
 
-  // What the preview's renderers ask the app for. Memoised so the context's
-  // value — and with it the renderers' identity — holds still across the panel's
-  // ticks; a new object every render re-renders the document, and a new
-  // *component type* replaces it. It is a hook, so it sits above the early
-  // return, and it reads the folder from the path it is given.
   if (!data && !isDeletedDiff) return null;
 
   const content = viewerContent;
   const lines = sourceLines;
-  const canEdit = untitled || (!isBinary && !isDeletedDiff && isEditableExtension(filePath));
   const displayModes: DisplayMode[] = untitled
     // A buffer with no path: nothing to read as source, preview, or diff.
     ? ["edit"]
@@ -2364,7 +2462,11 @@ function TextFileViewer({
           ...(canEdit ? ["edit" as const] : []),
         ];
   return (
-    <div className="file-viewer-shell" style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", position: "relative" }}>
+    <div
+      ref={viewerRowRef}
+      className="file-viewer-shell"
+      style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", position: "relative" }}
+    >
       {/* One row, and the theme sheet owns how it looks. The row used to carry an
           inline style — 5px of padding, its own border, its own ink — which fought the
           sheet's one-line height and clipped the 28px controls it contains. */}
@@ -2442,7 +2544,7 @@ function TextFileViewer({
                 </span>
               ) : null}
               <button type="button" className="file-viewer-mode-button" onClick={() => void saveUntitled()}>
-                {t("files.saveAs")}
+                {t(saveLabelKey ?? "files.saveAs")}
               </button>
             </span>
           ) : effectiveDisplayMode === "edit" && (dirty || externalChange || saveState === "conflict" || saveState === "error") ? (
@@ -2681,25 +2783,14 @@ function TextFileViewer({
       >
         {effectiveDisplayMode === "edit" ? (
           <div className="file-editor-host">
-            {isMarkdown ? (
-              <MarkdownToolbar
-                onCommand={(id) => {
-                  const notice = editorRef.current?.runCommand(id);
-                  if (!notice) return;
-                  // The command ran and has something to say (a link needs a URL on
-                  // the clipboard, there is no table here, there is no list to update).
-                  // It is the command's own words, translated, and it leaves.
-                  setMarkdownNotice(notice);
-                  if (markdownNoticeTimer.current !== null) window.clearTimeout(markdownNoticeTimer.current);
-                  markdownNoticeTimer.current = window.setTimeout(() => setMarkdownNotice(null), 4000);
-                }}
-              />
-            ) : null}
-            {markdownNotice ? (
-              <p className="markdown-toolbar-notice" role="status">
-                {t(markdownNotice)}
-              </p>
-            ) : null}
+            {/* The Markdown commands live in the file header's menu
+                (`components/MarkdownMenuButton.tsx`), and this surface carries no
+                row of its own. What a command has to say about a document it
+                cannot do its work in — no table here, no list to renumber, a link
+                that needs a URL on the clipboard — is said on the app's notice
+                shelf, where the app says everything else. A strip above the editor
+                took a line of the document away for a sentence about a change the
+                reader had already seen. */}
             <CodeEditor
               ref={editorRef}
               findOpen={findOpen ? true : undefined}
@@ -2725,7 +2816,14 @@ function TextFileViewer({
                 if (value === (draftRef.current ?? content)) return;
                 setDraftAndDirty(value === content ? null : value);
               }}
-              onSave={() => void saveDraft()}
+              // The editor's own Ctrl+S lands here, and it is the gesture the reader
+              // presses. Monaco answers the key, so a window-level listener never sees
+              // it: the routing has to be in this callback. A document with a path
+              // auto-saves and is saved by the machine; a document the disk does not
+              // know has no machine to save it, and the gesture has to ask the shell for
+              // a place. A Save that answered nothing on a new file — the report this
+              // pins — was `saveDraft()` declining an untitled buffer in silence.
+              onSave={() => void (untitled ? saveUntitled() : saveDraft())}
             />
           </div>
         ) : effectiveDisplayMode === "diff" && compareFailed ? (

@@ -60,19 +60,27 @@ await test("4. the tab is Stash, in all three languages", () => {
   assert.match(commitPanel, /\{ id: "shelf", label: t\("git\.tabShelf"\) \}/, "the tab is labelled from i18n");
 });
 
-await test("6. a row's right click belongs to the browser", () => {
-  // No `preventDefault` in a row's context menu: the browser's menu (Back,
-  // Reload, Inspect…) is the user's, and the row's ⋮ is the git menu.
-  for (const [file, source] of [["LogPanel.tsx", logPanel], ["BranchSidebar.tsx", sidebar]]) {
-    const handlers = source.match(/onContextMenu=\{[\s\S]*?\}\}/g) ?? [];
+await test("6. a row's right click opens the row’s own menu", () => {
+  // The row answers the gesture with the app's menu — the same list the row's ⋮
+  // opens, built by the same function, opened under the pointer. `preventDefault`
+  // is the answer (the browser's menu is not asked for), and `stopPropagation`
+  // keeps the desktop's document-wide native menu from opening a second menu on top
+  // of it. Rows that swallowed the right-click and opened nothing were the report.
+  const panels = [["LogPanel.tsx", logPanel], ["BranchSidebar.tsx", sidebar], ["CommitPanel.tsx", commitPanel]];
+  for (const [file, source] of panels) {
+    const handlers = source.match(/onContextMenu=\{[\s\S]*?\n\s*\}\}/g) ?? [];
     assert.ok(handlers.length > 0, `${file} answers right click`);
     for (const handler of handlers) {
-      assert.ok(!handler.includes("preventDefault"), `${file}: a row's right click does not take the browser's menu away`);
+      assert.ok(handler.includes("preventDefault"), `${file}: a row's right click is answered, not swallowed`);
+      assert.ok(handler.includes("open(") || handler.includes("onMenu("), `${file}: the handler opens a menu`);
     }
   }
-  // The kebab's handler carries a point beside the anchor now (a mouse opens the menu
-  // under the pointer, a keyboard keeps the row's edge). What this line keeps is the
-  // rule: the row's ⋮ is the git menu, while the right click stays the browser's.
+  assert.match(sidebar, /open\(event\.currentTarget, tagMenu\(/, "the tag row opens the tag's menu");
+  assert.match(sidebar, /onMenu\(event\.currentTarget, pointerFrom\(event\)\)/, "the branch row opens the branch's menu");
+  assert.match(logPanel, /open\(event\.currentTarget, commitMenu\(commit\), pointerFrom\(event\)\)/, "the commit row opens the commit's menu");
+  assert.match(commitPanel, /open\(event\.currentTarget, fileMenu\(file\)/, "the change row opens the file's menu");
+  // The ⋮ is the same door: it keeps opening the very same list, for a reader who
+  // finds it by eye instead of by gesture.
   assert.match(sidebar, /onOpen=\{\(anchor, _items, point\) => onMenu\(anchor, point\)\}/,
     "the branch row's ⋮ still opens the git menu");
   assert.match(logPanel, /GitRowMenuButton/, "the commit row's ⋮ still opens the git menu");

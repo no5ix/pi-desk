@@ -2161,8 +2161,6 @@ html.dark .conversation-navigator-preview {
 }
 
 
-
-
 /* --------------------------------------------------------------------------
    File workbench polish.
 
@@ -2173,20 +2171,14 @@ html.dark .conversation-navigator-preview {
    -------------------------------------------------------------------------- */
 
 
-
-
 .file-workbench-breadcrumb > span:first-child {
   color: var(--text-muted);
 }
 
 
-
-
-
 .file-add-menu button:hover:not(:disabled) {
   background: var(--bg-hover) !important;
 }
-
 
 
 .context-panel-files-toolbar::after {
@@ -2200,28 +2192,9 @@ html.dark .conversation-navigator-preview {
   pointer-events: none;
 }
 
-.context-panel-file-filter-wrap {
-  display: flex;
-  min-width: 0;
-  flex: 1 1 auto;
-  align-items: center;
-  height: var(--control-h-md);
-}
-
-
-.context-panel-file-filter:focus {
-  border-color: color-mix(in srgb, var(--text-muted) 55%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text-muted) 10%, transparent);
-}
-
-
-
 .file-viewer-meta {
   font-size: var(--fs-small);
 }
-
-
-
 
 
 /* The panel's way in is the topbar's own `.main-file-toggle` at every width, phone
@@ -4069,7 +4042,6 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 
 
 .app-topbar-title > small {
@@ -6890,7 +6862,6 @@ html.dark {
 }
 
 
-
   /* The chip in the row under the card is a chip, not a control: the phone's row is a
      line of text above the composer, and 32px would make it a second card. */
   .composer-context-row .chat-project-context {
@@ -8302,7 +8273,6 @@ html.dark {
 }
 
 
-
 .file-add-menu {
   position: absolute;
   z-index: 700;
@@ -8311,8 +8281,6 @@ html.dark {
   top: calc(100% + 7px);
   left: -4px;
 }
-
-
 
 
 .file-add-menu button {
@@ -8354,13 +8322,10 @@ html.dark {
 }
 
 
-
-
 .file-workbench-breadcrumb > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
 
 
 .file-workbench-breadcrumb-chevron {
@@ -8468,16 +8433,6 @@ html.dark {
   color: var(--accent);
 }
 
-
-
-.context-panel-file-filter::placeholder {
-  color: var(--text-dim);
-}
-
-.context-panel-file-filter:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
-}
 
 .context-browser-panel {
   display: flex;
@@ -8871,7 +8826,6 @@ html.dark {
   justify-content: center;
   gap: 4px;
 }
-
 
 
 .file-viewer-mode-button:hover:not([aria-pressed="true"]) {
@@ -9805,46 +9759,18 @@ span.linenumber,
   pointer-events: none;
 }
 
-.context-panel-file-filter-wrap {
-  display: flex;
-  min-width: 0;
-  flex: 1 1 auto;
-  align-items: center;
-  height: var(--control-h-md);
+/* The File List's own name, at the head of the row of controls. The row used to
+   open with a field that filtered nothing, so it carried a control and no name;
+   the label leads and the controls keep the row's right edge. */
+.context-panel-files-toolbar-title {
+  flex: 0 0 auto;
+  margin-right: auto;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
-
-
-.context-panel-file-filter {
-  box-shadow: none;
-  width: 100%;
-  min-width: 0;
-  color: var(--text);
-  font: inherit;
-  font-weight: var(--fw-regular);
-  letter-spacing: normal;
-  text-transform: none;
-  height: var(--control-h-md);
-  padding: 0 10px;
-  border: var(--hairline) solid var(--separator);
-  border-radius: var(--radius-md);
-  background: var(--surface-muted);
-  outline: none !important;
-  font-size: var(--fs-body);
-  transition: border-color var(--dur-fast) var(--ease-native), background var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
-}
-
-.context-panel-file-filter::placeholder {
-  color: var(--text-dim);
-}
-
-.context-panel-file-filter:focus,
-.context-panel-file-filter:focus-visible {
-  border-color: var(--accent-border);
-  background: var(--surface);
-  outline: none !important;
-  box-shadow: none !important;
-}
-
 
 .file-viewer-toolbar {
   display: flex;
@@ -11693,7 +11619,6 @@ html.native-desktop :is(
   opacity: 0.45;
   cursor: not-allowed;
 }
-
 
 
 /* Small controls in the sidebar and topbar whose hover used to be set from JS. */
@@ -17710,72 +17635,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-height: 0;
 }
 
-/* The Markdown toolbar: the commands a Markdown buffer has, in the row above the
-   editor. A command the reader cannot see is a command that does not exist, and
-   the app's palette is not one keystroke away the way VS Code's is. Same surface,
-   ink and affordance as the file viewer's own toolbar row: the icons are the
-   editor's chrome, not the chat's. The row wraps — a narrow right panel gets a
-   second line, never a clipped glyph. */
-.markdown-editor-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  flex: 0 0 auto;
-  padding: 4px 8px;
-  border-bottom: var(--hairline) solid var(--border);
-  background: var(--bg-panel);
-}
-
-.markdown-toolbar-group {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.markdown-toolbar-group + .markdown-toolbar-group {
-  margin-left: 4px;
-  padding-left: 7px;
-  border-left: var(--hairline) solid var(--border);
-}
-
-.markdown-toolbar-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.markdown-toolbar-button:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-
-.markdown-toolbar-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-/* What the last command had to say (a link needs a URL, there is no table here).
-   A strip of the toolbar's own surface, so it reads as the row's answer. */
-.markdown-toolbar-notice {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 6px 10px;
-  font-size: var(--fs-caption);
-  line-height: 1.4;
-  color: var(--text-muted);
-  background: var(--bg-panel);
-  border-bottom: var(--hairline) solid var(--border);
-}
-
 /* Monaco's find widget: the row's buttons are boxes Monaco sizes by hand, and its
    close glyph sat low in the row. Flex the box, and the glyph is on the line. */
 .code-editor-monaco .monaco-editor .find-widget > .button {
@@ -19535,4 +19394,86 @@ button.workspace-search-file-head:hover {
 
 .editor-revealed-line {
   animation: reveal-line-flash var(--reveal-flash) ease-out;
+}
+
+/* ── the panel's tab strip: the view tab and the unsaved mark ──────────────
+   (fork: the strip carries one app-owned row — the Git view — beside the
+   documents, and every document tab wears the unsaved mark in the same slot) */
+
+/* The mark's slot is always there.
+ *
+ * The dot used to be mounted only while a buffer was dirty, so the tab's label
+ * jumped 7px at the first keystroke and again at Save. The tab is what the reader
+ * is looking at while they type; a clean tab keeps the space, and the mark's own
+ * state is ink. The element is one span, and `is-dirty` / `is-clean` is the whole
+ * difference — no second layout, and nothing to move when the state changes.
+ */
+.file-tab-dirty.is-dirty {
+  background: currentColor;
+}
+
+.file-tab-dirty.is-clean {
+  background: transparent;
+}
+
+/* The Git view's row.
+ *
+ * It is not a document: it has no name to read, no dot to wear, and the app closes
+ * it. So it is drawn as what it is — the label is the view's, in the strip's
+ * secondary ink, and the row is not a drag handle (a pinned row that answered a
+ * drag would record a place the app overwrites the next time the view opens).
+ */
+.file-tab--git {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.file-tab--git.is-active {
+  color: var(--text);
+}
+
+.file-tab[data-pinned="true"] {
+  cursor: default;
+}
+
+/* The Markdown menu's button, in the header's icon-button family.
+ *
+ * The family gives one 16px glyph in a 28px box. This button carries the Markdown
+ * mark and the chevron that says a card is coming, so the box takes the width the
+ * two glyphs need and the glyphs keep the sizes that read at 28px high: the mark
+ * beside a chevron, not two of anything.
+ */
+.markdown-menu-button {
+  width: auto;
+  padding: 0 6px;
+  gap: 1px;
+}
+
+.markdown-menu-button > svg:first-child {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+}
+
+.markdown-menu-button > svg:last-child {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+  opacity: 0.7;
+}
+
+/* The note on a row Git ignores, at the row's right edge: the mark, not the words.
+ *
+ * The words "Git excluded" on every ignored row took 70px from the name — the
+ * column is narrow and the name is the reason the row is there. The mark is read
+ * with the row's own name and keeps its full sentence in the accessible name and
+ * the tooltip, so the fact is still spoken; only the width it occupied is gone.
+ */
+.file-tree-hidden-tag.is-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: none;
+  color: var(--text-dim);
 }

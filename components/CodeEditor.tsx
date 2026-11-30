@@ -289,10 +289,24 @@ function applyIndentToModel(
   model.updateOptions({ detectIndentation: true } as never);
 }
 
-/** Languages whose grammar this page has registered — a Monaco module, or one of
- *  the app's grammars. Monaco keeps a registration for the page, so each id is
- *  registered once and a second file of the same language costs nothing. */
-const loadedLanguages = new Set<string>();
+/**
+ * The grammars this page has asked Monaco for, as the **request**, not the flag.
+ *
+ * A `Set` of ids marked a language registered the moment the request started, so a
+ * second editor asking for the same language was told "done" while the first
+ * import was still in the air, created its model on a language Monaco did not know
+ * yet, and painted it in flat ink — the report that a file "sometimes opens without
+ * syntax highlighting until the page is reloaded". A `Map` of id → promise is the
+ * same memory with the honest shape: every editor asking for one language awaits
+ * the one registration, and the grammar is registered before any model is told to
+ * use it.
+ *
+ * A registration that fails leaves no mark behind: the entry is dropped, so the
+ * next editor asks again, and the promise still resolves — a file whose grammar
+ * cannot load is a file in the editor's default ink, never an editor that never
+ * loads.
+ */
+const languageRegistrations = new Map<string, Promise<void>>();
 
 /**
  * Teach Monaco one of this app's grammars.
@@ -326,32 +340,38 @@ async function registerAppGrammarForLanguage(grammar: AppGrammar): Promise<void>
   );
 }
 
-async function loadLanguageTokenizer(language: string): Promise<void> {
-  if (loadedLanguages.has(language)) return;
+async function registerLanguageTokenizer(language: string): Promise<void> {
   const grammar = appGrammarFor(language);
   if (grammar) {
-    loadedLanguages.add(language);
-    await registerAppGrammarForLanguage(grammar).catch(() => {
-      loadedLanguages.delete(language);
-    });
+    await registerAppGrammarForLanguage(grammar);
     return;
   }
   const load = LANGUAGE_LOADERS[language];
   if (load) {
-    loadedLanguages.add(language);
     // A tokenizer that fails to load leaves the file in the editor's default ink,
     // which is what a plain text file looks like today.
-    await load().catch(() => {
-      loadedLanguages.delete(language);
-    });
+    await load();
     return;
   }
   if (LANGUAGES_WITHOUT_TOKENIZER.has(language)) return;
   // An id this map does not know: the whole set, as before. The map covers every
   // language `lib/editor/language.ts` names and Monaco ships a tokenizer for, so
   // this is the path a hand-added extension takes, not the everyday one.
-  loadedLanguages.add(language);
   await import("monaco-editor/esm/vs/basic-languages/monaco.contribution");
+}
+
+/** Await the one registration this page has for `language`, started on demand. */
+function loadLanguageTokenizer(language: string): Promise<void> {
+  const running = languageRegistrations.get(language);
+  if (running) return running;
+  // The promise is recorded first, and its own cleanup compares the map against
+  // the promise it was handed: a failure leaves nothing marked, so the next editor
+  // of this language asks again instead of trusting a registration that never ran.
+  const request = registerLanguageTokenizer(language).catch(() => {
+    if (languageRegistrations.get(language) === request) languageRegistrations.delete(language);
+  });
+  languageRegistrations.set(language, request);
+  return request;
 }
 
 function loadMonaco(language: string): Promise<MonacoModule> {

@@ -107,10 +107,23 @@ test("the languages with no grammar at all are named, not guessed", () => {
 });
 
 test("the whole set is the fallback, never the opening", () => {
-  const loader = source.slice(source.indexOf("async function loadLanguageTokenizer"), source.indexOf("function loadMonaco("));
+  // The registration is keyed per language and shared. Two editors of one language used
+  // to await two registrations at the same time, and a record that stored only success
+  // marked a grammar that had failed as registered: the file stayed in the editor's
+  // default ink for the whole page, and a reload was the only cure.
+  assert.match(source, /const languageRegistrations = new Map<string, Promise<void>>\(\);/,
+    "one registration per language, awaited by everyone who asks for it");
+  const at = source.indexOf("async function registerLanguageTokenizer");
+  const loader = source.slice(at, source.indexOf("function loadMonaco("));
+  assert.ok(loader.length > 300, "the registration's body is in the file");
   assert.match(loader, /const grammar = appGrammarFor\(language\);/, "a language the app tokenizes is registered first");
-  assert.match(loader, /await registerAppGrammarForLanguage\(grammar\)\.catch\(/,
-    "a grammar that fails to register leaves the file readable, and is tried again");
+  assert.match(loader, /await registerAppGrammarForLanguage\(grammar\);/, "the app's own grammar, awaited");
+  // A grammar that fails leaves the file readable, and the next editor tries again: the
+  // failure is caught where the registration is keyed, and the key goes with it.
+  assert.match(source, /const request = registerLanguageTokenizer\(language\)\.catch\(\(\) => \{/,
+    "a registration that fails is caught, so the editor still opens the file");
+  assert.match(source, /if \(languageRegistrations\.get\(language\) === request\) languageRegistrations\.delete\(language\);/,
+    "and it is forgotten, so the next editor of that language asks again");
   assert.match(loader, /const load = LANGUAGE_LOADERS\[language\];/, "the file's language first");
   assert.match(loader, /if \(LANGUAGES_WITHOUT_TOKENIZER\.has\(language\)\) return;/, "a language with no tokenizer asks for nothing");
   assert.match(loader, /await import\("monaco-editor\/esm\/vs\/basic-languages\/monaco\.contribution"\);/,
@@ -129,7 +142,15 @@ test("the whole set is the fallback, never the opening", () => {
   assert.match(gate, /!INTERNAL_LANGUAGE_IDS\.has\(id\)/,
     "the gate hides the registration ids — `inm`, `scm` and the rest are not modes a reader picks");
   assert.match(source, /monaco = await loadMonaco\(language\);/, "the editor is created with the file's language");
-  assert.match(loader, /await load\(\)\.catch\(/, "a tokenizer that fails to load leaves the file readable, and is tried again");
+  // The catch moved from inside the loader to the key the registration is stored under,
+  // and that is the stronger shape: every failure path — the app's grammar, a language
+  // module, the whole set — is covered by the one catch, the promise it produces is the
+  // one every editor of that language awaits, and the key is dropped so the next editor
+  // asks again.
+  assert.match(source, /const request = registerLanguageTokenizer\(language\)\.catch\(\(\) => \{[\s\S]{0,220}languageRegistrations\.delete\(language\);/,
+    "a tokenizer that fails to load leaves the file readable, and is tried again");
+  assert.match(source, /return monacoPromise\.then\(\(monaco\) => loadLanguageTokenizer\(language\)\.then\(\(\) => monaco\)\);/,
+    "and a tokenizer's failure never takes the editor down: the chain answers with Monaco");
 });
 
 test("the contributions and the tokenizer arrive together, not in a queue", () => {

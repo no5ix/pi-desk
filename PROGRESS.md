@@ -4288,3 +4288,148 @@ ending at `Runtime Canceled` + `unhandledRejection: Canceled: Canceled` with
   numbers belong in the list above).
 - A conflicted merge end to end on a scratch repo at each level (`lib/git/tests/git-service-ai-merge.test.ts`
   covers the git side; the session prompt is checked in `lib/ai-merge.test.mjs`).
+
+---
+
+# PROGRESS — the panel's file list, its editors, and what Save may promise
+
+Branch `wt/bg-file-scroll` from `ae66b10f` (`test-merge/test-merge-pi-desk-main`). Eight reports,
+one surface: the right panel's file list and its editors.
+
+## The file list that showed nothing after a reload
+
+The tree's root listing sat in an effect that named `t` in its dependency list and cancelled the
+request it was tearing down. `useI18n` starts on the default locale and moves when the app's language
+is applied — after the first paint — so on every reload the effect re-ran in the middle of its own
+fetch, and its `!needsPanelRead(...)` guard answered "already listed" for the signature its cleanup
+had just cancelled. The tree stayed at its skeleton: the report that the list "sometimes shows no
+files". A development double mount is the same shape.
+
+The request now lives in `listingRequestRef` — `{ signature, promise }` — and a re-run for the
+signature it already asked for **attaches to the answer on its way** instead of cancelling it; the
+words are read through `translateRef`, so a locale is not a reason to re-list; and only the newest
+signature may paint, so a folder, a switch, or a refresh bump that has been superseded is dropped.
+`components/FileExplorer.tsx`.
+
+## The project's own row
+
+The tree opened at the folder's *contents*, so `/Users/me/auto-toc` started at `.pi` with nothing
+saying which project the rows were, and the folder had no row to click, rename, refresh, right-click
+or open a menu on. A synthetic `projectRootNode` (name from `getFileName(cwd)`, `fullPath` the
+current `cwd`) sits at the top, is open from the first paint, and is a **managed** row: its children
+are the listing the tree already has, so the root is never listed a second time. The row carries
+`data-root`, the `file-tree-root-row` class and `aria-expanded`.
+
+## The header's filter box that filtered nothing
+
+`fileExplorerQuery` fed a piece of state no listing read; the list grew no shorter as it was typed
+in. The box is gone. The row names the list (`files.filesHeaderLabel`) and carries one icon that
+opens the tree's own search, which does filter, plus the workspace's content search. The dead CSS
+blocks went with it. The "Git excluded" tag is an icon with the reason in its tooltip and accessible
+name, so the row keeps its width.
+
+## Right-click
+
+A right-click on a file row opens the app's own row menu — the same list the row's `⋮` builds, at the
+pointer, `preventDefault` + `stopPropagation` so the browser's and the desktop shell's menu stay
+shut. Renaming and creation rows, and the `⋮` itself, leave the pointer alone (one menu per row). The
+Git view's branch, tag and commit rows do the same with their existing menus, through one
+`pointerFrom(event)`; `CommitPanel` already answered the gesture.
+
+## What Save may promise
+
+`kind: "untitled"` plus `browserPicked` cannot say what a Save does: a picked file has a name and
+bytes and, on Safari and Firefox, no way to write them back. `lib/editor/document-persistence.ts`
+names the five shapes (`workspace-file`, `native-file`, `browser-file-handle`,
+`browser-file-readonly`, `scratch`) and answers the three questions the interface asks —
+`writesThroughShell`, `needsSaveTarget`, `persistencePathNoteKey` — from the shape, not from a label.
+The word on the control is that rule: "Save" only where the app can write where the document lies,
+"Save As…" where it must ask for a place. A handle is a per-page grant, so it is never written to the
+panel record; a restored document comes back dirty, because its words exist only in the record.
+
+The panel record gained `documentTabs` (bounded, `untitled:<uuid>` ids only, text capped on the way
+in and out), so a scratch buffer and a browser-picked file survive a reload with their words, their
+label, their mode, their order and the active tab.
+
+## Ctrl+S had three owners
+
+Every mounted viewer listened on `window` **in the capture phase** and called its own save, so the
+gesture hit the focused editor first and every other mounted panel after it, and one of those was
+`saveDraft()`, which declines an untitled buffer — the Save that answered nothing on a new file. The
+listeners are gone. Monaco owns the key inside its own node (`onSave`, routed by
+`untitled ? saveUntitled : saveDraft`); the viewer's row owns it outside the editor. The picked
+file's Save goes to the shell's handle save, and the native Save is untouched.
+
+## The Markdown commands, and Enter under a list
+
+Fifteen buttons in a strip cost the document a line, and the same commands were already on the keys.
+`components/MarkdownMenuButton.tsx` is one icon row in the file's header, a menu of the registry's
+own rows (`MARKDOWN_COMMANDS` supplies label, glyph, chord and id, so a row cannot drift from a
+binding), mounted from the shell for the document on screen: the viewer publishes its commands keyed
+by tab and takes them back on unmount (`FileViewerCommands`), and a buffer in the preview, in a diff,
+or not editable offers no menu. A command's refusal — no table, no list to renumber, a link that
+needs a URL on the clipboard — is said on the app's notice shelf; the strip above the editor that
+took the document's line is gone.
+
+Enter inside a list item is the layer's and stays its own. Enter after indented prose was the
+editor's, and the editor's Markdown auto-indent pulls an unmarked continuation back to the
+item's content column, which is how nested prose ended up at the margin. `paragraphContinuation`
+copies the current line's leading whitespace once and hands the paragraph over at the margin.
+
+## Tabs, and the colouring race
+
+The unsaved dot is a slot that is always there, transparent when clean: the first keystroke no longer
+shoves every tab beside it. The Git view's row is pinned — not draggable, not a drop target, and the
+row that is showing closes the view when pressed (`lib/panel-tab-order.ts` refuses a drag involving
+a pinned id, `components/AppShell.tsx` passes the set). Monaco's tokenizer registration is keyed by
+a per-language promise (`languageRegistrations`), and a failed registration is deleted so the next
+editor retries.
+
+## The crash behind all of it
+
+The command-publish hooks landed under the viewer's loading, error and empty returns. The viewer's
+first render **is** the loading card, so every file open was "Rendered more hooks than during the
+previous render" (React #310) and a blank panel that blamed nothing. The hooks now sit above the
+returns, and a source assertion in `components/panel-file-workflow.test.mjs` pins the order.
+
+## Verification (Node v24.22.1)
+
+- `node --experimental-strip-types --test` over the eight suites this work touches
+  (`components/panel-file-workflow`, `AppShell.panel-body-kinds`, `file-tab-state`,
+  `lib/editor/document-persistence`, `lib/panel-workspace`, `lib/panel-tab-order`,
+  `lib/editor/markdown/lists`, `components/git/panel-reports`) → **126 pass / 0 fail**.
+- New suites: `lib/editor/document-persistence.test.mjs` (8), extended `lib/panel-workspace.test.mjs`
+  (10), extended `lib/panel-tab-order.test.mjs` (6), extended `lib/editor/markdown/lists.test.mjs`
+  (59), `components/panel-file-workflow.test.mjs` (14, source wiring), and the i18n key sweep
+  (`node --experimental-strip-types --test lib/i18n/*.test.mjs` → 14 pass).
+- Chromium, built fixtures: `e2e/file-list-restore.mjs` (root row, marks, menus, reload, cache),
+  `e2e/file-save-lifecycle.mjs` (scratch / picked / path, Ctrl+S, no silent write),
+  `e2e/markdown-commands.mjs` (the header menu and every key), `e2e/editor-document.mjs`,
+  `e2e/editor-undo.mjs`, `e2e/editor-find.mjs`, `e2e/markdown-editor-ink.mjs`, `e2e/git-tab.mjs` —
+  all pass, and pass again after the hook-order fix.
+- `node_modules/.bin/tsc --noEmit` → clean. `npm run lint` → **0 errors / 65 warnings**, none in a
+  file this task touched. `npm run build` → **exit 0**.
+- The full unit suite on the final tree: **787 files, 6 555 tests, 40 failing titles.** Two files are
+  excluded and both are measured, not assumed: `app/api/background-tasks/running/route.test.mjs` is
+  red and never exits at the base (its expectation is the running frame from before the frame grew
+  `cwd`), and `app/api/files/watch-all-route.test.mjs` passes alone and occupies a worker forever
+  under suite load (see `BLOCKERS.md`). The runner is `npm test`'s own command with
+  `--test-timeout=180000` added, because the app's script runs with `--test-timeout=0` and a file that
+  will not exit stops the run behind it.
+- Of those 40, **37 are the family this repository already lists as red at the head of the branch** —
+  the `ChatInput.*` composer-shape guards, `CostRouting.wiring`, `ModelSelector`,
+  `lib/composer-panel-placement`, `usePopTransition`, `SideChatIcon`, `MobilePwaLayout`,
+  `SessionSidebar.project-row`, `SessionSidebar.test`. The other **3** (`lib/next-config`,
+  `lib/terminal-focus`, `components/DirectoryPicker`) were run in a clean detached checkout of
+  `ae66b10f` and fail there with the same assertions, so they are the base's, not this branch's.
+  **No failing test names a file this task changed** — the panel, the viewer, the tree, the tabs, the
+  Markdown layer, the Git rows, the panel record and the i18n packs are green (342/342 across those
+  suites run directly).
+
+## Not verified
+
+- The desktop shell's native right-click menu (Tauri context menu) over the browser's: the web build
+  answers the gesture; the Rust path is not exercised by these suites.
+- A picked file writing back in Safari and Firefox — those browsers give the app bytes and a name
+  and no handle, so the code path is the read-only one, and the read-only label is what the E2E
+  asserts.

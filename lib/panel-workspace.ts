@@ -1,3 +1,4 @@
+import type { DocumentPersistence } from "./editor/document-persistence.ts";
 import type { PersistedEditorGroup } from "./editor-groups.ts";
 import type { FileViewerDisplayMode } from "./file-viewer-state.ts";
 
@@ -31,6 +32,13 @@ export const PANEL_GIT_TAB_ID = "git:panel";
 
 export const MAX_PANEL_FILE_TABS = 60;
 export const MAX_PANEL_TERMINALS = 8;
+/**
+ * A pathless document is the record's own responsibility: it has no file to read
+ * back, so its text is written here. Twelve of them, and a text cap per document,
+ * keep the record inside what a browser lets an app keep.
+ */
+export const MAX_PANEL_DOCUMENT_TABS = 12;
+export const MAX_PANEL_DOCUMENT_TEXT = 200_000;
 
 /** One tab of the panel's tab strip that names a file on disk. */
 export interface PersistedPanelFileTab {
@@ -60,6 +68,30 @@ export interface PersistedPanelFileTab {
 }
 
 /**
+ * A document the disk does not know: a scratch buffer (`Untitled-1`), or a file
+ * picked on this device in the browser, which reports a name and bytes and no path.
+ *
+ * A file tab is a pointer — the record names a path, and the reopened tab reads the
+ * bytes from disk. A pathless document has nothing to read back, so the record
+ * carries the text, and a reload is the difference between a draft that outlived the
+ * tab and a draft that never existed.
+ *
+ * `persistence` says what a Save may promise (see `lib/editor/document-persistence`).
+ * A browser's live write handle is **not** recorded: it is a grant to one tab in one
+ * page, and writing it to a device's storage would be writing a key the user handed
+ * to a tab. So a handle-backed document comes back as a read-only document and its
+ * Save opens the panel again — the honest answer, and the one the browser allows.
+ */
+export interface PersistedPanelDocumentTab {
+  /** The shell's id for the tab, so the record and the live tabs agree. */
+  id: string;
+  label: string;
+  /** The buffer. The document has no file, so this is its file. */
+  text: string;
+  persistence: DocumentPersistence;
+}
+
+/**
  * One of the panel's shells. The id is kept so the record and the live tabs agree;
  * the pty itself is the server's and does not survive a reload, which is why the
  * restored tab says so (`components/TerminalPanel.tsx`).
@@ -82,6 +114,8 @@ export interface PanelWorkspace {
   /** The strip's drag order. */
   tabOrder: string[];
   fileTabs: PersistedPanelFileTab[];
+  /** The documents with no path, in the order the strip lists them. */
+  documentTabs: PersistedPanelDocumentTab[];
   terminalTabs: PersistedPanelTerminalTab[];
   /** The panel's columns (`lib/editor-groups.ts`). */
   groups: PersistedEditorGroup[];
@@ -98,6 +132,7 @@ export const EMPTY_PANEL_WORKSPACE: PanelWorkspace = {
   activeTabId: null,
   tabOrder: [],
   fileTabs: [],
+  documentTabs: [],
   terminalTabs: [],
   groups: [],
   activeGroupId: "",
@@ -180,6 +215,54 @@ function readFileTabs(value: unknown): PersistedPanelFileTab[] {
   return tabs;
 }
 
+const PERSISTED_DOCUMENT_KINDS: readonly DocumentPersistence[] = [
+  "scratch",
+  "browser-file-readonly",
+  "browser-file-handle",
+];
+
+/** The shell's own ids for pathless documents — see `nextUntitledDocumentId`. */
+const PANEL_DOCUMENT_TAB_ID = /^untitled:[A-Za-z0-9-]{1,64}$/;
+
+/**
+ * The pathless documents, made safe.
+ *
+ * A tab id is the shell's own `untitled:*` shape; a record that names a tab the
+ * shell cannot rebuild is dropped, because a restored tab whose id nobody owns is a
+ * tab no control can close. The text is capped per document and per record: a
+ * document of twenty megabytes is not a draft, and a record that cannot be written
+ * loses every other tab in the panel with it.
+ */
+function readDocumentTabs(value: unknown): PersistedPanelDocumentTab[] {
+  if (!Array.isArray(value)) return [];
+  const tabs: PersistedPanelDocumentTab[] = [];
+  let budget = MAX_PANEL_DOCUMENT_TEXT * MAX_PANEL_DOCUMENT_TABS;
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const record = raw as Record<string, unknown>;
+    const id = typeof record.id === "string" && PANEL_DOCUMENT_TAB_ID.test(record.id)
+      ? record.id
+      : null;
+    const label = typeof record.label === "string" && record.label.trim()
+      ? record.label.trim()
+      : null;
+    const text = typeof record.text === "string" ? record.text : null;
+    // A workspace file, a native file, a path: none of those is a pathless document,
+    // and a record that claims one of them is a record of something the disk owns.
+    const persistence = PERSISTED_DOCUMENT_KINDS.includes(record.persistence as DocumentPersistence)
+      ? (record.persistence as DocumentPersistence)
+      : null;
+    if (!id || !label || text === null || persistence === null) continue;
+    const room = Math.min(text.length, MAX_PANEL_DOCUMENT_TEXT, budget);
+    if (text.length > 0 && room <= 0) break;
+    if (tabs.some((existing) => existing.id === id)) continue;
+    tabs.push({ id, label, text: text.slice(0, room), persistence });
+    budget -= room;
+    if (tabs.length >= MAX_PANEL_DOCUMENT_TABS) break;
+  }
+  return tabs;
+}
+
 /** Shells are one per folder, the same rule the shell's own restore has always used. */
 function readTerminalTabs(value: unknown): PersistedPanelTerminalTab[] {
   if (!Array.isArray(value)) return [];
@@ -234,6 +317,7 @@ export function readPanelWorkspace(raw: string | null | undefined): PanelWorkspa
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const record = parsed as Record<string, unknown>;
   const fileTabs = readFileTabs(record.fileTabs);
+  const documentTabs = readDocumentTabs(record.documentTabs);
   const terminalTabs = readTerminalTabs(record.terminalTabs);
   const workspace: PanelWorkspace = {
     open: readBool(record.open, false),
@@ -246,6 +330,7 @@ export function readPanelWorkspace(raw: string | null | undefined): PanelWorkspa
       : null,
     tabOrder: readStringList(record.tabOrder, MAX_PANEL_FILE_TABS + MAX_PANEL_TERMINALS),
     fileTabs,
+    documentTabs,
     terminalTabs,
     groups: readGroups(record.groups),
     activeGroupId: typeof record.activeGroupId === "string" ? record.activeGroupId : "",
@@ -254,6 +339,7 @@ export function readPanelWorkspace(raw: string | null | undefined): PanelWorkspa
   workspace.activeTabId = panelActiveTabId(workspace);
   const restored = new Set([
     ...fileTabs.map(panelFileTabId),
+    ...documentTabs.map((tab) => tab.id),
     ...terminalTabs.map((tab) => tab.id),
     ...(workspace.gitOpen ? [PANEL_GIT_TAB_ID] : []),
   ]);
@@ -264,19 +350,26 @@ export function readPanelWorkspace(raw: string | null | undefined): PanelWorkspa
 /**
  * The strip's active tab, as the restored panel can honour it.
  *
- * An artifact, a side chat, or an untitled buffer is not in the record — those are
- * the conversation's, and they come back on their own. So an active tab naming one
- * of them is dropped here, and the panel opens on the last file, then a shell, then
- * the Git view: what the reader can actually see again.
+ * An artifact or a side chat is not in the record — those are the conversation's,
+ * and they come back on their own. So an active tab naming one of them is dropped
+ * here, and the panel opens on the last file, then a draft, then a shell, then the
+ * Git view: what the reader can actually see again.
+ *
+ * A pathless document **is** in the record, text and all, and it is the one thing a
+ * reload used to throw away: a buffer with no path has nowhere else to live, so the
+ * draft the reader was writing was gone at the refresh.
  */
 export function panelActiveTabId(workspace: PanelWorkspace): string | null {
   const active = workspace.activeTabId;
   const fileIds = new Set(workspace.fileTabs.map(panelFileTabId));
+  const documentIds = new Set(workspace.documentTabs.map((tab) => tab.id));
   const terminalIds = new Set(workspace.terminalTabs.map((tab) => tab.id));
-  if (active && (fileIds.has(active) || terminalIds.has(active))) return active;
+  if (active && (fileIds.has(active) || documentIds.has(active) || terminalIds.has(active))) return active;
   if (active === PANEL_GIT_TAB_ID && workspace.gitOpen) return active;
   const lastFile = workspace.fileTabs.at(-1);
   if (lastFile) return panelFileTabId(lastFile);
+  const lastDocument = workspace.documentTabs.at(-1);
+  if (lastDocument) return lastDocument.id;
   const lastTerminal = workspace.terminalTabs.at(-1);
   if (lastTerminal) return lastTerminal.id;
   return workspace.gitOpen ? PANEL_GIT_TAB_ID : null;

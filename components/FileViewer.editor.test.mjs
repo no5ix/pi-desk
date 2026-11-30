@@ -41,7 +41,11 @@ await test("the editor is mounted over the file, and its buffer is the source of
     "the identity is the shell's, and the path is only the fallback");
   assert.match(viewer, /documentKey=\{documentId\}/, "and the editor is handed that identity");
   assert.match(viewer, /setDraftAndDirty\(value === content \? null : value\)/, "typing back to the disk text clears the dirty flag");
-  assert.match(viewer, /onSave=\{\(\) => void saveDraft\(\)\}/);
+  // Ctrl+S inside Monaco lands in this callback, and the callback routes by what the
+  // document is: a buffer the disk does not know asks the shell for a place, a file
+  // writes where it lies. `saveDraft()` alone is the Save that answered nothing on a
+  // new file — it declines a buffer with no path, in silence.
+  assert.match(viewer, /onSave=\{\(\) => void \(untitled \? saveUntitled\(\) : saveDraft\(\)\)\}/);
 });
 
 await test("the save is a PUT to the file API, against the disk time the file was read at", () => {
@@ -76,9 +80,21 @@ await test("the save is a PUT to the file API, against the disk time the file wa
 });
 
 await test("Cmd and Ctrl+S save while the file is open in the editor", () => {
-  assert.match(viewer, /if \(displayMode !== "edit"\) return;/);
+  // One owner per event. The listener used to sit on `window` in the **capture**
+  // phase, so one keystroke hit the focused editor and then every other mounted
+  // panel: three documents saved by a press aimed at one of them, and the one that
+  // answered nothing was the untitled buffer `saveDraft()` declines. Now the editor
+  // owns the key inside its own node, and the viewer's row owns it outside the
+  // editor — so the guards are the row's listener, its refusal of a key that started
+  // in Monaco, and the window-wide listener staying gone.
+  assert.match(viewer, /if \(displayModeRef\.current !== "edit"\) return;/, "outside the edit view the key is the reader's");
   assert.match(viewer, /event\.key\.toLowerCase\(\) !== "s"/);
-  assert.match(viewer, /window\.addEventListener\("keydown", onKeyDown, true\)/, "capture, so the editor's own binding is not the only path");
+  assert.match(viewer, /if \(target\?\.closest\("\.monaco-editor"\)\) return;/,
+    "a key that began inside Monaco is the editor's, not the row's");
+  assert.match(viewer, /row\.addEventListener\("keydown", saveFromGesture\)/, "the gesture is answered by this panel's row");
+  assert.match(viewer, /return \(\) => row\.removeEventListener\("keydown", saveFromGesture\)/, "and the listener is taken back");
+  assert.doesNotMatch(viewer, /window\.addEventListener\("keydown", onKeyDown, true\)/,
+    "no window-wide capture listener: it saved every mounted panel behind the focused one");
   assert.match(editor, /monaco\.KeyMod\.CtrlCmd \| monaco\.KeyCode\.KeyS/, "and inside Monaco itself");
 });
 
@@ -105,7 +121,12 @@ await test("the buffer belongs to the tab, so a tab switch does not lose it", ()
 
 await test("a tab with unsaved changes says so, and closing it asks first", () => {
   assert.match(tabs, /dirty\?: boolean;/);
-  assert.match(tabs, /tab\.dirty \? \(\s*<span\s*className="file-tab-dirty"/);
+  // The mark is a slot that is always in the row: a clean document keeps the box and
+  // is invisible, so the first keystroke no longer widens the tab and shoves every
+  // tab beside it along the strip. A clean mark says nothing to a keyboard reader.
+  assert.match(tabs, /className=\{`file-tab-dirty\$\{tab\.dirty \? " is-dirty" : " is-clean"\}`\}/,
+    "one box, and the class says which state it is in");
+  assert.match(tabs, /aria-hidden=\{tab\.dirty \? undefined : true\}/, "a clean mark is not announced");
   assert.match(shell, /const handleFileDirtyChange = useCallback\(\(tabId: string, dirty: boolean\) =>/);
   assert.match(shell, /setFileTabs\(\(prev\) => setTabDirty\(prev, tabId, dirty\)\);/,
     "the flag is written by the tab-state reducer: same flag, no tab, no new state");
