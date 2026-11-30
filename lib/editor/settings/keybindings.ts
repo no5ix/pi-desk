@@ -155,8 +155,20 @@ for (const rule of MONACO_DEFAULT_KEYBINDINGS) {
   const chord = chordOf(rule.keybinding);
   if (!chord) continue;
   const list = DEFAULTS_BY_COMMAND.get(rule.command) ?? [];
-  list.push({ key: chord, when: rule.when, kind: rule.kind, source: rule.source, platform: rule.platform });
   DEFAULTS_BY_COMMAND.set(rule.command, list);
+  const existing = list.find((def) => def.key === chord && def.when === rule.when);
+  if (!existing) {
+    list.push({ key: chord, when: rule.when, kind: rule.kind, source: rule.source, platform: rule.platform });
+    continue;
+  }
+  // Monaco registers a platform rule beside the rule that applies everywhere —
+  // `cursorDown` carries `primary: down` and `mac: { primary: down }` — and a page
+  // row is the *binding*: command, chord, `when` clause. Two rows for one binding are
+  // the same row twice, and the list keys a row by that triple, so React met two
+  // children with one key (`cancelSelection|escape|textInputFocus`) and was free to
+  // drop one. The wider rule wins: a chord for every platform outranks the variant.
+  if (existing.kind === "secondary" && rule.kind === "primary") existing.kind = "primary";
+  if (existing.platform !== null && rule.platform === null) existing.platform = null;
 }
 
 const CHORDLESS = new Set(MONACO_COMMANDS_WITHOUT_DEFAULT_CHORD);
@@ -562,6 +574,26 @@ function pushDefault(out: EffectiveKeybinding[], info: CommandInfo, def: Command
     labelKey: info.labelKey,
     replaces: null,
     unbound: false,
+  });
+}
+
+/**
+ * The keys of the Keyboard Shortcuts page's rows, in row order.
+ *
+ * A row is one live binding — command, chord, `when` clause — and that is its key.
+ * `DEFAULTS_BY_COMMAND` merges the rules that collapse onto one binding (a Mac rule
+ * beside the rule for every platform), so a repeat here means the data handed the
+ * page the same binding twice. The counter keeps the keys unique regardless: two
+ * children with one key is a React warning, an identity it cannot keep across
+ * updates, and a row it is free to drop.
+ */
+export function rowKeys(rows: readonly EffectiveKeybinding[]): string[] {
+  const used = new Map<string, number>();
+  return rows.map((entry) => {
+    const base = `${entry.source}|${entry.command}|${entry.key}|${entry.when ?? ""}`;
+    const repeat = used.get(base) ?? 0;
+    used.set(base, repeat + 1);
+    return repeat ? `${base}#${repeat}` : base;
   });
 }
 

@@ -25,6 +25,7 @@ import {
   keybindingConflicts,
   readKeybindings,
   removalTarget,
+  rowKeys,
   toKeybindingsJson,
   withCommandReset,
   withKeybinding,
@@ -133,13 +134,17 @@ export function EditorKeybindings({ onOpenJson }: { onOpenJson: () => void }) {
       info: catalog.find((candidate) => candidate.id === removalTarget(entry.command)),
     }));
     const listed = withInfo.filter(({ entry, info }) => matches(entry, info));
-    if (text) return listed;
     // Unfiltered: the user's entries first, then the commands the palette knows,
     // in the order a reader scans a list of names.
-    return listed.sort((a, b) => (
+    const chosen = text ? listed : listed.sort((a, b) => (
       (a.entry.source === "user" ? 0 : 1) - (b.entry.source === "user" ? 0 : 1)
       || labelFor(a.entry).localeCompare(labelFor(b.entry))
     ));
+    // The key is the binding the row shows, and the data layer hands the list its
+    // keys: a row whose triple repeats is the same binding listed twice, which React
+    // cannot key (and may drop).
+    const keys = rowKeys(chosen.map(({ entry }) => entry));
+    return chosen.map((row, index) => ({ ...row, key: keys[index] }));
   }, [effective, catalog, conflicts, filter, query, labelFor]);
 
   /**
@@ -289,8 +294,8 @@ export function EditorKeybindings({ onOpenJson }: { onOpenJson: () => void }) {
         {rows.length === 0 ? (
           <ConfigEmptyState>{t("editor.keybindings.empty")}</ConfigEmptyState>
         ) : (
-          rows.map(({ entry }) => (
-            <div key={`${entry.command}|${entry.key}|${entry.when ?? ""}`} className={`editor-kb-row${entry.source === "user" ? " is-user" : ""}`}>
+          rows.map(({ entry, key }) => (
+            <div key={key} className={`editor-kb-row${entry.source === "user" ? " is-user" : ""}`}>
               <div className="editor-kb-main">
                 <span className="editor-kb-command">
                   {labelFor(entry)}

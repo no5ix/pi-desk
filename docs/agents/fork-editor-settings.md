@@ -53,8 +53,30 @@ e2e/editor-settings.fixture.jsx           the real `CodeEditor`, the store's wri
 | `esm/vs/editor/**` | every command: id, English label, `primary`/`secondary`/`win`/`linux`/`mac` chords, weight, `kbExpr` |
 | `new RawContextKey('name')` | the context-key names, so a `kbExpr` in the source becomes a real `when` clause |
 
-Three rules the generator enforces, each of which is a bug class:
+Six rules the generator enforces, each of which is a bug class:
 
+- **A registration is read inside its own braces.** The scan starts at an `id: '…'`
+  and reads the object literal that carries it — never a fixed number of characters
+  after it. A window runs into the *next* registration's `kbOpts` and hands this command
+  its neighbour's chords: `cancelSelection` was listed twice on `escape` (the second row
+  was `removeSecondaryCursors`'), `undo` owned redo's `mod+y`, `marker.nextInFiles` owned
+  `marker.prevInFiles`' `shift+f8`, and the Keyboard Shortcuts page rendered two React
+  children with one key. The body's own `id` field must match the id scanned, so a stray
+  `id:` in a string cannot borrow anything.
+- **Every descriptor shape is read.** 0.52 ships `kbOpts: { kbExpr, primary, … }`,
+  `kbOpts: (platform.isNative ? { … } : undefined)` (how the clipboard commands skip
+  the browser), `keybinding: { when, primary, … }`, `keybinding: [ {…}, {…} ]` — an
+  array of rules, each with its own clause — and the flat form where `primary`, `when`
+  and `weight` sit beside the `id`. Labels come from `label:` or from `title:`, and the
+  newer one is often `{ …nls.localize2('k', "Go to References") }`. A chord value may
+  be an array (`secondary: [a, b]`); a `win`/`linux`/`mac` entry is a bare number **or** a
+  `{ primary, secondary }` object that often spans lines; and the last property of a block
+  has no trailing comma. Miss one shape and chords are lost in silence; read a
+  platform-scoped rule as a global one and a Mac-only key is shown on every platform.
+- **An object with an `id` is not necessarily a command.** The configuration registry
+  registers `{ id: 'editor', title: nls.localize(…, "Editor"), properties: … }`, and a
+  menu item carries a bare `{ id: 'editor' }`; reading their title as an action label
+  invents a command called "editor" and puts it on the keyboard page.
 - **The three key code maps agree.** `name → code`, `code → name`, `code → label`
   are kept in step by dropping the codes Monaco gives no user label
   (`MAX_VALUE`, `KEY_IN_COMPOSITION`, and the modifier key codes). A word list that
@@ -64,8 +86,11 @@ Three rules the generator enforces, each of which is a bug class:
   the keyboard has no word for `\` or `'`.
 - **A command that owns a chord has a label.** The editor's navigation primitives
   (`cursorLeft`, `cursorWordLeftSelect`, `cancelSelection`) are registered with a
-  constant id and no title, 67 commands and 134 chords. Their titles are spelled
-  from the id — hiding them would hide the chords a reader most often collides with.
+  constant id and no title. Their titles are spelled from the id — hiding them would
+  hide the chords a reader most often collides with. Commands registered as core
+  navigation primitives *with no keybinding of their own* are not in the table: the
+  window scan had invented chords for them, so `cursorWordAccessibilityLeft` "owned"
+  `mod+right`.
 
 `lib/editor/settings/monaco-generated.test.mjs` regenerates the file into a scratch
 path and fails on any byte of drift, naming the first differing line. The checked-in
@@ -157,7 +182,18 @@ has one spelling in the record.
 and the `-command` form for an unbind. **An unbind is a rule at a chord, not a
 `key: null` at the command** — that is what `KeybindingResolver.handleRemovals`
 reads, and it is the only way to silence one chord of a command that has two
-(`f8`, `shift+f8`).
+(`cancelSelection`: `escape`, and its secondary `shift+escape`).
+
+**A row of the Keyboard Shortcuts page is one live binding — command, chord, `when`
+clause — and that triple is its React key.** Monaco registers a platform rule beside
+the rule that applies everywhere (`cursorDown` carries `primary: down` and
+`mac: { primary: down }`), and the generated table keeps both, because they are two
+rules. `DEFAULTS_BY_COMMAND` collapses them into one row, owned by the rule that
+applies on every platform (a `secondary` never beats a `primary`). Without that the
+page met two children with one key — `cancelSelection|escape|textInputFocus` — which
+React warns about and is free to resolve by dropping a row. `rowKeys` is the page's
+own guard above the merge: a repeated identity takes a counter, so the keys stay
+unique whatever the data says.
 
 `effectiveKeybindings` is the live keyboard: the user's entries, then the default
 rules the record leaves standing. Adding a chord **adds** it — a command keeps the

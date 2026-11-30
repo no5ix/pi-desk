@@ -36,6 +36,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import {
+  balancedParenArgs,
   blockBody,
   fieldText,
   literalValue,
@@ -294,38 +295,193 @@ function chordText(parsed) {
   return [...mods, label.toLowerCase()].join("+");
 }
 
+/**
+ * The object literal that carries an `id: '…'` registration — the innermost pair
+ * of braces around the match, which is the `super({ … })` argument of the action's
+ * constructor (`registerEditorAction2`, `registerEditorCommand`,
+ * `CommandsRegistry.registerCommand`).
+ *
+ * The scan is anchored on this body, not on a fixed number of characters after the
+ * id. A window that runs past the registration reads the **next** command's
+ * `kbOpts` and attributes its chords to this one: `cancelSelection` was listed
+ * twice on `escape` because the window reached into `removeSecondaryCursors`, and
+ * the Keyboard Shortcuts page then rendered two React children with one key.
+ */
+function registrationBody(text, idIndex) {
+  let depth = 0;
+  for (let i = idIndex - 1; i >= 0; i--) {
+    const ch = text[i];
+    if (ch === "}") depth += 1;
+    else if (ch === "{") {
+      if (depth === 0) return blockBody(text, i);
+      depth -= 1;
+    }
+  }
+  return null;
+}
+
+/** One `keybinding` value, spread over an array (`secondary: [a, b]`) into one rule each. */
+function chordList(raw) {
+  const value = raw.trim();
+  if (value.startsWith("[") && value.endsWith("]")) {
+    const parts = splitTopLevel(value.slice(1, -1));
+    return parts.length ? parts : [];
+  }
+  return [value];
+}
+
+/**
+ * The chords of one keybinding block — `kbOpts` in the older descriptor, `keybinding`
+ * in the newer one — each with the list (`primary`/`secondary`) and the platform it
+ * belongs to.
+ *
+ * The block's platform entries come in two shapes: a bare keybinding number, or a
+ * `{ primary, secondary }` object that often spans several lines. Both are read
+ * here. Reading only one-line values made a multi-line `mac: { primary: … }` look
+ * like a chord for every platform, and a value with no trailing comma (the last
+ * property of the block) was dropped entirely.
+ */
+function chordRules(chordsBlock) {
+  const rules = [];
+  const add = (kind, platform, raw) => {
+    for (const item of chordList(raw)) rules.push({ kind, platform, raw: item });
+  };
+  for (const kind of ["primary", "secondary"]) {
+    const raw = fieldText(chordsBlock, kind);
+    if (raw) add(kind, null, raw);
+  }
+  for (const platform of ["win", "linux", "mac"]) {
+    const raw = fieldText(chordsBlock, platform);
+    if (!raw) continue;
+    const body = raw.trim().startsWith("{") ? blockBody(raw.trim(), 0) : null;
+    if (body === null) {
+      add("primary", platform, raw);
+      continue;
+    }
+    for (const kind of ["primary", "secondary"]) {
+      const value = fieldText(body, kind);
+      if (value) add(kind, platform, value);
+    }
+  }
+  return rules;
+}
+
+/**
+ * The English title of a registration, from `label:` (the older descriptor) or
+ * `title:` (the newer one).
+ *
+ * The newer descriptor is often an object: `{ …nls.localize2('goToReferences.label',
+ * "Go to References"), mnemonicTitle: … }` or `{ value: '…', original: '…' }`.
+ * A registration may carry neither — the clipboard commands ship with an id and a
+ * menu title only — and the caller then spells the title from the id.
+ */
+function labelLiteralText(text) {
+  const direct = localizeText(text);
+  if (direct) return direct;
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{")) return null;
+  const body = blockBody(trimmed, 0);
+  if (body === null) return null;
+  const call = /nls\.localize2?\(/.exec(body);
+  if (call) {
+    const args = balancedParenArgs(body, call.index + call[0].length - 1);
+    const literal = literalValue(args?.[1] ?? args?.[0] ?? "");
+    if (typeof literal === "string") return literal;
+  }
+  const value = fieldText(body, "value");
+  return value ? localizeText(value) : null;
+}
+
+function registrationLabel(region) {
+  for (const key of ["label", "title"]) {
+    const field = fieldText(region, key);
+    const title = field ? labelLiteralText(field) : null;
+    if (title) return title;
+  }
+  return null;
+}
+
+/** The first object literal inside a field's text — the options block itself. */
+function firstObject(text) {
+  if (!text) return null;
+  const open = text.indexOf("{");
+  return open >= 0 ? blockBody(text, open) : null;
+}
+
+/**
+ * The keybinding blocks one registration declares.
+ *
+ * Monaco 0.52 ships four shapes:
+ *  - `kbOpts: { kbExpr, primary, … }` (the older descriptor);
+ *  - `kbOpts: (platform.isNative ? { … } : undefined)` — a conditional that wraps
+ *    one, which is how the clipboard commands skip the browser build;
+ *  - `keybinding: { when, primary, … }`, and `keybinding: [ {…}, {…} ]` — an array
+ *    of rules, each with its own clause (rename and the go-to-peek actions register
+ *    that way, and reading only the first object silently loses the rest);
+ *  - the flattest descriptor, where `primary`, `when` and `weight` sit beside the `id`.
+ *
+ * Every block is read on its own, so a registration with two rules contributes both,
+ * each with its own `when` clause.
+ */
+function chordBlocks(region) {
+  const blocks = [];
+  for (const field of ["kbOpts", "keybinding"]) {
+    const text = fieldText(region, field);
+    if (!text) continue;
+    const trimmed = text.trim();
+    if (trimmed.startsWith("[")) {
+      for (const part of splitTopLevel(trimmed.slice(1, trimmed.lastIndexOf("]")))) {
+        const block = firstObject(part);
+        if (block) blocks.push(block);
+      }
+      continue;
+    }
+    const block = firstObject(trimmed);
+    if (block) blocks.push(block);
+  }
+  if (!blocks.length && chordRules(region).length) blocks.push(region);
+  return blocks;
+}
+
 for (const { file, text } of editorSources) {
-  // Registration objects start at an `id: '…'` line and carry their own `kbOpts`.
-    for (const match of text.matchAll(/\bid: '([a-zA-Z0-9_.\-]+)'/g)) {
+  // A registration is the object literal that carries the `id: '…'`; its own fields
+  // answer everything about it, and nothing outside it belongs to it.
+  for (const match of text.matchAll(/\bid: '([a-zA-Z0-9_.\-]+)'/g)) {
     const id = match[1];
     if (!/^(editor|accessibilitySupport|arguments|cancel|copy|cut|paste|redo|undo|selection|cursor|clipboard|settings|values|toggle|list|workbench|extension|editorStandalone|stickyScroll)/.test(id)) continue;
-    const region = text.slice(match.index, match.index + 2200);
-    const labelMatch = /label: (?:nls\.localize\((?:\{[^}]*\}|'[^']*'|"[^"]*")(?:,[^)]*)?, "([^"]+)"\)|"([^"]+)"|'([^']+)')/.exec(region);
-    const label = labelMatch ? (labelMatch[1] ?? labelMatch[2] ?? labelMatch[3]) : null;
-    const kbOptsMatch = /\n\s*kbOpts: \{/.exec(region);
-    const block = kbOptsMatch ? region.slice(kbOptsMatch.index, kbOptsMatch.index + 1200) : region;
+    const region = registrationBody(text, match.index);
+    // The body must be the registration of *this* id: a stray `id:` inside a
+    // string or a comment must not borrow a neighbouring command's keys.
+    if (region === null) continue;
+    const ownId = fieldText(region, "id");
+    if (ownId === null || ownId.replace(/^['"]|['"]$/g, "") !== id) continue;
+    const precondition = fieldText(region, "precondition");
+    const preconditionWhen = precondition ? whenFromExpression(precondition) : null;
+    const blocks = chordBlocks(region);
+    // Not every object with an `id` is a command. The configuration registry registers
+    // `{ id: 'editor', title: nls.localize(…, "Editor"), properties: … }`, and a menu item
+    // carries a bare `{ id: 'editor' }`. A command descriptor has an action's fields:
+    // a label, an alias, a precondition, a handler, menu options, a keybinding block,
+    // or chords of its own. Reading a configuration's `title` would invent a command
+    // named `editor` and put it on the shortcuts page.
+    const isCommand = blocks.length > 0
+      || ["label", "alias", "precondition", "handler", "run", "kbOpts", "keybinding", "menuOpts", "contextMenuOpts"]
+        .some((field) => fieldText(region, field) !== null);
+    const label = isCommand ? registrationLabel(region) : null;
     if (label && !actionLabels.has(id)) actionLabels.set(id, label);
-    const kbExpr = /\n\s*kbExpr: ([^\n]+),/.exec(block);
-    const when = kbExpr ? whenFromExpression(kbExpr[1].replace(/,$/, "")) : null;
-    const precondition = /\n\s*precondition: ([^\n]+),/.exec(region);
-    const preconditionWhen = precondition ? whenFromExpression(precondition[1].replace(/,$/, "")) : null;
-    const weightMatch = /\n\s*weight: (\d+) \/\* KeybindingWeight\.(.+?) \*\//.exec(block);
-    const weight = weightMatch ? Number(weightMatch[1]) : null;
     let chords = 0;
-    for (const keyMatch of block.matchAll(/\n\s*(primary|secondary|win|linux|mac): ([^\n]+),/g)) {
-      const kind = keyMatch[1];
-      const raw = keyMatch[2].replace(/,$/, "").trim();
-      const entries = raw.startsWith("{")
-        ? [...raw.matchAll(/(primary|secondary): ([^,}]+)/g)].map((m) => ({ kind: `${kind}:${m[1]}`, raw: m[2] }))
-        : [{ kind, raw }];
-      for (const entry of entries) {
-        const parsed = evaluateKeybinding(entry.raw);
+    for (const block of blocks) {
+      const clause = fieldText(block, "kbExpr") ?? fieldText(block, "when");
+      const when = clause ? whenFromExpression(clause) : null;
+      const weightText = fieldText(block, "weight") ?? fieldText(region, "weight");
+      const weightMatch = weightText ? /^(\d+) \/\* KeybindingWeight\.(.+?) \*\/$/.exec(weightText.trim()) : null;
+      const weight = weightMatch ? Number(weightMatch[1]) : null;
+      for (const rule of chordRules(block)) {
+        const parsed = evaluateKeybinding(rule.raw);
         if (!parsed) continue;
         const chord = chordText(parsed);
         if (!chord) continue;
         chords += 1;
-        const platform = kind.startsWith("win") ? "win" : kind.startsWith("linux") ? "linux" : kind.startsWith("mac") ? "mac" : null;
-        const list = kind.includes("secondary") ? "secondary" : "primary";
         defaultKeybindings.push({
           command: id,
           label,
@@ -334,14 +490,35 @@ for (const { file, text } of editorSources) {
           when,
           precondition: preconditionWhen,
           weight,
-          platform,
-          kind: list,
+          platform: rule.platform,
+          kind: rule.kind,
           source: file.slice(editorRoot.length + 1),
         });
       }
     }
     if (chords === 0 && label) actionsWithoutKeybinding.add(id);
   }
+}
+
+/**
+ * One row per rule. Monaco registers the same command twice in a few places, and two
+ * files can record the same rule of the same command. The signature is the rule's
+ * identity — command, keybinding number, primary/secondary list, platform, clause —
+ * and a repeat of it is one row, not two: the page keys a row by command, chord and
+ * `when`, so a repeat hands React two children with one key. `precondition`, `weight`,
+ * `label` and the source file describe the same live binding and never split a row.
+ */
+{
+  const seen = new Set();
+  const unique = [];
+  for (const rule of defaultKeybindings) {
+    const signature = [rule.command, rule.value, rule.chord, rule.kind, rule.platform, rule.when].join("|");
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    unique.push(rule);
+  }
+  defaultKeybindings.length = 0;
+  defaultKeybindings.push(...unique);
 }
 
 defaultKeybindings.sort((a, b) => (a.command < b.command ? -1 : a.command > b.command ? 1 : a.chord < b.chord ? -1 : 1));

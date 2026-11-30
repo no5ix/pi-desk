@@ -151,15 +151,15 @@ export function splitTopLevel(text) {
 }
 
 /**
- * The English text of `nls.localize('key', "text")`, `nls.localize({…}, "text")`
- * or a bare string literal. The message is the **second** argument: the call
- * often ends with placeholder strings, and the last quoted string in the call is
- * a placeholder, not the sentence.
+ * The English text of `nls.localize('key', "text")`, `nls.localize2('key', "text")`,
+ * `nls.localize({…}, "text")` or a bare string literal. The message is the **second**
+ * argument: the call often ends with placeholder strings, and the last quoted string
+ * in the call is a placeholder, not the sentence.
  */
 export function localizeText(text) {
   if (!text) return null;
   const trimmed = text.trim();
-  const call = /^nls\.localize\(/.exec(trimmed);
+  const call = /^nls\.localize2?\(/.exec(trimmed);
   if (call) {
     const args = balancedParenArgs(trimmed, trimmed.indexOf("("));
     if (args) {
