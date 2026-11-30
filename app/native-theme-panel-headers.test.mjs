@@ -88,8 +88,8 @@ test("a thumb lifts the row and its controls together", () => {
   assert.ok(coarse.startsWith("@media (pointer: coarse) {\n  :root {"), "the pair is lifted for a thumb at the token");
   assert.match(coarse, /--panel-header-h:\s*44px;/, "44px of row");
   assert.match(coarse, /--panel-header-control-h:\s*36px;/, "around a 36px target");
-  assert.match(css, /--panel-header-h:\s*29px;/, "a pointer gets the file header's 29px row");
-  assert.match(css, /--panel-header-control-h:\s*24px;/, "and 24px controls in it");
+  assert.match(css, /--panel-header-h:\s*26px;/, "a pointer gets the panel's 26px row (90% of the 29px it was)");
+  assert.match(css, /--panel-header-control-h:\s*22px;/, "and 22px controls in it");
 });
 
 test("the terminal's grid row is the header, not a number above it", () => {

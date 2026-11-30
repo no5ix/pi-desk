@@ -656,37 +656,42 @@ function DesktopPathActions({ filePath }: { filePath: string }) {
   );
 }
 
-/**
- * The toolbar's identity: the file's name in the row's font, and the folders it
- * sits in behind it, in a smaller one.
- *
- * The row used to print the relative path, so a root file showed a bare name with
- * nothing beside it and a deep one spent its whole width on folders the reader
- * already knows. The name is what a reader scans; the folder is what they check.
- */
 /** The editor's own save: a second after the last keystroke, before a reader
  *  thinks to ask. The window for a save of their own (Cmd+S) stays open. */
 const AUTO_SAVE_MS = 1_000;
 
-function getPathNameAndDir(filePath: string, cwd?: string): { name: string; dir: string } {
-  const relative = getRelativeFilePath(filePath, cwd);
-  const slash = relative.lastIndexOf("/");
-  if (slash < 0) return { name: relative, dir: "" };
-  const name = relative.slice(slash + 1);
-  // A path that starts with `/` (no project folder known) has no directory half
-  // worth showing: the leading slash is not a folder name.
-  return { name: name || relative, dir: slash === 0 ? "" : relative.slice(0, slash + 1) };
+/**
+ * The toolbar's identity: the folders the file lives in, then its name.
+ *
+ * The row used to print the path relative to the panel's folder, so a file read from
+ * one checkout and the same file read from another wore two names, and a root file
+ * showed a bare word with nothing beside it. The absolute path is the file's one name:
+ * the folders lead in the row's mono ink and the name finishes them in the row's own.
+ * What does not fit is clipped by the path's own box — the folder half collapses to an
+ * ellipsis first — and the whole path is on the row's tooltip.
+ */
+function getPathNameAndDir(filePath: string): { name: string; dir: string } {
+  // The display separator on every platform: a Windows path arrives with `\`, and the
+  // header shows a path a reader reads, not one a shell parses.
+  const path = filePath.replace(/\\/g, "/");
+  const slash = path.lastIndexOf("/");
+  if (slash < 0) return { name: path, dir: "" };
+  const name = path.slice(slash + 1);
+  // The folder half keeps its trailing slash: it runs into the name with no separator of
+  // its own, and `/app/native-theme.css` is the shape a reader expects.
+  return { name: name || path, dir: path.slice(0, slash + 1) };
 }
 
 function FileViewerToolbar({
   filePath,
-  cwd,
   metadata,
   watching,
   sourceSessionId,
   children,
 }: {
   filePath: string;
+  /** Kept by the callers that read a file through a session; the header names the file
+   *  by its absolute path, so the row itself no longer needs the folder. */
   cwd?: string;
   metadata?: string | null;
   watching: boolean;
@@ -703,11 +708,11 @@ function FileViewerToolbar({
         </span>
         <span className="file-viewer-path" title={metadata ? `${filePath} · ${metadata}` : filePath}>
           {(() => {
-            const parts = getPathNameAndDir(filePath, cwd);
+            const parts = getPathNameAndDir(filePath);
             return (
               <>
-                <span className="file-viewer-path-name">{parts.name}</span>
                 {parts.dir ? <span className="file-viewer-path-dir">{parts.dir}</span> : null}
+                <span className="file-viewer-path-name">{parts.name}</span>
               </>
             );
           })()}
@@ -961,7 +966,9 @@ function AudioViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
   );
 }
 
-function VideoViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Props) {
+/* The video's own strip names the file by its absolute path, like every other file
+   header, so this viewer has no use for the panel's folder. */
+function VideoViewer({ filePath, sourceSessionId, watchEnabled = true }: Props) {
   const { t } = useI18n();
   const [watching, setWatching] = useState(false);
   const [bust, setBust] = useState(0);
@@ -1035,8 +1042,12 @@ function VideoViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
           flexShrink: 0,
         }}
       >
-        <span style={{ fontFamily: "var(--font-mono)" }} title={filePath}>
-          {getRelativeFilePath(filePath, cwd)}
+        <span
+          className="file-viewer-strip-path"
+          style={{ fontFamily: "var(--font-mono)" }}
+          title={filePath}
+        >
+          {filePath}
         </span>
         <span style={{ marginLeft: "auto" }}>{ext || "video"}</span>
         {duration != null && <span>{formatDuration(duration)}</span>}
@@ -2571,11 +2582,11 @@ function TextFileViewer({
               {pathNote ? <span className="file-viewer-path-dir">{pathNote}</span> : null}
             </>
           ) : (() => {
-            const parts = getPathNameAndDir(filePath, cwd);
+            const parts = getPathNameAndDir(filePath);
             return (
               <>
-                <span className="file-viewer-path-name">{parts.name}</span>
                 {parts.dir ? <span className="file-viewer-path-dir">{parts.dir}</span> : null}
+                <span className="file-viewer-path-name">{parts.name}</span>
               </>
             );
           })()}

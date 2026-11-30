@@ -1519,9 +1519,16 @@
      of those rows takes --panel-header-control-h, so a header never outgrows itself
      and never clips its own buttons. Rows used to be 20/29/36/44/56px in the same
      panel — four heights for five views, with 32px buttons in a 29px row. A thumb
-     lifts both numbers, exactly as the file header always did on touch. */
-  --panel-header-h: 29px;
-  --panel-header-control-h: 24px;
+     lifts both numbers, exactly as the file header always did on touch.
+
+     The pointer's pair is one step shorter again — 26px of row (90% of the row it
+     replaced) around 22px of control. The header band was spending height the list
+     below it needed, and its buttons filled it edge to edge; two pixels off each is
+     the row and the air its controls sit in, and every right-panel header — the file
+     list, a file, the Git view's sections and toolbars, a shell, the outline — moves
+     with the token, because all of them read this one pair. */
+  --panel-header-h: 26px;
+  --panel-header-control-h: 22px;
 }
 
 @media (pointer: coarse) {
@@ -9880,6 +9887,11 @@ span.linenumber,
 .context-panel-files-toolbar {
   display: flex;
   align-items: center;
+  /* The row's controls are presses, not a strip: the name, the filter, the folder
+     menu, the refresh and the upload sat flush against each other (the row carried no
+     gap at all, and the 22px plates met edge to edge), so the row read as one control
+     and a finger had to aim at the seam. The gap is the air between two presses. */
+  gap: 10px;
   flex: 0 0 auto;
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
@@ -9921,10 +9933,10 @@ span.linenumber,
   gap: 8px;
   color: var(--text-dim);
   font-size: var(--fs-caption);
-  /* The header is one line of name and one row of controls, and it was 44px of
-     padding around them. The controls are 24px, so 29px is the row they live in —
-     the height the toolbar has always claimed for itself, less the air. Every
-     other right-panel header now reads this same height off --panel-header-h. */
+  /* The header is one line of path and one row of controls, and it was 44px of
+     padding around them. The controls are --panel-header-control-h, so the row is the
+     height they live in — every right-panel header reads this same number off
+     --panel-header-h. */
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
   flex-basis: var(--panel-header-h);
@@ -9934,10 +9946,11 @@ span.linenumber,
 }
 
 /* On a touch device the header keeps its 44px height: the mode buttons are 44px there
-   (the app's finger target), and a 29px row around a 44px control is a header that clips
-   its own buttons. The short header is for a pointer; the thumb keeps the target. The
-   --panel-header-h / --panel-header-control-h pair lifts to 44/36px for a thumb (see the
-   :root override above), so every right-panel header follows this row on both tiers. */
+   (the app's finger target), and a 26px row around a 44px control is a header that
+   clips its own buttons. The short header is for a pointer; the thumb keeps the target.
+   The --panel-header-h / --panel-header-control-h pair lifts to 44/36px for a thumb
+   (see the :root override above), so every right-panel header follows this row on both
+   tiers. */
 
 
 .file-viewer-path {
@@ -9965,7 +9978,10 @@ span.linenumber,
   border-radius: 999px;
   color: var(--text-dim);
   font-weight: var(--fw-medium);
-  height: 28px;
+  /* The row's own height less the hairline it sits inside: the live chip is the one
+     control in the header that is not capped by --panel-header-control-h (it is a pill
+     around a dot), so it takes the row's token too and never outgrows it. */
+  height: calc(var(--panel-header-h) - 4px);
   padding: 0 9px;
   background: var(--surface);
   font-size: var(--fs-caption);
@@ -10061,8 +10077,8 @@ span.linenumber,
 }
 
 /* A header row owns the size of the controls in it. The base icon button is 32px, which
-   is fine in the composer's quote bar and in a chat row, and was 3px too tall for the
-   29px header it sat in — the button met the row's own rule and the row below it. Scoped
+   is fine in the composer's quote bar and in a chat row, and was taller than the header
+   it sat in — the button met the row's own rule and the row below it. Scoped
    to the two header rows that use it (FileViewer's and the artifact viewer's, the second
    reuses the first's classes), so the chat's buttons keep their 32px target. */
 .file-viewer-toolbar .file-viewer-icon-button,
@@ -16246,7 +16262,9 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-panel-header {
   display: flex;
   align-items: center;
-  gap: 6px;
+  /* The row's neighbours are separate decisions — this checkout, then what to do with
+     it — and at 6px the chip's border and the first tab's plate met each other. */
+  gap: 12px;
   flex: 0 0 var(--panel-header-h);
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
@@ -16388,7 +16406,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-tabs {
   display: flex;
   align-items: center;
-  gap: 2px;
+  /* Every row of these tabs is a set of choices, and two pixels is not the air between
+     two choices: `Commit` and `Stash` and `Idea Shelf` read as one control with
+     dividers in it, and the active one's plate met its neighbours' edges. */
+  gap: 10px;
   flex: 0 0 auto;
 }
 
@@ -16397,11 +16418,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    controls read as one box; the chip is the view's repository and the tabs are what
    to do with it, so they are separated. */
 .git-panel-header > .git-tabs {
-  margin-left: 10px;
+  margin-left: 8px;
   /* The tabs are two presses, not one box: the row's 2px gap made `Log` and `Commit`
      read as a single control with a divider in it, so the active plate met the other
      tab's edge. The gap is the air between two choices. */
-  gap: 8px;
+  gap: 12px;
 }
 
 .git-tab {
@@ -16569,7 +16590,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-panel-section-header {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 10px;
   flex: 0 0 var(--panel-header-h);
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
@@ -18219,11 +18240,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font-size: var(--fs-small);
 }
 
-/* The folders behind the name: the check, not the scan. */
-/* The name is the row's first claim, so it gives way last: the folder tail behind it
-   truncates first, and a name long enough to need an ellipsis keeps its own tail, which
-   is the part a reader uses to tell `useAgentSession.reconciliation.test.mjs` apart from
-   `useAgentSession.test.mjs`. */
+/* The folders in front of the name: the check, not the scan. */
+/* The name is the row's last claim, so it gives way last: the folder path in front of
+   it truncates first, and a name long enough to need an ellipsis keeps its own tail,
+   which is the part a reader uses to tell `useAgentSession.reconciliation.test.mjs`
+   apart from `useAgentSession.test.mjs`. */
 .file-viewer-path-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -18233,13 +18254,42 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text);
 }
 
+/* The folders in front of the name: the whole absolute path, in the row's mono ink.
+   The row used to print the path relative to the panel's folder, so the same file read
+   from two checkouts wore two names, and a reader who copied the header's words had
+   nothing they could open elsewhere. The absolute path is the file's one name, and it
+   runs long — so this half carries the shrinking: at 100 times the name's weight it
+   collapses to an ellipsis first, and the name gives way last. Both halves live inside
+   the path's own box (`min-width: 0`, `overflow: hidden`), and the row's controls are
+   `flex: 0 0 auto`, so no path, however deep, reaches over the buttons at the right
+   edge; the whole path stays on the row's tooltip. */
 .file-viewer-path-dir {
+  flex: 0 100 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   color: var(--text-dim);
+}
+
+/* The folder half carries its own trailing slash, so the path's gap must not open a
+   space after it — `/app/ native-theme.css` reads as two words. The name sits back
+   against the slash; the gap stays for a note beside a pathless buffer's name. */
+.file-viewer-path-dir + .file-viewer-path-name {
+  margin-inline-start: -6px;
+}
+
+/* A viewer whose header is its own caption row (the video's: path, kind, duration,
+   size, the live dot): the absolute path is the row's long child, so it shrinks and
+   ellipsizes and the facts at the right edge keep their places. */
+.file-viewer-strip-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The header's two document menus are icon rows, the way the Download beside them is:
