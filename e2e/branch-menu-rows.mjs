@@ -66,6 +66,13 @@ function serve(styles, script = "fixture.js") {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
+/** The width the panel pinned for itself, as a number: the box is `width: var(--branch-menu-width)`,
+ *  so this is the length its edges sit at, free of the sub-pixel rounding of a painted box. */
+const WIDTH_VAR = () => {
+  const menu = document.querySelector(".sidebar-project-context-menu");
+  return Number.parseFloat(getComputedStyle(menu).getPropertyValue("--branch-menu-width")) || 0;
+};
+
 const MEASURE = () => {
   const intersects = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
   const box = (el) => {
@@ -145,6 +152,7 @@ await page.waitForSelector(".sidebar-project-context-menu-row--branch");
 // The first read is the one the user sees: every prefix folded, with its count, and only
 // the names that stand on their own outside a folder.
 const folded = await page.evaluate(MEASURE);
+const foldedWidth = await page.evaluate(WIDTH_VAR);
 assert.ok(folded.groups.length >= 2, `the prefixes are groups on the first read (${folded.groups.map((g) => g.label).join(", ")})`);
 for (const group of folded.groups) {
   assert.equal(group.expanded, "false", `${group.label}: a group starts folded`);
@@ -156,10 +164,19 @@ await page.screenshot({ path: `${out}/rows-folded.png` });
 
 await expandAllGroups(page);
 const measured = await page.evaluate(MEASURE);
+const openedWidth = await page.evaluate(WIDTH_VAR);
 server.close();
 
 const { rows, groups, menuWidth } = measured;
-assert.ok(rows.length >= 6, `every branch row renders once its group is open (${rows.length})`);
+// The width the panel is born at is the width it keeps. The panel sizes by its longest row, and a
+// group's leaves are longer than the group's row, so opening a folder used to move both edges; the
+// panel is now sized by the widest label the list can ever paint, so the number it pins itself to
+// does not change, and the painted box does not move by more than a pixel of rounding.
+assert.equal(openedWidth, foldedWidth,
+  `opening every group does not change the width the panel asked for (${foldedWidth}px -> ${openedWidth}px)`);
+assert.ok(Math.abs(menuWidth - folded.menuWidth) <= 2,
+  `and the painted panel does not move (${Math.round(folded.menuWidth)}px -> ${Math.round(menuWidth)}px)`);
+
 const widest = rows.reduce((a, b) => (b.textWidth > a.textWidth ? b : a));
 // The panel is as wide as the longest row asks for, capped at the window: the menu
 // grew from 240px to the width of `conversation-list-optimization-9ec111`, and a

@@ -443,24 +443,44 @@
    running off the screen. */
 .sidebar-project-context-menu--wide {
   width: max-content;
+  /* The width the branch list measures for itself (`--branch-menu-width`, set in the panel's
+     layout effect from every label the list can show, including the ones inside a folded
+     folder), so opening a folder reveals a name the panel already had room for and no edge
+     moves. The fallback is the rows' own `max-content`: the pages that do not measure, and the
+     frame before the measurement lands. */
+  width: var(--branch-menu-width, max-content);
   min-width: 240px;
   max-width: min(420px, calc(100vw - 16px));
 }
-/* The width slide. The panel is as wide as its longest row, so opening a prefix folder —
-   whose leaves carry names longer than the group's row — moves both edges in one frame.
-   The panel measures and animates that jump (MENU_WIDTH_TRANSITION_MS in
-   components/ProjectContextMenu.tsx), and for the length of the slide the rows must not
-   re-wrap: the box is narrower than its content for most of it, and a name set to break
-   anywhere would break again on every frame — text jittering is the opposite of smooth.
-   So the panel clips and the names stay on one line: the slide reads as a reveal, and when
-   it ends the panel is back to sizing itself by its rows. */
-.sidebar-project-context-menu--resizing {
-  overflow-x: hidden;
+/* The probe the width is measured with: one line of text in the rows' own mono face at the
+   rows' size, filled by that same layout effect. Out of the flow, zero high, invisible — it
+   takes part in no layout and paints on nothing. */
+.sidebar-project-context-menu-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  /* Shrink-to-fit is the trap: an absolutely positioned box with `width: auto` is clamped to its
+     containing block, so a label wider than the panel measured as the panel and the width never
+     grew past the frame it was measured in. `max-content` is the text's own width, unclamped. */
+  width: max-content;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre;
+  /* The faces the rows use, declared as the rows' own tokens: a branch name and a group's prefix
+     are mono at `--fs-small`, a count tag is the UI face at `--fs-micro`. Declaring them here is
+     the point — borrowing the face from a rendered row was the last thing that moved with the fold
+     state, because in a folded list there is no leaf row to borrow from, and the probe quietly
+     kept the tag's smaller face and priced every name 18px short. */
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  letter-spacing: normal;
 }
-.sidebar-project-context-menu--resizing .sidebar-project-context-menu-branch-name,
-.sidebar-project-context-menu--resizing .sidebar-project-context-menu-label {
-  overflow-wrap: normal;
-  white-space: nowrap;
+.sidebar-project-context-menu-measure--count {
+  font-family: var(--font-ui);
+  font-size: var(--fs-micro);
 }
 .sidebar-project-context-menu-row {
   display: flex;

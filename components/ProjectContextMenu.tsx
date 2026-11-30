@@ -17,7 +17,7 @@
 import { AppCombobox } from "./AppCombobox";
 import { BranchIcon, ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 import type { CSSProperties, RefObject } from "react";
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useRef } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -100,19 +100,55 @@ const BRANCH_SKELETON_ROWS = 8;
 export const MENU_SKELETON_REVEAL_MS = 120;
 /** Below this many branches, reading the list is faster than typing in a box. */
 const BRANCH_FILTER_THRESHOLD = 6;
+/** One tree level's indent, the same number the rows step in by (the `--branch-depth` the row
+ *  buttons carry and `.sidebar-project-context-menu-row--tree > button` apply). */
+const TREE_INDENT_PX = 14;
+/** A tree row's chevron and its gaps: the slot a name sits behind once it is inside a folder.
+ *  Confirmed against the rows in a browser — a bare name's text starts 28px into its row, the
+ *  same name one folder deep starts 54px in: 28 + this slot + one 14px indent. */
+const TREE_CHEVRON_PX = 12;
+/** Where a row's text starts: the button's padding, the branch glyph and its gap. */
+const BARE_TEXT_LEFT_PX = 28;
+/** The right side of a branch row: the icon column that offers the worktree, plus the row's own
+ *  padding. Every branch row carries it, folded or open, so it belongs to the label's price. */
+const BRANCH_ROW_RIGHT_PX = 42;
+/** A shut group's row spends its right side on the count tag: the gap to it, the tag's padding
+ *  and its inset. The tag's own text is measured (see the panel's width effect). */
+const GROUP_COUNT_SLOT_PX = 20;
+
 /**
- * The slide from one row-driven panel width to the next.
- *
- * The panel is as wide as its longest row (`width: max-content`), and a prefix
- * folder's leaves carry names longer than the group's row, so opening a folder
- * moves both edges in a single frame. One animation of this length carries the
- * panel from the width it had to the width it settles at; it is released when it
- * ends, so the box is never pinned to a number — the rows keep deciding the width
- * and the eye gets a slide instead of a jump. A CSS `transition` cannot do this:
- * a `max-content` width has no two lengths to interpolate between, which is why
- * the width is measured and animated here.
+ * The 2D context the widths are measured with. Text metrics need no layout: the string is priced
+ * in a face, not in a box, which is what makes the panel's width depend on the labels alone.
+ * One context per page, no component state.
  */
-const MENU_WIDTH_TRANSITION_MS = 160;
+let measureCanvas: CanvasRenderingContext2D | null | undefined;
+function measureContext(): CanvasRenderingContext2D | null {
+  if (measureCanvas === undefined) {
+    measureCanvas = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+  }
+  return measureCanvas;
+}
+
+/** Measure one string in the face the probe is currently wearing (the rows' mono at the rows'
+ *  size, or the count tag's UI face at the micro size). Falls back to a layout measurement when
+ *  the text-metrics API is unavailable. */
+function measureFace(ctx: CanvasRenderingContext2D | null, probe: HTMLElement, text: string): number {
+  const cs = getComputedStyle(probe);
+  if (!ctx) {
+    probe.textContent = text;
+    return probe.getBoundingClientRect().width;
+  }
+  ctx.font = `${cs.fontSize} ${cs.fontFamily}`;
+  try {
+    ctx.letterSpacing = cs.letterSpacing === "normal" ? "0px" : cs.letterSpacing;
+  } catch {
+    // Not every engine can set it; the rows ask for `normal`, which is the default.
+  }
+  return ctx.measureText(text).width;
+}
+/** The fold state the width sizer asks the tree for: every group open, so the sizer sees
+ *  every label the list can show. An empty set is that state. */
+const ALL_GROUPS_OPEN: ReadonlySet<string> = new Set();
 
 /**
  * The branch list narrowed by the filter box: a case-insensitive substring of the
@@ -402,6 +438,10 @@ export function ProjectContextMenuPanel({
 }: ProjectContextMenuProps) {
   useMenuNavigation(view !== "new-worktree" && !confirmRemove, menuRef, onClose);
   const data = branchMenu?.root === projectRoot ? branchMenu : null;
+  // The checkout this folder is on, read as soon as the menu data is: the branch rows and the
+  // panel's width both hang off it, and a row set built from a later binding is a row set that
+  // does not exist yet when the render asks for it.
+  const checkout = data ? currentCheckout(data.worktrees, selectedCwd) : undefined;
   const loaded = Boolean(data?.loaded);
   // The composer's chip opens the branch page before the list has arrived. The
   // panel is invisible for the first beat of that fetch (the `data-loading` rule
@@ -439,42 +479,105 @@ export function ProjectContextMenuPanel({
   }, [loadingShape, menuRef]);
 
   /**
-   * Smooth the panel's width when the rows change it — opening a prefix folder, a
-   * filter query, a page switch. The width is the rows' width, so it is measured
-   * after every render and the jump between two measured values is what is
-   * animated. The first render is not (there is nothing to come from), a change of
-   * a pixel is not, and a reduced-motion user gets the jump back.
-   *
-   * No dependency list: the width is only knowable after layout, and the render
-   * that changes it is the render that has to measure it.
+   * Every branch row the project has, built once for the render — the list on screen and the
+   * width measurement below both read this, so neither can disagree about the row set.
    */
-  const lastWidthRef = useRef(0);
-  const widthAnimationRef = useRef<Animation | null>(null);
+  const branchRows = useMemo(
+    () => (data
+      ? buildBranchRows({
+        branches: data.branches,
+        remoteBranches: data.remoteBranches,
+        worktrees: data.worktrees,
+        checkoutPath: checkout?.path ?? null,
+      })
+      : []),
+    [data, checkout?.path],
+  );
+
+  /**
+   * Every label the branch list can paint, with every group open, and the tree depth each
+   * sits at. This is the row set the panel is measured against: the widest label may be
+   * inside a folder that is shut, and the width has to have room for it already.
+   */
+  const sizerLabels = useMemo<Array<{ label: string; depth: number; tree: boolean; group: boolean; countText: string | null }>>(() => {
+    if (view !== "branches") return [];
+    return flattenBranchTree(
+      buildBranchTree(branchRows.filter((row) => row.kind === "branch")),
+      ALL_GROUPS_OPEN,
+      { expandAll: true },
+    ).map((item) => item.type === "group"
+      // A group's row is its prefix and, while it is shut, a count tag. The tag is not folded
+      // into the label: it is the row's right side, priced separately (see the width effect),
+      // so the same prefix costs the same whether the folder is open or shut.
+      ? { label: item.group.prefix, depth: item.depth, tree: true, group: true, countText: t("sidebar.branchGroupCount", { count: item.count }) }
+      : { label: item.label, depth: item.depth, tree: item.depth > 0, group: false, countText: null });
+  }, [view, branchRows, t]);
+
+  /**
+   * The panel's width, measured — not guessed.
+   *
+   * The menu is as wide as its longest row, and the row that sets it may be sitting inside a
+   * folded folder: a prefix row reads `chore  4 branches`, its leaves read
+   * `chore/some-long-branch-name`. So the width used to move — both edges, in one frame — the
+   * moment a folder opened. Animating that is worse: animating a `max-content` box reflows
+   * every row of a long list on every frame, and the placement re-measures as the box changes,
+   * which reads as a jitter.
+   *
+   * So the panel is made wide enough for the widest label the list can ever paint. Each label is
+   * measured in the rows' own mono face and priced with the row's own furniture — where the text
+   * starts (28px, plus the chevron slot and the indent once it is inside a folder), what sits on
+   * the row's right (the icon column, or a shut group's count tag), and the panel's padding and
+   * border. The price is a function of the label, never of which rows happen to be on screen:
+   * priced against the rows in view, the panel drifted with the fold state, and that drift is the
+   * jump. Opening a folder then reveals a name the panel already had room for.
+   *
+   * No dependency list: the width depends on the rows on screen (the chrome is read from the
+   * panel's own box) and on every label the list can show, and both are only knowable after
+   * layout.
+   */
   useLayoutEffect(() => {
     const panel = menuRef.current;
+    const probe = measureRef.current;
     if (!panel) return;
-    const width = panel.getBoundingClientRect().width;
-    const previous = lastWidthRef.current;
-    lastWidthRef.current = width;
-    if (!previous || Math.abs(width - previous) < 1) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    widthAnimationRef.current?.cancel();
-    // For the length of the slide the rows stop wrapping: the panel is narrower than its
-    // content for most of it, and branch names set to break anywhere would re-wrap on every
-    // frame — text jittering is the opposite of smooth. The panel clips, and the names that
-    // do not fit yet are simply not on screen yet.
-    panel.classList.add("sidebar-project-context-menu--resizing");
-    const animation = panel.animate(
-      [{ width: `${previous}px` }, { width: `${width}px` }],
-      { duration: MENU_WIDTH_TRANSITION_MS, easing: "cubic-bezier(0.2, 0, 0.2, 1)" },
-    );
-    widthAnimationRef.current = animation;
-    animation.finished
-      .then(() => panel.classList.remove("sidebar-project-context-menu--resizing"))
-      .catch(() => undefined);
+    if (!probe) {
+      // Not the branch list: the worktree pages size themselves by their rows. A var left
+      // over from the branch page would pin their box to a number nobody measured.
+      panel.style.removeProperty("--branch-menu-width");
+      return;
+    }
+    if (sizerLabels.length === 0) return;
+    const panelStyle = getComputedStyle(panel);
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    const panelChrome = px(panelStyle.borderLeftWidth) + px(panelStyle.borderRightWidth)
+      + px(panelStyle.paddingLeft) + px(panelStyle.paddingRight);
+    // The probe wears the face the label will be painted in — the rows' mono at the rows' size,
+    // or the count tag's UI face at the micro size — and the string is priced by text metrics, so
+    // the price depends on the face and the string and on nothing else. Measuring it in the page
+    // is not stable: the probe sits inside the panel, and the panel is a transformed element (it
+    // scales in as the menu opens), so the same 37-character name measured 209px in one frame and
+    // 212px in the next, and a panel that is 3px short of its own row is a panel that moves.
+    const ctx = measureContext();
+    let needed = 0;
+    for (const item of sizerLabels) {
+      // A branch name and a group's prefix are the same mono face; a count is the tag's face.
+      const text = measureFace(ctx, probe, item.label);
+      // A name inside a folder sits behind the chevron slot and one indent per level.
+      const left = (item.tree ? BARE_TEXT_LEFT_PX + TREE_CHEVRON_PX : BARE_TEXT_LEFT_PX)
+        + item.depth * TREE_INDENT_PX;
+      // The icon column belongs to every branch row, folded or open. The count tag belongs to a
+      // *group* row and only while it is shut — charging the tag to a leaf inside a folder left
+      // every name 22px short of the row that shows it, and the names wrapped.
+      let right = BRANCH_ROW_RIGHT_PX;
+      if (item.group) {
+        probe.classList.add("sidebar-project-context-menu-measure--count");
+        right = GROUP_COUNT_SLOT_PX + (item.countText ? measureFace(ctx, probe, item.countText) : 0);
+        probe.classList.remove("sidebar-project-context-menu-measure--count");
+      }
+      needed = Math.max(needed, Math.ceil(text + left + right + panelChrome));
+    }
+    if (needed > 0) panel.style.setProperty("--branch-menu-width", `${needed}px`);
   });
 
-  const checkout = data ? currentCheckout(data.worktrees, selectedCwd) : undefined;
   // The branch page's filter text. A menu opened on another page (or re-opened)
   // starts with an empty box: a leftover word would hide branches silently.
   const [branchFilter, setBranchFilter] = useState("");
@@ -500,6 +603,8 @@ export function ProjectContextMenuPanel({
   /** The default fold for the list currently on screen, kept for the first toggle —
    *  which lands in a render that has the rows but no state yet. */
   const defaultCollapsedRef = useRef<Set<string>>(new Set());
+  /** The off-flow span the width is measured with. */
+  const measureRef = useRef<HTMLSpanElement | null>(null);
   const toggleBranchGroup = useCallback((prefix: string) => {
     setCollapsedGroups((current) => {
       const next = new Set(current ?? defaultCollapsedRef.current);
@@ -724,14 +829,7 @@ export function ProjectContextMenuPanel({
     // The list a project can have: 4 branches, or 40. The filter box is what
     // makes the long case usable, so it appears once the list is long enough to
     // need it (and the menu stays a plain list for a small repository).
-    const allRows = data
-      ? buildBranchRows({
-        branches: data.branches,
-        remoteBranches: data.remoteBranches,
-        worktrees: data.worktrees,
-        checkoutPath: checkout?.path ?? null,
-      })
-      : [];
+    const allRows = branchRows;
     const needle = branchFilter.trim().toLowerCase();
     const visibleRows = filterBranchRows(allRows, branchFilter);
     // The three questions a scanned list answers, in the order they are asked:
@@ -754,6 +852,7 @@ export function ProjectContextMenuPanel({
       // answers from inside a folded group is a dead end, so a query opens them all.
       { expandAll: needle.length > 0 },
     );
+    // The labels the list can show are computed above, with the panel's width.
     body = (
       <>
         {/* The page's title, and at its trailing edge the one action that is not a
@@ -817,6 +916,10 @@ export function ProjectContextMenuPanel({
             {needle && visibleRows.length === 0 && (
               <div className="sidebar-project-context-menu-hint">{t("sidebar.noBranchMatches", { query: branchFilter.trim() })}</div>
             )}
+            {/* The off-flow probe the width is measured with: one line of text, in the rows'
+                mono face at the rows' size, that the layout effect fills with each label the
+                list can show. Nothing about it is laid out in the panel. */}
+            <span ref={measureRef} className="sidebar-project-context-menu-measure" aria-hidden="true" />
             {/* No "Worktrees…" row any more: every branch that has a folder of its
                 own is in this list with the worktree glyph in front of it, its name
                 opens that folder, and its row carries the removal the worktree page
