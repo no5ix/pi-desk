@@ -16847,6 +16847,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-panel-section-header.is-search-row .git-search-input {
   flex: 1 1 auto;
   min-width: 0;
+  /* The field is a place to type, not a press. The row's control height (24px) is the
+     size of the buttons beside it — a plate the pointer aims at — and the box was that
+     tall around one line of text, so the row read as a form field and the field towered
+     over its own words. The box sits 20px in the 28px row, its text on the middle line,
+     and the buttons keep their plate. A thumb keeps the full target: the coarse-pointer
+     rule below lifts this field back to 36px. */
+  height: 20px;
+  min-height: 20px;
 }
 
 /* The title is the row's flexible part. The count and the buttons are controls of the
@@ -18161,6 +18169,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
   .git-search-input,
   .git-date-input {
+    min-height: 36px;
+  }
+
+  /* The branch search's shorter box is a pointer's density. A thumb aims at the field,
+     so it takes the row's whole touch height again — the height as well as the minimum,
+     or the specific selector above would keep it at 20px. */
+  .git-panel-section-header.is-search-row .git-search-input {
+    height: 36px;
     min-height: 36px;
   }
 
