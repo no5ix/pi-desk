@@ -2083,9 +2083,10 @@ html.dark .conversation-navigator-preview {
   white-space: nowrap;
 }
 
-.file-tab.is-active .file-tab-label {
-  font-weight: var(--fw-medium);
-}
+/* The active tab is the plate, the ink and the accent icon — never a heavier weight.
+   The strip is one row of names the reader compares letter by letter; bolding the one
+   that is on moved every other name's metrics in the row (the active tab grew, the row
+   reflowed) and made the label of the tab in focus look like a different file. */
 
 /* The close affordance only shows on the tab the pointer is on (or the active
    one), so a row of tabs does not read as a row of buttons. */
