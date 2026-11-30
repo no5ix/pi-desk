@@ -16434,30 +16434,34 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   overflow: hidden;
 }
 
-.git-panel-header {
+/* The Git view's controls, at the head of the panel's branches page (and of the
+   commit page, which replaces the branches list and keeps these controls). The row
+   used to be a full-width band above both columns; it now lives inside the branch
+   column, above the row that searches the branches, so the panel opens on the tree
+   instead of on a strip of chrome. It wraps: the branch column is 208px at the
+   split's minimum, and a control that left the panel is worse than a second line. */
+.git-panel-toolbar {
   display: flex;
   align-items: center;
-  /* Every control of this row — the repository glyph, the two tabs, push, conflicts,
-     reload — is `--panel-header-control-h`, and the row's 1px `border-bottom` is
-     inside its own height (border-box), so the 28px row keeps a 27px flex line and the
-     24px controls are centred in it, 1.5px of air on each side. Said in the sheet
-     because the row is a flex column's first band and its height comes from the token. */
+  /* Every control of this row — the repository picker, the two tabs, the fetch — is
+     `--panel-header-control-h`, and the row's 1px `border-bottom` is inside its own
+     height (border-box), so the controls are centred in the line. */
   box-sizing: border-box;
   /* The row's neighbours are separate decisions — this checkout, then what to do with
      it — and at 6px the chip's border and the first tab's plate met each other. */
-  gap: 12px;
-  flex: 0 0 var(--panel-header-h);
-  height: var(--panel-header-h);
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   min-height: var(--panel-header-h);
-  padding: 0 8px;
+  padding: 3px 8px;
   border-bottom: 1px solid var(--border);
 }
 
-/* The Git view's header controls take the row's centre line: none of them stretches
-   to the band, shrinks under the row's width, or hangs from its top. */
-.git-panel-header > .git-repo-switcher,
-.git-panel-header > .git-tabs,
-.git-panel-header > .git-icon-button {
+/* The toolbar's controls take the row's centre line: none of them stretches to the
+   band, shrinks under the row's width, or hangs from its top. */
+.git-panel-toolbar > .git-repo-switcher,
+.git-panel-toolbar > .git-tabs,
+.git-panel-toolbar > .git-icon-button {
   align-self: center;
   flex-shrink: 0;
 }
@@ -16642,9 +16646,9 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 0 0 auto;
 }
 
-/* The header's tab row needs air from the repository chip on its left: the chip is the
+/* The toolbar's tab row needs air from the repository chip on its left: the chip is the
    view's repository and the strip is what to do with it, so they stay two boxes. */
-.git-panel-header > .git-tabs {
+.git-panel-toolbar > .git-tabs {
   margin-left: 8px;
 }
 
@@ -16706,8 +16710,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: block;
 }
 
-.git-tab-badge,
-.git-badge {
+.git-tab-badge {
   min-width: 15px;
   padding: 0 4px;
   border-radius: 8px;
@@ -16751,12 +16754,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-icon-button:disabled {
   color: var(--text-dim);
   cursor: default;
-}
-
-.git-icon-button .git-badge {
-  position: absolute;
-  top: -4px;
-  right: -4px;
 }
 
 .git-operation-banner {
@@ -16862,8 +16859,19 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 /* ── the branch tree ─────────────────────────────────────────────── */
 
+/* The branch column is the box that carries the panel's control row: the toolbar,
+   then the search row, then the tree. It is the split's grid item, so the dragged
+   width, the column's border and the resizer's reach are the tree's as they were. */
+.git-branches-column {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
 .git-branch-sidebar {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
@@ -18278,16 +18286,13 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   }
 }
 
-/* A phone: the Log's columns stack (the panel switches to the tabs itself), so
-   nothing here needs a sideways scroll. */
+/* The toolbar is the branches column's own head row, and the commit page's head. The
+   phone's branch column is the panel's width, so the row has the room it had in the
+   full-width band: it wraps only when the split is dragged to its minimum. */
 @media (max-width: 640px) {
-  .git-panel-header {
-    flex-wrap: wrap;
-  }
-
   /* The tabs wrap onto their own line, so the desktop's separation from the chip is
      a stray indent here. */
-  .git-panel-header > .git-tabs {
+  .git-panel-toolbar > .git-tabs {
     margin-left: 0;
   }
 

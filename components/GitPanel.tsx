@@ -5,10 +5,9 @@ import { useI18n } from "@/hooks/useI18n";
 import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState } from "@/lib/git/types";
 import type { AiMergeRiskLevel } from "@/lib/ai-merge";
 import { BranchSidebar, type GitRefIdentity } from "./git/branch/BranchSidebar";
-import { remoteBranchNames } from "./git/branch/remote-rows";
 import { LogPanel, type GitLocateRequest } from "./git/log/LogPanel";
 import { CommitPanel } from "./git/commit/CommitPanel";
-import { BlameDialog, CompareDialog, ConflictDialog, PushDialog } from "./git/dialogs/GitDialogs";
+import { BlameDialog, CompareDialog } from "./git/dialogs/GitDialogs";
 import { fetchGitRepos, gitCommand, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitQuery, type GitRepoList, type GitTarget } from "./git/git-api";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
@@ -162,8 +161,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   }, []);
   const [dialog, setDialog] = useState<
     | null
-    | { kind: "push" }
-    | { kind: "conflicts" }
     | { kind: "blame"; filePath: string }
     | { kind: "compare"; from: GitRefIdentity; to: GitRefIdentity }
   >(null);
@@ -280,7 +277,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const mergeState = snapshot.mergeState;
   const rebaseState = snapshot.rebaseState;
   const cherryPickState = snapshot.cherryPickState;
-  const conflicts = snapshot.conflicts;
 
   /**
    * The working tree, read for the shell's badge.
@@ -310,7 +306,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   }, [workingChanges.data, onChangesCountChange]);
 
   const current = branches.data?.find((branch) => branch.isCurrent) ?? null;
-  const ahead = current?.ahead ?? 0;
 
   const refresh = useCallback(() => {
     setRefreshToken((value) => value + 1);
@@ -520,8 +515,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     onOpenFile(result.filePath, `${result.filePath.split("/").pop()}@${hash.slice(0, 7)}`);
   }, [target, onOpenFile]);
 
-  const branchList = remoteBranchNames(remoteBranches.data ?? []);
-
   /* The picker is a drop-list button, so its face names the checkout the panel reads.
      The tooltip keeps what the face cannot: the full path and the branch. Switching to
      another repository clears the panel's snapshot (its answers belong to the checkout
@@ -533,10 +526,26 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     current?.name ?? (snapshot.loading ? t("git.branchesLoading") : t("git.detached")),
   ].join("\n");
 
-  return (
-    <GitPanelActiveContext.Provider value={active}>
-    <div className="git-panel" id="git-panel" role="region" aria-label={t("gitPanel.title")}>
-      <div className="git-panel-header">
+  /*
+   * The view's controls, as one row.
+   *
+   * This used to be the Git view's own header band, a strip across the whole panel
+   * above the branch column and the log. It is not a band any more: the same row is
+   * drawn at the **top of the branches panel**, above the row that searches the
+   * branches, and the log and the commit page sit below it. The row is a value here
+   * because it belongs to the panel and not to one pane: the branches column carries
+   * it on the Log tab, the phone's stack carries it above its own tabs, and the
+   * Commit page carries it at its head — so switching to Commit keeps every control
+   * of the original header on screen while the branches list below gives its place
+   * to the commit workflow.
+   *
+   * The header's `push` and `merge conflicts` buttons are gone with the band: a
+   * button that opens a dialog nobody asked for, next to the branch menu that
+   * already pushes, and a count that only mattered in a checkout mid-merge — which
+   * the operation banner above names, with the merge/continue controls.
+   */
+  const panelToolbar = (
+    <div className="git-panel-toolbar">
         <div className="git-repo-switcher">
           <button
             ref={repoButtonRef}
@@ -651,33 +660,19 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
 
         <span className="git-toolbar-spacer" />
         <GitIconButton
-          label={t("git.push")}
-          onClick={() => setDialog({ kind: "push" })}
-          disabled={!current}
-          title={t("git.pushTitle")}
-        >
-          <PushIcon />
-        </GitIconButton>
-        <GitIconButton
-          label={t("git.conflictTitle")}
-          active={(conflicts.data?.length ?? 0) > 0}
-          onClick={() => setDialog({ kind: "conflicts" })}
-          disabled={(conflicts.data?.length ?? 0) === 0}
-        >
-          <ConflictIcon />
-          {(conflicts.data?.length ?? 0) > 0 ? (
-            <span className="git-badge">{conflicts.data?.length}</span>
-          ) : null}
-        </GitIconButton>
-        <GitIconButton
           label={t("gitPanel.reloadFetchTitle")}
           title={t("gitPanel.reloadFetchTitle")}
           onClick={() => void fetchAndReload()}
           disabled={fetching}
         >
           <RefreshIcon />
-        </GitIconButton>      </div>
+        </GitIconButton>
+    </div>
+  );
 
+  return (
+    <GitPanelActiveContext.Provider value={active}>
+    <div className="git-panel" id="git-panel" role="region" aria-label={t("gitPanel.title")}>
       <GitOperationBanner
         target={target}
         mergeState={mergeState.data}
@@ -706,6 +701,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           <div className="git-panel-tab-pane" hidden={tab !== "log"}>
             {isNarrow ? (
               <div className="git-narrow">
+                {panelToolbar}
                 <GitTabs
                   value={narrowView}
                   onChange={setNarrowView}
@@ -771,7 +767,12 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                  under the title, the commit detail's above its message — stopped 6px short
                  of that border instead of meeting it. */
               <div className="git-log-split" style={{ gridTemplateColumns: `${split}px 0px minmax(0, 1fr)` }}>
-                <BranchSidebar
+                {/* The controls live at the head of the branch column, above the search
+                    row; the column is the box that carries them, so the split's grid item
+                    is the column and not the tree alone. */}
+                <div className="git-branches-column">
+                  {panelToolbar}
+                  <BranchSidebar
                   target={target}
                   refreshToken={refreshToken}
                   // The panel's snapshot already answers these two; the tree
@@ -791,6 +792,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                     onSwitchRepository?.(path);
                   }}
                 />
+                </div>
                 <div
                   className="panel-resize-handle git-split-resizer"
                   role="separator"
@@ -847,6 +849,9 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           </div>
           {tab === "commit" ? (
             <CommitPanel
+              // The commit page replaces the branches list, and keeps the panel's
+              // controls: the same row, drawn at the head of this page.
+              toolbar={panelToolbar}
               target={target}
               refreshToken={refreshToken}
               currentBranch={current?.name ?? null}
@@ -886,19 +891,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         <span className="git-status-item git-status-dim">{t("git.eventsLive")}</span>
       </div>
 
-      {dialog?.kind === "push" && current ? (
-        <PushDialog
-          target={target}
-          branch={current.name}
-          remoteBranches={branchList}
-          ahead={ahead}
-          onClose={() => setDialog(null)}
-          onDone={refresh}
-        />
-      ) : null}
-      {dialog?.kind === "conflicts" ? (
-        <ConflictDialog target={target} onClose={() => setDialog(null)} onDone={refresh} />
-      ) : null}
       {dialog?.kind === "blame" ? (
         <BlameDialog target={target} filePath={dialog.filePath} onClose={() => setDialog(null)} />
       ) : null}
@@ -1031,22 +1023,6 @@ function writeStoredSplit(value: number) {
   } catch {
     // Private mode: the split is a convenience, not state worth failing over.
   }
-}
-
-function PushIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path d="M8 13V3.4M4.4 6.8L8 3.2l3.6 3.6M3 13.6h10" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function ConflictIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path d="M6 2.6v6.4M6 11.4v1.2M10.6 3.4v5.6M10.6 11.2v1.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-    </svg>
-  );
 }
 
 function RefreshIcon() {

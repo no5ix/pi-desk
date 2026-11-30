@@ -41,7 +41,10 @@ test("the panel's opening state is one request", () => {
     );
   }
   assert.match(panel, /const branches = snapshot\.branches;/, "and the panel's existing views read the slices");
-  for (const slice of ["remoteBranches", "mergeState", "rebaseState", "cherryPickState", "conflicts"]) {
+  // Not `conflicts`: the header's push and merge-conflicts buttons are gone, so the
+  // panel reads no conflict list — the merge/rebase banner is what names a checkout
+  // that is mid-merge.
+  for (const slice of ["remoteBranches", "mergeState", "rebaseState", "cherryPickState"]) {
     assert.match(panel, new RegExp(`const ${slice} = snapshot\\.${slice};`), `the ${slice} view reads its slice`);
   }
 });
