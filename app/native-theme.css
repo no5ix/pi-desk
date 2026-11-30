@@ -15826,7 +15826,14 @@ button.custom-message-header {
   transform: rotate(90deg);
 }
 
+/* The panel's "git is running" mark: it wraps the refresh glyph and turns it.
+   The class used to sit on an **empty** span, so the status row named the
+   operation ("Fetch its remote") with nothing moving beside it — the animation
+   ran on a box with no content and no size, and painted nothing. The box is
+   inline-flex so the svg it wraps is laid out and rotates about its own centre. */
 .git-panel-spin {
+  display: inline-flex;
+  flex: 0 0 auto;
   animation: spin 0.8s linear infinite;
 }
 

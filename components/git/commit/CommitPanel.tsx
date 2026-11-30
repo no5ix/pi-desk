@@ -12,6 +12,7 @@ import {
   GitIdeaShelfIcon,
   GitIconButton,
   GitMenu,
+  GitRefreshIcon,
   GitRowMenuButton,
   GitShelfIcon,
   GitState,
@@ -305,7 +306,7 @@ function CommitTab({
     <div className="git-commit-tab">
       <div className="git-commit-toolbar">
         <GitIconButton label={t("gitPanel.reload")} onClick={changes.reload} disabled={changes.loading}>
-          <RefreshIcon />
+          <GitRefreshIcon />
         </GitIconButton>
         <GitIconButton
           label={t("git.stageAll")}
@@ -623,7 +624,7 @@ function ShelfTab({
     <div className="git-shelf-tab">
       <div className="git-commit-toolbar">
         <GitIconButton label={t("gitPanel.reload")} onClick={shelves.reload} disabled={shelves.loading}>
-          <RefreshIcon />
+          <GitRefreshIcon />
         </GitIconButton>
         <GitIconButton
           label={t("git.shelve")}
@@ -721,7 +722,7 @@ function IdeaShelfTab({
     <div className="git-shelf-tab">
       <div className="git-commit-toolbar">
         <GitIconButton label={t("gitPanel.reload")} onClick={shelves.reload} disabled={shelves.loading}>
-          <RefreshIcon />
+          <GitRefreshIcon />
         </GitIconButton>
         <GitIconButton label={t("git.importPatch")} onClick={() => setImportOpen(true)}>
           <ImportIcon />
@@ -815,14 +816,6 @@ function IdeaShelfTab({
 }
 
 // ── icons ──────────────────────────────────────────────────────────
-
-function RefreshIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6V5.4H10.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
 
 function StageAllIcon() {
   return (

@@ -153,6 +153,41 @@ host, the browser does it here.
   menu on a branch, commit, shelf row or file row is a DOM menu, not a native one.
 - Every string goes through `useI18n`/`translate` with `en`, `zh-CN`, `zh-TW`.
 
+## What the history page walks, and what the status row says while git runs
+
+- **The commits log asks for `--branches --remotes --tags`, never `--all`.** `--all`
+  is every ref under `refs/`, and `refs/stash` is one of them — so a Shelve (the Shelf
+  tab is `git stash push`) put **two commits** at the top of the graph: the stash commit
+  (`On <branch>: Shelve: tsconfig.json`) and its index parent (`index on <branch>: …`).
+  A reader who had just merged a worktree branch saw those two rows above the branch and
+  read them as "the merge added commits"; the merge was a clean fast-forward. Measured in
+  the reported repository: `git rev-list --all --count` 2515 against
+  `git rev-list --branches --remotes --tags --count` 2513, the two extra rows exactly the
+  shelf pair. A shelf is read where it belongs — the Shelf tab (`getShelves`) — and the
+  history page is a graph of branches, remotes and tags (the scope also keeps
+  `refs/bisect/*` and a `refs/original/` backup out of it).
+  `lib/git/git-service-log-refs.test.mjs` pins the scopes, the shelf's absence, and that
+  a merge is `git merge --no-edit` and **shelves nothing on the user's behalf** — the app
+  has no auto-stash in any merge path (AI Merge refuses an uncommitted tree by name,
+  before git runs).
+- **A running operation says so.** The panel's bottom row printed the bare label
+  (`Fetch its remote`), which reads as a fact about the repository a second after the
+  press; and the glyph meant to move beside it never painted, because `.git-panel-spin`
+  sat on an empty `<span>` — an animation on a box with no content and no size. The row
+  now turns the refresh arrow (`GitRefreshIcon`, exported from `components/git/git-ui.tsx`
+  — the panel and the commit page each carried their own copy) and writes the label with
+  the ellipsis (`Fetch its remote…`), appended **at render** so the shared translation stays
+  usable as a menu item (`git.branchFetch` labels the branch row's menu too) and through
+  **one** function (`lib/git/running-label.ts`) because a few labels already trail off —
+  `gitPanel.fetchRunning` is "Fetching the remotes…" in `en` and "正在拉取远端…" in
+  `zh-CN`, and a second ellipsis is a typo. The
+  header button's arrow turns for the same fetch, and `GitState kind="loading"` — the
+  branches tree, the working-tree list, the shelves — turns it while a read runs, for the
+  same reason. `components/GitPanel.busy-status.test.mjs` pins the markup, that the CSS
+  box is laid out, and the reduced-motion opt-out;
+  `lib/git/running-label.test.mjs` pins the mark's one-and-only rule across the three
+  locale packs.
+
 ## When the panel reads, and when it keeps what it read
 
 The report was that opening the Git view read the repository from disk **every time**:

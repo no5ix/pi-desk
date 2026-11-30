@@ -301,6 +301,17 @@ const COMMANDS = {
   getAmendMessage: () => "merge the panel branch",
   getRecentCommitMessages: () => ["draw the commit graph", "the branch tree"],
   refreshGitState: () => null,
+  /**
+   * The header's fetch, **slow on purpose** (1.2 s): the harness measures the
+   * panel's "git is running" row while the request is in flight. The report was
+   * that the bottom bar named the operation ("Fetch its remote") with nothing
+   * moving beside it, and the panel's spin class sat on an empty box, so its
+   * animation painted nothing.
+   */
+  fetchAll: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    return null;
+  },
 };
 
 // The event stream is not what this harness measures, and a served SSE stream
@@ -325,7 +336,7 @@ globalThis.fetch = async (input, init) => {
     const body = JSON.parse(String(init?.body ?? "{}"));
     const handler = COMMANDS[body.command];
     const payload = handler
-      ? { ok: true, data: handler(body.params ?? {}) }
+      ? { ok: true, data: await handler(body.params ?? {}) }
       : { ok: false, error: { code: "UNKNOWN", message: `${body.command} is not mocked` } };
     return new Response(JSON.stringify(payload), { status: handler ? 200 : 400, headers: { "content-type": "application/json" } });
   }

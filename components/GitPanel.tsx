@@ -11,7 +11,8 @@ import { BlameDialog, CompareDialog } from "./git/dialogs/GitDialogs";
 import { fetchGitRepos, gitCommand, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitQuery, type GitRepoList, type GitTarget } from "./git/git-api";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
-import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitState, GitTabs, type Anchored } from "./git/git-ui";
+import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitState, GitTabs, type Anchored } from "./git/git-ui";
+import { withRunningMark } from "@/lib/git/running-label";
 import { ProjectFolderIcon } from "./GitIcons";
 
 /**
@@ -669,7 +670,12 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           onClick={() => void fetchAndReload()}
           disabled={fetching}
         >
-          <RefreshIcon />
+          {/* The button's own glyph turns while the fetch runs: the press, the
+              disabled control and the status row below all say the same thing
+              at the same time. */}
+          <span className={fetching ? "git-panel-spin" : undefined} aria-hidden="true">
+            <GitRefreshIcon />
+          </span>
         </GitIconButton>
     </div>
   );
@@ -868,8 +874,17 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       <div className="git-panel-status" role="status">
         {busy ? (
           <span className="git-status-busy">
-            <span className="git-panel-spin" aria-hidden="true" />
-            {busy}
+            {/* A running operation is named **and** shown moving. The row used to
+                print the bare label ("Fetch its remote"), which reads as a fact
+                about the repository a second after the press and a second before
+                git answers. The mark is appended here — never baked into the
+                translations, which are menu labels too — and `withRunningMark`
+                adds it once, so "Fetching the remotes…" keeps one tail. The glyph
+                is the refresh arrow the header's fetch button carries. */}
+            <span className="git-panel-spin" aria-hidden="true">
+              <GitRefreshIcon />
+            </span>
+            <span className="git-status-item">{withRunningMark(busy)}</span>
           </span>
         ) : current ? (
           <>
@@ -1022,12 +1037,4 @@ function writeStoredSplit(value: number) {
   } catch {
     // Private mode: the split is a convenience, not state worth failing over.
   }
-}
-
-function RefreshIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6V5.4H10.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
 }

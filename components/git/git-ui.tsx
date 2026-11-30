@@ -387,6 +387,17 @@ export function GitIdeaShelfIcon() {
   );
 }
 
+/** The refresh glyph: the panel's read-again buttons, and the mark that turns
+ *  while git is working. One shape for both, so a row that says "Fetch its
+ *  remote…" moves the same arrow the button that started it wears. */
+export function GitRefreshIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6V5.4H10.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 /** Loading, empty and failure in words, announced the way the app's other
  *  panels announce them (the existing Git view's rule). */
 export function GitState({
@@ -401,7 +412,10 @@ export function GitState({
   const { t } = useI18n();
   return (
     <div className={`git-state git-state-${kind}`} role={kind === "error" ? "alert" : "status"} aria-live={kind === "error" ? "assertive" : "polite"}>
-      {kind === "loading" ? <span className="git-panel-spin" aria-hidden="true" /> : null}
+      {/* A read that is still running turns the refresh arrow. The span used to be
+          empty, so the animation ran on a box with no content and the row read as a
+          finished statement ("Reading the branches…") with nothing moving. */}
+      {kind === "loading" ? <span className="git-panel-spin" aria-hidden="true"><GitRefreshIcon /></span> : null}
       <span>{text}</span>
       {kind !== "empty" && onRetry ? (
         <button type="button" className="git-inline-button" onClick={onRetry}>
