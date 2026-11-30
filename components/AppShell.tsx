@@ -232,12 +232,15 @@ const FILE_TREE_DEFAULT_WIDTH = 300;
 // The Agents panel's width and its drop live in lib/top-panel-placement.ts, where the
 // placement is measured: a card hangs below the header and keeps a gutter from the
 // column's edges, so its corners and its shadow sit on the page.
-const FILE_TREE_MIN_WIDTH = 220;
+const FILE_TREE_MIN_WIDTH = 160;
 const FILE_TREE_MAX_WIDTH = 520;
 const FILE_TREE_PREVIEW_MIN_WIDTH = 240;
 // Below this panel width the tree steps aside while a file or terminal is
 // shown: the viewer's toolbar (path, mode switch, actions) needs ~320px, and a
-// 220px tree beside it left the preview clipped.
+// tree at its minimum beside it left the preview clipped. The minimum is the
+// tree's own row (its name and four 24px controls) at the width a reader can
+// still scan, and the reader drags it as narrow as that: 220px was the floor
+// the row's width happened to land on, not a choice about the tree.
 const FILE_TREE_AUTO_COLLAPSE_WIDTH = FILE_TREE_MIN_WIDTH + 320;
 /**
  * How long the settings dialog is kept mounted after a close, so its exit

@@ -9923,11 +9923,16 @@ span.linenumber,
   min-height: var(--panel-header-h);
   /* The row paints its own separator with an absolutely placed 1px `::after` inside
      its box (it carries `border-bottom: none`), so that pixel is not taken out of the
-     flex line the way a border would be: centred in a 28px box, the row's 24px buttons
-     had 2px of air above and 1px under the rule, and read as sitting high. The bottom
-     padding reserves the separator, so the flex line is centred in the space above it
-     and every control in the row rides the row's centre line. */
-  padding: 0 8px var(--hairline);
+     flex line the way a border would be. Centred in the row's whole box, a control is
+     therefore centred 1px too low: it meets the rule under it and hangs further from
+     the rule above. The row's padding is what puts the control on the line between the
+     two rules — the free space split evenly, and the separator's pixel reserved under
+     it. The numbers come off the row's own pair, so the thumb's 44/36 tier centres the
+     same way. */
+  padding:
+    calc((var(--panel-header-h) - var(--panel-header-control-h)) / 2)
+    8px
+    calc((var(--panel-header-h) - var(--panel-header-control-h)) / 2 + var(--hairline));
   box-sizing: border-box;
   background: var(--bg) !important;
   position: relative;
@@ -9947,10 +9952,17 @@ span.linenumber,
 
 /* The File List's own name, at the head of the row of controls. The row used to
    open with a field that filtered nothing, so it carried a control and no name;
-   the label leads and the controls keep the row's right edge. */
+   the label leads and the controls keep the row's right edge. The name gives way
+   first: the row's four controls are the part that must stay pressable when the
+   reader drags the tree to its narrowest, so the label shrinks and ellipsizes
+   rather than pushing them out of the column. */
 .context-panel-files-toolbar-title {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
   margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--fs-caption);
   font-weight: var(--fw-semibold);
   letter-spacing: 0.04em;
@@ -10201,8 +10213,13 @@ span.linenumber,
    three states mix the same colour at three strengths. */
 .file-viewer-toolbar .file-viewer-mode-switch,
 .artifact-panel-toolbar .file-viewer-mode-switch {
-  --tab-plate: color-mix(in srgb, var(--surface) 40%, transparent);
-  --tab-plate-hover: color-mix(in srgb, var(--surface) 80%, transparent);
+  /* The plate at rest is the header's ink at its weakest, not `--surface` mixed over
+     the header: the file header's page is darker than the surface a control is raised
+     on, so a surface plate painted a hole in the strip for every tab that is not the
+     one — the dark band before the active tab read as a gap the strip had opened, and
+     the reader counted a space where there is only a tab at rest. */
+  --tab-plate: color-mix(in srgb, var(--text) 7%, transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--text) 13%, transparent);
   gap: 0;
   /* The strip is the row: as tall as the header, no box of its own, nothing clipped.
      upstream sized this switch as a 24px box with its own border, radius and
@@ -10214,12 +10231,22 @@ span.linenumber,
   border: 0;
   border-radius: 0;
   overflow: visible;
+  /* The shared segmented control (the settings rows) pads its track and paints its own
+     plate. Here the strip is the header's own row, so both are the header's: an inset
+     track was a band of the strip's plate in front of the first tab — the gap before
+     "Source" — and a plate under the strip drew a box inside a row that has none. */
+  padding: 0;
+  background: transparent;
+  /* The strip hugs its labels: the tabs never grow, so no free space opens inside the
+     strip between the last label at rest and the active tab. */
+  justify-content: flex-start;
 }
 
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,
 .artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
   height: var(--panel-header-h);
   min-height: 0;
+  flex: 0 0 auto;
   padding: 0 6px;
   border-radius: 0;
 }
@@ -19573,35 +19600,54 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text-dim);
 }
 
+/* The scope switch is the file header's segmented strip, in the panel's compact size:
+   one flush strip (`gap: 0`, no track of its own), a tab at rest on the lightest plate
+   the header's strip uses, and the one that is on raised on the same selected surface
+   and shadow. It used to be a bare label beside a rounded box, so the panel's two mode
+   switches — "Names / Content" here, "Source / Preview / Diff / Edit" in a file's
+   header — read as two unrelated kinds of control. */
 .file-search-mode {
+  --tab-plate: color-mix(in srgb, var(--text) 7%, transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--text) 13%, transparent);
   display: flex;
-  gap: 2px;
+  align-items: center;
+  gap: 0;
   margin-top: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .file-search-mode-button {
   flex: 0 0 auto;
-  height: 20px;
-  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--panel-header-control-h);
+  padding: 0 6px;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  border-radius: 0;
+  background: var(--tab-plate);
   color: var(--text-muted);
-  font-size: var(--fs-micro);
+  font-size: var(--fs-small);
   cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
 }
 
 .file-search-mode-button:hover {
-  background: var(--bg-hover);
+  background: var(--tab-plate-hover);
   color: var(--text);
 }
 
-/* The lit mode is the plate and the ink, never an outline: the row switches two
-   searches, it does not frame one. */
+/* The lit mode is the raised plate and the ink, never an outline: the row switches two
+   searches, it does not frame one. Same surface, shadow and weight as a tab that is on
+   in a file's header. */
 .file-search-mode-button.is-active {
-  background: var(--bg-selected);
+  background: var(--segment-selected);
+  box-shadow: var(--shadow-control);
   color: var(--text);
+  font-weight: var(--fw-semibold);
 }
 
 .file-search-content {
