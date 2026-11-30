@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rm } from "node:fs/promises";
+import { access, mkdir, rm } from "node:fs/promises";
 
 export const MISSING_WORKSPACE = "e2e-missing-workspace-session";
 export const missingWorkspaceReply = "E2E missing workspace reply";
@@ -20,8 +20,14 @@ export async function checkMissingWorkspace(browser, base, folder) {
       if (event.type() === "error" && !event.text().startsWith("Failed to load resource")) errors.push(event.text());
     });
 
+    const eventStreamResponse = page.waitForResponse((response) => (
+      response.url().includes(`/api/agent/${MISSING_WORKSPACE}/events`)
+    ));
     await page.goto(`${base}/?session=${MISSING_WORKSPACE}`, { waitUntil: "domcontentloaded" });
     await page.getByText(missingWorkspaceReply, { exact: true }).waitFor();
+    const eventResponse = await eventStreamResponse;
+    assert.equal(eventResponse.status(), 204, "a deleted worktree must not start a Pi runtime on the history-only open");
+    await assert.rejects(access(folder), { code: "ENOENT" }, "opening the session must not recreate the deleted worktree");
     const notice = page.locator("[data-workspace-unavailable='missing']");
     await notice.waitFor();
     assert.equal(await page.getByText("Model error", { exact: true }).count(), 0, "A deleted folder is not a model error");
