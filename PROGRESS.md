@@ -4409,6 +4409,21 @@ returns, and a source assertion in `components/panel-file-workflow.test.mjs` pin
   all pass, and pass again after the hook-order fix.
 - `node_modules/.bin/tsc --noEmit` → clean. `npm run lint` → **0 errors / 65 warnings**, none in a
   file this task touched. `npm run build` → **exit 0**.
+- The browser suite, spec by spec (the `test:e2e` chain is `&&`-joined and stops at its third step on
+  the composer-row contract this repository already lists as open): **48 specs, 38 pass**. The ten
+  red are not this task's: five are the base's e2e list in `BLOCKERS.md` (`composer-ios`,
+  `composer-expand`, `thinking-latest`, `scroll-to-bottom-disc`, `git-panel` — the Git tab's phone
+  touch target, measured the same at the base), and five were run in a detached checkout of
+  `ae66b10f` and fail there with the same message: `editor-undo` (`useI18n must be used inside
+  I18nProvider` — `CodeEditor` calls `useI18n` and the fixture never wrapped it), `option-controls`,
+  `topbar-project-row` ("leaving closes the tip"), `subagent-run-glyph` (the same 5.9×5.9px numbers),
+  `title-feedback`. Every spec over the surface this task moved passes: the two new specs, `git-tab`,
+  `git-menu-alignment`, `markdown-editor-ink`, `markdown-commands`, `streaming-markdown`,
+  `markdown-preview-stability`, `editor-document`, `editor-find`, `popover-menu-layer`,
+  `mobile-panel-expand`, `panel-hover-wash`.
+- `e2e/markdown-commands.mjs`, `e2e/file-list-restore.mjs` and `e2e/file-save-lifecycle.mjs` are now
+  in `test:e2e` (`node --experimental-strip-types --test lib/pi-packages.test.mjs` stays green over
+  the edit).
 - The full unit suite on the final tree: **787 files, 6 555 tests, 40 failing titles.** Two files are
   excluded and both are measured, not assumed: `app/api/background-tasks/running/route.test.mjs` is
   red and never exits at the base (its expectation is the running frame from before the frame grew
@@ -4425,6 +4440,17 @@ returns, and a source assertion in `components/panel-file-workflow.test.mjs` pin
   **No failing test names a file this task changed** — the panel, the viewer, the tree, the tabs, the
   Markdown layer, the Git rows, the panel record and the i18n packs are green (342/342 across those
   suites run directly).
+
+## One app-level check that is not this task's, and what it took to say so
+
+`e2e/run.mjs` (the app's own suite over a running server) passes its first two checks and fails at
+`assert.equal(await processDetails.count(), 1)`: a seeded session's transcript shows no "Process
+details" button. No file that renders a transcript — `components/MessageView.tsx`,
+`lib/message-display.ts`, `lib/turn-duration.ts` — is in this diff, and the same suite does not reach
+that check at the base commit in this environment (its dev server never becomes ready in the detached
+`/tmp` checkout: "Server readiness timed out"), so the comparison is environment-bound and the claim
+is narrow: **this task did not make it red, and it is not shown green either.** What would settle it:
+a base run in a real checkout, where the server boots.
 
 ## Not verified
 

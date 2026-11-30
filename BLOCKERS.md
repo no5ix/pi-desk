@@ -904,6 +904,12 @@ None of the 37 is Markdown, and none is this task's:
   running index actually publishes, and the subscription closed on the test's own teardown so the
   process ends. This branch's full-suite run therefore excludes this file and the one below (787 of
   788 files run, listed in `PROGRESS.md`).
+- **`e2e/run.mjs` stops at the transcript's "Process details" count, and the base cannot be measured
+  here.** In this tree it passes two checks and fails `assert.equal(await processDetails.count(), 1)`;
+  at `ae66b10f` in a detached `/tmp` checkout the suite never reaches that check — "Server readiness
+  timed out; see server.log". No transcript file (`components/MessageView.tsx`, `lib/message-display.ts`)
+  is in this task's diff, so the claim is only that this task did not make it red. What would close it:
+  a base run in a normal checkout, where the dev server boots.
 - **`app/api/files/watch-all-route.test.mjs` occupies a worker forever under suite load.** Run by
   itself: 7 tests, exit 0. In a suite run it stalled — one worker sat on this file for 40 minutes
   with `--test-timeout=180000` in force, because the timeout applies to a test, not to a process that
