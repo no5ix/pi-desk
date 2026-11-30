@@ -267,7 +267,7 @@ test("the row's tag stays a word, and the panel is as wide as its longest name",
     "the path row is mono and breaks inside a word, so a long folder is read whole");
 });
 
-test("the branch list is the current branch, the worktree branches, then a tree of prefixes", () => {
+test("the branch list opens as folders: the current branch, the worktree branches, then every prefix folded", () => {
   const menu = {
     root: ROOT, projectRoot: ROOT, isGit: true,
     branches: [
@@ -286,30 +286,48 @@ test("the branch list is the current branch, the worktree branches, then a tree 
   assert.deepEqual(order, [
     "branch:main", "branch:wt-test",
     "branch:probe",
-    "group:feat", "branch:feat/a-very-long-branch-name-for-the-header-worktrees",
-    "group:fix", "branch:fix/a", "branch:fix/b",
-    "group:wt", "branch:wt/wt-test-icon-face",
-  ], "the checkout's branch, then the branch with a folder of its own, then the rest: names that"
-    + " stand on their own, then the prefix groups in order, each with its branches under it");
-  // A leaf under a group is named by what the group's row did not already say; the row
-  // keeps the full name, which is what a git call takes.
-  assert.match(html, /<span class="sidebar-project-context-menu-branch-name" data-branch="wt\/wt-test-icon-face">wt-test-icon-face<\/span>/);
+    "group:feat", "group:fix", "group:wt",
+  ], "the list opens as folders: the checkout's branch, the branch with a folder of its own, the names"
+    + " that stand on their own, then every prefix folded — a ninety-branch list opened as a wall of names");
+  // A folded group says so, names what the arrow offers, and counts what is hiding.
+  assert.equal(html.match(/aria-expanded="false"/g)?.length, 3, "every group starts folded");
+  assert.ok(!html.includes('aria-expanded="true"'), "nothing is open at the first read");
+  assert.ok(html.includes('aria-label="sidebar.branchGroupExpand(fix)"'), "the arrow names the expand it offers");
+  assert.ok(html.includes("sidebar.branchGroupCount(2)"), "and the row counts the branches under it");
+  for (const name of ["fix/a", "fix/b", "wt/wt-test-icon-face", "feat/a-very-long-branch-name-for-the-header-worktrees"]) {
+    assert.ok(!html.includes(`data-branch="${name}"`), `${name} stays inside its folded group`);
+  }
   // The glyphs are the three facts in two voices: the accent for the branch this folder is
-  // on and for the branch with a worktree of its own, quiet ink for every other name and
-  // for every group.
+  // on and for the branch with a worktree of its own, quiet ink for the bare name and for
+  // every group.
   assert.equal(html.match(/<span class="sidebar-project-context-menu-branch-mark">/g)?.length, 2);
-  // 5 ordinary branches (two of them under `fix`) and 3 groups: eight quiet glyphs.
-  assert.equal(html.match(/<span class="sidebar-project-context-menu-branch-mark is-plain">/g)?.length, 8);
+  assert.equal(html.match(/<span class="sidebar-project-context-menu-branch-mark is-plain">/g)?.length, 4,
+    "the bare name and the three folded groups");
   assert.match(html, /data-branch="main">main<\/span>/, "the current row carries the whole name, not a suffix");
-  // Every group says it is open, and names the fold it offers.
-  assert.equal(html.match(/aria-expanded="true"/g)?.length, 3);
-  assert.ok(html.includes('aria-label="sidebar.branchGroupCollapse(fix)"'), "the arrow names the fold it offers");
-  assert.ok(html.includes('aria-label="sidebar.branchGroupCollapse(feat)"'));
   assert.match(html, /class="sidebar-project-context-menu-branch-group" style="--branch-depth:0"/,
     "a group is a row of its own, at its depth, with an arrow to fold it");
-  assert.match(html, /class="sidebar-project-context-menu-branch-chevron" aria-hidden="true"/, "the arrow is the arrow");
-  assert.ok(html.includes('sidebar-project-context-menu-row--branch sidebar-project-context-menu-row--tree" style="--branch-depth:1"'),
-    "a branch under a group is indented one step");
+  assert.match(html, /class="sidebar-project-context-menu-branch-chevron is-collapsed" aria-hidden="true"/,
+    "the arrow is the arrow, and it is turned for a folded group");
+
+  // The chain the current branch lives in is the exception, the way the Git panel's branch
+  // tree already reads: the reader's own branch is the row they are looking for, so its
+  // folders are open, its arrow offers the fold, and its leaves are named by the suffix the
+  // group's row did not already say. The folders it does not live in stay folded.
+  const inFolder = render({
+    view: "branches",
+    branchMenu: {
+      ...menu,
+      worktrees: [...menu.worktrees, { path: "/repo-worktrees/fix-b", branch: "fix/b", isMain: false }],
+    },
+    selectedCwd: "/repo-worktrees/fix-b",
+    onCreateWorktreeFromBranch: () => {},
+  });
+  const inFolderOrder = [...inFolder.matchAll(/data-(branch|group)="([^"]+)"/g)].map((m) => `${m[1]}:${m[2]}`);
+  assert.ok(inFolderOrder.includes("branch:fix/a"), "the current branch's folder is open on the first read");
+  assert.match(inFolder, /data-branch="fix\/a">a<\/span>/,
+    "a leaf under an open group is named by the suffix the group's row did not say");
+  assert.ok(inFolder.includes('aria-label="sidebar.branchGroupCollapse(fix)"'), "and its arrow offers the fold");
+  assert.ok(inFolder.includes('aria-label="sidebar.branchGroupExpand(wt)"'), "the folders it does not live in stay folded");
 });
 
 test("the new-worktree page names the branch it starts from and the folder it lands in", () => {

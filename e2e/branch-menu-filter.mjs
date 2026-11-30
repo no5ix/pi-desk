@@ -9,10 +9,11 @@ import { chromium } from "playwright";
  *
  * A project can carry forty branches, and the list is a tree of the prefix each
  * branch name already carries: the branch this folder is on, the branches that own
- * a folder of their own, then the rest grouped, each group foldable by its arrow. A
- * filter box sits above it for the project that is too long to scan. Typing narrows
- * the list, Escape closes the menu, the arrow folds and unfolds, and the row's name
- * is the switch. All of that is behaviour only a browser can show.
+ * a folder of their own, then the rest grouped — and every group starts folded, with
+ * its arrow and its count, so a long project opens as folders, not as a wall of
+ * names. A filter box sits above it for the project that is too long to scan.
+ * Pressing a group's row opens it, typing narrows the list, Escape closes the menu,
+ * and the row's name is the switch. All of that is behaviour only a browser can show.
  *
  * `?short=1` is the control pass: a three-branch project gets no box at all, so the
  * check cannot pass by always having one.
@@ -84,17 +85,42 @@ const server = await serve();
 await page.goto(`http://127.0.0.1:${server.address().port}/`);
 await page.waitForSelector(".sidebar-project-context-menu");
 
+const folded = await page.evaluate(STATE);
+assert.ok(folded.box, "a twelve-branch list opens with the filter box above the tree");
+assert.equal(folded.box.value, "", "and it starts empty: the tree is the list");
+// 9 local + 3 remote = 12 branches, and the first read is folders: the checkout's branch,
+// the branch the project's own folder holds and the bare names are rows, every prefix is a
+// folded group, and a folded group's children — `origin/claude` under `origin` included —
+// are not in the list at all.
+assert.deepEqual(folded.rows.map((row) => row.branch), ["feat/x", "main", "probe"],
+  "only the names that stand outside a folder are visible at the first read");
+assert.deepEqual(
+  folded.groups.map((group) => `${group.prefix}:${group.expanded}`),
+  ["bak:false", "claude:false", "fix:false", "origin:false", "release:false"],
+  "every prefix starts folded, and the nested `origin/claude` is not on screen under a folded parent",
+);
+for (const group of folded.groups) {
+  assert.ok(group.badge, `${group.prefix}: a folded group counts the branches it hides`);
+}
+await page.screenshot({ path: `${out}/first-read.png` });
+
+// Press every group's row, the gesture the arrow is for, and the tree is the list again —
+// nested groups included, since a child row only exists once its parent is open.
+for (let round = 0; round < 12; round += 1) {
+  const opened = await page.evaluate(() => {
+    const row = document.querySelector('.sidebar-project-context-menu-branch-group[aria-expanded="false"]');
+    if (!row) return false;
+    row.click();
+    return true;
+  });
+  if (!opened) break;
+}
 const open = await page.evaluate(STATE);
-assert.ok(open.box, "a twelve-branch list opens with the filter box above the tree");
-assert.equal(open.box.value, "", "and it starts empty: the tree is the list");
-// 9 local + 3 remote = 12 branches. The current one and the one the project's own
-// folder holds stand on their own; the rest of the leaves hang in prefix groups,
-// and every group is a row of its own.
-assert.equal(open.rows.length, 12, "every branch is a row");
+assert.equal(open.rows.length, 12, "every branch is a row once its group is open");
 assert.deepEqual(
   open.groups.map((group) => `${group.prefix}:${group.expanded}`),
   ["bak:true", "claude:true", "fix:true", "origin:true", "origin/claude:true", "release:true"],
-  "the prefixes are groups, remotes included, and a list this long opens unfolded",
+  "each press opens the group it names, and opening a parent reveals the group nested in it",
 );
 assert.equal(open.menuItems, open.rows.length + open.groups.length + 1, "the fetch row, the groups and the branches are the menu's items");
 assert.equal(open.rows[0].branch, "feat/x", "the branch this session's folder is on stands at the head of the list");
@@ -219,13 +245,13 @@ await page.fill(".sidebar-project-context-menu-filter", "");
 const full = (await page.evaluate(STATE)).rows.map((row) => row.branch);
 assert.equal(full.length, 12, "an emptied box is the full list again");
 await page.click('.sidebar-project-context-menu-branch-group:has([data-group="fix"])');
-const folded = await page.evaluate(STATE);
+const foldedFix = await page.evaluate(STATE);
 assert.deepEqual(
-  folded.groups.find((group) => group.prefix === "fix"),
+  foldedFix.groups.find((group) => group.prefix === "fix"),
   { prefix: "fix", label: "fix", expanded: "false", badge: "3 branches" },
   "the folded group is marked closed and counts what it hides",
 );
-assert.deepEqual(folded.rows.map((row) => row.branch), full.filter((branch) => !branch.startsWith("fix/")),
+assert.deepEqual(foldedFix.rows.map((row) => row.branch), full.filter((branch) => !branch.startsWith("fix/")),
   "the folded group's branches are gone from the list, and only they");
 await page.screenshot({ path: `${out}/folded.png` });
 await page.click('.sidebar-project-context-menu-branch-group:has([data-group="fix"])');
@@ -251,7 +277,12 @@ await short.goto(`http://127.0.0.1:${shortServer.address().port}/?short=1`);
 await short.waitForSelector(".sidebar-project-context-menu");
 const shortState = await short.evaluate(STATE);
 assert.equal(shortState.box, null, "a three-branch project gets no filter box");
-assert.equal(shortState.rows.length, 3, "all three branches show");
+// The list is short, and the fold is the same rule: the two names outside a folder are
+// rows, the one under `fix` waits in its group. A short project is read, not filtered.
+assert.deepEqual(shortState.rows.map((row) => row.branch), ["feat/x", "main"],
+  "the checkout's branch and the branch the project's folder holds, with the prefixed name folded");
+assert.deepEqual(shortState.groups.map((group) => `${group.prefix}:${group.expanded}`), ["fix:false"],
+  "a short project folds its prefix too, and counts what it hides");
 assert.ok(shortState.rows.some((row) => row.branch === "main"), "including the one the project's folder holds");
 await short.screenshot({ path: `${out}/short.png` });
 shortServer.close();

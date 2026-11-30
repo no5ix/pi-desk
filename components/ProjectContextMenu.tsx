@@ -23,6 +23,7 @@ import { createPortal } from "react-dom";
 import {
   buildBranchRows,
   buildBranchTree,
+  defaultCollapsedGroups,
   flattenBranchTree,
   worktreePathForBranch,
   type BranchListItem,
@@ -441,13 +442,18 @@ export function ProjectContextMenuPanel({
   const errorHint = worktreeError && (
     <div className="sidebar-project-context-menu-hint sidebar-project-context-menu-error" role="alert">{worktreeError}</div>
   );
-  /** The prefixes the user folded away on the branch page. Empty means everything
-   *  is open, which is how a tree is first read; the menu is unmounted when it
-   *  closes, so a fold is a decision about the list that is open. */
-  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
+  /** The prefixes the user folded away on the branch page. `null` means *nobody has
+   *  folded anything yet*, so the list is read at its default: every prefix folded
+   *  except the chain the current branch lives in. The menu is unmounted when it
+   *  closes, so a fold is a decision about the list that is open, and the first
+   *  chevron press starts from the default, never from an empty set. */
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string> | null>(null);
+  /** The default fold for the list currently on screen, kept for the first toggle —
+   *  which lands in a render that has the rows but no state yet. */
+  const defaultCollapsedRef = useRef<Set<string>>(new Set());
   const toggleBranchGroup = useCallback((prefix: string) => {
     setCollapsedGroups((current) => {
-      const next = new Set(current);
+      const next = new Set(current ?? defaultCollapsedRef.current);
       if (next.has(prefix)) {
         next.delete(prefix);
       } else {
@@ -684,9 +690,17 @@ export function ProjectContextMenuPanel({
     // of their own*, and only then the rest — grouped by the path each name
     // already carries, in a tree the user folds. Forty names turn into six folders.
     const topRows = visibleRows.filter((row) => row.kind !== "branch");
+    // The list opens as folders. A repository with ninety branches opened as a wall of
+    // names, and the row the reader is looking for was somewhere in it; the prefixes are
+    // the navigation, so every group starts folded with its count, and the chain the
+    // branch this checkout stands on lives in stays open (`defaultCollapsedGroups`, the
+    // rule the Git panel's branch tree already uses). Bare names are untouched — they are
+    // not under any folder.
+    defaultCollapsedRef.current = defaultCollapsedGroups(allRows);
+    const foldedGroups = collapsedGroups ?? defaultCollapsedRef.current;
     const treeItems = flattenBranchTree(
       buildBranchTree(visibleRows.filter((row) => row.kind === "branch")),
-      collapsedGroups,
+      foldedGroups,
       // A filter box is the narrowing the fold is standing in for: a search that
       // answers from inside a folded group is a dead end, so a query opens them all.
       { expandAll: needle.length > 0 },
