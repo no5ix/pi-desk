@@ -67,6 +67,24 @@ function WorktreeRemoveIcon() {
   );
 }
 
+/**
+ * The checkout a branch row can have taken away: the linked worktree holding this
+ * row's branch, or `null` when there is nothing to remove.
+ *
+ * The three `null`s are each a git refusal the button would only turn into a red
+ * line: a branch with no worktree of its own, a branch the repository's main
+ * checkout holds (git answers "Cannot remove the main worktree"), and a remote-only
+ * name, which has no local checkout at all. The row of the folder the menu was asked
+ * about is removable when that folder is itself a linked worktree: the composer's
+ * chip moves the new session to the project's main checkout as the folder goes away
+ * (`onWorktreeRemoved`'s fallback root), so "the folder you are standing in" is a
+ * worktree like any other — the removal is asked of `git worktree remove`, which
+ * refuses a dirty checkout before it touches it.
+ */
+export function removableWorktreeForBranch(row: BranchRow): string | null {
+  return row.holderPath && !row.holderIsMain ? row.holderPath : null;
+}
+
 export interface ProjectBranchMenuState {
   /** The checkout the menu was asked about: a main checkout or a linked worktree. Every
    *  git action in the menu runs here, which is what the user is standing in. */
@@ -109,9 +127,13 @@ const TREE_INDENT_PX = 14;
 const TREE_CHEVRON_PX = 12;
 /** Where a row's text starts: the button's padding, the branch glyph and its gap. */
 const BARE_TEXT_LEFT_PX = 28;
-/** The right side of a branch row: the icon column that offers the worktree, plus the row's own
- *  padding. Every branch row carries it, folded or open, so it belongs to the label's price. */
+/** The right side of a branch row: the icon column, plus the row's own padding. Every branch row
+ *  carries the column, folded or open, so it belongs to the label's price. One icon (the worktree)
+ *  is priced in the 42; the removal the composer's chip puts beside it costs `BRANCH_ACTION_PX`
+ *  more, and a panel that did not pay for it paints long branch names under the trash. */
 const BRANCH_ROW_RIGHT_PX = 42;
+/** One icon of the column: `.sidebar-project-context-menu-branch-action` is `flex: 0 0 26px`. */
+const BRANCH_ACTION_PX = 26;
 /** A shut group's row spends its right side on the count tag: the gap to it, the tag's padding
  *  and its inset. The tag's own text is measured (see the panel's width effect). */
 const GROUP_COUNT_SLOT_PX = 20;
@@ -567,7 +589,9 @@ export function ProjectContextMenuPanel({
       // The icon column belongs to every branch row, folded or open. The count tag belongs to a
       // *group* row and only while it is shut — charging the tag to a leaf inside a folder left
       // every name 22px short of the row that shows it, and the names wrapped.
-      let right = BRANCH_ROW_RIGHT_PX;
+      // The removal icon is on every row of the composer's chip (greyed out where the branch has
+      // no checkout), so the column is wider for the whole list, not for the rows that can remove.
+      let right = BRANCH_ROW_RIGHT_PX + (onCreateWorktreeFromBranch ? BRANCH_ACTION_PX : 0);
       if (item.group) {
         probe.classList.add("sidebar-project-context-menu-measure--count");
         right = GROUP_COUNT_SLOT_PX + (item.countText ? measureFace(ctx, probe, item.countText) : 0);
@@ -679,25 +703,34 @@ export function ProjectContextMenuPanel({
    * One branch of the list.
    *
    * The glyph says what the branch *is*, the name is the switch (check it out
-   * here, or take the session to the folder that already holds it), and the one
-   * button at the row's trailing edge is the thing only this row can do: start a
-   * worktree off this branch.
+   * here, or take the session to the folder that already holds it), and the row's
+   * trailing icons are the two things only this row can do: take its worktree
+   * checkout away, and start a new worktree off it.
    *
-   * The worktree button is on every row, the current branch and a branch a linked
-   * worktree holds included: the form it opens types a *new* branch and names this
-   * row's branch as its base, so nothing collides with the checkout this branch
-   * already lives in. (Hiding it here read as a dead end — the branch you are on is
-   * the one you most want a worktree off.)
+   * Both are on every row, so the trailing column is one column of fixed width and
+   * every name starts at the same x. The removal is *greyed* rather than hidden
+   * where the branch has no checkout of its own (`removableWorktreeForBranch`):
+   * a row that carries no icon at all reads as a different kind of row, and the
+   * list is a list of branches, not of checkouts. The worktree button is on every
+   * row including the current branch and a branch a linked worktree holds: the form
+   * it opens types a *new* branch and names this row's branch as its base, so
+   * nothing collides with the checkout this branch already lives in.
    *
-   * Taking a checkout away is not this page's job any more. Every worktree row
-   * carries the same one button as its neighbours, so the column of trailing icons
-   * stays one column of the same gesture; the removal lives on the Worktrees page
-   * (`view === "worktrees"`), where a row is a folder, and in the desktop shell's
-   * native Worktrees… popup. A row's name is still the way into the folder that
-   * already holds the branch.
+   * The removal is asked in the row it belongs to: pressing it puts the request in
+   * `confirmRemove`, and the strip takes the row's own place, so the sentence is
+   * read where the icon was. A dirty checkout answers with `409 { dirty: true }` and
+   * the strip re-asks for a force — the data is never discarded on the first press.
+   * The Worktrees page (`view === "worktrees"`) and the desktop shell's native
+   * Worktrees… popup keep the same strip for a row that is a folder. A row's name is
+   * still the way into the folder that already holds the branch.
    */
   const branchLine = (row: BranchRow, label: string, depth: number) => {
     const key = `${row.remote ? "remote:" : "local:"}${row.name}`;
+    const removable = removableWorktreeForBranch(row);
+    // The row that asked stops being a row: the strip is its answer, in its place.
+    if (removable && confirmRemove?.path === removable) {
+      return <div key={key}>{removalStrip()}</div>;
+    }
     const button = (
       <button
         type="button"
@@ -719,6 +752,26 @@ export function ProjectContextMenuPanel({
     );
     const actions = (
       <span className="sidebar-project-context-menu-branch-actions">
+        {/* The removal rides the same gate as the worktree button: the row's icons are the
+            composer's chip, and the sidebar's plain branch list stays a list of names. */}
+        {onCreateWorktreeFromBranch && (
+          <button
+            type="button"
+            className="sidebar-project-context-menu-branch-action sidebar-project-context-menu-branch-action--remove"
+            disabled={!removable || worktreeBusy}
+            title={removable
+              ? t("sidebar.removeBranchWorktreeTitle", { branch: row.name })
+              : t("sidebar.noBranchWorktreeTitle")}
+            aria-label={removable
+              ? t("sidebar.removeBranchWorktreeTitle", { branch: row.name })
+              : t("sidebar.noBranchWorktreeTitle")}
+            onClick={() => {
+              if (removable) onRequestRemove(removable);
+            }}
+          >
+            <WorktreeRemoveIcon />
+          </button>
+        )}
         {onCreateWorktreeFromBranch && (
           <button
             type="button"

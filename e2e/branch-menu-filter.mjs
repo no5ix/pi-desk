@@ -183,14 +183,27 @@ assert.equal(
 );
 assert.equal(
   await page.locator('.sidebar-project-context-menu-row--branch:has([data-branch="fix/b"]) .sidebar-project-context-menu-branch-action').count(),
-  1,
-  "one action per switchable row: the worktree this branch can start",
+  2,
+  "two actions per switchable row: the clear, then the worktree this branch can start",
 );
 assert.equal(
   await page.locator('.sidebar-project-context-menu-row--branch:has([data-branch="feat/x"]) .sidebar-project-context-menu-branch-action').count(),
-  1,
+  2,
   "the branch this folder is on offers a worktree of its own: the form starts a new branch off it, so git is never asked to check it out twice",
 );
+// The clear is on every row, and switched off where the branch has no checkout of its own:
+// `fix/b` has none and `main` stands in the project's own folder (git refuses to remove
+// that), while `feat/x` is the linked worktree this folder is on. The row is never disabled
+// — its name is the switch — only that one gesture is.
+const clearButton = (branch) => page
+  .locator(`.sidebar-project-context-menu-row--branch:has([data-branch="${branch}"]) .sidebar-project-context-menu-branch-action--remove`);
+assert.equal(await clearButton("fix/b").isDisabled(), true, "a branch with no worktree of its own has nothing to remove");
+assert.equal(await clearButton("main").isDisabled(), true, "the project's own folder is never a checkout to take away");
+assert.equal(await clearButton("feat/x").isEnabled(), true, "the worktree this folder stands on is");
+assert.equal(await clearButton("feat/x").getAttribute("title"), "Remove feat/x's worktree checkout; the branch is kept",
+  "and the icon says what it removes, in the words of this row");
+assert.equal(await clearButton("fix/b").getAttribute("title"), "This branch has no worktree checkout to remove",
+  "and a greyed one says why");
 // No "Worktrees…" page any more, and no step back to "Project actions": the branches
 // that own a folder are rows here, and the panel opened on this page.
 assert.equal(await page.locator(".sidebar-project-context-menu-back").count(), 0, "no back row to Project actions");
@@ -267,6 +280,15 @@ assert.deepEqual(
   state.calls.filter((call) => call[0] === "switch" || call[0] === "worktree"),
   [["switch", "main"], ["worktree", "fix/b"]],
   "one click switches to a branch, one opens the new-worktree form for it",
+);
+// The row's clear asks for the removal of that row's worktree, and of that one only: the
+// confirm strip and the git call live above this fixture, in the chip's action hook.
+await clearButton("feat/x").click();
+state = await page.evaluate(STATE);
+assert.deepEqual(
+  state.calls.filter((call) => call[0] === "remove"),
+  [["remove", "/repo-worktrees/feat-x"]],
+  "the clear names the worktree it is asking to remove",
 );
 server.close();
 

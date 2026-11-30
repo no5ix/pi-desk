@@ -597,6 +597,8 @@ export const enLocale: LocalePlugin = {
     "sidebar.filterBranchesTitle": "Type to narrow the list",
     "sidebar.noBranchMatches": "No branch matches “{query}”",
     "sidebar.worktreeFromBranchTitle": "New worktree from {branch}",
+    "sidebar.removeBranchWorktreeTitle": "Remove {branch}’s worktree checkout; the branch is kept",
+    "sidebar.noBranchWorktreeTitle": "This branch has no worktree checkout to remove",
     "sidebar.newWorktreeFrom": "Branch “{branch}” starts the new branch, in a folder of its own.",
     "sidebar.worktreeCreated": "Worktree “{branch}” is ready at {path}",
     "sidebar.worktreeCreateFailed": "Couldn't create the worktree: {error}",

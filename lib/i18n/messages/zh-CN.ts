@@ -597,6 +597,8 @@ export const zhCNLocale: LocalePlugin = {
     "sidebar.filterBranchesTitle": "输入以缩小列表",
     "sidebar.noBranchMatches": "没有匹配“{query}”的分支",
     "sidebar.worktreeFromBranchTitle": "从 {branch} 新建 worktree",
+    "sidebar.removeBranchWorktreeTitle": "移除 {branch} 的 worktree checkout；保留分支",
+    "sidebar.noBranchWorktreeTitle": "此分支没有可移除的 worktree checkout",
     "sidebar.newWorktreeFrom": "以「{branch}」为起点新建分支，并放在独立目录中。",
     "sidebar.worktreeCreated": "worktree「{branch}」已就绪：{path}",
     "sidebar.worktreeCreateFailed": "无法创建 worktree：{error}",

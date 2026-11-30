@@ -9,7 +9,10 @@
 // and drives them through hooks/useProjectWorktreeActions.ts, so the branch
 // list, the "Fetch from remote" row, the worktree list and the new-worktree
 // form are the same code the sidebar's "…" menu has always used. The chip adds
-// the row's button: the worktree icon opens the new-worktree form for that
+// the row's two buttons: the trash takes the row's worktree checkout away with
+// `git worktree remove`, and the strip it raises in the row asks again for a force
+// when the checkout has uncommitted changes — nothing is discarded on the first
+// press; the worktree icon opens the new-worktree form for that
 // branch — the branch it starts from and the folder it lands in are named in the
 // form before anything is created — and the row's name is the switch: it checks
 // that branch out in this checkout, or, when a worktree already holds it, takes
@@ -164,11 +167,22 @@ export function ComposerBranchChip({
     },
     onWorktreeRemoved: async (_root, path) => {
       // The list is the answer to "where does the composer go when the folder it
-      // was in is gone": back to the project's main checkout.
-      const fresh = await fetchProjectBranchMenu(cwd);
-      setMenu(fresh);
-      const main = fresh.worktrees.find((w) => w.isMain)?.path ?? null;
-      onWorktreeRemoved?.(path, cwd === path ? main : null);
+      // was in is gone": back to the project's main checkout, and both the branch
+      // page and the worktree page have to show what is left, so the list is re-read.
+      // Read it from a folder that still exists: a folder git has just deleted
+      // answers "not a git repository" with no worktrees at all, so the main checkout
+      // — the very folder the composer has to move to — is exactly what that read
+      // cannot see. The list the panel is showing names it.
+      const standingHere = cwd === path;
+      const known = menu?.root === cwd ? menu : null;
+      const mainOf = (list: ProjectBranchMenuState | null) => list?.worktrees.find((w) => w.isMain)?.path ?? null;
+      const fresh = await fetchProjectBranchMenu(standingHere && known ? known.projectRoot : cwd);
+      // A read that saw nothing (a folder that is gone, a repository the server
+      // cannot reach this instant) keeps the lists the removal came out of: an empty
+      // branch page is worse than the true one the trash was pressed in.
+      if (fresh.isGit) setMenu(fresh);
+      const main = (fresh.isGit ? mainOf(fresh) : null) ?? mainOf(known);
+      onWorktreeRemoved?.(path, standingHere ? main : null);
     },
     onBranchSwitched: (_cwd, switched) => {
       close();

@@ -85,7 +85,7 @@ const MEASURE = () => {
     const button = row.querySelector('button[role="menuitem"]');
     const name = row.querySelector(".sidebar-project-context-menu-branch-name");
     const tag = row.querySelector(".sidebar-project-context-menu-branch-tag");
-    const actions = Array.from(row.querySelectorAll(".sidebar-project-context-menu-branch-action")).map(box);
+    const actions = Array.from(row.querySelectorAll(".sidebar-project-context-menu-branch-action")).map((el) => ({ ...box(el), disabled: el.matches(":disabled") }));
     const tagBox = tag ? box(tag) : null;
     rows.push({
       text: name.textContent,
@@ -128,7 +128,12 @@ const MEASURE = () => {
 };
 
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
+// The layout page sits still: the panel carries the shared `.app-menu` pop (`app-pop-in`
+// scales 0.985 -> 1), and `getBoundingClientRect` reports the *painted* box, so a sample
+// taken inside the entrance reads a few px under the width the panel pinned — 3px on a
+// 354px panel, more than the rounding this check allows. The widths and the boxes are
+// layout, and the entrance is motion; the open flow below is the page that measures motion.
+const page = await browser.newPage({ viewport: { width: 900, height: 800 }, reducedMotion: "reduce" });
 
 /** Open every folded group the way the user does — its own row. The list starts as
  *  folders, and the long names this check measures all live under a prefix. Nested
@@ -188,13 +193,19 @@ assert.ok(widest.textWidth + 60 <= menuWidth,
 
 for (const row of rows) {
   const label = row.branch;
-  // The row's own button is the switch, and the one icon at its trailing edge is what
-  // only that row can do: the worktree this branch can start. The button is on every row —
-  // the current branch and a branch a linked worktree already holds included — because the
-  // form types a *new* branch based on this one, so the checkout this branch lives in is
-  // untouched. Taking a checkout away is the Worktrees page's row, not this list's.
-  assert.equal(row.actions.length, 1,
-    `${label}: ${row.actions.length} action icons — the worktree this branch can start, and the name is the switch`);
+  // The row's own button is the switch, and the two icons at its trailing edge are the
+  // things only that row can do: take its worktree checkout away, then the worktree this
+  // branch can start. Both are on every row — the worktree button because the form types a
+  // *new* branch based on this one (so the checkout this branch lives in is untouched), the
+  // removal because a row that carried no icon at all would read as a different kind of row
+  // in a list of branches. This project has only its main checkout, so every row's removal
+  // is the greyed one: the row is never disabled, only that one gesture is.
+  assert.equal(row.actions.length, 2,
+    `${label}: ${row.actions.length} action icons — the removal, then the worktree this branch can start`);
+  const [removal, worktree] = row.actions;
+  assert.ok(removal.disabled, `${label}: a branch with no worktree of its own has nothing to remove`);
+  assert.ok(!worktree.disabled, `${label}: the worktree button stays live on every row`);
+  assert.ok(removal.right <= worktree.left + 0.5, `${label}: the clear sits immediately before the worktree button`);
   assert.ok(!row.namePastIcon, `${label}: the name stops before the row's icon column`);
   assert.ok(!row.tagOverIcon, `${label}: the "${row.tagText}" tag does not overlap the row's icons`);
   assert.ok(!row.tagPastButton, `${label}: the "${row.tagText}" tag stays inside the row's button`);

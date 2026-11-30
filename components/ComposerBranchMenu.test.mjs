@@ -5,6 +5,8 @@ import test from "node:test";
 const chipSource = await readFile(new URL("./ComposerBranchMenu.tsx", import.meta.url), "utf8");
 const hookSource = await readFile(new URL("../hooks/useProjectWorktreeActions.ts", import.meta.url), "utf8");
 const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const pickerSource = await readFile(new URL("./ProjectContextMenu.tsx", import.meta.url), "utf8");
+const worktreeLibSource = await readFile(new URL("../lib/worktree.ts", import.meta.url), "utf8");
 const messages = Object.fromEntries(await Promise.all(["en", "zh-CN", "zh-TW"].map(async (locale) => [
   locale,
   await readFile(new URL(`../lib/i18n/messages/${locale}.ts`, import.meta.url), "utf8"),
@@ -121,4 +123,35 @@ test("the filter box is styled from the menu tokens, in the fork's theme file", 
   assert.ok(!rule.includes("border: var(--hairline)"), "the box carries no border: in a flat panel a bordered box reads as a form field");
   assert.match(css, /\.sidebar-project-context-menu-filter:focus \{[\s\S]*?outline: 2px solid var\(--accent\);/,
     "the box shows the accent only while it has the caret");
+});
+test("a row's clear removes that branch's worktree, confirmed first, and both lists re-read after", () => {
+  // The row's icon asks; the shared action hook owns the git call and the confirm.
+  assert.match(chipSource, /onRequestRemove=\{actions\.requestRemove\}/, "the row's clear asks for the removal");
+  assert.match(chipSource, /onConfirmRemove=\{\(removal\) => void actions\.remove\(cwd, removal\)\}/);
+  // The git call is git's own worktree removal, never a directory delete.
+  assert.match(worktreeLibSource, /\["worktree", "remove", \.\.\.\(force \? \["--force"\] : \[\]\), target\.path\]/,
+    "`git worktree remove` is the mechanism");
+  assert.match(worktreeLibSource, /throw new Error\("Cannot remove the main worktree"\)/,
+    "and the repository's own folder is refused at the git boundary");
+  // The first press is a question, not a discard: the dirty answer is what escalates.
+  assert.match(hookSource, /removeProjectWorktree\(projectRoot, removal\.path, removal\.force\)/);
+  assert.match(hookSource, /if \(result === "needs-force"\) \{[\s\S]*?setConfirmRemove\(\{ path: removal\.path, force: true \}\);/,
+    "uncommitted changes are asked about again, with force, before anything goes");
+  const removeBody = hookSource.slice(hookSource.indexOf("const remove = useCallback"), hookSource.indexOf("}, [busy, onWorktreeRemoved]);"));
+  assert.match(removeBody, /if \(busy\) return;/, "one removal at a time");
+  assert.match(removeBody, /\} catch \(e\) \{\s*setError\(message\(e\)\);/,
+    "git's refusal — a folder in use, a folder not empty — is shown in the panel, not swallowed");
+  // The confirm strip belongs to the row that asked.
+  assert.match(pickerSource, /const removable = removableWorktreeForBranch\(row\);/);
+  assert.match(pickerSource, /if \(removable && confirmRemove\?\.path === removable\) \{\s*return <div key=\{key\}>\{removalStrip\(\)\}<\/div>;/);
+  // Afterwards both lists are re-read, from a folder that still exists: a folder git has
+  // just deleted answers "not a git repository" with no worktrees at all, which is exactly
+  // the answer that cannot name the main checkout the composer has to move to.
+  const after = chipSource.match(/onWorktreeRemoved: async \(_root, path\) => \{[\s\S]*?\n    \},/);
+  assert.ok(after, "the chip owns what the removal leaves behind");
+  assert.match(after[0], /const standingHere = cwd === path;/);
+  assert.match(after[0], /fetchProjectBranchMenu\(standingHere && known \? known\.projectRoot : cwd\)/);
+  assert.match(after[0], /if \(fresh\.isGit\) setMenu\(fresh\);/, "a read that saw nothing does not empty the panel");
+  assert.match(after[0], /onWorktreeRemoved\?\.\(path, standingHere \? main : null\);/, "and the composer leaves a folder that is gone");
+  assert.match(hookSource, /invalidateProjectBranch\(removal\.path\);/, "the removed folder's branch cache is dropped");
 });

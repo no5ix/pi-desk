@@ -855,11 +855,12 @@ It opens the project
 menu's own pages (`components/ProjectContextMenu.tsx`, driven by
 `hooks/useProjectWorktreeActions.ts`), so the branch list, the fetch, the
 worktree list and the new-worktree form are the same code the sidebar's "…" menu
-always used. The chip adds one button after a branch name: the worktree icon opens the
+always used. The chip adds two buttons after a branch name: the worktree icon opens the
 new-worktree form **from that branch** — the branch is created at the row's tip
 (local ref, else the one remote that carries it) and checked out in
 `<repo>-worktrees/<branch>`, and the new session moves into that folder while the
-folder the composer was opened from keeps its own branch. The row's **name is the
+folder the composer was opened from keeps its own branch; the trash, **immediately
+before** it, takes that row's worktree checkout away. The row's **name is the
 switch** (it was always the only thing that could be): a second branch glyph that
 also checked the branch out was a target that did the same thing as the label.
 **The worktree button sits on every row, the current branch included** — the row you
@@ -867,13 +868,26 @@ are standing on is the branch you most want a worktree off, and hiding the butto
 there read as a dead end. It never promises a click that answers with an error: the
 form types a **new** branch name and takes the row's branch as its base, so the call
 is `git worktree add -b <new> <folder> <row's branch>`, which collides with no
-checkout that exists. The one row with no worktree button is a branch a **linked**
-worktree already holds — its folder exists, its row carries the removal, and the row's
-name opens it. The form names the base
+checkout that exists. **The removal sits on every row too**, so the trailing column is
+one column of fixed width and every name starts at the same x — the panel's measured
+width charges the second icon (`BRANCH_ROW_RIGHT_PX + BRANCH_ACTION_PX`; a panel that
+did not pay for it paints a long name under the trash). It is *greyed*, not hidden,
+where there is nothing to remove: `removableWorktreeForBranch` answers null for a
+branch with no worktree of its own, for a branch the **main** checkout holds (git
+answers "Cannot remove the main worktree"), and for a remote-only name — a row with
+no icon at all would read as a different kind of row in a list of branches, and the
+greyed one says so in its tip. The row that asked becomes the confirm strip in its own
+place, and a checkout with uncommitted changes answers `409 { dirty: true }`, which
+asks again **for a force**: the first press never discards. The call is
+`git worktree remove` (`lib/worktree.ts`), never a directory delete, and a refusal
+(a folder in use, a folder not empty) is printed in the panel with the strip left
+standing. The form names the base
 branch and the folder the branch lands in, and picking an existing worktree moves the
 session there. A worktree the
 composer was sitting in, once removed, sends the composer to the project's main
-checkout. The sidebar's "…" menu keeps folder actions only: `Switch branch` and
+checkout, and the list is re-read from a folder that still exists — a folder git has
+just deleted answers "not a git repository" with no worktrees at all, the one answer
+that cannot name the checkout to move to. The sidebar's "…" menu keeps folder actions only: `Switch branch` and
 `Worktrees…` are gone from it, DOM and native, so the app has one branching surface.
 
 **The branch page is a tree, not a list, and it is the panel's first page.** The

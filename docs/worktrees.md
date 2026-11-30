@@ -20,7 +20,7 @@ Switching worktrees affects:
 
 Existing sessions stay grouped under the same project. Opening an existing session moves the effective working directory back to that session's checkout.
 
-A new session can also pick its checkout right above the message box. While a new chat is still empty, a small bar there shows its project and, at a repository root, its worktree. Choosing another one moves the new chat there, keeping what you have typed, attached images, and the model and reasoning level you picked (a model the other project does not offer goes back to automatic). It offers the same project and worktree menus as the sidebar's Files tab, with `Use default directory` and `Open another project...` for any other folder; only the Files tab removes worktrees. A project's `+` in the sidebar starts the new chat in the worktree you are using for that project (or in the main checkout of another project); use the bar to pick a different one.
+A new session can also pick its checkout right above the message box. While a new chat is still empty, a small bar there shows its project and, at a repository root, its worktree. Choosing another one moves the new chat there, keeping what you have typed, attached images, and the model and reasoning level you picked (a model the other project does not offer goes back to automatic). It offers the same project and worktree menus as the sidebar's Files tab, with `Use default directory` and `Open another project...` for any other folder; the branch picker beside it removes a worktree checkout (see *Removing a Worktree*). A project's `+` in the sidebar starts the new chat in the worktree you are using for that project (or in the main checkout of another project); use the bar to pick a different one.
 
 The project group's `⋯` menu also offers **Open in new tab**. It opens a new chat in the same directory the group's `+` would use, without switching the original browser tab or copying its conversation or draft. Merely opening the new tab does not create a session or send a prompt.
 
@@ -50,7 +50,14 @@ If the branch already exists, Pi Web adds a worktree for that branch. If it does
 
 ## Removing a Worktree
 
-Use the remove button next to a non-main worktree under `Worktrees…` (in the desktop app, `Remove worktree` in that menu) and confirm.
+Remove a worktree from where you are already looking. The branch list above a new
+composer puts a remove icon at the trailing edge of every branch row, immediately
+before the new-worktree icon, and `Worktrees…` puts one beside every non-main checkout
+(in the desktop app, `Remove worktree` in that menu). Press it, and confirm in the row.
+A row whose branch has no worktree of its own — and the branch the project's own folder
+holds — carries the icon greyed out: there is nothing to remove, and Git is never asked.
+Removing uses `git worktree remove`, so a folder that is in use, or not empty, is
+refused with Git's own words in the panel and nothing is deleted.
 
 Removing a worktree does not delete:
 

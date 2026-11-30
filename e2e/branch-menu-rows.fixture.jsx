@@ -29,6 +29,8 @@ const TRANSLATED = {
   "sidebar.mainCheckoutBranchTitle": "{branch} is checked out in the project's own folder — work there",
   "sidebar.branchInWorktreeTitle": "{branch} is already checked out in another worktree — open that worktree",
   "sidebar.worktreeFromBranchTitle": "New worktree from {branch}",
+  "sidebar.removeBranchWorktreeTitle": "Remove {branch}'s worktree checkout; the branch is kept",
+  "sidebar.noBranchWorktreeTitle": "This branch has no worktree checkout to remove",
   "sidebar.removeWorktreeTitle": "Remove the worktree checkout at {path}",
   "sidebar.branchGroupExpand": "Expand the {group} branches",
   "sidebar.branchGroupCollapse": "Collapse the {group} branches",

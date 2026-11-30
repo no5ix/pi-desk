@@ -16,10 +16,13 @@ const {
   fetchProjectBranchMenu,
   fetchRemoteBranches,
   removeProjectWorktree,
+  removableWorktreeForBranch,
 } = await jiti.import("./ProjectContextMenu.tsx");
+const { buildBranchRows } = await jiti.import("../lib/branch-tree.ts");
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const cssSource = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
+const menuSource = await readFile(new URL("./ProjectContextMenu.tsx", import.meta.url), "utf8");
 
 const ROOT = "/repo";
 const MAIN = { path: ROOT, branch: "main", isMain: true };
@@ -183,15 +186,75 @@ test("a branch row's one trailing button is the worktree, on every row", () => {
   assert.equal(chip.match(/class="sidebar-project-context-menu-branch-dot"/g)?.length, 1,
     "the remote row carries the solid dot in front of its name");
   assert.ok(!chip.includes(">sidebar.remoteBranchTag<"), "and no `remote` word in any row");
-  // Taking a checkout away is the Worktrees page's job (and the desktop shell's native
-  // Worktrees… popup, whose rows are folders). Every row of this list carries the same one
-  // button, so the trailing column is one gesture and not a column of trash cans.
-  assert.ok(!chip.includes("worktree-remove-button"), "the branch page carries no removal");
-  assert.ok(!chip.includes("sidebar.removeWorktreeTitle"), "and nothing to confirm there");
+  // Taking a checkout away is the row's own gesture: one removal icon per row, in front of
+  // the worktree button, greyed where the branch has no checkout of its own. A row that
+  // carried no icon at all would read as a different kind of row in a list of branches.
+  assert.ok(!chip.includes("worktree-remove-button"),
+    "the row's removal wears the branch action's own box, not the worktree page's");
+  assert.equal(chip.match(/sidebar-project-context-menu-branch-action--remove/g)?.length, 4,
+    "one removal per row, on every row of the composer's chip");
+  assert.ok(!plain.includes("branch-action--remove"), "the sidebar's plain list gets no removal");
   assert.ok(!chip.includes(">sidebar.worktrees<"), "no Worktrees… row on the branch page");
   assert.ok(!plain.includes(">sidebar.worktrees<"));
   assert.ok(!chip.includes("sidebar.moreActions"), "the branch page opens on its own: no Project actions step back");
   assert.ok(!chip.includes("sidebar-project-context-menu-back"), "and no back button");
+});
+test("a branch row names the worktree its removal can take away, and only that one", () => {
+  const rows = buildBranchRows({
+    branches: ["main", "feature", "dev"],
+    remoteBranches: ["remote-only"],
+    worktrees: [MAIN, FEATURE, DEV],
+    checkoutPath: FEATURE.path,
+  });
+  const removable = new Map(rows.map((row) => [row.name, removableWorktreeForBranch(row)]));
+  assert.equal(removable.get("feature"), FEATURE.path, "this folder's linked worktree is removable from its own row");
+  assert.equal(removable.get("dev"), DEV.path, "and so is the branch another linked worktree holds");
+  assert.equal(removable.get("main"), null, "the repository's own folder is never a checkout to remove");
+  assert.equal(removable.get("remote-only"), null, "a remote-only name has no checkout at all");
+
+  const chip = render({ view: "branches", onCreateWorktreeFromBranch: () => {} });
+  // Two rows can ask; the other two carry the icon greyed out, named for why not.
+  assert.equal(chip.match(/sidebar\.removeBranchWorktreeTitle\(/g)?.length, 4,
+    "the two removable rows name the removal (its title and its aria-label each)");
+  assert.ok(chip.includes("sidebar.removeBranchWorktreeTitle(feature)"), "the branch this folder is on");
+  assert.ok(chip.includes("sidebar.removeBranchWorktreeTitle(dev)"), "the branch the other worktree holds");
+  assert.ok(!chip.includes("sidebar.removeBranchWorktreeTitle(main)"), "the main checkout's branch is not removable");
+  assert.ok(chip.includes('title="sidebar.noBranchWorktreeTitle"'), "a branch with no checkout says so");
+  assert.equal(chip.match(/sidebar\.noBranchWorktreeTitle"/g)?.length, 4, "main and the remote row, title and aria-label");
+  // Only this gesture is switched off, never the row: its name stays the switch.
+  assert.match(chip, /class="sidebar-project-context-menu-branch-action sidebar-project-context-menu-branch-action--remove"[^>]*disabled/);
+
+  // The clear sits immediately before the worktree button, on every row.
+  const actionColumns = [...chip.matchAll(/<span class="sidebar-project-context-menu-branch-actions">([\s\S]*?)<\/span>/g)]
+    .map((match) => match[1]);
+  assert.equal(actionColumns.length, 4, "every branch row carries the action column");
+  for (const [index, block] of actionColumns.entries()) {
+    const atRemove = block.indexOf("branch-action--remove");
+    const atWorktree = block.indexOf("sidebar.worktreeFromBranchTitle(");
+    assert.ok(atRemove > -1 && atWorktree > -1, `row ${index} carries both icons`);
+    assert.ok(atRemove < atWorktree, `row ${index}: the removal is before the worktree button`);
+  }
+  // The panel is measured for the wider column, so a long name never paints under the trash.
+  assert.match(menuSource, /BRANCH_ROW_RIGHT_PX \+ \(onCreateWorktreeFromBranch \? BRANCH_ACTION_PX : 0\)/);
+});
+test("a branch row's removal is confirmed in the row and escalates to force on a dirty checkout", () => {
+  const asking = render({ view: "branches", onCreateWorktreeFromBranch: () => {}, confirmRemove: { path: FEATURE.path, force: false } });
+  assert.ok(asking.includes("sidebar.confirmRemoveWorktree"), "the strip is the row's answer");
+  assert.ok(asking.includes("i18n.remove") && asking.includes("sidebar.cancel"), "Remove and Cancel, in the row");
+  assert.ok(!asking.includes('data-branch="feature"'), "the row that asked is the strip, not a row");
+  assert.ok(asking.includes('data-branch="dev"'), "and the other rows stay rows");
+  assert.equal(asking.match(/sidebar-project-context-menu-branch-action--remove/g)?.length, 3,
+    "the asking row's icon is replaced by the strip");
+  // Nothing is discarded on the first press: git's `409 { dirty: true }` answer is what
+  // asks the second time, for a force, with the cost named.
+  const forcing = render({ view: "branches", onCreateWorktreeFromBranch: () => {}, confirmRemove: { path: FEATURE.path, force: true } });
+  assert.ok(forcing.includes("sidebar.forceRemoveCheckout"), "the strip says what a force costs");
+  assert.match(forcing, /sidebar-project-context-menu-danger[^>]*>sidebar\.force</);
+  // The Worktrees page keeps the same strip for a row that is a folder.
+  assert.ok(render({ view: "worktrees", confirmRemove: { path: FEATURE.path, force: false } }).includes("sidebar.confirmRemoveWorktree"));
+  // The danger ink and the shared greyed state come from the fork's theme file.
+  assert.match(cssSource, /\.sidebar-project-context-menu \.sidebar-project-context-menu-branch-action--remove:hover:not\(:disabled\) \{[\s\S]*?color: var\(--danger\);/);
+  assert.match(cssSource, /\.sidebar-project-context-menu \.sidebar-project-context-menu-branch-action:disabled \{[\s\S]*?opacity: 0\.45;/);
 });
 test("the current row wears the glyph of the folder it is on", () => {
   // The screenshot: `main-bak` is checked out in `auto-toc-worktrees/main-bak3-test-wt`,

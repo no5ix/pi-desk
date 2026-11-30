@@ -72,10 +72,11 @@ export function buildBranchRows(options: {
   const rowFor = (name: string, remote: boolean): BranchRow => {
     const holder = name === currentBranch
       // The current branch is held by *this* folder: git refuses to check it out
-      // twice, so the row's name is not a switch, and it gets no removal either
-      // (the folder you are standing in is not one to take away). Its worktree
-      // button stays: the form starts a *new* branch off this one, which
-      // collides with no checkout.
+      // twice, so the row's name is not a switch. Its worktree button stays: the
+      // form starts a *new* branch off this one, which collides with no checkout.
+      // `holderPath`/`holderIsMain` are also what the row's removal reads
+      // (`removableWorktreeForBranch`), so this row names its own folder — and a
+      // linked worktree is a folder that can be taken away.
       ? (checkout ? { path: checkout.path, isMain: checkout.isMain } : null)
       : holderOf.get(name) ?? null;
     const kind: BranchRowKind = name === currentBranch

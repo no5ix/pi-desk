@@ -29,6 +29,12 @@ const TRANSLATED = {
   "sidebar.mainCheckoutBranchTitle": "{branch} is checked out in the project's own folder — work there",
   "sidebar.openWorktreeForBranchTitle": "{branch} is checked out in a worktree — work in that folder",
   "sidebar.worktreeFromBranchTitle": "New worktree from {branch}",
+  "sidebar.removeBranchWorktreeTitle": "Remove {branch}'s worktree checkout; the branch is kept",
+  "sidebar.noBranchWorktreeTitle": "This branch has no worktree checkout to remove",
+  "sidebar.confirmRemoveWorktree": "Remove this worktree checkout?",
+  "sidebar.forceRemoveCheckout": "Has changes or submodules. Force remove checkout?",
+  "sidebar.force": "Force",
+  "sidebar.cancel": "Cancel",
   "sidebar.branchInWorktreeTitle": "{branch} is already checked out in another worktree — open that worktree",
   "sidebar.removeWorktreeTitle": "Remove the worktree checkout at {path}",
   "sidebar.branchGroupExpand": "Expand the {group} branches",
@@ -104,6 +110,7 @@ export function renderFixture(root, { short = false } = {}) {
       t={t}
       onSwitchBranch={(branch) => calls.push(["switch", branch])}
       onCreateWorktreeFromBranch={(branch) => calls.push(["worktree", branch])}
+      onRequestRemove={(path) => calls.push(["remove", path])}
       onFetch={() => calls.push(["fetch"])}
       onReveal={() => {}}
       onArchive={() => {}}
