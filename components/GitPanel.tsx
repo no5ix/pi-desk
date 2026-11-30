@@ -112,17 +112,21 @@ type PanelTab = "log" | "branches" | "commit";
 
 const NARROW_BREAKPOINT = 560;
 const SPLIT_STORAGE_KEY = "pi-git-split";
-/* The narrowest side column is the width its own head row fits **on one line**: the
- * repository picker (shrunk to its glyph and its caret, the folder name ellipsized), the
- * Log / Commit tab strip, and the fetch button, with the row's 6px gaps and its 8px
- * padding — about 240px measured at the app's 12px scale. Below that the row's fixed
- * part (the tab strip and the icon button, which never shrink) is wider than the column,
- * and the fetch button crosses the column's border onto the split handle, where it is
- * drawn over the border and unreachable under the handle. The picker is the part that
- * gives, because its content is a folder name and the tooltip carries the path; the
- * controls are not, because a control squeezed below its glyph is a control that cannot
- * be pressed. The row never wraps: a second line would move every target on a drag. */
-const SPLIT_MIN = 240;
+/* The narrowest side column is the width its own head row fits **on one line**, and the
+ * row is mostly furniture: its fixed part is the strip's two icon tabs (24px each, the
+ * glyph squares — the labels live in the tooltip and the accessible name), the fetch
+ * button (24px), the picker's glyph and caret with its padding (~44px), the 6px gaps,
+ * the strip's 4px air and the row's 16px padding — about 150px at the app's 12px scale.
+ * The picker's folder name is the row's flexible part (`min-width: 0`, ellipsized, the
+ * full path in the tooltip), so it is what gives, and 168 keeps a few characters of it
+ * while every control stays inside the column.
+ *
+ * The floor matters because the row clips (`overflow: hidden`) and the split handle is
+ * 12px wide, centred on the column's border at a `z-index` above the row: below the floor
+ * the fetch button is cut at the column's edge and sits under the handle, drawn over the
+ * border and unreachable. The row never wraps — a second line would move every target on
+ * a drag. Widening the tree is the reader's own drag, so the ceiling stays generous. */
+const SPLIT_MIN = 168;
 const SPLIT_MAX = 420;
 
 export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange, onRepositoryChanged }: Props) {
