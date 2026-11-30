@@ -962,9 +962,24 @@ export function LogPanel({
                 className={`git-log-row${isSelected ? " is-selected" : ""}${isMulti ? " is-multi" : ""}${isLocated ? " is-located" : ""}`}
                 role="row"
                 aria-selected={isSelected}
-                tabIndex={-1}
+                /* A focusable row, like the branch tree's rows. iOS sends a tap's click
+                   **synchronously** only for a target WebKit counts as interactive
+                   (focusable, or `cursor: pointer`); for a plain div the click is queued
+                   behind the ~300 ms double-tap window and a second tap inside 500 ms is
+                   read as a double click — on an iPhone the reader pressed a commit once,
+                   saw nothing, and pressed again. `tabIndex` plus the key handler below
+                   is the same shape the branch rows already have, so one tap opens the
+                   detail here as it does there, and the keyboard can reach a commit too. */
+                tabIndex={0}
                 style={{ transform: `translateY(${item.start}px)` }}
                 onClick={(event) => selectRow(commit, event)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setMulti([]);
+                    setSelectedHash(commit.hash);
+                  }
+                }}
                 onDoubleClick={() => onOpenFileAtRevision(commit.hash, "")}
                 // No git menu on right click: the browser's own menu belongs to
                 // A right-click on a row is the row's menu: the same list its ⋮

@@ -16458,7 +16458,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-panel-toolbar {
   display: flex;
   align-items: center;
-  /* Every control of this row — the repository picker, the two tabs, the fetch — is
+  /* Every control of this row — the repository picker, the tabs, the fetch — is
      `--panel-header-control-h`, and the row's 1px `border-bottom` is inside its own
      height (border-box), so the controls are centred in the line. */
   box-sizing: border-box;
@@ -16846,11 +16846,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-height: 0;
 }
 
-.git-narrow > .git-tabs {
-  flex: 0 0 auto;
-  padding: 6px 8px 0;
-}
-
 /* The Git view's two tabs, in one body. The body carries both columns on **both**
    tabs: the Commit tab swaps the side column's page (the branch tree becomes the
    commit page) and the commits log beside it is never unmounted, so coming back is a
@@ -17161,6 +17156,25 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-items: center;
   gap: 5px;
   min-width: 0;
+}
+
+/* On a phone, a commit row answers the **first** tap.
+ *
+ * WebKit on iOS dispatches a tap's click synchronously only when the tapped target is
+ * one it counts as interactive — focusable, or a computed `cursor: pointer` (its
+ * `QuickClickedElement` fast path). For a plain row it queues the click behind the
+ * ~300 ms double-tap window, and a second tap inside 500 ms is read as a double click:
+ * one press on a commit opened nothing, and the reader pressed it a second time. The
+ * row is focusable and answers Enter/Space (the branch tree's rows already do), and the
+ * pointer cursor signs the row to the fast path. Desktop pays nothing: `hover: none` is
+ * the touch device, and the desktop row keeps the default cursor the other Git rows wear. */
+@media (hover: none) {
+  .git-log-row {
+    cursor: pointer;
+    /* The row's own double-tap zoom is what the tap is waiting for; the row's double
+       click opens the file at that revision, so the gesture stays, the delay goes. */
+    touch-action: manipulation;
+  }
 }
 
 .git-branch-row,

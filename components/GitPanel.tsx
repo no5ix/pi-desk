@@ -102,8 +102,13 @@ interface Props {
   onRepositoryChanged?: () => void;
 }
 
-type PanelTab = "log" | "commit";
-type NarrowView = "branches" | "log" | "commit";
+/* One tab strip, three pages: the branch tree, the commits log, the commit workflow.
+ *
+ * `"branches"` is the phone's page of its own. The split always shows the tree beside
+ * the log, so on the wide layout the tab is the Log tab — the tree is already on screen
+ * and there is nothing to switch to. The phone has no second row of tabs: the toolbar's
+ * strip is the only control that moves between these three pages. */
+type PanelTab = "log" | "branches" | "commit";
 
 const NARROW_BREAKPOINT = 560;
 const SPLIT_STORAGE_KEY = "pi-git-split";
@@ -123,8 +128,9 @@ const SPLIT_MAX = 420;
 export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange, onRepositoryChanged }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
-  const [tab, setTab] = useState<PanelTab>("log");
-  const [narrowView, setNarrowView] = useState<NarrowView>("branches");
+  // The phone opens on the branch tree (the list it shows first), and the split opens
+  // with the tree beside the log — one initial value for both.
+  const [tab, setTab] = useState<PanelTab>("branches");
   const [fileFilter, setFileFilter] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -149,9 +155,9 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       hash: tipHash,
       stamp: locateStampRef.current,
     });
-    // On the phone the two views are tabs: locating is the request to look at the log.
-    setNarrowView("log");
-  }, []);
+    // On the phone the pages are tabs: locating is the request to look at the log.
+    if (isNarrow) setTab("log");
+  }, [isNarrow]);
   /**
    * The log has taken a `Locate` request, so the request is dropped.
    *
@@ -498,7 +504,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   useEffect(() => {
     if (!fileHistoryPath) return;
     setTab("log");
-    setNarrowView("log");
     setFileFilter(fileHistoryPath);
     onGitFileRequestDone?.();
   }, [fileHistoryPath, onGitFileRequestDone]);
@@ -539,7 +544,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    * drawn at the **top of the branches panel**, above the row that searches the
    * branches, and the log and the commit page sit below it. The row is a value here
    * because it belongs to the panel and not to one pane: the branches column carries
-   * it on the Log tab, the phone's stack carries it above its own tabs, and the
+   * it on the Log tab, the phone's stack carries it as the page switch itself, and the
    * Commit page carries it at its head — so switching to Commit keeps every control
    * of the original header on screen while the branches list below gives its place
    * to the commit workflow.
@@ -651,14 +656,18 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         </div>
 
         <GitTabs
-          value={tab}
-          onChange={(value) => {
-            setTab(value);
-            setNarrowView("branches");
-          }}
+          {/* The strip is the phone's only page switch, so it carries the branch tree as
+              its own row between Log and Commit. On the split the tree is always beside
+              the log, so that row is not offered and a phone's `branches` tab — the
+              panel starts on it — reads as Log. */}
+          value={isNarrow ? tab : tab === "branches" ? "log" : tab}
+          onChange={setTab}
           ariaLabel={t("gitPanel.title")}
           items={[
             { id: "log", label: t("git.tabLog"), icon: <GitLogIcon /> },
+            ...(isNarrow
+              ? [{ id: "branches" as PanelTab, label: t("git.branchesTitle"), icon: <GitBranchIcon /> }]
+              : []),
             { id: "commit", label: t("git.tabCommit"), icon: <GitCommitIcon /> },
           ]}
         />
@@ -723,9 +732,9 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       onLocate={locateBranch}
       onSelect={(ref) => {
         setSelectedRef(ref);
-        // On the phone the two pages are tabs: picking a branch is the request to look at
+        // On the phone the pages are tabs: picking a branch is the request to look at
         // its log.
-        if (isNarrow) setNarrowView("log");
+        if (isNarrow) setTab("log");
       }}
       onBusy={setBusy}
       onChanged={refresh}
@@ -755,20 +764,15 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       onOpenFileAtRevision={(hash, filePath) => void openFileAtRevision(hash, filePath)}
       onOpenFileHistory={(filePath) => {
         setTab("log");
-        setNarrowView("log");
         setFileFilter(filePath);
       }}
       onOpenBlame={(filePath) => setDialog({ kind: "blame", filePath })}
     />
   );
 
-  /* The phone's two visible pages: the left one is the branch tree, or the commit page
-     when the Commit tab is on; the right one is the commits log — the same pair the split
-     shows side by side. */
-  const narrowPane: NarrowView = tab === "commit" && narrowView === "branches" ? "commit" : narrowView;
-  const narrowItems = tab === "commit"
-    ? [{ id: "branches" as const, label: t("git.commitTitle"), icon: <GitCommitIcon /> }, { id: "log" as const, label: t("git.logTitle"), icon: <GitLogIcon /> }]
-    : [{ id: "branches" as const, label: t("git.branchesTitle"), icon: <GitBranchIcon /> }, { id: "log" as const, label: t("git.logTitle"), icon: <GitLogIcon /> }];
+  /* The phone's visible page is the toolbar's tab: the branch tree, the commits log, or
+     the commit page — the same three pages the split shows side by side. */
+  const narrowPane: PanelTab = tab;
 
   return (
     <GitPanelActiveContext.Provider value={active}>
@@ -800,13 +804,10 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           <div className="git-panel-tab-pane">
             {isNarrow ? (
               <div className="git-narrow">
+                {/* The toolbar's strip above is the phone's page switch: the second row of
+                    tabs under it used to repeat the same choice (the branch tree, the log)
+                    one line below the strip, under the branch search. */}
                 {panelToolbar}
-                <GitTabs
-                  value={narrowView}
-                  onChange={setNarrowView}
-                  ariaLabel={t("git.tabLog")}
-                  items={narrowItems}
-                />
                 {/* The branch tree is **kept mounted** behind the commit page (hidden, not
                     unmounted) — that is the switch back the reader must not pay for. The
                     phone's log and commit pages mount on their page, as they did: the
