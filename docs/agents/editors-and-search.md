@@ -169,7 +169,15 @@ search box as a second mode (`Names` / `Content`), so the box never grows a seco
 control surface. The switch is the section's **first** row and only the search that is
 on renders under it: `Names` puts the "Search files…" field in the row the content
 panel's "Search in files" field takes (its switches, filters and the replace row are
-not there), `Content` takes the names field away and the panel fills the section. The
+not there), `Content` takes the names field away and the panel fills the section. That
+row is **one box for all three fields**: `.file-search-input`, `.workspace-search-input`
+and `.workspace-search-filter-input` share one rule (24px tall, `--fs-caption`,
+`--radius-xs`, `--bg-field`, no border) and the names field adds only its 24px gutters
+for the magnifier and the clear button, plus the panel's mono. Sized on their own they
+measured 28.5px against 24px, so the field grew and slid when the mode switched — the
+same control in the same slot read as two controls.
+
+The
 strip's two outside corners round (`--radius-sm`, Names leading, Content trailing) and
 the seam between the segments stays square. None of the three fields — names, "Search
 in files", "Replace with" — takes a line on focus: `--accent` is near-white in the dark
