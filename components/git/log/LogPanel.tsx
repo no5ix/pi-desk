@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n } from "@/hooks/useI18n";
 import type { CommitNode, GraphData, GraphLayoutResult } from "@/lib/git/types";
@@ -67,6 +67,33 @@ const GRAPH_MIN_WIDTH = 36;
  *  the list, so on a phone the lanes give way to it and the drawing is clipped. */
 const GRAPH_PANEL_FRACTION = 0.42;
 const OVERSCAN_ROWS = 8;
+/**
+ * The log's place in its own list, remembered per checkout and per list.
+ *
+ * The Log / Commit tabs switch by mounting one view and unmounting the other, so the
+ * commit list is a fresh component with a fresh scroll box: a reader who scrolled down
+ * the graph, stepped to the Commit page to stage a file, and came back landed at the
+ * top of a list they had read to the middle of. The offset lives in the module (the
+ * panel keeps no instance of its own once the view is gone), keyed by the checkout and
+ * the list's parameters — the return is the same list where it was left, and a filter
+ * that changes is a different list and starts at its own top. The map is capped: a
+ * panel that visits a hundred repositories costs a hundred numbers, not a hundred
+ * retained lists.
+ */
+const logScrollMemory = new Map<string, number>();
+const LOG_SCROLL_MEMORY_MAX = 24;
+
+function rememberLogScroll(key: string, top: number): void {
+  if (top <= 0) {
+    logScrollMemory.delete(key);
+    return;
+  }
+  logScrollMemory.set(key, top);
+  if (logScrollMemory.size > LOG_SCROLL_MEMORY_MAX) {
+    const oldest = logScrollMemory.keys().next();
+    if (!oldest.done) logScrollMemory.delete(oldest.value);
+  }
+}
 // The graph's lane hues are CSS variables, so the palette lives in
 // app/native-theme.css (with its light and dark sets) and this file draws with
 // tokens, like the rest of the app.
@@ -327,6 +354,43 @@ export function LogPanel({
   }, [filters, selectedRef, fileFilter]);
 
   const paramsKey = JSON.stringify(params);
+
+  /**
+   * The list this scroll offset belongs to: the same repository and the same
+   * parameters, so a return lands in the list the reader left.
+   */
+  const scrollMemoryKey = `${target.cwd}\u0000${target.repoId ?? ""}\u0000${paramsKey}`;
+  const scrollRestoredRef = useRef<string | null>(null);
+
+  // The offset is taken as the reader moves, and once more when the view is torn down:
+  // switching to the Commit page runs no scroll event at all, so the teardown is the
+  // last chance to record where the list was.
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const onScroll = () => rememberLogScroll(scrollMemoryKey, element.scrollTop);
+    element.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      rememberLogScroll(scrollMemoryKey, element.scrollTop);
+      element.removeEventListener("scroll", onScroll);
+    };
+  }, [scrollMemoryKey]);
+
+  // Land the saved offset before the first paint of the list, once its rows exist: the
+  // container is as tall as the list (`commits.length * ROW_HEIGHT`), so a saved
+  // position is clamped to the list that is on screen. The virtualizer watches this
+  // element's scroll, so the window, the graph's visible lines and the rows follow.
+  useLayoutEffect(() => {
+    if (scrollRestoredRef.current === scrollMemoryKey) return;
+    const element = scrollRef.current;
+    if (!element || !commits.length) return;
+    scrollRestoredRef.current = scrollMemoryKey;
+    const saved = logScrollMemory.get(scrollMemoryKey) ?? 0;
+    if (saved <= 0) return;
+    const max = Math.max(0, commits.length * ROW_HEIGHT - element.clientHeight);
+    const top = Math.min(saved, max);
+    if (top > 0) element.scrollTop = top;
+  }, [commits, scrollMemoryKey]);
 
   // The commit list is the panel's heaviest read (a 200-commit first page), so it obeys
   // the panel's keep-in-memory rule: read it when the view is first shown, when the

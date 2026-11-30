@@ -1892,12 +1892,17 @@ html.dark .conversation-navigator-preview {
    be repeated by two later merge passes with conflicting sizes (heights 31/34/
    36/38, radii 4/7/8/9/10); do not add a second copy further down the file — the
    <=640px overrides live further down and still win on mobile. */
+/* The row is 80% of the 48px band it used to be, and the row's own control token
+   moves with it: the tabs, the `+` and the view toggles all read `--control-h-md`, so
+   the pair is set here and every control in the strip fits the shorter band on its own.
+   A thumb keeps the tall strip and its 36px buttons (see the `pointer: coarse` rules). */
 .right-panel-tab-strip {
+  --control-h-md: 22px;
   display: flex;
-  height: 48px;
-  min-height: 48px;
-  flex: 0 0 48px;
-  padding: 5px 10px;
+  height: 38px;
+  min-height: 38px;
+  flex: 0 0 38px;
+  padding: 4px 10px;
   align-items: center;
   gap: 4px;
   position: relative;
@@ -2159,7 +2164,7 @@ html.dark .conversation-navigator-preview {
 
 .file-tab-add {
   display: inline-flex;
-  width: 28px;
+  width: var(--control-h-md);
   height: var(--control-h-md);
   padding: 0;
   align-items: center;
@@ -2178,14 +2183,17 @@ html.dark .conversation-navigator-preview {
   color: var(--text);
 }
 
+/* A glyph, a plate on hover, nothing outlined: the strip's toggles wore a hairline
+   plate of their own next to the Git view's bordered controls, and the row read as a
+   row of boxes. The plate is the background the tabs use. */
 .file-workbench-icon-button {
   display: inline-flex;
-  width: 28px;
+  width: var(--control-h-md);
   height: var(--control-h-md);
   padding: 0;
   align-items: center;
   justify-content: center;
-  border: var(--hairline) solid transparent;
+  border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-muted);
@@ -15468,6 +15476,17 @@ button.custom-message-header {
    The strip is 48px tall, so 36px of button fits with its 5px padding. Both are
    raised together: the row's two icon buttons stay one size. */
 @media (pointer: coarse) {
+  /* The short strip is the pointer's. A 36px finger target does not fit inside 38px of
+     row, so on a touch device the band keeps the height its controls need. */
+  .right-panel-tab-strip {
+    /* The strip's control token goes back to the 28px chip: the tabs are its
+       descendants, and a phone's row is the tall band again. */
+    --control-h-md: 28px;
+    height: 48px;
+    min-height: 48px;
+    flex-basis: 48px;
+  }
+
   .right-panel-tab-strip > .file-tree-toggle,
   .file-tab-add,
   .file-workbench-icon-button {
@@ -16407,7 +16426,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   gap: 4px;
   height: var(--panel-header-control-h);
   padding: 0 9px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-sm);
   background: none;
   color: var(--text-muted);
@@ -16419,8 +16438,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text);
 }
 
+/* The active tab is a plate, not an outlined box: the hairline around the glyph added
+   nothing to the fill the other tabs' hover already gives, and on the Commit page the
+   row of glyphs read as a row of buttons. */
 .git-tab.is-active {
-  border-color: var(--border);
   background: var(--bg-selected);
   color: var(--text);
 }
@@ -16459,21 +16480,23 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   height: var(--panel-header-control-h);
   flex: 0 0 auto;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-sm);
   background: none;
   color: var(--text-muted);
   cursor: pointer;
 }
 
+/* Every icon button of the Git view answers the pointer with its plate and the ink,
+   never with a rule around the glyph: bordered chevrons, a bordered `+`, a bordered
+   filter and a bordered refresh made the header and the section rows read as grids of
+   boxes. The `is-active` state stays in the accent ink. */
 .git-icon-button:hover:not(:disabled) {
-  border-color: var(--border);
   background: var(--bg-hover);
   color: var(--text);
 }
 
 .git-icon-button.is-active {
-  border-color: var(--accent);
   color: var(--accent);
 }
 
@@ -16608,14 +16631,19 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   padding: 5px 8px;
 }
 
+/* The Git view's fields wear no border. The search box, the author box, the two dates
+   and every `.git-input` were outlined boxes stacked in one band, and the band read as
+   a form. The field is a filled plate instead — a step off the panel's surface, so the
+   box is still findable in a dark palette where `--bg` and `--bg-panel` are one colour.
+   Focus keeps the app's outline, which is not a border. */
 .git-search-input,
 .git-date-input,
 .git-input {
   min-width: 0;
   padding: 4px 7px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--bg-hover);
   color: var(--text);
   font: inherit;
 }
@@ -16823,7 +16851,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 0 0 auto;
   margin-left: auto;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-sm);
   background: none;
   color: var(--text-muted);
@@ -16843,8 +16871,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 .git-row-menu-button:hover,
 .file-tree-menu-button:hover {
-  border-color: var(--border);
-  background: var(--bg);
+  background: var(--bg-hover);
   color: var(--text);
 }
 
@@ -17497,16 +17524,20 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-items: center;
   gap: 4px;
   padding: 3px 9px;
-  border: 1px solid var(--border);
+  /* The Commit page's buttons are filled plates, not outlined ones: the toolbar, the
+     message row and the actions carried a hairline around every word, so the page read
+     as a strip of boxes. The fill is the app's hover step, and a press is a step
+     stronger. */
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--bg-hover);
   color: var(--text);
   font: inherit;
   cursor: pointer;
 }
 
 .git-inline-button:hover:not(:disabled) {
-  background: var(--bg-hover);
+  background: var(--bg-selected);
 }
 
 .git-inline-button:disabled {
@@ -17515,13 +17546,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 .git-inline-button.is-primary {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg));
   color: var(--text);
 }
 
 .git-inline-button.is-danger {
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-hover));
   color: var(--danger);
 }
 
@@ -18263,7 +18293,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 /* The name and its folders are one statement, so they sit close: the path's own gap, and
    nothing that pushes the tail away from the name it describes. */
 .file-viewer-path-name + .file-viewer-path-dir {
-  margin-inline-start: -2px;
+  /* The name and the folders are one statement, but at the row's 6px gap less a 2px
+     pull the mono tail sat against the name's last glyph — `stale2.mddocs/agents/…`,
+     one word. The air is the row's own control gap. */
+  margin-inline-start: 8px;
 }
 
 /* A viewer whose header is its own caption row (the video's: path, kind, duration,
