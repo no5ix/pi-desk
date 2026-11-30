@@ -1837,7 +1837,7 @@ function TextFileViewer({
   // row of its own asked the reader to press it for every keystroke they made; the
   // buffer is the document, and the document is saved. Cmd+S keeps working, and a
   // save that was refused (the file changed under us, a write that failed) stops
-  // the loop and is stated in the toolbar with its Revert / Overwrite. The quiet
+  // the loop and is stated in the toolbar with its Reload / Overwrite. The quiet
   // period, the serialization and the follow-up live in the machine, not in an
   // effect here: an effect keyed on `saveState` re-armed on the saving→saved
   // transition, which is the shape that lost the keystroke typed mid-save.
@@ -2622,9 +2622,11 @@ function TextFileViewer({
           ) : null}
           {/* The editor's state, in the toolbar's own row. The dedicated
               "Unsaved changes" row is gone: the editor saves a second after the
-              typing stops, so there is no Save button to press. What stays in
-              reach is the decision that has no safe default — a file that changed
-              under us — and the way back from a mistake. */}
+              typing stops, so there is no Save button to press — and the Revert
+              button left with it, because reverting an edit the buffer had already
+              queued undid typing the reader had not looked at yet. The tab's dot is
+              the unsaved mark. What stays in reach is the decision that has no safe
+              default: a file that changed under us. */}
           {effectiveDisplayMode === "edit" && untitled ? (
             <span className="file-editor-status" role="status" aria-live="polite">
               {/* The buffer's own words — "Saving…", "Saved" — are gone from the row. It
@@ -2644,7 +2646,7 @@ function TextFileViewer({
                 {t(saveLabelKey ?? "files.saveAs")}
               </button>
             </span>
-          ) : effectiveDisplayMode === "edit" && (dirty || externalChange || saveState === "conflict" || saveState === "error") ? (
+          ) : effectiveDisplayMode === "edit" && (externalChange || saveState === "conflict" || saveState === "error") ? (
             <span
               className={`file-editor-status${saveState === "conflict" || saveState === "error" ? " is-error" : ""}`}
               role="status"
@@ -2659,15 +2661,8 @@ function TextFileViewer({
                   ? t("files.editorConflict")
                   : saveState === "error"
                     ? t("files.editorSaveFailed", { message: saveMessage ?? "" })
-                    : externalChange
-                      ? t("files.editorExternalChange")
-                      : null}
+                    : t("files.editorExternalChange")}
               </span>
-              {dirty ? (
-                <button type="button" className="file-viewer-mode-button" onClick={reloadDraft}>
-                  {t("files.editorRevert")}
-                </button>
-              ) : null}
               {externalChange && !dirty ? (
                 <button type="button" className="file-viewer-mode-button" onClick={reloadDraft}>
                   {t("files.editorReload")}

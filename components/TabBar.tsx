@@ -288,32 +288,41 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuIte
                 {tab.badge > 99 ? "99+" : tab.badge}
               </span>
             ) : null}
-            {/* The unsaved mark always takes its room: a tab that grew seven
-                pixels and a gap when the first keystroke landed pushed every tab
-                beside it along the strip. A clean document keeps the same box,
-                invisible. */}
+            {/* One trailing slot, 20px wide and always there, so a keystroke never
+                widens the tab and shoves every tab beside it along the strip. It
+                carries the unsaved mark and the close `×` in the same place, never
+                both: a dirty tab wears the dot alone, because a `×` printed beside a
+                dot reads as a saved document the pointer can close. The dot becomes
+                the `×` under the pointer, so closing an unsaved buffer is still one
+                press. A clean document keeps the same box, invisible. */}
             <span
-              className={`file-tab-dirty${tab.dirty ? " is-dirty" : " is-clean"}`}
-              role={tab.dirty ? "img" : undefined}
-              aria-label={tab.dirty ? t("files.editorDirty") : undefined}
+              className={`file-tab-trailing${tab.dirty ? " is-dirty" : " is-clean"}`}
               title={tab.dirty ? t("files.editorDirty") : undefined}
-              aria-hidden={tab.dirty ? undefined : true}
-            />
-            <button
-              className="file-tab-close"
-              draggable={false}
-              onDragStart={(event) => event.stopPropagation()}
-              disabled={tab.closing}
-              hidden={isPinned}
-              onClick={(e) => { e.stopPropagation(); onCloseTab(tab.id); }}
-              title={t(tab.kind === "terminal" ? "terminal.close" : tab.kind === "git" ? "gitPanel.hide" : "i18n.close")}
-              aria-label={`${t(tab.kind === "terminal" ? "terminal.close" : tab.kind === "git" ? "gitPanel.hide" : "i18n.close")} ${tab.label}`}
             >
-              <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
-                <line x1="2" y1="2" x2="8" y2="8" />
-                <line x1="8" y1="2" x2="2" y2="8" />
-              </svg>
-            </button>
+              {/* The `×` is first in the row so a keyboard focus on it can take the
+                  dot's place with a sibling rule. */}
+              <button
+                className="file-tab-close"
+                draggable={false}
+                onDragStart={(event) => event.stopPropagation()}
+                disabled={tab.closing}
+                hidden={isPinned}
+                onClick={(e) => { e.stopPropagation(); onCloseTab(tab.id); }}
+                title={t(tab.kind === "terminal" ? "terminal.close" : tab.kind === "git" ? "gitPanel.hide" : "i18n.close")}
+                aria-label={`${t(tab.kind === "terminal" ? "terminal.close" : tab.kind === "git" ? "gitPanel.hide" : "i18n.close")} ${tab.label}`}
+              >
+                <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+                  <line x1="2" y1="2" x2="8" y2="8" />
+                  <line x1="8" y1="2" x2="2" y2="8" />
+                </svg>
+              </button>
+              <span
+                className={`file-tab-dirty${tab.dirty ? " is-dirty" : " is-clean"}`}
+                role={tab.dirty ? "img" : undefined}
+                aria-label={tab.dirty ? t("files.editorDirty") : undefined}
+                aria-hidden={tab.dirty ? undefined : true}
+              />
+            </span>
           </div>
         );
       })}

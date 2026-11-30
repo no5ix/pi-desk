@@ -315,9 +315,24 @@ with the whole path on the tooltip and the name truncating last. The caption
 (`markdown · 81 lines · 3.5 KB`) is out, onto the tooltip; so are the words "Saving…" and
 "Saved" — the editor saves itself a second after the typing stops, so that sentence
 reported a machine doing its job. What the row keeps in words is the one state with no
-safe default: `files.editorConflict`, the file changed under the editor. The outline
-starts closed, because a column that opens by itself takes width from the file the reader
-opened.
+safe default: `files.editorConflict`, the file changed under the editor. Its buttons answer
+only the states the app cannot resolve by itself — Reload, Overwrite; the **Revert** button
+is out, because with auto-save the buffer trails the typing by a second, so it undid edits
+the reader had not looked at, and the tab's dot is already the mark that says an edit is on
+its way to disk. The outline starts closed, because a column that opens by itself takes
+width from the file the reader opened.
+
+The tab's **trailing slot** (`file-tab-trailing`, `app/native-theme.css`) is a fixed 20px
+box that carries the unsaved dot and the close `×` in the same place, never both. A dirty
+tab at rest is the dot alone — the `×` is at `opacity: 0` with `pointer-events: none`, so
+an unsaved buffer is never closed by a stray press, and a `×` printed beside a dot read as
+a saved document — and the pointer on the slot swaps in the `×`, centred where the dot
+was. Both marks stay laid out, so the first keystroke, the hover and the Save all leave
+the tab the same width. The swap is `opacity` and not `visibility` on purpose: an element
+at `visibility: hidden` is not a tab stop, so a keyboard user could never reach the `×`;
+`:focus-visible` reveals it and the `~` sibling rule takes the dot out of the way.
+`e2e/git-tab.mjs` measures the rest state, the swap, the shared centre and the slot that
+does not move.
 
 `components/EditorDocumentMenus.tsx` puts the document's two settings beside Download.
 The language list is **Monaco's registry** (internal ids filtered, aliases preferred, a
@@ -334,7 +349,7 @@ Files: `components/FileViewer.tsx`, `components/EditorDocumentMenus.tsx`,
 
 Tests: `components/FileViewer.header.test.mjs`,
 `lib/editor/document-settings.test.mjs`, `lib/browser-file-open.test.mjs`,
-`e2e/editor-document.mjs`.
+`e2e/editor-document.mjs`, `e2e/git-tab.mjs`.
 
 ## What is not verified
 

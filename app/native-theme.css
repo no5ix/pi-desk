@@ -2057,7 +2057,7 @@ html.dark .conversation-navigator-preview {
   background: transparent;
   color: transparent;
   cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native), transform var(--dur-fast) var(--ease-native);
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native), transform var(--dur-fast) var(--ease-native), opacity var(--dur-fast) var(--ease-native);
 }
 
 .file-tab:hover .file-tab-close,
@@ -2073,6 +2073,57 @@ html.dark .conversation-navigator-preview {
 
 .file-tab-close:active {
   transform: scale(0.9);
+}
+
+/* The tab's trailing slot: one 20px box that carries the unsaved dot and the close
+   `×` in the same place, never both.
+   (fork: a dirty tab used to wear the dot AND the `×`, 14px apart. The pair read as
+   a saved document with a close button, and the row of tabs read as a row of
+   buttons.) The box is a fixed size and both marks stay laid out inside it, so
+   swapping them reflows nothing: the tab is the same width at the first keystroke,
+   on the hover, and at Save.
+   The slot is the hover target: the dot is the tab's rest state, and the `×` is
+   what the pointer asks for — one press, in the place the dot was. */
+.file-tab-trailing {
+  position: relative;
+  display: flex;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  align-items: center;
+  justify-content: center;
+}
+
+.file-tab-trailing > .file-tab-close {
+  position: absolute;
+  inset: 0;
+  flex: none;
+}
+
+/* A dirty tab's slot belongs to the dot: the `×` steps out — no ink and no click
+   target, so an unsaved buffer is never closed by a stray press — and it comes
+   back, in the dot's place, when the pointer is on the slot. `opacity` and not
+   `visibility` is the way out: a keyboard tab stop that is invisible is still
+   reachable, and landing on it reveals the `×` it focuses. */
+.file-tab-trailing.is-dirty > .file-tab-close {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.file-tab-trailing.is-dirty:hover > .file-tab-close,
+.file-tab-trailing.is-dirty > .file-tab-close:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.file-tab-trailing.is-dirty:hover > .file-tab-dirty,
+.file-tab-trailing.is-dirty > .file-tab-close:focus-visible ~ .file-tab-dirty {
+  opacity: 0;
+}
+
+/* A clean document's mark says nothing, to the eye or to a keyboard reader. */
+.file-tab-trailing > .file-tab-dirty.is-clean {
+  opacity: 0;
 }
 
 .file-tab-add-anchor {
@@ -18098,11 +18149,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 .file-tab-dirty {
+  position: absolute;
+  inset: 0;
   width: 7px;
   height: 7px;
-  flex-shrink: 0;
+  margin: auto;
   border-radius: 50%;
   background: var(--accent);
+  /* A mark, never a target: it sits on top of the close `×` in the slot's paint
+     order, so a press in the slot's middle must pass through it. The fact it
+     carries is the slot's tooltip and the mark's own `aria-label`. */
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-native);
 }
 
 /* The Git tab's changed-file count. The number, not the glyph, is what decides
@@ -19496,8 +19554,10 @@ button.workspace-search-file-head:hover {
  * The dot used to be mounted only while a buffer was dirty, so the tab's label
  * jumped 7px at the first keystroke and again at Save. The tab is what the reader
  * is looking at while they type; a clean tab keeps the space, and the mark's own
- * state is ink. The element is one span, and `is-dirty` / `is-clean` is the whole
- * difference — no second layout, and nothing to move when the state changes.
+ * state is ink. The element is one span inside the tab's trailing slot (the box it
+ * shares with the close `×` — see the slot's rules by the close button), and
+ * `is-dirty` / `is-clean` is the whole difference — no second layout, and nothing
+ * to move when the state changes.
  */
 .file-tab-dirty.is-dirty {
   background: currentColor;

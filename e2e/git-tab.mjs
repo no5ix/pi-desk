@@ -70,7 +70,13 @@ const MEASURE = () => {
     const parts = {};
     for (const key of ["file-tab-icon", "file-tab-label", "file-tab-dirty", "file-tab-badge", "file-tab-close"]) {
       const el = tab.querySelector(`.${key}`);
-      if (el) parts[key] = box(el);
+      // Only the parts that paint are measured. The unsaved dot and the close `x`
+      // share the tab's trailing slot, and the one that is not the tab's current
+      // mark keeps its box (so the tab never reflows) at `opacity: 0`: a geometry
+      // check on it would report an overlap that paints nowhere.
+      if (el && getComputedStyle(el).visibility !== "hidden" && getComputedStyle(el).opacity !== "0") {
+        parts[key] = box(el);
+      }
     }
     const label = tab.querySelector(".file-tab-label");
     const tabBox = box(tab);
@@ -89,6 +95,7 @@ const MEASURE = () => {
       ariaLabel: tab.getAttribute("aria-label"),
       ariaSelected: tab.getAttribute("aria-selected"),
       isGit: tab.classList.contains("file-tab--git"),
+      dirty: Boolean(tab.querySelector(".file-tab-trailing.is-dirty")),
       tab: tabBox,
       height: Math.round(tabBox.height),
       badgeText: tab.querySelector(".file-tab-badge")?.textContent ?? null,
@@ -110,6 +117,25 @@ const MEASURE = () => {
     stripScrollsVertically: strip.scrollHeight > strip.clientHeight + 1,
     barHeight: Math.round(document.querySelector(".file-tab-bar").getBoundingClientRect().height),
   };
+};
+
+/** What the slot is painting, and what a press there would reach: the unsaved dot and
+ *  the close `x` share one box, so the question is which of them is inked right now. */
+const PAINTED = (slotSelector) => {
+  const slot = document.querySelector(slotSelector);
+  const part = (key) => {
+    const el = slot.querySelector(`.${key}`);
+    const style = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return {
+      visible: style.visibility !== "hidden" && style.opacity !== "0",
+      clickable: style.pointerEvents !== "none" && style.visibility !== "hidden" && style.opacity !== "0",
+      left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height,
+      centerX: r.left + r.width / 2, centerY: r.top + r.height / 2,
+    };
+  };
+  const box = slot.getBoundingClientRect();
+  return { dot: part("file-tab-dirty"), close: part("file-tab-close"), slot: { left: box.left, width: box.width } };
 };
 
 const server = await serve();
@@ -143,6 +169,31 @@ for (const tab of measured.tabs) {
   for (const { key, dy } of tab.offCentre) {
     check(Math.abs(dy) <= 1, `${tab.id}: .${key} is ${dy}px off the tab's centre line (the close 'x' and the count ride the row's middle)`);
   }
+}
+
+// The unsaved mark and the close `x` share the tab's trailing slot, and the swap is
+// the point: an unsaved tab at rest is the dot alone — the `x` beside a dot read as a
+// saved document the pointer could close — and the pointer on the slot asks for the
+// `x`, in the dot's own place, on the same press.
+const dirtyTab = measured.tabs.find((tab) => tab.dirty);
+check(Boolean(dirtyTab), "an unsaved tab is in the strip");
+if (dirtyTab) {
+  const slotSelector = `.file-tab[data-tab-id="${dirtyTab.id}"] .file-tab-trailing`;
+  const atRest = await page.evaluate(PAINTED, slotSelector);
+  check(atRest.dot.visible, "an unsaved tab wears the dot");
+  check(!atRest.close.visible && !atRest.close.clickable, "and no `x` beside the dot: the pair read as a saved document");
+  check(!atRest.dot.clickable, "the dot is a mark, never a press target");
+  check(Math.round(atRest.dot.width) === 7 && Math.round(atRest.dot.height) === 7,
+    `the dot keeps its 7px box: ${Math.round(atRest.dot.width)}x${Math.round(atRest.dot.height)}`);
+  await page.hover(slotSelector);
+  const onSlot = await page.evaluate(PAINTED, slotSelector);
+  check(!onSlot.dot.visible, "the dot steps out under the pointer");
+  check(onSlot.close.visible && onSlot.close.clickable, "and the `x` takes its place, ready for the press");
+  check(Math.abs(onSlot.close.centerX - atRest.dot.centerX) <= 1 && Math.abs(onSlot.close.centerY - atRest.dot.centerY) <= 1,
+    "the `x` is where the dot was: one target, one press");
+  check(Math.abs(onSlot.slot.left - atRest.slot.left) <= 0.5 && Math.abs(onSlot.slot.width - atRest.slot.width) <= 0.5,
+    `the swap moves nothing: ${Math.round(atRest.slot.left)}+${Math.round(atRest.slot.width)} -> ${Math.round(onSlot.slot.left)}+${Math.round(onSlot.slot.width)}`);
+  await page.mouse.move(0, 0);
 }
 
 // The tab's controls answer: picking the Git tab is the panel's exclusion, and
