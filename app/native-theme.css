@@ -16825,9 +16825,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 /* The handle's 12px box is centred on the columns' border, so it reaches 6px into the
-   branch column. The branch header's right padding clears that reach: at the minimum
-   width the collapse button's plate ends short of the line it used to cover. */
-.git-log-split .git-branch-sidebar .git-panel-section-header {
+   side column. That column's head rows clear the reach: at the minimum width a button's
+   plate ended on the line it used to cover, drawn over the border *and* unreachable
+   under the handle. */
+.git-log-split .git-side-column .git-panel-section-header {
   padding-right: 14px;
 }
 
@@ -16887,12 +16888,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 /* The side column: the panel's controls, then whichever page owns the left of the
    split — the branch tree on the Log tab, the commit page on the Commit tab. It is the
    grid item, so the dragged width, the column's border and the resizer's reach belong
-   to the page and not to the tree alone. */
+   to the page and not to the tree alone.
+
+   The border is the column's, not the tree's: the line at the left of the Commits column
+   is the separation between the panel's two columns, and it has to stay there when the
+   left page is the commit workflow (a border on the branch tree alone left the Commit
+   tab with no line at all, only the handle's mark). */
 .git-side-column {
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  border-right: 1px solid var(--border);
 }
 
 .git-branch-sidebar {
@@ -16901,7 +16908,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  border-right: 1px solid var(--border);
 }
 
 .git-panel-section-header {
