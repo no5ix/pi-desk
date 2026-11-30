@@ -107,7 +107,13 @@ type NarrowView = "branches" | "log";
 
 const NARROW_BREAKPOINT = 560;
 const SPLIT_STORAGE_KEY = "pi-git-split";
-const SPLIT_MIN = 170;
+/* The narrowest branch column is the width its own header row fits at: the title, the
+ * branch count, and the two 24px buttons (expand all, collapse all) with their gaps and
+ * the row's padding — 197px measured at the app's 12px scale. Below that the header
+ * squeezed, and the collapse button crossed the column's border into the split handle.
+ * The row now shrinks its title instead of overflowing (`.git-panel-section-header`), so
+ * a smaller box costs an ellipsis, never a control. */
+const SPLIT_MIN = 208;
 const SPLIT_MAX = 420;
 
 export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange, onRepositoryChanged }: Props) {

@@ -16739,6 +16739,13 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-self: stretch;
 }
 
+/* The handle's 12px box is centred on the columns' border, so it reaches 6px into the
+   branch column. The branch header's right padding clears that reach: at the minimum
+   width the collapse button's plate ends short of the line it used to cover. */
+.git-log-split .git-branch-sidebar .git-panel-section-header {
+  padding-right: 14px;
+}
+
 .git-narrow {
   display: flex;
   flex: 1 1 auto;
@@ -16811,15 +16818,31 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 0 0 var(--panel-header-h);
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
+  min-width: 0;
   padding: 0 8px;
   border-bottom: 1px solid var(--border);
+  /* Nothing of the row paints outside the column. Dragged to the split's minimum, the
+     branch header's buttons ran past the sidebar's own `border-right` and sat on the
+     divider — and the split handle is 12px wide, centred on that line, at `z-index: 220`
+     above them, so the collapse button was drawn over the border *and* unreachable
+     under the handle. The row ends at its box; the row's own shrink rule below is what
+     keeps its controls inside it. */
+  overflow: hidden;
 }
 
+/* The title is the row's flexible part. The count and the buttons are controls of the
+   header's own height: a squeezed title costs one ellipsis, a squeezed button costs a
+   control that leaves the panel. */
 .git-panel-section-title {
   font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .git-panel-section-count {
+  flex: 0 0 auto;
   padding: 0 5px;
   border-radius: var(--radius-sm);
   background: var(--bg-hover);
