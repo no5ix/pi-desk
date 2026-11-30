@@ -42,6 +42,16 @@ const ROW_HEIGHT = 28;
  */
 const LOCATE_MAX_PAGES = 5;
 const LOCATE_PAGE_SIZE = 200;
+/**
+ * How long the jumped-to row keeps the `Locate` mark: one second.
+ *
+ * The press's job is to put the row in front of the reader (the list centres it), and
+ * the mark is the news that *this* is the row the press asked for. Kept, it is a stale
+ * answer: a row highlighted minutes after the jump reads as a selection the reader
+ * never made, and a checkpoint that carries the branch, its remote and a tag wears the
+ * accent for a ref the reader stopped looking at. The centre and the selection stay.
+ */
+const LOCATE_MARK_MS = 1000;
 const GRAPH_PADDING = 6;
 /**
  * The graph is as wide as the lanes the page has, up to a cap: a repository with
@@ -539,6 +549,15 @@ export function LogPanel({
     const timer = setTimeout(() => setLocateNotice(null), 6000);
     return () => clearTimeout(timer);
   }, [locateNotice]);
+
+  // The row's mark is the same one-shot: it is cleared, not faded out under a kept
+  // state, so the list is an ordinary list one second after the jump landed. A second
+  // press replaces the record and restarts the window.
+  useEffect(() => {
+    if (!located) return;
+    const timer = setTimeout(() => setLocated(null), LOCATE_MARK_MS);
+    return () => clearTimeout(timer);
+  }, [located]);
 
   const geometry = useMemo(() => buildGeometry(commits, lanes), [commits, lanes]);
 

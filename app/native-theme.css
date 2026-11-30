@@ -16904,11 +16904,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 /* `Locate` — the commit a branch row's jump landed on.
  *
- * The row is pulled to the vertical centre of the list and marked; the mark outlives
- * the flash, because it is the panel's answer to a press: it says which branch the
- * graph is sitting on until the reader locates another. The accent is the app's own
- * selection ink, so a located row reads as "the one you asked for", not as a hover.
- * The flash is one shot on arrival and never on a scroll back past the row. */
+ * The row is pulled to the vertical centre of the list and marked for one second
+ * (`LOCATE_MARK_MS` in `components/git/log/LogPanel.tsx` clears the state): the mark
+ * is the news that *this* is the row the press asked for, and kept it is a selection
+ * the reader never made. The accent is the app's own selection ink, so a located row
+ * reads as "the one you asked for", not as a hover. The flash is one shot on arrival
+ * and never on a scroll back past the row. */
 .git-log-row.is-located {
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-selected));
   box-shadow: inset 2px 0 0 var(--accent);
