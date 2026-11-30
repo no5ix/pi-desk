@@ -36,36 +36,53 @@ test("the Git tab is a tab of the bar, with the glyph and the count it is about"
     "closing the tab says what it does: it hides the view");
 });
 
-test("the Git tab is a tab of the repository, not a file the user can lose", async () => {
+test("the Git view belongs to the repository, and the panel's record owns its id", async () => {
   const shell = await read("./AppShell.tsx");
   assert.match(shell, /const GIT_PANEL_TAB_ID = PANEL_GIT_TAB_ID;/,
-    "one id for the view's tab, shared with the panel's record, so no code path treats it as a file tab");
+    "one id for the view, shared with the panel's record, so no code path treats it as a file tab");
   assert.match(await read("../lib/panel-workspace.ts"), /export const PANEL_GIT_TAB_ID = "git:panel";/,
-    "the id itself is the lib's, so a restored record's `\"git:view\"` lands on the same tab");
-  assert.match(shell, /panelFolder\s*\?\s*\{\s*id: GIT_PANEL_TAB_ID,/,
-    "the panel's own folder is the gate: no folder, no repository tab; a conversation never removes one");
-  assert.match(shell, /badge: changesCount,/,
-    "the tab carries the working tree's changed-file count");
-  assert.match(shell, /\.\.\.\(gitPanelTab \? \[gitPanelTab\] : \[\]\)\], panelTabOrder\)/,
-    "the tab goes through the same order the user dragged, appended like any new tab");
+    "the id itself is the lib's, so a restored record's `\"git:view\"` lands on the same view");
+  assert.match(shell, /panelFolder && \(\s*\/\/ The Git view's way in: the strip's button/,
+    "the panel's own folder is the gate: no folder, no repository button; a conversation never removes one");
+  assert.match(shell, /data-count=\{changesCount\}/,
+    "the button carries the working tree's changed-file count");
+  const panelTabsStart = shell.indexOf("const panelTabs: Tab[] = useMemo(");
+  assert.ok(panelTabsStart >= 0, "the bar's tabs come from one list");
+  const panelTabsBlock = shell.slice(panelTabsStart, shell.indexOf("const panelTabById", panelTabsStart));
+  assert.match(panelTabsBlock, /orderPanelTabs\(\[\.\.\.fileTabs[\s\S]*panelTabOrder\)/,
+    "the bar's tabs are the panel's documents, in the order the user dragged them");
+  assert.doesNotMatch(panelTabsBlock, /GIT_PANEL_TAB_ID|gitPanelTab|kind: "git"/,
+    "the Git view is not one of them — it is the strip's button, so no row can wear the view");
 });
 
-test("picking a tab is the panel's mutual exclusion, in both directions", async () => {
+test("picking a tab puts the Git view away, in both directions", async () => {
   const shell = await read("./AppShell.tsx");
-  assert.match(shell, /activeTabId=\{gitPanelOpen \? GIT_PANEL_TAB_ID : activeFileTabId \?\? ""\}/,
-    "while the view is shown the bar says so; the file tabs do not pretend to be active");
+  assert.match(shell, /activeTabId=\{stripActiveTabId\(activeFileTabId\)\}/,
+    "the bar's lit tab answers to the strip's Git button too: while the view is shown no document row is lit");
+  const lit = shell.match(/const stripActiveTabId = useCallback\([\s\S]*?\[gitPanelOpen\],\s*\);/);
+  assert.ok(lit, "one named function decides which tab a strip lights");
+  assert.match(lit[0], /gitPanelOpen \? GIT_PANEL_TAB_ID : tabId/,
+    "the Git view is the lit thing, so its id (never a row in the strip) is what lights nothing");
+  assert.match(shell, /activeTabId=\{stripActiveTabId\(group\.activeTabId\)\}/,
+    "a split column follows the same rule as the panel's own strip");
   assert.match(shell, /onSelectTab=\{handleSelectPanelTab\}/);
   assert.match(shell, /onCloseTab=\{handleClosePanelTab\}/);
-  const select = shell.match(/const handleSelectPanelTab = useCallback\(\(tabId: string\) => \{[\s\S]*?\}, \[isMobile\]\);/);
+  const select = shell.match(/const handleSelectPanelTab = useCallback\(\(tabId: string\) => \{[\s\S]*?\}, \[handleGitPanelToggle\]\);/);
   assert.ok(select, "the panel's tab picker is one named handler");
-  assert.match(select[0], /if \(tabId === GIT_PANEL_TAB_ID\) \{[\s\S]*setGitPanelOpen\(true\);[\s\S]*return;/,
-    "picking the Git tab opens the view (and the panel that hosts it)");
+  assert.match(select[0], /if \(tabId === GIT_PANEL_TAB_ID\) \{[\s\S]*?handleGitPanelToggle\(\);[\s\S]*?return;/,
+    "a record that names the Git view as the active tab presses the strip's button");
   assert.match(select[0], /setGitPanelOpen\(false\);\s*setActiveFileTabId\(tabId\);/,
-    "picking any other tab hands the content area back — the exclusion is not one-way");
+    "picking any other tab hands the content area back — the reader never has to close the Git view first");
+  const toggle = shell.match(/const handleGitPanelToggle = useCallback\(\(\) => \{[\s\S]*?\}, \[gitPanelOpen, isMobile\]\);/);
+  assert.ok(toggle, "the button's press is one named handler");
+  assert.match(toggle[0], /if \(gitPanelOpen\) \{\s*setGitPanelOpen\(false\);\s*return;/,
+    "pressing the button while the view is shown puts the view away");
+  assert.match(toggle[0], /setGitPanelOpen\(true\);\s*setRightPanelOpen\(true\);/,
+    "and pressing it again brings the view and the panel back");
   const close = shell.match(/const handleClosePanelTab = useCallback\(\(tabId: string\) => \{[\s\S]*?\}, \[handleCloseFileTab\]\);/);
   assert.ok(close, "the panel's tab closer is one named handler");
   assert.match(close[0], /if \(tabId === GIT_PANEL_TAB_ID\) \{\s*setGitPanelOpen\(false\);\s*return;/,
-    "closing the Git tab hides the view; it does not remove a tab the repository owns");
+    "a record that asks to close the Git view hides it; it does not remove a tab the repository owns");
   assert.match(close[0], /handleCloseFileTab\(tabId\);/,
     "every other tab closes the way it always did");
 });
@@ -76,8 +93,8 @@ test("switching to the Git tab and back does not read the repository again", asy
     "the view is hidden, not unmounted, while another tab is shown — and while the sidebar is closed");
   assert.match(shell, /active=\{rightPanelOpen && gitPanelOpen\}/,
     "and the kept view is told it is off screen, so a hidden view reads nothing");
-  assert.match(shell, /<GitPanel\s*key=\{panelFolder\}/,
-    "it is remounted only when the repository changes");
+  assert.match(shell, /<GitPanel\s*key=\{gitFolder\}/,
+    "it is remounted only when **its own** repository changes — the file list's project pick never remounts it");
 });
 
 test("the tab's badge is the app's ink, in the fork stylesheet", async () => {

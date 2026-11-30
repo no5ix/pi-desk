@@ -31,6 +31,8 @@ import type { Tab } from "@/components/TabBar";
 
 interface UsePanelWorkspaceOptions {
   panelCwd: string | null;
+  /** The Git view's own folder, recorded beside the file list's. */
+  panelGitCwd: string | null;
   rightPanelOpen: boolean;
   rightPanelExpanded: boolean;
   fileTreeOpen: boolean;
@@ -41,6 +43,7 @@ interface UsePanelWorkspaceOptions {
   activeFileTabId: string | null;
   editorLayout: EditorLayout;
   setPanelCwd: Dispatch<SetStateAction<string | null>>;
+  setPanelGitCwd: Dispatch<SetStateAction<string | null>>;
   setRightPanelOpen: Dispatch<SetStateAction<boolean>>;
   setRightPanelExpanded: Dispatch<SetStateAction<boolean>>;
   setFileTreeOpen: Dispatch<SetStateAction<boolean>>;
@@ -59,6 +62,7 @@ export function panelWorkspaceRecord(options: UsePanelWorkspaceOptions): PanelWo
     open: options.rightPanelOpen,
     expanded: options.rightPanelExpanded,
     cwd: options.panelCwd,
+    gitCwd: options.panelGitCwd,
     fileTreeOpen: options.fileTreeOpen,
     gitOpen: options.gitPanelOpen,
     activeTabId: options.activeFileTabId,
@@ -189,9 +193,9 @@ export function usePanelWorkspace(options: UsePanelWorkspaceOptions): PanelWorks
   const [workspaceHydrated, setWorkspaceHydrated] = useState(false);
   const [hadCwd, setHadCwd] = useState(false);
   const {
-    panelCwd, rightPanelOpen, rightPanelExpanded, fileTreeOpen, gitPanelOpen,
+    panelCwd, panelGitCwd, rightPanelOpen, rightPanelExpanded, fileTreeOpen, gitPanelOpen,
     panelTabOrder, fileTabs, terminalTabs, activeFileTabId, editorLayout,
-    setPanelCwd, setRightPanelOpen, setRightPanelExpanded, setFileTreeOpen, setGitPanelOpen,
+    setPanelCwd, setPanelGitCwd, setRightPanelOpen, setRightPanelExpanded, setFileTreeOpen, setGitPanelOpen,
     setPanelTabOrder, setFileTabs, setTerminalTabs, setActiveFileTabId, setEditorLayout,
   } = options;
 
@@ -210,6 +214,10 @@ export function usePanelWorkspace(options: UsePanelWorkspaceOptions): PanelWorks
         setPanelCwd(workspace.cwd);
         setHadCwd(true);
       }
+      // The Git view's folder comes back as itself. A record from the build that had
+      // one folder for both views seeds it from that folder, so the upgrade does not
+      // open the Git view on nothing; after that the two are moved apart.
+      setPanelGitCwd(workspace.gitCwd ?? workspace.cwd);
       setFileTabs(tabs);
       setTerminalTabs(shells);
       setEditorLayout(layout);
@@ -218,7 +226,7 @@ export function usePanelWorkspace(options: UsePanelWorkspaceOptions): PanelWorks
       setRightPanelOpen(workspace.open);
       setRightPanelExpanded(workspace.open && workspace.expanded);
       setFileTreeOpen(workspace.fileTreeOpen);
-      setGitPanelOpen(workspace.gitOpen && Boolean(workspace.cwd));
+      setGitPanelOpen(workspace.gitOpen && Boolean(workspace.gitCwd ?? workspace.cwd));
     } else {
       // An older build kept the panel's shells, and whether the panel was open, in
       // this tab's sessionStorage. Adopt them so the first load of this build
@@ -259,7 +267,7 @@ export function usePanelWorkspace(options: UsePanelWorkspaceOptions): PanelWorks
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     workspaceHydrated,
-    panelCwd, rightPanelOpen, rightPanelExpanded, fileTreeOpen, gitPanelOpen,
+    panelCwd, panelGitCwd, rightPanelOpen, rightPanelExpanded, fileTreeOpen, gitPanelOpen,
     panelTabOrder, fileTabs, terminalTabs, activeFileTabId, editorLayout,
   ]);
   // A reload never runs React cleanups, so a change made in the debounce window is

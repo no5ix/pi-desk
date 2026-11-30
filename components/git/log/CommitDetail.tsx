@@ -6,7 +6,7 @@ import { patchForFile } from "@/lib/patch";
 import { joinFilePath } from "@/lib/file-paths";
 import type { CommitNode, DiffFile } from "@/lib/git/types";
 import { DiffView } from "../../DiffView";
-import { refChips } from "./ref-chips";
+import { CommitRefChips } from "./RefChips";
 import { gitCommand, useGitMutation, type GitTarget } from "../git-api";
 import {
   GitErrorLine,
@@ -223,13 +223,7 @@ export function CommitDetail({
           <span>{commit.authorName}</span>
           <span title={formatFullTime(commit.authorDate)}>{formatFullTime(commit.authorDate)}</span>
           {commit.refs.length ? (
-            <span className="git-commit-detail-refs">
-              {refChips(commit.refs).map((chip) => (
-                <span key={chip.key} className={`git-ref-chip ${chip.className}`}>
-                  {chip.label}
-                </span>
-              ))}
-            </span>
+            <CommitRefChips className="git-commit-detail-refs" refs={commit.refs} />
           ) : null}
         </div>
         {commit.body ? <div className="git-commit-detail-body">{commit.body}</div> : null}

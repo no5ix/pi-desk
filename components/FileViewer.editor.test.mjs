@@ -42,10 +42,14 @@ await test("the editor is mounted over the file, and its buffer is the source of
   assert.match(viewer, /documentKey=\{documentId\}/, "and the editor is handed that identity");
   assert.match(viewer, /setDraftAndDirty\(value === content \? null : value\)/, "typing back to the disk text clears the dirty flag");
   // Ctrl+S inside Monaco lands in this callback, and the callback routes by what the
-  // document is: a buffer the disk does not know asks the shell for a place, a file
-  // writes where it lies. `saveDraft()` alone is the Save that answered nothing on a
-  // new file — it declines a buffer with no path, in silence.
-  assert.match(viewer, /onSave=\{\(\) => void \(untitled \? saveUntitled\(\) : saveDraft\(\)\)\}/);
+  // document is: a buffer with no place of its own asks the shell for one, a file
+  // writes where it lies, and a file the browser picked — which has no path the server
+  // can reach but does have the handle the browser handed for it — is written through
+  // that same handle, with no panel. `saveDraft()` alone is the Save that answered
+  // nothing on a new file: it declines a buffer the machine may not save, in silence.
+  assert.match(viewer, /onSave=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/);
+  assert.match(viewer, /onClick=\{\(\) => void \(onWriteDocument \? saveDraft\(\) : saveUntitled\(\)\)\}/,
+    "the row's own Save button answers the same gesture the editor answers");
 });
 
 await test("the save is a PUT to the file API, against the disk time the file was read at", () => {

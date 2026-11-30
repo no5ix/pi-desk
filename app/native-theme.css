@@ -6640,6 +6640,30 @@ html.dark {
   padding-bottom: 34px;
 }
 
+/* The sentinel above the rendered window is the reader's way to older history. It is
+   asked by a scroll crossing, by the page after a page lands or the window grows, and —
+   because a scroll that meets a row which does nothing is the complaint — by a click.
+   So it is a control: it takes the pointer, the keyboard, and its own hover ink. */
+.chat-load-earlier {
+  cursor: pointer;
+  user-select: none;
+  transition: color 120ms ease;
+}
+
+.chat-load-earlier:hover {
+  color: var(--text);
+}
+
+.chat-load-earlier:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.chat-load-earlier[aria-busy="true"] {
+  cursor: progress;
+}
+
 .chat-composer-editor {
   position: relative;
   /* The base shape is the quote dialog's column: the tall text area above its own Send, the
@@ -9224,6 +9248,31 @@ span.linenumber,
 }
 .monaco-editor .line-numbers.active-line-number {
   color: var(--editor-line-number-active);
+}
+
+/* The completion list: a pointer crossing a row must not highlight it. Monaco's list
+   widget writes its own hover rule from the theme's `list.hoverBackground`
+   (`.monaco-list<id>:not(.drop-target):not(.dragging) .monaco-list-row:hover
+   :not(.selected):not(.focused)`), and in a list the reader is choosing from by
+   keyboard — Down, Down, Enter — a row lighting up under a hand that is not choosing
+   reads as the selection. The row the keys are on keeps its highlight (`.focused`);
+   a mouse row that answers a click keeps its pointer, and the tap still accepts.
+
+   Why the plain override is not enough, and what the selector must name: Monaco's
+   list widget generates that hover rule at runtime — nine classes, counting its own
+   `list-idN` class and the two `:not()` guards — and puts it in a `<style>` element
+   appended to `document.head` when the list renders (`listWidget.js`, `dom.js`
+   `createStyleSheet`), after this sheet. The rule this file had was eight classes, so
+   it lost to Monaco on specificity; the override therefore names the same
+   `:not(.drop-target):not(.dragging)` pair (nine, a tie) and takes `!important`, which
+   settles it against a sheet injected at any time. The second selector keeps the case
+   where the list lives inside the editor: `view.js` appends `.overflowingContentWidgets`
+   to the editor's own node, and moves it out to the `overflowWidgetsDomNode` node when
+   that option is set, so the first selector starts at the container and matches either
+   home. */
+.overflowingContentWidgets .suggest-widget .monaco-list:not(.drop-target):not(.dragging) .monaco-list-row:hover:not(.selected):not(.focused),
+.monaco-editor .overflowingContentWidgets .suggest-widget .monaco-list:not(.drop-target):not(.dragging) .monaco-list-row:hover:not(.selected):not(.focused) {
+  background-color: transparent !important;
 }
 
 @keyframes drop-zone-in {
@@ -16820,6 +16869,25 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   border-color: color-mix(in srgb, var(--text-warm, var(--accent)) 40%, var(--border));
 }
 
+/* The tip a chip opens: every ref at that checkpoint, in full. The surface is the
+   header's (`app-topbar-tip` — fixed, portalled, the same palette); these are the rows
+   it lays out. One row is a kind word and the whole name, and the name never
+   ellipsizes: carrying what the chip cut is the tip's only job. */
+.git-ref-tip-head {
+  padding-bottom: 4px;
+  border-bottom: var(--hairline) solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-medium);
+}
+
+.git-ref-tip-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+
 .git-log-subject {
   flex: 1 1 auto;
   min-width: 0;
@@ -17509,8 +17577,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    button there (the card already spans the width), which leaves the top-right
    corner empty — and the Git panel is the view that wants the whole screen: a
    branch tree, a commit list and a diff do not fit in a short card. So the
-   button stays, in the corner it has on the desktop, and on a phone "expand"
-   means the whole viewport: not expanded keeps the chat's topbar above it. */
+   button stays, in the corner it has on the desktop (and it is the **only**
+   expand control in the right bar — the Git view's header carries none), and on
+   a phone "expand" means the whole viewport: not expanded keeps the chat's
+   topbar above it. */
 @media (max-width: 640px) {
   .file-panel-expand-button {
     display: inline-flex;
@@ -18051,6 +18121,40 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 /* The Git tab's changed-file count. The number, not the glyph, is what decides
    opening the view, so it rides in the tab's own row beside the label — the same
    ink as the count on the strip's glyph, sized to sit on a text baseline. */
+/* The Git view's way in, in the strip's row of panel views: the file list's toggle
+   first, this button straight after it (`order: -1` is that row's first place, and the
+   DOM order keeps it behind the toggle). */
+.right-panel-tab-strip > .git-panel-toggle {
+  order: -1;
+  position: relative;
+}
+
+/* The changed-file count, on the button that opens the view that lists them. The tab
+   badge is a row's inline pill; this one sits over the glyph's corner, so it reads as
+   a mark on the control and never widens the strip's row. */
+.git-panel-toggle-badge {
+  position: absolute;
+  top: 1px;
+  right: 0px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--bg-panel);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .right-panel-tab-strip > .git-panel-toggle .git-panel-toggle-badge {
+    top: 3px;
+  }
+}
+
 .file-tab-badge {
   flex-shrink: 0;
   min-width: 15px;

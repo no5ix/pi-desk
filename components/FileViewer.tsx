@@ -230,6 +230,21 @@ interface Props {
   /** The shell's "Save As": native panel, write, tell us whether it happened. */
   onSaveAs?: () => Promise<boolean>;
   /**
+   * The shell's **write** for a document the server cannot reach: the file the
+   * browser picked, whose live handle the shell holds (`lib/browser-save.ts`).
+   *
+   * With a writer, a picked file is an ordinary document: the auto-save machine owns
+   * its rhythm, `Cmd/S+S` writes the file the reader chose, and no panel and no copy
+   * is involved. The viewer cannot do that write itself — the handle is the shell's,
+   * keyed by tab id — so the shell hands over the act and its answer, and the machine
+   * judges the answer like any other: `ok`, and the reason when it is not.
+   *
+   * Without one there is nothing to write to (Safari and Firefox never give a handle,
+   * and a reload drops the handles the page had), so the gesture stays the shell's Save
+   * As and the buffer is never auto-saved: naming a document's place is a decision.
+   */
+  onWriteDocument?: (content: string) => Promise<{ ok: boolean; message?: string }>;
+  /**
    * What the shell's write is called, in the reader's language.
    *
    * A scratch buffer's write opens the OS panel and picks a place, and the word for
@@ -1196,6 +1211,7 @@ export function FileViewer({
   untitled = false,
   untitledName,
   onSaveAs,
+  onWriteDocument,
   saveLabelKey,
   documentKey,
   tabId,
@@ -1230,6 +1246,7 @@ export function FileViewer({
         untitled
         untitledName={untitledName}
         onSaveAs={onSaveAs}
+        onWriteDocument={onWriteDocument}
         saveLabelKey={saveLabelKey}
       />
     );
@@ -1272,6 +1289,7 @@ function TextFileViewer({
   untitled = false,
   untitledName,
   onSaveAs,
+  onWriteDocument,
   saveLabelKey,
   documentKey,
   tabId,
@@ -1362,6 +1380,24 @@ function TextFileViewer({
   const untitledRef = useRef(untitled);
   const displayModeRef = useRef<DisplayMode>(requestedInitialDisplayMode);
   untitledRef.current = untitled;
+  /**
+   * The shell's writer, and the path, read through refs, exactly as the gates read
+   * `untitled`.
+   *
+   * The machine outlives the render that built it: a gate closed over a render's prop
+   * both saves a document whose handle was dropped and refuses one whose handle
+   * arrived. The path is read the same way for the same reason — a Save As that lands
+   * is a tab that gains a path underneath the running save — and what the buffer
+   * deserves when the answer arrives (clear it, the disk holds it now / keep it, the
+   * buffer **is** the document) depends on the path the tab has then, not on the one
+   * it had when the keystroke did.
+   */
+  const shellWriterRef = useRef(onWriteDocument);
+  shellWriterRef.current = onWriteDocument;
+  const filePathRef = useRef(filePath);
+  filePathRef.current = filePath;
+  const tRef = useRef(t);
+  tRef.current = t;
   const editorRef = useRef<CodeEditorHandle | null>(null);
   const contentRequestRef = useRef(0);
   const gitDiffRequestRef = useRef(0);
@@ -1481,6 +1517,30 @@ function TextFileViewer({
     return { ok: true, base: baseFromStamp(payload) ?? base };
   }, [filePath, sourceSessionId]);
 
+  /**
+   * The write of a document the server cannot reach: the shell's act, in the shape
+   * the machine judges.
+   *
+   * A browser-picked file lives at a handle the shell holds, so the viewer asks for
+   * the write and reports the answer. There is no version to send (the browser's
+   * write is a replace, and the page is the only writer it knows), so the base stays
+   * empty and the machine's conflict rule simply never applies to this document —
+   * which is the truth of it, because the reader's own buffer is the newest word on
+   * that file. The machine treats a write that answers with no stamp as "the disk now
+   * holds what went out", which is exactly what the handle did.
+   */
+  const writeThroughShell = useCallback(async (buffer: string): Promise<AutoSaveWriteResult> => {
+    const writeDocument = shellWriterRef.current;
+    if (!writeDocument) {
+      // The handle is gone (a reload, a revoked grant) between the gate and the write.
+      // Say which document this is, and refuse: a save that reported success for bytes
+      // nobody wrote is the lie this machine exists to prevent.
+      return { ok: false, message: tRef.current("files.editorNoSaveTarget") };
+    }
+    const result = await writeDocument(buffer);
+    return { ok: result.ok, base: null, message: result.message ?? undefined };
+  }, []);
+
   const toggleWrapLines = useCallback(() => {
     // The ref is the state's mirror (the reset effect writes it, the toggle writes it),
     // so the next value is read from it: a side effect must not sit inside a state
@@ -1588,17 +1648,21 @@ function TextFileViewer({
    */
   const autoSave = useMemo(() => createAutoSave({
     delayMs: AUTO_SAVE_MS,
-    // The same two gates the toolbar's own save loop had, in the machine's words.
-    // A temp file has no path to write — naming it is a decision, not a side
-    // effect — and a buffer is saved by itself only while the editor owns it.
-    // They read the refs, not the render's values: the machine outlives the render
-    // that made it, and a gate closed over a stale prop saves a temp buffer.
+    // The gates the toolbar's own save loop had, in the machine's words. A buffer with
+    // no path is auto-saved **only** where the shell can write it where it lies (the
+    // browser's picked file and its live handle): naming a scratch buffer's file is a
+    // decision, not a side effect of typing. A buffer is saved by itself only while the
+    // editor owns it. They read the refs, not the render's values: the machine outlives
+    // the render that made it, and a gate closed over a stale prop saves a document
+    // whose target is gone.
     enabled: () => {
-      if (untitledRef.current) return false;
+      if (untitledRef.current && !shellWriterRef.current) return false;
       if (displayModeRef.current !== "edit") return false;
       return true;
     },
-    write: (buffer, base, opts) => writeBuffer(buffer, base, opts.overwrite),
+    write: (buffer, base, opts) => (shellWriterRef.current
+      ? writeThroughShell(buffer)
+      : writeBuffer(buffer, base, opts.overwrite)),
     onSettled: (content, settledBase) => {
       // The disk holds exactly what the buffer held, and the buffer has not moved
       // since. Say so *before* the draft is cleared: clearing first left one
@@ -1625,7 +1689,12 @@ function TextFileViewer({
       // would meet a server that says "changed on disk" about nothing but our own write.
       // Such a server (an older build, a proxy that answered the route) cannot re-base
       // the machine, so this read is the only word there is, and it is taken.
-      void fetchContent(filePath, { authoritative: !settledBase?.version });
+      //
+      // And one case with no read at all: a document with no path. The browser's picked
+      // file was written through its handle, the bytes the write put there *are* the
+      // document, and a read of the empty path answers with an error and paints it over
+      // the words the reader just saved.
+      if (filePath) void fetchContent(filePath, { authoritative: !settledBase?.version });
     },
     onStaleSave: () => {
       // The disk has the text that was written; the buffer is newer. The machine
@@ -1637,7 +1706,7 @@ function TextFileViewer({
       setSaveState(phase);
       setSaveMessage(message);
     },
-  }), [filePath, writeBuffer, fetchContent, setDraftAndDirty]);
+  }), [filePath, writeBuffer, writeThroughShell, fetchContent, setDraftAndDirty]);
   // `applyBase` is not a dependency: it is a `useCallback(..., [])` that only reaches the
   // machine through its ref, so it is the same function for the life of this document, and
   // naming it here would rebuild the machine on a render and drop the save in flight.
@@ -1647,7 +1716,7 @@ function TextFileViewer({
   // the buffer is holding, and drop any answer still on its way — a response for
   // the old document must not touch the buffer that replaced it.
   useEffect(() => () => {
-    void autoSave.stop({ flush: !untitledRef.current });
+    void autoSave.stop({ flush: !untitledRef.current || Boolean(shellWriterRef.current) });
   }, [autoSave]);
 
   const saveDraft = useCallback(async (options: { overwrite?: boolean } = {}) => {
@@ -1682,13 +1751,32 @@ function TextFileViewer({
   const saveUntitled = useCallback(async () => {
     const saveAs = saveAsRef.current;
     if (!saveAs) return;
+    // The words the shell is asked to write, taken before the panel opens. The viewer's
+    // own record of the document is set to the same bytes, so the editor never shows an
+    // older text than the one that landed.
+    const buffer = draftRef.current ?? "";
     setSaveState("saving");
     setSaveMessage(null);
     try {
       const saved = await saveAs();
       if (saved) {
-        setDraftAndDirty(null);
-        setSaveState("saved");
+        // Where the document lives now decides what the buffer owes the disk.
+        //
+        //  - The tab gained a path (the shell's panel wrote a scratch buffer and the tab
+        //    became the file's tab): the disk holds the buffer, so the buffer is clean.
+        //  - The shell wrote the file the browser picked, through its handle: same fact,
+        //    written a different way.
+        //  - Neither — the buffer left through the browser's own download, and no browser
+        //    says where those bytes landed. The tab is not saved, and the dot stays on.
+        //
+        // What must never happen is the shape this replaces: clearing the buffer of a
+        // document that has no path. `value={draft ?? content}` and a pathless document's
+        // `content` is empty, so clearing it painted the reader an empty editor over the
+        // words they had just saved — "I pressed Save and my file was deleted".
+        const writesInPlace = Boolean(filePathRef.current) || Boolean(shellWriterRef.current);
+        setData((current) => (current ? { ...current, content: buffer } : current));
+        if (writesInPlace) setDraftAndDirty(null);
+        setSaveState(writesInPlace ? "saved" : (dirty ? "dirty" : "clean"));
       } else {
         setSaveState(dirty ? "dirty" : "clean");
       }
@@ -1725,7 +1813,12 @@ function TextFileViewer({
     if (target?.closest(".monaco-editor")) return;
     event.preventDefault();
     event.stopPropagation();
-    if (untitledRef.current) {
+    // A document the shell can write where it lies (a file with a path, the browser's
+    // picked file with a live handle) is written by the machine, which owns the rhythm
+    // and the refusals. Only a document with no place of its own asks the shell for a
+    // panel — and a press that answered nothing, which `saveDraft()` is for a buffer
+    // the machine will not save, is the bug this routing exists to prevent.
+    if (untitledRef.current && !shellWriterRef.current) {
       void saveUntitled();
       return;
     }
@@ -2543,7 +2636,11 @@ function TextFileViewer({
                   {t("files.saveFailed", { message: saveMessage ?? "" })}
                 </span>
               ) : null}
-              <button type="button" className="file-viewer-mode-button" onClick={() => void saveUntitled()}>
+              <button
+                type="button"
+                className="file-viewer-mode-button"
+                onClick={() => void (onWriteDocument ? saveDraft() : saveUntitled())}
+              >
                 {t(saveLabelKey ?? "files.saveAs")}
               </button>
             </span>
@@ -2818,12 +2915,14 @@ function TextFileViewer({
               }}
               // The editor's own Ctrl+S lands here, and it is the gesture the reader
               // presses. Monaco answers the key, so a window-level listener never sees
-              // it: the routing has to be in this callback. A document with a path
-              // auto-saves and is saved by the machine; a document the disk does not
-              // know has no machine to save it, and the gesture has to ask the shell for
-              // a place. A Save that answered nothing on a new file — the report this
-              // pins — was `saveDraft()` declining an untitled buffer in silence.
-              onSave={() => void (untitled ? saveUntitled() : saveDraft())}
+              // it: the routing has to be in this callback. A document with a place of
+              // its own — a path, or the handle the browser handed for the picked file —
+              // is written by the machine, which auto-saves it too. A document the disk
+              // does not know and cannot reach has no machine to save it, and the gesture
+              // has to ask the shell for a place. A Save that answered nothing on a new
+              // file — the report this pins — was `saveDraft()` declining an untitled
+              // buffer in silence.
+              onSave={() => void (untitled && !onWriteDocument ? saveUntitled() : saveDraft())}
             />
           </div>
         ) : effectiveDisplayMode === "diff" && compareFailed ? (

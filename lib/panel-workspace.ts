@@ -105,8 +105,18 @@ export interface PanelWorkspace {
   /** The panel itself. */
   open: boolean;
   expanded: boolean;
-  /** The folder the file list, the Git view and a new shell belong to. */
+  /** The folder the file list and a new shell belong to. */
   cwd: string | null;
+  /**
+   * The folder the **Git view** reads, on its own.
+   *
+   * It is not `cwd`: the Git view's switcher picks a repository or a worktree, and
+   * that is the view's own business — the file list keeps showing the folder it was
+   * given. The two are recorded apart for the same reason the panel is recorded apart
+   * from the conversation: a panel that moves two views on one click has two views
+   * the reader cannot point at independently.
+   */
+  gitCwd: string | null;
   fileTreeOpen: boolean;
   gitOpen: boolean;
   /** The strip's active tab. A tab the record does not carry is not restored. */
@@ -127,6 +137,7 @@ export const EMPTY_PANEL_WORKSPACE: PanelWorkspace = {
   open: false,
   expanded: false,
   cwd: null,
+  gitCwd: null,
   fileTreeOpen: false,
   gitOpen: false,
   activeTabId: null,
@@ -323,6 +334,7 @@ export function readPanelWorkspace(raw: string | null | undefined): PanelWorkspa
     open: readBool(record.open, false),
     expanded: readBool(record.expanded, false),
     cwd: readPath(record.cwd),
+    gitCwd: readPath(record.gitCwd),
     fileTreeOpen: readBool(record.fileTreeOpen, false),
     gitOpen: readBool(record.gitOpen, false),
     activeTabId: typeof record.activeTabId === "string" && record.activeTabId.trim()

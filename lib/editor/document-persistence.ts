@@ -35,12 +35,19 @@ export function hasWritableTarget(persistence: DocumentPersistence | undefined):
 /**
  * A Save that must open the OS panel: the document has no place of its own, or its
  * place is bytes in a browser that cannot write them back.
+ *
+ * `hasTarget` is the document's own place, which is not only a path: a file the
+ * browser picked lives at the handle the browser handed for it, and that handle
+ * writes the file where it lies. A document with a live target never sees a panel —
+ * `Cmd/S+S` writes itself, and the control is called "Save", because that is what
+ * it does. The flag is the pair the shell answers for: a path on this server, or the
+ * handle this page holds for the tab (`lib/browser-save.ts`).
  */
 export function needsSaveTarget(
   persistence: DocumentPersistence | undefined,
-  hasPath: boolean,
+  hasTarget: boolean,
 ): boolean {
-  if (!hasPath) return true;
+  if (!hasTarget) return true;
   return persistence === "browser-file-readonly" || persistence === "scratch";
 }
 

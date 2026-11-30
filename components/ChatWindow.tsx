@@ -47,6 +47,8 @@ import {
   scrollTopForAnchor,
   getPromptAnchorSpacerHeight,
   getVisibleRenderWindow,
+  getNextVisibleCount,
+  OLDER_PAGE_RETRY_MS,
   isScrollAtTail,
   restoreScrollTop,
   MAX_NAVIGATED_LOADED_MESSAGES,
@@ -749,7 +751,19 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     () => (lazyLoadSessionKey != null ? sessionVisibleCounts.get(lazyLoadSessionKey) : undefined) ?? VISIBLE_PAGE_SIZE,
   );
   const [appliedLazyLoadSessionKey, setAppliedLazyLoadSessionKey] = useState(lazyLoadSessionKey);
-  const sentinelRef = useRef<HTMLDivElement>(null);
+  // The sentinel is the reader's only affordance for older history, so it is state and
+  // not only a ref: the observer has to be pointed at the element that is on screen, and
+  // a sentinel that opens over already-loaded rows moves no cursor, so an effect keyed on
+  // the cursor never re-ran and the row sat unobserved in front of the reader.
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const [sentinelEl, setSentinelEl] = useState<HTMLDivElement | null>(null);
+  const setSentinelElement = useCallback((node: HTMLDivElement | null) => {
+    sentinelRef.current = node;
+    setSentinelEl(node);
+  }, []);
+  // Rows the page holds above the rendered window. The sentinel offers them, so asking
+  // must reveal them — not ask the server for a page already in hand.
+  const hiddenRowsAboveRef = useRef(0);
   const messageContentRef = useRef<HTMLDivElement | null>(null);
   const prevScrollDistanceRef = useRef<number | null>(null);
   // The row the viewport was standing on when an older page started loading.
@@ -757,6 +771,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // code highlighting, images, a Mermaid render) cannot move the view.
   const scrollAnchorRef = useRef<{ entryId: string; top: number; until: number } | null>(null);
   const loadingOlderRef = useRef(false);
+  // The row's own "loading…" news, so a click on the sentinel is answered on screen.
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const restoreStartedRef = useRef(false);
   const pendingScrollRestoreRef = useRef(pendingScrollRestore);
   pendingScrollRestoreRef.current = pendingScrollRestore;
@@ -796,6 +812,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     setRestoreAnchorReady(false);
     restoreStartedRef.current = false;
     loadingOlderRef.current = false;
+    setLoadingOlder(false);
     prevScrollDistanceRef.current = null;
     scrollAnchorRef.current = null;
     setPendingSearchScroll(null);
@@ -1044,55 +1061,100 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }, [applyScrollAnchor, scrollContainerRef]);
 
   // The older history the reader scrolls into. The sentinel row at the top of the
-  // list is asked of one function, and that function is called from two places.
+  // list is asked of one function, and that function is called from three places:
+  // the IntersectionObserver (a *crossing* into view), the panel's own re-check
+  // after a page lands or the window grows (a sentinel that stays visible across a
+  // prepend is not a crossing, so no callback ever comes), and the reader's click.
   //
-  // An IntersectionObserver reports a *crossing*. After a page is prepended the
-  // sentinel is usually pushed out of view and the next scroll-up crosses it back
-  // in, and that is the common path. It is not the only one: a short page, a tall
-  // viewport, or an anchor row that is itself near the top leaves the sentinel
-  // visible across the whole prepend — visible before, visible after, no crossing,
-  // no callback. The row that says "Load earlier messages" then sits in front of
-  // the reader and does nothing until they scroll away and back. So the panel
-  // re-asks after every loaded page, measuring the sentinel against the container.
+  // Asking hands over the oldest thing the sentinel can reach:
+  //  - the rows this page already holds above the rendered window: reveal them,
+  //    anchored, with no request at all — and when the server has nothing older,
+  //    that is the *only* answer, which is why the row used to sit dead over rows
+  //    the tab was already holding;
+  //  - otherwise the server's next page, from the history cursor.
   //
-  // One cursor is asked once. A page that came back with no rows leaves the cursor
-  // where it was, and a re-check loop that kept asking it would hammer the server
-  // for the answer it already got.
-  const olderAskRef = useRef<string | null>(null);
+  // One token is asked once, and the token names what the ask did: a cursor for a
+  // fetch, the window for a reveal. The latch exists so a page that came back with
+  // no rows is not hammered for the answer it already gave — it must not outlive a
+  // page that made no progress. A fetch that threw, a fetch a concurrent reload made
+  // stale, and a fetch whose cursor did not move all leave the cursor where it was;
+  // a latch that kept it latched left "Load earlier messages" in front of the reader
+  // for the rest of the session, and every scroll-up was answered by an instant
+  // return. So the latch is dropped when a page lands on the same cursor, and a
+  // cursor is askable again once the cooldown passes.
+  const olderAskRef = useRef<{ token: string; at: number } | null>(null);
   useEffect(() => {
     olderAskRef.current = null;
   }, [session?.id, activeLeafId]);
-  const loadOlderPage = useCallback(() => {
+  const loadOlderPage = useCallback((options?: { force?: boolean }) => {
     const container = scrollContainerRef.current;
     const sentinel = sentinelRef.current;
     if (!container || !sentinel) return;
     if (loadingOlderRef.current) return;
-    if (!hasEarlierMessages) return;
-    const oldestId = historyCursor;
-    if (!oldestId || olderAskRef.current === oldestId) return;
-    const sid = session?.id ?? sessionIdRef.current;
-    if (!sid) return;
     const row = sentinel.getBoundingClientRect();
     const box = container.getBoundingClientRect();
-    if (row.bottom <= box.top || row.top >= box.bottom) return;
-    olderAskRef.current = oldestId;
+    // The re-check asks only for a sentinel the reader can see, measured off the
+    // container; a click is a reader who is already asking, so it is not measured.
+    if (!options?.force && (row.bottom <= box.top || row.top >= box.bottom)) return;
+
+    const hidden = hiddenRowsAboveRef.current;
+    if (hidden > 0) {
+      const token = `window:${visibleCount}:${hidden}`;
+      if (!options?.force && olderAskRef.current?.token === token) return;
+      olderAskRef.current = { token, at: Date.now() };
+      // The reveal inserts rows above the viewport with the browser's own anchoring
+      // off, so it is anchored exactly like a prepend: the row being read keeps its
+      // distance, and the older rows arrive above it.
+      captureScrollAnchor(container);
+      prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
+      growVisibleCount(getNextVisibleCount(visibleCount));
+      return;
+    }
+
+    if (!hasEarlierMessages) return;
+    const oldestId = historyCursor;
+    if (!oldestId) return;
+    const asked = olderAskRef.current;
+    if (!options?.force
+      && asked?.token === oldestId
+      && Date.now() - asked.at < OLDER_PAGE_RETRY_MS) return;
+    const sid = session?.id ?? sessionIdRef.current;
+    if (!sid) return;
+    olderAskRef.current = { token: oldestId, at: Date.now() };
     loadingOlderRef.current = true;
+    setLoadingOlder(true);
     captureScrollAnchor(container);
     prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
-    void loadContext(sid, activeLeafId, oldestId).finally(() => {
-      loadingOlderRef.current = false;
-    });
+    void loadContext(sid, activeLeafId, oldestId)
+      .then((context) => {
+        // A page that landed with rows has answered the cursor. A page that failed,
+        // went stale, or came back with no rows leaves the cursor exactly where it
+        // was, and the reader's next ask — a scroll, the re-check, a click — must be
+        // a real request, not an instant return. Rows that landed never release it:
+        // a cursor that keeps returning rows would prepend the same page forever.
+        if (!context
+          || (context.messages.length === 0 && context.oldestEntryId === oldestId)) {
+          olderAskRef.current = null;
+        }
+      })
+      .finally(() => {
+        loadingOlderRef.current = false;
+        setLoadingOlder(false);
+      });
   }, [
-    activeLeafId, captureScrollAnchor, hasEarlierMessages, historyCursor, loadContext,
-    scrollContainerRef, sessionIdRef, session?.id,
+    activeLeafId, captureScrollAnchor, growVisibleCount, hasEarlierMessages, historyCursor,
+    loadContext, scrollContainerRef, sessionIdRef, session?.id, visibleCount,
   ]);
 
-  // IntersectionObserver on the sentinel div at the top of the message list.
-  // When it becomes visible, load the next page of older messages.
+  // IntersectionObserver on the sentinel div at the top of the message list. The
+  // sentinel is state, so the observer is pointed at the element that is on screen,
+  // and it is renewed when the window grows: observing again reports the sentinel's
+  // current state, which is what stops a sentinel that stays in view (visible
+  // before, visible after — no crossing, no callback) from waiting for the reader
+  // to scroll away and back.
   useEffect(() => {
-    const sentinel = sentinelRef.current;
     const container = scrollContainerRef.current;
-    if (!sentinel || !container) return;
+    if (!sentinelEl || !container) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
@@ -1100,15 +1162,16 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       },
       { root: container, threshold: 0 }
     );
-    observer.observe(sentinel);
+    observer.observe(sentinelEl);
     return () => observer.disconnect();
-  }, [loadOlderPage, scrollContainerRef]);
-  // The page that just landed may have left the sentinel in view: re-ask it (a tick
-  // later, so the prepended rows, their heights and the scroll anchor are settled).
+  }, [loadOlderPage, scrollContainerRef, sentinelEl, visibleCount]);
+  // The page that just landed, or the window that just grew, may have left the
+  // sentinel in view: re-ask it (a tick later, so the prepended rows, their heights
+  // and the scroll anchor are settled).
   useEffect(() => {
-    const id = window.setTimeout(loadOlderPage, 80);
+    const id = window.setTimeout(() => loadOlderPage(), 80);
     return () => window.clearTimeout(id);
-  }, [loadOlderPage, messages.length]);
+  }, [loadOlderPage, messages.length, sentinelEl, visibleCount]);
 
   // Keep the rendered window at least as large as what's loaded, so prepended
   // (older) pages stay visible instead of being sliced off the top. Bounded by
@@ -1717,6 +1780,13 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
         hasEarlier={hasEarlierMessages}
         busy={sessionBusy || loading}
         onLoadEarlier={async () => {
+          // Rows this page already holds above the rendered window come first: the
+          // search panel's "load earlier" reveals what is in hand before paging the
+          // server, and shares the sentinel's locks so the two never prepend at once.
+          if (hiddenRowsAboveRef.current > 0) {
+            loadOlderPage({ force: true });
+            return;
+          }
           if (!session?.id || !historyCursor || loadingOlderRef.current || sessionBusy) return;
           // Share the sentinel's paging lock so search and scroll cannot prepend
           // the same page concurrently. Do not fetch older pages during a run.
@@ -2092,12 +2162,27 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 idx = endIdx;
               }
               const { startIndex } = getVisibleRenderWindow(rendered.length, visibleCount);
+              // Rows held above the rendered window: the sentinel's first answer, and the
+              // only one when the server has nothing older. Recorded for the ask.
+              hiddenRowsAboveRef.current = startIndex;
               const hasMore = startIndex > 0 || hasEarlierMessages;
               return (
                 <>
                   {hasMore && (
-                     <div ref={sentinelRef} className="py-3 text-center text-xs text-text-muted">
-                       {t("chat.loadEarlier")}
+                    <div
+                      ref={setSentinelElement}
+                      className="chat-load-earlier py-3 text-center text-xs text-text-muted"
+                      role="button"
+                      tabIndex={0}
+                      aria-busy={loadingOlder ? "true" : undefined}
+                      onClick={() => loadOlderPage({ force: true })}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        loadOlderPage({ force: true });
+                      }}
+                    >
+                      {loadingOlder ? t("chat.loadingEarlier") : t("chat.loadEarlier")}
                     </div>
                   )}
                   {rendered.slice(startIndex)}

@@ -23,6 +23,44 @@ export interface RefChip {
   synced: boolean;
 }
 
+/**
+ * One row of the tip a chip opens: what the ref is, and its full name.
+ *
+ * A chip is a row's one-line summary — `origin & feat/x`, cut to the column's width —
+ * and the cut is where the reading stops: a long branch name loses its end, and a
+ * checkpoint with four refs on it shows one chip that says `origin & test-merge/…`.
+ * The tip is the checkpoint read whole: every ref git put on this commit, in full,
+ * each named by what it is.
+ */
+export interface RefTipRow {
+  key: string;
+  /** `"HEAD" | "local" | "remote" | "tag"` — the word the component translates. */
+  kind: "HEAD" | "local" | "remote" | "tag";
+  name: string;
+}
+
+const TIP_KIND_ORDER: Record<RefTipRow["kind"], number> = { HEAD: 0, local: 1, remote: 2, tag: 3 };
+
+/** Every ref on the commit, in the order the tip reads them, and never twice. */
+export function refTipRows(refs: CommitRef[]): RefTipRow[] {
+  const rows: RefTipRow[] = [];
+  const seen = new Set<string>();
+  for (const ref of refs) {
+    const kind: RefTipRow["kind"] = ref.type === "HEAD"
+      ? "HEAD"
+      : ref.type === "tag"
+        ? "tag"
+        : ref.type === "remote-branch"
+          ? "remote"
+          : "local";
+    const key = `${kind}:${ref.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ key, kind, name: ref.name });
+  }
+  return rows.sort((a, b) => TIP_KIND_ORDER[a.kind] - TIP_KIND_ORDER[b.kind]);
+}
+
 const CHIP_CLASS: Record<string, string> = {
   HEAD: "git-ref-HEAD",
   branch: "git-ref-branch",

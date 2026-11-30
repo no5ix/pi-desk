@@ -14,6 +14,16 @@ export function getVisibleRenderWindow(totalCount: number, visibleCount: number)
 export function getNextVisibleCount(currentVisibleCount: number, pageSize = VISIBLE_PAGE_SIZE): number {
   return currentVisibleCount + pageSize;
 }
+/**
+ * How soon a "load earlier" cursor that made no progress can be asked again.
+ *
+ * A cursor is asked once, so a page that failed (a network error, a dev-server
+ * restart, a request a concurrent reload made stale) leaves the cursor exactly
+ * where it was and the reader's next scroll-up is answered by an instant return.
+ * The latch has to expire: the reader's scroll is the ask, and a cooldown only
+ * keeps a sentinel that stays in view from hammering one dead cursor.
+ */
+export const OLDER_PAGE_RETRY_MS = 1200;
 
 /**
  * The most history one chat page holds *by default*. The rendered window follows

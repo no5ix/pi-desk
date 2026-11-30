@@ -40,7 +40,7 @@ try {
     }
     await input.fill("nested"); await count.filter({ hasText: "1 / 1" }).waitFor();
     await input.fill("needle");
-    await page.getByRole("button", { name: "Load earlier messages", exact: true }).click();
+    await page.getByRole("button", { name: "Load earlier history", exact: true }).click();
     await count.filter({ hasText: "2 / 4" }).waitFor();
     await page.getByRole("button", { name: "Expand details" }).click();
     await count.filter({ hasText: "2 / 5" }).waitFor();

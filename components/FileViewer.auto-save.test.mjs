@@ -37,6 +37,12 @@ test("the viewer hands auto-save to the machine", () => {
   assert.match(viewer, /delayMs: AUTO_SAVE_MS/, "the editor's second is still the quiet period");
   assert.match(viewer, /autoSaveRef\.current = autoSave;/);
   assert.match(viewer, /autoSaveRef\.current\?\.setContent\(value\);/, "every buffer change is a revision");
+  // The write goes to wherever the document lives: the server owns a path inside a
+  // folder the app was granted, the shell's handle owns the file the browser picked.
+  // One machine, one rhythm, two writers — and a document with a writer is a document
+  // that saves itself, which is what "auto save" means for a picked file.
+  assert.match(viewer, /write: \(buffer, base, opts\) => \(shellWriterRef\.current\n\s*\? writeThroughShell\(buffer\)\n\s*: writeBuffer\(buffer, base, opts\.overwrite\)\),/,
+    "the write is chosen by what the document is, in the machine's one write slot");
 });
 
 test("the viewer keeps no save loop of its own", () => {
@@ -69,8 +75,12 @@ test("the settled answer clears the buffer; the stale one does not", () => {
   // and it is NON-authoritative: a confirmation read that arrives after the next save has
   // moved the disk is the stale answer that used to be taken as the disk, and its mtime
   // became the base the false conflict was measured against.
-  assert.match(settledBlock, /void fetchContent\(filePath, \{ authoritative: !settledBase\?\.version \}\);/,
+  assert.match(settledBlock, /if \(filePath\) void fetchContent\(filePath, \{ authoritative: !settledBase\?\.version \}\);/,
     "a clean save re-reads the disk, and only a server with no version in its answer gets an authoritative read");
+  // A document with no path has no read to make: the write went to the browser's handle,
+  // the bytes there are the document, and a read of the empty path answers with an error
+  // that would paint itself over the words the reader just saved.
+  assert.match(settledBlock, /if \(filePath\)/, "the pathless document's save confirms itself with no read");
 
   const staleBlock = blockOf(stale, "onPhase:");
   assert.doesNotMatch(staleBlock, /setDraftAndDirty/, "a save of older content never clears the newer buffer");
@@ -86,9 +96,9 @@ test("the settled answer clears the buffer; the stale one does not", () => {
 
 test("a document that goes away writes what it is holding", () => {
   // A tab switch keeps the buffer in the tab's state; the disk must not lag behind it.
-  assert.match(viewer, /void autoSave\.stop\(\{ flush: !untitledRef\.current \}\);/);
-  assert.match(viewer, /if \(untitledRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
-    "a temp file and a paused editor never save themselves — the two guards, read off the refs the machine lives past");
+  assert.match(viewer, /void autoSave\.stop\(\{ flush: !untitledRef\.current \|\| Boolean\(shellWriterRef\.current\) \}\);/);
+  assert.match(viewer, /if \(untitledRef\.current && !shellWriterRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
+    "a scratch buffer and a paused editor never save themselves — the two guards, read off the refs the machine lives past. A pathless document the shell can write where it lies (the browser's picked file and its live handle) is not in that class: it saves itself, and a gate that named only `untitled` left it silently unsaved");
 });
 
 test("the toolbar's words come from the machine's phase", () => {

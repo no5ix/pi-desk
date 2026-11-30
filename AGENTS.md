@@ -269,7 +269,7 @@ lib/
   local-notification.ts  the macOS notification the server raises, and the installation's switch
   ntfy-publish.ts  publish one ntfy message (the route's Test notice and the announcer)
   project-skills.ts   a project's own `.pi/skills` folder: copy a skill in, flip it, take it out
-  panel-workspace.ts  the right panel's own record (`pi-web:panel-workspace-v1`): open, expanded, `panelCwd`, the file tabs with their mode/wrap/scroll, the shells, the file list, the Git view, the columns and the tab order — the panel belongs to no conversation
+  panel-workspace.ts  the right panel's own record (`pi-web:panel-workspace-v1`): open, expanded, `panelCwd` (the file list's folder), `gitCwd` (the Git view's own repository), the file tabs with their mode/wrap/scroll, the shells, the file list, the Git view, the columns and the tab order — the panel belongs to no conversation
   skill-roots.ts      the skill folders of a project and of the user, read by listing and writer
   skill-shadowing.ts  the twin file pi's one-name loader hides, back on the Skills list
   session-prompts.ts  every user prompt with its time and reply, read on demand for the Tasks calendar (fingerprint cache)
@@ -423,30 +423,50 @@ Each one undid a real regression; the linked note has the reasoning.
   not a project switch, not a chat, not a narrow viewport, not closing the last tab; every
   one of those auto-closes was removed. Its content is its own record,
   `pi-web:panel-workspace-v1` (`lib/panel-workspace.ts`, `hooks/usePanelWorkspace.ts`):
-  open, expanded, `panelCwd`, the file tabs **with their view mode, word wrap and scroll**,
+  open, expanded, `panelCwd` (the file list's folder) and `gitCwd` (the Git view's own
+  repository), the file tabs **with their view mode, word wrap and scroll**,
   the shells, the file list, the Git view, the columns and the tab order, read once at
   mount and written on change (debounced, with a max wait and a `pagehide` flush — a
   reload runs no React cleanup, so a report that waits for unmount is lost). `panelCwd` is
-  the panel's folder: the file list, the Git view and a new shell follow it, and only the
+  the panel's folder: the file list and a new shell follow it, and only the
   panel's `Open Project/Folder` moves it — `handleCwdChange`, `handleSelectSession`,
   `handleNewSession` and opening the panel never do, **and a folder picked in the file list
-  switches no session** (`adoptProjectFolder` does not call `handleNewSession`). A restored
-  folder is probed through `/api/cwd/validate` before the file list and the Git view read
-  it (`panelFolder` gates them): the server's allow-list knows sessions, project roots and
+  switches no session** (`adoptProjectFolder` does not call `handleNewSession`). The Git
+  view reads `gitCwd`, **its own** folder: the file list's project pick never switches the
+  checkout the reader has open, and the Git view's repository/worktree switcher never
+  moves the tree — one shared folder made one click move a panel view the click never
+  named. A file menu's "Show File Git History"/"Git Blame" is the one gesture that
+  carries both, because it names a file in the tree. Both folders are probed through
+  `/api/cwd/validate` before their view reads
+  it (`panelFolder`/`gitFolder` gate them): the server's allow-list knows sessions, project roots and
   validated picks, and a panel-only folder is in it only after that probe — an unprobed
   folder is the tree that sat at "No files found" after a reload. `FileViewer` reports its
   mode, wrap and scroll **as the reader moves them** (reporting only from the unmount
   cleanup is what turned word wrap off on every reload). `useDesktopWorkspaceTabs` keeps
   only which chat to reopen. Opening the panel opens the panel, nothing else.
-- The chat's "Load earlier messages" sentinel is asked of one function, `loadOlderPage`, 
-  and it is triggered from two places: the IntersectionObserver (a *crossing* into view) 
-  and a re-check after every page that lands. A prepended page often leaves the sentinel 
+- The chat's "Load earlier messages" sentinel is asked of one function, `loadOlderPage`,
+  and it is triggered from three places: the IntersectionObserver (a *crossing* into view),
+  a re-check after every page that lands or window that grows, and the reader's click on
+  the row (it is `role="button"`, and `{ force: true }` skips the in-view measurement and
+  the latch). A prepended page often leaves the sentinel
   visible — visible before, visible after, no crossing, no observer callback — and the row 
   that says "Load earlier" then sits in front of the reader doing nothing, which is the 
-  report that scrolling up did not load the previous content. One cursor is asked once per 
-  page load (`olderAskRef`): a page that came back with no rows leaves the cursor where it 
-  was, and a re-check loop that kept asking it would hammer the server for an answer it 
-  already gave. Pinned by `components/ChatWindow.scroll-anchor.test.mjs`. ([fork-memory](docs/agents/fork-memory.md))
+  report that scrolling up did not load the previous content. The same row goes dead two 
+  other ways, and both are the same report: a sentinel that **opens over rows the tab 
+  already holds** above the rendered window (`hasEarlierMessages` false, `startIndex > 0`) 
+  must *reveal* them with `getNextVisibleCount(visibleCount)` — the reveal is checked 
+  before the has-more guard, and the sentinel element is **state**, so the observer is 
+  pointed at the element that is on screen (a plain ref mount moves no dep, so the 
+  observer never watched it). One token is asked once per 
+  page load (`olderAskRef` — a cursor for a fetch, the window for a reveal): a page that 
+  came back with no rows leaves the cursor where it was, and a re-check loop that kept 
+  asking it would hammer the server for an answer it 
+  already gave — but the latch **must be released when a page lands on the cursor it 
+  asked from** (`loadContext` answers falsy on a throw, on a request a concurrent reload 
+  made stale, on an unmounted hook; it can also return a page whose cursor did not move). 
+  A latch that outlived those left the sentinel ignoring every scroll-up for the rest of 
+  the session, which is the report that scrolling up many times never loaded the previous 
+  content; `OLDER_PAGE_RETRY_MS` bounds the re-ask. Pinned by `components/ChatWindow.scroll-anchor.test.mjs`. ([fork-memory](docs/agents/fork-memory.md))
 - The conversation header's responsive rule is keyed to the header's **measured** width,
   not the window's: AppShell's `ResizeObserver` on `topBarRef` sets `data-compact` at
   `MOBILE_MAX_WIDTH`, and `.app-topbar[data-compact="true"]` carries the phone's *spacing*

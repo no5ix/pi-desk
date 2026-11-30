@@ -31,36 +31,45 @@ const cssSectionStart = css.indexOf("/* ═════════════�
 const cssSection = css.slice(cssSectionStart);
 const cssRules = cssSection.replace(/\/\*[\s\S]*?\*\//g, "");
 
-test("the Git view has one way in: its tab in the panel's bar, not a second button", () => {
+test("the Git view has one way in: the strip's button after the file list's toggle", () => {
   const stripAt = appShell.indexOf("className={`right-panel-tab-strip");
   // The strip and the tab bar it carries: the end anchor is the `<TabBar` **after** the
   // strip, because the shell renders a tab bar earlier too (the editor group's own strip).
   const strip = appShell.slice(stripAt, appShell.indexOf("<TabBar", stripAt));
   assert.ok(strip.length > 200, "the strip is read from AppShell");
-  // The strip used to carry a bare Git glyph beside the file list's toggle, doing the
-  // Git tab's job a few pixels away. One control per view: the tab is the way in.
-  assert.doesNotMatch(appShell, /file-workbench-icon-button git-panel-toggle/,
-    "the strip's second Git button is gone");
-  assert.match(appShell, /file-workbench-icon-button file-tree-toggle/,
-    "the file list's toggle stays");
-  assert.match(appShell, /const gitPanelTab: Tab \| null = panelFolder/,
-    "the Git tab is built in AppShell, guarded by the folder the panel itself owns");
-  assert.match(appShell, /id: GIT_PANEL_TAB_ID,[\s\S]{0,220}?label: translate\("gitPanel\.title"\)/,
-    "the tab names the view");
-  assert.match(appShell, /badge: changesCount/,
-    "and carries the number of files the working tree changed — the number the old button wore");
-  // The view names the region its control points at. The control moved into the panel's
-  // tab strip (TabBar draws the tab), so what AppShell can be held to is the tab; the
-  // region itself is the view's own promise, and it is checked where it is made.
+  // The view's control is the strip's button, in the row of the panel's views. It
+  // used to be a row in the tab bar, a peer of the documents that had to be put away
+  // before another document could be picked; the user asked for a button after the
+  // file list's toggle, and that is what this pins.
+  assert.match(appShell, /file-workbench-icon-button git-panel-toggle/,
+    "the Git view opens from a button in the strip");
+  assert.match(appShell, /file-workbench-icon-button file-tree-toggle/, "the file list's toggle stays");
+  const treeAt = appShell.indexOf("file-workbench-icon-button file-tree-toggle");
+  const gitAt = appShell.indexOf("file-workbench-icon-button git-panel-toggle");
+  assert.ok(treeAt > 0 && gitAt > treeAt, "the Git button is written after the file list's toggle");
+  assert.match(appShell, /className=\{`file-workbench-icon-button git-panel-toggle\$\{gitPanelOpen \? " is-active" : ""\}`\}/,
+    "the button says when the view is on screen");
+  assert.match(appShell, /onClick=\{handleGitPanelToggle\}[\s\S]{0,200}aria-pressed=\{gitPanelOpen\}[\s\S]{0,40}aria-controls="git-panel"/,
+    "it is the view's own on/off, and it points at the view");
+  assert.match(appShell, /className="git-panel-toggle-badge" data-count=\{changesCount\} aria-hidden="true"/,
+    "the button wears the number of files the working tree changed");
+  assert.match(appShell, /gitPanelTitle = translate\(gitPanelOpen \? "gitPanel\.hide" : "gitPanel\.show"\)/,
+    "and its label is the words for what pressing it does");
+  const panelTabsStart = appShell.indexOf("const panelTabs: Tab[] = useMemo(");
+  assert.ok(panelTabsStart >= 0, "the bar's tabs come from one list");
+  const panelTabsBlock = appShell.slice(panelTabsStart, appShell.indexOf("const panelTabById", panelTabsStart));
+  assert.match(panelTabsBlock, /orderPanelTabs\(\[\.\.\.fileTabs[\s\S]*panelTabOrder\)/,
+    "the bar's tabs are the panel's documents, in the order the user dragged them");
+  assert.doesNotMatch(panelTabsBlock, /GIT_PANEL_TAB_ID|gitPanelTab|kind: "git"/,
+    "the Git view is not one of them: it is the strip's button, so no row wears the view");
+  assert.doesNotMatch(appShell, /\.\.\.\(gitPanelTab/, "no Git tab is appended to the bar");
   assert.match(panel, /className="git-panel" id="git-panel" role="region" aria-label=\{t\("gitPanel\.title"\)\}/,
     "the view names itself for the panel's aria (the tab strip is TabBar's own row)");
 });
 
-test("the Git tab and the view are gated on the panel's own folder", () => {
-  assert.match(appShell, /const gitPanelTab: Tab \| null = panelFolder/,
-    "the panel's folder is the gate: a chat, a session, a project pick on the left sidebar removes nothing");
+test("the Git view is gated on the panel's own folder, and so is its button", () => {
   const at = appShell.indexOf('<div className="git-panel-keepalive"');
-  const view = appShell.slice(appShell.lastIndexOf("{panelFolder ? (", at));
+  const view = appShell.slice(appShell.lastIndexOf("{gitFolder ? (", at));
   assert.ok(at > 0 && view.length > 200, "the content area's branch is in AppShell");
   assert.ok(/<GitPanel/.test(view.slice(0, 900)), "the view only renders for a project folder");
 });
@@ -72,7 +81,7 @@ test("opening the Git view takes the panel's content area, and gives it back", (
     "and a hidden shell is not told it is active — its xterm must not repaint under the view");
   const at = appShell.indexOf('<div className="git-panel-keepalive"');
   const body = appShell.slice(
-    appShell.lastIndexOf("{panelFolder ? (", at),
+    appShell.lastIndexOf("{gitFolder ? (", at),
     appShell.indexOf("{terminalTabs.map((tab) => ("),
   );
   assert.ok(body.length > 1200, "the panel's content area is read from AppShell");
@@ -84,10 +93,27 @@ test("opening the Git view takes the panel's content area, and gives it back", (
     "the view is hidden, not unmounted, while its toggle or the sidebar is off");
   assert.match(body, /active=\{rightPanelOpen && gitPanelOpen\}/,
     "and the mounted view is told when it is off screen, so a hidden view reads nothing");
-  // The one automatic reload is the repository: a session of another project on the left
-  // sidebar is a new key, which remounts the view and reads that project.
-  assert.match(body, /key=\{panelFolder\}/,
-    "a project switch is the view's remount — the one automatic reload");
+  // The one automatic reload is the repository, and the repository is the **Git view's
+  // own** folder: a session of another project on the left sidebar, and the file list's
+  // `Open Project/Folder`, are not news to this view. Only its own switcher is.
+  assert.match(body, /key=\{gitFolder\}/,
+    "the Git view's own repository is what remounts it — the one automatic reload");
+  // Two folders, one per view: the file list's pick and the Git view's pick are separate
+  // gestures, so neither control writes the other view's folder.
+  const gitSwitch = appShell.slice(
+    appShell.indexOf("const handleGitPanelSwitchRepository = useCallback"),
+    appShell.indexOf("const handleSelectKnownProject = useCallback"),
+  );
+  assert.ok(gitSwitch.includes("setGitCwd(cwd);"), "the Git view's switcher moves the Git view's folder");
+  assert.doesNotMatch(gitSwitch, /setPanelCwd\(/, "and it never moves the file list's folder");
+  const adopt = appShell.slice(
+    appShell.indexOf("const adoptProjectFolder = useCallback"),
+    appShell.indexOf("const handleGitPanelSwitchRepository = useCallback"),
+  );
+  assert.ok(adopt.includes("setPanelCwd(cwd);"), "the file list's project row moves the tree's folder");
+  assert.doesNotMatch(adopt, /setGitCwd\(/, "and it never moves the repository the Git view is reading");
+  assert.match(appShell, /const gitFolder = gitCwdReady \? gitCwd : null;/,
+    "the Git view reads the folder its own state carries");
   assert.match(appShell, /className="editor-groups"[\s\S]*?hidden=\{gitPanelOpen \|\| terminalTabs\.some\(\(tab\) => tab\.id === activeFileTabId\)\}/,
     "the editors step aside as one block while the Git view (or a shell) is on screen");
   assert.match(appShell, /const renderPanelGroupBody = \(group: EditorGroup\) => \{[\s\S]*?className="session-chat-panel"[\s\S]*?className="right-panel-empty"/,

@@ -48,6 +48,29 @@ The status line and a tool card's result pane are **plain text**, so a command's
 
 ## Loading older history (`components/ChatWindow.tsx`)
 The chat renders the last `visibleCount` rows, kept at least the loaded message count, with a sentinel above them while rows are hidden or the server has older entries (`hasEarlierMessages`, paged with `loadContext(…, before)`). Rows are not messages: a turn's answer and its thinking render as two, so loaded rows can outnumber the window; with nothing older on the server, reaching the sentinel widens the window (`getNextVisibleCount()`). The sentinel element is state (a callback ref), so the observer attaches whenever it appears, and the observer is renewed when the window grows: IntersectionObserver reports only changes, so a sentinel still in view would wait for the user to scroll away and back. A page lands, and `loadingOlderRef` clears, a moment before the next cursor renders; a report in between still holds the old cursor and prepended the same page twice. So `loadOlderPage()` keeps the cursor it asked for until another one renders, and the observer skips it; a page that failed, or a cursor a reload brings back, can be asked for again.
+- **What asking means, in order.** `loadOlderPage()` hands over the oldest thing the
+  sentinel can reach: first the rows the page already holds above the rendered window
+  (`hiddenRowsAboveRef`, set where the window is sliced), revealed with
+  `getNextVisibleCount(visibleCount)` and anchored like a prepend; only then, when
+  nothing is hidden, the server's next page from the history cursor. The reveal is
+  checked **before** the `hasEarlierMessages` guard, because a window full of rows the
+  reader cannot see is the common case after a search jump, a scroll restore, or the
+  loaded-window cap, and a fetch-only guard left the row sitting dead over rows the tab
+  was already holding (the server has nothing older, so the ask returned instantly,
+  forever). The latch is a *token* for what the ask did — a cursor for a fetch, the
+  window for a reveal — and it is released when the fetch made no progress at all: a page
+  that threw, that a concurrent reload made stale (`loadContext` answers `false`), or that
+  came back with **no rows and the same cursor** leaves the cursor exactly where it was,
+  and a latch that outlived it was the sentinel that ignored every scroll-up for the rest
+  of the session. A page that landed **with rows** never releases it: a cursor that keeps
+  returning rows would prepend the same page forever.
+  `OLDER_PAGE_RETRY_MS` only keeps a sentinel that stays in view from
+  hammering one dead cursor.
+- **The row is a control.** It is `role="button"`, keyboard-operable, and
+  `loadOlderPage({ force: true })` on click: a click bypasses the in-view measurement
+  and the ask-once latch, and `chat.loadingEarlier` shows while the page is in flight.
+  A scroll that meets a row which does nothing is the complaint this answers; the
+  observer and the re-check are the automatic path, the click is the reader's own.
 - **A prepended page does not move the reader.** Before the sentinel's fetch starts,
   `captureScrollAnchor()` records the row the viewport stands on — the first row with a
   visible part, with its distance from the top edge — and the re-attach in the layout

@@ -67,6 +67,19 @@ export interface MarkdownEditorBridge {
   clipboardText(): string | null;
 }
 
+/** What a keystroke command is asked to do beyond its own rule. */
+export interface MarkdownCommandRunOptions {
+  /**
+   * Do not hand the key back to the editor when the Markdown rule has nothing to do.
+   *
+   * The case is Enter with the completion list open: the key belongs to the widget
+   * (it accepted a row), the list rule continues the item when it can, and when it
+   * cannot the key is **spent** — running the editor's `type "\n"` there would write
+   * a newline the reader never asked for, on top of the completion they just took.
+   */
+  suppressFallback?: boolean;
+}
+
 export interface MarkdownCommand {
   /** The id the command palette and the keybinding registration use. */
   id: string;
@@ -79,7 +92,7 @@ export interface MarkdownCommand {
    * needs to hear about it (a link with nowhere to link, a document with no
    * table), and null when the edit spoke for itself.
    */
-  run(bridge: MarkdownEditorBridge, settings: MarkdownEditingSettings): string | null;
+  run(bridge: MarkdownEditorBridge, settings: MarkdownEditingSettings, options?: MarkdownCommandRunOptions): string | null;
 }
 
 /**
@@ -117,10 +130,11 @@ function keystroke(
     id,
     titleKey,
     keybindings,
-    run(bridge, settings) {
+    run(bridge, settings, options = {}) {
       const doc = bridge.document();
       const result = compute(doc, bridge.selections(), bridge, settings);
       if (result === null) {
+        if (options.suppressFallback) return null;
         bridge.fallback(hand.id, hand.args);
         if (hand.renumberAfter) {
           // The editor has written its delete; the list it left behind is
@@ -312,11 +326,12 @@ export function runMarkdownCommand(
   id: string,
   bridge: MarkdownEditorBridge,
   settings: MarkdownEditingSettings,
+  options: MarkdownCommandRunOptions = {},
 ): string | null | undefined {
   if (!settings.enabled) return undefined;
   const command = markdownCommand(id);
   if (!command) return undefined;
-  return command.run(bridge, settings);
+  return command.run(bridge, settings, options);
 }
 
 /**

@@ -34,7 +34,13 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts",
+    ".next-dev-30143/types/**/*.ts",
+    ".next-dev-30143/dev/types/**/*.ts",
+    ".next-dev-30142/types/**/*.ts",
+    ".next-dev-30142/dev/types/**/*.ts",
+    ".next-dev-30141/types/**/*.ts",
+    ".next-dev-30141/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

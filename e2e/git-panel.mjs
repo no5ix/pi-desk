@@ -108,19 +108,27 @@ async function panel(label, { width, height, touch, theme = "light" }) {
     assert.fail(`${label}: the branch tree never appeared. Panel says: ${text.slice(0, 400)}; page errors: ${pageErrors.join(" | ")}`);
   });
 
-  // ─── the tab that opens the view, in the panel's header row ───
-  // One control per view: the Git tab is the way in, and it wears the changed-file
-  // count. The strip's second, smaller Git button is gone.
-  const git = await box(page, ".right-panel-tab-strip .file-tab--git");
+  // ─── the button that opens the view, in the panel's header row ───
+  // One control per view: the Git view opens from the strip's button, straight after
+  // the file list's toggle, and that button wears the changed-file count. It is not a
+  // tab of the bar, so the bar lists the documents and the Git view never sits beside
+  // a file as a peer that has to be closed.
+  const git = await box(page, ".right-panel-tab-strip .git-panel-toggle");
   const tree = await box(page, ".right-panel-tab-strip .file-tree-toggle");
   const strip = await box(page, ".right-panel-tab-strip");
-  assert.ok(git.w > 0 && git.h > 0, `${label}: the Git tab is on screen (${git.w}×${git.h})`);
-  assert.ok(git.y >= strip.y - 1 && git.y + git.h <= strip.y + strip.h + 2, `${label}: the tab is inside the panel's header row`);
+  assert.ok(git.w > 0 && git.h > 0, `${label}: the Git button is on screen (${git.w}×${git.h})`);
+  assert.ok(git.y >= strip.y - 1 && git.y + git.h <= strip.y + strip.h + 2, `${label}: the button is inside the panel's header row`);
   assert.ok(tree.x < git.x,
-    `${label}: the file list's toggle and the tab row sit on one line (tree x=${tree.x}, git tab x=${git.x})`);
-  assert.equal(await page.locator(".right-panel-tab-strip .git-panel-toggle").count(), 0,
-    `${label}: no second Git button in the strip`);
-  if (touch) await touchPlates(page, label, [".right-panel-tab-strip .file-tab--git", ".right-panel-tab-strip .file-tree-toggle"]);
+    `${label}: the Git button is after the file list's toggle (tree x=${tree.x}, git x=${git.x})`);
+  assert.equal(await page.locator(".right-panel-tab-strip .file-tab--git").count(), 0,
+    `${label}: the Git view is not a tab of the bar`);
+  const badge = await box(page, ".right-panel-tab-strip .git-panel-toggle .git-panel-toggle-badge");
+  assert.ok(badge.w > 0 && badge.h > 0, `${label}: the button wears the changed-file count (${badge.w}×${badge.h})`);
+  assert.ok(badge.x + badge.w <= git.x + git.w + 1 && badge.y >= strip.y - 1,
+    `${label}: the count sits on the button, inside the header row (badge x=${Math.round(badge.x)}, y=${Math.round(badge.y)})`);
+  assert.equal(await page.getAttribute(".right-panel-tab-strip .git-panel-toggle", "aria-controls"), "git-panel",
+    `${label}: the button names the view it opens`);
+  if (touch) await touchPlates(page, label, [".right-panel-tab-strip .git-panel-toggle", ".right-panel-tab-strip .file-tree-toggle"]);
 
   // ─── level 1: the branch tree ───
   const rows = page.locator("#git-panel .git-branch-row");

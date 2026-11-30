@@ -169,14 +169,48 @@ export function createMonacoBridge(
  * accepts a completion, Enter in the find bar repeats the search — a Markdown rule
  * must not take those keys. The classes are Monaco's, and `visible` is the flag the
  * widget sets on itself.
+ *
+ * The completion list is the one exception, and it is the user's rule, not the
+ * widget's: Enter in a Markdown list writes the next item and never takes a row
+ * (only Tab accepts a word), so `pi.markdown.list.newline` keeps its chord while
+ * that widget is open — see `suggestEnter` below.
  */
 export const EDITOR_KEYBOARD_WIDGETS =
   ".suggest-widget.visible, .parameter-hints-widget.visible, .find-widget.visible, .rename-box.visible";
+
+/**
+ * The completion list on its own: the one widget whose Enter the Markdown list
+ * takes back, because Enter in a list is the next item, not a row from the list.
+ */
+export const SUGGEST_WIDGET_SELECTOR = ".suggest-widget.visible";
+
+/**
+ * Monaco's command that takes the row the completion list is standing on. It
+ * belongs to Tab — see `CodeEditor.tsx`, where `tabCompletion` is `on` and
+ * `acceptSuggestionOnEnter` is `off`. The list's Enter must never run it.
+ */
+export const ACCEPT_SUGGESTION_COMMAND = "acceptSelectedSuggestion";
+
+/**
+ * Monaco's command that dismisses the completion list (its `cancelSuggestWidget`,
+ * so the word the typist typed stays exactly as typed). Enter in a list runs this
+ * and nothing that accepts a row.
+ */
+export const HIDE_SUGGESTION_COMMAND = "hideSuggestWidget";
+
+/** The list's Enter: the keystroke that continues a bulleted or numbered item. */
+export const LIST_NEWLINE_COMMAND = "pi.markdown.list.newline";
 
 /** True while one of those widgets is showing inside this editor. */
 export function isKeyboardWidgetOpen(root: HTMLElement | null): boolean {
   if (!root) return false;
   return root.querySelector(EDITOR_KEYBOARD_WIDGETS) !== null;
+}
+
+/** True while the completion list is showing inside this editor. */
+export function isSuggestWidgetOpen(root: HTMLElement | null): boolean {
+  if (!root) return false;
+  return root.querySelector(SUGGEST_WIDGET_SELECTOR) !== null;
 }
 
 export function registerMarkdownCommands(
@@ -207,21 +241,49 @@ export function registerMarkdownCommands(
    * public API — a registered keybinding consumes the key, and gating one on "the
    * widget is closed" would need a context-key expression over keys this app does
    * not own.
+   *
+   * `suggestEnter` is the one exception, and it is the completion list. Enter there
+   * has exactly one job: write the next line. So the list's Enter stays registered
+   * while the list is open — it takes the key back from the widget's own Enter, the
+   * key that accepts a row (see the run below). Tab is the key that accepts a word.
+   * Every other chord stays the widget's.
    */
-  const register = (withKeys: boolean): { dispose(): void } => {
+  const register = (withKeys: boolean, suggestEnter: boolean): { dispose(): void } => {
     const disposables: { dispose(): void }[] = [];
     if (!settings.enabled) {
       return { dispose() { for (const entry of disposables) entry.dispose(); } };
     }
     for (const command of commands) {
-      const chords = withKeys && settings.shortcutsEnabled ? chordOverrides[command.id] ?? command.keybindings ?? [] : [];
+      const shortcuts = settings.shortcutsEnabled;
+      const chords = (withKeys && shortcuts)
+        ? chordOverrides[command.id] ?? command.keybindings ?? []
+        : (suggestEnter && shortcuts && command.id === LIST_NEWLINE_COMMAND)
+          ? command.keybindings ?? []
+          : [];
+      const listEnter = suggestEnter && shortcuts && command.id === LIST_NEWLINE_COMMAND;
       const resolved = chordsToKeybindings(keys, chords);
       if (withKeys) unknownChords.push(...resolved.unknown);
       disposables.push(editor.addAction({
         id: command.id,
         label: command.titleKey,
         keybindings: resolved.keybindings.length > 0 ? resolved.keybindings : undefined,
-        run: () => { runMarkdownCommand(command.id, bridge, settings); },
+        run: () => {
+          if (listEnter && isSuggestWidgetOpen(root)) {
+            // Enter is the newline the typist asked for, never a row from the
+            // completion list: only Tab takes a word. The list's Enter is the one
+            // chord still registered while the list is open, so this run — not
+            // Monaco's widget Enter — answers the key, and a reader who turns
+            // `acceptSuggestionOnEnter` on in Settings › Editor still gets a newline
+            // in a list. Dismiss the list first so it does not sit over the new line
+            // and nothing accepts the highlighted word, then continue the item; on a
+            // line that is not an item the command hands the key to its own `type`
+            // fallback and the editor writes a plain newline.
+            editor.trigger("pi.markdown", HIDE_SUGGESTION_COMMAND, undefined);
+            runMarkdownCommand(command.id, bridge, settings);
+            return;
+          }
+          runMarkdownCommand(command.id, bridge, settings);
+        },
       }));
     }
     return {
@@ -232,18 +294,22 @@ export function registerMarkdownCommands(
     };
   };
 
-  let live = register(true);
+  let live = register(true, false);
   let keysOn = true;
+  let suggestEnterOn = false;
   const observers: { disconnect(): void }[] = [];
   const sync = () => {
-    const wantsKeys = !isKeyboardWidgetOpen(root);
-    // The editor's own class churn (the blinking cursor, the active line) fires this
-    // constantly: only a real change re-registers, because adding an action under an
-    // id Monaco already has throws, and a throw here would leave the keys unregistered.
-    if (wantsKeys === keysOn) return;
+    const widgetOpen = isKeyboardWidgetOpen(root);
+    const wantsKeys = !widgetOpen;
+    // The list's Enter stays registered while the completion list is open, so the
+    // Markdown run answers the key and the widget's accept never runs. Every other
+    // widget keeps every chord.
+    const wantsSuggestEnter = widgetOpen && isSuggestWidgetOpen(root);
+    if (wantsKeys === keysOn && wantsSuggestEnter === suggestEnterOn) return;
     keysOn = wantsKeys;
+    suggestEnterOn = wantsSuggestEnter;
     live.dispose();
-    live = register(wantsKeys);
+    live = register(wantsKeys, wantsSuggestEnter);
   };
 
   if (root && typeof Element !== "undefined" && root instanceof Element && typeof MutationObserver !== "undefined") {

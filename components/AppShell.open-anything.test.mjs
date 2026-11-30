@@ -112,8 +112,8 @@ test("a temp file is created un-named, edited, and written where the OS panel po
   // refs: the machine outlives the render that built it, and a gate closed over a
   // render's `untitled` would save a temp buffer the moment the tab is renamed.
   // The same two guards, the same rule — naming a pathless buffer is a decision.
-  assert.match(fileViewer, /if \(untitledRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
-    "no auto-save of a pathless buffer: naming it is a decision, not a side effect");
+  assert.match(fileViewer, /if \(untitledRef\.current && !shellWriterRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
+    "no auto-save of a scratch buffer: naming it is a decision, not a side effect. A file the browser picked with a live handle is not in that class — it has a place, so it saves itself");
   // The shell owns the tabs, and the panel reads the saver through a ref, so the
   // window's keystroke listener is bound once for every column's tab.
   assert.match(fileViewer, /const saved = await saveAs\(\);/, "Cmd/S hands the save to the shell, which owns the tabs (the callback is read from the ref, so the keystroke listener is registered once)");
@@ -122,9 +122,9 @@ test("a temp file is created un-named, edited, and written where the OS panel po
   // listener outside Monaco, and Monaco's own Ctrl+S. `saveDraft()` on a buffer with no
   // path declines in silence — the Save that answered nothing.
   assert.match(fileViewer,
-    /if \(untitledRef\.current\) \{\n\s*void saveUntitled\(\);\n\s*return;\n\s*\}\n\s*void saveDraft\(\);/,
-    "the row's gesture is Save As for a buffer and a write for a file, never a write beside a path it does not have");
-  assert.match(fileViewer, /onSave=\{\(\) => void \(untitled \? saveUntitled\(\) : saveDraft\(\)\)\}/,
+    /if \(untitledRef\.current && !shellWriterRef\.current\) \{\n\s*void saveUntitled\(\);\n\s*return;\n\s*\}\n\s*void saveDraft\(\);/,
+    "the row's gesture is Save As only for a document with no place of its own; a file, and the browser's picked file with a live handle, are written where they lie — never a write beside a path it does not have");
+  assert.match(fileViewer, /onSave=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/,
     "and the editor's own Ctrl+S routes the same way");
   assert.match(fileViewer, /const canEdit = untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\);/, "a nameless buffer is editable: there is no extension to refuse it");
 
@@ -132,7 +132,7 @@ test("a temp file is created un-named, edited, and written where the OS panel po
   assert.match(saver, /convertUntitledTabToFile\(tabId, targetPath, buffer\);/,
     "and on every surface the answer is the same tab, converted: the file's tab, holding the buffer that was typed");
   const viewer = block("<FileViewer\n          key=", "watchEnabled={rightPanelOpen}", "the viewer's props");
-  assert.match(viewer, /onSaveAs=\{needsSaveTarget\(persistenceForTab\(editorTab\), Boolean\(editorTab\.filePath\)\)\n\s*\? \(\) => handleSaveUntitledAs\(editorTab\.id\)\n\s*: undefined\}/,
+  assert.match(viewer, /onSaveAs=\{needsSaveTarget\(persistenceForTab\(editorTab\), hasDocumentTarget\(editorTab\)\)\n\s*\? \(\) => handleSaveUntitledAs\(editorTab\.id\)\n\s*: undefined\}/,
     "the saver is the tab the column shows, and the rule is the document's: a scratch buffer and a picked file the browser gave no handle to ask for a place; a document the app can write does not");
   assert.match(fileViewer, /const saveAsRef = useRef\(onSaveAs\);/,
     "the saver is read through a ref: the shell hands a fresh closure per render, and a gesture that captured an old one would ask for the wrong tab");
@@ -145,6 +145,18 @@ test("a temp file is created un-named, edited, and written where the OS panel po
   assert.match(appShell, /if \(editorTab\)/, "the column shows a viewer for an editor tab");
   assert.match(appShell, /const editorTab = tab && \(tab\.kind === "untitled" \|\| \(!tab\.kind && tab\.filePath\)\) \? tab : null;/,
     "a temp file (no path) and a file tab (no kind) are the editors; a terminal, Git, artifact or side tab is not");
+  // The report this pins: "I opened the file, pressed Cmd+S, it asked me to save as
+  // another file, and the content was deleted". A pathless tab's buffer **is** the
+  // document (`value={draft ?? content}`, and a pathless document's `content` is empty),
+  // so clearing the buffer on a save that left the tab pathless showed the reader an
+  // empty editor over the words they had just saved. Saving writes; it never erases.
+  assert.match(fileViewer, /const writesInPlace = Boolean\(filePathRef\.current\) \|\| Boolean\(shellWriterRef\.current\);/,
+    "a save counts as writing where the document lies only when the document gained a path or has a live handle");
+  assert.match(fileViewer, /setData\(\(current\) => \(current \? \{ \.\.\.current, content: buffer \} : current\)\);\n\s*if \(writesInPlace\) setDraftAndDirty\(null\);/,
+    "the saved bytes become the document's text first, and the buffer is cleared only when the disk really holds them");
+  assert.match(appShell, /forgetSaveHandle\(tabId\);/, "a closed tab's browser handle is dropped, so a later tab never inherits a grant to a file nobody has open");
+  assert.match(appShell, /const handle = recallWebSaveHandle\(tabId\);\n\s*if \(!handle\) \{\n\s*forgetSaveHandle\(tabId\);/,
+    "a write whose handle is gone is reported and the tab stops claiming a writer, not a save that promises bytes nobody wrote");
 });
 
 test("a picked file is authorized by the desktop route, not by the panel's say-so", () => {

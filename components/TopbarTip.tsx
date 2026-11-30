@@ -52,11 +52,17 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
     const width = tipRef.current?.getBoundingClientRect().width ?? 240;
+    const height = tipRef.current?.getBoundingClientRect().height ?? 0;
     const left = Math.min(
       Math.max(TIP_MARGIN, rect.left),
       Math.max(TIP_MARGIN, window.innerWidth - width - TIP_MARGIN),
     );
-    setPos({ top: rect.bottom + TIP_GAP, left });
+    // Below the control, unless the window runs out under it: a tip that is cut by
+    // the bottom edge carries nothing, and the list's last rows are exactly where a
+    // tip is wanted most. Above is the same tip, placed the other way.
+    const fitsBelow = rect.bottom + TIP_GAP + height <= window.innerHeight - TIP_MARGIN;
+    const top = fitsBelow ? rect.bottom + TIP_GAP : Math.max(TIP_MARGIN, rect.top - TIP_GAP - height);
+    setPos({ top, left });
   }, []);
 
   useLayoutEffect(() => {
@@ -117,15 +123,37 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
 
   /** Close what a tap opened. A tip that became a list needs it: picking a row
    *  is the end of the interaction, and a tip left open over the new view reads
-   *  as a menu that cannot be dismissed. */
-  const close = useCallback(() => {
+   *  as a menu that cannot be dismissed. */  const close = useCallback(() => {
     setPinned(false);
     setHovered(false);
     setFocused(false);
     anchorRef.current?.blur();
   }, []);
 
-  return { anchorRef, tipRef, tipId, open, pop, pos, triggerProps, close };
+  /**
+   * Spread onto an anchor that is **not** a button — a span of chips in a list row,
+   * a label the reader cannot press.
+   *
+   * Hover and focus open the tip and let go of it; there is no tap-pinned case, and
+   * no `type="button"`: the element this is spread on has its own click (a commit row
+   * selects its commit), and a tip that hijacks that gesture is worse than no tip.
+   */
+  const hoverProps = {
+    ref: anchorRef,
+    "aria-describedby": open ? tipId : undefined,
+    onPointerEnter: (event: React.PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      setHovered(true);
+    },
+    onPointerLeave: (event: React.PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      setHovered(false);
+    },
+    onFocus: () => setFocused(true),
+    onBlur: () => setFocused(false),
+  };
+
+  return { anchorRef, tipRef, tipId, open, pop, pos, triggerProps, hoverProps, close };
 }
 
 /**

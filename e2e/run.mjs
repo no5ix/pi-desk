@@ -290,7 +290,7 @@ try {
     await page.getByText(text(4999), { exact: true }).waitFor();
     const latestUser = await page.getByText(text(4998), { exact: true }).elementHandle();
     assert.ok(latestUser, "Latest user message must be mounted before pagination");
-    const sentinel = page.getByText("Scroll up to load earlier messages", { exact: true });
+    const sentinel = page.locator(".chat-load-earlier");
     await sentinel.waitFor({ state: "attached" });
     assert.equal(await page.getByText(text(4949), { exact: true }).count(), 0);
 
@@ -465,7 +465,7 @@ try {
       const pagedMessage = page.locator("[data-entry-id='e4850']");
       for (let turn = 0; turn < 4 && await pagedMessage.count() === 0; turn++) {
         const olderPage = page.waitForResponse((response) => response.url().includes(`/api/sessions/${LONG}/context?`));
-        await page.getByText("Scroll up to load earlier messages", { exact: true }).evaluate((element) => element.scrollIntoView({ block: "start", behavior: "instant" }));
+        await page.locator(".chat-load-earlier").evaluate((element) => element.scrollIntoView({ block: "start", behavior: "instant" }));
         await olderPage;
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       }
