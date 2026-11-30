@@ -16693,6 +16693,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-items: center;
   justify-content: center;
   align-self: center;
+  position: relative;
   flex: 0 0 auto;
   gap: 4px;
   height: var(--panel-header-control-h);
@@ -16716,6 +16717,24 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-tab:last-child {
   border-top-right-radius: var(--radius-sm);
   border-bottom-right-radius: var(--radius-sm);
+}
+
+/* The border between two segments: one 1px line in the panel's own border ink, so a
+   three-glyph strip reads as three presses and not as one plate. It is a pseudo-element
+   on the leading edge of every segment but the first, inset from the strip's top and
+   bottom so it does not touch the rounded outside corners. A real border is the wrong
+   tool twice over: the glyph tabs are a fixed square (their width is the control
+   height), so a border would widen them, and the lit segment already spends its
+   box-shadow on the raised plate. */
+.git-tab + .git-tab::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
 }
 
 .git-tab:hover {
