@@ -771,6 +771,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // code highlighting, images, a Mermaid render) cannot move the view.
   const scrollAnchorRef = useRef<{ entryId: string; top: number; until: number } | null>(null);
   const loadingOlderRef = useRef(false);
+  // The lock belongs to one specific request, not merely to the shared ChatWindow.
+  // An old request settling after a session switch must never unlock a newer session.
+  const olderPageRequestRef = useRef<{ sessionId: string; requestId: number } | null>(null);
+  const olderPageRequestIdRef = useRef(0);
   // The row's own "loading…" news, so a click on the sentinel is answered on screen.
   const [loadingOlder, setLoadingOlder] = useState(false);
   const restoreStartedRef = useRef(false);
@@ -812,6 +816,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     setRestoreAnchorReady(false);
     restoreStartedRef.current = false;
     loadingOlderRef.current = false;
+    olderPageRequestRef.current = null;
     setLoadingOlder(false);
     prevScrollDistanceRef.current = null;
     scrollAnchorRef.current = null;
@@ -1121,6 +1126,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     const sid = session?.id ?? sessionIdRef.current;
     if (!sid) return;
     olderAskRef.current = { token: oldestId, at: Date.now() };
+    const requestLock = { sessionId: sid, requestId: ++olderPageRequestIdRef.current };
+    olderPageRequestRef.current = requestLock;
     loadingOlderRef.current = true;
     setLoadingOlder(true);
     captureScrollAnchor(container);
@@ -1135,6 +1142,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
         void context;
       })
       .finally(() => {
+        if (olderPageRequestRef.current !== requestLock) return;
+        olderPageRequestRef.current = null;
         loadingOlderRef.current = false;
         setLoadingOlder(false);
       });
@@ -1807,12 +1816,19 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           if (!session?.id || !historyCursor || loadingOlderRef.current || sessionBusy) return;
           // Share the sentinel's paging lock so search and scroll cannot prepend
           // the same page concurrently. Do not fetch older pages during a run.
+          const requestLock = { sessionId: session.id, requestId: ++olderPageRequestIdRef.current };
+          olderPageRequestRef.current = requestLock;
           loadingOlderRef.current = true;
           try {
             const context = await loadContext(session.id, activeLeafId, historyCursor, { tail: 200 });
-            if (context) setVisibleCount((count) => count + context.messages.length);
+            if (context && session?.id === requestLock.sessionId) {
+              setVisibleCount((count) => count + context.messages.length);
+            }
           } finally {
-            loadingOlderRef.current = false;
+            if (olderPageRequestRef.current === requestLock) {
+              olderPageRequestRef.current = null;
+              loadingOlderRef.current = false;
+            }
           }
         }}
       />

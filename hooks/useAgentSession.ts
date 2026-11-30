@@ -17,7 +17,7 @@ import { attachmentAwareTitle, splitAttachedFiles } from "@/lib/chat-attachments
 import { isPromptRejectedError, sendAgentCommand } from "@/lib/agent-client";
 import { mergeComposerQueueSnapshot, type ComposerQueueActionResult, type PendingComposerMessage } from "@/lib/composer-queue-types";
 import { sampleClientMemory } from "@/lib/client-memory";
-import { fetchWithRetry, fetchWithDeadline, isRequestTimeout, STOP_REQUEST_TIMEOUT_MS } from "@/lib/fetch-timeout";
+import { fetchWithRetry, fetchWithDeadline, isRequestTimeout, DEFAULT_FETCH_RETRY_TIMEOUT_MS, STOP_REQUEST_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import type { ModelScopeWarning } from "@/lib/model-scope-warnings";
 import { rememberScrollPosition, sessionScrollTops } from "@/lib/scroll-memory";
 import {
@@ -1107,12 +1107,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // A new non-history context request does invalidate an older page from the prior
     // branch/scope; two history requests are ordered independently by their own ticket.
     const historyScopeId = contextLoadIdRef.current;
+    const sessionGeneration = sessionGenerationRef.current;
     const isHistoryPage = Boolean(before);
     const requestId = isHistoryPage
       ? ++historyContextLoadIdRef.current
       : ++contextLoadIdRef.current;
     const isCurrent = () => (
       sessionIdRef.current === sid
+      && sessionGenerationRef.current === sessionGeneration
       && (isHistoryPage
         ? contextLoadIdRef.current === historyScopeId && historyContextLoadIdRef.current === requestId
         : contextLoadIdRef.current === requestId)
@@ -1126,7 +1128,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (before) params.set("before", before);
       if (options?.tail) params.set("tail", String(options.tail));
       const url = `/api/sessions/${encodeURIComponent(sid)}/context?${params}`;
-      const res = await fetch(url, { signal: options?.signal });
+      // History reads drive a visible loading lock. Bound the request even if the
+      // browser connection is queued behind SSE or the server stops responding;
+      // otherwise ChatWindow's finally handler never runs and paging stays locked
+      // until the user switches sessions.
+      const res = await fetchWithDeadline(
+        url,
+        DEFAULT_FETCH_RETRY_TIMEOUT_MS,
+        {},
+        { signal: options?.signal },
+      );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json() as { context: SessionData["context"] };
       if (!sessionHookMountedRef.current) return false;

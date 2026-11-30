@@ -36,6 +36,12 @@ test("the fast paths that keep the view stable stay intact", () => {
     "opening a session is the authoritative forced read (and ?force=1 evicts a wrapper the disk passed)");
   assert.match(source, /const historyScopeId = contextLoadIdRef\.current;/,
     "history pages capture the active context scope");
+  assert.match(source, /const sessionGeneration = sessionGenerationRef\.current;/,
+    "history requests capture the session identity generation");
+  assert.match(source, /sessionGenerationRef\.current === sessionGeneration/,
+    "a response from an earlier A-to-B-to-A visit cannot apply to the new visit");
+  assert.match(source, /fetchWithDeadline\([\s\S]*DEFAULT_FETCH_RETRY_TIMEOUT_MS[\s\S]*options\?\.signal/,
+    "history reads have a hard deadline so a hung request cannot leave paging locked");
   assert.match(source, /const requestId = isHistoryPage\s+\? \+\+historyContextLoadIdRef\.current\s+: \+\+contextLoadIdRef\.current;/,
     "history pages have an independent request sequence and cannot cancel each other with unrelated context reads");
   assert.match(source, /contextLoadIdRef\.current === historyScopeId && historyContextLoadIdRef\.current === requestId/,
