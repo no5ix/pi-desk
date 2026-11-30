@@ -17792,19 +17792,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--accent);
 }
 
-/* The note on a row Git ignores, at the row's right edge, like the reference
-   explorer's "Git excluded". */
-.file-tree-hidden-tag {
-  flex: 0 0 auto;
-  margin-left: auto;
-  padding: 0 4px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-hover);
-  color: var(--text-dim);
-  font-size: var(--fs-micro);
-  white-space: nowrap;
-}
-
 /* The panel's expand button, wearing the open state. */
 .file-viewer-toc-toggle.is-active {
   color: var(--accent);
@@ -19566,21 +19553,6 @@ button.workspace-search-file-head:hover {
   opacity: 0.7;
 }
 
-/* The note on a row Git ignores, at the row's right edge: the mark, not the words.
- *
- * The words "Git excluded" on every ignored row took 70px from the name — the
- * column is narrow and the name is the reason the row is there. The mark is read
- * with the row's own name and keeps its full sentence in the accessible name and
- * the tooltip, so the fact is still spoken; only the width it occupied is gone.
- */
-.file-tree-hidden-tag.is-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  background: none;
-  color: var(--text-dim);
-}
 /* ==========================================================================
    Settings › Editor — the Monaco options, the keyboard, the record
    ==========================================================================

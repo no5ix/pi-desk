@@ -12,8 +12,13 @@ kinds, in `lib/file-tree-visibility.ts`:
   `APP_PREF_KEYS.fileTreeShowGenerated`, owned by `AppShell`, passed to
   `FileExplorer` as `showHidden`; every listing of the tree, root or an opened
   folder, asks with the same mode.
-- `ignored` — what Git ignores. **Listed by default, marked with the reason, and
-  the row dims with a "Git excluded" note** (`.file-tree-hidden-tag`).
+- `ignored` — what Git ignores. **Listed by default and dimmed**: the row is its name,
+  painted with the reason's own ink, and the name's tooltip carries the sentence
+  (`files.hiddenIgnored`). The row wears no mark — the words "Git excluded" cost the name
+  70px of a narrow column, and the `.file-tree-hidden-tag` circle-slash that replaced them
+  said for the third time what the dimmed name already says, so both are gone
+  (`HIDDEN_ENTRY_OPACITY` and `HIDDEN_REASON_KEYS` in `components/FileExplorer.tsx` are
+  what carries the fact).
 
 The last rule is the load-bearing one. A folder is opened to see what is inside
 it: `.ruff_cache` is not ignored, and the `.gitignore` ruff writes inside it
@@ -27,9 +32,10 @@ folder lists as plain rows there; a folder's contents are listed either way, and
 Visibility is visibility. A hidden entry is still readable and writable through
 `/api/files`, which authorizes by allowed root and never consults this module.
 
-`components/FileExplorer.hidden-tree.test.mjs` asserts the client's half: the
-note's markup, the inheritance of a reason inside an ignored folder, the switch's
-pref and its `aria-pressed`, and that the route's filter is the three-kind rule.
+`components/FileExplorer.hidden-tree.test.mjs` asserts the client's half: the dimmed row,
+the reason in the name's tooltip, that no excluded mark is drawn anywhere (and no CSS is
+left for it), the inheritance of a reason inside an ignored folder, the switch's pref and
+its `aria-pressed`, and that the route's filter is the three-kind rule.
 
 ## Worktrees and project grouping
 - `lib/worktree.ts` resolves linked worktree top-levels to the main repo `projectRoot`; `listAllSessions()` attaches it to each `SessionInfo`, so a repo's worktrees group together in the sidebar. A session whose cwd is a removed worktree is inferred back into the main project, never a phantom project row. `/api/models` resolves a cwd that is gone the same way (a finished sub-agent run removes its worktree, and its session still names it) and re-checks the repo it falls back to against the allowed roots, so the fallback only ever answers for a project that was already allowed. `/api/project-trust` does not fall back: trust is per path, the repo's decision is not the removed folder's, and trusting a folder that is gone is refused, so a GET answering for the repo would only offer a Trust button that fails.
@@ -115,11 +121,13 @@ and the viewer's normal missing-file handling remain authoritative.
 
 - The report: opening the file list read the folder from disk every time, and the Git view did the same to the repository — the reader watched both rebuild what they had been looking at. Both are now kept mounted, and a read needs a **request**.
 - `components/AppShell.tsx` mounts the explorer column for the folder the **panel** owns
-  (`{panelFolder && …}` — `panelCwd` once `/api/cwd/validate` has answered for it) and hides it with `hidden={!fileTreeShown}` on the column and its resize handle; `app/native-theme.css` carries `.file-tree-panel[hidden], .file-tree-resize-handle[hidden] { display: none }` because the column's own `display: flex` outranks the attribute. Closing the right sidebar hides the whole panel, so the tree is not unmounted by that either — which is also why the Git tab's changed-file badge keeps its number (`onChangesCountChange`).
+  (`{panelFolder && …}`) and hides it with `hidden={!fileTreeShown}` on the column and its
+  resize handle; `app/native-theme.css` carries `.file-tree-panel[hidden], .file-tree-resize-handle[hidden] { display: none }` because the column's own `display: flex` outranks the attribute. Closing the right sidebar hides the whole panel, so the tree is not unmounted by that either — which is also why the Git tab's changed-file badge keeps its number (`onChangesCountChange`).
+- `panelFolder` is the **listed** folder (`panelListedCwd`), not the requested one, and that is what stopped the panel jumping. The gate used to be a boolean over `panelCwd` that the probe cleared, so a project / worktree / repository pick in the file list unmounted the explorer column — toolbar, tree, the works — for the length of the `/api/cwd/validate` round-trip and rebuilt it when the answer landed; the Git view's repository switch had the same hole (`gitListedCwd`). Now the probe starts without touching what is on screen, and the new folder takes the panel when the server accepts it, so the panel changes exactly once. A path `/api/cwd/validate` has accepted in this tab is remembered (`validatedFoldersRef`, fed by `rememberValidatedFolder` in the pickers that probe first), so the panel's own probe is not a second ask for the same folder and a switch back costs no request. A folder the server refuses is forgotten and its view goes empty with a warning naming the reason, never listed as an empty folder.
 - `FileExplorer` takes `active={rightPanelOpen && fileTreeShown}`. A hidden tree lists nothing: not the root, not the changed-files list, not the open folders. Showing a tree that already listed its folder is a **look**, not a request.
 - The rule is one function set — `panelReadSignature` / `needsPanelRead` / `panelReadFolderChanged` — and the tree keeps the signature it answered. The requests are: the first show, a `cwd` of another folder (the panel's own `Open Project/Folder`, or a known-project row: the panel's folder is the panel's and a session or project switch never moves it), the generated-folders switch, and `treeRefreshKey` (a row operation the tree made, or the toolbar's refresh button — `FileExplorerHandle.refresh()`).
 - The tree is **off** the finished-run channel. `explorerRefreshKey` (bumped by `handleAgentEnd`) feeds only `FileViewer`'s `gitRefreshKey`, so a diff a run moved re-reads while the tree keeps its listing. Removing the automatic reload left the reader a way to ask for one: the toolbar's refresh button (`files.refreshList`).
-- Checks: `lib/panel-read-rule.test.mjs` (a look is not a request; a project switch, a switch flip and a refresh bump are; folder state resets only on a folder change; paths with spaces, CJK and drive letters), `components/panel-keepalive.test.mjs` (the shell keeps both views mounted, tells them when they are hidden, and the tree is off the run-end channel), `components/restored-wiring.test.mjs`, `components/FileTreeResizer.test.mjs`, `components/AppShell.chat-workspace.test.mjs`.
+- Checks: `lib/panel-read-rule.test.mjs` (a look is not a request; a project switch, a switch flip and a refresh bump are; folder state resets only on a folder change; paths with spaces, CJK and drive letters), `components/panel-keepalive.test.mjs` (the shell keeps both views mounted, tells them when they are hidden, the tree is off the run-end channel, and **a folder pick changes the panel once** — the listed folder is state, the boolean gate is gone, the tree paints from the cache), `components/restored-wiring.test.mjs`, `components/FileTreeResizer.test.mjs`, `components/AppShell.chat-workspace.test.mjs`.
 - Do not: put the tree back on the agent-end channel, give it a timer, or re-read on show. The Git view's mirror of this rule is in [branchshift-git.md](branchshift-git.md) ("When the panel reads, and when it keeps what it read").
 
 ## Web password throttling
@@ -132,7 +140,8 @@ and the viewer's normal missing-file handling remain authoritative.
 - `FileExplorer.fetchEntries` goes through `directoryCache.list(dirPath, showHidden, fetchRaw, { force })`. Three rules, in the module's words: **in flight is enough** (a second caller joins the running request), **a short window, not a lifetime** (`LISTING_TTL_MS` 15 s, measured to be the difference between covering the burst and covering the reader; a failed listing is never cached, so a 403 stays retryable), **a prefetch is a courtesy** (child directories fill the same cache at `PREFETCH_CONCURRENCY` 3; a refusal is swallowed and the reader who opens the folder asks for itself and sees it).
 - `fetchEntries(cwd, showHidden, true)` runs **force**: the tree's refresh must not be answered from the window. A row-menu operation (`runFileOp`) calls `invalidate(target)` + `invalidateTree(target)` — a directory, its subtree and every listing above it, because a new file changes the parent's listing — and an upload invalidates the folder it wrote into. `showHidden` is part of the key: generated files on and off are different answers.
 - Prefetch bounds are the tree's, not the cache's: `PREFETCH_CHILD_DIRS` 6 for a big folder, `PREFETCH_ALL_UNDER` 12 to take a small one whole. A home directory (this app opens one as a workspace) is a hundred folders and the reader opens one; measured at 25 prefetched requests the open got slower, which is why the caps are small.
-- Checks: `lib/file-listing-cache.test.mjs` (coalescing, the window and its end, `force`, a failure not cached, prefetch bound and its courtesy, invalidation of a folder and its ancestors, `invalidateTree` leaving a sibling alone) and `components/FileExplorer.listing-cache.test.mjs` (the wiring, the caps, the invalidation points, the URL and shape unchanged).
+- Checks: `lib/file-listing-cache.test.mjs` (coalescing, the window and its end, `force`, a failure not cached, prefetch bound and its courtesy, invalidation of a folder and its ancestors, `invalidateTree` leaving a sibling alone, `peek`) and `components/FileExplorer.listing-cache.test.mjs` (the wiring, the caps, the invalidation points, the URL and shape unchanged).
+- `directoryCache.peek(dirPath, showHidden)` answers the shelf **synchronously**, and the tree uses it for a folder switch: `const photographed = cwdChanged ? directoryCache.peek<FileEntry>(cwd, showHidden) : null` paints the rows in the commit that names the new folder, so switching project, worktree, or repository is rows-to-rows instead of rows-to-skeleton-to-rows (the flash the reader reported as the panel "jittering once"). Only a folder this tab has never listed — the honest miss — shows the skeleton, and the forced read that follows converges on the newer photograph. `peek` starts nothing, joins nothing, and publishes nothing: it answers inside the same window `list` would, is `null` for a request in flight, and a write in the folder ends it. The rows come from `nodesOfEntries`, the mapping the request path uses — the cache holds the server's entries, not the tree's nodes, and casting them is a tree with no `fullPath`.
 
 ## Opening this computer from the panel (`components/AppPopoverMenu.tsx`, `hooks/useAnchoredMenu.ts`, `lib/untitled-tab.ts`, `app/api/desktop/open-path`)
 

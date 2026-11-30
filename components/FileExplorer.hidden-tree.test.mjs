@@ -20,21 +20,21 @@ const en = await read("lib/i18n/messages/en.ts");
 const cn = await read("lib/i18n/messages/zh-CN.ts");
 const tw = await read("lib/i18n/messages/zh-TW.ts");
 
-await test("the row Git ignores says so, and dims, like the reference explorer", () => {
-  // The note is a mark now. The words "Git excluded" on every ignored row took 70px
-  // from a narrow column, and the dimmed name plus the glyph already said it; the
-  // sentence stays where it is useful — the tooltip and the accessible name.
-  assert.match(explorer,
-    /hidden === "ignored" \? \(\s*<span\s+className="file-tree-hidden-tag is-icon"\s+title=\{t\("files\.hiddenIgnored"\)\}/,
-    "a marked row carries the mark, with the reason in its tooltip");
-  assert.match(explorer, /aria-label=\{t\("files\.gitExcluded"\)\}/,
-    "and the mark is spoken: its accessible name is the full sentence");
-  assert.doesNotMatch(explorer, /className="file-tree-hidden-tag" title=\{t\("files\.hiddenIgnored"\)\}>\{t\("files\.gitExcluded"\)\}/,
-    "the words no longer occupy the row");
+await test("the row Git ignores dims, and carries no mark of its own", () => {
+  // The row is its name. The dimmed ink and the name's tooltip say what Git does with
+  // the entry; the circle-slash that used to sit at the row's right edge (and, before
+  // it, the words "Git excluded") said the same thing a third time and took the row's
+  // width doing it. The fact stays where it is read — on the name.
+  assert.doesNotMatch(explorer, /file-tree-hidden-tag/, "no excluded mark is drawn in the tree");
+  assert.doesNotMatch(explorer, /IgnoredIcon/, "and the glyph's component is gone, not left unused");
+  assert.doesNotMatch(css, /\.file-tree-hidden-tag/, "and no rules for markup that no longer exists");
+  assert.match(explorer, /data-hidden-reason=\{hidden\}/,
+    "the row states its reason on the name itself");
+  assert.match(explorer, /title=\{hidden \? `\$\{node\.fullPath\}\\n\$\{t\(HIDDEN_REASON_KEYS\[hidden\]\)\}` : node\.fullPath\}/,
+    "the reason is in the name's tooltip");
+  assert.match(explorer, /opacity: hidden \? HIDDEN_ENTRY_OPACITY : 1/, "and the name is dimmed");
   assert.match(explorer, /const hidden = node\.hidden \?\? parentHidden;/,
     "a row inside an ignored folder inherits the reason");
-  assert.match(css, /\.file-tree-hidden-tag \{[\s\S]*?background: var\(--bg-hover\);[\s\S]*?color: var\(--text-dim\);[\s\S]*?font-size: var\(--fs-micro\);/,
-    "the note is token-styled, not a colour of its own");
 });
 
 await test("the switch for the folders the app hides by convention is in the tree's toolbar", () => {
@@ -57,7 +57,7 @@ await test("the switch for the folders the app hides by convention is in the tre
 
 await test("the tree's two new strings speak in all three languages", () => {
   for (const [name, source] of [["en", en], ["zh-CN", cn], ["zh-TW", tw]]) {
-    for (const key of ["files.showGenerated", "files.gitExcluded"]) {
+    for (const key of ["files.showGenerated"]) {
       assert.match(source, new RegExp(String.raw`"${key}": "[^"]+"`), `${key} is in ${name}`);
     }
   }

@@ -89,16 +89,26 @@ try {
   await rowByTitle(`${ROOT}/src`).waitFor();
   assert.ok(await rowByTitle(`${ROOT}/notes.md`).isVisible(), "the folder's contents are under the row");
 
-  // ── 2. the ignored folder: a mark, not a sentence ──────────────────────────
-  const mark = page.locator(".file-tree-hidden-tag.is-icon");
-  assert.ok((await mark.count()) >= 1, "an ignored folder carries a mark");
-  const markBox = await mark.first().evaluate((element) => {
-    const rect = element.getBoundingClientRect();
-    return { text: element.textContent?.trim() ?? "", label: element.getAttribute("aria-label"), width: rect.width };
-  });
-  assert.equal(markBox.text, "", "the mark says nothing in the row's own text: the name keeps the width");
-  assert.equal(markBox.label, "Git excluded", "and the sentence is in the accessible name");
-  assert.ok(markBox.width <= 20, `the mark is a glyph (${markBox.width}px)`);
+  // ── 2. the ignored folder: its name, dimmed, the reason in the name's own tip ──
+  // The circle-slash that used to sit at the row's right edge said a third time what
+  // the dimmed name and the tooltip already say, so it is gone. The fact stays.
+  assert.equal(await page.locator(".file-tree-hidden-tag").count(), 0,
+    "no excluded mark anywhere in the list: the row is its name");
+  const ink = await page.evaluate((name) => {
+    const read = (label) => {
+      const spans = [...document.querySelectorAll(".file-tree-row > span")];
+      const span = spans.find((item) => item.textContent?.trim() === label);
+      if (!span) return null;
+      const style = getComputedStyle(span);
+      return { opacity: style.opacity, color: style.color, title: span.getAttribute("title") };
+    };
+    return { ignored: read(name), normal: read("src") };
+  }, target.name);
+  assert.ok(ink.ignored, "the ignored folder has a row");
+  assert.ok(ink.normal, "and the list has a row Git does not ignore");
+  assert.ok(Number(ink.ignored.opacity) < 1, `the row is dimmed, and its opacity is ${ink.ignored.opacity}`);
+  assert.notEqual(ink.ignored.color, ink.normal.color, "painted with the reason's own ink");
+  assert.match(ink.ignored.title ?? "", /Ignored by Git/, "and the reason is in the name's tooltip");
 
   // ── 3. the right-click, on a row ───────────────────────────────────────────
   await rowByTitle(`${ROOT}/notes.md`).click({ button: "right" });

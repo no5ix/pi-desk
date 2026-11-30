@@ -93,12 +93,16 @@ test("a right-click on a file row opens the row's own menu", () => {
     "one builder for both doors");
 });
 
-test("the ignored rows carry a mark, not a sentence", () => {
-  // "Git excluded" on every ignored row cost the name 70px in a narrow panel. The
-  // mark keeps the sentence in the accessible name and the tooltip.
-  assert.match(explorer, /className="file-tree-hidden-tag is-icon"\s*\n\s*title=\{t\("files\.hiddenIgnored"\)\}\s*\n\s*role="img"\s*\n\s*aria-label=\{t\("files\.gitExcluded"\)\}/);
-  assert.match(css, /\.file-tree-hidden-tag\.is-icon \{[\s\S]*?background: none;/);
-  assert.ok(!/files\.gitExcluded/.test(shell), "no visible Git-excluded label in the shell's header");
+test("the ignored rows carry no mark: the dimmed name and its tip are the fact", () => {
+  // "Git excluded" on every ignored row cost the name 70px in a narrow panel; the
+  // circle-slash that replaced it cost the row a third saying of what the dimmed name
+  // and the name's own tooltip already say. The mark is gone, and so is its CSS.
+  assert.ok(!/file-tree-hidden-tag/.test(explorer), "no excluded mark in the tree");
+  assert.ok(!/IgnoredIcon/.test(explorer), "and no glyph kept for a row that draws none");
+  assert.ok(!/\.file-tree-hidden-tag/.test(css), "no rules for markup that no longer exists");
+  assert.ok(!/files\.gitExcluded/.test(shell), "no Git-excluded label in the shell's header");
+  assert.ok(!/files\.gitExcluded/.test(explorer), "none in the tree either");
+  assert.match(explorer, /HIDDEN_ENTRY_OPACITY = 0\.55/, "the dim that carries the fact is the one it always was");
 });
 
 // ── the File List header, without a field that filtered nothing ──────────────

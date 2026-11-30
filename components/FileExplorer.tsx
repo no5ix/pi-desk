@@ -223,6 +223,22 @@ async function fetchRawEntries(dirPath: string, showHidden: boolean, options: Li
  * a folder's child directories are prefetched behind it, so the next click is
  * answered from the cache instead of waiting on a request and a git spawn.
  */
+/** A listing's entries, as the tree's rows. One shape, for the request and for the
+ *  cache's photograph (the folder switch that paints from the shelf). */
+function nodesOfEntries(entries: readonly FileEntry[], dirPath: string): FileNode[] {
+  return entries.map((e) => ({
+    name: e.name,
+    fullPath: joinFilePath(dirPath, e.name),
+    isDir: e.isDir,
+    size: e.size,
+    children: e.isDir ? [] : undefined,
+    loaded: !e.isDir,
+    outsideLinkTarget: e.outsideLinkTarget,
+    outsideLinkEncloses: e.outsideLinkEncloses,
+    hidden: e.hidden,
+  }));
+}
+
 async function fetchEntries(dirPath: string, showHidden = false, force = false, options: ListingRequestOptions = {}): Promise<FileNode[]> {
   // What the tree's first row waited for, and whether the cache answered. The
   // listing itself is a directory read plus `git check-ignore` (and a
@@ -244,17 +260,7 @@ async function fetchEntries(dirPath: string, showHidden = false, force = false, 
   // browser's connection budget on folders nobody will open.
   const prefetchable = children.length <= PREFETCH_ALL_UNDER ? children : children.slice(0, PREFETCH_CHILD_DIRS);
   if (prefetchable.length > 0) void directoryCache.prefetch(prefetchable, showHidden, (child) => fetchRawEntries(child, showHidden, options));
-  return entries.map((e) => ({
-    name: e.name,
-    fullPath: joinFilePath(dirPath, e.name),
-    isDir: e.isDir,
-    size: e.size,
-    children: e.isDir ? [] : undefined,
-    loaded: !e.isDir,
-    outsideLinkTarget: e.outsideLinkTarget,
-    outsideLinkEncloses: e.outsideLinkEncloses,
-    hidden: e.hidden,
-  }));
+  return nodesOfEntries(entries, dirPath);
 }
 
 // Sends the target the operator was shown, so a link pointed elsewhere since
@@ -340,17 +346,11 @@ function OutsideLinkIcon({ size = 11 }: { size?: number }) {
   );
 }
 
-// The ignored entry's mark: the words "Git excluded" on every such row took the
-// row's width to say what the dimmed name and this glyph already say. The reason
-// stays where it is useful — the tooltip and the accessible name.
-function IgnoredIcon({ size = 12 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M6 18 18 6" />
-    </svg>
-  );
-}
+// The list shows a folder Git ignores by dimming its name and naming the reason in
+// the row's tooltip; the row carries no mark of its own. The words "Git excluded" on
+// every such row cost the name 70px of a narrow column, and the circle-slash beside it
+// said what the dimmed name and the tooltip already say — so the row is the name, and
+// the reason stays where it is read: on the name itself.
 
 // Listed only while the explorer shows ignored files: dimmed like VS Code's
 // ignored entries, the reason in the name's tooltip.
@@ -673,16 +673,6 @@ export function TreeNode({
             <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#3b82f6" }} />
           </span>
         )}
-        {hidden === "ignored" ? (
-          <span
-            className="file-tree-hidden-tag is-icon"
-            title={t("files.hiddenIgnored")}
-            role="img"
-            aria-label={t("files.gitExcluded")}
-          >
-            <IgnoredIcon />
-          </span>
-        ) : null}
         {!hovered && !node.isDir && gitStatus && (
           <GitStatusBadge status={gitStatus} t={t} />
         )}
@@ -1834,12 +1824,29 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     // Reset expanded state only when cwd changes, not on refreshKey bumps. The
     // project's own row is the one folder that is always open: a new project starts
     // with its folder showing.
+    /**
+     * A folder the listing cache has already photographed paints in this commit.
+     *
+     * The tree used to set its skeleton for the whole request, so switching project, or
+     * worktree, or repository replaced every row with six shimmering bars for the
+     * round-trip and swapped them back — a flash, on a panel that had rows to show the
+     * whole time. The cache's answer is a photograph of this very folder, taken seconds
+     * ago, so the rows it gives are the rows the reader is about to see; the forced read
+     * that follows converges on the newer one. Only a folder this tab has never listed
+     * has nothing to paint, and only for that folder is the skeleton honest.
+     */
+    const photographed = cwdChanged ? directoryCache.peek<FileEntry>(cwd, showHidden) : null;
     if (cwdChanged) {
       setExpandedPaths(new Set([cwd]));
       setHighlightedPaths(new Set());
       setUploadSummary(null);
       setPendingConflict(null);
       setUploadError(null);
+      if (photographed) {
+        setRoots(nodesOfEntries(photographed, cwd));
+        setError(null);
+        setLoading(false);
+      }
     }
 
     // A refresh bump is a refresh: the reader, a write, or a git event asked for
@@ -1848,7 +1855,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     const bumped = prevRefreshKeysRef.current !== refreshKeys;
     prevRefreshKeysRef.current = refreshKeys;
 
-    setLoading((current) => (cwdChanged ? true : current));
+    if (cwdChanged && !photographed) setLoading(true);
     setError(null);
 
     /**

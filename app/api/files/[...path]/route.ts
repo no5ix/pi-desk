@@ -1226,8 +1226,8 @@ export async function GET(
     // generated trees — is left out until the explorer's switch asks for it. It
     // is a folder the user does not read, and it is often enormous.
     //
-    // What Git ignores is listed by default, marked with the reason, and the
-    // explorer dims it with the "Git excluded" note. A folder is opened to see
+    // What Git ignores is listed by default and the explorer dims its row, the
+    // reason in the name's tooltip. A folder is opened to see
     // what is in it: `.ruff_cache` is not ignored, and the `.gitignore` that
     // ruff writes inside it ignores every entry there — dropping the ignored
     // entries would open the folder the user just clicked on an empty panel.

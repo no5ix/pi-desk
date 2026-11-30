@@ -1469,27 +1469,65 @@ export function AppShell() {
   // left, not listed as an empty folder. Each of the panel's two folders is probed on
   // its own, because each is a different view's folder.
   const panelProbeRef = useRef<{ panel: string | null; git: string | null }>({ panel: null, git: null });
-  const [panelCwdReady, setPanelCwdReady] = useState(true);
-  const [gitCwdReady, setGitCwdReady] = useState(true);
+  /**
+   * The folders `/api/cwd/validate` has accepted in this tab.
+   *
+   * Every way of naming a folder for the panel asks the server first — the project
+   * menu's row probes through `handleSelectKnownProject`, the folder window probes in
+   * `handleWebFolderSelect`, the desktop's sheet grants access as it is picked. The
+   * panel probe asked a **second** time for the same path, and the panel paid for it
+   * (below). So an accepted path is written down here and the second ask is skipped:
+   * a switch to a project the reader was in a minute ago costs no round-trip.
+   */
+  const validatedFoldersRef = useRef<Set<string>>(new Set());
+  /** Remember a folder the server accepted, by the path the pick adopted. */
+  const rememberValidatedFolder = useCallback((cwd: string) => {
+    validatedFoldersRef.current.add(cwd);
+  }, []);
+  /**
+   * The folder each view is allowed to read, and the reason the panel stopped jumping.
+   *
+   * The gate used to be a boolean over the *requested* folder, and every pick cleared
+   * it for the probe's whole round-trip. `{panelFolder && (` is the explorer column's
+   * only mount condition, so the request unmounted the file list — its toolbar, its
+   * tree, its column — and rebuilt the whole thing the moment the answer landed. One
+   * click on a project row was a flash of an empty panel and a re-read tree, and the
+   * Git view's repository switch had the same hole.
+   *
+   * The listed folder is its own state now. A probe in flight leaves the folder that is
+   * on screen exactly where it is, and the new folder takes the panel when the server
+   * has accepted it, so the panel changes once: from the old tree to the new one. A
+   * folder the server refuses still leaves its view (the warning names the reason) and
+   * is never listed as an empty folder.
+   */
+  const [panelListedCwd, setPanelListedCwd] = useState<string | null>(null);
+  const [gitListedCwd, setGitListedCwd] = useState<string | null>(null);
   useEffect(() => {
     const folders: readonly {
       key: "panel" | "git";
       cwd: string | null;
-      setReady: (ready: boolean) => void;
+      setListed: (cwd: string | null) => void;
       forget: () => void;
     }[] = [
-      { key: "panel", cwd: panelCwd, setReady: setPanelCwdReady, forget: () => setPanelCwd(null) },
-      { key: "git", cwd: gitCwd, setReady: setGitCwdReady, forget: () => { gitCwdSeededRef.current = false; setGitCwd(null); } },
+      { key: "panel", cwd: panelCwd, setListed: setPanelListedCwd, forget: () => setPanelCwd(null) },
+      { key: "git", cwd: gitCwd, setListed: setGitListedCwd, forget: () => { gitCwdSeededRef.current = false; setGitCwd(null); } },
     ];
     for (const folder of folders) {
       const asked = folder.cwd;
       if (panelProbeRef.current[folder.key] === asked) continue;
       panelProbeRef.current[folder.key] = asked;
       if (!asked) {
-        folder.setReady(true);
+        folder.setListed(null);
         continue;
       }
-      folder.setReady(false);
+      if (validatedFoldersRef.current.has(asked)) {
+        // The pickers asked already: the panel takes the folder in this commit, with no
+        // request in front of it and nothing on screen taken away.
+        folder.setListed(asked);
+        continue;
+      }
+      // A folder the panel has never been given (a restored record, a `?files=1` tab):
+      // probe it, and keep showing what is already there while the answer is on its way.
       void (async () => {
         const picked = await chooseProjectDirectory(asked);
         // A folder the reader picked in the meantime owns the answer.
@@ -1500,18 +1538,22 @@ export function AppShell() {
             message: translate("files.projectUnavailable", { path: asked, reason: picked.reason }),
           });
           folder.forget();
+          folder.setListed(null);
+          return;
         }
-        folder.setReady(true);
+        validatedFoldersRef.current.add(asked);
+        validatedFoldersRef.current.add(picked.cwd);
+        folder.setListed(picked.cwd);
       })();
     }
   }, [panelCwd, gitCwd, translate]);
-  // The folders the panel's views may read: their own folders, and only once the probe
-  // answered. The record keeps the folders themselves, so a probe in flight never writes
-  // an empty panel into the panel's memory.
-  const panelFolder = panelCwdReady ? panelCwd : null;
+  // The folders the panel's views may read: each view's own folder, and only once the
+  // probe answered. The record keeps the folders themselves, so a probe in flight never
+  // writes an empty panel into the panel's memory, and never blanks the panel either.
+  const panelFolder = panelListedCwd;
   // The Git view's folder, gated the same way. It is not `panelFolder`: the file list's
   // pick and the Git view's pick are separate gestures with separate answers.
-  const gitFolder = gitCwdReady ? gitCwd : null;
+  const gitFolder = gitListedCwd;
   // The Git view is **not** a tab of the bar: it is the strip's button, right after
   // the file list's toggle, and that button wears the count of changed files (the
   // number that decides opening the view). A view that opens from the tab row is
@@ -3921,8 +3963,11 @@ export function AppShell() {
       });
       return;
     }
+    // The pick's own probe is the panel's probe: writing it down is what lets the tree
+    // move to the new folder in the click's own commit, with no blank panel between.
+    rememberValidatedFolder(picked.cwd);
     adoptProjectFolder(picked.cwd);
-  }, [adoptProjectFolder, translate]);
+  }, [adoptProjectFolder, rememberValidatedFolder, translate]);
 
   /**
    * "Open Folder…": desktop asks the OS panel (and `/api/cwd/validate` grants
@@ -3956,8 +4001,9 @@ export function AppShell() {
     }
     const newTab = webFolder?.newTab === true;
     setWebFolder(null);
+    rememberValidatedFolder(picked.cwd);
     adoptProjectFolder(picked.cwd, { newTab });
-  }, [adoptProjectFolder, webFolder]);
+  }, [adoptProjectFolder, rememberValidatedFolder, webFolder]);
 
   /**
    * The `+` menu's rows. The shell owns the actions; TabBar only draws them.

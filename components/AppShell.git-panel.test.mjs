@@ -112,8 +112,8 @@ test("opening the Git view takes the panel's content area, and gives it back", (
   );
   assert.ok(adopt.includes("setPanelCwd(cwd);"), "the file list's project row moves the tree's folder");
   assert.doesNotMatch(adopt, /setGitCwd\(/, "and it never moves the repository the Git view is reading");
-  assert.match(appShell, /const gitFolder = gitCwdReady \? gitCwd : null;/,
-    "the Git view reads the folder its own state carries");
+  assert.match(appShell, /const gitFolder = gitListedCwd;/,
+    "the Git view reads the folder its own state carries, and the folder only moves once the probe has answered (a probe in flight never blanks the view)");
   assert.match(appShell, /className="editor-groups"[\s\S]*?hidden=\{gitPanelOpen \|\| terminalTabs\.some\(\(tab\) => tab\.id === activeFileTabId\)\}/,
     "the editors step aside as one block while the Git view (or a shell) is on screen");
   assert.match(appShell, /const renderPanelGroupBody = \(group: EditorGroup\) => \{[\s\S]*?className="session-chat-panel"[\s\S]*?className="right-panel-empty"/,

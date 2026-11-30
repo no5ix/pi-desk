@@ -745,7 +745,6 @@ export const enLocale: LocalePlugin = {
     "files.hiddenIgnored": "Ignored by Git",
     "files.showGenerated": "Show generated folders (node_modules, dist)",
     "files.refreshList": "Read the file list again",
-    "files.gitExcluded": "Git excluded",
     "files.hiddenExcluded": "Hidden by default (generated or dependency folder)",
     "files.insertPath": "Insert path into chat",
     "files.mention": "mention",

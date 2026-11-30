@@ -114,6 +114,36 @@ test("the file list is mounted for its folder, and hides with its toggle", () =>
     "the sheet hides the kept-mounted column, since `display: flex` outranks the attribute");
 });
 
+test("a folder pick changes the panel once, not twice", () => {
+  // The report: picking a project, a worktree, or a repository in the file list made the
+  // whole right sidebar jump once. The pick cleared a readiness boolean, and
+  // `{panelFolder && (` is the explorer column's only mount condition, so the probe's
+  // round-trip unmounted the toolbar, the tree and the column, and the answer rebuilt
+  // them — under a click that only asked for a new folder in the same panel. The Git
+  // view's repository switch had the same hole.
+  const probe = source("const panelProbeRef", 4000);
+  assert.ok(probe.length > 3000, "the panel's folder probe is in the shell");
+  assert.match(probe, /const \[panelListedCwd, setPanelListedCwd\] = useState<string \| null>\(null\);/,
+    "the listed folder is its own state, not a boolean over the requested one");
+  assert.ok(!/panelCwdReady|gitCwdReady/.test(appShell),
+    "the boolean gate is gone: nothing a probe does can take the panel's folder away");
+  assert.match(probe, /if \(validatedFoldersRef\.current\.has\(asked\)\) \{[\s\S]*?folder\.setListed\(asked\);/,
+    "a folder the picker already proved moves the panel in the click's own commit, with no second probe");
+  assert.match(probe, /void \(async \(\) => \{[\s\S]*?const picked = await chooseProjectDirectory\(asked\);/,
+    "a folder the panel has never been given is probed, and the probe starts without touching what is on screen");
+  assert.match(appShell, /const panelFolder = panelListedCwd;/, "the file list reads the listed folder");
+  assert.match(appShell, /const gitFolder = gitListedCwd;/, "and the Git view reads its own listed folder");
+
+  // The tree's half: a folder switch is rows-to-rows, not rows-to-skeleton-to-rows.
+  const tree = fileExplorer.slice(fileExplorer.indexOf("const listedSignatureRef"), fileExplorer.indexOf("const gitStatusSignatureRef"));
+  assert.match(tree, /const photographed = cwdChanged \? directoryCache\.peek<FileEntry>\(cwd, showHidden\) : null;/,
+    "a folder the listing cache photographed paints in the same commit as the switch");
+  assert.match(tree, /setRoots\(nodesOfEntries\(photographed, cwd\)\);/,
+    "the photograph becomes rows through the same mapping the request uses, not a shape of its own");
+  assert.match(tree, /if \(cwdChanged && !photographed\) setLoading\(true\);/,
+    "the skeleton is only for a folder there is genuinely nothing to paint");
+});
+
 test("the file list reads on a request: first show, another project, its own refresh", () => {
   const tree = fileExplorer.slice(fileExplorer.indexOf("const listedSignatureRef"), fileExplorer.indexOf("const gitStatusSignatureRef"));
   assert.ok(tree.length > 300, "the root listing's effect is in the tree");

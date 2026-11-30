@@ -87,6 +87,17 @@ export interface DirectoryCache {
    * retires an answer that was already on its way.
    */
   list<T>(dirPath: string, showHidden: boolean, fetch: () => Promise<T[]>, opts?: { force?: boolean; ttlMs?: number }): Promise<T[]>;
+  /**
+   * The cached listing, **synchronously**, or null.
+   *
+   * A view that switches folders wants the photograph it already has in the same commit
+   * that names the new folder, so the rows swap instead of the panel painting a skeleton
+   * for the length of a request. This is that peek: no request, no sharing of one in
+   * flight, no publishing — the same window `list` would answer from, and the same
+   * invalidation stamps make it honest. A miss is the caller's "there is nothing to
+   * paint yet", and the normal `list` call follows it.
+   */
+  peek<T>(dirPath: string, showHidden: boolean): T[] | null;
   /** Fill the cache for many directories, at a bounded concurrency. Errors are swallowed: a courtesy. */
   prefetch(dirPaths: readonly string[], showHidden: boolean, fetch: (dirPath: string) => Promise<unknown>, opts?: { concurrency?: number; ttlMs?: number }): Promise<void>;
   /** Forget one directory (the app wrote in it, renamed in it, deleted in it). */
@@ -210,6 +221,14 @@ export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCa
       });
       inflight.set(key, { promise, count: 1, revision, forced: force });
       return promise;
+    },
+
+    peek<T>(dirPath: string, showHidden: boolean): T[] | null {
+      const key = keyFor(dirPath, showHidden);
+      const cached = cache.get(key) as Cached<T> | undefined;
+      if (!cached || cached.expiresAt <= Date.now()) return null;
+      hits += 1;
+      return cached.entries;
     },
 
     async prefetch(dirPaths, showHidden, fetch, opts: { concurrency?: number; ttlMs?: number } = {}): Promise<void> {

@@ -300,7 +300,7 @@ const FORK_FEATURES = [
     // absence checks are the point of this entry.
     markers: [
       "const [panelCwd, setPanelCwd] = useState<string | null>(null);",
-      "const panelFolder = panelCwdReady ? panelCwd : null;",
+      "const panelFolder = panelListedCwd;",
       "usePanelWorkspace({",
       "const headerCompactMode = isMobile || headerCompact;",
       "const topbarProjects = isMobile && appProjectList.length ? appProjectList : null;",
