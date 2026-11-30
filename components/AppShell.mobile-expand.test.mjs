@@ -8,12 +8,11 @@ const read = async (file) => (await readFile(new URL(file, import.meta.url), "ut
  * The right panel's expand control, in the shell's own words.
  *
  * Upstream hides the panel's expand button on a phone, because there the card
- * already spans the width. This fork keeps it: the Git view (a branch tree, a
- * commit list, a diff) is the view that cannot live in a short card, so on a phone
- * "expand" means the whole viewport. Two things made the button a lie: the shell
- * computed the full-width class with `&& !isMobile`, and the phone's CSS pinned the
- * card to the viewport with `top: 0 !important`. The button was pressed, its state
- * moved, and the card did not.
+ * already spans the width. This fork keeps the same rule now that the phone's
+ * open card is the whole viewport: it starts at the viewport top, so the
+ * conversation's header disappears behind it and there is no card/screen pair
+ * left to switch between. (The card used to sit 52px down with the header painted
+ * above it, and the button switched between those two boxes.)
  *
  * One expand control in the right bar, and it is the panel header row's. The Git
  * view's header used to carry a copy of it, and the reader had two buttons for one
@@ -73,14 +72,25 @@ test("one expand control in the right bar: the panel row's, never the Git view's
     "and the shell does not hand the Git view the switch to draw a second one");
 });
 
-test("the phone's card leaves the conversation above it, and expanded is the screen", async () => {
+test("the phone's open card is the screen: the conversation's header sits behind it", async () => {
   const css = await read("../app/native-theme.css");
   const block = css.match(/@media \(max-width: 640px\) \{[\s\S]*?\.right-panel-container\.right-panel-open\.right-panel-full-width \{[\s\S]*?\}\s*\}/);
   assert.ok(block, "the phone block carries both panel states");
-  assert.match(block[0], /\.file-panel-expand-button \{\s*display: inline-flex;/,
-    "the button is kept on the phone, in the corner it has on the desktop");
-  assert.match(block[0], /\.right-panel-container\.right-panel-open:not\(\.right-panel-full-width\) \{\s*top: 52px !important;\s*height: auto !important;/,
-    "unexpanded carries !important: the phone block pins the card with !important, and a rule without it loses");
+  assert.match(block[0], /\.file-panel-expand-button \{\s*display: none;/,
+    "opened, the card is already the whole screen, so the strip keeps no expand control on a phone");
+  assert.match(block[0], /\.right-panel-container\.right-panel-open:not\(\.right-panel-full-width\) \{\s*top: 0 !important;\s*height: var\(--app-viewport-height, 100dvh\) !important;/,
+    "the open card carries !important: the phone block pins the card with !important, and a rule without it loses — a top inset here painted the conversation's header above the panel");
   assert.match(block[0], /\.right-panel-container\.right-panel-open\.right-panel-full-width \{\s*top: 0;\s*bottom: 0;\s*height: var\(--app-viewport-height, 100dvh\);/,
-    "expanded is the viewport");
+    "expanded is the viewport, the same box");
+});
+
+test("the phone's drawer is above the conversation's header, not under it", async () => {
+  const css = await read("../app/native-theme.css");
+  const blocks = css.split("@media (max-width: 640px) {").slice(1).filter((block) => block.includes(".sidebar-container {"));
+  assert.ok(blocks.length > 0, "the phone block sizes the drawer");
+  const block = blocks.join("\n");
+  assert.match(block, /\.sidebar-container \{[\s\S]*?z-index: 210 !important;/,
+    "the drawer beats the topbar's own 200: equal weights fall to DOM order, and the main column is the sidebar's next sibling, so the header painted over the open drawer");
+  assert.match(block, /\.sidebar-overlay-backdrop \{\s*z-index: 205 !important;/,
+    "and the backdrop beats the bar too, so the header dims behind the drawer like the chat does");
 });

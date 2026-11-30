@@ -2,35 +2,30 @@ import { createRoot } from "react-dom/client";
 import { useState } from "react";
 
 /**
- * The phone's panel and its expand button, mounted for measurement.
+ * The phone's panel, mounted for measurement.
  *
- * On a phone the right panel is an overlay card, and upstream hides the panel's
- * expand button there (the card already spans the width). This fork keeps the
- * button, because the Git view — a branch tree, a commit list, a diff — is the
- * view that cannot live in a short card, and "expand" on a phone means the whole
- * viewport: unexpanded the card leaves the chat's topbar above it, expanded it is
- * the screen.
+ * Opened on a phone, the right panel is the whole viewport: its top edge is the
+ * window's, so the conversation's header — the session title, the project chip,
+ * the bar's actions — disappears behind it, exactly as it does behind the left
+ * drawer. It used to sit 52px down with the header painted above a panel the
+ * reader had just opened, and the strip's expand button switched between those two
+ * boxes. With the header covered there is nothing left to switch, so the button is
+ * hidden at phone width and the card's own `×` is the way out
+ * (`e2e/panel-collapse.mjs` measures that press).
  *
- * The AppShell unit test pins the shell's own rule (the class the button sets and
- * the words on it). This mounts the panel's real header row and the app's real
- * stylesheets at a phone width, and measures the boxes: the button in the header
- * row's right end, the press changing the card into the viewport, and the second
- * press giving the card back. The run also wires the button to nothing — what the
- * shell did while the full-width class was desktop-only — and expects the card to
- * be unchanged, so the check can see that a press has to do something.
+ * This mounts the panel's real header row, the chat's topbar as its sibling, and
+ * the app's real stylesheets at a phone width, so `e2e/mobile-panel-expand.mjs`
+ * can measure the boxes and hit-test the header's centre — and push the card back
+ * down 52px to show the same hit test seeing the bug.
  */
-const unfixed = new URLSearchParams(window.location.search).get("unfixed") === "1";
-
-const EXPAND_LABEL = "Expand to the whole screen";
-const SHRINK_LABEL = "Shrink back to a card";
 
 function PhonePanel() {
-  const [open, setOpen] = useState(true);
+  const [open] = useState(true);
   const [expanded, setExpanded] = useState(false);
-  // The shell's rule: on a phone, expanded is the viewport, and the same class
-  // carries it. `unfixed` reproduces the desktop-only gate that kept the class off
-  // the phone, where pressing the button changed nothing.
-  const viewportFull = !unfixed && open && expanded;
+  // The shell's rule: on a phone the panel is an overlay, and the strip's expand
+  // control is not drawn at phone width. The element stays in the DOM so the
+  // measurement can say so.
+  const viewportFull = open && expanded;
 
   return (
     <>
@@ -59,14 +54,14 @@ function PhonePanel() {
           <button
             type="button"
             className="file-panel-expand-button"
-            onClick={() => (unfixed ? undefined : setExpanded((value) => !value))}
+            onClick={() => setExpanded((value) => !value)}
             aria-controls="file-panel"
             aria-pressed={viewportFull}
-            title={viewportFull ? SHRINK_LABEL : EXPAND_LABEL}
-            aria-label={viewportFull ? SHRINK_LABEL : EXPAND_LABEL}
+            title="Expand to the whole screen"
+            aria-label="Expand to the whole screen"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d={viewportFull ? "M4 9V4h5M20 15v5h-5M4 15v5h5M20 9V4h-5" : "M15 4h5v5M9 20H4v-5M20 15v5h-5M4 9V4h5"} />
+              <path d="M15 4h5v5M9 20H4v-5M20 15v5h-5M4 9V4h5" />
             </svg>
           </button>
         </div>

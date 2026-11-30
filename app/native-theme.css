@@ -9807,6 +9807,15 @@ span.linenumber,
     bottom: 0;
     width: 292px;
     max-width: 85vw;
+    /* The drawer is an overlay, and the conversation's topbar is an opaque 48px band
+       at `z-index: 200` (`.app-topbar`, so its More cards hang over the composer's
+       menus). The drawer's own inline weight is 200 as well, and equal weights fall to
+       DOM order — the main column is the sidebar's next sibling, so the header painted
+       *over* the open drawer: a phone's drawer started under the session title and the
+       bar's left end stayed readable and clickable through it. The drawer covers the
+       header, so it sits above the bar; the backdrop takes 205 so the bar dims behind
+       the drawer exactly as the chat does. */
+    z-index: 210 !important;
     transition: transform 0.25s var(--ease-native), box-shadow 0.25s var(--ease-native);
   }
   .sidebar-container.sidebar-open {
@@ -9816,6 +9825,9 @@ span.linenumber,
   .sidebar-container.sidebar-closed {
     transform: translateX(-100%);
     box-shadow: none;
+  }
+  .sidebar-overlay-backdrop {
+    z-index: 205 !important;
   }
 
   .right-panel-container {
@@ -18092,27 +18104,26 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: none;
 }
 
-/* The phone's panel is an overlay card. Upstream hides the strip's expand
-   button there (the card already spans the width), which leaves the top-right
-   corner empty — and the Git panel is the view that wants the whole screen: a
-   branch tree, a commit list and a diff do not fit in a short card. So the
-   button stays, in the corner it has on the desktop (and it is the **only**
-   expand control in the right bar — the Git view's header carries none), and on
-   a phone "expand" means the whole viewport: not expanded keeps the chat's
-   topbar above it. */
+/* The phone's panel is an overlay card, and opened it is the whole screen: it
+   starts at the viewport top, so the conversation's header (the session title,
+   the project chip, the bar's actions) disappears behind it — the same way the
+   left drawer covers the header. The card's own `×` in the strip's right end is
+   the way out (`e2e/panel-collapse.mjs` measures that hit test), and with the
+   header gone there is no card/screen pair left to switch between, so the strip
+   carries no expand control at phone width — upstream hides it there for the
+   same reason: the card already spans the width. */
 @media (max-width: 640px) {
   .file-panel-expand-button {
-    display: inline-flex;
+    display: none;
   }
 
   /* The panel's phone block pins the card to the viewport with `top: 0 !important`
-     (the slide-in overlay), so these carry `!important` as well: unexpanded the
-     card leaves the chat's topbar above it, expanded it is the screen. Without
-     this the strip's expand button is a press that changes nothing on a phone,
-     and the card covers the conversation it was opened beside. */
+     and `height: 100dvh !important`, so this state carries the same weight: a rule
+     without it loses to that block, and the card sat 52px down with the conversation's
+     header painted above it. */
   .right-panel-container.right-panel-open:not(.right-panel-full-width) {
-    top: 52px !important;
-    height: auto !important;
+    top: 0 !important;
+    height: var(--app-viewport-height, 100dvh) !important;
     bottom: 0;
     inset-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   }

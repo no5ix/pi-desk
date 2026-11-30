@@ -4,15 +4,21 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 
 /**
- * The phone's panel expand, measured at a phone width.
+ * The phone's panel box, measured at a phone width.
  *
- * The right panel on a phone is an overlay card below the chat's topbar, and the
- * strip's expand button is kept there for the Git view: a branch tree, a commit
- * list and a diff do not fit in a short card. Pressing it has to change the card
- * into the screen. While the shell kept the full-width class desktop-only, the
- * button was pressed, its state moved, and the card did not — so the check asserts
- * the two boxes, and the last pass wires the button to nothing and expects the
- * card to be unchanged.
+ * Opened on a phone, the right panel is the whole viewport: it starts at the top
+ * edge, so the conversation's header — the session title, the project chip, the
+ * bar's actions — disappears behind it, the same way it does behind the left
+ * drawer. It used to sit `top: 52px` down with the header painted above a panel
+ * the reader had just opened, and the strip's expand button switched between those
+ * two boxes. With the header gone there is no card/screen pair left to switch, so
+ * the button is hidden at phone width (upstream's rule, for the same reason) and
+ * the card's own `×` in the strip's right end is the way out —
+ * `e2e/panel-collapse.mjs` measures that hit test.
+ *
+ * The last pass pushes the card back down 52px with an extra stylesheet: the
+ * header has to come back on top there. Without that pass the check would pass on
+ * a page where nothing about the layering is measured at all.
  */
 const out = "test-results/mobile-panel-expand";
 await mkdir(out, { recursive: true });
@@ -64,13 +70,22 @@ function measure() {
     const s = getComputedStyle(el);
     return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom, display: s.display, visibility: s.visibility };
   };
-  const button = document.querySelector(".file-panel-expand-button");
+  const topbar = document.querySelector('[data-role="chat-topbar"]');
+  const r = topbar?.getBoundingClientRect();
+  const top = r ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
+  const layer = (el) => {
+    if (!el) return "<nothing>";
+    if (el.closest("#file-panel")) return "panel";
+    if (el.closest(".app-topbar")) return "topbar";
+    return el.className || el.tagName.toLowerCase();
+  };
+  const expand = document.querySelector(".file-panel-expand-button");
   return {
-    panel: box(".right-panel-container"),
+    panel: box("#file-panel"),
     strip: box(".right-panel-tab-strip"),
-    button: box(".file-panel-expand-button"),
-    pressed: button?.getAttribute("aria-pressed"),
-    label: button?.getAttribute("aria-label"),
+    topbar: box('[data-role="chat-topbar"]'),
+    expandDisplay: expand ? getComputedStyle(expand).display : "absent",
+    headerLayer: layer(top),
     innerWidth: window.innerWidth,
     innerHeight: window.innerHeight,
   };
@@ -81,68 +96,48 @@ const port = server.address().port;
 const browser = await chromium.launch();
 const failures = [];
 
-async function openPage(query) {
+async function openPage() {
   const page = await browser.newPage({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
-  await page.goto(`http://127.0.0.1:${port}/?${query}`, { waitUntil: "domcontentloaded" });
-  await page.waitForSelector(".file-panel-expand-button", { timeout: 15000 });
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#file-panel .right-panel-tab-strip", { timeout: 15000 });
   await page.waitForTimeout(400);
   return page;
 }
 
-const press = async (page) => {
-  await page.click(".file-panel-expand-button");
-  await page.waitForTimeout(450);
-};
+const page = await openPage();
+const opened = await page.evaluate(measure);
+const isViewport = (box, innerHeight) => box && box.y <= 1 && box.bottom >= innerHeight - 1;
 
-for (const query of ["", "unfixed=1"]) {
-  const unfixed = query.includes("unfixed");
-  const label = unfixed ? "the un-fixed shell" : "the phone panel";
-  const page = await openPage(query);
-  const card = await page.evaluate(measure);
-  if (!card.button || card.button.display === "none") {
-    failures.push(`${label}: the panel's expand button is hidden on a phone`);
-  } else {
-    if (!(card.panel.right - card.button.right <= 12 && card.button.right <= card.panel.right + 0.5)) {
-      failures.push(`${label}: the expand button is not in the header row's right end (button right ${card.button.right.toFixed(1)}, panel right ${card.panel.right.toFixed(1)})`);
-    }
-    if (!(card.strip && card.button.y >= card.strip.y - 0.5 && card.button.bottom <= card.strip.bottom + 0.5)) {
-      failures.push(`${label}: the expand button is not inside the panel's header row (button ${card.button.y.toFixed(1)}..${card.button.bottom.toFixed(1)}, strip ${card.strip?.y.toFixed(1)}..${card.strip?.bottom.toFixed(1)})`);
-    }
-  }
-  if (Math.abs(card.panel.w - card.innerWidth) > 1) {
-    failures.push(`${label}: the phone's card does not span the width (width ${card.panel.w.toFixed(1)}, window ${card.innerWidth})`);
-  }
-  // The card is not the screen: it leaves the chat's topbar above it, by a top
-  // inset or by stopping short of the bottom.
-  const isViewport = (box, innerHeight) => box.y <= 1 && box.bottom >= innerHeight - 1;
-  if (isViewport(card.panel, card.innerHeight)) {
-    failures.push(`${label}: the unexpanded card is already the whole viewport, so the expand button has nothing to do`);
-  }
-
-  await press(page);
-  const full = await page.evaluate(measure);
-  if (unfixed) {
-    // The bug this pass exists to see: the press moves the state and the card
-    // stays a card. If the un-fixed flow changed the box, the fixed flow's
-    // assertion above is not measuring the class.
-    if (Math.abs(full.panel.y - card.panel.y) > 1 || Math.abs(full.panel.h - card.panel.h) > 1) {
-      failures.push(`${label}: the un-fixed press moved the card (y ${card.panel.y.toFixed(1)} → ${full.panel.y.toFixed(1)}), so the box is not what the class decides`);
-    }
-  } else {
-    if (full.pressed !== "true") failures.push(`${label}: the button did not report pressed after the press`);
-    if (full.label !== "Shrink back to a card") failures.push(`${label}: the button's word after expanding is "${full.label}"`);
-    if (!isViewport(full.panel, full.innerHeight)) {
-      failures.push(`${label}: expanded, the card is not the viewport (top ${full.panel.y.toFixed(1)}, bottom ${full.panel.bottom.toFixed(1)}, viewport ${full.innerHeight})`);
-    }
-    await press(page);
-    const back = await page.evaluate(measure);
-    if (back.pressed !== "false") failures.push(`${label}: the second press did not restore the card`);
-    if (isViewport(back.panel, back.innerHeight)) failures.push(`${label}: restored, the card is still the whole viewport`);
-    if (back.label !== "Expand to the whole screen") failures.push(`${label}: the button's word after restoring is "${back.label}"`);
-  }
-  await page.close();
+if (!opened.panel) failures.push("the phone's panel is not mounted");
+if (opened.panel && Math.abs(opened.panel.w - opened.innerWidth) > 1) {
+  failures.push(`the phone's card does not span the width (width ${opened.panel.w.toFixed(1)}, window ${opened.innerWidth})`);
+}
+if (opened.panel && !isViewport(opened.panel, opened.innerHeight)) {
+  failures.push(`opened, the card is not the viewport (top ${opened.panel.y.toFixed(1)}, bottom ${opened.panel.bottom.toFixed(1)}, viewport ${opened.innerHeight})`);
+}
+if (opened.headerLayer !== "panel") {
+  failures.push(`the conversation's header is not behind the open panel (the point at its centre answers "${opened.headerLayer}")`);
+}
+if (opened.expandDisplay !== "none") {
+  failures.push(`the strip's expand control is shown on a phone (display: ${opened.expandDisplay}) — the card is already the screen`);
+}
+if (opened.strip && !(opened.strip.y <= opened.panel.y + 1)) {
+  failures.push(`the panel's header row is not at the top of the card (strip ${opened.strip.y.toFixed(1)}, card ${opened.panel.y.toFixed(1)})`);
 }
 
+// The demoted pass: push the card down the 52px it used to carry, and the
+// conversation's header has to be the top layer again. A check that never sees the
+// bug cannot report its fix.
+await page.addStyleTag({
+  content: ".right-panel-container.right-panel-open:not(.right-panel-full-width){top:52px !important;height:auto !important;}",
+});
+await page.waitForTimeout(250);
+const pushed = await page.evaluate(measure);
+if (pushed.headerLayer !== "topbar") {
+  failures.push(`pushed down 52px, the header is still behind the panel (the point at its centre answers "${pushed.headerLayer}") — the hit test measures nothing`);
+}
+
+await page.close();
 await browser.close();
 server.close();
 
@@ -150,4 +145,4 @@ if (failures.length) {
   console.error("FAILURES:\n  " + failures.join("\n  "));
   process.exit(1);
 }
-console.log("e2e/mobile-panel-expand.mjs: the phone's expand button is in the card's upper-right, and it turns the card into the viewport and back");
+console.log("e2e/mobile-panel-expand.mjs: opened on a phone the panel is the viewport, the conversation's header sits behind it, and the strip carries no expand control");

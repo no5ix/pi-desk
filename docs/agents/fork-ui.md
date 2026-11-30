@@ -630,6 +630,27 @@ upstream's declaration verbatim (measured at alpha `0.74`) — plus re-adding th
 fade: Chromium hands back the in-flight transition value, and an early read of a
 fading-in tint looks transparent.
 
+**On a phone both side panels are overlays, and an open one covers the conversation's header.**
+The drawer is `z-index: 210 !important` at ≤640px and its backdrop `205`. The chat's topbar
+is an opaque band at `z-index: 200` (`.app-topbar`, so its More cards hang over the
+composer's menus) and the main column is the sidebar's **next sibling** — at equal weight
+DOM order paints the header over the open drawer, which is what the 2026-12-01 screenshot
+showed: a phone's drawer began *under* the session title, and the bar's left end stayed lit
+and clickable through it. The right panel does the same from its own side: `right-panel-open`
+starts at `top: 0` with `height: var(--app-viewport-height, 100dvh)`, and both carry
+`!important` because the panel's phone block pins the card with `!important` (a rule without
+it loses). It used to read `top: 52px`, which left the conversation's header painted above a
+panel the reader had just opened. With the header behind the card there is no card/screen
+pair left to switch between, so the strip's expand control is hidden at phone width
+(upstream's rule, for the same reason) and the card's own `×` is the way out.
+`e2e/mobile-panel-expand.mjs` hit-tests the header's centre against the open panel (and
+pushes the card back down 52px, where the header must come back on top — a check that cannot
+see the bug cannot report the fix); `e2e/panel-collapse.mjs` measures the topbar's panel
+toggle and the `×`; `components/AppShell.mobile-expand.test.mjs` and
+`components/git/panel-reports-2.test.mjs` pin the phone rules. The lift is one layer, not a
+rewrite of the stack: the drawer stays under the composer's quote bar (260) and the phone's
+panel (250), exactly as it was at 200.
+
 ## Conversation header: project, branch, and the running clock
 
 The title block (`app-topbar-title`) is the session title and, under it, one

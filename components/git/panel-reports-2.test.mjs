@@ -30,22 +30,24 @@ function phoneRule(selector) {
   return hits.join("\n");
 }
 
-await test("1. the phone keeps the panel's expand button, in the corner it has on the desktop", () => {
-  // Upstream hides it on a phone (the panel already spans the width). The Git
-  // panel is the view that wants the whole screen, and the top-right corner of
-  // the mobile panel was empty. The panel's header row is the right bar's **one**
-  // expand control — the Git view's header carries no copy of it.
+await test("1. the phone's open card is the viewport, and its strip keeps no expand control", () => {
+  // Opened on a phone, the card starts at the viewport top: the conversation's
+  // header (the session title, the project chip, the bar's actions) sits behind it,
+  // as it does behind the left drawer. The card's own `×` in the strip's right end
+  // is the way out (`e2e/panel-collapse.mjs` measures that hit test). With the
+  // header gone there is no card/screen pair left to switch between, so the strip
+  // carries no expand control at phone width — upstream's rule, for the same reason.
   const block = phoneRule(".file-panel-expand-button");
-  assert.match(block, /\.file-panel-expand-button \{\s*\n\s*display: inline-flex;/, "the button is shown on a phone");
+  assert.match(block, /\.file-panel-expand-button \{\s*\n\s*display: none;/, "the button is hidden on a phone: the card is already the screen");
   assert.doesNotMatch(gitPanel, /onToggleFullWidth|file-panel-expand-button/,
     "the Git view's header draws no second expand button");
   assert.match(block, /\.right-panel-container\.right-panel-open\.right-panel-full-width \{[\s\S]*?top: 0;[\s\S]*?height: var\(--app-viewport-height, 100dvh\);/,
-    "expanded is the whole viewport; not expanded leaves the chat's topbar above it");
-  // The unexpanded state carries `!important`: the panel's phone block pins the
-  // card with `top: 0 !important; height: 100dvh !important`, so the state that
-  // leaves the topbar above it has to beat that weight.
-  assert.match(block, /\.right-panel-container\.right-panel-open:not\(\.right-panel-full-width\) \{[\s\S]*?top: 52px !important;[\s\S]*?height: auto !important;/,
-    "and the two states differ, so the button does something");
+    "expanded is the whole viewport");
+  // The phone block pins the card with `top: 0 !important; height: 100dvh !important`,
+  // so the plain open state carries the same weight. It used to read `top: 52px`,
+  // which left the chat's header painted above a panel the user had just opened.
+  assert.match(block, /\.right-panel-container\.right-panel-open:not\(\.right-panel-full-width\) \{[\s\S]*?top: 0 !important;[\s\S]*?height: var\(--app-viewport-height, 100dvh\) !important;/,
+    "open, the card covers the header, so the two phone states are one box");
 });
 
 await test("1b. the Git view has one read-again button, and it is the header's", () => {
