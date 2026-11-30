@@ -12,12 +12,13 @@ import { chromium } from "playwright";
  * that button — was pushed past its edge and painted over the branch and
  * worktree icons that sit after it. A unit render cannot see that: the overlap
  * is layout, not markup. So this mounts the real panel with the real CSS and
- * asserts, for every row, that the tag's box and the icon boxes do not intersect
+ * asserts, for every row, that the row's boxes do not intersect the icon column
  * and that no name is cut.
  *
- * The last pass serves the same fixture with the fix rules removed, and expects
- * to measure the overlap: a check that cannot see the bug it was written for is
- * not a check.
+ * The row's word tag is gone (a remote branch is a solid dot before its name now),
+ * so the pressure pass puts the same question to the name: served with the rules
+ * removed, a long name must reach the icons — a check that cannot see the bug it
+ * was written for is not a check.
  */
 const out = "test-results/branch-menu-rows";
 await mkdir(out, { recursive: true });
@@ -93,6 +94,9 @@ const MEASURE = () => {
       tagText: tag ? tag.textContent : null,
       tagScrolls: tag ? tag.scrollWidth > tag.clientWidth + 1 : null,
       actions,
+      // The name is the row's box and the icons follow it: a name that reaches the first
+      // icon's left edge is a name painted under the row's control.
+      namePastIcon: actions.length > 0 && box(name).right > actions[0].left + 0.5,
       tagOverIcon: tagBox ? actions.some((a) => intersects(tagBox, a)) : false,
       tagPastButton: tagBox ? tagBox.right > box(button).right + 0.5 : false,
       gapToIcons: tagBox && actions.length ? actions[0].left - tagBox.right : null,
@@ -135,13 +139,14 @@ assert.ok(widest.textWidth + 60 <= menuWidth,
 
 for (const row of rows) {
   const label = row.branch;
-  // The row's own button is the switch, and the icons at its trailing edge are what
-  // only that row can do: the worktree this branch can start, on every row — the current
-  // branch included, because the form types a new branch based on it, so the checkout this
-  // branch lives in is untouched. (A row whose branch a linked worktree already holds wears
-  // the removal instead; this fixture has none.)
+  // The row's own button is the switch, and the one icon at its trailing edge is what
+  // only that row can do: the worktree this branch can start. The button is on every row —
+  // the current branch and a branch a linked worktree already holds included — because the
+  // form types a *new* branch based on this one, so the checkout this branch lives in is
+  // untouched. Taking a checkout away is the Worktrees page's row, not this list's.
   assert.equal(row.actions.length, 1,
     `${label}: ${row.actions.length} action icons — the worktree this branch can start, and the name is the switch`);
+  assert.ok(!row.namePastIcon, `${label}: the name stops before the row's icon column`);
   assert.ok(!row.tagOverIcon, `${label}: the "${row.tagText}" tag does not overlap the row's icons`);
   assert.ok(!row.tagPastButton, `${label}: the "${row.tagText}" tag stays inside the row's button`);
   if (row.tag) {
@@ -172,11 +177,10 @@ assert.ok(Math.min(...groups.map((group) => group.left)) < deepest,
   "a group's row sits shallower than the branches under it");
 await page.screenshot({ path: `${out}/rows.png` });
 
-// The control: without the fix rules, the same measurement sees the overlap.
-// The panel goes back to the fixed 168px width the phone's project menu has, the
-// name loses its floor and its wrap, the tag loses its "never shrink, never break"
-// rule, and the row's button stops clipping. Pressure restored, the unshrunken tag
-// must reach the icons again — a control that passes on an empty field proves nothing.
+// The control: without the fix rules, the same measurement sees the overrun. The
+// panel goes back to the fixed 168px width the phone's project menu has, the name
+// loses its floor and its wrap, the row's button stops clipping — pressure
+// restored, the unshrunken name must reach the icon column again.
 const unfixed = css
   .replace(/\.sidebar-project-context-menu--wide \{[\s\S]*?\}/, ".sidebar-project-context-menu--wide {\n  width: 168px;\n}")
   .replace(/\.sidebar-project-context-menu-branch-name \{[^}]*\}/g, "")
@@ -188,8 +192,8 @@ await page.goto(`http://127.0.0.1:${oldServer.address().port}/`);
 await page.waitForSelector(".sidebar-project-context-menu-row--branch");
 const before = await page.evaluate(MEASURE).then((measured) => measured.rows);
 oldServer.close();
-assert.ok(before.some((row) => row.tagOverIcon || row.tagPastButton),
-  "the check can see the bug: without the rules, a tag lands on the icons");
+assert.ok(before.some((row) => row.namePastIcon),
+  "the check can see the bug: without the rules, a branch name runs into the icon column");
 
 // The browser stays open for the open-flow phase below.
 // The open flow, sampled every frame. The user's report: "when I click it, the
@@ -293,7 +297,7 @@ await browser.close();
 console.log(
   `branch menu: ${rows.length} rows at ${Math.round(menuWidth)}px (the panel grew to its longest name, capped at 420px), `
   + `the longest name "${widest.branch}" is ${widest.textWidth}px of text, on one line, with nothing cut, `
-  + `${groups.length} prefix groups open with their arrows, no tag/icon overlap; `
+  + `${groups.length} prefix groups open with their arrows, no name reaches the icon column; `
   + `the open flow moves the visible panel ${fixed.movement}px (invisible while the fetch runs, placed for the height the list settles at, the edge at the chip locked) where the pre-fix flow moved it ${flash.movement}px; `
-  + `the un-fixed CSS overlaps ${before.filter((row) => row.tagOverIcon || row.tagPastButton).length} of ${before.length} rows`,
+  + `the un-fixed CSS runs ${before.filter((row) => row.namePastIcon).length} of ${before.length} names into the icon column`,
 );

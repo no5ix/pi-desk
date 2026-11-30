@@ -519,25 +519,25 @@ export function ProjectContextMenuPanel({
    * One branch of the list.
    *
    * The glyph says what the branch *is*, the name is the switch (check it out
-   * here, or take the session to the folder that already holds it), and the
-   * buttons at the row's trailing edge are the two things only this row can do:
-   * start a worktree from this branch, or take away the checkout a worktree
-   * branch already has.
+   * here, or take the session to the folder that already holds it), and the one
+   * button at the row's trailing edge is the thing only this row can do: start a
+   * worktree off this branch.
    *
-   * The worktree button is on every row, the current branch included: the form
-   * it opens types a *new* branch and names this row's branch as its base, so
-   * nothing collides with the checkout this branch already lives in. (Hiding it
-   * here read as a dead end — the branch you are on is the one you most want a
-   * worktree off.) A row whose branch a linked worktree already holds is the one
-   * row that needs no second worktree button: the removal is there, and the
-   * row's name opens that folder.
+   * The worktree button is on every row, the current branch and a branch a linked
+   * worktree holds included: the form it opens types a *new* branch and names this
+   * row's branch as its base, so nothing collides with the checkout this branch
+   * already lives in. (Hiding it here read as a dead end — the branch you are on is
+   * the one you most want a worktree off.)
+   *
+   * Taking a checkout away is not this page's job any more. Every worktree row
+   * carries the same one button as its neighbours, so the column of trailing icons
+   * stays one column of the same gesture; the removal lives on the Worktrees page
+   * (`view === "worktrees"`), where a row is a folder, and in the desktop shell's
+   * native Worktrees… popup. A row's name is still the way into the folder that
+   * already holds the branch.
    */
   const branchLine = (row: BranchRow, label: string, depth: number) => {
     const key = `${row.remote ? "remote:" : "local:"}${row.name}`;
-    const removable = row.kind === "worktree" ? row.holderPath : null;
-    if (removable && confirmRemove?.path === removable) {
-      return <div key={key}>{removalStrip()}</div>;
-    }
     const button = (
       <button
         type="button"
@@ -548,14 +548,18 @@ export function ProjectContextMenuPanel({
         title={branchTitle(row)}
       >
         {branchMark(row)}
+        {/* A remote branch is marked by a solid dot in front of its name, not by the
+            word `remote` at the row's far edge: the word was a right-aligned box every
+            row paid width for, and the row's tooltip keeps the sentence about what
+            checking a remote name out does. */}
+        {row.remote && <span className="sidebar-project-context-menu-branch-dot" aria-hidden="true" />}
         <span className="sidebar-project-context-menu-branch-name" data-branch={row.name}>{label}</span>
-        {row.remote && <span className="sidebar-project-context-menu-branch-tag">{t("sidebar.remoteBranchTag")}</span>}
         {switchingBranch === row.name && <span className="sidebar-project-context-menu-branch-spinner" aria-hidden="true">↻</span>}
       </button>
     );
     const actions = (
       <span className="sidebar-project-context-menu-branch-actions">
-        {onCreateWorktreeFromBranch && (!row.holderPath || row.kind === "current") && (
+        {onCreateWorktreeFromBranch && (
           <button
             type="button"
             className="sidebar-project-context-menu-branch-action"
@@ -565,18 +569,6 @@ export function ProjectContextMenuPanel({
             onClick={() => onCreateWorktreeFromBranch(row.name)}
           >
             <WorktreeIcon />
-          </button>
-        )}
-        {removable && (
-          <button
-            type="button"
-            className="worktree-remove-button"
-            disabled={worktreeBusy}
-            title={t("sidebar.removeWorktreeTitle", { path: removable })}
-            aria-label={t("sidebar.removeWorktreeTitle", { path: removable })}
-            onClick={() => onRequestRemove(removable)}
-          >
-            <WorktreeRemoveIcon />
           </button>
         )}
       </span>

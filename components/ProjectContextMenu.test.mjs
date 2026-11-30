@@ -150,21 +150,20 @@ test("the actions page is folder actions only", () => {
   assert.doesNotMatch(html, /sidebar-project-context-menu--wide/);
 });
 
-test("a branch row's worktree button opens the form, and only where a worktree can start", () => {
+test("a branch row's one trailing button is the worktree, on every row", () => {
   const plain = render({ view: "branches" });
   assert.ok(!plain.includes("sidebar-project-context-menu-branch-action\""), "the sidebar's own page gets no worktree button");
   const chip = render({ view: "branches", onCreateWorktreeFromBranch: () => {} });
   assert.match(chip, /sidebar-project-context-menu-row sidebar-project-context-menu-row--branch/);
-  // A button on every row a worktree can start from — the current branch included, because
-  // the form types a *new* branch based on it, so the checkout this branch lives in is not
-  // touched. Only a branch a linked worktree already holds is left with the removal alone:
-  // a folder for it exists and the row's name opens it. The button is the way into the
-  // new-worktree form, the page that names the folder the branch will land in.
-  assert.equal(chip.match(/class="sidebar-project-context-menu-branch-action"/g)?.length, 2,
-    "one action button on the current row and one on the remote row");
+  // The worktree button is on every row — the current branch and a branch a linked
+  // worktree holds included: the form types a *new* branch based on this row's branch, so
+  // the checkout this branch lives in is not touched. One trailing icon per row, the same
+  // gesture everywhere, is what keeps the column of icons one column of one gesture.
+  assert.equal(chip.match(/class="sidebar-project-context-menu-branch-action"/g)?.length, 4,
+    "the worktree button is on every row: current, plain, the two linked worktrees, remote");
   assert.ok(chip.includes("sidebar.worktreeFromBranchTitle(feature)"),
     "the branch this folder is on offers the worktree too (the user asked for the row they are on)");
-  assert.equal(chip.match(/sidebar\.worktreeFromBranchTitle\(/g)?.length, 4, "the button is named (title and aria-label)");
+  assert.equal(chip.match(/sidebar\.worktreeFromBranchTitle\(/g)?.length, 8, "and every button is named (title and aria-label)");
   for (const key of ["sidebar.checkOutBranchTitle", "sidebar.openWorktreeForBranchTitle"]) {
     assert.ok(!chip.includes(key), `${key} belonged to the removed branch glyph`);
   }
@@ -179,11 +178,16 @@ test("a branch row's worktree button opens the form, and only where a worktree c
   assert.equal(chip.match(/sidebar\.branchInWorktreeTitle\(/g)?.length, 1,
     "the row of a branch a linked worktree holds names that worktree");
   assert.equal(chip.match(/title="sidebar\.branchRemoteTitle"/g)?.length, 1, "the remote row says what checking it out does");
-  // A worktree is removed from the row of the branch it holds. The "Worktrees…" page is
-  // not a menu item any more: every branch with a folder of its own is in this list with
-  // the glyph that says so. The desktop shell keeps its native Worktrees… popup.
-  assert.equal(chip.match(/class="worktree-remove-button"/g)?.length, 1, "the linked worktree's row carries the removal");
-  assert.ok(chip.includes(`sidebar.removeWorktreeTitle(${DEV.path})`), "and names the folder it takes away");
+  // A remote row is a solid dot before its name, not the word `remote` at the row's far
+  // edge; the tooltip keeps the sentence about what checking a remote name out does.
+  assert.equal(chip.match(/class="sidebar-project-context-menu-branch-dot"/g)?.length, 1,
+    "the remote row carries the solid dot in front of its name");
+  assert.ok(!chip.includes(">sidebar.remoteBranchTag<"), "and no `remote` word in any row");
+  // Taking a checkout away is the Worktrees page's job (and the desktop shell's native
+  // Worktrees… popup, whose rows are folders). Every row of this list carries the same one
+  // button, so the trailing column is one gesture and not a column of trash cans.
+  assert.ok(!chip.includes("worktree-remove-button"), "the branch page carries no removal");
+  assert.ok(!chip.includes("sidebar.removeWorktreeTitle"), "and nothing to confirm there");
   assert.ok(!chip.includes(">sidebar.worktrees<"), "no Worktrees… row on the branch page");
   assert.ok(!plain.includes(">sidebar.worktrees<"));
   assert.ok(!chip.includes("sidebar.moreActions"), "the branch page opens on its own: no Project actions step back");

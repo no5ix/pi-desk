@@ -402,6 +402,18 @@
   color: var(--accent);
   font-family: var(--font-ui);
 }
+/* A remote branch is told by a solid dot in front of its name. The word `remote` was a
+   right-aligned box every row paid width for (it sat between the name and the row's
+   icons, and a long name broke around it), while a dot is 6px of the row's own quiet
+   ink and asks nothing of the row's width. */
+.sidebar-project-context-menu-branch-dot {
+  display: inline-block;
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
 .sidebar-project-context-menu-branch-tag {
   /* The tag is a word (`remote`, `worktree`, a count) and it is never the part
      that gives way: the panel grows to its longest row, so a tag is shown whole.
