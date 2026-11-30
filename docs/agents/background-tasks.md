@@ -112,23 +112,31 @@ as our `OPERATION_FAILED` — the panel would lie about who refused.
 title, behind the subagent counts. It wears that row's own pill class (`.app-topbar-subagents`,
 the class the counts wear), so it is one control of the same shape and size as its neighbours,
 and the card it opens hangs under it for the same reason the Agents card hangs under the counts.
-Its head glyph breathes green while a task runs, turns warning when the newest news is a task that
-failed and is unread, and lies dim when nothing runs. **The plate is the card's, not the state's:**
+Its head glyph breathes green **only while a task runs**: it lies dim when nothing runs and all is
+seen, and keeps that same still head when nothing runs and a failure is unread — the pulse is the
+app's promise that work is arriving, and a finished task has nothing arriving. The unread failure
+is said by the head's **ink** (`.has-failed` → warning), never by a mark of its own: a ⚠ beside a
+task glyph already painted warning is the same news twice in a 30px chip, and it was the second
+half of the report "the icon is breathing at 0 with a warning".
+**The plate is the card's, not the state's:**
 the chip fills itself (`.is-open`) only while its card is up, like the row's other chips, and only
 the pointer washes it (the shared pill's hover). A chip that filled itself because work was running
 read as pressed — highlighted — before it was ever clicked, and the number is the row's own ink:
-the state lives in the head, in the number, and in the warning triangle of an unread failure.
-It is a glyph and a number, never a word:
+the state lives in the head and in the number.
+It is a glyph, and a number **only above zero**, and never a word:
 the row's other counts (the subagents) carry no word of their own, and a word is the first thing
 that runs out of width at a narrow window — the card's name lives in the tooltip and the accessible
 label, in every language. The numbers are the extension's own,
-streamed (see the running feed below): a chip with no entry in the index shows a plain zero and
-wears no marks, because a badge the app cannot back up is a claim.
+streamed (see the running feed below): a chip with no entry in the index is a bare glyph with no
+number and no marks, because a badge the app cannot back up is a claim — and a pinned `0` is the
+app claiming "nothing", which is the news it hides the chip for.
 
 **No news, no chip — and the news is the *project's*.** `AppShell` renders the control only when
 there is a running task or an unacknowledged failure to show (`bgTasksHasNews`), or while the card
 it opens is open — a card always keeps the control it hangs under. A chip that sits at `0` on every
-conversation is a badge that says "nothing" in the row that only carries news.
+conversation is a badge that says "nothing" in the row that only carries news. A finished run whose
+failure is still unread keeps the chip, as a still warning glyph with no number: the news is the
+failure, not the count.
 
 **The chip's number is the sum of the folder the header is showing**, with the selected
 conversation's own entry as the fallback: `bgTasksRunning.projectCounts(visibleProjectCwd)`
@@ -201,7 +209,10 @@ detail head; the bar's title is the section's word, never the wall of text.
 Both reports about this card are geometry, and `e2e/background-tasks-card.mjs` measures them in a
 browser with the app's real CSS, the real chip, the real card, the shell's own placement and the
 panel's own client (the harness serves `/api/background-tasks*`): a closed chip has no wash at all
-with two tasks running and a failure unread; an open one wears the plate; the card is a box with
+with two tasks running and a failure unread, and its head pulses; the second chip the fixture
+renders in the finished state (`running=0`, a failure unread) has `animation-name: none` on its
+head, no number and no warning glyph, and its head is warning ink; an open one wears the plate; the
+card is a box with
 its head, its filters and real rows inside it, capped to the viewport and floored at the monitor's
 height; a task's page keeps that box with its rows and log tail inside; the same box is centred
 under the header on a phone and stays on the screen; and with the two rules that caused the empty
@@ -414,5 +425,5 @@ is present, so a checkout without the package reports a skip rather than a failu
 | `lib/task-completion-server.test.mjs` | the announcer: every channel of one finished run, nothing for an aborted, failed, stale or unnameable run, **a finished background task popping nothing** (kept, quiet window, the wake-up turn's end as the announced end, the merged span), the run that started a task never announced on its own end, the quiet window as a real timer, the cap, the kept notice dropped with a released conversation, one notice per window where background work produces the runs, and `sent.push` answering for the push service (`PushDelivery`) |
 | `app/api/background-tasks/route.test.mjs` | the HTTP gate: required ids, the four actions, the byte window, 409 with the extension's code |
 | `app/api/background-tasks/running/route.test.mjs` | the running snapshot is the index and nothing more; the stream's frames are the whole map, and an aborted request stops receiving |
-| `components/BackgroundTasksPanel.test.mjs` | the rendered chip and card: the row's pill and its states (a glyph and a number, no word; a plate only while the card is open, and no accent wash for running work), the dialog and its names, the head's Stop-all icon in front of Refresh and its confirm strip, the two pages and the back control, the pages clipping to their boxes (the list page in flow, the detail page covering), the floor the card keeps, the failed row's warning triangle, the CSS classes and the Agents-card height, the header wiring, the composer and sidebar running wiring, the notification gate, the hook's cleanup |
+| `components/BackgroundTasksPanel.test.mjs` | the rendered chip and card: the row's pill and its states (a glyph, a number only above zero, no word and no warning glyph of its own; a plate only while the card is open, and no accent wash for running work; `.has-failed` names ink and never an animation), the dialog and its names, the head's Stop-all icon in front of Refresh and its confirm strip, the two pages and the back control, the pages clipping to their boxes (the list page in flow, the detail page covering), the floor the card keeps, the failed row's warning triangle, the CSS classes and the Agents-card height, the header wiring, the composer and sidebar running wiring, the notification gate, the hook's cleanup |
 | `e2e/background-tasks-card.mjs` | the chip and the card measured in a browser, in dark: no plate on a closed chip, the plate on the open one; the card a box (floor, viewport cap, the shell's width) with its head, filters, rows, detail rows and log tail inside; a task's page at the same height with the back control in the corner; the box centred on a phone; the empty conversation a box that says so; and the old rules put back, collapsing to a strip |

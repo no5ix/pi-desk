@@ -3,12 +3,19 @@
 // The Background Tasks control in the title row, beside the subagent counts
 // (components/AppShell.tsx). It wears the row's own pill — the class the subagent counts wear —
 // because it is the same kind of control in the same row: a count of work that opens a card under
-// itself, at the same size. The glyph and the number are the whole control: the row already says
-// what it counts (the subagent counts beside it carry no word either), and the title names it in
-// every language. Its states add only what the row's pill does not say: the head glyph breathes
-// green while a task runs, turns warning when the newest news is a task that failed, and lies dim
-// when nothing runs and all is seen. The numbers are the extension's own counts, streamed by the
-// extensions themselves (hooks/useBackgroundTasksRunning.ts); the control adds nothing.
+// itself, at the same size. The glyph is the whole control and a number joins it only above zero:
+// the row already says what it counts (the subagent counts beside it carry no word either), and a
+// `0` is the news that nothing is running, which is exactly when the shell stops showing the chip.
+// The title names the card in every language.
+//
+// The states add only what the row's pill does not say: the head glyph breathes green while a task
+// runs and lies still when none does. The pulse is the app's promise that work is arriving, so an
+// idle head never moves — not even for an unread failure; a finished task has nothing arriving.
+// Its ink turns warning for that failure, and that ink is the whole failure signal: a ⚠ beside a
+// task glyph already painted warning is the same news twice in a 30px chip.
+//
+// The numbers are the extension's own counts, streamed by the extensions themselves
+// (hooks/useBackgroundTasksRunning.ts); the control adds nothing.
 
 import { forwardRef } from "react";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
@@ -54,8 +61,9 @@ export const TopbarBackgroundTasksButton = forwardRef<HTMLButtonElement, Props>(
         <span className="bg-tasks-head-mark">
           <BackgroundTasksIcon size={13.5} strokeWidth={2.1} />
         </span>
-        <span className="bg-tasks-chip-count">{running}</span>
-        {unseenFailed > 0 && <span className="bg-tasks-chip-mark" aria-hidden="true">⚠</span>}
+        {/* Only a number that is not zero is a count of work. The chip's own gate hides it at
+            zero, and a chat whose extension is silent reaches the same place: the glyph alone. */}
+        {running > 0 && <span className="bg-tasks-chip-count">{running}</span>}
       </button>
     );
   },

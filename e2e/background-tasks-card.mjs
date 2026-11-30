@@ -280,9 +280,11 @@ try {
       open: chip.classList.contains("is-open"),
       chipColor: getComputedStyle(chip).color,
       headColor: getComputedStyle(chip.querySelector(".bg-tasks-head-mark")).color,
-      markColor: chip.querySelector(".bg-tasks-chip-mark")
-        ? getComputedStyle(chip.querySelector(".bg-tasks-chip-mark")).color : null,
-      countColor: getComputedStyle(chip.querySelector(".bg-tasks-chip-count")).color,
+      headAnimation: getComputedStyle(chip.querySelector(".bg-tasks-head-mark")).animationName,
+      mark: Boolean(chip.querySelector(".bg-tasks-chip-mark")),
+      countText: chip.querySelector(".bg-tasks-chip-count")?.textContent ?? null,
+      countColor: chip.querySelector(".bg-tasks-chip-count")
+        ? getComputedStyle(chip.querySelector(".bg-tasks-chip-count")).color : null,
       accent: probeColor("--accent"),
       success: probeColor("--success"),
       warning: probeColor("--warning"),
@@ -296,12 +298,44 @@ try {
   check("closed, the number is the row's ink: the state is in the head, not in the pill",
     closedChip.countColor === closedChip.chipColor && closedChip.countColor === closedChip.muted
     && closedChip.countColor !== closedChip.accent, closedChip);
-  check("closed, the head says what is happening: green breathes, the failure marks in warning",
-    closedChip.headColor === closedChip.warning && closedChip.markColor === closedChip.warning
-    && closedChip.warning !== closedChip.accent, closedChip);
+  check("closed, the head says what is happening: warning ink, and it pulses while work runs",
+    closedChip.headColor === closedChip.warning && closedChip.warning !== closedChip.accent
+    && closedChip.headAnimation !== "none", closedChip);
+  check("closed, the chip carries no warning glyph of its own: the head's ink is the failure",
+    !closedChip.mark && closedChip.countText === "2", closedChip);
+
+  // The reported state: every task finished, one failed unread. Nothing is arriving, so the head
+  // must be still; the count is zero, so the number is gone; the failure is ink, not a glyph.
+  const idleChip = await page.evaluate(() => {
+    const chip = document.querySelector("[data-idle-chip-host] [data-background-tasks-button]");
+    const probeColor = (token) => {
+      const probe = document.createElement("span");
+      probe.style.color = `var(${token})`;
+      probe.style.display = "none";
+      document.body.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    };
+    return {
+      idle: chip.classList.contains("is-idle"),
+      failed: chip.classList.contains("has-failed"),
+      headColor: getComputedStyle(chip.querySelector(".bg-tasks-head-mark")).color,
+      headAnimation: getComputedStyle(chip.querySelector(".bg-tasks-head-mark")).animationName,
+      count: chip.querySelector(".bg-tasks-chip-count")?.textContent ?? null,
+      mark: Boolean(chip.querySelector(".bg-tasks-chip-mark")),
+      warning: probeColor("--warning"),
+    };
+  });
+  check("a finished run: the head is still, not breathing",
+    idleChip.idle && idleChip.headAnimation === "none", idleChip);
+  check("a finished run shows no zero, and no warning glyph",
+    idleChip.count === null && !idleChip.mark, idleChip);
+  check("a finished run's unread failure is still said, in the head's warning ink",
+    idleChip.failed && idleChip.headColor === idleChip.warning, idleChip);
 
   // --- 2. The card: a box with the monitor in it.
-  await page.locator("[data-background-tasks-button]").click();
+  await page.locator("[data-background-tasks-button]").first().click();
   await page.waitForSelector("[data-background-tasks-panel] .bg-tasks-row", { timeout: 5_000 });
   await page.waitForTimeout(150);
   let m = await page.evaluate(MEASURE);
@@ -386,7 +420,7 @@ try {
   // --- 6. Closing puts the plate back on the chip and the card away.
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.waitForTimeout(120);
-  await page.locator("[data-background-tasks-button]").click();
+  await page.locator("[data-background-tasks-button]").first().click();
   await page.waitForTimeout(400);
   const afterClose = await page.evaluate(() => {
     const chip = document.querySelector("[data-background-tasks-button]");
@@ -405,7 +439,7 @@ try {
   await idle.addStyleTag({ content: ":root { --dur-fast: 0ms; --dur-base: 0ms; }" });
   await idle.evaluate(DARK);
   await idle.waitForSelector("[data-background-tasks-button]");
-  await idle.locator("[data-background-tasks-button]").click();
+  await idle.locator("[data-background-tasks-button]").first().click();
   await idle.waitForSelector("[data-background-tasks-panel] .bg-tasks-empty", { timeout: 5_000 });
   await idle.waitForTimeout(150);
   const idleM = await idle.evaluate(MEASURE);

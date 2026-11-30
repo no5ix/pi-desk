@@ -19822,17 +19822,21 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   }
   /* The head that breathes stops breathing; it stays green, and says nothing by pulsing. */
   .bg-tasks-chip .bg-tasks-head-mark,
-  .bg-tasks-chip.has-failed .bg-tasks-head-mark,
   .session-item-bg-tasks {
     animation: none;
   }
 }
 
-/* The chip is a title-row pill: the subagents chip's shape, and its states in the head — which
-   breathes green while a task runs, turns warning when the newest news is a task that failed, and
-   lies dim when nothing runs and all is seen (the app's one running-head motion, shared with
-   components/AgentRunningIcon.tsx). Green is "working", warning is "the newest news is a task
-   that failed", dim is "nothing is running and all is seen".
+/* The chip is a title-row pill: the subagents chip's shape, and its states in the head — the one
+   moving part of the row. It breathes green while a task runs, lies dim when nothing runs and all
+   is seen, and keeps the same still head when nothing runs and a failure is unread (the app's one
+   running-head motion, shared with components/AgentRunningIcon.tsx). Green is "working", warning
+   is "the newest news is a task that failed", dim is "nothing is running and all is seen".
+
+   The pulse belongs to `.is-running` alone. The movement is the app's promise that work is
+   arriving, so a head with nothing running pulsing was the report: three tasks had finished, the
+   count had gone, and the glyph kept breathing failure in warning next to the number zero. The
+   failure says itself with ink, and the ink alone is enough in a 30px chip.
 
    The plate is the card's, not the state's: only the open chip fills itself (`.is-open`), as the
    row's other chips do while their card is up, and only the pointer washes it (the shared pill's
@@ -19860,13 +19864,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   animation: none;
 }
 .bg-tasks-chip.has-failed .bg-tasks-head-mark {
-  color: var(--warning);
-  animation: agent-run-pulse 1.6s var(--ease-native) infinite;
-}
-.bg-tasks-chip-mark {
-  font-size: var(--fs-micro);
-  line-height: 1;
-  /* The unread failure is its own warning, whatever the head is doing. */
+  /* Warning ink, and no animation of its own: `.is-idle` (above, same specificity, earlier) keeps
+     the head still when nothing runs, and a running task keeps the base pulse. */
   color: var(--warning);
 }
 .bg-tasks-chip-count {

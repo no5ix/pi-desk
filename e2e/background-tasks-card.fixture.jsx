@@ -19,6 +19,11 @@ import {
  * filled itself with the accent wash while work ran, so it read as pressed — highlighted —
  * before it was ever clicked.
  *
+ * The header renders two chips, because the two states are the two complaints: one with work
+ * running (`running=2`), and one where every task has finished and one of them failed unread
+ * (`running=0, unseenFailed=1`) — the state that left the glyph breathing next to a pinned `0`
+ * and a ⚠. The second sits under `[data-idle-chip-host]` and anchors no card.
+ *
  * e2e/background-tasks-card.mjs measures the real chip, the real card, the app's real CSS and
  * the shell's own placement. The task data is served by the harness's own HTTP server at
  * `/api/background-tasks*`, so the panel runs its real client: snapshot, detail, log window.
@@ -67,6 +72,17 @@ function Workbench() {
                 tasksOpen={open}
                 onToggle={() => setOpen((current) => !current)}
               />
+              {/* Everything finished, one failure unread: the state the user saw as a breathing
+                  glyph, a zero and a warning. It anchors no card. */}
+              <span data-idle-chip-host="">
+                <TopbarBackgroundTasksButton
+                  running={0}
+                  unseenFailed={1}
+                  title={t("backgroundTasks.title")}
+                  tasksOpen={false}
+                  onToggle={() => {}}
+                />
+              </span>
             </span>
           </div>
         </div>

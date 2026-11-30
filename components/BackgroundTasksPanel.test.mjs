@@ -70,38 +70,43 @@ test("the header's button is one control that names what it opens, and says it i
   assert.equal(/title="([^"]*)"/.exec(html)?.[1], label);
 });
 
-test("the chip wears the extension's numbers, and nothing is worn when there is nothing to report", () => {
+test("the chip wears a number only above zero, and never a mark of its own", () => {
   const bare = renderButton({});
-  // The count is always the number the extension reported for this conversation; a conversation
-  // with nothing running reports zero, and the chip shows zero with no busy tint and no warning.
-  assert.match(bare, /class="bg-tasks-chip-count">0</);
+  // The count is the number the extension reported. Zero is the news that nothing runs, which is
+  // the very news the chip's own gate hides the chip for; a chat whose extension is silent reaches
+  // the same markup. So a finished run is a plain dim glyph, not a pinned `0`.
+  assert.ok(!bare.includes("bg-tasks-chip-count"), "nothing running: no zero badge");
   // The chip is a glyph and a number, never a sentence. Its row carries the project, the branch,
   // the subagent counts and the clock, and the counts there wear no word of their own; the word is
   // what runs out first at a narrow window. The card's name is in the tooltip and the label.
   assert.ok(!bare.includes("bg-tasks-chip-label"), "the chip wears no word");
   assert.ok(!/>Tasks</.test(bare), "no 'Tasks' text in the chip");
   assert.ok(!bare.includes("is-running"), "an idle chip is not tinted as busy");
-  assert.ok(!bare.includes("has-failed"), "no unseen failure: no mark");
-  assert.ok(!bare.includes("bg-tasks-chip-mark"), "no unseen failure: no glyph");
+  assert.ok(!bare.includes("has-failed"), "no unseen failure: no warning ink");
   assert.ok(bare.includes("is-idle"), "the idle chip is the dim one");
 
   const running = renderButton({ running: 7 });
   assert.match(running, /class="bg-tasks-chip-count">7</);
   assert.match(running, /is-running/);
 
-  // A task that failed and was never read keeps its mark, in warning, until it is opened.
+  // A task that failed and was never read keeps its state: the `has-failed` class, whose warning
+  // head ink is the whole signal. The ⚠ that used to sit beside it is the same news twice in a
+  // 30px chip, and the user asked for it gone.
   const failed = renderButton({ unseenFailed: 2 });
   assert.match(failed, /has-failed/);
-  assert.match(failed, /class="bg-tasks-chip-mark"/);
+  assert.ok(!failed.includes("bg-tasks-chip-mark"), "the chip carries no warning glyph");
+  assert.ok(!failed.includes("bg-tasks-chip-count"), "a failure with nothing running shows no zero");
+  assert.ok(failed.includes("is-idle"), "and it is still the still, idle head");
 });
 
 test("a chip with nothing to report says nothing: no entry in the index, no marks", () => {
   // The numbers come from the extensions' own frames, per conversation. A conversation the
-  // extension is not answering for has no entry, so the chip shows the plain zero and no marks:
-  // a badge the app cannot back up is a claim, and the app never makes one.
+  // extension is not answering for has no entry, so the chip is a bare glyph with no marks and no
+  // number: a badge the app cannot back up is a claim, and the app never makes one.
   const html = renderButton({ running: 0, unseenFailed: 0 });
   assert.ok(!html.includes("has-failed"));
   assert.ok(!html.includes("is-running"));
+  assert.ok(!html.includes("bg-tasks-chip-count"));
   assert.match(/aria-label="([^"]*)"/.exec(html)?.[1] ?? "", /^Background Tasks$/);
 });
 
@@ -299,7 +304,8 @@ test("the chip's plate is the card's, and the card's box is built by the page in
     "a running task paints no plate on the chip");
   assert.ok(!/\.bg-tasks-chip\.is-running[^{]*\{[^}]*color: var\(--accent\)/.test(rules),
     "a running task paints no accent ink on the chip");
-  assert.match(rules, /\.bg-tasks-chip-mark \{[^}]*color: var\(--warning\);/, "the unread failure is warning ink");
+  assert.match(rules, /\.bg-tasks-chip\.has-failed \.bg-tasks-head-mark \{[^}]*color: var\(--warning\);/, "the unread failure is the head's warning ink");
+  assert.ok(!css.includes(".bg-tasks-chip-mark"), "the sheet has no dead chip warning glyph");
   // The box: the list page is the only page in flow, so the card's height is the task list's, and
   // the floor is the card's own. Both pages out of flow and the floor at zero left an empty
   // rectangle — a 500px strip of menu surface.
@@ -350,12 +356,18 @@ test("a running task's glyph breathes: the header's chip and the sidebar's row",
   assert.ok(!/animation: subagents-breathe/.test(css), "nothing animates a keyframe the sheet never defines");
   assert.match(rules, /\.bg-tasks-chip \.bg-tasks-head-mark \{[^}]*animation: agent-run-pulse 1\.6s var\(--ease-native\) infinite;/,
     "the conversation header's task glyph breathes while a task runs");
-  assert.match(rules, /\.bg-tasks-chip\.has-failed \.bg-tasks-head-mark \{[^}]*animation: agent-run-pulse 1\.6s var\(--ease-native\) infinite;/);
   assert.match(rules, /\.bg-tasks-chip\.is-idle \.bg-tasks-head-mark \{[^}]*animation: none;/, "nothing running: nothing breathes");
+  // The pulse is the promise that work is arriving, so a failure with nothing running must not
+  // keep it. `has-failed` names ink only; the moment it carried `animation` again, a finished run
+  // breathed warning next to a zero badge.
+  assert.ok(!/\.bg-tasks-chip\.has-failed \.bg-tasks-head-mark \{[^}]*animation/.test(rules),
+    "an unread failure paints warning, it never pulses by itself");
   assert.match(rules, /\.session-item-bg-tasks \{[^}]*animation: agent-run-pulse 1\.6s var\(--ease-native\) infinite;/,
     "the session row's mark breathes with it");
   assert.match(rules, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.bg-tasks-chip \.bg-tasks-head-mark,[\s\S]*?\.session-item-bg-tasks \{[^}]*animation: none;/,
     "a reduced-motion user gets green, not movement");
+  // The sidebar's row marks one conversation whose extension reports running work, so its breath
+  // is already the running state; the header chip is the one that had to learn the difference.
 });
 
 test("a finished background task leaves no card in the chat", () => {
@@ -399,7 +411,8 @@ test("a failed task's row wears a warning triangle, and each page is the box tha
   const source = read("./BackgroundTasksPanel.tsx");
   const css = read("../app/native-theme.css");
   // A bare exclamation at 11px is a line and a dot of unknown weight. This is the one mark in the
-  // row that says "look at this one", and it is the same ⚠ the chip's mark and the header's row use.
+  // row that says "look at this one", and it is the same ⚠ the header's subagent counts wear. The
+  // tasks chip has no mark of its own: its head is already warning ink.
   const failed = /if \(status === "failed"\) \{([\s\S]*?)\n  \}/.exec(source)?.[1] ?? "";
   assert.match(failed, /M10\.3 4\.1/, "the failed glyph is a triangle");
   assert.ok(!/bg-tasks-status[\s\S]{0,400}<path d="M12 7v6" \/>/.test(source), "no bare exclamation mark");
