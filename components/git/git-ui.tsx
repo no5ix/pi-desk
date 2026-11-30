@@ -290,7 +290,7 @@ export function GitTabs<T extends string>({
 }: {
   value: T;
   onChange: (value: T) => void;
-  items: Array<{ id: T; label: string; badge?: number; title?: string }>;
+  items: Array<{ id: T; label: string; badge?: number; title?: string; icon?: ReactNode }>;
   ariaLabel: string;
   className?: string;
 }) {
@@ -302,15 +302,88 @@ export function GitTabs<T extends string>({
           type="button"
           role="tab"
           aria-selected={value === item.id}
-          className={`git-tab${value === item.id ? " is-active" : ""}`}
+          className={`git-tab${value === item.id ? " is-active" : ""}${item.icon ? " is-icon" : ""}`}
           title={item.title ?? item.label}
+          aria-label={item.label}
           onClick={() => onChange(item.id)}
         >
-          {item.label}
+          {/* An icon row carries no words: the glyph is the row, and the label lives in
+              the tooltip and the accessible name. */}
+          {item.icon ? item.icon : item.label}
           {item.badge ? <span className="git-tab-badge">{item.badge}</span> : null}
         </button>
       ))}
     </div>
+  );
+}
+
+/* The glyphs the panel's tab rows wear. One box (16), one stroke (1.3), currentColor —
+   the same drawing as the panel's icon buttons, so a tab and a button in the same row
+   are cut from one sheet. */
+const TAB_ICON = {
+  width: 14,
+  height: 14,
+  viewBox: "0 0 16 16",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.3,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+  "aria-hidden": true,
+};
+
+/** The commit graph: the log's rows. */
+export function GitLogIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <circle cx="3.1" cy="3.6" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="3.1" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="3.1" cy="12.4" r="1.15" fill="currentColor" stroke="none" />
+      <path d="M6.2 3.6h7.4M6.2 8h7.4M6.2 12.4h7.4" />
+    </svg>
+  );
+}
+
+/** One commit: the dot on the line. */
+export function GitCommitIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <circle cx="8" cy="8" r="2.5" />
+      <path d="M1.6 8h3.9M10.5 8h3.9" />
+    </svg>
+  );
+}
+
+/** The branch tree. */
+export function GitBranchIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <circle cx="4.6" cy="3.6" r="1.9" />
+      <circle cx="4.6" cy="12.4" r="1.9" />
+      <circle cx="11.6" cy="6.4" r="1.9" />
+      <path d="M4.6 5.5v5" />
+      <path d="M11.6 8.4c0 2.2-2.1 3-4.3 3.3" />
+    </svg>
+  );
+}
+
+/** The Shelf — a stash: the box that holds the work away. */
+export function GitShelfIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <path d="M2.2 4.8h11.6v8.2H2.2z" />
+      <path d="M2.2 4.8l2-2.4h7.6l2 2.4M8 7.2v3.6" />
+    </svg>
+  );
+}
+
+/** The Idea Shelf — a patch on disk: the sheet with a corner. */
+export function GitIdeaShelfIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <path d="M4 1.9h5l3.2 3.2v9H4z" />
+      <path d="M9 2v3.2h3.2M6.2 8.6h4.2M6.2 11.2h4.2" />
+    </svg>
   );
 }
 

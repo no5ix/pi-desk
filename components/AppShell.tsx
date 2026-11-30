@@ -5772,9 +5772,10 @@ export function AppShell() {
           )}
           {panelFolder && (
             // The Git view's way in: the strip's button, in the row of the panel's
-            // views and straight after the file list's toggle. It wears the number of
-            // changed files, because that number is the reason to open the view, and
-            // pressing it is the view's own on/off.
+            // views and straight after the file list's toggle. It wears no number — the
+            // working tree's count lives in the tooltip and in the view itself, and a
+            // mark over the glyph read as news the reader had to clear. Pressing it is
+            // the view's own on/off.
             <button
               type="button"
               className={`file-workbench-icon-button git-panel-toggle${gitPanelOpen ? " is-active" : ""}`}
@@ -5791,11 +5792,6 @@ export function AppShell() {
                 <path d="M6 7.25v9.5" />
                 <path d="M18 11.25c0 3.5-3 4.75-6 5.25" />
               </svg>
-              {changesCount > 0 ? (
-                <span className="git-panel-toggle-badge" data-count={changesCount} aria-hidden="true">
-                  {changesCount > 99 ? "99+" : changesCount}
-                </span>
-              ) : null}
             </button>
           )}
           {/* The right bar's one expand control: this row. The Git view's header has

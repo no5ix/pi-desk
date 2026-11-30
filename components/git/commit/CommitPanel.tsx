@@ -6,11 +6,14 @@ import type { IdeaShelfEntry, ShelveEntry, WorkingTreeFile } from "@/lib/git/typ
 import { gitCommand, useGitMutation, useGitQuery, type GitTarget } from "../git-api";
 import {
   GitCheckbox,
+  GitCommitIcon,
   GitDialog,
   GitErrorLine,
+  GitIdeaShelfIcon,
   GitIconButton,
   GitMenu,
   GitRowMenuButton,
+  GitShelfIcon,
   GitState,
   GitTabs,
   GitTextInput,
@@ -74,9 +77,9 @@ export function CommitPanel({
           onChange={setTab}
           ariaLabel={t("git.commitTitle")}
           items={[
-            { id: "commit", label: t("git.tabCommit") },
-            { id: "shelf", label: t("git.tabShelf") },
-            { id: "idea", label: t("git.tabIdeaShelf") },
+            { id: "commit", label: t("git.tabCommit"), icon: <GitCommitIcon /> },
+            { id: "shelf", label: t("git.tabShelf"), icon: <GitShelfIcon /> },
+            { id: "idea", label: t("git.tabIdeaShelf"), icon: <GitIdeaShelfIcon /> },
           ]}
         />
       </div>
@@ -329,7 +332,7 @@ function CommitTab({
           }}
           disabled={Boolean(busy) || files.length === 0}
         >
-          <ShelveIcon />
+          <GitShelfIcon />
         </GitIconButton>
         <GitIconButton
           label={t("git.rollbackSelected")}
@@ -620,7 +623,7 @@ function ShelfTab({
           onClick={() => void act(t("git.shelve"), "shelveChanges", { message: `${t("git.shelve")}: ${formatFullTime(new Date().toISOString())}` })}
           disabled={Boolean(busy)}
         >
-          <ShelveIcon />
+          <GitShelfIcon />
         </GitIconButton>
       </div>
       <GitErrorLine error={error} />
@@ -826,14 +829,6 @@ function UnstageAllIcon() {
   return (
     <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
       <path d="M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function ShelveIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path d="M2.4 4.6h11.2v8.2H2.4zM2.4 4.6l2-2.2h7.2l2 2.2" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
     </svg>
   );
 }

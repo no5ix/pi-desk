@@ -16449,6 +16449,20 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text);
 }
 
+/* A tab row of glyphs: the Git panel's tab rows carry no words, so each tab is the
+   square its icon buttons already are — the glyph centred, the label in the tooltip
+   and in the accessible name. */
+.git-tab.is-icon {
+  flex: 0 0 auto;
+  width: var(--panel-header-control-h);
+  padding: 0;
+  justify-content: center;
+}
+
+.git-tab.is-icon > svg {
+  display: block;
+}
+
 .git-tab-badge,
 .git-badge {
   min-width: 15px;
@@ -17039,14 +17053,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
-/* The tree's own mark for the same ref: the row the panel is reading. The log's row
- * carries the accent stripe because it sits in a grid of identical rows; a branch row
- * already wears its own ink and weight, and the stripe on its left edge read as a
- * selection the reader never made (and stood on top of the tree's indent rail). */
-.git-branch-row.is-located {
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-selected));
-}
-
+/* The tree's own mark for the same ref: the row the panel is reading, in ink and
+ * weight only. A plate behind a branch row read as a selection the reader never
+ * made — the branch tree keeps its rows flat, and `Locate` moves the commits panel,
+ * not the tree's selection. */
 .git-branch-row.is-located .sidebar-project-context-menu-branch-name {
   color: var(--text);
   font-weight: 600;
@@ -17990,30 +18000,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   top: 8.5px;
 }
 
-/* The strip's Git button carries the count the panel is about: the files the
-   working tree changed. A reader opens the panel from that number, not from the
-   glyph, so it hangs off the corner the button already has. */
-.git-panel-toggle {
-  position: relative;
-}
-
-.git-panel-toggle-badge {
-  position: absolute;
-  top: 0;
-  right: 0;
-  min-width: 13px;
-  height: 13px;
-  padding: 0 3px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--bg-panel);
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  line-height: 13px;
-  text-align: center;
-  pointer-events: none;
-}
-
 /* A finger on the toolbar's state row: its actions are taps, not hovers. */
 @media (pointer: coarse) {
   .file-editor-status .file-viewer-mode-button {
@@ -18405,41 +18391,13 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   transition: opacity var(--dur-fast) var(--ease-native);
 }
 
-/* The Git tab's changed-file count. The number, not the glyph, is what decides
-   opening the view, so it rides in the tab's own row beside the label — the same
-   ink as the count on the strip's glyph, sized to sit on a text baseline. */
 /* The Git view's way in, in the strip's row of panel views: the file list's toggle
    first, this button straight after it (`order: -1` is that row's first place, and the
-   DOM order keeps it behind the toggle). */
+   DOM order keeps it behind the toggle). It wears no number: the count is the view's
+   own news, said in the tooltip and inside the view, never as a mark over the glyph. */
 .right-panel-tab-strip > .git-panel-toggle {
   order: -1;
   position: relative;
-}
-
-/* The changed-file count, on the button that opens the view that lists them. The tab
-   badge is a row's inline pill; this one sits over the glyph's corner, so it reads as
-   a mark on the control and never widens the strip's row. */
-.git-panel-toggle-badge {
-  position: absolute;
-  top: 1px;
-  right: 0px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--bg-panel);
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  line-height: 14px;
-  text-align: center;
-  pointer-events: none;
-}
-
-@media (max-width: 640px) {
-  .right-panel-tab-strip > .git-panel-toggle .git-panel-toggle-badge {
-    top: 3px;
-  }
 }
 
 .file-tab-badge {

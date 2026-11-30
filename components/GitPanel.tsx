@@ -12,7 +12,7 @@ import { BlameDialog, CompareDialog, ConflictDialog, PushDialog } from "./git/di
 import { fetchGitRepos, gitCommand, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitQuery, type GitRepoList, type GitTarget } from "./git/git-api";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
-import { GitIconButton, GitState, GitTabs, type Anchored } from "./git/git-ui";
+import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitState, GitTabs, type Anchored } from "./git/git-ui";
 
 /**
  * The right panel's Git view: Branchshift's two surfaces, in pi-desk's panel.
@@ -600,8 +600,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           }}
           ariaLabel={t("gitPanel.title")}
           items={[
-            { id: "log", label: t("git.tabLog") },
-            { id: "commit", label: t("git.tabCommit") },
+            { id: "log", label: t("git.tabLog"), icon: <GitLogIcon /> },
+            { id: "commit", label: t("git.tabCommit"), icon: <GitCommitIcon /> },
           ]}
         />
 
@@ -657,8 +657,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   onChange={setNarrowView}
                   ariaLabel={t("git.tabLog")}
                   items={[
-                    { id: "branches", label: t("git.branchesTitle") },
-                    { id: "log", label: t("git.logTitle") },
+                    { id: "branches", label: t("git.branchesTitle"), icon: <GitBranchIcon /> },
+                    { id: "log", label: t("git.logTitle"), icon: <GitLogIcon /> },
                   ]}
                 />
                 {narrowView === "branches" ? (

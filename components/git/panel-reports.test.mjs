@@ -57,7 +57,8 @@ await test("4. the tab is Stash, in all three languages", () => {
     ["The stash is empty.", "贮藏是空的。", "貯藏是空的。"],
     "and the shelf's own words follow the tab",
   );
-  assert.match(commitPanel, /\{ id: "shelf", label: t\("git\.tabShelf"\) \}/, "the tab is labelled from i18n");
+  assert.match(commitPanel, /\{ id: "shelf", label: t\("git\.tabShelf"\), icon: <GitShelfIcon \/> \}/,
+    "the tab is labelled from i18n, and wears a glyph in the row");
 });
 
 await test("6. a row's right click opens the row’s own menu", () => {

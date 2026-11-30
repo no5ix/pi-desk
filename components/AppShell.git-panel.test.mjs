@@ -51,8 +51,8 @@ test("the Git view has one way in: the strip's button after the file list's togg
     "the button says when the view is on screen");
   assert.match(appShell, /onClick=\{handleGitPanelToggle\}[\s\S]{0,200}aria-pressed=\{gitPanelOpen\}[\s\S]{0,40}aria-controls="git-panel"/,
     "it is the view's own on/off, and it points at the view");
-  assert.match(appShell, /className="git-panel-toggle-badge" data-count=\{changesCount\} aria-hidden="true"/,
-    "the button wears the number of files the working tree changed");
+  assert.doesNotMatch(appShell, /git-panel-toggle-badge/,
+    "the button wears no badge: the working tree's count is the view's news, not a mark over the glyph");
   assert.match(appShell, /gitPanelTitle = translate\(gitPanelOpen \? "gitPanel\.hide" : "gitPanel\.show"\)/,
     "and its label is the words for what pressing it does");
   const panelTabsStart = appShell.indexOf("const panelTabs: Tab[] = useMemo(");
@@ -199,8 +199,18 @@ test("nothing reads git on a timer, and the live refresh is the stream's", () =>
     ["CommitDetail.tsx", detail],
     ["CommitPanel.tsx", commit],
   ]) {
-    assert.doesNotMatch(source, /setInterval|setTimeout|requestAnimationFrame/, `${name} runs no timer`);
+    // The rule is the *read*: nothing asks git on a repeating timer. A one-shot timer
+    // that hands back a transient mark (the `Locate` mark, the `Locate` notice) is not
+    // a read, so the check names what it is about — a repeating timer, and any timer
+    // whose body reaches for git.
+    assert.doesNotMatch(source, /setInterval\(|requestAnimationFrame\(/, `${name} runs no repeating timer`);
+    for (const call of source.match(/setTimeout\([^)]*\)/g) ?? []) {
+      assert.doesNotMatch(call, /gitCommand|useGitQuery|\brun\(|refresh\(|requestRef|loadMore/,
+        `${name}: ${call} is a git read on a timer, not a mark handed back`);
+    }
   }
+  assert.match(log, /setTimeout\(\(\) => setLocated\(null\), LOCATE_MARK_MS\)[\s\S]{0,40}clearTimeout\(timer\)/,
+    "the only LogPanel timers are the `Locate` mark and notice, and both are released with their effect");
   assert.match(api, /openSharedEventStream<GitEvent>\(\{/, "the watcher arrives as the server's own stream, shared by the tabs that show this repository");
   assert.match(api, /name: gitEventsStreamName\(target!\)/, "one stream per repository per browser: the panel's own reads compete with it for the browser's six HTTP/1.1 connections");
   assert.match(api, /eventNames: GIT_EVENT_NAMES/, "the server names its events (lib/git/events.ts) and the client listens for those names — a listener for a name the server never sends leaves the panel silent");

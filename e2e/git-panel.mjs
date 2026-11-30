@@ -110,7 +110,7 @@ async function panel(label, { width, height, touch, theme = "light" }) {
 
   // ─── the button that opens the view, in the panel's header row ───
   // One control per view: the Git view opens from the strip's button, straight after
-  // the file list's toggle, and that button wears the changed-file count. It is not a
+  // the file list's toggle, and that button is a glyph with no count on it. It is not a
   // tab of the bar, so the bar lists the documents and the Git view never sits beside
   // a file as a peer that has to be closed.
   const git = await box(page, ".right-panel-tab-strip .git-panel-toggle");
@@ -122,10 +122,8 @@ async function panel(label, { width, height, touch, theme = "light" }) {
     `${label}: the Git button is after the file list's toggle (tree x=${tree.x}, git x=${git.x})`);
   assert.equal(await page.locator(".right-panel-tab-strip .file-tab--git").count(), 0,
     `${label}: the Git view is not a tab of the bar`);
-  const badge = await box(page, ".right-panel-tab-strip .git-panel-toggle .git-panel-toggle-badge");
-  assert.ok(badge.w > 0 && badge.h > 0, `${label}: the button wears the changed-file count (${badge.w}×${badge.h})`);
-  assert.ok(badge.x + badge.w <= git.x + git.w + 1 && badge.y >= strip.y - 1,
-    `${label}: the count sits on the button, inside the header row (badge x=${Math.round(badge.x)}, y=${Math.round(badge.y)})`);
+  assert.equal(await page.locator(".right-panel-tab-strip .git-panel-toggle .git-panel-toggle-badge").count(), 0,
+    `${label}: the button wears no badge — the count is the view's news, not a mark over the glyph`);
   assert.equal(await page.getAttribute(".right-panel-tab-strip .git-panel-toggle", "aria-controls"), "git-panel",
     `${label}: the button names the view it opens`);
   if (touch) await touchPlates(page, label, [".right-panel-tab-strip .git-panel-toggle", ".right-panel-tab-strip .file-tree-toggle"]);
@@ -323,7 +321,8 @@ async function panel(label, { width, height, touch, theme = "light" }) {
 
 
   // ─── the Commit tab: the working tree split, with the checkbox as the index ───
-  await page.locator('#git-panel .git-tabs .git-tab:has-text("Commit")').first().click();
+  // The tabs are glyphs: the label is the accessible name, never the row's text.
+  await page.locator('#git-panel .git-tabs .git-tab[aria-label="Commit"]').first().click();
   await page.waitForSelector("#git-panel .git-change-row");
   const groups = await page.locator("#git-panel .git-change-group-label").allInnerTexts();
   assert.ok(groups.length >= 2, `${label}: the working tree is split into its groups (${groups.join(" / ")})`);
