@@ -55,6 +55,21 @@ const LOG_FORMAT = [
   "%D", // refs
 ].join(FMT_FIELD_SEP);
 
+/**
+ * Every log read passes `--format=<LOG_FORMAT>` and `--decorate=full`.
+ *
+ * The decoration is read by `parseRefs`, and the **full refname** is the only thing
+ * that says what a name *is*: `%D`'s default short form prints a local
+ * `test-merge/test-merge-x` and a remote `origin/test-merge/test-merge-x` in the
+ * same shape, so the old guess-by-first-path-segment list called the local branch a
+ * remote one. That is the pair the commits list draws as one fact — a branch and its
+ * remote on one checkpoint is a single `origin & test-merge/test-merge-x` chip in
+ * the synced colour — and a misread type split it into two chips, the branch chip
+ * wearing the remote's dashed border.
+ */
+const LOG_FORMAT_ARGS = `--format=${LOG_FORMAT}${FMT_RECORD_SEP}`;
+const LOG_DECORATE_FULL = "--decorate=full";
+
 import { RefService } from "./refs/ref-service";
 import type { RepositoryPaths } from "./repo-registry";
 import { NativeShelfService } from "./shelf/native-shelf-service";
@@ -192,7 +207,7 @@ export class GitService {
     const oids = found.split("\n").filter((line) => /^[0-9a-f]{40}$/.test(line.trim())).map((line) => line.trim());
     const commits: CommitNode[] = [];
     for (const oid of oids.slice(0, 10)) {
-      const text = await this.execGit(["log", "-1", `--format=${LOG_FORMAT}${FMT_RECORD_SEP}`, oid]).catch(() => "");
+      const text = await this.execGit(["log", "-1", LOG_FORMAT_ARGS, LOG_DECORATE_FULL, oid]).catch(() => "");
       const parsed = parseLogOutput(text);
       if (parsed[0]) commits.push(parsed[0]);
     }
@@ -208,7 +223,8 @@ export class GitService {
 
     const args = [
       "log",
-      `--format=${LOG_FORMAT}${FMT_RECORD_SEP}`,
+      LOG_FORMAT_ARGS,
+      LOG_DECORATE_FULL,
       "--date-order",
     ];
 
@@ -1060,7 +1076,8 @@ export class GitService {
       // No upstream — all local commits are "ahead"
       const args = [
         "log",
-        `--format=${LOG_FORMAT}${FMT_RECORD_SEP}`,
+        LOG_FORMAT_ARGS,
+        LOG_DECORATE_FULL,
         branchName,
         "--max-count=50",
       ];
@@ -1069,7 +1086,8 @@ export class GitService {
     }
     const args = [
       "log",
-      `--format=${LOG_FORMAT}${FMT_RECORD_SEP}`,
+      LOG_FORMAT_ARGS,
+      LOG_DECORATE_FULL,
       `${upstream}..${branchName}`,
     ];
     const output = await this.execGit(args);
@@ -1942,59 +1960,127 @@ function parseLogOutput(output: string): CommitNode[] {
   return commits;
 }
 
+/**
+ * The `%D` field of a log row, as git prints it with `--decorate=full` (every log
+ * read in this service passes that flag):
+ *
+ *   `HEAD -> refs/heads/feat/x, tag: refs/tags/v1, refs/remotes/origin/feat/x, refs/heads/feat/x`
+ *
+ * The refname is what says what a name **is**: under `refs/heads/` is a local
+ * branch, under `refs/remotes/<remote>/` is that remote's branch, under
+ * `refs/tags/` is a tag, and `HEAD ->` names the branch the checkout sits on. That
+ * is what the commits list's pairing rule needs — a branch and its remote on one
+ * checkpoint is one fact, drawn as one `origin & feat/x` chip in the synced colour —
+ * and what `%D`'s default short form cannot answer: it prints a local
+ * `test-merge/test-merge-x` and a remote `origin/test-merge/test-merge-x` in the
+ * same shape, so the first-path-segment guess this parser used to run (`feat`,
+ * `test`, `chore`, …) called a local `test-merge/x` a remote branch and the pair
+ * drew two chips, the branch one wearing the remote's dashed border.
+ *
+ * The short form is still understood, for a caller that asks for it; a remote's
+ * `HEAD` marker (`refs/remotes/origin/HEAD`, short `origin/HEAD`) is skipped, since
+ * it marks where the remote points and is not a branch the reader can locate.
+ */
 function parseRefs(refsStr: string): RefInfo[] {
   if (!refsStr) {
     return [];
   }
   const refs: RefInfo[] = [];
-  const parts = refsStr.split(",").map((s) => s.trim());
+  const seen = new Set<string>();
+  const push = (type: RefInfo["type"], name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const key = `${type}:${trimmed}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push({ type, name: trimmed });
+  };
 
-  for (const part of parts) {
-    if (!part) {
+  for (const raw of refsStr.split(",").map((s) => s.trim())) {
+    if (!raw) {
       continue;
     }
-    if (part === "HEAD") {
-      refs.push({ type: "HEAD", name: "HEAD" });
-    } else if (part.startsWith("HEAD -> ")) {
-      refs.push({ type: "HEAD", name: "HEAD" });
-      refs.push({ type: "branch", name: part.replace("HEAD -> ", "") });
-    } else if (part.startsWith("tag: ")) {
-      refs.push({ type: "tag", name: part.replace("tag: ", "") });
-    } else if (part.includes("/")) {
-      // Distinguish remote branches from local branches with slashes (e.g. feat/xxx)
-      // Remote branches in %D format are prefixed with remote name (origin/, upstream/, etc.)
-      // Common pattern: if first segment before / is a short name (likely a remote), treat as remote
-      const firstSlash = part.indexOf("/");
-      const prefix = part.substring(0, firstSlash);
-      // Heuristic: remote names are typically short (origin, upstream, fork, etc.)
-      // Local branch names with / typically start with feat/, fix/, hotfix/, release/, etc.
-      const localPrefixes = [
-        "feat",
-        "fix",
-        "hotfix",
-        "release",
-        "bugfix",
-        "feature",
-        "chore",
-        "docs",
-        "refactor",
-        "test",
-        "ci",
-        "build",
-        "perf",
-        "style",
-        "revert",
-        "wip",
-        "dependabot",
-      ];
-      if (localPrefixes.includes(prefix.toLowerCase())) {
-        refs.push({ type: "branch", name: part });
-      } else {
-        refs.push({ type: "remote-branch", name: part });
-      }
-    } else {
-      refs.push({ type: "branch", name: part });
+    // A symref is printed as `<from> -> <to>`: `HEAD -> refs/heads/feat/x` is the
+    // checkout, `refs/remotes/origin/HEAD -> refs/remotes/origin/main` is a remote's
+    // default branch. Both are read for their **target**; the marker is not a ref of
+    // its own, and naming it as one put a phantom `origin/HEAD` chip on the row.
+    const arrow = raw.indexOf(" -> ");
+    const from = arrow >= 0 ? raw.slice(0, arrow).trim() : raw;
+    const target = arrow >= 0 ? raw.slice(arrow + 4).trim() : "";
+    if (from === "HEAD") {
+      push("HEAD", "HEAD");
+      const ref = refFromName(target);
+      if (ref) push(ref.type, ref.name);
+      continue;
     }
+    if (target && isRemoteHeadMarker(from)) {
+      const ref = refFromName(target);
+      if (ref) push(ref.type, ref.name);
+      continue;
+    }
+    const ref = refFromName(from);
+    if (ref) push(ref.type, ref.name);
   }
   return refs;
 }
+
+/** `refs/remotes/origin/HEAD` / `origin/HEAD` — a remote's default-branch marker. */
+function isRemoteHeadMarker(name: string): boolean {
+  return name.includes("/") && name.endsWith("/HEAD");
+}
+
+/**
+ * One decoration name → the ref it is, by its full refname; `null` for a namespace
+ * that is not a row's chip (notes, `refs/bisect/…`, the remote's `HEAD` marker).
+ */
+function refFromName(name: string): RefInfo | null {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  // git keeps the `tag: ` prefix in the full form too: `tag: refs/tags/v1`.
+  const tag = trimmed.startsWith("tag: ") ? trimmed.slice("tag: ".length).trim() : trimmed;
+  if (tag !== trimmed || tag.startsWith("refs/tags/")) {
+    return tag.startsWith("refs/tags/")
+      ? { type: "tag", name: tag.slice("refs/tags/".length) }
+      : { type: "tag", name: tag };
+  }
+  if (trimmed.startsWith("refs/heads/")) {
+    return { type: "branch", name: trimmed.slice("refs/heads/".length) };
+  }
+  if (trimmed.startsWith("refs/remotes/")) {
+    const short = trimmed.slice("refs/remotes/".length);
+    return isRemoteHeadMarker(short) || short === "HEAD" ? null : { type: "remote-branch", name: short };
+  }
+  if (trimmed.startsWith("refs/")) return null;
+  // Short form. The full form is what the panel asks for; this path only answers a
+  // caller that asks for `%D`'s default, where a name carries no namespace and a
+  // slash is ambiguous. The old list of local first segments (`feat`, `test`, …) is
+  // kept here and nowhere else: it is a guess, and the full refname makes it
+  // unnecessary. A short remote `HEAD` marker is skipped by the caller.
+  if (isRemoteHeadMarker(trimmed)) return null;
+  const slash = trimmed.indexOf("/");
+  if (slash > 0 && !SHORT_FORM_LOCAL_PREFIXES.has(trimmed.slice(0, slash).toLowerCase())) {
+    return { type: "remote-branch", name: trimmed };
+  }
+  return { type: "branch", name: trimmed };
+}
+
+/** First path segments that read as a local branch namespace in git's short form. */
+const SHORT_FORM_LOCAL_PREFIXES = new Set([
+  "feat",
+  "feature",
+  "fix",
+  "bugfix",
+  "hotfix",
+  "release",
+  "chore",
+  "docs",
+  "refactor",
+  "test",
+  "ci",
+  "build",
+  "perf",
+  "style",
+  "revert",
+  "wip",
+  "dependabot",
+]);
