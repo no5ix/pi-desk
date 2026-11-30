@@ -16475,10 +16475,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-width: 0;
 }
 
-/* The picker is a drop-list button, the app's shape (`--surface-muted` plate,
-   `--radius-md`, a chevron at the trailing edge — the same kit `.app-select-trigger`
-   wears), sized to this row's control height so it sits on the header's centre line with
-   the tabs and the icon buttons. No border: like every field of the Git view, the filled
+/* The picker is a drop-list button, the app's shape (`--surface-muted` plate, a chevron
+   at the trailing edge — the same kit `.app-select-trigger` wears), sized to this row's
+   control height so it sits on the header's centre line with the tabs and the icon
+   buttons. Its corners are `--radius-sm`, the Log and Commit strip's own radius: the
+   picker and the tab row beside it are two controls of one row, and two radii made them
+   read as two unrelated kits. No border: like every field of the Git view, the filled
    plate is the whole affordance, and a hairline around it in a header of glyph buttons
    drew a box where the fill already says "control". Its face carries the current
    project's name: the panel reads one checkout, and a bare glyph made the reader open the
@@ -16496,7 +16498,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   height: var(--panel-header-control-h);
   padding: 0 6px 0 7px;
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--surface-muted);
   color: var(--text);
   font: inherit;
