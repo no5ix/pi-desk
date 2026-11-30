@@ -506,23 +506,30 @@ function CommitTab({
             {picked.length ? t("git.selectedCount", { count: picked.length }) : t("git.selectedNone")}
           </span>
           <span className="git-toolbar-spacer" />
+          {/* The two presses are glyphs, not words. The commit page lives in the panel's
+              side column — 240px at the split's minimum — and "Commit and Push" / "Commit"
+              were two thirds of that row in type, so the count of selected files and the
+              words competed for the same 240px. The words stay where the reader aims: the
+              tooltip, and the accessible name. */}
           <button
             type="button"
-            className="git-inline-button"
+            className="git-inline-button is-icon"
             disabled={!canCommit}
             onClick={() => commit(true)}
             title={t("git.commitPushHint")}
+            aria-label={t("git.commitPush")}
           >
-            {t("git.commitPush")}
+            <CommitPushIcon />
           </button>
           <button
             type="button"
-            className="git-inline-button is-primary"
+            className="git-inline-button is-primary is-icon"
             disabled={!canCommit}
             onClick={() => commit(false)}
-            title={`${t("git.commit")} (${navigator.platform.toLowerCase().includes("mac") ? "⌘" : "Ctrl"}+Enter)`}
+            title={`${amend ? t("git.amendCommit") : t("git.commit")} (${navigator.platform.toLowerCase().includes("mac") ? "⌘" : "Ctrl"}+Enter)`}
+            aria-label={amend ? t("git.amendCommit") : t("git.commit")}
           >
-            {amend ? t("git.amendCommit") : t("git.commit")}
+            <CommitCheckIcon />
           </button>
         </div>
       </div>
@@ -860,6 +867,27 @@ function ExpandIcon({ collapsed }: { collapsed?: boolean }) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+    </svg>
+  );
+}
+
+/* The commit row's two presses. The commit dot with the arrow rising out of it is a
+   commit that goes to the remote; the plain check is the commit alone. Both are the
+   view's own glyph kit — 16 box, 13px, 1.3 stroke — and the words stay in the tooltip
+   and in the accessible name. */
+function CommitPushIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <circle cx="8" cy="12" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M8 9.9V3.4M5.4 6l2.6-2.6L10.6 6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function CommitCheckIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <path d="M3 8.6l3.2 3.2L13 4.9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

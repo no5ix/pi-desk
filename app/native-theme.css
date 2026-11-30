@@ -17926,6 +17926,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--danger);
 }
 
+/* A press that carries a glyph instead of a word. The plate is the row's control height
+   and a square box — the same box the Git view's icon buttons are — so the commit row's
+   two presses at the right edge leave room for the count of selected files, and the
+   primary fill stays the accent plate under the glyph. */
+.git-inline-button.is-icon {
+  justify-content: center;
+  width: var(--panel-header-control-h);
+  height: var(--panel-header-control-h);
+  padding: 0;
+  flex: 0 0 auto;
+}
+
 .git-shelf-row {
   flex-direction: column;
   align-items: stretch;
