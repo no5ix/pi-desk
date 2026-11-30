@@ -16475,12 +16475,62 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-width: 0;
 }
 
-/* The picker itself is a glyph, like every other control of the header row: the
-   checkout's name and branch are in its tooltip and in the menu's rows, not on its
-   face. The pill of project-plus-branch text took a fifth of the row, and the phone's
-   header lost the actions it names. */
+/* The picker is a drop-list button, the app's shape (`--surface-muted` plate, hairline,
+   `--radius-md`, a chevron at the trailing edge — the same kit `.app-select-trigger`
+   wears), sized to this row's control height so it sits on the header's centre line with
+   the tabs and the icon buttons. Its face carries the current project's name: the panel
+   reads one checkout, and a bare glyph made the reader open the menu to learn which one.
+   The cap is the row's mercy — an uncapped name pushed the phone's header past its
+   actions (that pill of project-plus-branch text is why this control was a glyph for so
+   long), so the name ellipsizes and the tooltip keeps the full path and the branch. */
 .git-repo-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: min(180px, 40vw);
+  height: var(--panel-header-control-h);
+  padding: 0 6px 0 7px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
   color: var(--text);
+  font: inherit;
+  font-size: var(--fs-caption);
+  line-height: 1;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* The folder leads, the chevron closes: both are the box's furniture, so neither is
+   squeezed when the name gives. */
+.git-repo-button > svg {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
+.git-repo-button-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-repo-button:hover {
+  background: var(--bg-hover);
+}
+
+/* The open state is the list's own: the plate lifts and the border takes the line the
+   menu is drawn behind, the way `.app-select-trigger[data-state="open"]` reads. */
+.git-repo-button.is-open {
+  background: var(--bg-hover);
+  border-color: color-mix(in srgb, var(--border) 62%, var(--text-muted));
+}
+
+.git-repo-button:focus-visible {
+  outline: 2px solid var(--menu-focus-ring);
+  outline-offset: 2px;
 }
 
 /* The switcher's menu is a window-level popover, not a box inside the panel. The

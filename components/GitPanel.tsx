@@ -522,11 +522,12 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
 
   const branchList = remoteBranchNames(remoteBranches.data ?? []);
 
-  /* The picker is a glyph, so its tooltip carries what the pill used to show: the
-     checkout the panel reads, and the branch of it. Switching to another repository
-     clears the panel's snapshot (its answers belong to the checkout they were read
-     for), so a read in flight says so: "detached HEAD" is a fact about HEAD, and
-     during a switch it would be a lie. */
+  /* The picker is a drop-list button, so its face names the checkout the panel reads.
+     The tooltip keeps what the face cannot: the full path and the branch. Switching to
+     another repository clears the panel's snapshot (its answers belong to the checkout
+     they were read for), so a read in flight says so: "detached HEAD" is a fact about
+     HEAD, and during a switch it would be a lie. */
+  const repoButtonName = activeCwd.split("/").pop() ?? activeCwd;
   const repoButtonTip = [
     activeCwd,
     current?.name ?? (snapshot.loading ? t("git.branchesLoading") : t("git.detached")),
@@ -540,18 +541,33 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           <button
             ref={repoButtonRef}
             type="button"
-            className={`git-icon-button git-repo-button${reposOpen ? " is-active" : ""}`}
+            className={`git-repo-button${reposOpen ? " is-open" : ""}`}
             aria-haspopup="menu"
             aria-expanded={reposOpen}
-            aria-label={`${t("git.repoSwitcher")}: ${activeCwd.split("/").pop() ?? activeCwd}`}
+            aria-label={`${t("git.repoSwitcher")}: ${repoButtonName}`}
             onClick={toggleRepoMenu}
             title={repoButtonTip}
           >
-            {/* The checkout's folder, in the header's own glyph size: every other control
-                of this row is a glyph, and a pill of project-plus-branch text took a fifth
-                of the row and pushed the phone's header past its actions. The name and the
-                branch are in the tooltip and in every row of the menu. */}
+            {/* A drop-list button in the app's shape: the checkout's folder, its name, and
+                the chevron that says a list sits behind it. The full path and the branch
+                are in the tooltip and in every row of the menu, so nothing is lost at the
+                row's narrowest, where this name ellipsizes. */}
             <ProjectFolderIcon size={13} />
+            <span className="git-repo-button-name">{repoButtonName}</span>
+            <svg
+              className="git-repo-button-caret"
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m7 10 5 5 5-5" />
+            </svg>
           </button>
           {reposOpen ? (
             <div
