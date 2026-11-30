@@ -10152,11 +10152,40 @@ span.linenumber,
 
 /* The display-mode switch (Source / Preview / Diff / Edit) is a segmented control, not a
    row of chips: square corners, and the row's full height, so the active plate is the
-   header's tab and not a rounded box floating inside it. */
+   header's tab and not a rounded box floating inside it.
+
+   Three more rules complete the tab language. No gutter between the tabs — four labels
+   with 4px of the band between each read as four loose chips, and the row is one strip.
+   A tighter label (6px, not the switch's 8px), so four tabs cost the header less width.
+   And a plate at rest on every inactive tab: the header's own surface, shallower than
+   the active one and shallower than the hover plate, so the strip says "four tabs" before
+   the pointer arrives and not only under it. The tokens are declared on the row, so the
+   three states mix the same colour at three strengths. */
+.file-viewer-toolbar .file-viewer-mode-switch,
+.artifact-panel-toolbar .file-viewer-mode-switch {
+  --tab-plate: color-mix(in srgb, var(--surface) 40%, transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--surface) 80%, transparent);
+  gap: 0;
+}
+
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,
 .artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
   height: var(--panel-header-h);
+  padding: 0 6px;
   border-radius: 0;
+}
+
+/* Unqualified by the switch, so the shared segment rule's hover (which carries the
+   attribute test in its `:not`) still beats this resting plate. */
+.file-viewer-toolbar .file-viewer-mode-button:not([aria-pressed="true"]),
+.artifact-panel-toolbar .file-viewer-mode-button:not([aria-pressed="true"]) {
+  background: var(--tab-plate);
+}
+
+/* Hover is the stronger plate, so the resting tab still answers the pointer. */
+.file-viewer-toolbar .file-viewer-mode-button:hover:not([aria-pressed="true"]),
+.artifact-panel-toolbar .file-viewer-mode-button:hover:not([aria-pressed="true"]) {
+  background: var(--tab-plate-hover);
 }
 
 @media (pointer: coarse) {
@@ -19436,15 +19465,35 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   gap: 4px;
   min-width: 0;
   padding: 2px 0 6px;
+  /* The control column the query row's switches take: four 22px chips and their three
+     2px gaps. The replace row reserves the same column, so "Replace with" is exactly
+     as wide as the field above it and the two rows read as one form. */
+  --workspace-search-actions-w: calc(4 * 22px + 3 * 2px);
 }
 
-.workspace-search-query-row,
-.workspace-search-replace-row,
 .workspace-search-filters-row {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+
+/* The two rows share one column grid: the field is the flexible column in both, the
+   switches and the two replace glyphs the fixed column in both — a flex pair made the
+   "Replace with" box as wide as whatever its own button happened to be. The confirm
+   strip is the one control wider than the column: it is the row's news, so it takes
+   the room it needs and the field gives way to it. */
+.workspace-search-query-row,
+.workspace-search-replace-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--workspace-search-actions-w);
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.workspace-search-replace-row:has(.workspace-search-confirm) {
+  grid-template-columns: minmax(0, 1fr) max-content;
 }
 
 .workspace-search-input,
@@ -19536,6 +19585,43 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: flex;
   gap: 4px;
   flex-shrink: 0;
+}
+
+/* The two replace glyphs sit at the field's right edge, under the switches, in the
+   query row's chips' size — the two rows' control columns end on one line. No border
+   at rest: the field carries the box, and a bordered glyph beside a bordered field
+   is two boxes competing for the same 22px. */
+.workspace-search-replace-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workspace-search-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+}
+
+.workspace-search-icon-button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.workspace-search-icon-button:disabled {
+  color: var(--text-dim);
+  cursor: default;
 }
 
 .workspace-search-notice {

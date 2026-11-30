@@ -28,6 +28,7 @@ import {
   searchNotices,
   targetsOf,
   type ReplaceResponse,
+  type ReplaceTarget,
   type SearchQueryOptions,
   type SearchResponse,
   type StatusNotice,
@@ -55,6 +56,11 @@ export type WorkspaceSearchState = {
   replace: { status: "idle" | "working" | "done"; notice: StatusNotice | null; refused: ReplaceResponse["refused"] };
   /** Replace every file the search found. The search is re-run afterwards. */
   replaceAll: () => Promise<void>;
+  /**
+   * Replace the first match of the top row: one press, one occurrence. The search
+   * is re-run afterwards, so the row that just changed reads the disk again.
+   */
+  replaceOne: () => Promise<void>;
   searchNow: () => void;
 };
 
@@ -162,10 +168,16 @@ export function useWorkspaceSearch(args: {
   const setExclude = useCallback((value: string) => setOptions((prev) => ({ ...prev, exclude: value })), []);
   const searchNow = useCallback(() => setRunToken((token) => token + 1), []);
 
-  const replaceAll = useCallback(async () => {
-    if (!cwd || !response) return;
-    const targets = targetsOf({ ...response, files });
-    if (targets.length === 0) return;
+  /**
+   * Send one replace. Every press carries the same guard — the fingerprint of the
+   * bytes the search read, and the paths of the tabs with unsaved edits — and every
+   * press re-runs the search, because the rows' fingerprints are history now.
+   *
+   * `firstOnly` is the single replacement: the write stops at the first hit, and the
+   * caller hands the route the one file the reader is looking at.
+   */
+  const submitReplace = useCallback(async (targets: ReplaceTarget[], firstOnly: boolean) => {
+    if (!cwd) return;
     setReplace({ status: "working", notice: null, refused: [] });
     try {
       const answer = await fetchWithDeadline(
@@ -181,6 +193,7 @@ export function useWorkspaceSearch(args: {
             replacement,
             targets,
             dirtyPaths: getDirtyPaths(),
+            firstOnly,
           })),
         },
         { message: "replace" },
@@ -194,7 +207,7 @@ export function useWorkspaceSearch(args: {
       }
       setReplace({
         status: "done",
-        notice: describeReplace(payload),
+        notice: describeReplace(payload, { single: firstOnly }),
         refused: payload.refused,
       });
       // The files changed on disk, so the rows and their fingerprints are the
@@ -207,7 +220,23 @@ export function useWorkspaceSearch(args: {
         refused: [],
       });
     }
-  }, [cwd, query, options, replacement, response, files, getDirtyPaths]);
+  }, [cwd, query, options, replacement, getDirtyPaths]);
+
+  const replaceAll = useCallback(async () => {
+    if (!response) return;
+    const targets = targetsOf({ ...response, files });
+    if (targets.length === 0) return;
+    await submitReplace(targets, false);
+  }, [response, files, submitReplace]);
+
+  const replaceOne = useCallback(async () => {
+    if (!response) return;
+    // One target, the row the reader sees first: the press writes the first match of
+    // that one file and touches nothing else.
+    const [first] = targetsOf({ ...response, files });
+    if (!first) return;
+    await submitReplace([first], true);
+  }, [response, files, submitReplace]);
 
   return {
     query,
@@ -226,6 +255,7 @@ export function useWorkspaceSearch(args: {
     response,
     replace,
     replaceAll,
+    replaceOne,
     searchNow,
   };
 }

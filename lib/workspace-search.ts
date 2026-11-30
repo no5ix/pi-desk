@@ -86,7 +86,14 @@ export function searchBody(input: {
   };
 }
 
-/** The body a replace carries: the files, the fingerprints, and the dirty tabs. */
+/**
+ * The body a replace carries: the files, the fingerprints, and the dirty tabs.
+ *
+ * `firstOnly` is the single replacement: the route writes the first hit of each
+ * target it was handed, and the panel hands it exactly one target — the top row of
+ * the results — so one press is one occurrence. The guard is the same either way:
+ * the fingerprint of the bytes the search read, and the dirty tabs refused by name.
+ */
 export function replaceBody(input: {
   cwd: string;
   query: string;
@@ -94,6 +101,7 @@ export function replaceBody(input: {
   replacement: string;
   targets: ReplaceTarget[];
   dirtyPaths: string[];
+  firstOnly?: boolean;
 }): Record<string, unknown> {
   return {
     ...searchBody({ cwd: input.cwd, query: input.query, options: input.options }),
@@ -101,6 +109,7 @@ export function replaceBody(input: {
     replacement: input.replacement,
     targets: input.targets,
     dirtyPaths: input.dirtyPaths,
+    ...(input.firstOnly ? { firstOnly: true } : {}),
   };
 }
 
@@ -146,9 +155,14 @@ export function searchNotices(response: SearchResponse): StatusNotice[] {
  * What a replace says about itself. Refusals are the headline: a replace that
  * wrote 4 files and skipped 1 has to name the one, in the reason the file gave.
  */
-export function describeReplace(response: ReplaceResponse): StatusNotice {
+export function describeReplace(response: ReplaceResponse, options: { single?: boolean } = {}): StatusNotice {
   if (response.written.length === 0 && response.refused.length === 0) return { key: "search.replaceNoHits" };
   if (response.refused.length === 0) {
+    if (options.single && response.written.length === 1) {
+      // One press, one occurrence: the sentence names the file, which is the fact
+      // the reader needs after a press that touched exactly one place.
+      return { key: "search.replaceOneDone", params: { file: response.written[0]!.path } };
+    }
     return { key: "search.replaceDone", params: { files: response.written.length, replacements: response.totalReplacements } };
   }
   return {

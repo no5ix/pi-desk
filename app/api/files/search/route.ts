@@ -13,6 +13,8 @@
  *   "replacement": "DONE",
  *   "targets": [{ "path": "src/a.ts", "fingerprint": "8-1-1", "baseMtimeMs": 1712… }],
  *   "dirtyPaths": ["/abs/project/src/b.ts"] }
+ * // replace one — the same body, one target, and the write stops at the first hit
+ * { ..., "firstOnly": true }
  * ```
  *
  * The engine is `lib/text-search.ts`; this route only touches the disk. What the
@@ -80,6 +82,8 @@ export type SearchRequestBody = {
   replacement?: unknown;
   targets?: unknown;
   dirtyPaths?: unknown;
+  /** A replace that stops at the first hit of each target it was handed. */
+  firstOnly?: unknown;
 };
 
 /** The refusal codes the panel has words for. */
@@ -176,6 +180,9 @@ export async function POST(request: NextRequest) {
   const query = typeof body?.query === "string" ? body.query : "";
   const mode = body?.mode === "replace" ? "replace" : "search";
   const replacement = typeof body?.replacement === "string" ? body.replacement : "";
+  // `firstOnly` is the panel's single replacement: one press writes the first hit of
+  // the file it handed, and the guard (fingerprint, dirty tabs) is not relaxed for it.
+  const firstOnly = body?.firstOnly === true;
   const options = body?.options ?? {};
   const compiled = compileQuery({
     query,
@@ -254,6 +261,7 @@ export async function POST(request: NextRequest) {
       const result = replaceMatches(read.text, compiled, replacement, {
         // Case is kept when the search was case-blind: `FOO` → `BAR`, `Foo` → `Bar`.
         preserveCase: options.caseSensitive !== true,
+        firstOnly,
       });
       if (result.count === 0) continue;
       const write = await writeProjectFile(abs, result.text, { baseMtimeMs });

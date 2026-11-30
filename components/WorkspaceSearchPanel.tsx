@@ -67,6 +67,38 @@ function Notice({ notice }: { notice: StatusNotice }) {
   return <>{t(notice.key, notice.params)}</>;
 }
 
+/**
+ * The two replace glyphs, in the shape the editor's own Find widget uses: an arrow
+ * coming down into a card. One card and one arrow is one occurrence; the second card
+ * and the second arrow is every one. Text is no use here — the row is a narrow one
+ * under a field, and the two presses are distinguished by what they touch, not by a
+ * word. (Monaco draws the same pair from its codicon font, which lives inside the
+ * editor's sheet: the panel sits in the file list, where that font is not loaded, so
+ * the glyph is drawn here in the app's stroke language.)
+ */
+function ReplaceOneIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6.2 1.5v3.4" />
+      <path d="M4.4 3.3 6.2 5.1 8 3.3" />
+      <rect x="1.8" y="5.9" width="12.4" height="8.1" rx="1.7" />
+    </svg>
+  );
+}
+
+function ReplaceAllIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4.3 1.5v3.2" />
+      <path d="M2.8 3.2 4.3 4.7 5.8 3.2" />
+      <path d="M10.3 1.5v3.2" />
+      <path d="M8.8 3.2 10.3 4.7 11.8 3.2" />
+      <rect x="1.4" y="5.7" width="7.4" height="8.3" rx="1.6" />
+      <rect x="9.6" y="5.7" width="5" height="8.3" rx="1.6" />
+    </svg>
+  );
+}
+
 /** One result row: the line number, the line, and the match inside it. */
 function MatchRow({ match, file, onOpen }: {
   match: Match;
@@ -112,6 +144,14 @@ export function WorkspaceSearchPanel({ cwd, scope, getDirtyPaths, onOpenResult, 
 
   const totalFiles = search.files.length;
   const canReplace = totalFiles > 0 && search.replacement.length > 0 && search.query.trim().length > 0;
+  // The single replacement's target: the row at the top of the list, named in the
+  // glyph's tip so the press says which file it touches before it touches it.
+  const firstFile = search.files[0] ?? null;
+  const firstFileName = firstFile ? (firstFile.path.split("/").pop() || firstFile.path) : "";
+  const canReplaceOne = canReplace && firstFile !== null;
+  // A press that is still on the disk owns the row: two presses of one glyph write
+  // twice against fingerprints the first press already invalidated.
+  const replaceBusy = search.replace.status === "working";
 
   const openMatch = useCallback((file: FileMatchRow, match: Match) => {
     onOpenResult(file.absPath ?? file.path, file.path, match.line);
@@ -134,6 +174,13 @@ export function WorkspaceSearchPanel({ cwd, scope, getDirtyPaths, onOpenResult, 
     setConfirmReplace(false);
     void search.replaceAll();
   }, [canReplace, confirmReplace, search]);
+
+  /** One occurrence, in the top row's file. A press that writes one place needs no confirm. */
+  const runReplaceOne = useCallback(() => {
+    if (!canReplaceOne) return;
+    setConfirmReplace(false);
+    void search.replaceOne();
+  }, [canReplaceOne, search]);
 
   const notices = useMemo(() => search.notices, [search.notices]);
 
@@ -222,15 +269,28 @@ export function WorkspaceSearchPanel({ cwd, scope, getDirtyPaths, onOpenResult, 
             </button>
           </div>
         ) : (
-          <button
-            type="button"
-            className="workspace-search-button"
-            onClick={runReplace}
-            disabled={!canReplace}
-            title={t("search.replaceAllHint", { files: totalFiles })}
-          >
-            {t("search.replaceAll")}
-          </button>
+          <div className="workspace-search-replace-actions" role="group" aria-label={t("search.replaceActions")}>
+            <button
+              type="button"
+              className="workspace-search-icon-button workspace-search-replace-one"
+              onClick={runReplaceOne}
+              disabled={!canReplaceOne || replaceBusy}
+              title={t("search.replaceOneHint", { file: firstFileName })}
+              aria-label={t("search.replaceOne")}
+            >
+              <ReplaceOneIcon />
+            </button>
+            <button
+              type="button"
+              className="workspace-search-icon-button workspace-search-replace-all"
+              onClick={runReplace}
+              disabled={!canReplace || replaceBusy}
+              title={t("search.replaceAllHint", { files: totalFiles })}
+              aria-label={t("search.replaceAll")}
+            >
+              <ReplaceAllIcon />
+            </button>
+          </div>
         )}
       </div>
 
