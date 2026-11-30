@@ -2068,7 +2068,13 @@ html.dark .conversation-navigator-preview {
   color: var(--text-dim);
 }
 
-.file-tab.is-active .file-tab-icon {
+/* The active tab is picked out by ink, never by weight: its name wears the same accent
+   the icon already does, so the tab that is on is the brightest text in the row while
+   every label keeps the metrics the strip was measured with. In the dark palette the
+   accent is the brighter white of the two, so the label lifts; in the light palette the
+   accent is the full ink, the same number the label already carried. */
+.file-tab.is-active .file-tab-icon,
+.file-tab.is-active .file-tab-label {
   color: var(--accent);
 }
 
