@@ -298,7 +298,9 @@ test("the panel names its repository, and switches between the ones the folder c
   assert.match(panel, /fetchGitRepos/, "the list is the repos route, not a client-side guess");
   assert.match(panel, /aria-haspopup="menu"/, "the switcher is a menu");
   assert.match(panel, /role="menuitemradio"/, "with one selected repository");
-  assert.match(panel, /git-repo-row-tag/, "a worktree is marked as one");
+  assert.match(panel, /\{repo\.isWorktree \? <WorktreeIcon/, "a linked checkout is marked by the header's worktree glyph, in front of its branch");
+  assert.ok(!/git-repo-row-tag/.test(panel),
+    "and not by the word `worktree` in a pill: the glyph says it, the pill took the branch name's width");
   assert.match(appShell, /projects=\{appProjectList\.length \? appProjectList : undefined\}/,
     "the Projects group is the sidebar's own project list, handed down by the shell");
   assert.match(panel, /\{projectRows\.map\(\(project\) => \(/, "and every project of it gets a row");

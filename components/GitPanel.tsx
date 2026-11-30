@@ -13,7 +13,7 @@ import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
 import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitState, GitTabs, type Anchored } from "./git/git-ui";
 import { withRunningMark } from "@/lib/git/running-label";
-import { ProjectFolderIcon } from "./GitIcons";
+import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 
 /**
  * The right panel's Git view: Branchshift's two surfaces, in pi-desk's panel.
@@ -633,8 +633,13 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   }}
                 >
                   <span className="git-repo-row-name">{repo.label}</span>
-                  <span className="git-repo-row-branch">{repo.branch ?? t("git.detached")}</span>
-                  {repo.isWorktree ? <span className="git-repo-row-tag">{t("git.worktreeTag")}</span> : null}
+                  {/* A linked checkout is marked by the header's worktree glyph, sitting in
+                      front of the branch it stands on. The `worktree` word said the same
+                      thing twice and took the width the branch name needs. */}
+                  <span className="git-repo-row-branch">
+                    {repo.isWorktree ? <WorktreeIcon size={12} /> : null}
+                    {repo.branch ?? t("git.detached")}
+                  </span>
                 </button>
               ))}
               {!repos?.repos.length ? <div className="git-repo-row git-repo-empty">{t("git.repoNone")}</div> : null}

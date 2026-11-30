@@ -16723,17 +16723,19 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   white-space: nowrap;
 }
 
-.git-repo-row-branch,
-.git-repo-row-tag {
+/* The branch a repository is on, with the worktree glyph in front of it when the checkout is a
+   linked one: the glyph belongs to the branch name, so it rides that line. The row never
+   shrinks this part — the folder name on the left is the one that truncates. */
+.git-repo-row-branch {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--text-muted);
   font-size: var(--fs-micro);
 }
-
-.git-repo-row-tag {
-  padding: 1px 5px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-hover);
+.git-repo-row-branch > svg {
+  flex: 0 0 auto;
 }
 
 .git-repo-empty {
