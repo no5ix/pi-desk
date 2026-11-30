@@ -228,6 +228,43 @@ export function flattenBranchTree(
   return items;
 }
 
+/** Every group prefix a list of branch names contains, at every depth. */
+function groupPrefixesFor(rows: readonly BranchRow[]): Set<string> {
+  const prefixes = new Set<string>();
+  for (const row of rows) {
+    let prefix = "";
+    for (const segment of branchSegments(row.name).slice(0, -1)) {
+      prefix = prefix ? `${prefix}/${segment}` : segment;
+      prefixes.add(prefix);
+    }
+  }
+  return prefixes;
+}
+/**
+ * The prefixes folded when a tree is read for the first time: **everything**, except
+ * the folders the branch this checkout stands on lives in.
+ *
+ * A repository with 90 local and 60 remote branches opens as a wall of names, and the
+ * one row the reader is looking for — the checkout's own branch — sits under a folder
+ * the user has to hunt for. Folders are the navigation, so the list starts as folders
+ * plus the bare names, with the checkout's folder already open (every level of its
+ * chain, so `a/b/c` opens `a` and `a/b`). The search box expands everything
+ * (`flattenBranchTree`'s `expandAll`); these two buttons and the chevron stay the
+ * user's.
+ *
+ * With no current branch (a detached checkout) nothing is singled out, so every folder
+ * starts folded. The prefixes are shared by the Local and Remote trees — a remote row's
+ * name is the short branch name (`remote-rows.ts`) — so the same chain opens on both
+ * sides.
+ */
+export function defaultCollapsedGroups(rows: readonly BranchRow[]): Set<string> {
+  const collapsed = groupPrefixesFor(rows);
+  for (const row of rows) {
+    if (row.kind !== "current") continue;
+    for (const prefix of groupPrefixesFor([row])) collapsed.delete(prefix);
+  }
+  return collapsed;
+}
 /**
  * The folder a new worktree for `branch` will be created in: `<repo>-worktrees/<name>`.
  *

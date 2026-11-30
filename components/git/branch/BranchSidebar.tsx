@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { buildBranchTree, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
+import { buildBranchTree, defaultCollapsedGroups, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
 import { AI_MERGE_LEVELS, AI_MERGE_LEVEL_KEYS, type AiMergeRiskLevel } from "@/lib/ai-merge";
 import type { AgentMergeOutcome } from "@/lib/git/types";
 import { filterBranchRows } from "../../ProjectContextMenu";
+import { branchRemoteName } from "./branch-remote";
+import { localBranchRows } from "./local-rows";
 import { remoteBranchRows } from "./remote-rows";
 import { BranchIcon, WorktreeIcon } from "../../GitIcons";
 import {
@@ -126,14 +128,11 @@ export function BranchSidebar({
   const isFavorite = (type: string, name: string) => (favorites[type] ?? []).includes(name);
   const query = filter.trim();
 
-  const localRows = useMemo(() => (branches.data ?? []).map((branch) => ({
-    name: branch.name,
-    remote: false,
-    kind: branch.isCurrent ? "current" as const : branch.checkedOutWorktreePath ? "worktree" as const : "branch" as const,
-    holderPath: branch.checkedOutWorktreePath ?? null,
-    holderIsMain: false,
-    info: branch,
-  })), [branches.data]);
+  // `getBranches` answers the local branches *and* the remote-tracking ones, so the
+  // section's rows come from the pure filter (`local-rows.ts`): reading the answer
+  // whole drew an `origin` folder inside LOCAL, with the same refs again under
+  // REMOTE below it.
+  const localRows = useMemo(() => localBranchRows(branches.data), [branches.data]);
   const remoteRows = useMemo(() => remoteBranchRows(remoteBranches.data ?? []), [remoteBranches.data]);
 
   const localItems = useMemo(() => flattenBranchTree(
@@ -146,6 +145,48 @@ export function BranchSidebar({
     collapsed,
     { expandAll: query.length > 0 },
   ), [remoteRows, query, collapsed]);
+
+  // A repository switch is a different set of names, so the tree's own state starts
+  // clean with it: a search typed for the last repository hides every row of this
+  // one (which reads as a repository with no branches at all), and a folder folded
+  // there has no meaning here. The selected ref is the shell's, and GitPanel clears
+  // it on the same change.
+  const treeSeedStampRef = useRef<string | null>(null);
+  useEffect(() => {
+    setFilter("");
+    setCollapsed(new Set());
+    setSectionCollapsed({});
+    treeSeedStampRef.current = null;
+  }, [target.cwd, target.repoId]);
+
+  /**
+   * Folders start folded, and only the folders the branch this checkout stands on
+   * lives in start open (`defaultCollapsedGroups` in `lib/branch-tree`).
+   *
+   * The seed is asked of the **answer**, not of the mount. The panel keeps this tree
+   * mounted, a refresh hands back the same names, and a tree that re-seeded on every
+   * reply folds away the folders the user just opened. The stamp is the repository,
+   * the current branch, and a fingerprint of the names: a repository switch and a
+   * checkout (the current branch moves, and its folder is the one worth opening)
+   * re-seed; a refresh, a favourite star, or a re-render of the same answer never
+   * does. The search box expands everything, so the fold never hides a result.
+   */
+  useEffect(() => {
+    const rows = [...localRows, ...remoteRows];
+    if (rows.length === 0) return;
+    const stamp = [
+      target.cwd,
+      target.repoId ?? "",
+      currentBranchName ?? "",
+      localRows.length,
+      remoteRows.length,
+      localRows[0]?.name ?? "",
+      localRows[localRows.length - 1]?.name ?? "",
+    ].join("\u0000");
+    if (treeSeedStampRef.current === stamp) return;
+    treeSeedStampRef.current = stamp;
+    setCollapsed(defaultCollapsedGroups(rows));
+  }, [localRows, remoteRows, target.cwd, target.repoId, currentBranchName]);
 
   const filteredTags = useMemo(() => {
     const list = tags.data ?? [];
@@ -211,6 +252,10 @@ export function BranchSidebar({
 
   const branchMenu = (row: GitBranchRow, anchor: Element): GitMenuItem[] => {
     const current = row.info.isCurrent;
+    // The remote this row belongs to. The two rows that reach the network name it, in
+    // their tooltip and in their command: `git fetch` takes a remote and never a
+    // branch, so the row's branch name is not an answer for it.
+    const remoteName = branchRemoteName(row.info);
     const items: GitMenuItem[] = [
       {
         id: "filter",
@@ -234,8 +279,19 @@ export function BranchSidebar({
       {
         id: "update",
         label: t("git.branchUpdate"),
-        disabled: row.remote || current || Boolean(busy),
-        onSelect: () => void act(t("git.branchUpdate"), "updateBranch", { branch: row.name }),
+        // Always a row the reader can press. The current branch is updatable from its
+        // upstream (git pulls it into the checkout it is standing in), and a remote
+        // row is updatable too — its remote-tracking ref is what a fetch of that
+        // remote moves. A branch git itself refuses to move (one checked out in
+        // another worktree, one with no upstream) answers with git's own sentence in
+        // the panel's error row; a row that was never clickable answered with nothing.
+        title: row.remote
+          ? t("git.branchUpdateRemoteTitle", { remote: remoteName })
+          : t("git.branchUpdateTitle"),
+        disabled: Boolean(busy),
+        onSelect: () => void (row.remote
+          ? act(t("git.branchFetch"), "fetchBranch", { remote: remoteName })
+          : act(t("git.branchUpdate"), "updateBranch", { branch: row.name })),
       },
       {
         id: "push",
@@ -258,8 +314,11 @@ export function BranchSidebar({
       {
         id: "fetch",
         label: t("git.branchFetch"),
-        disabled: !row.remote || Boolean(busy),
-        onSelect: () => void act(t("git.branchFetch"), "fetchBranch", { branch: row.name }),
+        // The branch's own remote, named in the tooltip: for a local row that is the
+        // remote its upstream lives on, for a remote row the remote the row is under.
+        title: t("git.branchFetchTitle", { remote: remoteName }),
+        disabled: Boolean(busy),
+        onSelect: () => void act(t("git.branchFetch"), "fetchBranch", { remote: remoteName }),
       },
       { id: "sep2", label: "", separator: true },
       {
