@@ -5970,14 +5970,7 @@ export function AppShell() {
                     onClick={() => setChangesCollapsed((v) => !v)}
                     title={translate("sidebar.changedFiles", { count: treeChangesCount })}
                     aria-pressed={!changesCollapsed}
-                    style={{
-                      display: "flex", alignItems: "center", justifyContent: "center",
-                      width: 26, height: 26, padding: 0,
-                      background: changesCollapsed ? "none" : "var(--bg-selected)",
-                      border: "none",
-                      color: changesCollapsed ? "var(--text-dim)" : "var(--accent)",
-                      cursor: "pointer", borderRadius: "var(--radius-sm)",
-                    }}
+                    className={`context-panel-files-action${changesCollapsed ? "" : " is-active"}`}
                   >
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <circle cx="12" cy="12" r="3" />
@@ -6031,13 +6024,7 @@ export function AppShell() {
                   disabled={explorerUploadBusy}
                   title={translate("sidebar.uploadFilesTitle")}
                   aria-label={translate("sidebar.uploadFilesTitle")}
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    width: 26, height: 26, padding: 0,
-                    background: "none", border: "none",
-                    color: "var(--text-dim)", cursor: "pointer", borderRadius: "var(--radius-sm)",
-                    opacity: explorerUploadBusy ? 0.6 : 1,
-                  }}
+                  className="context-panel-files-action"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />

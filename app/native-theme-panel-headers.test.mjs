@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+// One header height in the right panel.
+//
+// The panel's views each open with a row of controls, and every one of them had written
+// its own number: the file list 44px, a file 29px, the Git view ~36px of padding around
+// its chips, a terminal 38px of grid row, the outline ~36px. Five views, five heights, so
+// the panel read as a stack of unrelated cards — and the controls did not match either: a
+// 32px icon button in a 29px header met the row's own rule, and a 27px terminal button
+// stood 3px proud of its row.
+//
+// The file header's height is the one they all take (--panel-header-h), and every control
+// in one of those rows is capped to what fits it (--panel-header-control-h). A thumb lifts
+// both numbers together, exactly as the file header always did on touch, so a header on a
+// phone is a 44px row around a 36px target and never a row that clips its own buttons.
+
+const css = (await readFile(new URL("./native-theme.css", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+const appShell = (await readFile(new URL("../components/AppShell.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+
+/** The body of the base rule for `selector` (a rule whose selector is exactly this). */
+function ruleBody(selector) {
+  const start = new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`, "m").exec(css);
+  assert.ok(start, `the sheet styles ${selector}`);
+  const open = start.index + start[0].length;
+  const close = css.indexOf("}", open);
+  assert.notEqual(close, -1, `${selector}'s rule is closed`);
+  return css.slice(open, close);
+}
+
+const HEADERS = [
+  ".context-panel-files-toolbar", // the file list
+  ".file-viewer-toolbar", // a file — the row whose height the rest take
+  ".git-panel-header", // the Git view
+  ".git-panel-section-header", // its Log / Branches sections
+  ".git-commit-toolbar", // its commit and shelf toolbars
+  ".git-commit-files-header", // and the list of a commit's files
+  ".terminal-panel-header", // a shell
+  ".file-toc-header", // the outline column
+];
+
+test("every right-panel header row is the file header's height", () => {
+  for (const selector of HEADERS) {
+    const body = ruleBody(selector);
+    assert.match(body, /(^|\n)\s*(min-)?height:\s*var\(--panel-header-h\);/, `${selector} takes the panel's header height`);
+    const px = /(^|\n)\s*(min-)?height:\s*\d+px/.exec(body);
+    assert.ok(!px, `${selector} keeps no height of its own (${px?.[0].trim() ?? ""})`);
+  }
+});
+
+test("the controls in those rows fit the row they live in", () => {
+  const controls = [
+    ".context-panel-files-action", // the file list's filter, folder, refresh, upload
+    ".git-repo-button", // the repository chip and the branch beside it
+    ".git-tab", // Log / Commit
+    ".git-icon-button", // push, conflicts, reload, stage, shelve
+    ".terminal-panel-header button", // restart, reconnect
+  ];
+  for (const selector of controls) {
+    assert.match(ruleBody(selector), /height:\s*var\(--panel-header-control-h\);/, `${selector} is capped to the header row`);
+  }
+
+  // The icon buttons are shared with the chat, so the cap is scoped to the header rows
+  // that use them: a chat row keeps its 32px target.
+  const scoped = [
+    ".file-viewer-toolbar .file-viewer-icon-button",
+    ".artifact-panel-toolbar .file-viewer-icon-button",
+    ".file-toc-header .file-viewer-icon-button",
+  ];
+  const group = css.slice(
+    css.indexOf(".file-viewer-toolbar .file-viewer-icon-button,"),
+    css.indexOf("}", css.indexOf(".file-viewer-toolbar .file-viewer-icon-button,")),
+  );
+  for (const selector of scoped) {
+    assert.ok(group.includes(`${selector} {`) || group.includes(`${selector},`), `${selector} is in the header's cap`);
+  }
+  assert.match(group, /height:\s*var\(--panel-header-control-h\);/, "the header's icon buttons are capped");
+  const modeRow = css.slice(
+    css.indexOf(".file-viewer-toolbar .file-viewer-mode-button,"),
+    css.indexOf("}", css.indexOf(".file-viewer-toolbar .file-viewer-mode-button,")),
+  );
+  assert.match(modeRow, /height:\s*var\(--panel-header-control-h\);/, "and the mode switch's height, never its label width");
+});
+
+test("a thumb lifts the row and its controls together", () => {
+  const coarse = css.slice(css.indexOf("@media (pointer: coarse) {\n  :root {"));
+  assert.ok(coarse.startsWith("@media (pointer: coarse) {\n  :root {"), "the pair is lifted for a thumb at the token");
+  assert.match(coarse, /--panel-header-h:\s*44px;/, "44px of row");
+  assert.match(coarse, /--panel-header-control-h:\s*36px;/, "around a 36px target");
+  assert.match(css, /--panel-header-h:\s*29px;/, "a pointer gets the file header's 29px row");
+  assert.match(css, /--panel-header-control-h:\s*24px;/, "and 24px controls in it");
+});
+
+test("the terminal's grid row is the header, not a number above it", () => {
+  // Upstream laid the panel out as `grid-template-rows: 38px auto 1fr`: a row taller than
+  // the header in it, so the header stopped short and the panel's own background showed
+  // through the band below it.
+  assert.match(ruleBody(".terminal-panel"), /grid-template-rows:\s*var\(--panel-header-h\)\s+auto\s+minmax\(0, 1fr\);/);
+});
+
+test("the file list's row carries classed buttons, not per-button style", () => {
+  const at = appShell.indexOf('<div className="context-panel-files-toolbar">');
+  assert.notEqual(at, -1, "the row is in the shell");
+  const row = appShell.slice(at, appShell.indexOf('style={{ flex: 1, overflowY:', at));
+  assert.doesNotMatch(row, /style=\{/, "the sheet sizes every button in the row");
+  const actions = [...row.matchAll(/className=\{?[`"]([^`"\n]*context-panel-files-action[^`"\n]*)/g)].length;
+  assert.ok(actions >= 5, `every control in the row is a .context-panel-files-action (found ${actions})`);
+});

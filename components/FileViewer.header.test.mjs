@@ -125,13 +125,17 @@ test("the row is one line tall, on the pointer's tier", () => {
   .split(".file-viewer-toolbar {")
   .slice(1)
   .map((chunk) => chunk.slice(0, chunk.indexOf("}")));
-  const height = bodies.map((body) => /height:\s*(\d+)px/.exec(body)?.[1]).filter(Boolean).at(0);
-  assert.ok(height, "the toolbar's height is set in the theme sheet");
-  const px = Number(height);
+  const declared = bodies.map((body) => /\bheight:\s*([^;]+);/.exec(body)?.[1]).filter(Boolean).at(0);
+  assert.ok(declared, "the toolbar's height is set in the theme sheet");
+  assert.equal(
+    declared.trim(),
+    "var(--panel-header-h)",
+    "the row takes the panel's one header height, not a number of its own: every right-panel header is this tall",
+  );
+  const px = Number(/--panel-header-h:\s*(\d+)px/.exec(css)?.[1]);
   assert.ok(px >= 26 && px <= 32, `the header is about 65% of the 44px row it replaced (measured ${px}px)`);
   const coarse = css.slice(css.indexOf("@media (pointer: coarse)"));
-  const coarseRule = coarse.slice(0, coarse.indexOf(".file-viewer-toolbar {") + 200);
-  assert.match(coarseRule, /height:\s*44px/, "the thumb keeps its 44px header, because its buttons are 44px");
+  assert.match(coarse, /--panel-header-h:\s*44px/, "the thumb keeps its 44px header, because its buttons are 44px");
 });
 
 test("the document's own settings are controls in this row", () => {

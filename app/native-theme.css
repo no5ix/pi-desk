@@ -1513,6 +1513,22 @@
     0 4px 16px rgba(0, 0, 0, 0.08);
   --ease-native: cubic-bezier(0.2, 0.75, 0.25, 1);
   --ease-sheet: cubic-bezier(0.22, 1, 0.36, 1);
+  /* The right panel's header rows all take one height: the file header's. The file
+     list, a file, the Git view with its sections and toolbars, a terminal and the
+     outline each open with a row of --panel-header-h, and every control inside one
+     of those rows takes --panel-header-control-h, so a header never outgrows itself
+     and never clips its own buttons. Rows used to be 20/29/36/44/56px in the same
+     panel — four heights for five views, with 32px buttons in a 29px row. A thumb
+     lifts both numbers, exactly as the file header always did on touch. */
+  --panel-header-h: 29px;
+  --panel-header-control-h: 24px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --panel-header-h: 44px;
+    --panel-header-control-h: 36px;
+  }
 }
 
 html.dark {
@@ -9840,9 +9856,9 @@ span.linenumber,
   display: flex;
   align-items: center;
   flex: 0 0 auto;
-  height: 44px;
-  min-height: 44px;
-  padding: 5px 10px;
+  height: var(--panel-header-h);
+  min-height: var(--panel-header-h);
+  padding: 0 8px;
   background: var(--bg) !important;
   position: relative;
   border-bottom: none;
@@ -9875,32 +9891,28 @@ span.linenumber,
 .file-viewer-toolbar {
   display: flex;
   min-width: 0;
-  flex: 0 0 29px;
+  flex: 0 0 var(--panel-header-h);
   align-items: center;
   gap: 8px;
   color: var(--text-dim);
   font-size: var(--fs-caption);
   /* The header is one line of name and one row of controls, and it was 44px of
-     padding around them. The controls are 28px, so 29px is the row they live in —
-     the height the toolbar has always claimed for itself, less the air. */
-  height: 29px;
-  min-height: 29px;
-  flex-basis: 29px;
+     padding around them. The controls are 24px, so 29px is the row they live in —
+     the height the toolbar has always claimed for itself, less the air. Every
+     other right-panel header now reads this same height off --panel-header-h. */
+  height: var(--panel-header-h);
+  min-height: var(--panel-header-h);
+  flex-basis: var(--panel-header-h);
   padding: 0 12px 0 14px;
   background: var(--bg) !important;
   border-bottom: var(--hairline) solid var(--separator) !important;
 }
 
-/* On a touch device the header keeps its height: the mode buttons are 44px there (the
-   app's finger target), and a 29px row around a 44px control is a header that clips
-   its own buttons. The short header is for a pointer; the thumb keeps the target. */
-@media (pointer: coarse) {
-  .file-viewer-toolbar {
-    height: 44px;
-    min-height: 44px;
-    flex-basis: 44px;
-  }
-}
+/* On a touch device the header keeps its 44px height: the mode buttons are 44px there
+   (the app's finger target), and a 29px row around a 44px control is a header that clips
+   its own buttons. The short header is for a pointer; the thumb keeps the target. The
+   --panel-header-h / --panel-header-control-h pair lifts to 44/36px for a thumb (see the
+   :root override above), so every right-panel header follows this row on both tiers. */
 
 
 .file-viewer-path {
@@ -10021,6 +10033,36 @@ span.linenumber,
   height: var(--control-h-lg);
   flex-basis: 30px;
   border-radius: var(--radius-md);
+}
+
+/* A header row owns the size of the controls in it. The base icon button is 32px, which
+   is fine in the composer's quote bar and in a chat row, and was 3px too tall for the
+   29px header it sat in — the button met the row's own rule and the row below it. Scoped
+   to the two header rows that use it (FileViewer's and the artifact viewer's, the second
+   reuses the first's classes), so the chat's buttons keep their 32px target. */
+.file-viewer-toolbar .file-viewer-icon-button,
+.artifact-panel-toolbar .file-viewer-icon-button,
+.file-toc-header .file-viewer-icon-button {
+  width: var(--panel-header-control-h);
+  height: var(--panel-header-control-h);
+  flex: 0 0 var(--panel-header-control-h);
+  flex-basis: var(--panel-header-control-h);
+}
+
+/* The mode switch is text (Preview / Source, Split / Unified), so only its height is
+   capped: the row is the header's, the width stays the label's. */
+.file-viewer-toolbar .file-viewer-mode-button,
+.artifact-panel-toolbar .file-viewer-mode-button {
+  height: var(--panel-header-control-h);
+}
+
+@media (pointer: coarse) {
+  /* The thumb's 44px header keeps its 44px mode buttons (the segmented control is the
+     app's finger target); the icon buttons take the 36px header target. */
+  .file-viewer-toolbar .file-viewer-mode-button,
+  .artifact-panel-toolbar .file-viewer-mode-button {
+    height: 44px;
+  }
 }
 
 /* The desktop topbar's panel toggle shares the sidebar chrome-button language:
@@ -13006,6 +13048,11 @@ html.native-desktop :is(
   --terminal-cyan: #087e8b;
   background: var(--surface);
   color: var(--text);
+  /* Upstream's own row (38px) is what set the header's height, so the height lives
+     here too: the panel's header row is the panel's one header height, like the file
+     list's and the file's. A fixed row that does not match its header leaves a band
+     of the panel's background under a row that stops short of it. */
+  grid-template-rows: var(--panel-header-h) auto minmax(0, 1fr);
 }
 html.dark .terminal-panel {
   --terminal-magenta: #d8a0ed;
@@ -13100,11 +13147,22 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   border-color: var(--border);
   color: var(--text-muted);
   gap: 8px;
+  /* The panel's header height, like every other view in the panel. Upstream sizes
+     this row by its content (a 27px button and 11px of mono text), so it read a few
+     pixels shorter than the file list above it. */
+  flex: 0 0 var(--panel-header-h);
+  height: var(--panel-header-h);
+  min-height: var(--panel-header-h);
+  padding: 0 10px;
 }
 .terminal-panel-path { flex: 1; }
 .terminal-panel-header button {
   border-color: var(--border);
   color: var(--text-muted);
+  /* Fits the row: upstream's 27px button is 3px taller than the 24px a header takes. */
+  width: var(--panel-header-control-h);
+  height: var(--panel-header-control-h);
+  padding: 0;
 }
 .terminal-panel-header button:hover {
   /* A hover state is a layer, not a window: the tint over an opaque base (see
@@ -16164,8 +16222,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 0 0 auto;
-  padding: 6px 8px;
+  flex: 0 0 var(--panel-header-h);
+  height: var(--panel-header-h);
+  min-height: var(--panel-header-h);
+  padding: 0 8px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -16186,7 +16246,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-items: center;
   gap: 6px;
   max-width: 190px;
-  padding: 4px 8px;
+  height: var(--panel-header-control-h);
+  padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg);
@@ -16317,7 +16378,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 9px;
+  height: var(--panel-header-control-h);
+  padding: 0 9px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: none;
@@ -16352,8 +16414,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 24px;
+  width: var(--panel-header-control-h);
+  height: var(--panel-header-control-h);
   flex: 0 0 auto;
   padding: 0;
   border: 1px solid transparent;
@@ -16478,8 +16540,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: flex;
   align-items: center;
   gap: 4px;
-  flex: 0 0 auto;
-  padding: 6px 8px;
+  flex: 0 0 var(--panel-header-h);
+  height: var(--panel-header-h);
+  min-height: var(--panel-header-h);
+  padding: 0 8px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -17129,8 +17193,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 0 0 auto;
-  padding: 4px 8px;
+  flex: 0 0 var(--panel-header-h);
+  height: var(--panel-header-h);
+  min-height: var(--panel-header-h);
+  padding: 0 8px;
   color: var(--text-muted);
   font-size: var(--fs-micro);
   text-transform: uppercase;
@@ -17239,8 +17305,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 0 0 auto;
-  padding: 6px 8px;
+  flex: 0 0 var(--panel-header-h);
+  height: var(--panel-header-h);
+  min-height: var(--panel-header-h);
+  padding: 0 8px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -17905,8 +17973,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: var(--panel-header-control-h);
+  height: var(--panel-header-control-h);
   padding: 0;
   background: none;
   border: none;
@@ -17923,6 +17991,13 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .context-panel-files-action.is-active {
   background: var(--bg-selected);
   color: var(--accent);
+}
+/* A control in this row that cannot act says so: the upload button while a batch is
+   copying, the filter and the folder menu while the list has no folder. The row used to
+   paint that state from an inline style on one of its buttons. */
+.context-panel-files-action:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 /* The panel's expand button, wearing the open state. */
@@ -17969,8 +18044,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  flex: 0 0 auto;
-  padding: 6px 8px 6px 10px;
+  flex: 0 0 var(--panel-header-h);
+  height: var(--panel-header-h);
+  min-height: var(--panel-header-h);
+  padding: 0 8px 0 10px;
   border-bottom: var(--hairline) solid var(--border);
 }
 
