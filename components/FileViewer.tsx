@@ -3040,11 +3040,13 @@ function TextFileViewer({
       {isMarkdown && tocOpen ? (
         <div className="file-toc" id="file-toc" role="complementary" aria-label={t("files.tocToggle")}>
           <div className="file-toc-header">
-            <span className="file-toc-title">{t("files.tocTitle")}</span>
             {/* Fold the outline's headings, not the outline: the column stays, and
                 every heading that owns children folds under it, leaving the
                 document's top-level rows. The outline's own open/closed switch is
-                the toolbar's button at the other corner. */}
+                the toolbar's button at the other corner. The glyph is the one every
+                editor uses for the pair: a chevron against the bar it folds to —
+                down onto it, up off it. The old double chevron (`«` / `»`) read as
+                the column's own open/close, which is not what this button does. */}
             <button
               type="button"
               className={`file-viewer-icon-button file-toc-fold-toggle${tocHeadingsCollapsed ? " is-active" : ""}`}
@@ -3055,18 +3057,13 @@ function TextFileViewer({
               aria-label={t(tocHeadingsCollapsed ? "files.tocExpandHeadings" : "files.tocCollapseHeadings")}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 19h14" />
                 {tocHeadingsCollapsed ? (
-                  <>
-                    {/* Two chevrons pointing out: the fold is on, and this opens it. */}
-                    <path d="m6 7 5 5-5 5" />
-                    <path d="m13 7 5 5-5 5" />
-                  </>
+                  /* Chevron off the bar: the fold is on, and this opens every subtree. */
+                  <path d="m6 14 6-6 6 6" />
                 ) : (
-                  <>
-                    {/* Two chevrons pointing in: the outline is open, and this folds it. */}
-                    <path d="m11 7-5 5 5 5" />
-                    <path d="m18 7-5 5 5 5" />
-                  </>
+                  /* Chevron onto the bar: the outline is open, and this folds it. */
+                  <path d="m6 8 6 6 6-6" />
                 )}
               </svg>
             </button>

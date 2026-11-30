@@ -10103,6 +10103,60 @@ span.linenumber,
 .file-viewer-toolbar .file-viewer-mode-button,
 .artifact-panel-toolbar .file-viewer-mode-button {
   height: var(--panel-header-control-h);
+  /* The row's controls are read at a size of their own: one step up from the panel's
+     caption ink, so "Preview" is a control and not the header's own label. */
+  font-size: var(--fs-body);
+}
+
+/* The file header's own scale. Declared on the row, the pair lifts the header and every
+   control inside it together — the row, its icon buttons, its text buttons and the live
+   pill all read off these two tokens — and no other panel header moves. Slightly bigger
+   than the panel's base 23/20px, because at 20px the toolbar's controls read as ink, not
+   as things to press. Guarded to `pointer: fine`: the thumb's tier (44/36px) is a finger
+   target, not a scale choice, and stays as it is. */
+@media (pointer: fine) {
+  .file-viewer-toolbar {
+    --panel-header-h: 28px;
+    --panel-header-control-h: 24px;
+  }
+}
+
+/* The corners go the other way from the scale: a 24px chip in a 28px row is closer to a
+   square than the app's default 8px radius reads at 20px, and the row's own edges are
+   4px away. One step down on the icon chips, tighter still on the outline's glyph. */
+.file-viewer-toolbar .file-viewer-icon-button,
+.file-viewer-toolbar .file-viewer-document-menu,
+.artifact-panel-toolbar .file-viewer-icon-button,
+.artifact-panel-toolbar .file-viewer-document-menu {
+  border-radius: var(--radius-sm);
+}
+
+.file-viewer-toolbar .file-viewer-toc-toggle {
+  border-radius: var(--radius-xs);
+}
+
+/* The file's own name is the row's title, and the row grew around it: at the panel's
+   caption size the name read as a secondary line under a row of controls. The folder
+   tail keeps the micro ink — it is the part that gives way first. */
+.file-viewer-toolbar .file-viewer-path {
+  font-size: var(--fs-title);
+}
+
+/* The glyph travels with the box it is drawn in: a 24px chip with a 14px glyph reads as
+   a small mark in a wide plate. */
+.file-viewer-toolbar .file-viewer-icon-button > svg,
+.artifact-panel-toolbar .file-viewer-icon-button > svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The display-mode switch (Source / Preview / Diff / Edit) is a segmented control, not a
+   row of chips: square corners, and the row's full height, so the active plate is the
+   header's tab and not a rounded box floating inside it. */
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,
+.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
+  height: var(--panel-header-h);
+  border-radius: 0;
 }
 
 @media (pointer: coarse) {
@@ -18124,19 +18178,16 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .file-toc-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  /* The column carries no title: its rows are the document's own headings, and the
+     toolbar's corner is what opened the column. So the row holds one control, at the
+     edge the column's own border is at, with no rule under it — the column's left
+     border is the separation, and a second line under a title bar that says nothing
+     drew a box above a list of headings. */
+  justify-content: flex-end;
   flex: 0 0 var(--panel-header-h);
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
   padding: 0 8px 0 10px;
-  border-bottom: var(--hairline) solid var(--border);
-}
-
-.file-toc-title {
-  color: var(--text);
-  font-size: var(--fs-small);
-  font-weight: var(--fw-semibold);
 }
 
 .file-toc-list {
@@ -19643,15 +19694,9 @@ button.workspace-search-file-head:hover {
   color: var(--warning);
 }
 
-.workspace-search-empty,
-.workspace-search-hint {
+.workspace-search-empty {
   font-size: var(--fs-micro);
   color: var(--text-dim);
-}
-
-.workspace-search-hint {
-  padding-top: 4px;
-  border-top: var(--hairline) solid var(--border);
 }
 
 /* The line a reveal request jumped to — a workspace search result, a link's line.

@@ -17,7 +17,7 @@
  *   surface that speaks the shared engine's rules (`lib/text-search.ts`).
  * - A file an **editor holds with unsaved changes** is refused by name, and the
  *   refusal is listed. Writing under a draft is how an app eats a day's work.
- * - ⌘⇧F opens the workspace search, and plain ⌘F is left to the editor's widget.
+ * - ⌘⌥⇧F opens the workspace search; plain ⌘F and ⌘⇧F are left to the editor's widget.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -97,7 +97,7 @@ test("the explorer's box searches names or contents, and one search walks the wo
   assert.match(explorer, /\{contentSearchPanel\(searchScope\)\}/);
   // "Find in Folder" is the content search, in that folder.
   assert.match(explorer, /setSearchScope\(directory\);\s*setSearchMode\("content"\);/);
-  // The shell raises the box (the strip's magnifier, ⌘⇧F) with a token, so the same
+  // The shell raises the box (the strip's magnifier, ⌘⌥⇧F) with a token, so the same
   // request twice opens it again rather than repeating an answered one.
   assert.match(explorer, /request\.token === lastSearchTokenRef\.current/);
 });
@@ -150,25 +150,29 @@ test("the viewer reveals a search result's line in every view", async () => {
   assert.match(viewer, /void fetchContent\(filePath, \{ offset: data\.nextOffset, authoritative: true \}\);/);
 });
 
-test("⌘⇧F opens the workspace search; plain ⌘F is the editor's", async () => {
+test("⌘⌥⇧F opens the workspace search; ⌘F and ⌘⇧F are the editor's", async () => {
   const { handleWorkspaceSearchShortcut } = await import("../hooks/useKeyboardShortcuts.ts");
   const fired = [];
   const onOpenWorkspaceSearch = () => fired.push("opened");
-  const press = (key, modifiers) => {
-    const event = { key, ...modifiers, preventDefault() { event.prevented = true; } };
+  const press = (key, modifiers, code = `Key${key.toUpperCase()}`) => {
+    const event = { key, code, ...modifiers, preventDefault() { event.prevented = true; } };
     const taken = handleWorkspaceSearchShortcut(event, onOpenWorkspaceSearch);
     return { taken, prevented: Boolean(event.prevented) };
   };
-  assert.deepEqual(press("F", { metaKey: true, shiftKey: true }), { taken: true, prevented: true });
+  assert.deepEqual(press("F", { metaKey: true, shiftKey: true, altKey: true }), { taken: true, prevented: true });
   assert.equal(fired.length, 1, "the search opened");
-  // Plain ⌘F is the editor's own Find widget; taking it here would leave a file
-  // unsearchable, which is the bug this pins.
+  // macOS reports the typed character with Option held, so ⌥⇧F arrives as `ﬁ` on a US
+  // layout. The physical key is what the handler matches.
+  assert.deepEqual(press("ﬁ", { metaKey: true, shiftKey: true, altKey: true }, "KeyF").taken, true);
+  // Plain ⌘F is the editor's own Find widget, and ⌘⇧F sits one keypress from it: taking
+  // either here would leave a file unsearchable, which is the bug this pins.
   assert.equal(press("f", { metaKey: true }).taken, false);
-  assert.equal(press("F", { ctrlKey: true, shiftKey: true, altKey: true }).taken, false);
+  assert.equal(press("F", { metaKey: true, shiftKey: true }).taken, false);
+  assert.equal(press("F", { ctrlKey: true, shiftKey: true, altKey: true }).taken, true);
   // A key something nearer already took stays there.
-  const taken = { key: "F", metaKey: true, shiftKey: true, defaultPrevented: true, preventDefault() {} };
+  const taken = { key: "F", code: "KeyF", metaKey: true, shiftKey: true, altKey: true, defaultPrevented: true, preventDefault() {} };
   assert.equal(handleWorkspaceSearchShortcut(taken, onOpenWorkspaceSearch), false);
-  assert.equal(handleWorkspaceSearchShortcut({ key: "F", metaKey: true, shiftKey: true, preventDefault() {} }, undefined), false);
+  assert.equal(handleWorkspaceSearchShortcut({ key: "F", code: "KeyF", metaKey: true, shiftKey: true, altKey: true, preventDefault() {} }, undefined), false);
 });
 
 test("the accelerator is in the keyboard reference, and every new key is translated", async () => {
@@ -177,9 +181,9 @@ test("the accelerator is in the keyboard reference, and every new key is transla
     read("../hooks/useKeyboardShortcuts.ts"),
     read("../lib/i18n/locale-plugins.ts"),
   ]);
-  assert.ok(shell.includes("Ctrl+Shift+F</kbd>"), "the shortcut list carries the accelerator");
+  assert.ok(shell.includes("Ctrl+⌥/Alt+⇧+F</kbd>"), "the shortcut list carries the accelerator");
   assert.ok(shell.includes('translate("shortcutHelp.workspaceSearch")'));
-  assert.ok(hooks.includes("Ctrl+Shift+F"), "the hook documents the accelerator");
+  assert.ok(hooks.includes("Ctrl+Alt+Shift+F"), "the hook documents the accelerator");
   for (const key of [
     '"search.matches"',
     '"search.matchesTruncated"',

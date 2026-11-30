@@ -3067,7 +3067,7 @@ export function AppShell() {
 
   /**
    * Raise a search in the explorer's search box: the strip's magnifier and
-   * ⌘⇧F / Ctrl+Shift+F. The token counts presses, so the same shortcut twice is a
+   * ⌘⌥⇧F / Ctrl+Alt+Shift+F. The token counts presses, so the same shortcut twice is a
    * fresh request (the box opens, the mode is set, the field takes the caret) and
    * not a no-op on a request the explorer already answered.
    */
@@ -5590,7 +5590,7 @@ export function AppShell() {
               <div><dt><kbd>⌘/Ctrl+\</kbd></dt><dd>{translate("shortcutHelp.hideWorkspace")}</dd></div>
               <div><dt><kbd>⌘/Ctrl+B</kbd></dt><dd>{translate("shortcutHelp.toggleSidebar")}</dd></div>
               <div><dt><kbd>⌘/Ctrl+L</kbd></dt><dd>{translate("shortcutHelp.focusComposer")}</dd></div>
-              <div><dt><kbd>⌘/Ctrl+Shift+F</kbd></dt><dd>{translate("shortcutHelp.workspaceSearch")}</dd></div>
+              <div><dt><kbd>⌘/Ctrl+⌥/Alt+⇧+F</kbd></dt><dd>{translate("shortcutHelp.workspaceSearch")}</dd></div>
               <div><dt><kbd>⌘/Ctrl+Enter</kbd></dt><dd>{translate("shortcutHelp.send")}</dd></div>
               <div><dt><kbd>↑</kbd></dt><dd>{translate("shortcutHelp.inputHistory")}</dd></div>
               <div><dt><kbd>Tab / →</kbd></dt><dd>{translate("shortcutHelp.acceptCompletion")}</dd></div>

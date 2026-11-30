@@ -51,6 +51,17 @@ const OPTION_KEYS = [
   { key: "regex" as const, label: ".*", title: "search.regex" },
 ];
 
+/**
+ * The accelerator that raises this box, as the machine in front of the reader writes
+ * it: `⌥⇧F` on a Mac, `Alt+Shift+F` elsewhere. The row under the fields that used to
+ * say this is gone — it spoke of the editor's ⌘F inside a box that is not the editor —
+ * so the field names its own key, where the eye already is.
+ */
+function workspaceSearchAccelerator(): string {
+  const platform = typeof navigator === "undefined" ? "" : `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`;
+  return /Mac|iPhone|iPad|iPod/.test(platform) ? "⌥⇧F" : "Alt+Shift+F";
+}
+
 function Notice({ notice }: { notice: StatusNotice }) {
   const { t } = useI18n();
   return <>{t(notice.key, notice.params)}</>;
@@ -144,7 +155,7 @@ export function WorkspaceSearchPanel({ cwd, scope, getDirtyPaths, onOpenResult, 
           className="workspace-search-input"
           value={search.query}
           onChange={(event) => search.setQuery(event.target.value)}
-          placeholder={t("search.contentPlaceholder")}
+          placeholder={`${t("search.contentPlaceholder")} (${workspaceSearchAccelerator()})`}
           aria-label={t("sidebar.searchInFiles")}
         />
         <div className="workspace-search-options" role="group" aria-label={t("search.options")}>
@@ -308,8 +319,6 @@ export function WorkspaceSearchPanel({ cwd, scope, getDirtyPaths, onOpenResult, 
       {search.status === "ready" && !search.failure && !search.queryNotice && search.files.length === 0 && (
         <div className="workspace-search-empty">{t("search.noResults")}</div>
       )}
-
-      <div className="workspace-search-hint">{t("search.editorHint")}</div>
     </div>
   );
 }

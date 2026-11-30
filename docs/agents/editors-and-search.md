@@ -168,7 +168,9 @@ behind the page's streams has no server to time it out.
 search box as a second mode (`Names` / `Content`), so the box never grows a second
 control surface. It opens from the panel strip's magnifier, from a folder row's
 **Find in Folder** (which scopes the search to that folder), and from
-⌘⇧F / Ctrl+Shift+F. A replace-all asks once and confirms on the second press, and
+⌘⌥⇧F / Ctrl+Alt+Shift+F (Option/Alt is what separates it from the open file's ⌘F,
+which belongs to Monaco's Find and Replace, and from a bare ⌘⇧F one keypress away).
+A replace-all asks once and confirms on the second press, and
 every refusal is listed under its own name.
 
 ### Clicking a result: the file opens **at the line**
