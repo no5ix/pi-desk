@@ -131,6 +131,13 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   // The phone opens on the branch tree (the list it shows first), and the split opens
   // with the tree beside the log — one initial value for both.
   const [tab, setTab] = useState<PanelTab>("branches");
+  /* The width the layout answers with, declared **above** the callbacks that read it.
+   * `locateBranch` switches the phone to its log page, and a `useCallback` dependency
+   * list is read during the render that creates the callback — a state declared lower
+   * in the body is still in its temporal dead zone there, and the panel threw
+   * `Cannot access 'isNarrow' before initialization`: the Git view, and with it the
+   * page, never mounted. */
+  const [isNarrow, setIsNarrow] = useState(false);
   const [fileFilter, setFileFilter] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -201,7 +208,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   }, [cwd, projects]);
 
   const [split, setSplit] = useState(() => readStoredSplit());
-  const [isNarrow, setIsNarrow] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
   /**
