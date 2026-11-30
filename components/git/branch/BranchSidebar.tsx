@@ -453,6 +453,8 @@ export function BranchSidebar({
       items.splice(3, 0, {
         id: "open-worktree",
         label: t("git.openWorktree"),
+        // The path is the one thing the short label cannot say, so it rides on hover.
+        title: row.holderPath,
         onSelect: () => onOpenWorktree(row.holderPath!),
       });
     }
