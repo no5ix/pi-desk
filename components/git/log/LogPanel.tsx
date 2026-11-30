@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n } from "@/hooks/useI18n";
 import type { CommitNode, GraphData, GraphLayoutResult } from "@/lib/git/types";
@@ -35,6 +35,13 @@ import { GitMenu } from "../git-ui";
 
 const COLUMN_WIDTH = 10;
 const ROW_HEIGHT = 28;
+/**
+ * `Locate` pages back at most this many pages to find a ref's tip. Past them the
+ * branch lives in history the reader has not loaded, and paging a thousand commits
+ * to paint one row is a slower answer than the notice that says so.
+ */
+const LOCATE_MAX_PAGES = 5;
+const LOCATE_PAGE_SIZE = 200;
 const GRAPH_PADDING = 6;
 /**
  * The graph is as wide as the lanes the page has, up to a cap: a repository with
@@ -182,11 +189,31 @@ export interface LogCommitFilter {
   until: string;
 }
 
+/**
+ * A branch row's `Locate` — jump the commits panel to that ref.
+ *
+ * The tree names the ref and hands over the tip hash its own branch list already
+ * carries, so the jump needs no second git read. `stamp` is the press: pressing
+ * the same row twice is a new request, and the same stamp is answered once.
+ */
+export interface GitLocateRequest {
+  type: string;
+  name: string;
+  fullRef: string;
+  hash: string | null;
+  stamp: number;
+}
+
 interface Props {
   target: GitTarget;
   refreshToken: number;
   selectedRef: { type: string; name: string; fullRef: string } | null;
   currentBranch: string | null;
+  /**
+   * `Locate` from a branch row: scroll that ref's commit to the vertical centre of
+   * this list and highlight it. The list is the panel's, so the scroll is too.
+   */
+  locateRequest?: GitLocateRequest | null;
   onBusy: (label: string | null) => void;
   onChanged: () => void;
   onOpenFileDiff: (options: { from: string; to: string; file: string; label: string }) => void;
@@ -212,6 +239,7 @@ export function LogPanel({
   target,
   refreshToken,
   selectedRef,
+  locateRequest,
   currentBranch,
   onBusy,
   onChanged,
@@ -244,6 +272,23 @@ export function LogPanel({
   const [multi, setMulti] = useState<string[]>([]);
   const requestRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // `Locate`: the row the panel jumped to, the sentence it had to say, and the
+  // windowed list read from refs so an async jump sees the list it is paging, not
+  // the one its render closed over.
+  const [located, setLocated] = useState<{ hash: string; label: string; stamp: number } | null>(null);
+  const [locateNotice, setLocateNotice] = useState<string | null>(null);
+  const commitsRef = useRef<CommitNode[]>([]);
+  const lanesRef = useRef<GraphData["lanes"]>({});
+  const snapshotRef = useRef<unknown>(null);
+  const hasMoreRef = useRef(false);
+  const locateStampRef = useRef(0);
+  const locateTokenRef = useRef(0);
+  const locatePendingRef = useRef<GitLocateRequest | null>(null);
+  const locateScrollRef = useRef<number | null>(null);
+  useEffect(() => { commitsRef.current = commits; }, [commits]);
+  useEffect(() => { lanesRef.current = lanes; }, [lanes]);
+  useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
+  useEffect(() => { hasMoreRef.current = hasMore; }, [hasMore]);
 
   const params = useMemo(() => {
     const base: Record<string, unknown> = { maxCount: 200 };
@@ -329,6 +374,171 @@ export function LogPanel({
       setLoadingMore(false);
     }
   };
+
+  /** `Locate` matches by hash first — the tip is exact — then by the ref's name. */
+  const locateIndex = useCallback((list: CommitNode[], request: GitLocateRequest) => {
+    if (request.hash) {
+      const wanted = request.hash.trim().toLowerCase();
+      const byHash = list.findIndex((commit) => {
+        const hash = commit.hash.toLowerCase();
+        return Boolean(wanted) && (hash === wanted || hash.startsWith(wanted) || wanted.startsWith(hash));
+      });
+      if (byHash >= 0) return byHash;
+    }
+    const names = new Set([
+      request.name,
+      request.fullRef.replace(/^refs\/(heads|remotes|tags)\//, ""),
+    ]);
+    return list.findIndex((commit) => commit.refs.some((ref) => names.has(ref.name)));
+  }, []);
+
+  /** Land the jump: the row is selected, marked, and asked to scroll to the centre. */
+  const applyLocate = useCallback((list: CommitNode[], mergedLanes: GraphData["lanes"], index: number, request: GitLocateRequest) => {
+    const commit = list[index];
+    if (!commit) return;
+    setCommits(list);
+    setLanes(mergedLanes);
+    // The press's own stamp rides in the record: locating the same branch twice is a
+    // second jump that has to re-centre, and a state that stays equal runs no effect.
+    setLocated({ hash: commit.hash, label: request.name, stamp: request.stamp });
+    setSelectedHash(commit.hash);
+    setMulti([]);
+    // The scroll is asked after React has applied the list: a jump that pages back
+    // grows the list it is measuring, and a scroll taken before the rows exist is a
+    // scroll to the top of the old one.
+    locateScrollRef.current = index;
+  }, []);
+
+  /**
+   * Find the request's commit, paging back for it when the loaded window does not
+   * hold it, and centre it.
+   */
+  const pageAndLocate = useCallback(async (request: GitLocateRequest) => {
+    const token = ++locateTokenRef.current;
+    setLocateNotice(null);
+    let list = commitsRef.current;
+    let mergedLanes = lanesRef.current;
+    let pageSnapshot = snapshotRef.current;
+    let more = hasMoreRef.current;
+    let index = locateIndex(list, request);
+    let pages = 0;
+    const pagingParams = JSON.parse(paramsKey) as Record<string, unknown>;
+    while (index < 0 && more && pageSnapshot != null && pages < LOCATE_MAX_PAGES) {
+      let page: GraphPage;
+      try {
+        page = await gitCommand<GraphPage>(target, "loadMoreLog", {
+          ...pagingParams,
+          snapshot: pageSnapshot,
+          count: LOCATE_PAGE_SIZE,
+        });
+      } catch {
+        break;
+      }
+      if (token !== locateTokenRef.current) return;
+      if (page.status !== "ok") {
+        more = false;
+        break;
+      }
+      const seen = new Set(list.map((commit) => commit.hash));
+      list = [...list, ...page.graphData.commits.filter((commit) => !seen.has(commit.hash))];
+      mergedLanes = { ...mergedLanes, ...page.graphData.lanes };
+      pageSnapshot = page.snapshot;
+      more = page.hasMore;
+      pages += 1;
+      index = locateIndex(list, request);
+    }
+    if (token !== locateTokenRef.current) return;
+    if (index < 0) {
+      setLocateNotice(t("git.locateNotFound", { ref: request.name }));
+      return;
+    }
+    applyLocate(list, mergedLanes, index, request);
+  }, [applyLocate, locateIndex, paramsKey, t, target]);
+
+  /**
+   * A `Locate` press.
+   *
+   * The list is a filter's answer — `git log <ref>`, one file's history, a search —
+   * so a ref the filter excludes is not in it and cannot be paged into it. The jump
+   * then takes the filter off (the chip is the news that explains the list that
+   * moved) and locates on the answer that replaces it.
+   */
+  const runLocate = useCallback((request: GitLocateRequest) => {
+    setLocateNotice(null);
+    // A list that is still being read cannot be searched: the jump waits for the
+    // answer it belongs to (the same hand-off the filter-clearing uses).
+    if (loading) {
+      locatePendingRef.current = request;
+      return;
+    }
+    const clearsRef = Boolean(selectedRef && onClearRef);
+    const clearsFile = Boolean(fileFilter && onClearFileFilter);
+    const clearsText = Boolean(
+      filters.search.trim()
+        || filters.author.trim()
+        || filters.since.trim()
+        || filters.until.trim(),
+    );
+    if ((clearsRef || clearsFile || clearsText) && locateIndex(commitsRef.current, request) < 0) {
+      locatePendingRef.current = request;
+      if (clearsRef) onClearRef?.();
+      if (clearsFile) onClearFileFilter?.();
+      if (clearsText) setFilters({ search: "", author: "", since: "", until: "" });
+      // The jump is waiting on the answer the cleared filters bring, and it must not
+      // run against the list that is already on screen: `loading` is the panel's own
+      // word for "a read is in flight", so it says so from this press, not one render late.
+      setLoading(true);
+      return;
+    }
+    void pageAndLocate(request);
+  }, [
+    fileFilter,
+    filters.author,
+    filters.since,
+    filters.search,
+    filters.until,
+    locateIndex,
+    loading,
+    onClearFileFilter,
+    onClearRef,
+    pageAndLocate,
+    selectedRef,
+  ]);
+
+  useEffect(() => {
+    if (!locateRequest) return;
+    if (locateRequest.stamp === locateStampRef.current) return;
+    locateStampRef.current = locateRequest.stamp;
+    runLocate(locateRequest);
+  }, [locateRequest, runLocate]);
+
+  // The jump that took the filter off continues on the list that answer brings.
+  useEffect(() => {
+    const request = locatePendingRef.current;
+    if (!request || loading) return;
+    locatePendingRef.current = null;
+    void pageAndLocate(request);
+  }, [loading, commits, pageAndLocate]);
+
+  // Centre the located row once its list is on screen. The rows sit at
+  // `index * ROW_HEIGHT` in a container the panel made that tall, so the centre is
+  // arithmetic, not a measurement of a row that is not rendered yet.
+  useEffect(() => {
+    const index = locateScrollRef.current;
+    if (index == null) return;
+    locateScrollRef.current = null;
+    const element = scrollRef.current;
+    if (!element) return;
+    const top = Math.max(0, index * ROW_HEIGHT - (element.clientHeight - ROW_HEIGHT) / 2);
+    element.scrollTo({ top, behavior: "smooth" });
+  }, [commits, located]);
+
+  // The notice is a sentence about one press, not a banner to dismiss.
+  useEffect(() => {
+    if (!locateNotice) return;
+    const timer = setTimeout(() => setLocateNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [locateNotice]);
 
   const geometry = useMemo(() => buildGeometry(commits, lanes), [commits, lanes]);
 
@@ -596,6 +806,9 @@ export function LogPanel({
         <GitState kind="error" text={t("git.logFailed", { reason: loadError })} onRetry={() => onChanged()} />
       ) : null}
       {!loading && !commits.length && !unavailableRef && !loadError ? <GitState kind="empty" text={t("git.logEmpty")} /> : null}
+      {/* `Locate` that found no row for the ref says which ref it looked for. A jump
+          that answered nothing reads as a menu row that is not wired up. */}
+      {locateNotice ? <div className="git-locate-notice" role="status" aria-live="polite">{locateNotice}</div> : null}
 
       <div
         className="git-log-scroll"
@@ -647,10 +860,11 @@ export function LogPanel({
             if (!commit) return null;
             const isSelected = commit.hash === selectedHash;
             const isMulti = multi.includes(commit.hash);
+            const isLocated = located?.hash === commit.hash;
             return (
               <div
                 key={commit.hash}
-                className={`git-log-row${isSelected ? " is-selected" : ""}${isMulti ? " is-multi" : ""}`}
+                className={`git-log-row${isSelected ? " is-selected" : ""}${isMulti ? " is-multi" : ""}${isLocated ? " is-located" : ""}`}
                 role="row"
                 aria-selected={isSelected}
                 tabIndex={-1}
@@ -671,7 +885,11 @@ export function LogPanel({
                   open(event.currentTarget, commitMenu(commit), pointerFrom(event));
                 }}
               >
-                <CommitRefChips className="git-log-refs" refs={commit.refs} />
+                <CommitRefChips
+                  className="git-log-refs"
+                  refs={commit.refs}
+                  highlight={isLocated ? located?.label ?? null : null}
+                />
                 <span className="git-log-subject" title={commit.subject}>
                   {commit.subject}
                 </span>

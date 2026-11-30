@@ -64,6 +64,18 @@ interface Props {
   remoteBranchesSeed?: import("@/lib/git/types").RemoteBranchGroup[] | null;
   selected: GitRefIdentity | null;
   onSelect: (ref: GitRefIdentity | null) => void;
+  /**
+   * The ref the commits panel jumped to (`Locate`). The row wears the mark, so the
+   * tree shows which branch the graph above is sitting on; it is not the log's
+   * filter, and picking it as one stays a separate gesture.
+   */
+  located?: GitRefIdentity | null;
+  /**
+   * `Locate`: hand the commits panel this row and its tip hash. The tree knows the
+   * name and the tip, the panel owns the list, so the hash rides along and the jump
+   * needs no second read.
+   */
+  onLocate?: (ref: GitRefIdentity, tipHash: string | null) => void;
   onBusy: (label: string | null) => void;
   onChanged: () => void;
   onCompare?: (ref: GitRefIdentity) => void;
@@ -111,6 +123,8 @@ export function BranchSidebar({
   remoteBranchesSeed,
   selected,
   onSelect,
+  located = null,
+  onLocate,
   onBusy,
   onChanged,
   onCompare,
@@ -138,6 +152,9 @@ export function BranchSidebar({
   const currentBranchName = (branches.data ?? []).find((branch) => branch.isCurrent)?.name ?? null;
   const isFavorite = (type: string, name: string) => (favorites[type] ?? []).includes(name);
   const query = filter.trim();
+
+  /** The row the commits panel is sitting on — the `Locate` mark, not the filter. */
+  const isLocated = (type: "local" | "remote", name: string) => located?.type === type && located.name === name;
 
   // `getBranches` answers the local branches *and* the remote-tracking ones, so the
   // section's rows come from the pure filter (`local-rows.ts`): reading the answer
@@ -288,6 +305,16 @@ export function BranchSidebar({
         onSelect: () => onSelect(identity(row, row.info.fullRef)),
       },
       {
+        // The jump, kept beside the filter and not merged into it: locating leaves
+        // the log listing what it listed, so a reader can walk out of the branch
+        // they were reading; filtering swaps the list to this branch's own history.
+        id: "locate",
+        label: t("git.branchLocate"),
+        title: t("git.branchLocateTitle", { branch: row.name }),
+        disabled: !row.info.lastCommitHash,
+        onSelect: () => onLocate?.(identity(row, row.info.fullRef), row.info.lastCommitHash || null),
+      },
+      {
         id: "compare",
         label: t("git.branchCompare"),
         disabled: current || !row.info.lastCommitHash,
@@ -436,6 +463,13 @@ export function BranchSidebar({
       onSelect: () => onSelect({ type: "tag", name, fullRef: `refs/tags/${name}` }),
     },
     {
+      id: "locate",
+      label: t("git.branchLocate"),
+      title: t("git.branchLocateTitle", { branch: name }),
+      disabled: !hash,
+      onSelect: () => onLocate?.({ type: "tag", name, fullRef: `refs/tags/${name}` }, hash || null),
+    },
+    {
       id: "checkout",
       label: t("git.tagCheckout"),
       disabled: Boolean(busy),
@@ -547,6 +581,7 @@ export function BranchSidebar({
                 depth={item.depth}
                 label={item.label}
                 selected={selected?.type === "local" && selected.name === item.row.name}
+                located={isLocated("local", item.row.name)}
                 favorite={isFavorite("local", item.row.name)}
                 busy={Boolean(busy)}
                 worktreePaths={worktreePaths}
@@ -578,6 +613,7 @@ export function BranchSidebar({
                 depth={item.depth}
                 label={item.label}
                 selected={selected?.type === "remote" && selected.name === item.row.name}
+                located={isLocated("remote", item.row.name)}
                 favorite={isFavorite("remote", item.row.name)}
                 busy={Boolean(busy)}
                 worktreePaths={worktreePaths}
@@ -599,7 +635,7 @@ export function BranchSidebar({
             {filteredTags.map((tag) => (
               <div
                 key={tag.fullRef}
-                className={`git-branch-row is-tag${selected?.type === "tag" && selected.name === tag.name ? " is-selected" : ""}`}
+                className={`git-branch-row is-tag${selected?.type === "tag" && selected.name === tag.name ? " is-selected" : ""}${located?.type === "tag" && located.name === tag.name ? " is-located" : ""}`}
                 role="treeitem"
                 tabIndex={0}
                 onClick={() => onSelect({ type: "tag", name: tag.name, fullRef: tag.fullRef })}
@@ -724,6 +760,7 @@ function BranchRowView({
   depth,
   label,
   selected,
+  located,
   favorite,
   busy,
   worktreePaths,
@@ -735,6 +772,8 @@ function BranchRowView({
   depth: number;
   label: string;
   selected: boolean;
+  /** The ref the commits panel is sitting on (the `Locate` mark). */
+  located: boolean;
   favorite: boolean;
   busy: boolean;
   worktreePaths: string[];
@@ -747,7 +786,7 @@ function BranchRowView({
   const inOtherWorktree = Boolean(info.checkedOutWorktreePath);
   return (
     <div
-      className={`git-branch-row sidebar-project-context-menu-branch${selected ? " is-selected" : ""}${info.isCurrent ? " is-current" : ""}`}
+      className={`git-branch-row sidebar-project-context-menu-branch${selected ? " is-selected" : ""}${located ? " is-located" : ""}${info.isCurrent ? " is-current" : ""}`}
       role="treeitem"
       aria-selected={selected}
       tabIndex={0}

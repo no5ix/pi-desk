@@ -6,7 +6,7 @@ import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState } from 
 import type { AiMergeRiskLevel } from "@/lib/ai-merge";
 import { BranchSidebar, type GitRefIdentity } from "./git/branch/BranchSidebar";
 import { remoteBranchNames } from "./git/branch/remote-rows";
-import { LogPanel } from "./git/log/LogPanel";
+import { LogPanel, type GitLocateRequest } from "./git/log/LogPanel";
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog, ConflictDialog, PushDialog } from "./git/dialogs/GitDialogs";
 import { fetchGitRepos, gitCommand, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, type GitRepoList, type GitTarget } from "./git/git-api";
@@ -96,6 +96,29 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const [refreshToken, setRefreshToken] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [selectedRef, setSelectedRef] = useState<GitRefIdentity | null>(null);
+  /**
+   * `Locate`: the ref the commits panel is sitting on, and the jump request.
+   *
+   * The tree names the branch and its tip, the log owns the scroll, so the panel is
+   * the wire between them. The stamp is the press — a monotonic counter, so pressing
+   * the same row twice is two jumps, and a re-render is none.
+   */
+  const [locatedRef, setLocatedRef] = useState<GitRefIdentity | null>(null);
+  const [locateRequest, setLocateRequest] = useState<GitLocateRequest | null>(null);
+  const locateStampRef = useRef(0);
+  const locateBranch = useCallback((ref: GitRefIdentity, tipHash: string | null) => {
+    locateStampRef.current += 1;
+    setLocatedRef(ref);
+    setLocateRequest({
+      type: ref.type,
+      name: ref.name,
+      fullRef: ref.fullRef,
+      hash: tipHash,
+      stamp: locateStampRef.current,
+    });
+    // On the phone the two views are tabs: locating is the request to look at the log.
+    setNarrowView("log");
+  }, []);
   const [dialog, setDialog] = useState<
     | null
     | { kind: "push" }
@@ -303,6 +326,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   useEffect(() => {
     setActiveCwd(cwd);
     setSelectedRef(null);
+    setLocatedRef(null);
+    setLocateRequest(null);
     setRepos(null);
   }, [cwd]);
 
@@ -595,6 +620,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                     branchesSeed={branches.data}
                     remoteBranchesSeed={remoteBranches.data}
                     selected={selectedRef}
+                    located={locatedRef}
+                    onLocate={locateBranch}
                     onSelect={(ref) => {
                       setSelectedRef(ref);
                       setNarrowView("log");
@@ -613,6 +640,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                     target={target}
                     refreshToken={refreshToken}
                     selectedRef={selectedRef}
+                    locateRequest={locateRequest}
                     onClearRef={() => setSelectedRef(null)}
                     fileFilter={fileFilter}
                     onClearFileFilter={() => setFileFilter(null)}
@@ -640,6 +668,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   branchesSeed={branches.data}
                   remoteBranchesSeed={remoteBranches.data}
                   selected={selectedRef}
+                  located={locatedRef}
+                  onLocate={locateBranch}
                   onSelect={setSelectedRef}
                   onBusy={setBusy}
                   onChanged={refresh}
@@ -684,6 +714,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   target={target}
                   refreshToken={refreshToken}
                   selectedRef={selectedRef}
+                  locateRequest={locateRequest}
                   onClearRef={() => setSelectedRef(null)}
                   fileFilter={fileFilter}
                   onClearFileFilter={() => setFileFilter(null)}

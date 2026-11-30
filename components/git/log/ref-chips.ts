@@ -73,6 +73,28 @@ function remotePrefix(name: string): { remote: string; branch: string } | null {
   return { remote: name.slice(0, slash), branch: name.slice(slash + 1) };
 }
 
+/**
+ * Is this chip the ref `Locate` jumped to?
+ *
+ * A chip is a summary, so the pair `origin & feat` is the branch *and* its remote at
+ * the same checkpoint: locating `origin/feat` is that chip, and locating `feat` is
+ * that chip too. The plain chips (`feat`, `origin/feat`, a tag) match by name.
+ */
+export function chipMatchesRef(chip: RefChip, refName: string): boolean {
+  const wanted = refName.trim();
+  if (!wanted) return false;
+  const label = chip.label.trim();
+  if (label === wanted) return true;
+  const parts = label.split(" & ");
+  if (parts.length < 2) return false;
+  const suffix = parts.slice(1).join(" & ");
+  if (suffix === wanted) return true;
+  return parts[0]!
+    .split(",")
+    .map((remote) => remote.trim())
+    .some((remote) => `${remote}/${suffix}` === wanted);
+}
+
 export function refChips(refs: CommitRef[]): RefChip[] {
   const locals = refs.filter((ref) => ref.type === "branch").map((ref) => ref.name);
   const localSet = new Set(locals);

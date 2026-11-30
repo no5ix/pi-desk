@@ -16881,6 +16881,60 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+/* `Locate` — the commit a branch row's jump landed on.
+ *
+ * The row is pulled to the vertical centre of the list and marked; the mark outlives
+ * the flash, because it is the panel's answer to a press: it says which branch the
+ * graph is sitting on until the reader locates another. The accent is the app's own
+ * selection ink, so a located row reads as "the one you asked for", not as a hover.
+ * The flash is one shot on arrival and never on a scroll back past the row. */
+.git-log-row.is-located {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-selected));
+  box-shadow: inset 2px 0 0 var(--accent);
+  animation: git-locate-flash 900ms ease-out 1;
+}
+
+/* The ref the jump was about, out of the row's own chips: a checkpoint carries the
+   branch, its remote and a tag, and the row alone does not say which one moved. */
+.git-log-row.is-located .git-ref-chip.is-located {
+  border-color: var(--accent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* The tree's own mark for the same ref: the row the panel is reading. */
+.git-branch-row.is-located {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.git-branch-row.is-located .sidebar-project-context-menu-branch-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* A jump that found no row says which ref it looked for, in the list's own voice. */
+.git-locate-notice {
+  padding: 4px 8px;
+  color: var(--text-muted);
+  font-size: var(--fs-small);
+}
+
+@keyframes git-locate-flash {
+  from {
+    background: color-mix(in srgb, var(--accent) 48%, var(--bg-selected));
+  }
+
+  to {
+    background: color-mix(in srgb, var(--accent) 14%, var(--bg-selected));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .git-log-row.is-located {
+    animation: none;
+  }
+}
+
 .git-log-refs {
   display: inline-flex;
   gap: 3px;

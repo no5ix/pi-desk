@@ -3,7 +3,7 @@
 import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { TopbarTip, useTopbarTip } from "../../TopbarTip";
-import { refChips, refTipRows, type CommitRef } from "./ref-chips";
+import { chipMatchesRef, refChips, refTipRows, type CommitRef } from "./ref-chips";
 
 /**
  * The chips on a commit row, and the tip a hover opens over them.
@@ -32,10 +32,14 @@ import { refChips, refTipRows, type CommitRef } from "./ref-chips";
 export function CommitRefChips({
   refs,
   className,
+  highlight,
 }: {
   refs: CommitRef[];
   /** The row's own refs slot (`git-log-refs`), which owns the chips' width. */
   className?: string;
+  /** The ref `Locate` jumped to: its chip wears the mark, so the row says *which*
+   *  of its refs the jump was about. */
+  highlight?: string | null;
 }) {
   const { t } = useI18n();
   const { tipId, pop, pos, tipRef, hoverProps } = useTopbarTip<HTMLSpanElement>();
@@ -51,7 +55,10 @@ export function CommitRefChips({
     <>
       <span className={className} {...hoverProps}>
         {chips.map((chip) => (
-          <span key={chip.key} className={`git-ref-chip ${chip.className}`}>
+          <span
+            key={chip.key}
+            className={`git-ref-chip ${chip.className}${highlight && chipMatchesRef(chip, highlight) ? " is-located" : ""}`}
+          >
             {chip.label}
           </span>
         ))}
