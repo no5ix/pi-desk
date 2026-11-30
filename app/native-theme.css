@@ -19571,14 +19571,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    the workspace panel lists files and matches and replaces on disk, and refuses
    the files an editor holds. Both read the same switches: case, word, expression. */
 
-/* The explorer's search box carries two searches; the row under the field is the
-   switch between them, so the box never grows a second control surface. */
+/* The explorer's search box carries two searches; the switch between them is the
+   section's first row and the search that is on rides in the row under it. Only one
+   search is ever on screen, so the section never grows two fields at once. */
 
 /* The field, its fill and nothing else. It used to wear a hairline, and so did the
-   mode row under it and the two content-search fields under that: the column grew a
+   mode row beside it and the two content-search fields under that: the column grew a
    stack of outlined rectangles, one per control, and the tree below had none of them.
-   A field here is a well in the panel — the deeper fill is the whole affordance, and
-   focus is an ink ring inside the well, not a border coming back. */
+   A field here is a well in the panel — the deeper fill is the whole affordance. */
 .file-search-input {
   width: 100%;
   box-sizing: border-box;
@@ -19592,8 +19592,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font-size: var(--fs-micro);
 }
 
-.file-search-input:focus {
-  box-shadow: inset 0 0 0 1px var(--accent);
+/* No line on focus. The ring was a 1px inset in `var(--accent)`, and in the dark theme
+   `--accent` is near-white, so the field the user is typing into drew the very outline the
+   paragraph above says a well must never wear. The fill is the whole affordance. */
+.file-search-input:focus,
+.file-search-input:focus-visible {
+  border: 0;
+  outline: none;
+  box-shadow: none;
 }
 
 .file-search-input::placeholder {
@@ -19606,17 +19612,39 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    and shadow. It used to be a bare label beside a rounded box, so the panel's two mode
    switches — "Names / Content" here, "Source / Preview / Diff / Edit" in a file's
    header — read as two unrelated kinds of control. */
+/* The strip is the section's first row now: the search that is on rides under it, so the
+   switch takes no top margin of its own. */
 .file-search-mode {
   --tab-plate: color-mix(in srgb, var(--text) 7%, transparent);
   --tab-plate-hover: color-mix(in srgb, var(--text) 13%, transparent);
   display: flex;
   align-items: center;
   gap: 0;
-  margin-top: 4px;
+  margin-top: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
+}
+
+/* The strip's two outside corners round — Names at the leading end, Content at the
+   trailing — and the seam between the segments stays square, so the pair reads as one
+   control with a shared edge, matching the field it sits over. */
+.file-search-mode-button:first-child {
+  border-top-left-radius: var(--radius-sm);
+  border-bottom-left-radius: var(--radius-sm);
+}
+
+.file-search-mode-button:last-child {
+  border-top-right-radius: var(--radius-sm);
+  border-bottom-right-radius: var(--radius-sm);
+}
+
+/* The names search: its field and its results, in the row the content panel's own fields
+   take when Content is on. */
+.file-search-names {
+  margin-top: 4px;
+  min-width: 0;
 }
 
 .file-search-mode-button {
@@ -19708,10 +19736,16 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font-size: var(--fs-caption);
 }
 
+/* Neither field takes a line on focus, for the reason the explorer's field above gives:
+   `var(--accent)` is near-white in the dark theme, so the inset ring was a white border on
+   the box being typed into. The fill is the affordance; focus adds nothing. */
 .workspace-search-input:focus,
-.workspace-search-filter-input:focus {
-  box-shadow: inset 0 0 0 1px var(--accent);
+.workspace-search-input:focus-visible,
+.workspace-search-filter-input:focus,
+.workspace-search-filter-input:focus-visible {
+  border: 0;
   outline: none;
+  box-shadow: none;
 }
 
 .workspace-search-filter-input {

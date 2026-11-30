@@ -166,7 +166,15 @@ behind the page's streams has no server to time it out.
 
 `components/WorkspaceSearchPanel.tsx` is the panel. It lives in the explorer's
 search box as a second mode (`Names` / `Content`), so the box never grows a second
-control surface. It opens from the panel strip's magnifier, from a folder row's
+control surface. The switch is the section's **first** row and only the search that is
+on renders under it: `Names` puts the "Search files…" field in the row the content
+panel's "Search in files" field takes (its switches, filters and the replace row are
+not there), `Content` takes the names field away and the panel fills the section. The
+strip's two outside corners round (`--radius-sm`, Names leading, Content trailing) and
+the seam between the segments stays square. None of the three fields — names, "Search
+in files", "Replace with" — takes a line on focus: `--accent` is near-white in the dark
+theme, so the `inset` ring they used to draw was a white border on the box the user is
+typing into. It opens from the panel strip's magnifier, from a folder row's
 **Find in Folder** (which scopes the search to that folder), and from
 ⌥⇧F / Alt+Shift+F (Option/Alt **and** Shift, and no primary key: plain ⌘F / Ctrl+F
 belongs to Monaco's Find and Replace, and a bare ⌘⇧F sits one keypress from it, so the

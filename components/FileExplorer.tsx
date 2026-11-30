@@ -2155,6 +2155,35 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
       {fileSearchOpen && (
       <div style={{ padding: "6px 8px", borderBottom: "var(--hairline) solid var(--border)" }}>
+        {/* Two searches, one box. The switch comes first and the row under it is the
+            search that is on: Names rides the cached index the `@` menu uses and answers
+            as you type, Content walks the workspace, so it is a panel of its own with its
+            own switches, file filters and replace row (the panel is the shell's: the app's
+            `components/WorkspaceSearchPanel.tsx`). Only one of the two is ever on screen —
+            the names field has no business above the box it replaces, and the content
+            panel's fields have no business under a names field. */}
+        <div className="file-search-mode" role="group" aria-label={t("sidebar.searchMode")}>
+          <button
+            type="button"
+            className={`file-search-mode-button${searchMode === "names" ? " is-active" : ""}`}
+            aria-pressed={searchMode === "names"}
+            title={t("sidebar.searchNamesHint")}
+            onClick={() => setSearchMode("names")}
+          >
+            {t("sidebar.searchModeNames")}
+          </button>
+          <button
+            type="button"
+            className={`file-search-mode-button${searchMode === "content" ? " is-active" : ""}`}
+            aria-pressed={searchMode === "content"}
+            title={t("sidebar.searchContentHint")}
+            onClick={() => setSearchMode("content")}
+          >
+            {t("sidebar.searchModeContent")}
+          </button>
+        </div>
+        {searchMode === "names" && (
+        <div className="file-search-names">
         <div style={{ position: "relative" }}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)", color: "var(--text-dim)", pointerEvents: "none" }}>
             <circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" />
@@ -2185,7 +2214,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
             </button>
           )}
         </div>
-        {hasSearchQuery && searchMode === "names" && (
+        {hasSearchQuery && (
           <div style={{ paddingTop: 3 }}>
             {searchLoading && <div role="status" style={{ padding: "6px 2px", fontSize: "var(--fs-micro)", color: "var(--text-dim)" }}>{t("sidebar.searchingFiles")}</div>}
             {!searchLoading && searchError && <div role="alert" style={{ padding: "6px 2px", fontSize: "var(--fs-micro)", color: "var(--danger)" }}>{t("i18n.networkError")}</div>}
@@ -2235,31 +2264,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
             )}
           </div>
         )}
-        {/* Two searches, one box. The names search rides the cached index the `@`
-            menu uses and answers as you type; the content search walks the
-            workspace, so it is a mode of its own, with its own switches, file
-            filters and replace row (the panel is the shell's: the app's
-            `components/WorkspaceSearchPanel.tsx`). */}
-        <div className="file-search-mode" role="group" aria-label={t("sidebar.searchMode")}>
-          <button
-            type="button"
-            className={`file-search-mode-button${searchMode === "names" ? " is-active" : ""}`}
-            aria-pressed={searchMode === "names"}
-            title={t("sidebar.searchNamesHint")}
-            onClick={() => setSearchMode("names")}
-          >
-            {t("sidebar.searchModeNames")}
-          </button>
-          <button
-            type="button"
-            className={`file-search-mode-button${searchMode === "content" ? " is-active" : ""}`}
-            aria-pressed={searchMode === "content"}
-            title={t("sidebar.searchContentHint")}
-            onClick={() => setSearchMode("content")}
-          >
-            {t("sidebar.searchModeContent")}
-          </button>
         </div>
+        )}
         {searchMode === "content" && contentSearchPanel && (
           <div className="file-search-content">{contentSearchPanel(searchScope)}</div>
         )}
