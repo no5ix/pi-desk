@@ -84,6 +84,43 @@ const nextConfig: NextConfig = {
     // `turbopackMemoryEviction: false` — that setting is deliberately not set
     // here, because `false` turns the collection off.
     turbopackGc: true,
+    // Never let `next dev` restart the server because its heap grew.
+    //
+    // The mechanism, in Next 16.4.6 (`next/dist/server/lib/start-server.js`
+    // `requestListener`, `next/dist/server/lib/utils.js` `getMemoryRestartStats`):
+    // after **every HTTP request**, dev compares `used_heap_size` against
+    // `0.8 * heap_size_limit` and, when it is over, logs
+    //
+    //   ⚠ Server is approaching the used memory threshold, restarting...
+    //
+    // and calls `process.exit(77)`; the `next dev` CLI sees `RESTART_EXIT_CODE`
+    // and spawns a fresh server child. Everything that lived in the killed child
+    // dies with it: the session registry (`globalThis.__piSessions`), every SDK
+    // `AgentSession` mid-request, every running tool call, every MCP stdio child.
+    // Four agents that had been running for hours stop, and the browser's SSE
+    // reconnects to a server that has never heard of them. This is the reported
+    // “sessions stop after several hours of `npm run dev`”, and the heap ceiling
+    // makes it inevitable rather than rarer: with bin/server-flags.js's
+    // 2048 MB dev ceiling the cliff is 1.6 GB of used heap, which a long browsing
+    // session across a few large transcripts reaches. `scripts/server-flags.test.mjs`
+    // and this config are the two halves of that story.
+    //
+    // Turning the policy off is not "no memory protection": it moves the decision
+    // to a process that can act without destroying work. What is in place today:
+    // `lib/server-memory.ts` meters the heap on a 30 s timer and names the stores
+    // that grew (a loaded transcript, a cache, an SSE backlog), and above
+    // `PI_WEB_MEMORY_BUDGET_MB` its valve releases the idle transcripts and prunes
+    // the caches; `lib/idle-session-cap.ts` never releases a wrapper that is
+    // running; `lib/agent-run-liveness.ts` reports a run that stopped making
+    // progress and, by default, never aborts it. What is deliberately *not* here
+    // is Next's rule: a process that kills itself at 80 % of a capped heap throws
+    // away running AI tasks at the first sign of pressure, the one outcome this
+    // app must never produce (AGENTS.md: never terminate an active AI task to
+    // reduce memory).
+    //
+    // Production is unaffected by this switch (`getMemoryRestartStats` returns
+    // early unless `isDev`), so `npm start` keeps Next's own graceful shutdown.
+    devMemoryThresholdRestart: false,
     // proxy.ts matches /api/:path*, and Next buffers the request body whenever
     // a proxy is present, capped at 10 MB by default. The upload route accepts
     // up to 100 MB per request, so raise the buffer above that or large uploads

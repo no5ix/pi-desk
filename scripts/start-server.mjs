@@ -57,15 +57,25 @@ const nextArgs = [
   port,
 ];
 
-const child = spawn(
-  process.execPath,
-  [nextBin, ...nextArgs],
-  {
-    cwd: pkgDir,
-    stdio: "inherit",
-    // The heap ceiling every entry point sets (bin/server-flags.js): the server keeps every
-    // loaded session's transcript in this one process.
-    env: applyServerMemoryEnv({ ...process.env }, "start"),
-  },
-);
-wireChildProcessLifecycle(child);
+// One spawn function for the first process and for every restart of it, so the
+// heap ceiling, the host and the port are the same bytes every time.
+function startNext() {
+  return spawn(
+    process.execPath,
+    [nextBin, ...nextArgs],
+    {
+      cwd: pkgDir,
+      stdio: "inherit",
+      // The heap ceiling every entry point sets (bin/server-flags.js): the server keeps every
+      // loaded session's transcript in this one process.
+      env: applyServerMemoryEnv({ ...process.env }, "start"),
+    },
+  );
+}
+// A production server that exits with Next's restart code gets a new process from
+// this launcher: the published app stays reachable on the same port, and a server
+// that cannot start is stopped by the restart budget rather than looping
+// (bin/process-lifecycle.js). Production never takes Next's dev heap-threshold
+// restart — that check is dev-only — so this path answers an explicit restart
+// request, not memory pressure.
+wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });

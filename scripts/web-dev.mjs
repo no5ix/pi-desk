@@ -72,21 +72,27 @@ console.log(
   + " · -p / --port / PI_WEB_PORT override",
 );
 
-const child = spawn(
-  process.execPath,
-  getNextNodeArgs(nextBin, ["dev", "-H", "127.0.0.1", "-p", port]),
-  {
-    cwd: pkgDir,
-    stdio: ["inherit", "pipe", "inherit"],
-    // The capped heap and the shorter dev session warm-keeping, the same as
-    // `npm run dev`: every dev entry point must run under one ceiling, so a
-    // measured number means the same thing in both. bin/server-flags.js.
-    env,
-  },
-);
+function startNext() {
+  return spawn(
+    process.execPath,
+    getNextNodeArgs(nextBin, ["dev", "-H", "127.0.0.1", "-p", port]),
+    {
+      cwd: pkgDir,
+      stdio: ["inherit", "pipe", "inherit"],
+      // The capped heap and the shorter dev session warm-keeping, the same as
+      // `npm run dev`: every dev entry point must run under one ceiling, so a
+      // measured number means the same thing in both. bin/server-flags.js.
+      env,
+    },
+  );
+}
+const child = startNext();
 
 attachReadyHandoff(child.stdout, {
   port,
   wantOpen: launchOptions.openBrowser && shouldOpenBrowser(process.env),
 });
-wireChildProcessLifecycle(child);
+// A dev server that asks to restart (exit 77) gets a new process here. The ready
+// handoff is attached to the first child only: its job is to open the browser
+// once, and a restart must not open a second window.
+wireChildProcessLifecycle(child, process, undefined, console.error, { restart: startNext });
