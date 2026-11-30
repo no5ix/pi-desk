@@ -16645,6 +16645,21 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   padding: 6px 8px 0;
 }
 
+/* The Git view's two tabs, in one body. The Log pane is kept mounted while the
+   Commit tab is shown — hiding is the whole switch, so coming back shows the history
+   the view already read instead of reading the repository again (a remount is the
+   graph walk, the page of commits and the branch tree, all asked a second time).
+   `display: contents` keeps the pane's columns the body's own flex items, so the
+   split and the phone's stack are laid out exactly as they were with no wrapper, and
+   the hidden state takes the subtree out of the page. */
+.git-panel-tab-pane {
+  display: contents;
+}
+
+.git-panel-tab-pane[hidden] {
+  display: none;
+}
+
 .git-panel-status {
   display: flex;
   align-items: center;

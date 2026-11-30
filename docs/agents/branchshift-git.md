@@ -164,6 +164,16 @@ just been looking at. The view is now kept mounted, and the rule is small:
   Closing the view's tab, moving to a file tab, and closing the whole right sidebar are
   all *looks away*: the component is not unmounted, so its branches, its commit page, its
   selected commit and its scroll are what the reader comes back to.
+- **The Log / Commit tabs are the same look.** The Log pane is not unmounted when Commit is
+  shown: `GitPanel` renders it in `.git-panel-tab-pane` with `hidden={tab !== "log"}`, so
+  switching back is a look at the history the view already read. A remount there asked for
+  the graph walk, the page of commits and the branch tree again — the report was the log
+  reloading itself on a tab click. `.git-panel-tab-pane` is `display: contents` (its
+  columns stay the body's own flex items, so the split and the phone's stack are laid out
+  as before) and `[hidden]` is `display: none`. The Git view as a whole is on screen, so
+  `GitPanelActiveContext` is unchanged by the tab, and the pane is not a second hidden view.
+  The Commit panel keeps its own mount rule (`tab === "commit"`), so the Log tab pays none
+  of the commit workflow's reads.
 - **Hidden means silent.** The shell passes `active={rightPanelOpen && gitPanelOpen}` and
   `GitPanel` publishes it as `GitPanelActiveContext` (`components/git/git-api.ts`).
   `useGitQuery` then answers nothing while the view is hidden — and keeps the answer it
@@ -198,7 +208,9 @@ just been looking at. The view is now kept mounted, and the rule is small:
   screen. The panel owns no timer — `components/git/hook-order.test.mjs` keeps it that way.
 
 Pinned by `components/panel-keepalive.test.mjs` (the shell, the transport and the tree
-together), `components/TabBar.git-tab.test.mjs` (a tab switch is not a read) and
+together), `components/TabBar.git-tab.test.mjs` (a tab switch is not a read),
+`components/GitPanel.initial-state.test.mjs` (the Log pane is hidden, not unmounted, and the
+Commit panel is mounted only on its tab) and
 `components/AppShell.git-panel.test.mjs` (the keepalive's `hidden` and `active`).
 
 ## The Log's commit row: one line, and a graph the width of its lanes

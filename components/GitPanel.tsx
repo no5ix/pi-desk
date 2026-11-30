@@ -671,8 +671,18 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         </div>
       ) : (
         <div className="git-panel-body" ref={bodyRef}>
-          {tab === "log" ? (
-            isNarrow ? (
+          {/* The Log pane is **kept mounted** while the Commit tab is shown, and merely
+              hidden. Switching back is a look at the history this view already read: a
+              remount runs the log's reads again — the graph walk and the page of commits —
+              and the branch tree's reads with it, and that is the panel reloading itself
+              on a tab click. `.git-panel-tab-pane` is `display: contents`, so the pane's
+              own columns stay the body's flex items exactly as they were with no wrapper,
+              and `[hidden]` takes the subtree out of the page while the tab is off. The
+              Git view as a whole is on screen, so `GitPanelActiveContext` answers as it
+              did: nothing new is asked for, and the watcher stream and the view's own
+              refresh buttons stay the only things that move the log. */}
+          <div className="git-panel-tab-pane" hidden={tab !== "log"}>
+            {isNarrow ? (
               <div className="git-narrow">
                 <GitTabs
                   value={narrowView}
@@ -811,8 +821,9 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   onOpenBlame={(filePath) => setDialog({ kind: "blame", filePath })}
                 />
               </div>
-            )
-          ) : (
+            )}
+          </div>
+          {tab === "commit" ? (
             <CommitPanel
               target={target}
               refreshToken={refreshToken}
@@ -824,7 +835,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
               onOpenFile={(filePath) => onOpenFile(filePath, filePath.split("/").pop() ?? filePath)}
               onOpenFileDiff={({ filePath, label }) => openFileDiff(filePath, label)}
             />
-          )}
+          ) : null}
         </div>
       )}
 

@@ -77,9 +77,13 @@ test("the expensive reads stay with the view that asks for them", () => {
   assert.match(logPanel, /"getGraphData"/, "the history is the Log panel's read");
   assert.match(logPanel, /"getLog"|"loadMoreLog"/, "paginated by the Log panel");
   assert.match(commitPanel, /"getStatus"|"getWorkingTreeChanges"/, "the working tree is the Commit panel's read");
-  const tabBody = panel.slice(panel.indexOf('{tab === "log" ? ('), panel.indexOf('<div className="git-panel-status"'));
+  const tabBody = panel.slice(panel.indexOf('<div className="git-panel-body"'), panel.indexOf('<div className="git-panel-status"'));
   assert.ok(tabBody.includes("<CommitPanel") && tabBody.includes("<BranchSidebar") && tabBody.includes("<LogPanel"),
-    "the panel renders one tab's content at a time");
+    "both tabs' content lives in the panel's body");
+  assert.match(tabBody, /<div className="git-panel-tab-pane" hidden=\{tab !== "log"\}>/,
+    "the Log pane is hidden while Commit is shown, never unmounted: switching back shows the history it already read");
+  assert.match(tabBody, /\{tab === "commit" \? \(/,
+    "and the Commit panel is still mounted only when its tab is open, so the Log tab pays none of its reads");
   assert.match(sidebar, /"getTags"/, "the tags ride with the tree that lists them");
 });
 
