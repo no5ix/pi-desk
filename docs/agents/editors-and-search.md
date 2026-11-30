@@ -168,8 +168,12 @@ behind the page's streams has no server to time it out.
 search box as a second mode (`Names` / `Content`), so the box never grows a second
 control surface. It opens from the panel strip's magnifier, from a folder row's
 **Find in Folder** (which scopes the search to that folder), and from
-⌘⌥⇧F / Ctrl+Alt+Shift+F (Option/Alt is what separates it from the open file's ⌘F,
-which belongs to Monaco's Find and Replace, and from a bare ⌘⇧F one keypress away).
+⌥⇧F / Alt+Shift+F (Option/Alt **and** Shift, and no primary key: plain ⌘F / Ctrl+F
+belongs to Monaco's Find and Replace, and a bare ⌘⇧F sits one keypress from it, so the
+workspace search takes the one modifier pair no editor accelerator of ours uses). A focused
+Monaco that answers `Shift+Alt+F` on its own (its Format Document chord) prevents the key,
+and `handleWorkspaceSearchShortcut` refuses a key something nearer already took: the editor
+keeps its formatter, and every other surface gets the search.
 A replace-all asks once and confirms on the second press, and
 every refusal is listed under its own name.
 

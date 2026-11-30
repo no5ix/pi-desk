@@ -117,7 +117,7 @@ interface Props {
   contentSearchPanel?: (scope: string | null) => ReactNode;
   /**
    * The shell raises this to open the search box in a mode: the panel strip's
-   * magnifier and ⌘⌥⇧F. The token counts presses, so the same request twice opens
+   * magnifier and ⌥⇧F. The token counts presses, so the same request twice opens
    * the box again rather than repeating something already answered.
    */
   searchRequest?: { mode: "names" | "content"; token: number } | null;

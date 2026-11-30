@@ -93,7 +93,7 @@ interface UseGlobalKeyboardShortcutsOptions {
   onToggleSidebar?: () => void;
   /** Called by ⌘L / Ctrl+L; browsers reserve the macOS Cmd+L variant. */
   onFocusComposer?: () => void;
-  /** Called by ⌘⌥⇧F / Ctrl+Alt+Shift+F: search the workspace's files. */
+  /** Called by ⌥⇧F (macOS) / Alt+Shift+F: search the workspace's files. */
   onOpenWorkspaceSearch?: () => void;
 }
 
@@ -120,10 +120,12 @@ export function handleShortcutActivation(event: KeyboardEvent, key: string): boo
 }
 
 /**
- * ⌘⌥⇧F / Ctrl+Alt+Shift+F: search the workspace's files. Option/Alt is the whole
- * key: plain ⌘F belongs to the open file's own Find widget (Monaco's), and ⌘⇧F sits
- * one keypress from it, so the workspace search asks for the modifier no editor
- * accelerator of ours uses. Returns whether it took the key.
+ * ⌥⇧F (macOS) / Alt+Shift+F: search the workspace's files — Option/Alt and Shift, and
+ * nothing else. Plain ⌘F / Ctrl+F belongs to the open file's own Find widget (Monaco's),
+ * and the workspace search deliberately does not also answer ⌘⇧F: sitting one keypress
+ * from the editor's Find is how a file stops being searchable, so the workspace search
+ * asks for the one modifier pair no editor accelerator of ours uses and asks for no
+ * primary key. Returns whether it took the key.
  *
  * The letter is matched on `event.code`, not `event.key`: with Option held, macOS
  * reports the *typed* character, and ⌥⇧F on a US layout is `ﬁ` — a `key`-only match
@@ -131,7 +133,7 @@ export function handleShortcutActivation(event: KeyboardEvent, key: string): boo
  */
 export function handleWorkspaceSearchShortcut(event: KeyboardEvent, onOpenWorkspaceSearch: (() => void) | undefined): boolean {
   const isF = event.code === "KeyF" || event.key.toLowerCase() === "f";
-  if (!isF || !(event.metaKey || event.ctrlKey) || !event.shiftKey || !event.altKey) return false;
+  if (!isF || !event.shiftKey || !event.altKey || event.metaKey || event.ctrlKey) return false;
   if (event.defaultPrevented || !onOpenWorkspaceSearch) return false;
   event.preventDefault();
   onOpenWorkspaceSearch();
@@ -149,9 +151,13 @@ export function handleWorkspaceSearchShortcut(event: KeyboardEvent, onOpenWorksp
  *   ⌘/ / Ctrl+/      – show keyboard shortcuts
  *   ⌘B  / Ctrl+B     – toggle the sidebar (non-macOS browsers may reserve it)
  *   ⌘L  / Ctrl+L     – focus the composer (macOS browsers may reserve it)
- *   ⌘⌥⇧F / Ctrl+Alt+Shift+F – search the workspace's files (plain ⌘F is the open
- *                      file's own Find widget, and ⌘⇧F sits one keypress from it,
- *                      so the workspace search adds Option/Alt)
+ *   ⌥⇧F / Alt+Shift+F – search the workspace's files (plain ⌘F is the open
+ *                      file's own Find widget, and a bare ⌘⇧F sits one keypress from
+ *                      it, so the workspace search takes Option/Alt and Shift and no
+ *                      primary key). A focused Monaco that answers its own
+ *                      `Shift+Alt+F` (Format Document) has already prevented the key,
+ *                      and a key something nearer took stays there — so the editor
+ *                      keeps its formatter and every other surface gets the search.
  *
  * Note: Esc inside <textarea> or <input> is deliberately NOT handled here.
  * ChatInput manages its own Esc logic (closing slash / @ file menus, stopping
@@ -198,7 +204,7 @@ export function useGlobalKeyboardShortcuts(
 
       if (handleOpenSettingsShortcut(e, onOpenSettings)) return;
 
-      // ---- Cmd/Ctrl+Alt+Shift+F: search the workspace's files ----
+      // ---- Option/Alt+Shift+F: search the workspace's files ----
       if (handleWorkspaceSearchShortcut(e, onOpenWorkspaceSearch)) return;
 
       if (handleShortcutActivation(e, "/") && onShortcutHelp) {
