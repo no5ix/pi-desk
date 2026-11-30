@@ -16645,6 +16645,20 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   cursor: pointer;
 }
 
+/* The rows hang under their caption — the checkouts under `REPOSITORY`, the app's
+   projects under `PROJECTS` — so they step in from it; flush with the caption a row
+   read as a heading of its own list and the nesting was invisible.
+
+   The rule is scoped past the shared menu row: `.app-menu :is(button[role="menuitemradio"])`
+   declares every menu row's padding, and that selector outranks a bare `.git-repo-row`, so
+   the indent written on the row's own class answered with nothing at all. The menu element
+   carries both classes, so the compound selector is the one that wins. The selection bar
+   keeps the shared row's `left: 0`, the plate's left-most edge: the indent is padding
+   inside the row box, so the mark that says which row is on never slides in with the name. */
+.app-menu.git-repo-menu .git-repo-row {
+  padding: 8px 10px 8px 30px;
+}
+
 .git-repo-row:hover {
   background: var(--bg-hover);
 }

@@ -604,9 +604,16 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             >
               <div className="git-repo-menu-header">
                 <span>{t("git.repoSwitcher")}</span>
-                <button type="button" className="git-inline-button" onClick={() => void loadRepos(true)}>
-                  {t("gitPanel.reload")}
-                </button>
+                {/* The corner icon, not a word button: the menu is a list of names and the
+                    heading is already the words for it. The refresh glyph is the app's one
+                    read-again arrow, and its title says what the press does. */}
+                <GitIconButton
+                  label={t("gitPanel.reload")}
+                  title={t("gitPanel.reload")}
+                  onClick={() => void loadRepos(true)}
+                >
+                  <GitRefreshIcon />
+                </GitIconButton>
               </div>
               {(repos?.repos ?? []).map((repo) => (
                 <button
