@@ -69,6 +69,26 @@ const LOG_FORMAT = [
  */
 const LOG_FORMAT_ARGS = `--format=${LOG_FORMAT}${FMT_RECORD_SEP}`;
 const LOG_DECORATE_FULL = "--decorate=full";
+/**
+ * The refs the commits log walks when the panel asks for the whole repository.
+ *
+ * `--all` is the obvious argument and the wrong one: git means *every* ref under
+ * `refs/`, and `refs/stash` is one of them. The commit panel's Shelve is
+ * `git stash push`, and git writes **two commits** per shelf — the stash commit
+ * (`On <branch>: Shelve: tsconfig.json`) and its index parent
+ * (`index on <branch>: …`). With `--all` that pair lands at the **top** of the
+ * commits log, above the checked-out branch, as rows nobody made and no row
+ * menu can act on. Measured here after a fast-forward merge of a worktree
+ * branch: `git rev-list --all --count` 2515 against
+ * `git rev-list --branches --remotes --tags --count` 2513, and the two extra
+ * rows were exactly the shelf pair — which read as "the merge added two
+ * commits" to the reader who only pressed Merge.
+ *
+ * A shelf is the commit workflow's own page (`getShelves`), where its rows
+ * belong; the history page is a graph of branches, remotes and tags. Scoping the
+ * walk also keeps a `refs/bisect/*` step and a `refs/original/` backup out of it.
+ */
+const LOG_REF_SCOPES = ["--branches", "--remotes", "--tags"];
 
 import { RefService } from "./refs/ref-service";
 import type { RepositoryPaths } from "./repo-registry";
@@ -170,14 +190,14 @@ export class GitService {
         await this.validateBranch(branch);
         args.push(branch);
       } else {
-        args.push("--all");
+        args.push(...LOG_REF_SCOPES);
       }
       return;
     }
 
     switch (revision.kind) {
       case "all":
-        args.push("--all");
+        args.push(...LOG_REF_SCOPES);
         return;
       case "ref":
         await this.validateRef(revision.ref);

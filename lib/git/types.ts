@@ -107,7 +107,7 @@ export interface LogOptions {
   maxCount?: number; // default 200
   skip?: number;
   revision?: LogRevision;
-  branch?: string; // specific branch, default --all
+  branch?: string; // specific branch, default every branch, remote and tag
   author?: string;
   search?: string; // --grep
   file?: string;
