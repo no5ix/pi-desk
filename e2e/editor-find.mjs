@@ -3,6 +3,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 
+/** The platform's Find key: `mod` in the record is Cmd on a Mac, Ctrl elsewhere. */
+const CMD = process.platform === "darwin" ? "Meta" : "Control";
+
 /**
  * Monaco's find widget, measured in the app's panel.
  *
@@ -22,6 +25,12 @@ import { chromium } from "playwright";
  * The last pass serves the app's sheet with the centring rules removed and
  * expects to measure the split again: a check that cannot see the bug it was
  * written for is not a check.
+ *
+ * A third pass drives the real gesture, because the widget is now Monaco's own:
+ * ⌘/Ctrl+F (the record's `pi.editor.find` chord, fired into a focused editor) opens
+ * it, the field counts the matches of the buffer, a query with no answer says so,
+ * Escape closes it — and no element named `.editor-find` exists anywhere, because
+ * the app's own find row is gone and the chord must not land on a second surface.
  */
 const out = "test-results/editor-find";
 await mkdir(out, { recursive: true });
@@ -138,11 +147,58 @@ async function measure(styles, widths) {
   return results;
 }
 
+/**
+ * The gesture, in the same harness: the record's chord, a focused editor, and
+ * Monaco's widget answering. Every number here is the widget's own — the
+ * `matchesCount` row's digits (locale-free: digits and the total), the `no-results`
+ * class, the `visible` class — so nothing in this pass depends on the app drawing a
+ * find row.
+ */
+async function checkAccelerator() {
+  const server = await serve(appCss);
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  const notes = { openedWithKey: false, matches: "", noResults: false, closed: false, appFindRows: -1 };
+  try {
+    await page.goto(base, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector(".monaco-editor .view-lines", { timeout: 40000 });
+    await page.locator(".monaco-editor .view-lines").click({ position: { x: 40, y: 8 } });
+    await page.keyboard.press(`${CMD}+f`);
+    await page.waitForSelector(".find-widget.visible", { timeout: 10000 });
+    notes.openedWithKey = true;
+    // The fixture's text names `widget` once per line (40 lines): the field answers
+    // with the total, in digits, whatever the browser's locale.
+    await page.keyboard.type("widget");
+    await page.waitForFunction(() => /[1-9]\d*/.test(document.querySelector(".find-widget .matchesCount")?.textContent ?? ""), { timeout: 10000 });
+    notes.matches = (await page.locator(".find-widget .matchesCount").innerText()).trim();
+    // A query with no answer says so, in the widget's own words and class. The field
+    // is filled through Playwright, not a Ctrl+A keystroke: ⌘A is the editor's
+    // select-all, and this step is about the field, not about who owns that chord.
+    const field = page.locator(".find-widget .find-part .monaco-inputbox .input").first();
+    await field.fill("zz-no-such-token-zz");
+    await page.waitForSelector(".find-widget.no-results", { timeout: 10000 });
+    notes.noResults = true;
+    // Escape is the widget's key, and it returns the caret to the editor.
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".find-widget")?.classList.contains("visible"), { timeout: 10000 });
+    notes.closed = true;
+    // The app draws no find row: the editor has exactly one find surface.
+    notes.appFindRows = await page.locator(".editor-find, .editor-find-row").count();
+  } finally {
+    await page.screenshot({ path: `${out}/find-keyboard.png`, fullPage: true });
+    await browser.close();
+    await server.close();
+  }
+  return notes;
+}
+
 const failures = [];
 const check = (condition, message) => { if (!condition) failures.push(message); };
 const widths = [380, 520, 900];
 const fixed = await measure(appCss, widths);
 const broken = await measure(cssWithoutFix, [520]);
+const keys = await checkAccelerator();
 
 for (const { width, measured } of fixed) {
   if (measured.error) { check(false, `${width}px: ${measured.error}`); continue; }
@@ -167,7 +223,15 @@ check(old.spread > 1, `without the centring rules the parts are on ${old.spread}
 check(oldClose && oldRow && oldRow.cy - oldClose.box.cy > 1,
   `without them the close 'x' sits above the row it belongs to (${oldClose?.box.cy} vs the row's ${oldRow?.cy})`);
 
-await writeFile(`${out}/report.json`, JSON.stringify({ fixed, broken }, null, 1));
+// The gesture: the chord opens Monaco's widget, it searches the buffer, and the app
+// keeps no find row of its own.
+check(keys.openedWithKey, `${CMD}+f opens Monaco's find widget`);
+check(/40\s*$/.test(keys.matches), `the field counts the buffer's matches (${JSON.stringify(keys.matches)})`);
+check(keys.noResults, "a query with no answer is reported as no results");
+check(keys.closed, "Escape closes the widget");
+check(keys.appFindRows === 0, `the app draws no find row of its own (found ${keys.appFindRows})`);
+
+await writeFile(`${out}/report.json`, JSON.stringify({ fixed, broken, keys }, null, 1));
 
 if (failures.length) throw new Error(`the find widget is off its line:\n  ${failures.join("\n  ")}`);
-console.log("e2e/editor-find.mjs: the find row's field, buttons and close glyph measure on one centre line, and the probe sees the old split");
+console.log("e2e/editor-find.mjs: the find row's field, buttons and close glyph measure on one centre line, the probe sees the old split, and ⌘F opens Monaco's own widget");

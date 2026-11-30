@@ -113,9 +113,11 @@ Tests: `lib/editor-groups.test.mjs`, `components/AppShell.file-viewer-state.test
 
 ## 4. Find and replace
 
-**`lib/text-search.ts` is the matcher, and it is the only one.** The workspace
-route, the results panel and the editor's widget all ask it; a second matcher
-would answer the same query twice, differently.
+**`lib/text-search.ts` is the matcher, and it is the only one the app owns.** The
+workspace route and the results panel ask it; a second matcher written by this app
+would answer the same query twice, differently. The **open file** is the exception
+by design: its Find and Replace is Monaco's widget, with Monaco's own matching (see
+below) — one find surface per editor, so there is no second field to keep in step.
 
 - Literal queries are escaped; regex queries keep JavaScript's syntax. Inline
   flags `(?i) (?s) (?m) (?u)` lead the pattern; an unsupported one is named.
@@ -208,12 +210,17 @@ the app's HTML into the element and React calls it out. The guard answers `null`
 and the attribute is left off (the chat's markdown, the file preview, and the user
 message's image gallery all go through it).
 
-### The open file's Find widget
+### The open file's Find and Replace: Monaco's own widget
 
-`components/CodeEditor.tsx` draws it. Cmd/Ctrl+F opens it (with the selection as
-the query); Enter is the next match, Shift+Enter the previous, Escape closes.
-Enter in the replace field replaces all. Its replace edits **the model**, through
-one `executeEdits` call built from the engine's own offsets, so:
+`components/CodeEditor.tsx` draws **no** find row. The record's `pi.editor.find`
+chord (⌘/Ctrl+F), the context-menu row and the handle's `openFind()` all call the
+one helper `openMonacoFind()`, which focuses the editor and runs Monaco's
+`actions.find`. The widget, its field, the case / whole-word / regex switches, the
+`x of n`, the query history, Find in selection and Replace are Monaco's. Monaco
+seeds the field from the caret's word (`editor.find.seedSearchStringFromSelection`,
+`always` by default), hides the replace half of the widget in a read-only editor,
+caps its own highlighting and says what it stopped at, and Escape is its own key.
+Its Replace edits **the model**, so:
 
 - an unsaved draft is searched and replaced as the reader sees it,
 - the tab's dirty mark and its save path stay the editor's,
@@ -221,12 +228,19 @@ one `executeEdits` call built from the engine's own offsets, so:
 - and the workspace panel **refuses that file by path** (`getDirtyPaths` →
   `dirtyPaths`), because writing the file under the buffer would eat the draft.
 
-Decorations are capped (`FIND_DECORATION_CAP`) and the widget says what it stopped
-at. A query the engine cannot run is reported with the engine's reason.
+One find surface per editor is the rule: the app's own row beside Monaco's was the
+regression — two fields, two key sets, a subset of the switches, and ⌘F that opened
+the app's row instead of the widget the reader asked for. The app's only CSS for the
+widget is the row's centring (`e2e/editor-find.mjs` measures the field, the buttons
+and the close glyph on one centre line, and the gesture: ⌘F opens it, the field
+counts the buffer, Escape closes it, `.editor-find` exists nowhere) and its radius
+and shadow. The ink is the editor theme's (`editorWidget.background`,
+`editor.findMatchBackground`, `editor.findMatchHighlightBackground`).
 
 Tests: `lib/text-search.test.mjs`, `app/api/files/search/route.test.mjs`,
 `lib/workspace-search.test.mjs`, `components/workspace-search.test.mjs`,
-`components/file-tab-state.test.mjs`, `lib/image-src.test.mjs`.
+`components/file-tab-state.test.mjs`, `lib/image-src.test.mjs`,
+`e2e/editor-find.mjs`.
 
 ### Attribution
 
@@ -353,13 +367,10 @@ Tests: `components/FileViewer.header.test.mjs`,
 
 ## What is not verified
 
-- `e2e/editor-find.mjs` is an untracked draft: it needs a fixture
-  (`e2e/editor-find.fixture.jsx`), two harness modules
-  (`lib/editor-find-layout.mjs`, `lib/editor-find-theme.mjs`), a vite bundle in
-  `e2e/fixtures/node_modules` and a Chromium download. It does not run here, and
-  it measures `.find-widget` (Monaco's widget), not this app's `.editor-find`.
-  It was left untouched, and its static assertions were not ported into a suite
-  that runs.
+- `e2e/editor-find.mjs` needs a Chromium download and an esbuild bundle of the
+  fixture (`e2e/editor-find.fixture.jsx`); it is in `npm run test:e2e`, and it
+  measures Monaco's `.find-widget` — the widget the app now uses, opened both by the
+  record's chord and by `window.openFindInEditor`.
 - No browser run happened in that session, so no pixel of the split editors, the
   floating widget, the split diff or the results panel was looked at there.
   (Since then: `e2e/editor-document.mjs` runs the header's menus, the wrapped-text

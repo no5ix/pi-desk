@@ -18000,6 +18000,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-height: 0;
 }
 
+/* The open file's Find and Replace is Monaco's own widget, so the app gives it the
+   floating surface every other popover wears — the radius and the popover shadow.
+   The ink and the hairline stay Monaco's (the theme's `editorWidget.background` and
+   `editorWidget.border`), and nothing here touches the widget's box: the centring
+   rules below are measured to the pixel, and a border of our own would push every
+   part of the row one point down. Three-class selectors, to outrank the two-class
+   rules the theme generates for `.monaco-editor .find-widget`. */
+.code-editor-monaco .monaco-editor .find-widget {
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-popover);
+}
+
 /* Monaco's find widget: the row's buttons are boxes Monaco sizes by hand, and its
    close glyph sat low in the row. Flex the box, and the glyph is on the line. */
 .code-editor-monaco .monaco-editor .find-widget > .button {
@@ -19640,124 +19652,6 @@ button.workspace-search-file-head:hover {
 .workspace-search-hint {
   padding-top: 4px;
   border-top: var(--hairline) solid var(--border);
-}
-
-/* The open file's Find. It floats inside the editor, owns no panel row, and
-   closes on Escape. The card treatment is the app's popover ink: the same
-   blur, hairline and shadow every floating surface wears. */
-.editor-find {
-  position: absolute;
-  top: 8px;
-  right: 18px;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  max-width: calc(100% - 28px);
-  padding: 5px;
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-panel) 92%, transparent);
-  box-shadow: var(--shadow-popover);
-  backdrop-filter: blur(18px) saturate(125%);
-}
-
-.editor-find-row {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-}
-
-.editor-find-input {
-  flex: 1 1 auto;
-  min-width: 40px;
-  height: 22px;
-  padding: 0 6px;
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--radius-xs);
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: var(--fs-caption);
-}
-
-.editor-find-input:focus {
-  border-color: var(--accent);
-  outline: none;
-}
-
-.editor-find-count {
-  flex-shrink: 0;
-  min-width: 4.5em;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: var(--fs-micro);
-}
-
-.editor-find-count.is-empty,
-.editor-find-message {
-  color: var(--warning);
-}
-
-.editor-find-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  border: var(--hairline) solid transparent;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
-}
-
-.editor-find-icon:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-
-.editor-find-icon.is-active {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--text);
-}
-
-.editor-find-icon:disabled {
-  color: var(--text-dim);
-  cursor: default;
-}
-
-.editor-find-message {
-  font-size: var(--fs-micro);
-  line-height: 1.3;
-}
-
-.editor-find-summary {
-  flex-shrink: 0;
-  font-size: var(--fs-micro);
-}
-
-.editor-find-summary.is-warning {
-  color: var(--warning);
-}
-
-/* Monaco paints these over the text, so the inks are the editor's own: the
-   accent at two strengths, the active match the stronger of the two. */
-.editor-find-match {
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-}
-
-.editor-find-match-active {
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--accent) 46%, transparent);
-  outline: var(--hairline) solid color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 /* The line a reveal request jumped to — a workspace search result, a link's line.

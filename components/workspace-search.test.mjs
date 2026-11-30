@@ -6,11 +6,15 @@
  * in the app's usual way (the panels are React and these suites run under Node,
  * so the source is read and its shape asserted):
  *
- * - The **open file** is searched and replaced in Monaco's buffer, by a widget the
- *   app draws, and the widget reads the shared engine. A widget that built its own
- *   expression would answer a query differently than the workspace panel does.
+ * - The **open file** is searched and replaced in Monaco's buffer by **Monaco's own
+ *   Find and Replace widget** (⌘/Ctrl+F, the record's `pi.editor.find` chord): the
+ *   field, the case / word / regex switches, the `x of n`, the query history and
+ *   Replace all belong to the editor, and its Replace edits the model, so the tab's
+ *   dirty mark follows the change. The app draws no find row of its own — a second
+ *   one was a second surface with a subset of the same keys and switches.
  * - The **workspace** panel lists files and matches, opens a result at its line,
- *   and replaces on disk — asking once, confirming on the second press.
+ *   and replaces on disk — asking once, confirming on the second press. It is the
+ *   surface that speaks the shared engine's rules (`lib/text-search.ts`).
  * - A file an **editor holds with unsaved changes** is refused by name, and the
  *   refusal is listed. Writing under a draft is how an app eats a day's work.
  * - ⌘⇧F opens the workspace search, and plain ⌘F is left to the editor's widget.
@@ -21,42 +25,40 @@ import { readFile } from "node:fs/promises";
 
 const read = (file) => readFile(new URL(file, import.meta.url), "utf8");
 
-test("the editor's Find widget is the app's, and it asks the shared engine", async () => {
+test("the editor's Find and Replace is Monaco's own widget", async () => {
   const editor = await read("./CodeEditor.tsx");
-  // The engine, not a private expression.
-  assert.match(editor, /from "@\/lib\/text-search"/);
-  for (const name of ["compileQuery", "findMatches", "replaceMatches"]) {
-    assert.ok(editor.includes(name), `the widget must use ${name} from the engine`);
-  }
-  assert.ok(!editor.includes("new RegExp("), "the widget must not build its own expression");
-  // ⌘F is the editor's own gesture, and the widget's field keeps the key out of Monaco.
-  // The key itself is the record's: the command is registered on the editor and the
-  // shortcuts page names its chord, `mod+f` by default — Cmd on a Mac, Ctrl elsewhere.
+  // ⌘F is the editor's own gesture, and the key is the record's: the command is
+  // registered on the editor and the shortcuts page names its chord, `mod+f` by
+  // default — Cmd on a Mac, Ctrl elsewhere.
   assert.match(editor, /id: "pi\.editor\.find"/, "Find is a registered command, not a hard-wired key");
   const { PI_DESK_COMMANDS } = await import("../lib/editor/settings/keybindings.ts");
   assert.equal(PI_DESK_COMMANDS.find((command) => command.id === "pi.editor.find")?.key, "mod+f",
     "and the record's default chord for it is the editor's Find key");
+  // One helper opens the widget, and it is Monaco's own find action: the field, the
+  // three switches, the match count, the query history and Replace all come from the
+  // editor, and Monaco seeds the field from the caret's word itself.
+  assert.match(editor, /function openMonacoFind\([\s\S]*?getAction\("actions\.find"\)\?\.run\(\);/,
+    "the widget is Monaco's find action");
   const find = editor.match(/id: "pi\.editor\.find",[\s\S]*?run: \(\) => \{[\s\S]*?\n        \},/);
   assert.ok(find, "the command's body is there to read");
-  assert.match(find[0], /setFindOpen\(true\);/, "it opens the app's widget");
-  assert.match(editor, /onKeyDown=\{\(event\) => \{[\s\S]*event\.key === "Escape"[\s\S]*setFindOpen\(false\)/);
-  // Enter in the query is the next match; Enter in the replace field replaces.
-  assert.match(editor, /stepFind\(event\.shiftKey \? -1 : 1\);/);
-  assert.match(editor, /event\.preventDefault\(\);\s*replaceAllInFile\(\);/);
-  // The replace edits the buffer through Monaco, in one edit: the tab's dirty mark
-  // and the save path stay the editor's, and nothing reaches disk behind the reader.
-  assert.match(editor, /const result = replaceMatches\(model\.getValue\(\), compiled, state\.replacement/);
-  assert.match(editor, /const from = model\.getPositionAt\(edit\.start\);/);
-  assert.match(editor, /editor\?\.executeEdits\("find-replace", edits\);/);
-  // A case-insensitive replace keeps each source word's shape: the engine's rule.
-  assert.match(editor, /preserveCase: !state\.caseSensitive && !state\.regex/);
-  // The same three switches, the matches drawn as decorations, and a cap on them.
-  for (const key of ["caseSensitive", "wholeWord", "regex"]) {
-    assert.ok(editor.includes(key), `the widget needs the ${key} switch`);
+  assert.match(find[0], /openMonacoFind\(editorRef\.current\);/, "the command opens Monaco's widget");
+  // The shell's ask (the handle's `openFind`) is the same gesture, so a key and a
+  // control cannot land on two find surfaces.
+  assert.match(editor, /openFind\(\) \{[\s\S]*?openMonacoFind\(editorRef\.current\);/,
+    "the handle opens the same widget");
+  // The app draws no find row and paints no match list over the text. A second
+  // widget is the regression this pins, and it comes back as these names.
+  for (const gone of [
+    "editor-find", "findOpen", "onFindOpenChange", "findQuery", "findReplacement",
+    "stepFind", "replaceAllInFile", "FIND_DECORATION_CAP", "deltaDecorations",
+  ]) {
+    assert.ok(!editor.includes(gone), `the app's own find widget must stay gone (${gone})`);
   }
-  assert.match(editor, /"editor-find-match-active"/);
-  assert.match(editor, /deltaDecorations/);
-  assert.match(editor, /FIND_DECORATION_CAP/);
+  // Monaco lays the widget out from its own sheet; the app's part is the centring of
+  // the row and the popover shadow, measured in a live editor by e2e/editor-find.mjs.
+  const css = await read("../app/native-theme.css");
+  assert.match(css, /\.code-editor-monaco \.monaco-editor \.find-widget \{[\s\S]*?box-shadow: var\(--shadow-popover\);/);
+  assert.match(css, /\.code-editor-monaco \.monaco-editor \.find-widget > \.find-part,[\s\S]*?margin-top: 4px;/);
 });
 
 test("the workspace panel lists matches, replaces on disk, and asks before it writes", async () => {
@@ -121,11 +123,12 @@ test("the shell owns the dirty paths, the open-at-line, and the shortcut", async
   assert.match(shell, /onOpenWorkspaceSearch: settingsSection \|\| shortcutHelpOpen \? undefined : \(\) => openWorkspaceSearch\(\)/);
 });
 
-test("the viewer opens the widget and reveals a search result's line", async () => {
+test("the viewer reveals a search result's line in every view", async () => {
   const viewer = await read("./FileViewer.tsx");
-  assert.match(viewer, /const \[findOpen, setFindOpen\] = useState\(false\);/);
-  assert.match(viewer, /findOpen=\{findOpen \? true : undefined\}/);
-  assert.match(viewer, /onFindOpenChange=\{setFindOpen\}/);
+  // Find is the editor's, so the viewer owns no widget state and passes no find prop:
+  // a flag here was the second surface's owner.
+  assert.ok(!viewer.includes("findOpen"), "the viewer carries no find widget state");
+  assert.ok(!viewer.includes("onFindOpenChange"), "and no find widget prop");
   // The line a result named: the editor reveals it, the source view scrolls to it.
   assert.match(viewer, /if \(!revealLine \|\| revealLine < 1 \|\| loading \|\| data === null\) return;/);
   assert.match(viewer, /editorRef\.current\?\.revealLine\(line\)/);

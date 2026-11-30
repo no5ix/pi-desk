@@ -1381,8 +1381,6 @@ function TextFileViewer({
   const [saveState, setSaveState] = useState<"clean" | "dirty" | "saving" | "saved" | "conflict" | "error">("clean");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [externalChange, setExternalChange] = useState(false);
-  /** The open file's Find widget. ⌘F (or the viewer's key handler) opens it. */
-  const [findOpen, setFindOpen] = useState(false);
   const draftRef = useRef<string | null>(null);
   /** The auto-save machine for this document identity (see `lib/editor/auto-save.ts`).
    * It owns the base: the version of the bytes the disk holds, and the number handed
@@ -2898,8 +2896,6 @@ function TextFileViewer({
                 reader had already seen. */}
             <CodeEditor
               ref={editorRef}
-              findOpen={findOpen ? true : undefined}
-              onFindOpenChange={setFindOpen}
               filePath={filePath}
               // The document's identity, its language and its indentation: the model,
               // the syntax and the tab stop are keyed and set per document, so a tab
