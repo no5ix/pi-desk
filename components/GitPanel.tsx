@@ -141,6 +141,18 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     // On the phone the two views are tabs: locating is the request to look at the log.
     setNarrowView("log");
   }, []);
+  /**
+   * The log has taken a `Locate` request, so the request is dropped.
+   *
+   * A locate is one-time work: the reader pressed the row once, the list jumped once.
+   * The panel keeps a request only while it is unanswered, because the log view mounts
+   * and unmounts with the Log / Commit tabs — a request that outlives the press is read
+   * again by every fresh mount, and the list slid back to the branch the reader had
+   * located long after they stopped asking for it.
+   */
+  const handleLocateHandled = useCallback((stamp: number) => {
+    setLocateRequest((request) => (request && request.stamp <= stamp ? null : request));
+  }, []);
   const [dialog, setDialog] = useState<
     | null
     | { kind: "push" }
@@ -691,6 +703,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                     refreshToken={refreshToken}
                     selectedRef={selectedRef}
                     locateRequest={locateRequest}
+                    onLocateHandled={handleLocateHandled}
                     onClearRef={() => setSelectedRef(null)}
                     fileFilter={fileFilter}
                     onClearFileFilter={() => setFileFilter(null)}
@@ -765,6 +778,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   refreshToken={refreshToken}
                   selectedRef={selectedRef}
                   locateRequest={locateRequest}
+                  onLocateHandled={handleLocateHandled}
                   onClearRef={() => setSelectedRef(null)}
                   fileFilter={fileFilter}
                   onClearFileFilter={() => setFileFilter(null)}

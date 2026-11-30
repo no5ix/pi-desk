@@ -71,6 +71,17 @@ test("the header names the file, then shows where it lives, in muted ink", () =>
   assert.match(block, /className="file-viewer-path"[^>]*title=\{/, "the name's box carries the whole path as a tooltip");
   assert.match(block, /className="file-viewer-path-name"/, "the name comes first");
   assert.match(block, /className="file-viewer-path-dir"/, "and the folder tail follows it");
+  // The order is the point: the name is what a reader looks for, and the path is the
+  // answer that follows it. A row that leads with the folders buries the name at the
+  // right edge, where the controls are.
+  const nameAt = block.indexOf('className="file-viewer-path-name"');
+  const dirAt = block.indexOf('className="file-viewer-path-dir"');
+  assert.ok(nameAt !== -1 && dirAt !== -1 && nameAt < dirAt, "the name is printed before the folders, never after them");
+  assert.match(source, /dir: path\.slice\(0, slash\)/, "the tail has no trailing slash once it follows the name");
+  const pair = /\.file-viewer-path-name \+ \.file-viewer-path-dir \{([^}]*)\}/.exec(css);
+  assert.ok(pair, "the name and its tail have a rule of their own");
+  const gap = Number(/margin-inline-start:\s*(-?\d+)px/.exec(pair[1])?.[1]);
+  assert.ok(gap <= 0 && gap >= -6, `the tail sits close to the name it describes (${gap}px)`);
   // A temp buffer and a file the browser picked have no folder; the row says what they are.
   assert.match(block, /pathNote/, "a pathless document's note is in the same place");
   const pathRule = css.slice(css.indexOf(".file-viewer-path-dir {"));
@@ -133,7 +144,7 @@ test("the row is one line tall, on the pointer's tier", () => {
     "the row takes the panel's one header height, not a number of its own: every right-panel header is this tall",
   );
   const px = Number(/--panel-header-h:\s*(\d+)px/.exec(css)?.[1]);
-  assert.ok(px >= 26 && px <= 32, `the header is about 65% of the 44px row it replaced (measured ${px}px)`);
+  assert.ok(px >= 23 && px <= 32, `the header is about half the 44px row it replaced (measured ${px}px)`);
   const coarse = css.slice(css.indexOf("@media (pointer: coarse)"));
   assert.match(coarse, /--panel-header-h:\s*44px/, "the thumb keeps its 44px header, because its buttons are 44px");
 });

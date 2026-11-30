@@ -661,14 +661,15 @@ function DesktopPathActions({ filePath }: { filePath: string }) {
 const AUTO_SAVE_MS = 1_000;
 
 /**
- * The toolbar's identity: the folders the file lives in, then its name.
+ * The toolbar's identity: the file's name, then the folders it lives in.
  *
  * The row used to print the path relative to the panel's folder, so a file read from
  * one checkout and the same file read from another wore two names, and a root file
- * showed a bare word with nothing beside it. The absolute path is the file's one name:
- * the folders lead in the row's mono ink and the name finishes them in the row's own.
- * What does not fit is clipped by the path's own box — the folder half collapses to an
- * ellipsis first — and the whole path is on the row's tooltip.
+ * showed a bare word with nothing beside it. The absolute path is the file's one name,
+ * and the row leads with the part the reader is looking for: the name in the row's own
+ * ink, then the folders behind it in the row's mono ink. What does not fit is clipped by
+ * the path's own box — the folder tail collapses to an ellipsis first — and the whole
+ * path is on the row's tooltip.
  */
 function getPathNameAndDir(filePath: string): { name: string; dir: string } {
   // The display separator on every platform: a Windows path arrives with `\`, and the
@@ -677,9 +678,10 @@ function getPathNameAndDir(filePath: string): { name: string; dir: string } {
   const slash = path.lastIndexOf("/");
   if (slash < 0) return { name: path, dir: "" };
   const name = path.slice(slash + 1);
-  // The folder half keeps its trailing slash: it runs into the name with no separator of
-  // its own, and `/app/native-theme.css` is the shape a reader expects.
-  return { name: name || path, dir: path.slice(0, slash + 1) };
+  // The folder tail carries no trailing slash: it follows the name, and a slash at the
+  // end of a line of text is a seam with nothing after it. The name leads, the folders
+  // say where it is, and the whole string stays copyable as the path.
+  return { name: name || path, dir: path.slice(0, slash) };
 }
 
 function FileViewerToolbar({
@@ -711,8 +713,8 @@ function FileViewerToolbar({
             const parts = getPathNameAndDir(filePath);
             return (
               <>
-                {parts.dir ? <span className="file-viewer-path-dir">{parts.dir}</span> : null}
                 <span className="file-viewer-path-name">{parts.name}</span>
+                {parts.dir ? <span className="file-viewer-path-dir">{parts.dir}</span> : null}
               </>
             );
           })()}
@@ -2585,8 +2587,8 @@ function TextFileViewer({
             const parts = getPathNameAndDir(filePath);
             return (
               <>
-                {parts.dir ? <span className="file-viewer-path-dir">{parts.dir}</span> : null}
                 <span className="file-viewer-path-name">{parts.name}</span>
+                {parts.dir ? <span className="file-viewer-path-dir">{parts.dir}</span> : null}
               </>
             );
           })()}

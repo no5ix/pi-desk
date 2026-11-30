@@ -55,6 +55,7 @@ test("the controls in those rows fit the row they live in", () => {
     ".git-repo-button", // the repository chip and the branch beside it
     ".git-tab", // Log / Commit
     ".git-icon-button", // push, conflicts, reload, stage, shelve
+    ".git-search-input", // the branch filter: a control in the section's head band
     ".terminal-panel-header button", // restart, reconnect
   ];
   for (const selector of controls) {
@@ -88,8 +89,8 @@ test("a thumb lifts the row and its controls together", () => {
   assert.ok(coarse.startsWith("@media (pointer: coarse) {\n  :root {"), "the pair is lifted for a thumb at the token");
   assert.match(coarse, /--panel-header-h:\s*44px;/, "44px of row");
   assert.match(coarse, /--panel-header-control-h:\s*36px;/, "around a 36px target");
-  assert.match(css, /--panel-header-h:\s*26px;/, "a pointer gets the panel's 26px row (90% of the 29px it was)");
-  assert.match(css, /--panel-header-control-h:\s*22px;/, "and 22px controls in it");
+  assert.match(css, /--panel-header-h:\s*23px;/, "a pointer gets the panel's 23px row (90% of the 26px it was)");
+  assert.match(css, /--panel-header-control-h:\s*20px;/, "and 20px controls in it");
 });
 
 test("the terminal's grid row is the header, not a number above it", () => {

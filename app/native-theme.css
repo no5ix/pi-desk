@@ -1521,14 +1521,14 @@
      panel — four heights for five views, with 32px buttons in a 29px row. A thumb
      lifts both numbers, exactly as the file header always did on touch.
 
-     The pointer's pair is one step shorter again — 26px of row (90% of the row it
-     replaced) around 22px of control. The header band was spending height the list
-     below it needed, and its buttons filled it edge to edge; two pixels off each is
+     The pointer's pair is one step shorter again — 23px of row (90% of the 26px row it
+     replaced) around 20px of control. The header band was spending height the list
+     below it needed, and its buttons filled it edge to edge; the step off each is
      the row and the air its controls sit in, and every right-panel header — the file
      list, a file, the Git view's sections and toolbars, a shell, the outline — moves
      with the token, because all of them read this one pair. */
-  --panel-header-h: 26px;
-  --panel-header-control-h: 22px;
+  --panel-header-h: 23px;
+  --panel-header-control-h: 20px;
 }
 
 @media (pointer: coarse) {
@@ -9946,7 +9946,7 @@ span.linenumber,
 }
 
 /* On a touch device the header keeps its 44px height: the mode buttons are 44px there
-   (the app's finger target), and a 26px row around a 44px control is a header that
+   (the app's finger target), and a 23px row around a 44px control is a header that
    clips its own buttons. The short header is for a pointer; the thumb keeps the target.
    The --panel-header-h / --panel-header-control-h pair lifts to 44/36px for a thumb
    (see the :root override above), so every right-panel header follows this row on both
@@ -16629,7 +16629,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
-  padding: 6px 8px;
+  padding: 5px 8px;
 }
 
 .git-search-input,
@@ -16646,6 +16646,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 .git-search-input {
   flex: 1 1 auto;
+  /* The box is a filter over a list, not a form field: it takes the header's control
+     height and a caption's text, so the section band is the list's, not the field's.
+     The shared 4px padding made it the tallest row in the panel's head, and a
+     `type="search"` field in WebKit also brings its own native appearance — the pill
+     and its own metrics — so the appearance is taken and the box drawn here. */
+  height: var(--panel-header-control-h);
+  min-height: var(--panel-header-control-h);
+  padding: 0 7px;
+  font-size: var(--fs-small);
+  line-height: 1;
+  -webkit-appearance: textfield;
+  appearance: textfield;
 }
 
 .git-search-input:focus-visible,
@@ -18226,11 +18238,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font-size: var(--fs-small);
 }
 
-/* The folders in front of the name: the check, not the scan. */
-/* The name is the row's last claim, so it gives way last: the folder path in front of
-   it truncates first, and a name long enough to need an ellipsis keeps its own tail,
-   which is the part a reader uses to tell `useAgentSession.reconciliation.test.mjs`
-   apart from `useAgentSession.test.mjs`. */
+/* The name leads the row and the folders follow it: the part a reader looks for first,
+   then the place it lives in. The name gives way last — the folder tail truncates first,
+   and a name long enough to need an ellipsis keeps its own tail, which is the part a
+   reader uses to tell `useAgentSession.reconciliation.test.mjs` apart from
+   `useAgentSession.test.mjs`. */
 .file-viewer-path-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -18240,12 +18252,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text);
 }
 
-/* The folders in front of the name: the whole absolute path, in the row's mono ink.
-   The row used to print the path relative to the panel's folder, so the same file read
-   from two checkouts wore two names, and a reader who copied the header's words had
-   nothing they could open elsewhere. The absolute path is the file's one name, and it
-   runs long — so this half carries the shrinking: at 100 times the name's weight it
-   collapses to an ellipsis first, and the name gives way last. Both halves live inside
+/* The folders behind the name: the whole absolute path (minus its final slash), in the
+   row's mono ink. The row used to print the path relative to the panel's folder, so the
+   same file read from two checkouts wore two names, and a reader who copied the header's
+   words had nothing they could open elsewhere. The absolute path is the file's one name,
+   and it runs long — so this half carries the shrinking: at 100 times the name's weight
+   it collapses to an ellipsis first, and the name gives way last. Both halves live inside
    the path's own box (`min-width: 0`, `overflow: hidden`), and the row's controls are
    `flex: 0 0 auto`, so no path, however deep, reaches over the buttons at the right
    edge; the whole path stays on the row's tooltip. */
@@ -18260,11 +18272,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text-dim);
 }
 
-/* The folder half carries its own trailing slash, so the path's gap must not open a
-   space after it — `/app/ native-theme.css` reads as two words. The name sits back
-   against the slash; the gap stays for a note beside a pathless buffer's name. */
-.file-viewer-path-dir + .file-viewer-path-name {
-  margin-inline-start: -6px;
+/* The name and its folders are one statement, so they sit close: the path's own gap, and
+   nothing that pushes the tail away from the name it describes. */
+.file-viewer-path-name + .file-viewer-path-dir {
+  margin-inline-start: -2px;
 }
 
 /* A viewer whose header is its own caption row (the video's: path, kind, duration,

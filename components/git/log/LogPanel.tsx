@@ -224,6 +224,13 @@ interface Props {
    * this list and highlight it. The list is the panel's, so the scroll is too.
    */
   locateRequest?: GitLocateRequest | null;
+  /**
+   * The panel has taken a `Locate` request. The press is one-time work, and this is the
+   * hand-back that ends it: the owner drops the request, so a view that remounts — the
+   * Log / Commit tabs switch, and the log is a fresh component with fresh hooks — re-reads
+   * its list where the reader left it and never jumps again for a press already answered.
+   */
+  onLocateHandled?: (stamp: number) => void;
   onBusy: (label: string | null) => void;
   onChanged: () => void;
   onOpenFileDiff: (options: { from: string; to: string; file: string; label: string }) => void;
@@ -250,6 +257,7 @@ export function LogPanel({
   refreshToken,
   selectedRef,
   locateRequest,
+  onLocateHandled,
   currentBranch,
   onBusy,
   onChanged,
@@ -520,7 +528,11 @@ export function LogPanel({
     if (locateRequest.stamp === locateStampRef.current) return;
     locateStampRef.current = locateRequest.stamp;
     runLocate(locateRequest);
-  }, [locateRequest, runLocate]);
+    // The press is spent the moment this panel takes it. Hand it back so the owner drops
+    // it: a locate is a one-time jump, not a place this view returns to every time it
+    // mounts.
+    onLocateHandled?.(locateRequest.stamp);
+  }, [locateRequest, onLocateHandled, runLocate]);
 
   // The jump that took the filter off continues on the list that answer brings.
   useEffect(() => {
