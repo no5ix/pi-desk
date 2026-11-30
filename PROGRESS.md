@@ -102,7 +102,18 @@ Staged as 36 paths, **13 620 insertions, 87 deletions** (`git diff --cached --st
 generated table is 4 596 of those lines. No build output, no `test-results`, no `.pi/tasks`
 in the set.
 
+## Computed and pushed
+
+- **Commit** `9ff28d05f1b86fb804d852bd55e4d25e30e75756` — *feat(editor): Settings › Editor
+  owns every Monaco setting, keyboard included*, 2026-11-30 08:55:24 +0700, 41 files,
+  14 079 insertions / 112 deletions, on `wt/monaco-conf-expose` from base `a8b6ca6f`.
+- **Pushed**: `git push -u origin wt/monaco-conf-expose` → new branch, and
+  `git rev-parse HEAD origin/wt/monaco-conf-expose` is the same SHA. `git status --short`
+  is empty.
+- The measurement worktree `../wt-monaco-baseline` was removed after the baseline run.
+
 ## The suite, read by its exit code this time
+
 
 The first combined run (`npm test` then `npm run lint`) **wedged** at 33 minutes: one test
 of `app/api/files/watch-all-route.test.mjs` ("a change names the file that moved, and a
