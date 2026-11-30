@@ -655,11 +655,11 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           ) : null}
         </div>
 
+        {/* The strip is the phone's only page switch, so it carries the branch tree as
+            its own row between Log and Commit. On the split the tree is always beside
+            the log, so that row is not offered and a phone's `branches` tab — the panel
+            starts on it — reads as Log. */}
         <GitTabs
-          {/* The strip is the phone's only page switch, so it carries the branch tree as
-              its own row between Log and Commit. On the split the tree is always beside
-              the log, so that row is not offered and a phone's `branches` tab — the
-              panel starts on it — reads as Log. */}
           value={isNarrow ? tab : tab === "branches" ? "log" : tab}
           onChange={setTab}
           ariaLabel={t("gitPanel.title")}
