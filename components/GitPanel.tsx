@@ -13,6 +13,7 @@ import { fetchGitRepos, gitCommand, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
 import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitState, GitTabs, type Anchored } from "./git/git-ui";
+import { ProjectFolderIcon } from "./GitIcons";
 
 /**
  * The right panel's Git view: Branchshift's two surfaces, in pi-desk's panel.
@@ -515,6 +516,16 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
 
   const branchList = remoteBranchNames(remoteBranches.data ?? []);
 
+  /* The picker is a glyph, so its tooltip carries what the pill used to show: the
+     checkout the panel reads, and the branch of it. Switching to another repository
+     clears the panel's snapshot (its answers belong to the checkout they were read
+     for), so a read in flight says so: "detached HEAD" is a fact about HEAD, and
+     during a switch it would be a lie. */
+  const repoButtonTip = [
+    activeCwd,
+    current?.name ?? (snapshot.loading ? t("git.branchesLoading") : t("git.detached")),
+  ].join("\n");
+
   return (
     <GitPanelActiveContext.Provider value={active}>
     <div className="git-panel" id="git-panel" role="region" aria-label={t("gitPanel.title")}>
@@ -523,19 +534,18 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           <button
             ref={repoButtonRef}
             type="button"
-            className="git-repo-button"
+            className={`git-icon-button git-repo-button${reposOpen ? " is-active" : ""}`}
             aria-haspopup="menu"
             aria-expanded={reposOpen}
+            aria-label={`${t("git.repoSwitcher")}: ${activeCwd.split("/").pop() ?? activeCwd}`}
             onClick={toggleRepoMenu}
-            title={activeCwd}
+            title={repoButtonTip}
           >
-            <span className="git-repo-name">{(activeCwd.split("/").pop() ?? activeCwd)}</span>
-            {/* The branch of the repository the panel is reading. Switching to another
-                repository clears the panel's snapshot (its answers belong to the
-                checkout they were read for), so a read in flight says so: "detached HEAD"
-                is a fact about HEAD, and during a switch it would be a lie. */}
-            <span className="git-repo-branch">{current?.name ?? (snapshot.loading ? t("git.branchesLoading") : t("git.detached"))}</span>
-            <ChevronIcon open={reposOpen} />
+            {/* The checkout's folder, in the header's own glyph size: every other control
+                of this row is a glyph, and a pill of project-plus-branch text took a fifth
+                of the row and pushed the phone's header past its actions. The name and the
+                branch are in the tooltip and in every row of the menu. */}
+            <ProjectFolderIcon size={13} />
           </button>
           {reposOpen ? (
             <div
@@ -722,7 +732,13 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                 )}
               </div>
             ) : (
-              <div className="git-log-split" style={{ gridTemplateColumns: `${split}px 6px minmax(0, 1fr)` }}>
+              /* The divider's own track is zero-wide: the handle is 12px with -6px
+                 margins, so it sits centred on the line between the two columns and its
+                 1px mark lands on the tree's own border. A track of 6px left an empty
+                 band there, and every horizontal rule of the log — the section header's
+                 under the title, the commit detail's above its message — stopped 6px short
+                 of that border instead of meeting it. */
+              <div className="git-log-split" style={{ gridTemplateColumns: `${split}px 0px minmax(0, 1fr)` }}>
                 <BranchSidebar
                   target={target}
                   refreshToken={refreshToken}
@@ -982,21 +998,6 @@ function writeStoredSplit(value: number) {
   } catch {
     // Private mode: the split is a convenience, not state worth failing over.
   }
-}
-
-function ChevronIcon({ open }: { open: boolean }) {
-  return (
-    <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
-      <path
-        d={open ? "M2 4.5 L6 8.5 L10 4.5" : "M4.5 2 L8.5 6 L4.5 10"}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }
 
 function PushIcon() {

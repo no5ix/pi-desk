@@ -29,6 +29,29 @@ function ruleBody(selector) {
   return css.slice(open, close);
 }
 
+/** Every top-level rule that names `selector` as one of its selector terms. A cap two
+ *  fields share (`.git-search-input, .git-date-input { height: … }`) is the same cap as
+ *  one that names a single field, so the checks read it from the group too. */
+function rulesNaming(selector) {
+  const bodies = [];
+  const braces = /\{/g;
+  for (;;) {
+    const open = braces.exec(css);
+    if (!open) break;
+    const from = Math.max(css.lastIndexOf("}", open.index) + 1, css.lastIndexOf("*/", open.index) + 2);
+    const selectors = css.slice(from, open.index).trim();
+    // A `{` in the run means the brace is nested (an `@media` block), and a media rule
+    // is the thumb's size, not the row's cap.
+    if (!selectors || selectors.includes("{") || selectors.includes("@")) continue;
+    const terms = selectors.split(",").map((term) => term.replace(/\s+/g, " ").trim());
+    if (!terms.includes(selector)) continue;
+    const close = css.indexOf("}", open.index);
+    if (close === -1) break;
+    bodies.push(css.slice(open.index + 1, close));
+  }
+  return bodies;
+}
+
 const HEADERS = [
   ".context-panel-files-toolbar", // the file list
   ".file-viewer-toolbar", // a file — the row whose height the rest take
@@ -52,14 +75,19 @@ test("every right-panel header row is the file header's height", () => {
 test("the controls in those rows fit the row they live in", () => {
   const controls = [
     ".context-panel-files-action", // the file list's filter, folder, refresh, upload
-    ".git-repo-button", // the repository chip and the branch beside it
     ".git-tab", // Log / Commit
-    ".git-icon-button", // push, conflicts, reload, stage, shelve
+    ".git-icon-button", // push, conflicts, reload, stage, shelve — and the repository
+                       // picker, which is one of these glyphs now, so its cap is this rule
     ".git-search-input", // the branch filter: a control in the section's head band
     ".terminal-panel-header button", // restart, reconnect
   ];
   for (const selector of controls) {
-    assert.match(ruleBody(selector), /height:\s*var\(--panel-header-control-h\);/, `${selector} is capped to the header row`);
+    const bodies = rulesNaming(selector);
+    assert.ok(bodies.length, `the sheet styles ${selector}`);
+    assert.ok(
+      bodies.some((body) => /height:\s*var\(--panel-header-control-h\);/.test(body)),
+      `${selector} is capped to the header row`,
+    );
   }
 
   // The icon buttons are shared with the chat, so the cap is scoped to the header rows

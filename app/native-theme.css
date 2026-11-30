@@ -16277,44 +16277,20 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-width: 0;
 }
 
-/* The repository: the panel reads one checkout, and this names it. */
+/* The repository: the panel reads one checkout, and this names it. The switcher's box
+   is the menu's anchor. */
 .git-repo-switcher {
   position: relative;
   flex: 0 0 auto;
   min-width: 0;
 }
 
+/* The picker itself is a glyph, like every other control of the header row: the
+   checkout's name and branch are in its tooltip and in the menu's rows, not on its
+   face. The pill of project-plus-branch text took a fifth of the row, and the phone's
+   header lost the actions it names. */
 .git-repo-button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 190px;
-  height: var(--panel-header-control-h);
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
   color: var(--text);
-  cursor: pointer;
-}
-
-.git-repo-button:hover {
-  background: var(--bg-hover);
-}
-
-.git-repo-name {
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.git-repo-branch {
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 92px;
 }
 
 /* The switcher's menu is a window-level popover, not a box inside the panel. The
@@ -16644,20 +16620,33 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font: inherit;
 }
 
-.git-search-input {
-  flex: 1 1 auto;
-  /* The box is a filter over a list, not a form field: it takes the header's control
-     height and a caption's text, so the section band is the list's, not the field's.
-     The shared 4px padding made it the tallest row in the panel's head, and a
-     `type="search"` field in WebKit also brings its own native appearance — the pill
-     and its own metrics — so the appearance is taken and the box drawn here. */
+/* Every field of a panel header row is the row's control height, and the log's filter
+   row takes the same box as the branch tree's search: the shared 4px padding made the
+   fields taller than the header above them, and a native `type="date"` field brings its
+   own metrics on top, so the two date boxes stood taller than the text boxes beside
+   them and the two columns' second row stopped level with each other. */
+.git-search-input,
+.git-date-input {
   height: var(--panel-header-control-h);
   min-height: var(--panel-header-control-h);
   padding: 0 7px;
   font-size: var(--fs-small);
   line-height: 1;
+}
+
+.git-search-input {
+  flex: 1 1 auto;
+  /* A `type="search"` field in WebKit also brings its own native appearance — the pill
+     and its metrics — so the appearance is taken and the box drawn here. */
   -webkit-appearance: textfield;
   appearance: textfield;
+}
+
+/* A date field's text is a control of its own; the box is a flex row so the caption
+   sits on the box's own middle, like the text fields next to it. */
+.git-date-input {
+  display: flex;
+  align-items: center;
 }
 
 .git-search-input:focus-visible,
@@ -16677,9 +16666,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
-  /* The filter row sits under the section header's rule. Flush against it read
-     as one crowded row of controls, so the row keeps its own band of space. */
-  padding: 7px 8px 6px;
+  /* The filter row is the header's second line, and the branch tree's search row is
+     the same line of the other column: 5px above its fields (this row carries a 1px
+     rule of its own, so 4px here), 5px below, and the same 20px field. The two rows
+     then read as one band, and the lists under them start at one height. */
+  padding: 4px 8px 5px;
 }
 
 /* The filter row is the header's second line: a rule above it keeps the two
@@ -17901,7 +17892,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
     min-height: 36px;
   }
 
-  .git-search-input {
+  .git-search-input,
+  .git-date-input {
     min-height: 36px;
   }
 
@@ -17937,10 +17929,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
      a stray indent here. */
   .git-panel-header > .git-tabs {
     margin-left: 0;
-  }
-
-  .git-repo-button {
-    max-width: 148px;
   }
 
   .git-log-author,

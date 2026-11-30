@@ -283,8 +283,10 @@ test("the columns split, and stack when the panel is too narrow for them", () =>
   assert.match(panel, /host\.clientWidth/, "measured on the panel's own box, not the window");
   assert.match(panel, /width < NARROW_BREAKPOINT/, "and compared to the named breakpoint");
   assert.match(panel, /ResizeObserver/, "and re-measured when the panel is dragged");
-  assert.match(panel, /gridTemplateColumns: `\$\{split\}px 6px minmax\(0, 1fr\)`/,
-    "the split is a grid column, so the log side cannot be squeezed to nothing");
+  assert.match(panel, /gridTemplateColumns: `\$\{split\}px 0px minmax\(0, 1fr\)`/,
+    "the split is a grid column, so the log side cannot be squeezed to nothing, and the "
+    + "divider's own track is zero-wide: the handle sits on the tree's border, so the log's "
+    + "horizontal rules (the section header's, the commit detail's) meet it instead of stopping short");
   assert.match(panel, /panel-resize-handle git-split-resizer/, "the divider is the app's resizable handle");
   assert.match(panel, /role="separator"[\s\S]*aria-orientation="vertical"/, "announced as a separator");
   assert.match(panel, /ArrowLeft[\s\S]*clampSplit/, "a keyboard moves it, and the clamp keeps it sane");

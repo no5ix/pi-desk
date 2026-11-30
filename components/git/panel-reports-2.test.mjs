@@ -146,8 +146,14 @@ await test("7. a branch row's name reaches git, with a slash in it or without on
   assert.match(logQueries, /if \(!isPlainRefName\(name\)\) return null;/, "and a name that is not a ref name is refused");
 });
 
-await test("8. the filter row keeps its own band of space", () => {
-  assert.match(css, /\.git-filter-row \{[\s\S]*?padding: 7px 8px 6px;/, "the row has padding above its fields");
+await test("8. the filter row keeps its own band of space, and one box for every field", () => {
+  assert.match(css, /\.git-filter-row \{[\s\S]*?padding: 4px 8px 5px;/,
+    "4px above the fields, so the row's 1px rule plus its padding puts the fields at the "
+    + "same height as the branch tree's search row (5px), and the two lists start level");
   assert.match(css, /\.git-log-panel \.git-filter-row \{\s*\n\s*border-top: 1px solid var\(--separator, var\(--border\)\);/,
     "and a rule, so it does not merge into the row above");
+  assert.match(css, /\.git-search-row \{[\s\S]*?padding: 5px 8px;/,
+    "the branch tree's search row is the band the filter row is told to match");
+  assert.match(css, /\.git-search-input,\s*\n\.git-date-input \{[\s\S]{0,120}?height: var\(--panel-header-control-h\);/,
+    "and the date boxes take the header's control height with the text boxes, so the row is one height");
 });

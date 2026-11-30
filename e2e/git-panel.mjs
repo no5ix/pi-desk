@@ -293,9 +293,27 @@ async function panel(label, { width, height, touch, theme = "light" }) {
       // The reading gap: the field's own edge under the rule, not the row box,
       // whose padding is the space.
       const field = row?.querySelector(".git-search-input")?.getBoundingClientRect();
-      return field && above ? Math.round(field.top - above.bottom) : null;
+      // The two columns' second row is one band: the log's filter fields and the branch
+      // tree's search box sit at the same height, and every field of the row — the author
+      // box and the two date boxes included — is that box's height. A native `type="date"`
+      // field brings its own metrics, so the date boxes were the tall ones.
+      const branch = document.querySelector("#git-panel .git-search-row .git-search-input")?.getBoundingClientRect();
+      const boxes = [...(row?.querySelectorAll("input") ?? [])].map((el) => Math.round(el.getBoundingClientRect().height));
+      return field && above && branch
+        ? {
+          gap: Math.round(field.top - above.bottom),
+          level: Math.round(field.top - branch.top),
+          boxes,
+          branchBox: Math.round(branch.height),
+        }
+        : null;
     });
-    assert.ok(filterGap !== null && filterGap >= 6, `${label}: the search row is not flush against the row above (${filterGap}px)`);
+    assert.ok(filterGap, `${label}: the filter row and the branch search box are measurable`);
+    assert.ok(filterGap.gap >= 5, `${label}: the search row is not flush against the row above (${filterGap.gap}px)`);
+    assert.equal(filterGap.level, 0, `${label}: the filter fields sit at the branch search box's height (${filterGap.level}px)`);
+    for (const box of filterGap.boxes) {
+      assert.equal(box, filterGap.branchBox, `${label}: every field of the row is the branch search box's height (${box} vs ${filterGap.branchBox})`);
+    }
     // The column says when, not “14h”: a commit list is read across a week.
     const dateText = (await page.locator("#git-panel .git-log-date").first().innerText()).trim();
     assert.match(dateText, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, `${label}: the row states the date and the time (${dateText})`);
