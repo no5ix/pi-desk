@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { IdeaShelfEntry, ShelveEntry, WorkingTreeFile } from "@/lib/git/types";
 import { gitCommand, useGitMutation, useGitQuery, type GitTarget } from "../git-api";
@@ -44,16 +43,6 @@ interface Props {
   refreshToken: number;
   currentBranch: string | null;
   /**
-   * The Git panel's control row (the repository switcher, the Log / Commit tabs,
-   * push, conflicts, fetch).
-   *
-   * The panel has no header band of its own any more: the row lives at the head of
-   * whichever page is showing. On the Log tab the branches column carries it above
-   * the branch search; here it sits above this page, so switching to Commit replaces
-   * the branches list and keeps every control of the original header in place.
-   */
-  toolbar?: ReactNode;
-  /**
    * The working tree the panel has already read, as this tab's first answer.
    *
    * The panel reads the working tree for the shell's changed-file badge; the Commit
@@ -72,7 +61,6 @@ export function CommitPanel({
   target,
   refreshToken,
   currentBranch,
-  toolbar,
   changesSeed,
   onBusy,
   onChanged,
@@ -83,7 +71,6 @@ export function CommitPanel({
   const [tab, setTab] = useState<PanelTab>("commit");
   return (
     <div className="git-commit-panel">
-      {toolbar}
       <div className="git-panel-section-header">
         <GitTabs
           value={tab}

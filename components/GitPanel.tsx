@@ -106,13 +106,17 @@ type NarrowView = "branches" | "log";
 
 const NARROW_BREAKPOINT = 560;
 const SPLIT_STORAGE_KEY = "pi-git-split";
-/* The narrowest branch column is the width its own header row fits at: the title, the
- * branch count, and the two 24px buttons (expand all, collapse all) with their gaps and
- * the row's padding — 197px measured at the app's 12px scale. Below that the header
- * squeezed, and the collapse button crossed the column's border into the split handle.
- * The row now shrinks its title instead of overflowing (`.git-panel-section-header`), so
- * a smaller box costs an ellipsis, never a control. */
-const SPLIT_MIN = 208;
+/* The narrowest side column is the width its own head row fits **on one line**: the
+ * repository picker (shrunk to its glyph and its caret, the folder name ellipsized), the
+ * Log / Commit tab strip, and the fetch button, with the row's 6px gaps and its 8px
+ * padding — about 240px measured at the app's 12px scale. Below that the row's fixed
+ * part (the tab strip and the icon button, which never shrink) is wider than the column,
+ * and the fetch button crosses the column's border onto the split handle, where it is
+ * drawn over the border and unreachable under the handle. The picker is the part that
+ * gives, because its content is a folder name and the tooltip carries the path; the
+ * controls are not, because a control squeezed below its glyph is a control that cannot
+ * be pressed. The row never wraps: a second line would move every target on a drag. */
+const SPLIT_MIN = 240;
 const SPLIT_MAX = 420;
 
 export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange, onRepositoryChanged }: Props) {
@@ -670,6 +674,26 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     </div>
   );
 
+  /* The commit page, as one element.
+   *
+   * It fills the **branches column** — the phone's left tab and the split's left cell —
+   * so the commits log beside it stays on screen: Commit is a swap of the branch tree,
+   * not of the whole view. The element is a value because the two layouts (narrow and
+   * split) need the same page, and only one of them is mounted at a time. */
+  const commitPane = (
+    <CommitPanel
+      target={target}
+      refreshToken={refreshToken}
+      currentBranch={current?.name ?? null}
+      // The panel's read answers the tab's first list; a refresh is a real read.
+      changesSeed={workingChanges.data}
+      onBusy={setBusy}
+      onChanged={refresh}
+      onOpenFile={(filePath) => onOpenFile(filePath, filePath.split("/").pop() ?? filePath)}
+      onOpenFileDiff={({ filePath, label }) => openFileDiff(filePath, label)}
+    />
+  );
+
   return (
     <GitPanelActiveContext.Provider value={active}>
     <div className="git-panel" id="git-panel" role="region" aria-label={t("gitPanel.title")}>
@@ -688,17 +712,18 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         </div>
       ) : (
         <div className="git-panel-body" ref={bodyRef}>
-          {/* The Log pane is **kept mounted** while the Commit tab is shown, and merely
-              hidden. Switching back is a look at the history this view already read: a
-              remount runs the log's reads again — the graph walk and the page of commits —
-              and the branch tree's reads with it, and that is the panel reloading itself
-              on a tab click. `.git-panel-tab-pane` is `display: contents`, so the pane's
-              own columns stay the body's flex items exactly as they were with no wrapper,
-              and `[hidden]` takes the subtree out of the page while the tab is off. The
-              Git view as a whole is on screen, so `GitPanelActiveContext` answers as it
-              did: nothing new is asked for, and the watcher stream and the view's own
-              refresh buttons stay the only things that move the log. */}
-          <div className="git-panel-tab-pane" hidden={tab !== "log"}>
+          {/* The body carries both columns on **both** tabs. `git-panel-tab-pane` is
+              `display: contents`, so the columns stay the body's own flex items. The
+              Commit tab is a swap of the **branches column** (the tree becomes the commit
+              page) and the commits log beside it is never unmounted, so switching back is
+              a look at the history this view already read: a remount runs the log's reads
+              again — the graph walk and the page of commits — and that is the panel
+              reloading itself on a tab click. The commit page itself mounts only while its
+              tab is open, so the Log tab pays none of its reads. The Git view as a whole is
+              on screen, so `GitPanelActiveContext` answers as it did: nothing new is asked
+              for, and the watcher stream and the view's own refresh buttons stay the only
+              things that move the log. */}
+          <div className="git-panel-tab-pane">
             {isNarrow ? (
               <div className="git-narrow">
                 {panelToolbar}
@@ -706,12 +731,13 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   value={narrowView}
                   onChange={setNarrowView}
                   ariaLabel={t("git.tabLog")}
-                  items={[
-                    { id: "branches", label: t("git.branchesTitle"), icon: <GitBranchIcon /> },
-                    { id: "log", label: t("git.logTitle"), icon: <GitLogIcon /> },
-                  ]}
+                  items={tab === "commit"
+                    // The left tab is the commit page here, so it is named for it.
+                    ? [{ id: "branches", label: t("git.commitTitle"), icon: <GitCommitIcon /> }, { id: "log", label: t("git.logTitle"), icon: <GitLogIcon /> }]
+                    : [{ id: "branches", label: t("git.branchesTitle"), icon: <GitBranchIcon /> }, { id: "log", label: t("git.logTitle"), icon: <GitLogIcon /> }]}
                 />
                 {narrowView === "branches" ? (
+                  tab === "commit" ? commitPane : (
                   <BranchSidebar
                     target={target}
                     refreshToken={refreshToken}
@@ -735,6 +761,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                       onSwitchRepository?.(path);
                     }}
                   />
+                  )
                 ) : (
                   <LogPanel
                     target={target}
@@ -767,11 +794,13 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                  under the title, the commit detail's above its message — stopped 6px short
                  of that border instead of meeting it. */
               <div className="git-log-split" style={{ gridTemplateColumns: `${split}px 0px minmax(0, 1fr)` }}>
-                {/* The controls live at the head of the branch column, above the search
-                    row; the column is the box that carries them, so the split's grid item
-                    is the column and not the tree alone. */}
-                <div className="git-branches-column">
+                {/* The controls live at the head of the side column, above the branch
+                    search; the column is the box that carries them, so the split's grid
+                    item is the column and not the tree alone. On the Commit tab this
+                    column is the commit page and the log keeps its own column. */}
+                <div className="git-side-column">
                   {panelToolbar}
+                  {tab === "commit" ? commitPane : (
                   <BranchSidebar
                   target={target}
                   refreshToken={refreshToken}
@@ -792,6 +821,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                     onSwitchRepository?.(path);
                   }}
                 />
+                  )}
                 </div>
                 <div
                   className="panel-resize-handle git-split-resizer"
@@ -847,22 +877,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
               </div>
             )}
           </div>
-          {tab === "commit" ? (
-            <CommitPanel
-              // The commit page replaces the branches list, and keeps the panel's
-              // controls: the same row, drawn at the head of this page.
-              toolbar={panelToolbar}
-              target={target}
-              refreshToken={refreshToken}
-              currentBranch={current?.name ?? null}
-              // The panel's read answers the tab's first list; a refresh is a real read.
-              changesSeed={workingChanges.data}
-              onBusy={setBusy}
-              onChanged={refresh}
-              onOpenFile={(filePath) => onOpenFile(filePath, filePath.split("/").pop() ?? filePath)}
-              onOpenFileDiff={({ filePath, label }) => openFileDiff(filePath, label)}
-            />
-          ) : null}
         </div>
       )}
 

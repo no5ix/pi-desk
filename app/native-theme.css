@@ -9921,8 +9921,12 @@ span.linenumber,
   /* The row's controls are presses, not a strip: the name, the filter, the folder
      menu, the refresh and the upload sat flush against each other (the row carried no
      gap at all, and the 22px plates met edge to edge), so the row read as one control
-     and a finger had to aim at the seam. The gap is the air between two presses. */
-  gap: 10px;
+     and a finger had to aim at the seam. The gap is the air between two presses — and
+     it is the same 4px the Git view's search row gives its glyph buttons: these are
+     plates of `--panel-header-control-h` in a row of the same height, and at 10px the
+     cluster at the row's right edge spread wider than the glyphs it carried, so the row
+     read as a list of separate islands. */
+  gap: 4px;
   flex: 0 0 auto;
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
@@ -16434,12 +16438,16 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   overflow: hidden;
 }
 
-/* The Git view's controls, at the head of the panel's branches page (and of the
-   commit page, which replaces the branches list and keeps these controls). The row
-   used to be a full-width band above both columns; it now lives inside the branch
-   column, above the row that searches the branches, so the panel opens on the tree
-   instead of on a strip of chrome. It wraps: the branch column is 208px at the
-   split's minimum, and a control that left the panel is worse than a second line. */
+/* The Git view's controls, at the head of the panel's side column (the branch tree's
+   page and, on the Commit tab, the commit page). The row used to be a full-width band
+   above both columns; it now leads the side column, above the row that searches the
+   branches, so the panel opens on the tree instead of on a strip of chrome.
+
+   The row stays on **one line** at the split's minimum (208px): the repository picker is
+   the control that gives way (`flex: 0 1 auto`, its name ellipsizes), while the tab
+   strip and the icon buttons never shrink — a control that squeezed below its glyph is
+   a control the reader cannot press, and a row that wrapped put the fetch under the
+   picker and moved every target on a drag. */
 .git-panel-toolbar {
   display: flex;
   align-items: center;
@@ -16449,21 +16457,32 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   box-sizing: border-box;
   /* The row's neighbours are separate decisions — this checkout, then what to do with
      it — and at 6px the chip's border and the first tab's plate met each other. */
-  gap: 8px;
+  gap: 6px;
   flex: 0 0 auto;
-  flex-wrap: wrap;
   min-height: var(--panel-header-h);
   padding: 3px 8px;
   border-bottom: 1px solid var(--border);
+  /* Nothing of the row paints outside the column: the row's flexible part is the
+     repository picker, and a control past the column's edge would sit on the split
+     handle above it (the section headers carry the same rule). */
+  overflow: hidden;
 }
 
-/* The toolbar's controls take the row's centre line: none of them stretches to the
-   band, shrinks under the row's width, or hangs from its top. */
-.git-panel-toolbar > .git-repo-switcher,
+/* The tab strip and the icon buttons are the row's fixed part: they never shrink, and
+   they sit on its centre line. */
 .git-panel-toolbar > .git-tabs,
 .git-panel-toolbar > .git-icon-button {
   align-self: center;
   flex-shrink: 0;
+}
+
+/* The repository picker is the row's flexible part. The column's width is the reader's
+   drag, not a fact about the repository, so a long folder name costs an ellipsis here
+   and the full path stays in the tooltip. */
+.git-panel-toolbar > .git-repo-switcher {
+  align-self: center;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .git-toolbar-spacer {
@@ -16472,10 +16491,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 /* The repository: the panel reads one checkout, and this names it. The switcher's box
-   is the menu's anchor. */
+   is the menu's anchor. It is a flex box so the button is the part that gives: in the
+   side column, whose width is the reader's drag, the name ellipsizes and the glyph and
+   the caret stay. */
 .git-repo-switcher {
   position: relative;
+  display: flex;
   flex: 0 0 auto;
+  min-width: 0;
+}
+
+.git-repo-switcher > .git-repo-button {
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -16647,9 +16674,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 /* The toolbar's tab row needs air from the repository chip on its left: the chip is the
-   view's repository and the strip is what to do with it, so they stay two boxes. */
+   view's repository and the strip is what to do with it, so they stay two boxes. 4px is
+   the most the row can pay at the split's minimum, where the tab labels are the widest
+   fixed part of the line. */
 .git-panel-toolbar > .git-tabs {
-  margin-left: 8px;
+  margin-left: 4px;
 }
 
 .git-tab {
@@ -16814,19 +16843,15 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   padding: 6px 8px 0;
 }
 
-/* The Git view's two tabs, in one body. The Log pane is kept mounted while the
-   Commit tab is shown — hiding is the whole switch, so coming back shows the history
-   the view already read instead of reading the repository again (a remount is the
-   graph walk, the page of commits and the branch tree, all asked a second time).
-   `display: contents` keeps the pane's columns the body's own flex items, so the
-   split and the phone's stack are laid out exactly as they were with no wrapper, and
-   the hidden state takes the subtree out of the page. */
+/* The Git view's two tabs, in one body. The body carries both columns on **both**
+   tabs: the Commit tab swaps the side column's page (the branch tree becomes the
+   commit page) and the commits log beside it is never unmounted, so coming back is a
+   look at the history the view already read — a remount is the graph walk, the page of
+   commits and the branch tree, all asked a second time. `display: contents` keeps the
+   columns the body's own flex items, so the split and the phone's stack are laid out
+   exactly as they were with no wrapper. */
 .git-panel-tab-pane {
   display: contents;
-}
-
-.git-panel-tab-pane[hidden] {
-  display: none;
 }
 
 .git-panel-status {
@@ -16859,10 +16884,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 /* ── the branch tree ─────────────────────────────────────────────── */
 
-/* The branch column is the box that carries the panel's control row: the toolbar,
-   then the search row, then the tree. It is the split's grid item, so the dragged
-   width, the column's border and the resizer's reach are the tree's as they were. */
-.git-branches-column {
+/* The side column: the panel's controls, then whichever page owns the left of the
+   split — the branch tree on the Log tab, the commit page on the Commit tab. It is the
+   grid item, so the dragged width, the column's border and the resizer's reach belong
+   to the page and not to the tree alone. */
+.git-side-column {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -18290,8 +18316,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    phone's branch column is the panel's width, so the row has the room it had in the
    full-width band: it wraps only when the split is dragged to its minimum. */
 @media (max-width: 640px) {
-  /* The tabs wrap onto their own line, so the desktop's separation from the chip is
-     a stray indent here. */
+  /* The picker is the row's flexible part, and the phone's stack is narrower than the
+     split: the tabs' name carries the row, and the chip keeps its plate. */
   .git-panel-toolbar > .git-tabs {
     margin-left: 0;
   }

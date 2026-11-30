@@ -81,12 +81,13 @@ test("the expensive reads stay with the view that asks for them", () => {
   assert.match(logPanel, /"getLog"|"loadMoreLog"/, "paginated by the Log panel");
   assert.match(commitPanel, /"getStatus"|"getWorkingTreeChanges"/, "the working tree is the Commit panel's read");
   const tabBody = panel.slice(panel.indexOf('<div className="git-panel-body"'), panel.indexOf('<div className="git-panel-status"'));
-  assert.ok(tabBody.includes("<CommitPanel") && tabBody.includes("<BranchSidebar") && tabBody.includes("<LogPanel"),
+  assert.ok(tabBody.includes("commitPane") && tabBody.includes("<BranchSidebar") && tabBody.includes("<LogPanel"),
     "both tabs' content lives in the panel's body");
-  assert.match(tabBody, /<div className="git-panel-tab-pane" hidden=\{tab !== "log"\}>/,
-    "the Log pane is hidden while Commit is shown, never unmounted: switching back shows the history it already read");
-  assert.match(tabBody, /\{tab === "commit" \? \(/,
-    "and the Commit panel is still mounted only when its tab is open, so the Log tab pays none of its reads");
+  assert.match(panel, /const commitPane = \(\n\s*<CommitPanel/, "and the Commit tab's page is the Commit panel");
+  assert.match(tabBody, /<div className="git-panel-tab-pane">/,
+    "no pane is hidden on the Commit tab: the commit page takes the **side column** and the commits log keeps its own, so the log is never unmounted and switching back is a look at the history it already read");
+  assert.match(tabBody, /\{tab === "commit" \? commitPane : \(/,
+    "the Commit panel mounts only when its tab is open, so the Log tab pays none of its reads");
   assert.match(sidebar, /"getTags"/, "the tags ride with the tree that lists them");
 });
 
