@@ -1522,14 +1522,18 @@
      panel — four heights for five views, with 32px buttons in a 29px row. A thumb
      lifts both numbers, exactly as the file header always did on touch.
 
-     The pointer's pair is one step shorter again — 23px of row (90% of the 26px row it
-     replaced) around 20px of control. The header band was spending height the list
-     below it needed, and its buttons filled it edge to edge; the step off each is
-     the row and the air its controls sit in, and every right-panel header — the file
-     list, a file, the Git view's sections and toolbars, a shell, the outline — moves
-     with the token, because all of them read this one pair. */
-  --panel-header-h: 23px;
-  --panel-header-control-h: 20px;
+     The pointer's pair is 28px of row around 24px of control. That is the file
+     header's own scale, and it is now the panel's: the pair used to be 23/20 with a
+     private 28/24 override on `.file-viewer-toolbar`, so the file list's row and the
+     file's row sat two heights side by side, and a 20px control in a 23px row met the
+     row's top and bottom (the row paints a 1px separator inside its own box, so the
+     button touched the rule with 0.5px of air and 1.5px above). At 24/28 the control
+     has real air on both sides, so every header's buttons sit on the row's centre
+     line, and every right-panel header — the file list, a file, the Git view's
+     sections and toolbars, a shell, the outline — moves with the token, because all
+     of them read this one pair. */
+  --panel-header-h: 28px;
+  --panel-header-control-h: 24px;
 }
 
 @media (pointer: coarse) {
@@ -8934,7 +8938,7 @@ html.dark {
 
 .file-viewer-action-slot {
   display: flex;
-  height: var(--control-h-md);
+  height: var(--panel-header-control-h);
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
@@ -9911,7 +9915,14 @@ span.linenumber,
   flex: 0 0 auto;
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
-  padding: 0 8px;
+  /* The row paints its own separator with an absolutely placed 1px `::after` inside
+     its box (it carries `border-bottom: none`), so that pixel is not taken out of the
+     flex line the way a border would be: centred in a 28px box, the row's 24px buttons
+     had 2px of air above and 1px under the rule, and read as sitting high. The bottom
+     padding reserves the separator, so the flex line is centred in the space above it
+     and every control in the row rides the row's centre line. */
+  padding: 0 8px var(--hairline);
+  box-sizing: border-box;
   background: var(--bg) !important;
   position: relative;
   border-bottom: none;
@@ -10009,7 +10020,14 @@ span.linenumber,
 }
 
 .file-viewer-mode-switch > .file-viewer-mode-button {
-  min-height: var(--control-h-sm);
+  /* A segment is as tall as the row that carries it — the header-scoped rules below
+     set that height — and carries no minimum of its own, so a segment can never
+     outgrow the header and meet the row's own rule. The label rides the segment's
+     centre line (a flex row, not the baseline of an inline-block box). */
+  min-height: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 2px 8px;
   filter: none;
 }
@@ -10111,23 +10129,20 @@ span.linenumber,
 .file-viewer-toolbar .file-viewer-mode-button,
 .artifact-panel-toolbar .file-viewer-mode-button {
   height: var(--panel-header-control-h);
+  min-height: 0;
   /* The row's controls are read at a size of their own: one step up from the panel's
      caption ink, so "Preview" is a control and not the header's own label. */
   font-size: var(--fs-body);
 }
 
-/* The file header's own scale. Declared on the row, the pair lifts the header and every
-   control inside it together — the row, its icon buttons, its text buttons and the live
-   pill all read off these two tokens — and no other panel header moves. Slightly bigger
-   than the panel's base 23/20px, because at 20px the toolbar's controls read as ink, not
-   as things to press. Guarded to `pointer: fine`: the thumb's tier (44/36px) is a finger
-   target, not a scale choice, and stays as it is. */
-@media (pointer: fine) {
-  .file-viewer-toolbar {
-    --panel-header-h: 28px;
-    --panel-header-control-h: 24px;
-  }
-}
+/* The file header used to carry a scale of its own — 28px of row around 24px of control,
+   against the panel's 23/20 — because at 20px the toolbar's controls read as ink, not as
+   things to press. That number is right, so it is the panel's now: the pair lives at
+   `:root` and this row declares nothing. The file list's header and a file's header are
+   one height side by side, and every control in this row is capped to that pair (the
+   icon chips, the segmented tabs, the document menus, the action slots and the live
+   pill), so the row never outgrows itself. The thumb's 44/36 tier is a finger target,
+   not a scale choice, and is untouched. */
 
 /* The corners go the other way from the scale: a 24px chip in a 28px row is closer to a
    square than the app's default 8px radius reads at 20px, and the row's own edges are
@@ -10174,13 +10189,33 @@ span.linenumber,
   --tab-plate: color-mix(in srgb, var(--surface) 40%, transparent);
   --tab-plate-hover: color-mix(in srgb, var(--surface) 80%, transparent);
   gap: 0;
+  /* The strip is the row: as tall as the header, no box of its own, nothing clipped.
+     upstream sized this switch as a 24px box with its own border, radius and
+     `overflow: hidden`, and a segment the height of the header was cut top and bottom
+     inside it — the plate met the header's rule and the label sat low. */
+  height: var(--panel-header-h);
+  min-height: 0;
+  align-items: center;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
 }
 
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,
 .artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
   height: var(--panel-header-h);
+  min-height: 0;
   padding: 0 6px;
   border-radius: 0;
+}
+
+/* The row of the header's plain controls (the download, the copy, the document
+   menus): the same cap as a control in it, so the row the header carries is never
+   taller than the header. */
+.file-viewer-toolbar .file-viewer-actions,
+.artifact-panel-toolbar .file-viewer-actions {
+  height: var(--panel-header-control-h);
+  align-items: center;
 }
 
 /* Unqualified by the switch, so the shared segment rule's hover (which carries the
@@ -16372,6 +16407,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-panel-header {
   display: flex;
   align-items: center;
+  /* Every control of this row — the repository glyph, the two tabs, push, conflicts,
+     reload — is `--panel-header-control-h`, and the row's 1px `border-bottom` is
+     inside its own height (border-box), so the 28px row keeps a 27px flex line and the
+     24px controls are centred in it, 1.5px of air on each side. Said in the sheet
+     because the row is a flex column's first band and its height comes from the token. */
+  box-sizing: border-box;
   /* The row's neighbours are separate decisions — this checkout, then what to do with
      it — and at 6px the chip's border and the first tab's plate met each other. */
   gap: 12px;
@@ -16380,6 +16421,15 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-height: var(--panel-header-h);
   padding: 0 8px;
   border-bottom: 1px solid var(--border);
+}
+
+/* The Git view's header controls take the row's centre line: none of them stretches
+   to the band, shrinks under the row's width, or hangs from its top. */
+.git-panel-header > .git-repo-switcher,
+.git-panel-header > .git-tabs,
+.git-panel-header > .git-icon-button {
+  align-self: center;
+  flex-shrink: 0;
 }
 
 .git-toolbar-spacer {
@@ -16492,6 +16542,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-tabs {
   display: flex;
   align-items: center;
+  align-self: center;
   /* Every row of these tabs is a set of choices, and two pixels is not the air between
      two choices: `Commit` and `Stash` and `Idea Shelf` read as one control with
      dividers in it, and the active one's plate met its neighbours' edges. */
@@ -16514,6 +16565,9 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-tab {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  align-self: center;
+  flex-shrink: 0;
   gap: 4px;
   height: var(--panel-header-control-h);
   padding: 0 9px;
@@ -16567,9 +16621,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  align-self: center;
   width: var(--panel-header-control-h);
   height: var(--panel-header-control-h);
   flex: 0 0 auto;
+  flex-shrink: 0;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -18155,12 +18211,40 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
     min-width: 36px;
   }
 }
+/* The editor's state row (a file that moved on disk, a save that failed) is a control
+   row inside the file header: its words and its buttons ride the header's centre line,
+   and the row itself is a flex row, so a lone button is not left on a text baseline. */
+.file-editor-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.file-editor-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+/* The row already marks itself `is-error` (a write that failed, a file that moved on
+   disk): the words say so in the app's danger ink, the way the editor's own bar does. */
+.file-editor-status.is-error .file-editor-status-text {
+  color: var(--danger);
+}
 
 /* The tree's toolbar action (the switch for the convention-hidden folders). */
 .context-panel-files-action {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* The row centres its controls, and a control is asked to stay centred: the glyph
+     is the whole control, so its box keeps the header's target size and the plate
+     never stretches to the row. */
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  align-self: center;
+  line-height: 1;
   width: var(--panel-header-control-h);
   height: var(--panel-header-control-h);
   padding: 0;

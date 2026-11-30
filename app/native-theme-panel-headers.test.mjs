@@ -117,8 +117,60 @@ test("a thumb lifts the row and its controls together", () => {
   assert.ok(coarse.startsWith("@media (pointer: coarse) {\n  :root {"), "the pair is lifted for a thumb at the token");
   assert.match(coarse, /--panel-header-h:\s*44px;/, "44px of row");
   assert.match(coarse, /--panel-header-control-h:\s*36px;/, "around a 36px target");
-  assert.match(css, /--panel-header-h:\s*23px;/, "a pointer gets the panel's 23px row (90% of the 26px it was)");
-  assert.match(css, /--panel-header-control-h:\s*20px;/, "and 20px controls in it");
+  assert.match(css, /--panel-header-h:\s*28px;/, "a pointer gets the panel's 28px row — the file header's scale, now the panel's, so the file list's row and a file's row are one height");
+  assert.match(css, /--panel-header-control-h:\s*24px;/, "and 24px controls in it, with air on both sides of the row");
+});
+test("the file list's row and a file's row are one height, and their buttons ride its centre line", () => {
+  // The file header used to declare `--panel-header-h: 28px` on the row for a fine
+  // pointer while the file list stayed at the panel's 23px: two rows side by side in
+  // one panel, two heights. The pair is at :root now, so no row overrides it.
+  assert.ok(
+    !/@media \(pointer: fine\) \{\s*\.file-viewer-toolbar \{\s*--panel-header-h:/.test(css),
+    "the file header keeps no private height",
+  );
+  for (const selector of [".context-panel-files-toolbar", ".file-viewer-toolbar"]) {
+    assert.match(
+      ruleBody(selector),
+      /align-items: center;/,
+      `${selector} centres the controls of its row`,
+    );
+  }
+  // The file list paints its separator with an absolutely placed 1px `::after` inside
+  // its own box, so the pixel has to be reserved by padding or the row's buttons sit
+  // high against the rule.
+  assert.match(
+    ruleBody(".context-panel-files-toolbar"),
+    /padding: 0 8px var\(--hairline\);/,
+    "the file list reserves the separator under its controls",
+  );
+  // The Git view's header controls are asked to stay centred and never stretch.
+  assert.match(
+    css.slice(css.indexOf(".git-panel-header > .git-repo-switcher,"), css.indexOf("}", css.indexOf(".git-panel-header > .git-repo-switcher,"))),
+    /align-self: center;/,
+    "the Git header's controls ride its centre line",
+  );
+});
+test("every control in the file header fits the row it lives in", () => {
+  // The header is one row; upstream's 24px mode switch (its own border, radius and
+  // `overflow: hidden`) and the 28px action slot were taller than the row's flex line
+  // and were cut, so the row's own controls met the row's rule.
+  const strip = css.slice(
+    css.indexOf(".file-viewer-toolbar .file-viewer-mode-switch,"),
+    css.indexOf("}", css.indexOf(".file-viewer-toolbar .file-viewer-mode-switch,")),
+  );
+  assert.match(strip, /height: var\(--panel-header-h\);/, "the segmented strip is the row");
+  assert.match(strip, /overflow: visible;/, "and clips nothing");
+  const stripButtons = css.slice(
+    css.indexOf(".file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,"),
+    css.indexOf("}", css.indexOf(".file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,")),
+  );
+  assert.match(stripButtons, /min-height: 0;/, "a segment carries no minimum above the row");
+  const actions = css.slice(
+    css.indexOf(".file-viewer-toolbar .file-viewer-actions,"),
+    css.indexOf("}", css.indexOf(".file-viewer-toolbar .file-viewer-actions,")),
+  );
+  assert.match(actions, /height: var\(--panel-header-control-h\);/, "and the actions row takes the control cap");
+  assert.match(ruleBody(".file-viewer-action-slot"), /height: var\(--panel-header-control-h\);/, "so does an action slot");
 });
 
 test("the terminal's grid row is the header, not a number above it", () => {
