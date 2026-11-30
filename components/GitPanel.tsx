@@ -89,6 +89,16 @@ interface Props {
    * same on the Log tab as on the Commit tab, and it is read once for both.
    */
   onChangesCountChange?: (count: number) => void;
+  /**
+   * The view ran a git command that moves the repository (stage, commit, push,
+   * shelve, the header's reload after a fetch), so anything **outside** the view
+   * that shows the working tree has to look again.
+   *
+   * A commit touches no working file, so the file list's watchers stay quiet and the
+   * tree goes on marking the files that are now committed. The shell owns both views
+   * and is the only one that can tell them about each other.
+   */
+  onRepositoryChanged?: () => void;
 }
 
 type PanelTab = "log" | "commit";
@@ -99,7 +109,7 @@ const SPLIT_STORAGE_KEY = "pi-git-split";
 const SPLIT_MIN = 170;
 const SPLIT_MAX = 420;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange }: Props) {
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange, onRepositoryChanged }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   const [tab, setTab] = useState<PanelTab>("log");
@@ -285,8 +295,9 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
 
   const refresh = useCallback(() => {
     setRefreshToken((value) => value + 1);
+    onRepositoryChanged?.();
     void gitCommand(target, "refreshGitState").catch(() => null);
-  }, [target]);
+  }, [target, onRepositoryChanged]);
 
   /**
    * The panel's "read again" is a fetch, then a read.

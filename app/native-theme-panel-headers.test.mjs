@@ -105,5 +105,8 @@ test("the file list's row carries classed buttons, not per-button style", () => 
   const row = appShell.slice(at, appShell.indexOf('style={{ flex: 1, overflowY:', at));
   assert.doesNotMatch(row, /style=\{/, "the sheet sizes every button in the row");
   const actions = [...row.matchAll(/className=\{?[`"]([^`"\n]*context-panel-files-action[^`"\n]*)/g)].length;
-  assert.ok(actions >= 5, `every control in the row is a .context-panel-files-action (found ${actions})`);
+  // Four controls: search, the project/folder menu, refresh, upload. The row used to
+  // carry a fifth — the switch for the tree's own changed-files list — and the Git view
+  // is where changes are read and acted on, so the switch left the row (AppShell).
+  assert.ok(actions >= 4, `every control in the row is a .context-panel-files-action (found ${actions})`);
 });

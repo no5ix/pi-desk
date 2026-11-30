@@ -8960,6 +8960,31 @@ html.dark {
   background: var(--bg) !important;
 }
 
+/* The read's own card. A tab switch mounts a viewer, and its file read takes a
+   frame or two: the card used to be a bare box with no background, so the panel's
+   page showed through and the editor's page painted over it when the text landed —
+   a background that flashed once on every switch. The card wears the surface the
+   file lands on, so the colour never moves. The role names are the theme's own
+   (the editor block remaps `--bg` to the editor's page). */
+.file-viewer-loading {
+  --bg: var(--editor-bg);
+  --text-muted: color-mix(in srgb, var(--code-comment) 82%, var(--editor-fg));
+
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: var(--fs-body);
+  text-align: center;
+}
+
+.file-viewer-loading.is-error {
+  color: var(--danger);
+}
+
 .markdown-file-preview {
   width: min(820px, 100%);
   min-height: 100%;
@@ -16309,6 +16334,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   border-top: var(--hairline) solid var(--separator);
   color: var(--text-muted);
   font-size: var(--fs-micro);
+  text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
@@ -16372,6 +16398,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    to do with it, so they are separated. */
 .git-panel-header > .git-tabs {
   margin-left: 10px;
+  /* The tabs are two presses, not one box: the row's 2px gap made `Log` and `Commit`
+     read as a single control with a divider in it, so the active plate met the other
+     tab's edge. The gap is the air between two choices. */
+  gap: 8px;
 }
 
 .git-tab {
@@ -16988,9 +17018,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
-/* The tree's own mark for the same ref: the row the panel is reading. */
+/* The tree's own mark for the same ref: the row the panel is reading. The log's row
+ * carries the accent stripe because it sits in a grid of identical rows; a branch row
+ * already wears its own ink and weight, and the stripe on its left edge read as a
+ * selection the reader never made (and stood on top of the tree's indent rail). */
 .git-branch-row.is-located {
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-selected));
 }
 
 .git-branch-row.is-located .sidebar-project-context-menu-branch-name {

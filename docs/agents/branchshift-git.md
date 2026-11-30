@@ -105,7 +105,7 @@ host, the browser does it here.
 | Changed-file context menu: diff, file at revision, history, copy path/name, revert/cherry-pick selected changes | `FileContextMenu.tsx` | `components/git/log/CommitFileContextMenu.tsx`; diff/history open in the panel's file tabs | adapted |
 | Repo switching | `shared/components/RepoSwitcher.tsx` | `components/git/GitRepoSwitcher.tsx` over `/api/git/repos` | adapted |
 | Refresh on external git change | `gitWatcher.ts` → `gitStateChanged` | `/api/git/events` SSE + the in-process bus | ported |
-| Changed-file count on the view's way in (the strip button's badge) | — | `GitPanel` reads `getWorkingTreeChanges` for its own repository and reports it (`onChangesCountChange`) to `components/AppShell.tsx`; the tree's count is only the fallback, because `gitCwd` is not the file list's folder | adapted |
+| Changed-file count on the view's way in (the strip button's badge) | — | `GitPanel` reads `getWorkingTreeChanges` for its own repository and reports it (`onChangesCountChange`) to `components/AppShell.tsx`. Its number is the badge **only while the view is on screen**: a hidden view reads nothing and reports nothing, so a commit made in the view left the badge at the count of the last time the view was open. While the view is closed the badge is the file list's live count, and the view's `onRepositoryChanged` (every stage/commit/push/shelve, and the reload after a fetch) asks the tree to re-read, because a commit changes no working file and the tree's watchers never hear about it | adapted |
 
 ### Commit panel
 

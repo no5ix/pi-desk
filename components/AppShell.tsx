@@ -453,14 +453,19 @@ export function AppShell() {
    * the changed files of **its own** repository (`gitCwd`). The panel's two folders
    * are independent by design, so the tree's number is not the number the Git
    * button may wear: the badge is the reason to open the view, and the view lists
-   * the files of the checkout it reads. The view's number wins as soon as it has
-   * read; the tree's is the fallback for a view that has never read, so the badge
-   * is never blank before the view's first answer lands.
+   * the files of the checkout it reads. The view's number therefore wins **while
+   * the view is on screen**. It cannot win after that: the view reads its working
+   * tree with `enabled: active`, a hidden view keeps its answer on the shelf and
+   * reports nothing (the panel's keep-in-memory rule), so the number it last handed
+   * out is a number from the last time the reader had the view open — and the badge
+   * is read from the editor, where the view is by definition closed. A commit and
+   * push made in the view left the badge at the old count: 0 files in the Commit
+   * panel, 5 on the way in. While the view is hidden the tree's live count is the
+   * badge, and the shell moves the tree's read when the view mutates the repository
+   * (`onRepositoryChanged`), so the two follow one gesture.
    */
   const [treeChangesCount, setTreeChangesCount] = useState(0);
   const [gitViewChangesCount, setGitViewChangesCount] = useState<number | null>(null);
-  const changesCount = gitViewChangesCount ?? treeChangesCount;
-  const [changesCollapsed, setChangesCollapsed] = useState(true);
   const [sessionCatalog, setSessionCatalog] = useState<SessionInfo[]>([]);
   const [availableProjectRoots, setAvailableProjectRoots] = useState<string[]>([]);
   /**
@@ -590,6 +595,24 @@ export function AppShell() {
   const desktopSidebarOpenRef = useRef(!initialNavigation.sidebarCollapsed);
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightPanelExpanded, setRightPanelExpanded] = useState(false);
+  // The badge's live source: the Git view's own number while the view is on screen,
+  // the file list's live count the moment it is not (see the two numbers above).
+  const changesCount = rightPanelOpen && gitPanelOpen && gitViewChangesCount !== null
+    ? gitViewChangesCount
+    : treeChangesCount;
+  /**
+   * The Git view ran a git command that moved the repository: a stage, a commit, a
+   * push, a shelve.
+   *
+   * The file list's changed-file marks and its count follow files on disk, and a
+   * commit changes no working file — the tree's watchers stay quiet, so the tree
+   * keeps listing the files that are now committed. The shell is the only one that
+   * knows the view ran the command, and the tree's count is the badge's live number
+   * while the Git view is closed, so one press asks the tree to look again.
+   */
+  const handleGitRepositoryChanged = useCallback(() => {
+    fileExplorerRef.current?.refresh();
+  }, []);
   const rightPanelFullWidth = rightPanelOpen && rightPanelExpanded && !isMobile;
   /**
    * The phone's expanded panel is not a wider column: the card is the screen.
@@ -5842,6 +5865,7 @@ export function AppShell() {
                 blameRequestPath={gitFileRequest?.kind === "blame" ? gitFileRequest.path : null}
                 onGitFileRequestDone={() => setGitFileRequest(null)}
                 onChangesCountChange={setGitViewChangesCount}
+                onRepositoryChanged={handleGitRepositoryChanged}
                 onAiMerge={handleAiMerge}
               />
             </div>
@@ -5964,21 +5988,6 @@ export function AppShell() {
                     <path d="m20 20-4-4" />
                   </svg>
                 </button>
-                {treeChangesCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setChangesCollapsed((v) => !v)}
-                    title={translate("sidebar.changedFiles", { count: treeChangesCount })}
-                    aria-pressed={!changesCollapsed}
-                    className={`context-panel-files-action${changesCollapsed ? "" : " is-active"}`}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <circle cx="12" cy="12" r="3" />
-                      <path d="M3 12h6" />
-                      <path d="M15 12h6" />
-                    </svg>
-                  </button>
-                )}
                 {/* The project's own way in: a folder from this computer, or one
                     of the projects the app knows, becomes the folder this list
                     shows. The tree's generated-folders switch rides in the same
@@ -6043,7 +6052,10 @@ export function AppShell() {
                   onAtMentions={isChatWorkspaceActive ? undefined : handleAtMentions}
                   onUploadBusyChange={setExplorerUploadBusy}
                   showHidden={fileTreeShowGenerated}
-                  changesCollapsed={changesCollapsed}
+                  // The list's own changed-files section: the header's control for it is
+                  // gone (the Git view is where changes are read and acted on), so the
+                  // tree keeps the flat listing with its per-file marks.
+                  changesCollapsed
                   onChangesCountChange={setTreeChangesCount}
                   gitPanelOpen={gitPanelOpen}
                   onGitPanelOpenChange={(open) => {

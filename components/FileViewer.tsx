@@ -2522,7 +2522,7 @@ function TextFileViewer({
 
   if (loading || (requestedInitialDisplayMode === "diff" && diffLoading && !data)) {
     return (
-      <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: "var(--fs-body)" }}>
+      <div className="file-viewer-loading">
         {t("i18n.loading")}
       </div>
     );
@@ -2530,7 +2530,7 @@ function TextFileViewer({
 
   if (error && !isDeletedDiff) {
     return (
-      <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--danger)", fontSize: "var(--fs-body)" }}>
+      <div className="file-viewer-loading is-error">
         {describeFileError(error, t)}
       </div>
     );
