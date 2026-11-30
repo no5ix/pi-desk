@@ -2280,17 +2280,10 @@ html.dark .conversation-navigator-preview {
   background: var(--bg-hover) !important;
 }
 
-
-.context-panel-files-toolbar::after {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 1px;
-  background: var(--separator);
-  content: "";
-  pointer-events: none;
-}
+/* No separator under the File List's header row. The panel's columns each carry a
+   column border (the tree's own edge, the Git split's rule), and a full-width rule
+   across the top of the columns cut the panel into a band the reader did not ask for:
+   the row names the list below it, and the list's own edge is the separation. */
 
 .file-viewer-meta {
   font-size: var(--fs-small);
@@ -9933,33 +9926,17 @@ span.linenumber,
   flex: 0 0 auto;
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
-  /* The row paints its own separator with an absolutely placed 1px `::after` inside
-     its box (it carries `border-bottom: none`), so that pixel is not taken out of the
-     flex line the way a border would be. Centred in the row's whole box, a control is
-     therefore centred 1px too low: it meets the rule under it and hangs further from
-     the rule above. The row's padding is what puts the control on the line between the
-     two rules — the free space split evenly, and the separator's pixel reserved under
-     it. The numbers come off the row's own pair, so the thumb's 44/36 tier centres the
-     same way. */
+  /* The row paints no separator of its own (see the note by the File List's rule:
+     the panel's columns carry the separation), so the row's padding is the free space
+     split evenly and a control sits on the row's middle. The numbers come off the row's
+     own pair, so the thumb's 44/36 tier centres the same way. */
   padding:
     calc((var(--panel-header-h) - var(--panel-header-control-h)) / 2)
-    8px
-    calc((var(--panel-header-h) - var(--panel-header-control-h)) / 2 + var(--hairline));
+    8px;
   box-sizing: border-box;
   background: var(--bg) !important;
   position: relative;
   border-bottom: none;
-}
-
-.context-panel-files-toolbar::after {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 1px;
-  background: var(--separator);
-  content: "";
-  pointer-events: none;
 }
 
 /* The File List's own name, at the head of the row of controls. The row used to
@@ -12112,8 +12089,7 @@ html.native-desktop :is(
   .right-panel-container:not(.right-panel-full-width) .right-panel-tab-strip {
     background: var(--workbench-bg);
   }
-  .right-panel-container:not(.right-panel-full-width) .right-panel-tab-strip::after,
-  .right-panel-container:not(.right-panel-full-width) .context-panel-files-toolbar::after {
+  .right-panel-container:not(.right-panel-full-width) .right-panel-tab-strip::after {
     background: var(--separator);
   }
   .right-panel-container:not(.right-panel-full-width) .context-panel-files-toolbar,
@@ -16593,27 +16569,29 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text-dim);
 }
 
+/* The panel's tab rows are the file header's segmented strip — the same plate at rest,
+   the same raised surface on the one that is on, the strip's outside corners round and
+   the seam between the segments square. `Log` / `Commit` and the file list's
+   `Names` / `Content` switch the same kind of thing (which of two panes the column
+   shows), so they are cut from one sheet. The plate tokens are declared here as well as
+   in the file header's strip, so a row of words and a row of glyphs carry the same plate
+   without one rule owing its geometry to the other. */
 .git-tabs {
+  --tab-plate: color-mix(in srgb, var(--text) 7%, transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--text) 13%, transparent);
   display: flex;
   align-items: center;
   align-self: center;
-  /* Every row of these tabs is a set of choices, and two pixels is not the air between
-     two choices: `Commit` and `Stash` and `Idea Shelf` read as one control with
-     dividers in it, and the active one's plate met its neighbours' edges. */
-  gap: 10px;
+  /* One control, not a row of presses: the segments share an edge, so the pair reads as
+     one strip with a seam in it. */
+  gap: 0;
   flex: 0 0 auto;
 }
 
-/* The header's tab row needs air from the repository chip on its left. At the row's
-   6px gap the active tab's plate sat hard against the chip's border and the two
-   controls read as one box; the chip is the view's repository and the tabs are what
-   to do with it, so they are separated. */
+/* The header's tab row needs air from the repository chip on its left: the chip is the
+   view's repository and the strip is what to do with it, so they stay two boxes. */
 .git-panel-header > .git-tabs {
   margin-left: 8px;
-  /* The tabs are two presses, not one box: the row's 2px gap made `Log` and `Commit`
-     read as a single control with a divider in it, so the active plate met the other
-     tab's edge. The gap is the air between two choices. */
-  gap: 12px;
 }
 
 .git-tab {
@@ -16621,28 +16599,43 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-items: center;
   justify-content: center;
   align-self: center;
-  flex-shrink: 0;
+  flex: 0 0 auto;
   gap: 4px;
   height: var(--panel-header-control-h);
-  padding: 0 9px;
+  padding: 0 6px;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
+  border-radius: 0;
+  background: var(--tab-plate);
   color: var(--text-muted);
+  font-size: var(--fs-small);
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
+}
+
+/* The strip's two outside corners round and the seam between the segments stays square —
+   as in the file list's switch, so the pair reads as one control with a shared edge. */
+.git-tab:first-child {
+  border-top-left-radius: var(--radius-sm);
+  border-bottom-left-radius: var(--radius-sm);
+}
+
+.git-tab:last-child {
+  border-top-right-radius: var(--radius-sm);
+  border-bottom-right-radius: var(--radius-sm);
 }
 
 .git-tab:hover {
-  background: var(--bg-hover);
+  background: var(--tab-plate-hover);
   color: var(--text);
 }
 
-/* The active tab is a plate, not an outlined box: the hairline around the glyph added
-   nothing to the fill the other tabs' hover already gives, and on the Commit page the
-   row of glyphs read as a row of buttons. */
+/* The lit tab is the raised plate and the ink, never an outline: the same surface,
+   shadow and weight as a mode that is on in the file header's strip. */
 .git-tab.is-active {
-  background: var(--bg-selected);
+  background: var(--segment-selected);
+  box-shadow: var(--shadow-control);
   color: var(--text);
+  font-weight: var(--fw-semibold);
 }
 
 /* A tab row of glyphs: the Git panel's tab rows carry no words, so each tab is the
@@ -16842,6 +16835,20 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   overflow: hidden;
 }
 
+/* The header that carries a field (the branch tree's search). The field and the `+` that
+   belongs to it are one gesture, so the row's 10px air between separate presses is too
+   much inside that pair. The field is the row's flexible part (`min-width: 0` from
+   `.git-search-input`): at the split's minimum the field gives, the controls keep their
+   box, and nothing overlaps. */
+.git-panel-section-header.is-search-row {
+  gap: 4px;
+}
+
+.git-panel-section-header.is-search-row .git-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /* The title is the row's flexible part. The count and the buttons are controls of the
    header's own height: a squeezed title costs one ellipsis, a squeezed button costs a
    control that leaves the panel. */
@@ -16860,14 +16867,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   background: var(--bg-hover);
   color: var(--text-muted);
   font-size: var(--fs-micro);
-}
-
-.git-search-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  padding: 5px 8px;
 }
 
 /* The Git view's fields wear no border. The search box, the author box, the two dates

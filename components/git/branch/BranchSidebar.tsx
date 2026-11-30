@@ -515,22 +515,17 @@ export function BranchSidebar({
 
   return (
     <div className="git-branch-sidebar" data-git-section="branches">
-      <div className="git-panel-section-header">
-        <span className="git-panel-section-title">{t("git.branchesTitle")}</span>
-        <span className="git-panel-section-count">{(branches.data?.length ?? 0) + (remoteBranches.data?.length ?? 0)}</span>
-        <span className="git-toolbar-spacer" />
-        <GitIconButton label={t("git.expandAll")} onClick={expandAll} disabled={localItems.length === 0}>
-          <ExpandIcon collapsed />
-        </GitIconButton>
-        <GitIconButton label={t("git.collapseAll")} onClick={allCollapsed} disabled={localItems.length === 0}>
-          <ExpandIcon />
-        </GitIconButton>
-        {/* No "read again" here. The Git view's header owns the one button that
-            fetches the remotes and re-reads; a copy per section is three buttons that
-            the reader must each press to learn the same thing. */}
-      </div>
-
-      <div className="git-search-row">
+      {/* The header *is* the search. The row used to carry the section's name and its
+          branch count — a label for the tree already on screen below it, and a number
+          the tree's own LOCAL / REMOTE rows each repeat — while the field that filters
+          that tree sat in a second band under a row that had the room. The field leads
+          the row now (its placeholder names the section, and the tree keeps
+          `git.branchesTitle` as its accessible name), the new-branch `+` sits at the
+          field's trailing edge, and the two group toggles keep the column's right edge.
+          The field is the row's flexible part (`min-width: 0`): dragged to the split's
+          minimum the controls stay inside the column and nothing overlaps, and a long
+          placeholder is clipped by the field, not by a neighbour. */}
+      <div className="git-panel-section-header is-search-row">
         <input
           className="git-search-input"
           type="search"
@@ -545,6 +540,15 @@ export function BranchSidebar({
         >
           <PlusIcon />
         </GitIconButton>
+        <GitIconButton label={t("git.expandAll")} onClick={expandAll} disabled={localItems.length === 0}>
+          <ExpandIcon collapsed />
+        </GitIconButton>
+        <GitIconButton label={t("git.collapseAll")} onClick={allCollapsed} disabled={localItems.length === 0}>
+          <ExpandIcon />
+        </GitIconButton>
+        {/* No "read again" here. The Git view's header owns the one button that
+            fetches the remotes and re-reads; a copy per section is three buttons that
+            the reader must each press to learn the same thing. */}
       </div>
 
       {branches.error ? <GitState kind="error" text={branches.error.message} onRetry={branches.reload} /> : null}

@@ -293,16 +293,27 @@ async function panel(label, { width, height, touch, theme = "light" }) {
       // The reading gap: the field's own edge under the rule, not the row box,
       // whose padding is the space.
       const field = row?.querySelector(".git-search-input")?.getBoundingClientRect();
-      // The two columns' second row is one band: the log's filter fields and the branch
-      // tree's search box sit at the same height, and every field of the row — the author
-      // box and the two date boxes included — is that box's height. A native `type="date"`
-      // field brings its own metrics, so the date boxes were the tall ones.
-      const branch = document.querySelector("#git-panel .git-search-row .git-search-input")?.getBoundingClientRect();
+      // Every field of the row — the author box and the two date boxes included — is the
+      // branch search box's height. A native `type="date"` field brings its own metrics,
+      // so the date boxes were the tall ones.
+      // The branch tree's search rides its header row now (the header names the section
+      // by the field's placeholder), so the box this row's fields are told to match is
+      // that header's field: same control height, and it stays inside the header's box
+      // at the split's minimum.
+      const branch = document
+        .querySelector("#git-panel .git-panel-section-header.is-search-row .git-search-input")
+        ?.getBoundingClientRect();
+      const branchRow = document
+        .querySelector("#git-panel .git-panel-section-header.is-search-row")
+        ?.getBoundingClientRect();
       const boxes = [...(row?.querySelectorAll("input") ?? [])].map((el) => Math.round(el.getBoundingClientRect().height));
-      return field && above && branch
+      return field && above && branch && branchRow
         ? {
           gap: Math.round(field.top - above.bottom),
-          level: Math.round(field.top - branch.top),
+          // The field is inside its header row, not past its edge: the header's own box
+          // is what the split's minimum must not overflow.
+          level: Math.round(branch.top - branchRow.top),
+          insideRow: branch.right <= branchRow.right + 1 && branch.left >= branchRow.left - 1,
           boxes,
           branchBox: Math.round(branch.height),
         }
@@ -310,7 +321,8 @@ async function panel(label, { width, height, touch, theme = "light" }) {
     });
     assert.ok(filterGap, `${label}: the filter row and the branch search box are measurable`);
     assert.ok(filterGap.gap >= 5, `${label}: the search row is not flush against the row above (${filterGap.gap}px)`);
-    assert.equal(filterGap.level, 0, `${label}: the filter fields sit at the branch search box's height (${filterGap.level}px)`);
+    assert.ok(filterGap.level >= 0 && filterGap.insideRow,
+      `${label}: the branch search box sits inside its header row (${JSON.stringify(filterGap)})`);
     for (const box of filterGap.boxes) {
       assert.equal(box, filterGap.branchBox, `${label}: every field of the row is the branch search box's height (${box} vs ${filterGap.branchBox})`);
     }

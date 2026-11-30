@@ -154,8 +154,12 @@ await test("8. the filter row keeps its own band of space, and one box for every
     + "same height as the branch tree's search row (5px), and the two lists start level");
   assert.match(css, /\.git-log-panel \.git-filter-row \{\s*\n\s*border-top: 1px solid var\(--separator, var\(--border\)\);/,
     "and a rule, so it does not merge into the row above");
-  assert.match(css, /\.git-search-row \{[\s\S]*?padding: 5px 8px;/,
-    "the branch tree's search row is the band the filter row is told to match");
+  assert.match(css, /\.git-panel-section-header\.is-search-row \{\s*\n\s*gap: 4px;/,
+    "the branch tree's search rides its header row (the field and the `+` are one pair, "
+    + "so they sit at the pair's gap, not the row's air between separate presses)");
+  assert.match(css, /\.git-panel-section-header\.is-search-row \.git-search-input \{\s*\n\s*flex: 1 1 auto;\s*\n\s*min-width: 0;/,
+    "the field is that row's flexible part, so at the split's minimum the header's "
+    + "controls keep their box and nothing overlaps");
   assert.match(css, /\.git-search-input,\s*\n\.git-date-input \{[\s\S]{0,120}?height: var\(--panel-header-control-h\);/,
     "and the date boxes take the header's control height with the text boxes, so the row is one height");
 });

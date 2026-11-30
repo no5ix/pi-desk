@@ -135,13 +135,20 @@ test("the file list's row and a file's row are one height, and their buttons rid
       `${selector} centres the controls of its row`,
     );
   }
-  // The file list paints its separator with an absolutely placed 1px `::after` inside
-  // its own box, so the pixel has to be reserved by padding or the row's buttons sit
-  // high against the rule.
-  assert.match(
-    ruleBody(".context-panel-files-toolbar"),
-    /padding: 0 8px var\(--hairline\);/,
-    "the file list reserves the separator under its controls",
+  // The file list paints no rule under its row: the panel's columns carry the
+  // separation (the tree's own edge, the Git split's rule), and a full-width rule across
+  // the top of the columns cut the panel into a band. So the row's padding is the free
+  // space split evenly, and its controls sit on the row's middle — nothing is reserved
+  // for a separator that is not there.
+  const filesBody = ruleBody(".context-panel-files-toolbar");
+  assert.match(filesBody, /border-bottom: none;/, "the file list's row carries no rule of its own");
+  assert.ok(
+    !filesBody.includes("var(--hairline)"),
+    "and reserves no separator pixel under its controls",
+  );
+  assert.ok(
+    !css.includes(".context-panel-files-toolbar::after"),
+    "no absolutely placed rule is drawn under the file list's row",
   );
   // The Git view's header controls are asked to stay centred and never stretch.
   assert.match(
