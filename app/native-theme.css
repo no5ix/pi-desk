@@ -446,6 +446,22 @@
   min-width: 240px;
   max-width: min(420px, calc(100vw - 16px));
 }
+/* The width slide. The panel is as wide as its longest row, so opening a prefix folder —
+   whose leaves carry names longer than the group's row — moves both edges in one frame.
+   The panel measures and animates that jump (MENU_WIDTH_TRANSITION_MS in
+   components/ProjectContextMenu.tsx), and for the length of the slide the rows must not
+   re-wrap: the box is narrower than its content for most of it, and a name set to break
+   anywhere would break again on every frame — text jittering is the opposite of smooth.
+   So the panel clips and the names stay on one line: the slide reads as a reveal, and when
+   it ends the panel is back to sizing itself by its rows. */
+.sidebar-project-context-menu--resizing {
+  overflow-x: hidden;
+}
+.sidebar-project-context-menu--resizing .sidebar-project-context-menu-branch-name,
+.sidebar-project-context-menu--resizing .sidebar-project-context-menu-label {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
 .sidebar-project-context-menu-row {
   display: flex;
   align-items: center;

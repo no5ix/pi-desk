@@ -17,7 +17,7 @@
 import { AppCombobox } from "./AppCombobox";
 import { BranchIcon, ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 import type { CSSProperties, RefObject } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { useRef } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -100,6 +100,19 @@ const BRANCH_SKELETON_ROWS = 8;
 export const MENU_SKELETON_REVEAL_MS = 120;
 /** Below this many branches, reading the list is faster than typing in a box. */
 const BRANCH_FILTER_THRESHOLD = 6;
+/**
+ * The slide from one row-driven panel width to the next.
+ *
+ * The panel is as wide as its longest row (`width: max-content`), and a prefix
+ * folder's leaves carry names longer than the group's row, so opening a folder
+ * moves both edges in a single frame. One animation of this length carries the
+ * panel from the width it had to the width it settles at; it is released when it
+ * ends, so the box is never pinned to a number — the rows keep deciding the width
+ * and the eye gets a slide instead of a jump. A CSS `transition` cannot do this:
+ * a `max-content` width has no two lengths to interpolate between, which is why
+ * the width is measured and animated here.
+ */
+const MENU_WIDTH_TRANSITION_MS = 160;
 
 /**
  * The branch list narrowed by the filter box: a case-insensitive substring of the
@@ -424,6 +437,42 @@ export function ProjectContextMenuPanel({
     const first = panel?.querySelector<HTMLElement>('button[role="menuitem"]:not(:disabled)');
     (first ?? panel)?.focus({ preventScroll: true });
   }, [loadingShape, menuRef]);
+
+  /**
+   * Smooth the panel's width when the rows change it — opening a prefix folder, a
+   * filter query, a page switch. The width is the rows' width, so it is measured
+   * after every render and the jump between two measured values is what is
+   * animated. The first render is not (there is nothing to come from), a change of
+   * a pixel is not, and a reduced-motion user gets the jump back.
+   *
+   * No dependency list: the width is only knowable after layout, and the render
+   * that changes it is the render that has to measure it.
+   */
+  const lastWidthRef = useRef(0);
+  const widthAnimationRef = useRef<Animation | null>(null);
+  useLayoutEffect(() => {
+    const panel = menuRef.current;
+    if (!panel) return;
+    const width = panel.getBoundingClientRect().width;
+    const previous = lastWidthRef.current;
+    lastWidthRef.current = width;
+    if (!previous || Math.abs(width - previous) < 1) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    widthAnimationRef.current?.cancel();
+    // For the length of the slide the rows stop wrapping: the panel is narrower than its
+    // content for most of it, and branch names set to break anywhere would re-wrap on every
+    // frame — text jittering is the opposite of smooth. The panel clips, and the names that
+    // do not fit yet are simply not on screen yet.
+    panel.classList.add("sidebar-project-context-menu--resizing");
+    const animation = panel.animate(
+      [{ width: `${previous}px` }, { width: `${width}px` }],
+      { duration: MENU_WIDTH_TRANSITION_MS, easing: "cubic-bezier(0.2, 0, 0.2, 1)" },
+    );
+    widthAnimationRef.current = animation;
+    animation.finished
+      .then(() => panel.classList.remove("sidebar-project-context-menu--resizing"))
+      .catch(() => undefined);
+  });
 
   const checkout = data ? currentCheckout(data.worktrees, selectedCwd) : undefined;
   // The branch page's filter text. A menu opened on another page (or re-opened)
