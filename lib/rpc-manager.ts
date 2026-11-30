@@ -1043,7 +1043,9 @@ export class AgentSessionWrapper {
    * prompt that started during the probe cannot be disposed.
    */
   evictIfDiskAhead(): boolean {
-    if (!this.isAlive() || this.isRunning()) return false;
+    // A force-refresh probe must not replace the activation that owns running
+    // background tasks: its registry and completion callback live in this wrapper.
+    if (!this.isAlive() || this.isRunning() || backgroundTasksRunningCount(this.sessionId) > 0) return false;
     const diskLatestId = readLatestSessionEntryId(this.sessionFile);
     if (!diskLatestId || this.inner.sessionManager.getEntry(diskLatestId)) return false;
     if (this.isRunning()) return false;

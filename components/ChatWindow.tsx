@@ -1061,20 +1061,27 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }, [applyScrollAnchor, scrollContainerRef]);
 
   // The older history the reader scrolls into. The sentinel row at the top of the
-  // list is asked of one function: the IntersectionObserver (initial entry/crossing),
-  // the scroll and wheel listeners (including upward wheel intent at scrollTop=0),
-  // the panel's re-check after a page lands or the window grows, and the reader's click.
+  // list is asked of one function, and that function is called from three places:
+  // the IntersectionObserver (a *crossing* into view), the panel's own re-check
+  // after a page lands or the window grows (a sentinel that stays visible across a
+  // prepend is not a crossing, so no callback ever comes), and the reader's click.
   //
   // Asking hands over the oldest thing the sentinel can reach:
-  //  - rows this page already holds above the rendered window: reveal them, anchored,
-  //    with no request at all;
+  //  - the rows this page already holds above the rendered window: reveal them,
+  //    anchored, with no request at all — and when the server has nothing older,
+  //    that is the *only* answer, which is why the row used to sit dead over rows
+  //    the tab was already holding;
   //  - otherwise the server's next page, from the history cursor.
   //
-  // One token names the ask: a cursor for a fetch, the window for a reveal. Keep its
-  // timestamp when a fetch fails, goes stale, or makes no progress. The same cursor
-  // becomes askable after OLDER_PAGE_RETRY_MS, rather than either being permanently
-  // latched or letting every scroll event hammer a failing endpoint. A successful
-  // prepend advances historyCursor, so the next page can be requested immediately.
+  // One token is asked once, and the token names what the ask did: a cursor for a
+  // fetch, the window for a reveal. The latch exists so a page that came back with
+  // no rows is not hammered for the answer it already gave — it must not outlive a
+  // page that made no progress. A fetch that threw, a fetch a concurrent reload made
+  // stale, and a fetch whose cursor did not move all leave the cursor where it was;
+  // a latch that kept it latched left "Load earlier messages" in front of the reader
+  // for the rest of the session, and every scroll-up was answered by an instant
+  // return. So the latch is dropped when a page lands on the same cursor, and a
+  // cursor is askable again once the cooldown passes.
   const olderAskRef = useRef<{ token: string; at: number } | null>(null);
   useEffect(() => {
     olderAskRef.current = null;
@@ -1118,12 +1125,16 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     setLoadingOlder(true);
     captureScrollAnchor(container);
     prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
-    // Keep the attempted cursor and timestamp when a request fails, goes stale,
-    // or makes no progress. The 1.2s cooldown then permits a genuine next user
-    // attempt without allowing a stream of wheel/scroll events to hammer a
-    // failing endpoint. A successful prepend changes historyCursor, so the next
-    // page has a different token and can be requested immediately.
-    void loadContext(sid, activeLeafId, oldestId).finally(() => {
+    void loadContext(sid, activeLeafId, oldestId)
+      .then((context) => {
+        // Keep the attempted cursor and timestamp when a request fails, goes stale,
+        // or makes no progress. The 1.2s cooldown then permits a genuine next user
+        // attempt without allowing a stream of wheel/scroll events to hammer a
+        // failing endpoint. A successful prepend changes historyCursor, so the next
+        // page has a different token and can be requested immediately.
+        void context;
+      })
+      .finally(() => {
         loadingOlderRef.current = false;
         setLoadingOlder(false);
       });
