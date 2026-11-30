@@ -26,7 +26,8 @@ export async function checkMissingWorkspace(browser, base, folder) {
     await page.goto(`${base}/?session=${MISSING_WORKSPACE}`, { waitUntil: "domcontentloaded" });
     await page.getByText(missingWorkspaceReply, { exact: true }).waitFor();
     const eventResponse = await eventStreamResponse;
-    assert.equal(eventResponse.status(), 200, "a deleted worktree receives a terminal startup_error instead of starting a Pi runtime");\n    assert.match(await eventResponse.text(), /"type":"startup_error"/, "the event connection must stop retrying a missing workspace");
+    assert.equal(eventResponse.status(), 200, "a deleted worktree receives a terminal startup_error instead of starting a Pi runtime");
+    assert.match(await eventResponse.text(), /"type":"startup_error"/, "the event connection must stop retrying a missing workspace");
     await assert.rejects(access(folder), { code: "ENOENT" }, "opening the session must not recreate the deleted worktree");
     const notice = page.locator("[data-workspace-unavailable='missing']");
     await notice.waitFor();

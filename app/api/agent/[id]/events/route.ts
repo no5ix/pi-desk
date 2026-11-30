@@ -36,7 +36,7 @@ export async function GET(
     // if a worktree was deleted, those SDK initializers can recreate it (including
     // .pi/tasks) and turn a readable historical session into a phantom project.
     // Keep an already-live wrapper above, but do not start a new runtime for a
-    // missing/non-directory cwd. HTTP 204 tells EventSource not to reconnect.
+    // missing/non-directory cwd. A terminal startup_error tells AgentEventConnection not to retry.
     const sessionCwd = readSessionHeader(filePath)?.cwd;
     if (!isSessionCwdAvailable(sessionCwd)) {
       // A one-shot startup_error is understood by AgentEventConnection and stops
@@ -46,7 +46,7 @@ export async function GET(
         type: "startup_error",
         errorMessage: `The original project folder is unavailable: ${sessionCwd}. Conversation history is still readable, but this session cannot start a runtime until the folder is restored.`,
       };
-      return new Response(`data: ${JSON.stringify(unavailable)}\\n\\n`, {
+      return new Response(`data: ${JSON.stringify(unavailable)}\n\n`, {
         headers: {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache, no-transform",
