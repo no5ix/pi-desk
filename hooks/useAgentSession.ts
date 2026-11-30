@@ -1102,10 +1102,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [chatWorkspace, seedStreamingSnapshot, setToolPresetState, syncLiveModel]);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal }) => {
-    const requestId = ++contextLoadIdRef.current;
+    // A history prepend must not invalidate an unrelated branch/context read, and a
+    // background refresh must not silently cancel the reader's older-page request.
+    // A new non-history context request does invalidate an older page from the prior
+    // branch/scope; two history requests are ordered independently by their own ticket.
+    const historyScopeId = contextLoadIdRef.current;
+    const isHistoryPage = Boolean(before);
+    const requestId = isHistoryPage
+      ? ++historyContextLoadIdRef.current
+      : ++contextLoadIdRef.current;
     const isCurrent = () => (
       sessionIdRef.current === sid
-      && contextLoadIdRef.current === requestId
+      && (isHistoryPage
+        ? contextLoadIdRef.current === historyScopeId && historyContextLoadIdRef.current === requestId
+        : contextLoadIdRef.current === requestId)
       && !options?.signal?.aborted
     );
     try {
@@ -3478,6 +3488,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // request ids. Checking only the session id is not enough when the user
   // switches A -> B -> A before the first request settles.
   const contextLoadIdRef = useRef(0);
+  const historyContextLoadIdRef = useRef(0);
   const toolsLoadIdRef = useRef(0);
 
   const retryLoad = useCallback(() => {

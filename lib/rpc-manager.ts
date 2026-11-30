@@ -141,6 +141,7 @@ import {
   withBackgroundTasksDedupe,
 } from "./background-tasks/extension";
 import { attachBackgroundTasksBridge, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
+import { backgroundTasksRunningCount } from "./background-tasks/running-index";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 
 // ============================================================================
@@ -1933,10 +1934,14 @@ export class AgentSessionWrapper {
     this.idleDeadlineAt = this.idleLastResetAt + effectiveTimeoutMs;
     this.idleTimer = setTimeout(() => {
       this.idleDeadlineAt = null;
-      if (!this.forceShutdownOnIdle && (this.isRunning() || hasActiveSessionLivenessProvider({
-        sessionId: this.sessionId,
-        sessionFile: this.sessionFile || undefined,
-      }))) {
+      if (!this.forceShutdownOnIdle && (
+        this.isRunning()
+        || backgroundTasksRunningCount(this.sessionId) > 0
+        || hasActiveSessionLivenessProvider({
+          sessionId: this.sessionId,
+          sessionFile: this.sessionFile || undefined,
+        })
+      )) {
         this.resetIdleTimer();
         return;
       }
@@ -1990,7 +1995,7 @@ export class AgentSessionWrapper {
    * disk yet is never a candidate: shutting it down would lose it.
    */
   idleCapCandidate(now: number = Date.now(), graceMsOverride?: number): IdleSessionCandidate | null {
-    if (!this.isAlive() || this.isRunning() || this.forceShutdownOnIdle) return null;
+    if (!this.isAlive() || this.isRunning() || backgroundTasksRunningCount(this.sessionId) > 0 || this.forceShutdownOnIdle) return null;
     if (this.listeners.size > 0 || this.pendingUiRequests.size > 0 || this.activeCustomUis.size > 0) return null;
     if (this.composerQueue.snapshot().length > 0) return null;
     const graceMs = graceMsOverride ?? (this.everPrompted ? IDLE_SESSION_CAP_GRACE_MS : VIEWER_RELEASE_MS);

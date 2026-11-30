@@ -1127,15 +1127,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
     void loadContext(sid, activeLeafId, oldestId)
       .then((context) => {
-        // A page that landed with rows has answered the cursor. A page that failed,
-        // went stale, or came back with no rows leaves the cursor exactly where it
-        // was, and the reader's next ask — a scroll, the re-check, a click — must be
-        // a real request, not an instant return. Rows that landed never release it:
-        // a cursor that keeps returning rows would prepend the same page forever.
-        if (!context
-          || (context.messages.length === 0 && context.oldestEntryId === oldestId)) {
-          olderAskRef.current = null;
-        }
+        // Keep the attempted cursor and timestamp when a request fails, goes stale,
+        // or makes no progress. The 1.2s cooldown then permits a genuine next user
+        // attempt without allowing a stream of wheel/scroll events to hammer a
+        // failing endpoint. A successful prepend changes historyCursor, so the next
+        // page has a different token and can be requested immediately.
+        void context;
       })
       .finally(() => {
         loadingOlderRef.current = false;
@@ -1165,6 +1162,26 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     observer.observe(sentinelEl);
     return () => observer.disconnect();
   }, [loadOlderPage, scrollContainerRef, sentinelEl, visibleCount]);
+  // A failed/stale request can leave the sentinel intersecting continuously. An
+  // IntersectionObserver only reports crossings, so repeated scroll-up attempts at
+  // the top otherwise do nothing until the reader scrolls away and back. Re-check
+  // on scroll, and listen for upward wheel intent too (trackpads emit wheel even
+  // when scrollTop is already zero). loadOlderPage owns the cursor cooldown/lock.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const onScroll = () => loadOlderPage();
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) loadOlderPage();
+    };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    container.addEventListener("wheel", onWheel, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      container.removeEventListener("wheel", onWheel);
+    };
+  }, [loadOlderPage, scrollContainerRef]);
+
   // The page that just landed, or the window that just grew, may have left the
   // sentinel in view: re-ask it (a tick later, so the prepended rows, their heights
   // and the scroll anchor are settled).

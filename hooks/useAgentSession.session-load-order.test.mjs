@@ -34,7 +34,11 @@ test("the fast paths that keep the view stable stay intact", () => {
   assert.match(source, /const cached = promoted \? null : getSessionViewSnapshot\(session\.id\);/);
   assert.match(source, /const openLoad = loadSession\(session\.id, !cached && !promoted, true, \{ force: true \}\);/,
     "opening a session is the authoritative forced read (and ?force=1 evicts a wrapper the disk passed)");
-  assert.match(source, /const requestId = \+\+contextLoadIdRef\.current;/,
-    "the pagination path keeps its own request-id guard");
+  assert.match(source, /const historyScopeId = contextLoadIdRef\.current;/,
+    "history pages capture the active context scope");
+  assert.match(source, /const requestId = isHistoryPage\s+\? \+\+historyContextLoadIdRef\.current\s+: \+\+contextLoadIdRef\.current;/,
+    "history pages have an independent request sequence and cannot cancel each other with unrelated context reads");
+  assert.match(source, /contextLoadIdRef\.current === historyScopeId && historyContextLoadIdRef\.current === requestId/,
+    "a newer branch/context request invalidates an older page without cross-cancelling concurrent reads");
   assert.match(source, /if \(d\.wrapperRebuilt\) \{/, "the disk-ahead wrapper rebuild keeps closing and reopening the stream");
 });
