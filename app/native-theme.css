@@ -1334,6 +1334,12 @@
   --bg-panel: #f0f0f1;
   --bg-hover: rgba(0, 0, 0, 0.04);
   --bg-selected: rgba(0, 0, 0, 0.07);
+  /* A field's fill: the surface it sits on, pressed a step deeper. The search fields
+     in the file list carry no border at all, so the fill is the only thing that says
+     "type here" — and it has to work in both palettes, where --bg and --bg-panel are
+     the same number and a border was all the separation there was. Mixed from --bg, so
+     every theme that moves --bg moves the field with it. */
+  --bg-field: color-mix(in srgb, var(--bg) 86%, #000);
   --sidebar-selected: rgba(0, 0, 0, 0.08);
   /* Two edge tiers: --border outlines a surface (cards, inputs, code blocks);
      --separator divides rows inside one. A hairline is 0.5px on retina, so
@@ -10155,6 +10161,15 @@ span.linenumber,
 }
 
 .file-viewer-toolbar .file-viewer-toc-toggle {
+  border-radius: var(--radius-xs);
+}
+
+/* The Markdown menu beside the outline's toggle: the header's control height and the
+   header's tight corner, so the two glyphs read as the row's own pair. Its width stays
+   the two glyphs' own (the mark and its chevron), never the square an icon chip takes. */
+.file-viewer-toolbar .markdown-menu-button {
+  height: var(--panel-header-control-h);
+  flex: 0 0 auto;
   border-radius: var(--radius-xs);
 }
 
@@ -19531,6 +19546,33 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 /* The explorer's search box carries two searches; the row under the field is the
    switch between them, so the box never grows a second control surface. */
+
+/* The field, its fill and nothing else. It used to wear a hairline, and so did the
+   mode row under it and the two content-search fields under that: the column grew a
+   stack of outlined rectangles, one per control, and the tree below had none of them.
+   A field here is a well in the panel — the deeper fill is the whole affordance, and
+   focus is an ink ring inside the well, not a border coming back. */
+.file-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--bg-field);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+}
+
+.file-search-input:focus {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.file-search-input::placeholder {
+  color: var(--text-dim);
+}
+
 .file-search-mode {
   display: flex;
   gap: 2px;
@@ -19541,7 +19583,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 0 0 auto;
   height: 20px;
   padding: 0 8px;
-  border: var(--hairline) solid transparent;
+  border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
@@ -19555,8 +19597,9 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text);
 }
 
+/* The lit mode is the plate and the ink, never an outline: the row switches two
+   searches, it does not frame one. */
 .file-search-mode-button.is-active {
-  border-color: var(--border);
   background: var(--bg-selected);
   color: var(--text);
 }
@@ -19609,16 +19652,19 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-width: 0;
   height: 24px;
   padding: 0 7px;
-  border: var(--hairline) solid var(--border);
+  /* No border, for the same reason as the explorer's field above: the two rows of
+     this panel are wells in it, and the hairline around each drew a box inside the
+     panel's own box. The deeper fill is the affordance; focus is ink inside the well. */
+  border: 0;
   border-radius: var(--radius-xs);
-  background: var(--bg);
+  background: var(--bg-field);
   color: var(--text);
   font-size: var(--fs-caption);
 }
 
 .workspace-search-input:focus,
 .workspace-search-filter-input:focus {
-  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
   outline: none;
 }
 

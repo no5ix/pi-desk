@@ -53,6 +53,7 @@ import { markdownImageAddress, markdownPreviewRehypePlugins, markdownPreviewRema
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
 import { FrontmatterCard } from "./FrontmatterCard";
 import { DiffView, DiffLayoutSwitch } from "./DiffView";
+import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
 import { useI18n } from "@/hooks/useI18n";
@@ -62,7 +63,6 @@ import { appNotify } from "@/lib/notification-store";
 import {
   resolveInitialFileDisplayMode,
   resolveInitialWrapLines,
-  type FileViewerCommands,
   type FileViewerDisplayMode as DisplayMode,
   type FileViewerState,
 } from "@/lib/file-viewer-state";
@@ -261,24 +261,6 @@ interface Props {
    * path for a buffer that has none. The shell passes the tab's id.
    */
   documentKey?: string;
-  /**
-   * The tab this document belongs to, for the shell's command registration. The
-   * shell asks for commands by tab, so a hidden editor is never the one that runs
-   * the header's Markdown row.
-   */
-  tabId?: string;
-  /**
-   * The commands this document's editor runs, handed to the shell while it is
-   * mounted and cleared when it unmounts.
-   *
-   * The Markdown menu lives in the file's header — the panel's header row, which
-   * is the shell's — and the editor is ours. The shell cannot reach a Monaco
-   * instance it does not own, and the viewer cannot draw into a row it does not
-   * own, so the viewer publishes what its editor can do and the shell asks for it
-   * by tab. A closed tab leaves no menu behind, and a menu row never runs a
-   * command in an editor nobody is looking at.
-   */
-  onCommands?: (commands: FileViewerCommands | null) => void;
   /**
    * The syntax language the reader chose for this document, over the one its extension
    * implies. It lives on the tab, because the panel shows one document at a time and
@@ -1227,8 +1209,6 @@ export function FileViewer({
   onWriteDocument,
   saveLabelKey,
   documentKey,
-  tabId,
-  onCommands,
   languageOverride,
   onLanguageChange,
   indentOverride,
@@ -1249,8 +1229,6 @@ export function FileViewer({
         onDirtyChange={onDirtyChange}
         onStateChange={onStateChange}
         documentKey={documentKey}
-        tabId={tabId}
-        onCommands={onCommands}
         languageOverride={languageOverride}
         onLanguageChange={onLanguageChange}
         indentOverride={indentOverride}
@@ -1276,7 +1254,7 @@ export function FileViewer({
   if (isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} tabId={tabId} onCommands={onCommands} saveLabelKey={saveLabelKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} saveLabelKey={saveLabelKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} />;
 }
 
 function TextFileViewer({
@@ -1305,8 +1283,6 @@ function TextFileViewer({
   onWriteDocument,
   saveLabelKey,
   documentKey,
-  tabId,
-  onCommands,
   languageOverride,
   onLanguageChange,
   indentOverride,
@@ -2493,43 +2469,31 @@ function TextFileViewer({
   const canEdit = untitled || (!isBinary && !isDeletedDiff && isEditableExtension(filePath));
 
   /**
-   * Publish this document's commands to the shell, for as long as it is mounted.
+   * One Markdown command, run in this document's editor.
    *
-   * The Markdown menu is a control in the file's header, and the header is the
-   * shell's row; the editor, and the document it holds, are ours. So the viewer
-   * says what its editor can do, keyed by the tab the shell gave it, and takes the
-   * offer back when it unmounts — a closed tab leaves no menu behind.
+   * The menu is a control in the file's header, next to the outline's toggle, and
+   * the editor is ours: the row goes through the editor handle, so the change lands
+   * in the editor's own undo stack and the caret stays where the command put it.
+   * The handle is read at the moment of the row, so a row runs in the editor that is
+   * on screen and in nobody else's.
    *
-   * `enabled` is the view's state, not the command's: a Markdown buffer that is in
-   * the preview, in a diff, or not editable at all has its commands registered and
-   * the menu put away, because running one there would write into a document the
-   * reader is not editing. The editor handle is read at the moment of the row, so
-   * the command runs in the editor that is on screen and in nobody else's.
+   * The gate is the view's state, not the command's: a Markdown buffer that is in
+   * the preview, in a diff, or not editable at all gets no button, because running a
+   * row there would write into a document the reader is not editing.
    */
-  const onCommandsRef = useRef(onCommands);
-  useEffect(() => {
-    onCommandsRef.current = onCommands;
-  }, [onCommands]);
-  useEffect(() => {
-    const publish = () => onCommandsRef.current?.({
-      runMarkdown: (id) => {
-        const notice = editorRef.current?.runCommand(id);
-        if (!notice) return;
-        // The command's own words, in the app's voice. Every one of them is a
-        // refusal and a way in (a link needs a URL on the clipboard, a table of
-        // contents has to be created before it can be updated), so the sentence
-        // must be said; it is the strip above the editor that is gone.
-        appNotify.warning({ message: t(notice) });
-      },
-      enabled: isMarkdown && canEdit && effectiveDisplayMode === "edit",
-    });
-    publish();
-    return () => onCommandsRef.current?.(null);
+  const runMarkdownInEditor = useCallback((id: string) => {
+    const notice = editorRef.current?.runCommand(id);
+    if (!notice) return;
+    // The command's own words, in the app's voice. Every one of them is a
+    // refusal and a way in (a link needs a URL on the clipboard, a table of
+    // contents has to be created before it can be updated), so the sentence
+    // must be said; it is the strip above the editor that is gone.
+    appNotify.warning({ message: t(notice) });
     // `t` is a dependency: a row's refusal is said in the language the reader reads
-    // in, and a command published before a language change would keep answering in
-    // the language the app left.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabId, documentId, isMarkdown, canEdit, effectiveDisplayMode, t]);
+    // in, and a row wired before a language change would answer in the language the
+    // app left.
+  }, [t]);
+  const markdownMenuShown = isMarkdown && canEdit && effectiveDisplayMode === "edit";
 
   if (loading || (requestedInitialDisplayMode === "diff" && diffLoading && !data)) {
     return (
@@ -2611,6 +2575,19 @@ function TextFileViewer({
         )}
 
         <div className="file-viewer-controls">
+          {/* The Markdown commands, in one icon-only button, left of the outline's
+              toggle, for as long as this header belongs to a Markdown buffer the editor
+              owns. It used to be a strip of fifteen buttons above the editor (it cost
+              the document a line), then a button in the panel's strip — a row shared
+              with the Git view and the terminals, and the panel's strip lit a tab while
+              this row names a buffer. The rows edit this document, so the control lives
+              in this document's header. */}
+          {markdownMenuShown ? (
+            <MarkdownMenuButton
+              className="file-viewer-markdown-menu"
+              run={runMarkdownInEditor}
+            />
+          ) : null}
           {/* The outline's way in, at the corner of the toolbar: a Markdown file
               has sections, and a reader wants to jump between them. */}
           {isMarkdown && effectiveDisplayMode !== "diff" ? (

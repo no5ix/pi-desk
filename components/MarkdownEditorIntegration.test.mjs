@@ -107,21 +107,18 @@ test("saving refreshes an existing table of contents, and the save itself is unc
 });
 
 test("the header's menu offers the commands, and the command's answer is said once", () => {
-  // The menu is the shell's control (the header row is the shell's) and the editor
-  // is the viewer's, so the wiring is a pair: the viewer publishes the commands of
-  // the document it mounted, and the shell asks for them by tab.
-  assert.match(shell, /<MarkdownMenuButton/);
-  assert.match(shell, /panelMarkdownCommands\?\.enabled/,
-    "the button is offered only for the document on screen: over the Git view, or a shell, it is not there");
-  assert.match(shell, /onCommands=\{\(commands\) => registerEditorCommands\(editorTab\.id, commands\)\}/);
-  assert.match(shell, /editorCommandsRef\.current\.get\(tab\)\?\.runMarkdown\(commandId\)/,
-    "the row runs in the tab that is active, not in whichever editor registered last");
-  // The viewer publishes on mount and takes the offer back on unmount: a closed tab
-  // leaves no menu, and a hidden column's editor is not the one that runs a row.
-  assert.match(viewer, /onCommandsRef\.current\?\.\(\{[\s\S]*?enabled: isMarkdown && canEdit && effectiveDisplayMode === "edit",/);
-  assert.match(viewer, /return \(\) => onCommandsRef\.current\?\.\(null\);/);
+  // The menu and the editor are one component now: the menu is a control in the
+  // file's own header, and the header belongs to the viewer that owns the editor. So
+  // a row runs the editor handle directly — no command travels across the shell, and
+  // no gate has to guess which tab is on screen.
+  assert.match(viewer, /<MarkdownMenuButton/);
+  assert.match(viewer, /const markdownMenuShown = isMarkdown && canEdit && effectiveDisplayMode === "edit";/,
+    "the button is offered only for the Markdown buffer being edited: in preview, in a diff, in a read-only file, it is not there");
+  assert.match(viewer, /run=\{runMarkdownInEditor\}/);
   assert.match(viewer, /editorRef\.current\?\.runCommand\(id\)/,
     "a row runs the editor's command, so the change is one undo step");
+  assert.ok(!/onCommands/.test(shell),
+    "the shell publishes nothing: it has no Markdown control of its own to feed");
   // The strip of Markdown is gone, and so is the sentence strip under it: the answer
   // a refusal needs is said on the app's notice shelf, once.
   assert.doesNotMatch(viewer, /MarkdownToolbar|markdownNotice|markdown-toolbar-notice/,

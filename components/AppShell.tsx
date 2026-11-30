@@ -39,7 +39,6 @@ import {
   type EditorGroup,
   type EditorLayout,
 } from "@/lib/editor-groups";
-import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import { TabBar, type Tab } from "./TabBar";
 import { compareActionFor, compareTabLabel } from "@/lib/file-compare-ui";
 import { LazyTerminalPanel as TerminalPanel, preloadTerminalPanel } from "./LazyTerminalPanel";
@@ -151,7 +150,7 @@ import type { ChatInputHandle } from "./ChatInput";
 import type { FileExplorerHandle } from "./FileExplorer";
 import { useProjectBranch, useProjectIdentity, invalidateProjectBranch } from "@/hooks/useProjectBranch";
 import type { SessionStatsInfo } from "@/lib/pi-types";
-import type { FileViewerCommands, FileViewerState } from "@/lib/file-viewer-state";
+import type { FileViewerState } from "@/lib/file-viewer-state";
 import {
   needsSaveTarget,
   persistencePathNoteKey,
@@ -396,32 +395,6 @@ export function AppShell() {
   pageOpenRef.current = pageOpen;
   const [explorerUploadBusy, setExplorerUploadBusy] = useState(false);
   const fileExplorerRef = useRef<FileExplorerHandle>(null);
-  /**
-   * What the mounted editors can do, keyed by tab.
-   *
-   * The Markdown menu is a control in the panel's header row, and the header row is
-   * the shell's; the editors are the file viewer's. Each mounted viewer publishes its
-   * commands and takes them back when it unmounts, so the menu is offered for the
-   * document on screen: a closed tab leaves no menu behind, a Markdown buffer in the
-   * preview or in a diff offers no rows, and a row never runs in an editor nobody is
-   * looking at — the split's second column has an editor of its own.
-   */
-  const editorCommandsRef = useRef(new Map<string, FileViewerCommands>());
-  const [editorCommandsTick, setEditorCommandsTick] = useState(0);
-  const registerEditorCommands = useCallback((tabId: string, commands: FileViewerCommands | null) => {
-    const map = editorCommandsRef.current;
-    if (commands === null) {
-      if (!map.delete(tabId)) return;
-    } else {
-      const previous = map.get(tabId);
-      map.set(tabId, commands);
-      // The command closures are rewritten whenever the view moves; the header's
-      // menu only changes with the view. A registration that says the same thing is
-      // not news, and a tick per keystroke of every editor is.
-      if (previous && previous.enabled === commands.enabled) return;
-    }
-    setEditorCommandsTick((tick) => tick + 1);
-  }, []);
   // The panel is a preview surface; keep the file index hidden until asked for.
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
   // Measured width of the panel body; drives the narrow-panel auto-collapse.
@@ -3009,24 +2982,6 @@ export function AppShell() {
     [gitPanelOpen],
   );
 
-  /**
-   * The Markdown menu's gate: the editor that is **on screen**, or nothing.
-   *
-   * The strip lights one document and the body shows one document, and the Git view
-   * and a shell hold the body while they are open. Keying the menu on `activeFileTabId`
-   * alone kept the button in the header over the Git view and over a terminal: rows
-   * that change a buffer the reader is not looking at, in the header of a view that
-   * has nothing to do with Markdown.
-   */
-  const panelMarkdownCommands = useMemo(() => {
-    if (gitPanelOpen) return null;
-    if (terminalTabs.some((tab) => tab.id === activeFileTabId)) return null;
-    return editorCommandsRef.current.get(activeFileTabId ?? "") ?? null;
-    // The commands live in a ref: the tick is the news that one arrived, moved or left,
-    // so it is a dependency the rule cannot see.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gitPanelOpen, terminalTabs, activeFileTabId, editorCommandsTick]);
-
   // ── "Select for Compare" / "Compare with X" ─────────────────────────────
   /**
    * The file the reader marked as a comparison's baseline, and the presses that
@@ -3438,8 +3393,6 @@ export function AppShell() {
           // else to be known by, and two pathless tabs keyed by the empty string are one
           // document that rewrites the other.
           documentKey={editorTab.id}
-          tabId={editorTab.id}
-          onCommands={(commands) => registerEditorCommands(editorTab.id, commands)}
           languageOverride={editorTab.languageOverride ?? null}
           onLanguageChange={(language) => handleFileLanguageChange(editorTab.id, language)}
           indentOverride={editorTab.indentOverride ?? null}
@@ -5695,20 +5648,6 @@ export function AppShell() {
               />
             )}
           </div>
-          {/* The Markdown commands, in one icon-only row of the file's header, for
-              as long as the document on screen is a Markdown buffer the editor owns.
-              It used to be a strip of fifteen buttons above the editor: it cost the
-              document a line, and the same commands were already on the keys. */}
-          {panelMarkdownCommands?.enabled ? (
-            <MarkdownMenuButton
-              key={`markdown-menu-${editorCommandsTick}`}
-              run={(commandId) => {
-                const tab = activeFileTabId;
-                if (!tab) return;
-                editorCommandsRef.current.get(tab)?.runMarkdown(commandId);
-              }}
-            />
-          ) : null}
           {panelIsSplit && (
             <button
               type="button"
@@ -5737,23 +5676,10 @@ export function AppShell() {
               </svg>
             </button>
           )}
-          {panelFolder && (
-            // Search the workspace's files. The strip is where the panel's views
-            // open, and this is one of them: the explorer's box switches to its
-            // content mode and the panel fills under it.
-            <button
-              type="button"
-              className="file-workbench-icon-button"
-              onClick={() => openWorkspaceSearch("content")}
-              title={translate("sidebar.searchInFiles")}
-              aria-label={translate("sidebar.searchInFiles")}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="6.75" />
-                <path d="M20.5 20.5l-4.2-4.2" />
-              </svg>
-            </button>
-          )}
+          {/* No search icon in this row. The strip is where the panel's views open, and
+              the file list's header already carries the search that belongs to the tree,
+              so this was a third way in to the same box — and the row was the narrowest
+              place in the panel for one more chip. */}
           {panelFolder && (
             <button
               type="button"

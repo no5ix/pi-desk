@@ -118,8 +118,12 @@ test("the shell owns the dirty paths, the open-at-line, and the shortcut", async
   // The panel lives in the explorer's search box, in the shell's words.
   assert.match(shell, /contentSearchPanel=\{\(scope\) => \(/);
   assert.match(shell, /<WorkspaceSearchPanel/);
-  // The strip's button and the accelerator both raise it.
-  assert.match(shell, /onClick=\{\(\) => openWorkspaceSearch\("content"\)\}/);
+  // The file list's own row and the accelerator raise it. The panel's top strip carries
+  // no copy: it is the row of the panel's views, and a search of the tree belongs with
+  // the tree.
+  assert.match(shell, /onClick=\{\(\) => setExplorerSearchOpen\(!explorerSearchOpen\)\}/);
+  assert.ok(!/onClick=\{\(\) => openWorkspaceSearch\("content"\)\}/.test(shell),
+    "the right sidebar's top strip has no search button");
   assert.match(shell, /onOpenWorkspaceSearch: settingsSection \|\| shortcutHelpOpen \? undefined : \(\) => openWorkspaceSearch\(\)/);
 });
 

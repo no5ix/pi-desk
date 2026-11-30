@@ -198,11 +198,11 @@ test("a language's tokenizer is registered once, and a failure is retryable", ()
 test("the Markdown commands left the editor's surface and the notice strip with them", () => {
   assert.ok(!/MarkdownToolbar|markdown-toolbar|markdownNotice/.test(viewer),
     "no row of fifteen buttons, and no strip under it, above the buffer");
-  assert.match(shell, /<MarkdownMenuButton/);
-  assert.match(shell, /panelMarkdownCommands\?\.enabled/,
-    "the menu is offered for the document on screen, and for no other");
-  assert.match(shell, /if \(gitPanelOpen\) return null;\n\s*if \(terminalTabs\.some\(\(tab\) => tab\.id === activeFileTabId\)\) return null;/,
-    "over the Git view, or over a shell, the Markdown button is gone: its rows edit a buffer nobody is looking at");
+  assert.match(viewer, /<MarkdownMenuButton/);
+  assert.match(viewer, /const markdownMenuShown = isMarkdown && canEdit && effectiveDisplayMode === "edit";/,
+    "the menu is offered for the document this header belongs to, and for no other");
+  assert.ok(!/<MarkdownMenuButton/.test(shell),
+    "over the Git view, or over a shell, the Markdown button is gone: the panel's top strip is shared with them, and the button lives in the file's own header now");
   assert.match(menu, /MARKDOWN_COMMANDS/);
   assert.match(menu, /t\(command\.titleKey\)/);
   assert.match(menu, /chordLabel\(keys, isMac\)/, "the row's key is the key that is registered");

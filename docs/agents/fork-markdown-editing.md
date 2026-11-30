@@ -28,14 +28,16 @@ editor boundary is one small file with a structural interface.
 
 ## The rules that are not obvious from the code
 
-- **The header's Markdown menu is offered for the document on screen, and for no
-  other.** The commands live in one icon button in the panel's header row
-  (`components/MarkdownMenuButton.tsx`), and the shell gates it on
-  `panelMarkdownCommands` (`components/AppShell.tsx`): the viewer publishes its
-  commands per tab (`editorCommandsRef`), and the gate answers `null` while the Git
-  view holds the panel body or a shell tab is active — the same rule that hides the
-  editor groups. Keyed on `activeFileTabId` alone, the button sat in the header over
-  the Git view and offered rows that change a buffer nobody can see.
+- **The header's Markdown menu is offered for the document being edited, and for no
+  other.** The commands live in one icon button in the **file's own header**
+  (`components/MarkdownMenuButton.tsx`, drawn by `components/FileViewer.tsx` left of
+  the outline's toggle), and the viewer gates it on
+  `markdownMenuShown = isMarkdown && canEdit && effectiveDisplayMode === "edit"`. The
+  menu and the editor are one component, so a row calls `editorRef.current?.runCommand(id)`
+  directly — the change is one undo step in the editor that is on screen, and there is no
+  command channel to keep in sync. It used to sit in the panel's top strip, which the shell
+  gated through `panelMarkdownCommands`/`editorCommandsRef`: that row is shared with the Git
+  view and the terminals, and a control that edits this buffer belongs with this buffer.
   `components/panel-file-workflow.test.mjs` and
   `components/MarkdownEditorIntegration.test.mjs` pin the gate.
 
