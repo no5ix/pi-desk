@@ -81,13 +81,18 @@ test("the expensive reads stay with the view that asks for them", () => {
   assert.match(logPanel, /"getLog"|"loadMoreLog"/, "paginated by the Log panel");
   assert.match(commitPanel, /"getStatus"|"getWorkingTreeChanges"/, "the working tree is the Commit panel's read");
   const tabBody = panel.slice(panel.indexOf('<div className="git-panel-body"'), panel.indexOf('<div className="git-panel-status"'));
-  assert.ok(tabBody.includes("commitPane") && tabBody.includes("<BranchSidebar") && tabBody.includes("<LogPanel"),
-    "both tabs' content lives in the panel's body");
-  assert.match(panel, /const commitPane = \(\n\s*<CommitPanel/, "and the Commit tab's page is the Commit panel");
+  assert.match(panel, /const branchSidebar = \(\n\s*<BranchSidebar/, "the branch tree is one element the layout places");
+  assert.match(panel, /const logPanel = \(\n\s*<LogPanel/, "and so is the commits log — written once, used by the split and the phone");
+  assert.ok(tabBody.includes("{branchSidebar}") && tabBody.includes("{logPanel}") && tabBody.includes("commitPane"),
+    "both tabs' pages are placed in the panel's body");
   assert.match(tabBody, /<div className="git-panel-tab-pane">/,
-    "no pane is hidden on the Commit tab: the commit page takes the **side column** and the commits log keeps its own, so the log is never unmounted and switching back is a look at the history it already read");
-  assert.match(tabBody, /\{tab === "commit" \? commitPane : \(/,
-    "the Commit panel mounts only when its tab is open, so the Log tab pays none of its reads");
+    "no pane is hidden on the Commit tab: the commit page takes the side column and the commits log keeps its own");
+  assert.match(tabBody, /className="git-side-pane" hidden=\{tab === "commit"\}>\{branchSidebar\}/,
+    "the branch tree is **hidden** while the commit page shows, never unmounted — switching back from Commit is a look at the branches exactly where the reader left them, not a reload of that tab");
+  assert.match(tabBody, /className="git-side-pane" hidden=\{narrowPane !== "branches"\}>\{branchSidebar\}/,
+    "the phone's stack keeps the same rule for the tree");
+  assert.match(tabBody, /\{tab === "commit" \? commitPane : null\}/,
+    "the Commit page mounts only when its tab is open, so the Log tab pays none of its reads");
   assert.match(sidebar, /"getTags"/, "the tags ride with the tree that lists them");
 });
 

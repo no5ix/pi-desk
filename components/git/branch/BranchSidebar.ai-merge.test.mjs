@@ -58,7 +58,7 @@ test("the ask travels up: BranchSidebar → GitPanel (with the repository) → A
   assert.match(branchSidebar, /onAiMerge\?: \(outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel\) => void;/, "the row hands the outcome and its level up, typed");
   assert.match(gitPanel, /onAiMerge\?: \(cwd: string, outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel\) => void;/, "GitPanel adds the repository it is showing");
   const forwards = gitPanel.match(/onAiMerge=\{onAiMerge \? \(outcome, displayRef, level\) => onAiMerge\(activeCwd, outcome, displayRef, level\) : undefined\}/g) ?? [];
-  assert.equal(forwards.length, 2, "the local list and the remote list are both wired — a remote row is the interesting case");
+  assert.equal(forwards.length, 1, "the tree is written once and the layout places it (the split's column and the phone's stack), and its ask carries the repository it reads — the remote row is the interesting case");
   assert.match(appShell, /onAiMerge=\{handleAiMerge\}/, "the shell owns the outcome");
 
   assert.match(commands, /mergeBranchForAgent: "all",/, "the mutation's refresh scope: the panel redraws from git's new state");

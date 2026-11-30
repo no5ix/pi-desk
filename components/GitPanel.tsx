@@ -102,7 +102,7 @@ interface Props {
 }
 
 type PanelTab = "log" | "commit";
-type NarrowView = "branches" | "log";
+type NarrowView = "branches" | "log" | "commit";
 
 const NARROW_BREAKPOINT = 560;
 const SPLIT_STORAGE_KEY = "pi-git-split";
@@ -694,6 +694,76 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     />
   );
 
+  /* The pages, each written once.
+   *
+   * The layout places them: the split's two columns, or the phone's stack. The branch
+   * tree and the commits log are **kept mounted** while the other page is on screen and
+   * merely hidden. Unmounting the tree is the reload of the branch tab the reader did not
+   * ask for — its read, its filter, its folds and its scroll belong to the reader's
+   * session, not to the tab — and unmounting the log is the graph walk and a page of
+   * commits asked a second time on a tab click. The commit page is the one page that
+   * mounts only while its tab is open, so the Log tab pays none of the working tree's
+   * reads. */
+  const branchSidebar = (
+    <BranchSidebar
+      target={target}
+      refreshToken={refreshToken}
+      // The panel's snapshot already answers these two; the tree
+      // takes them and stays quiet until a refresh.
+      branchesSeed={branches.data}
+      remoteBranchesSeed={remoteBranches.data}
+      selected={selectedRef}
+      located={locatedRef}
+      onLocate={locateBranch}
+      onSelect={(ref) => {
+        setSelectedRef(ref);
+        // On the phone the two pages are tabs: picking a branch is the request to look at
+        // its log.
+        if (isNarrow) setNarrowView("log");
+      }}
+      onBusy={setBusy}
+      onChanged={refresh}
+      onCompare={(ref) => current && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
+      onAiMerge={onAiMerge ? (outcome, displayRef, level) => onAiMerge(activeCwd, outcome, displayRef, level) : undefined}
+      onOpenWorktree={(path) => {
+        setActiveCwd(path);
+        onSwitchRepository?.(path);
+      }}
+    />
+  );
+
+  const logPanel = (
+    <LogPanel
+      target={target}
+      refreshToken={refreshToken}
+      selectedRef={selectedRef}
+      locateRequest={locateRequest}
+      onLocateHandled={handleLocateHandled}
+      onClearRef={() => setSelectedRef(null)}
+      fileFilter={fileFilter}
+      onClearFileFilter={() => setFileFilter(null)}
+      currentBranch={current?.name ?? null}
+      onBusy={setBusy}
+      onChanged={refresh}
+      onOpenFileDiff={({ file, label, to }) => openFileDiff(file, label, to)}
+      onOpenFileAtRevision={(hash, filePath) => void openFileAtRevision(hash, filePath)}
+      onOpenFileHistory={(filePath) => {
+        setTab("log");
+        setNarrowView("log");
+        setFileFilter(filePath);
+      }}
+      onOpenBlame={(filePath) => setDialog({ kind: "blame", filePath })}
+    />
+  );
+
+  /* The phone's two visible pages: the left one is the branch tree, or the commit page
+     when the Commit tab is on; the right one is the commits log — the same pair the split
+     shows side by side. */
+  const narrowPane: NarrowView = tab === "commit" && narrowView === "branches" ? "commit" : narrowView;
+  const narrowItems = tab === "commit"
+    ? [{ id: "branches" as const, label: t("git.commitTitle"), icon: <GitCommitIcon /> }, { id: "log" as const, label: t("git.logTitle"), icon: <GitLogIcon /> }]
+    : [{ id: "branches" as const, label: t("git.branchesTitle"), icon: <GitBranchIcon /> }, { id: "log" as const, label: t("git.logTitle"), icon: <GitLogIcon /> }];
+
   return (
     <GitPanelActiveContext.Provider value={active}>
     <div className="git-panel" id="git-panel" role="region" aria-label={t("gitPanel.title")}>
@@ -713,16 +783,14 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       ) : (
         <div className="git-panel-body" ref={bodyRef}>
           {/* The body carries both columns on **both** tabs. `git-panel-tab-pane` is
-              `display: contents`, so the columns stay the body's own flex items. The
-              Commit tab is a swap of the **branches column** (the tree becomes the commit
-              page) and the commits log beside it is never unmounted, so switching back is
-              a look at the history this view already read: a remount runs the log's reads
-              again — the graph walk and the page of commits — and that is the panel
-              reloading itself on a tab click. The commit page itself mounts only while its
-              tab is open, so the Log tab pays none of its reads. The Git view as a whole is
-              on screen, so `GitPanelActiveContext` answers as it did: nothing new is asked
-              for, and the watcher stream and the view's own refresh buttons stay the only
-              things that move the log. */}
+              `display: contents`, so the columns stay the body's own flex items. The Commit
+              tab swaps the **side column's page** (the branch tree becomes the commit page)
+              and the commits log beside it keeps its column. The tree is hidden while the
+              commit page shows, never unmounted: switching back from Commit is a look at
+              the branches exactly where the reader left them. The Git view as a whole is on
+              screen, so `GitPanelActiveContext` answers as it did: nothing new is asked for,
+              and the watcher stream and the view's own refresh buttons stay the only things
+              that move the reads. */}
           <div className="git-panel-tab-pane">
             {isNarrow ? (
               <div className="git-narrow">
@@ -731,97 +799,34 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   value={narrowView}
                   onChange={setNarrowView}
                   ariaLabel={t("git.tabLog")}
-                  items={tab === "commit"
-                    // The left tab is the commit page here, so it is named for it.
-                    ? [{ id: "branches", label: t("git.commitTitle"), icon: <GitCommitIcon /> }, { id: "log", label: t("git.logTitle"), icon: <GitLogIcon /> }]
-                    : [{ id: "branches", label: t("git.branchesTitle"), icon: <GitBranchIcon /> }, { id: "log", label: t("git.logTitle"), icon: <GitLogIcon /> }]}
+                  items={narrowItems}
                 />
-                {narrowView === "branches" ? (
-                  tab === "commit" ? commitPane : (
-                  <BranchSidebar
-                    target={target}
-                    refreshToken={refreshToken}
-                    // The panel's snapshot already answers these two; the tree
-                    // takes them and stays quiet until a refresh.
-                    branchesSeed={branches.data}
-                    remoteBranchesSeed={remoteBranches.data}
-                    selected={selectedRef}
-                    located={locatedRef}
-                    onLocate={locateBranch}
-                    onSelect={(ref) => {
-                      setSelectedRef(ref);
-                      setNarrowView("log");
-                    }}
-                    onBusy={setBusy}
-                    onChanged={refresh}
-                    onCompare={(ref) => current && ref && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
-                    onAiMerge={onAiMerge ? (outcome, displayRef, level) => onAiMerge(activeCwd, outcome, displayRef, level) : undefined}
-                    onOpenWorktree={(path) => {
-                      setActiveCwd(path);
-                      onSwitchRepository?.(path);
-                    }}
-                  />
-                  )
-                ) : (
-                  <LogPanel
-                    target={target}
-                    refreshToken={refreshToken}
-                    selectedRef={selectedRef}
-                    locateRequest={locateRequest}
-                    onLocateHandled={handleLocateHandled}
-                    onClearRef={() => setSelectedRef(null)}
-                    fileFilter={fileFilter}
-                    onClearFileFilter={() => setFileFilter(null)}
-                    currentBranch={current?.name ?? null}
-                    onBusy={setBusy}
-                    onChanged={refresh}
-                    onOpenFileDiff={({ file, label, to }) => openFileDiff(file, label, to)}
-                    onOpenFileAtRevision={(hash, filePath) => void openFileAtRevision(hash, filePath)}
-                    onOpenFileHistory={(filePath) => {
-                      setTab("log");
-                      setNarrowView("log");
-                      setFileFilter(filePath);
-                    }}
-                    onOpenBlame={(filePath) => setDialog({ kind: "blame", filePath })}
-                  />
-                )}
+                {/* The branch tree is **kept mounted** behind the commit page (hidden, not
+                    unmounted) — that is the switch back the reader must not pay for. The
+                    phone's log and commit pages mount on their page, as they did: the
+                    commit page's working-tree read and the log's graph walk belong to the
+                    page that is on screen, and the phone's stack is the one place where
+                    only one page is ever wanted at a time. */}
+                <div className="git-side-pane" hidden={narrowPane !== "branches"}>{branchSidebar}</div>
+                {narrowPane === "commit" ? <div className="git-side-pane">{commitPane}</div> : null}
+                {narrowPane === "log" ? <div className="git-side-pane">{logPanel}</div> : null}
               </div>
             ) : (
-              /* The divider's own track is zero-wide: the handle is 12px with -6px
-                 margins, so it sits centred on the line between the two columns and its
-                 1px mark lands on the tree's own border. A track of 6px left an empty
-                 band there, and every horizontal rule of the log — the section header's
-                 under the title, the commit detail's above its message — stopped 6px short
-                 of that border instead of meeting it. */
+              /* The divider's own track is zero-wide: the handle is 12px with -6px margins,
+                 so it sits centred on the line between the two columns and its 1px mark
+                 lands on the columns' own border. A track of 6px left an empty band there,
+                 and every horizontal rule of the log — the section header's under the title,
+                 the commit detail's above its message — stopped 6px short of that border
+                 instead of meeting it. */
               <div className="git-log-split" style={{ gridTemplateColumns: `${split}px 0px minmax(0, 1fr)` }}>
-                {/* The controls live at the head of the side column, above the branch
-                    search; the column is the box that carries them, so the split's grid
-                    item is the column and not the tree alone. On the Commit tab this
-                    column is the commit page and the log keeps its own column. */}
+                {/* The controls live at the head of the side column, above the branch search;
+                    the column is the box that carries them, so the split's grid item is the
+                    column and not the tree alone. On the Commit tab this column is the commit
+                    page, and the tree it replaces stays mounted. */}
                 <div className="git-side-column">
                   {panelToolbar}
-                  {tab === "commit" ? commitPane : (
-                  <BranchSidebar
-                  target={target}
-                  refreshToken={refreshToken}
-                  // The panel's snapshot already answers these two; the tree
-                  // takes them and stays quiet until a refresh.
-                  branchesSeed={branches.data}
-                  remoteBranchesSeed={remoteBranches.data}
-                  selected={selectedRef}
-                  located={locatedRef}
-                  onLocate={locateBranch}
-                  onSelect={setSelectedRef}
-                  onBusy={setBusy}
-                  onChanged={refresh}
-                  onCompare={(ref) => current && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
-                  onAiMerge={onAiMerge ? (outcome, displayRef, level) => onAiMerge(activeCwd, outcome, displayRef, level) : undefined}
-                  onOpenWorktree={(path) => {
-                    setActiveCwd(path);
-                    onSwitchRepository?.(path);
-                  }}
-                />
-                  )}
+                  <div className="git-side-pane" hidden={tab === "commit"}>{branchSidebar}</div>
+                  {tab === "commit" ? commitPane : null}
                 </div>
                 <div
                   className="panel-resize-handle git-split-resizer"
@@ -853,27 +858,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                     }
                   }}
                 />
-                <LogPanel
-                  target={target}
-                  refreshToken={refreshToken}
-                  selectedRef={selectedRef}
-                  locateRequest={locateRequest}
-                  onLocateHandled={handleLocateHandled}
-                  onClearRef={() => setSelectedRef(null)}
-                  fileFilter={fileFilter}
-                  onClearFileFilter={() => setFileFilter(null)}
-                  currentBranch={current?.name ?? null}
-                  onBusy={setBusy}
-                  onChanged={refresh}
-                  onOpenFileDiff={({ file, label, to }) => openFileDiff(file, label, to)}
-                  onOpenFileAtRevision={(hash, filePath) => void openFileAtRevision(hash, filePath)}
-                  onOpenFileHistory={(filePath) => {
-                    setTab("log");
-                    setNarrowView("log");
-                    setFileFilter(filePath);
-                  }}
-                  onOpenBlame={(filePath) => setDialog({ kind: "blame", filePath })}
-                />
+                {logPanel}
               </div>
             )}
           </div>

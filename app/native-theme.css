@@ -16855,6 +16855,22 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: contents;
 }
 
+/* One page of the side column — the branch tree, the commit page — or of the phone's
+   stack, in a column that keeps the others mounted. `[hidden]` takes a page out of the
+   box while the element and its state survive, which is the point: switching tabs is a
+   look at what the view already read, not a reload of it. */
+.git-side-pane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.git-side-pane[hidden] {
+  display: none;
+}
+
 .git-panel-status {
   display: flex;
   align-items: center;
@@ -17337,6 +17353,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 .git-log-panel {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   min-width: 0;

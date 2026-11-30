@@ -91,7 +91,8 @@ await test("7 and 8. a branch is the log's filter, and × is the way back", () =
   assert.match(logPanel, /if \(selectedRef\.type === "local" \|\| selectedRef\.type === "remote"\) base\.branch = selectedRef\.name;/,
     "the log is asked for that ref's commits, local or remote");
   assert.match(logPanel, /onClearRef\?\.\(\);/, "the chip's × hands the ref filter back to the panel");
-  assert.equal((gitPanel.match(/onClearRef=\{\(\) => setSelectedRef\(null\)\}/g) ?? []).length, 2, "both LogPanel mounts get the way back");
+  assert.equal((gitPanel.match(/onClearRef=\{\(\) => setSelectedRef\(null\)\}/g) ?? []).length, 1,
+    "the log is written once and the layout places it (the split's column, the phone's stack), and it carries the way back");
 });
 
 await test("9. the search box answers Enter, and sends the word to git", async () => {
