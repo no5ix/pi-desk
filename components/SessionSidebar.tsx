@@ -1588,8 +1588,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           ? `${group.branches[0]} +${group.branches.length - 1}`
           : null;
     const toggleCollapse = () => {
-      // Unfolding an archived project only shows its sessions: selecting it
-      // would open a new-session composer there.
+      // A project row folds and unfolds, and nothing else. It never moves the
+      // selection: that switched the chat to a new-session composer in the project
+      // the reader only meant to open, and the archived branch already only unfolds.
+      // Opening a session there is a session row; a new session is the row's ＋.
       if (archived) {
         setExpandedArchivedProjects((prev) => toggleId(prev, group.projectRoot));
         return;
@@ -1606,7 +1608,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         delete next[group.projectRoot];
         return next;
       });
-      if (!isActive) setSelectedCwd(group.projectRoot);
     };
 
     const isMenuOpen = projectMenu?.root === group.projectRoot;
