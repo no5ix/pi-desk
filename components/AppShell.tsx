@@ -698,13 +698,21 @@ export function AppShell() {
   });
   const getFileTreeMaxWidth = useCallback(
     () => {
-      const availablePanelWidth = typeof window === "undefined"
-        ? rightPanelWidthRef.current
-        : window.innerWidth < MOBILE_MAX_WIDTH
-          ? window.innerWidth
-          : window.innerWidth < SPLIT_PANEL_MIN_WIDTH
-            ? Math.min(560, window.innerWidth - 48)
-            : rightPanelWidthRef.current;
+      // The panel's **measured** width is the truth for the tree's cap. The
+      // resizer's own width is not: expanding the panel to full width changes
+      // the CSS, not `pi-right-panel-width`, so a tree capped by that number
+      // stayed welded to `FILE_TREE_MIN_WIDTH` after a min-width panel was
+      // expanded, and its divider dragged for nothing. The measurement also
+      // covers the phone (the panel is the viewport) and the compact layout.
+      const availablePanelWidth = panelBodyWidth > 0
+        ? panelBodyWidth
+        : typeof window === "undefined"
+          ? rightPanelWidthRef.current
+          : window.innerWidth < MOBILE_MAX_WIDTH
+            ? window.innerWidth
+            : window.innerWidth < SPLIT_PANEL_MIN_WIDTH
+              ? Math.min(560, window.innerWidth - 48)
+              : rightPanelWidthRef.current;
       return Math.max(
         FILE_TREE_MIN_WIDTH,
         Math.min(
@@ -713,7 +721,10 @@ export function AppShell() {
         ),
       );
     },
-    [],
+    // The measurement is what makes the cap move when the panel is expanded,
+    // narrowed by the viewport, or dragged; `useResizablePanel` re-clamps the
+    // tree whenever this callback's identity changes.
+    [panelBodyWidth],
   );
   const fileTreeResizer = useResizablePanel({
     ariaLabel: translate("layout.resizeFileTree"),
