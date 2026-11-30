@@ -40,15 +40,16 @@ const prefs = readFileSync(new URL("../lib/app-prefs.ts", import.meta.url), "utf
 const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
 
 test("the editor registers the Markdown commands, and only where they belong", () => {
-  assert.match(editor, /registerMarkdownCommands\(editor, bridge, markdownSettings, monaco\)/);
+  assert.match(editor, /registerMarkdownCommands\(editor, bridge, markdownSettings, monaco, MARKDOWN_COMMANDS, markdownChordOverrides\(\)\)/,
+    "the set is registered, and the chords come from Settings › Editor › Keyboard Shortcuts");
   assert.match(editor, /if \(language !== "markdown" \|\| readOnly\) return;/,
     "a plain text buffer and a read-only buffer get no Markdown keys");
   // Registration is disposable as a set: a settings change takes every key off
   // before putting the new set on, so a switch that went off cannot leave a key.
   assert.match(editor, /const registration = registerMarkdownCommands/);
   assert.match(editor, /registration\.dispose\(\)/);
-  assert.match(editor, /\[ready, filePath, language, readOnly, markdownSettings\]/,
-    "the set is rebuilt when the file, the language, the read-only flag or the switches change");
+  assert.match(editor, /\[ready, filePath, language, readOnly, markdownSettings, keybindingVersion\]/,
+    "the set is rebuilt when the file, the language, the read-only flag, the switches, or a rebound chord changes");
 });
 
 test("a keystroke the Markdown layer does not want reaches the editor's own command", () => {
@@ -90,12 +91,19 @@ test("a Markdown answer is one undo step, with the caret where the command asked
     /if \(result\.edits\.length === 0 && result\.selections\.length === 0\) return;/);
 });
 
-test("saving refreshes an existing table of contents, and the save itself is unchanged", () => {
-  const save = editor.match(/editor\.addCommand\(monaco\.KeyMod\.CtrlCmd \| monaco\.KeyCode\.KeyS, \(\) => \{[\s\S]*?\n      \}\);/);
-  assert.ok(save, "the Cmd+S command is still the app's save");
-  assert.match(save[0], /if \(languageRef\.current === "markdown"\)/);
-  assert.match(save[0], /applyMarkdownSaveHooks\(bridge, markdownSettingsRef\.current\)/);
-  assert.match(save[0], /onSaveRef\.current\?\.\(\);/, "the save runs after the hook, and always");
+test("saving refreshes an existing table of contents, and the save itself is unchanged", async () => {
+  // The save is an editor command, and the keyboard page owns its chord: the
+  // registration is the app's, the chord is the record's (default `mod+s`, which is
+  // Cmd and Ctrl on every platform). Asserted from both sides here.
+  const { PI_DESK_COMMANDS } = await import("../lib/editor/settings/keybindings.ts");
+  const save = PI_DESK_COMMANDS.find((command) => command.id === "pi.editor.save");
+  assert.equal(save?.key, "mod+s", "the record's chord for Save is the one the shipped editor used");
+  assert.match(editor, /registerEditorCommands\(editor, \[\s*\{[\s\S]*?id: "pi\.editor\.save"/, "the command is registered on the editor");
+  const block = editor.match(/id: "pi\.editor\.save",[\s\S]*?run: \(\) => \{[\s\S]*?\n        \},/);
+  assert.ok(block, "and its run body is there to read");
+  assert.match(block[0], /if \(languageRef\.current === "markdown"\)/);
+  assert.match(block[0], /applyMarkdownSaveHooks\(bridge, markdownSettingsRef\.current\)/);
+  assert.match(block[0], /onSaveRef\.current\?\.\(\);/, "the save runs after the hook, and always");
 });
 
 test("the header's menu offers the commands, and the command's answer is said once", () => {

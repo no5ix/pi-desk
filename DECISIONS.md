@@ -115,6 +115,146 @@ had renamed it `(inherited)`. The heading is stated once, in the incoming's word
 title of the shared body under it.
 
 ---
+# DECISIONS — Settings › Editor, all of Monaco (`wt-monaco-conf-expose`)
+
+## The generated table is the contract, not a convenience
+`scripts/generate-monaco-keys.mjs` reads the installed `monaco-editor` (the `KeyCode`
+enum, the scan-code table, the modifier-bit annotations, every command's label and
+default chord, the option schema) and writes `lib/editor/settings/monaco-generated.ts`;
+`monaco-generated.test.mjs` regenerates it and fails on any byte of drift. Trade-off:
+the file is 4 000 lines of machine-written data nobody reads line by line, and a Monaco
+bump moves it. Chosen over a hand-written list because a hand-written list describes an
+editor that is not installed: the option count (283 documented), the key-code count (130)
+and the default chords (228) cannot be kept by hand, and the fork's own history shows
+"the list drifted" as the failure mode. A narrowing of what Monaco documents is allowed
+only with a sentence in `EDITOR_OPTION_EXCLUSIONS`, which `monaco-source.test.mjs`
+enforces in both directions.
+
+## Row labels derived, translation optional
+249 rows, and the label is spelled from the id (`editor.guides.bracketPairs` → "Guides
+bracket pairs") with the id printed under every row. Trade-off: the label is not the
+wording VS Code's UI uses. Rejected: a 249-entry translation table in three locales,
+which drifts with the generator and whose absence shows up as a missing-translation
+warning; the page looks `editor.setting.<key>` up directly and falls back, so a language
+can name the rows it cares about and nothing warns.
+
+## An unbind is a rule at a chord, not `key: null` at a command
+`KeybindingResolver.handleRemovals` reads the `-command` form, and it is the only way to
+silence one chord of a command that has two (`f8`, `shift+f8`). Rejected: `key: null`,
+which is VS Code's *unbound* marker at the command and cannot be chord-specific.
+
+## `keybindingRulesOf` emits the user's entries, and nothing else
+Pi Desk's `pi.editor.save`/`pi.editor.find` and the Markdown commands carry their chords
+on their `addAction` registrations. Trade-off: two registration paths for keys, which
+the page has to explain in words ("the editor's own commands", "the Markdown feature").
+Rejected: re-registering those chords as dynamic rules too — two rules of equal weight
+on one key, where the winner is the order the registrations ran. This is the class of bug
+`apply.test.mjs` and the e2e's resolver probe are built to see.
+
+## Indentation: the model is the write target, the editor options are not
+The first version put a `*.ts` `tabSize` layer into `editor.updateOptions`. Measured in
+the browser with two editors open: the model service applies the page's shared
+configuration to every model, so the Markdown editor's numbers won and the TypeScript
+buffer came out `tabSize 5`, on tabs. The rule now: editor options carry the **Global**
+layer's indentation only; a language/files layer that names the indentation keys is
+written into that file's model; the registration listens to `model.onDidChangeOptions`
+and writes its numbers back when they differ; a removed layer hands the model back with
+`model.detectIndentation(defaults)`. Trade-off: the app writes into a model, the surface
+Monaco's detection also writes, so the two must be kept honest by the equality guard
+(an equal `updateOptions` is a no-op, so there is no ping-pong). Rejected: giving up the
+per-file layer, which is the setting users of VS Code's per-language indentation expect.
+
+## `default: null` means "the app writes nothing"
+For the options whose source default is not a literal (font family, line height,
+lightbulb mode), the row shows "Automatic — Monaco decides" and `editorDefaultsRecord()`
+omits the key. Trade-off: a row whose value is not a number. Chosen over inventing a
+platform default the app would then send to every platform.
+
+## Union-typed options are declared, with Monaco's own words
+`editor.quickSuggestions` (`boolean | "immediate"`), `editor.unicodeHighlight.*`
+(`boolean | "inherit"`), `editor.lightbulb.enabled` and `editor.gotoLocation.multiple*`
+are typed as unions in the schema, so the generator's enum is empty. The catalog declares
+the value lists from Monaco's own words (`"true"`, `"false"`, `"immediate"`, `"inherit"`,
+`"on"`, `"onCode"`, `"peek"`, `"gotoAndPeek"`, `"goto"`), stored as strings and converted
+on the way to Monaco. Trade-off: four declared lists that a Monaco bump has to keep in
+step; `monaco-source.test.mjs` checks the values against the schema's enum whenever the
+schema has one.
+
+## Pi Desk's defaults follow the shipped editor, with one exception
+Minimap off, `tabSize` 2, `acceptSuggestionOnEnter` off, `tabCompletion` on,
+`wordBasedSuggestions` off, ruler lanes 0 — the values `CodeEditor.tsx` used to hard-code,
+so an upgrade changes nothing. `editor.detectIndentation` is the exception: it moves from
+the old hard-coded `false` to Monaco's own default (`true`), because the indentation rule
+this feature documents is only meaningful with detection on, and the browser measurement
+showed the old value silently overwriting files that use tabs.
+
+## Storage is the device's, like the Markdown switches
+Two pref keys (`pi-web:editor-settings`, `pi-web:editor-keybindings`), read and written
+only by `store.ts`/`keybindings.ts`, events for the same window plus the cross-tab
+`storage` event. Rejected: the desktop's theme mirror (`set_ui_theme`), which pushes
+state between the shell and the WebView — the editor's typing conventions belong to the
+machine that types on them, and a sync would move a `tabSize` between machines the user
+never asked to align.
+
+## One Settings entry, and the keyboard inside it
+The task's one-category rule, and the reason it is written into a structural test
+(`EditorSettings.section.test.mjs`) rather than left to the review: a second sidebar row
+for shortcuts is one line to add, and the two pages share a record.
+
+## The page-scoped sync is not an editor's handle to release
+`syncMonacoWithEditorSettings(monaco)` is one subscription per Monaco module and returns
+the same stop to every editor that mounts. The create path initially put that stop in the
+editor's cleanup list, so closing one file's viewer unsubscribed the page and the editors
+still open stopped following the record. Trade-off: the subscription now lives as long as
+the page, and its keybinding registrations are never torn down while the page is open —
+which is where they belong, because the keyboard service is page-global too. Rejected:
+reference-counting the sync per editor, for a subscription whose lifetime is the module's.
+
+## The old option block became a parity table, not a memory
+The 45-line literal in `CodeEditor.tsx` was deleted in favour of the record, and the
+temptation was to describe the old values in prose. Chosen instead:
+`lib/editor/settings/catalog.defaults.test.mjs` carries them as `SHIPPED` and asserts the
+object Monaco is handed (`monacoOptionsFor(EMPTY_SETTINGS_FILE, {})`) equals it, key by key.
+It found six drifts the moment it ran — `automaticLayout`, `renderLineHighlight`,
+`renderControlCharacters`, `bracketPairColorization.enabled`, `multiCursorModifier`,
+`editor.unicodeHighlight.{ambiguousCharacters,invisibleCharacters}` — two of them visible
+(an editor that stops following its panel; look-alike squiggles on every CJK file). The
+table is 46 keys, and the rule it encodes is that the app declares a default only where it
+means to differ from the installed Monaco, so a bump moves the editor **in a failing test**.
+
+## The four guards moved to the record's payload; nothing was deleted
+`CodeEditor.completion`, `FileViewer.editor` (×2), `MarkdownEditorIntegration` (×2) and
+`workspace-search` asserted literals inside `CodeEditor.tsx` — `tabCompletion: "on"`,
+`wordBasedSuggestions: "off"`, `monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS`.
+The wiring the task asked for moves all of that into the record, so the assertion is now
+made on the payload the editor is created with and on the record's default chords
+(`mod+s`, `mod+f`). Rejected: deleting the assertions (the intent is real — a typist's
+Tab, Enter as a newline, ⌘S as the app's save), and keeping the literals in the component
+(a setting the record cannot reach is a setting the user cannot change, which is the
+feature).
+
+## The name fields are `AppCombobox`, not `<datalist>`
+The layer name needs free text (a language Monaco has no name for, a glob) with
+suggestions. A `<datalist>` is one line and is the app's own forbidden control
+(`scripts/ui-menu-consistency.test.mjs`), because the OS paints it. `AppCombobox` is the
+app's control for exactly this case, and the test that failed is the reason it is here.
+
+## A suite read through a pipe is not a result
+The first "full suite exit 0" in this file came from `npm test | tail -40`: the exit code
+was `tail`'s, and 37 failures sat behind it. Every run from here prints its own exit code
+and writes to a file. Trade-off: the terminal shows less. The baseline in a clean worktree
+is what makes "did my tree break it" answerable at all.
+
+## The e2e tolerates one page error, with its measurement attached
+`Uncaught [object Event]` from Monaco's `Emitter.unexpectedErrorHandler` appears in a
+page that hosts Monaco. Measured against the pre-task `CodeEditor` in the same harness,
+same Monaco line, none of this feature loaded. The file allows that signature and fails
+on anything new; silencing the check entirely was rejected, because the same handler is
+exactly where a real regression in this feature would surface.
+
+---
+
+# Inherited decisions (previous task, superseded)
 
 # DECISIONS — merged: `wt/fix-md-list` into `test-merge/test-merge-pi-desk-main`
 

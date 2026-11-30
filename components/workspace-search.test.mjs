@@ -30,7 +30,15 @@ test("the editor's Find widget is the app's, and it asks the shared engine", asy
   }
   assert.ok(!editor.includes("new RegExp("), "the widget must not build its own expression");
   // ⌘F is the editor's own gesture, and the widget's field keeps the key out of Monaco.
-  assert.match(editor, /monaco\.KeyCode\.KeyF, \(\) => \{[\s\S]*setFindOpen\(true\)/);
+  // The key itself is the record's: the command is registered on the editor and the
+  // shortcuts page names its chord, `mod+f` by default — Cmd on a Mac, Ctrl elsewhere.
+  assert.match(editor, /id: "pi\.editor\.find"/, "Find is a registered command, not a hard-wired key");
+  const { PI_DESK_COMMANDS } = await import("../lib/editor/settings/keybindings.ts");
+  assert.equal(PI_DESK_COMMANDS.find((command) => command.id === "pi.editor.find")?.key, "mod+f",
+    "and the record's default chord for it is the editor's Find key");
+  const find = editor.match(/id: "pi\.editor\.find",[\s\S]*?run: \(\) => \{[\s\S]*?\n        \},/);
+  assert.ok(find, "the command's body is there to read");
+  assert.match(find[0], /setFindOpen\(true\);/, "it opens the app's widget");
   assert.match(editor, /onKeyDown=\{\(event\) => \{[\s\S]*event\.key === "Escape"[\s\S]*setFindOpen\(false\)/);
   // Enter in the query is the next match; Enter in the replace field replaces.
   assert.match(editor, /stepFind\(event\.shiftKey \? -1 : 1\);/);

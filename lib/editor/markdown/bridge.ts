@@ -185,6 +185,17 @@ export function registerMarkdownCommands(
   settings: MarkdownEditingSettings,
   keys: KeybindingApi,
   commands: readonly MarkdownCommand[] = MARKDOWN_COMMANDS,
+  /**
+   * Chords the user has given these commands in Settings › Editor › Keyboard
+   * Shortcuts, as `command id → chords`. An id mapped to an empty list is an
+   * unbind: the command stays callable from the palette and takes no key.
+   *
+   * The chords are passed in, not read here, for one reason: an action's keybinding
+   * is registered at this moment, so the key it registers is the key that wins.
+   * A second registration path for the same command, at the same weight, is a race
+   * against the order the two editors mount.
+   */
+  chordOverrides: Record<string, string[]> = {},
 ): { dispose(): void; unknownChords: string[] } {
   const unknownChords: string[] = [];
   const root = editor.getDomNode?.() ?? null;
@@ -203,7 +214,7 @@ export function registerMarkdownCommands(
       return { dispose() { for (const entry of disposables) entry.dispose(); } };
     }
     for (const command of commands) {
-      const chords = withKeys && settings.shortcutsEnabled ? command.keybindings ?? [] : [];
+      const chords = withKeys && settings.shortcutsEnabled ? chordOverrides[command.id] ?? command.keybindings ?? [] : [];
       const resolved = chordsToKeybindings(keys, chords);
       if (withKeys) unknownChords.push(...resolved.unknown);
       disposables.push(editor.addAction({
