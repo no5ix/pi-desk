@@ -16847,14 +16847,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-panel-section-header.is-search-row .git-search-input {
   flex: 1 1 auto;
   min-width: 0;
-  /* The field is a place to type, not a press. The row's control height (24px) is the
-     size of the buttons beside it — a plate the pointer aims at — and the box was that
-     tall around one line of text, so the row read as a form field and the field towered
-     over its own words. The box sits 20px in the 28px row, its text on the middle line,
-     and the buttons keep their plate. A thumb keeps the full target: the coarse-pointer
-     rule below lifts this field back to 36px. */
-  height: 20px;
-  min-height: 20px;
 }
 
 /* No rule under the branches header. The section header carries a bottom border as the
@@ -16907,7 +16899,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    row takes the same box as the branch tree's search: the shared 4px padding made the
    fields taller than the header above them, and a native `type="date"` field brings its
    own metrics on top, so the two date boxes stood taller than the text boxes beside
-   them and the two columns' second row stopped level with each other. */
+   them and the two columns' second row stopped level with each other.
+
+   The height is the same token the file list's search wells take (`--panel-header-control-h`,
+   24px for a pointer and 36px for a thumb), so the branch column's "Search branches" and
+   the panel's "Search in files" are one control at two ends of the workbench, not two
+   sizes of the same thing. */
 .git-search-input,
 .git-date-input {
   height: var(--panel-header-control-h);
@@ -18187,14 +18184,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
   .git-search-input,
   .git-date-input {
-    min-height: 36px;
-  }
-
-  /* The branch search's shorter box is a pointer's density. A thumb aims at the field,
-     so it takes the row's whole touch height again — the height as well as the minimum,
-     or the specific selector above would keep it at 20px. */
-  .git-panel-section-header.is-search-row .git-search-input {
-    height: 36px;
     min-height: 36px;
   }
 
@@ -19653,13 +19642,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    the same field by ~5px and grew its text: `Names` is meant to occupy the row
    `Content`'s "Search in files" field takes, and it read as a bigger control in the
    same slot. The content panel's metrics win, because that row is the one both modes
-   share. */
+   share.
+
+   The height is the header row's control token, not a number of its own, because this is
+   the same box the Git view's fields are: "Search in files" and the branch column's
+   "Search branches" read as one control at the two ends of the workbench, and a thumb
+   lifts both to 36px together. */
 .file-search-input,
 .workspace-search-input,
 .workspace-search-filter-input {
   box-sizing: border-box;
   min-width: 0;
-  height: 24px;
+  height: var(--panel-header-control-h);
   padding: 0 7px;
   border: 0;
   border-radius: var(--radius-xs);
