@@ -39,6 +39,15 @@ interface Props {
   target: GitTarget;
   refreshToken: number;
   currentBranch: string | null;
+  /**
+   * The working tree the panel has already read, as this tab's first answer.
+   *
+   * The panel reads the working tree for the shell's changed-file badge; the Commit
+   * tab reads the same command for its rows. Two requests in one tick sit behind the
+   * six connections the streams hold, so the tab takes the panel's answer and stays
+   * quiet until a refresh (the seed rule the branch tree uses for the snapshot).
+   */
+  changesSeed?: WorkingTreeFile[] | null;
   onBusy: (label: string | null) => void;
   onChanged: () => void;
   onOpenFile: (filePath: string) => void;
@@ -49,6 +58,7 @@ export function CommitPanel({
   target,
   refreshToken,
   currentBranch,
+  changesSeed,
   onBusy,
   onChanged,
   onOpenFile,
@@ -75,6 +85,7 @@ export function CommitPanel({
           target={target}
           refreshToken={refreshToken}
           currentBranch={currentBranch}
+          changesSeed={changesSeed}
           onBusy={onBusy}
           onChanged={onChanged}
           onOpenFile={onOpenFile}
@@ -102,6 +113,7 @@ function CommitTab({
   target,
   refreshToken,
   currentBranch,
+  changesSeed,
   onBusy,
   onChanged,
   onOpenFile,
@@ -110,7 +122,7 @@ function CommitTab({
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
   const { run, busy, error, clearError } = useGitMutation(target);
-  const changes = useGitQuery<WorkingTreeFile[]>(target, "getWorkingTreeChanges", {}, { deps: [refreshToken] });
+  const changes = useGitQuery<WorkingTreeFile[]>(target, "getWorkingTreeChanges", {}, { deps: [refreshToken], seed: changesSeed });
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState("");
   const [amend, setAmend] = useState(false);

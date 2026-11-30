@@ -9,7 +9,8 @@ import { remoteBranchNames } from "./git/branch/remote-rows";
 import { LogPanel, type GitLocateRequest } from "./git/log/LogPanel";
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog, ConflictDialog, PushDialog } from "./git/dialogs/GitDialogs";
-import { fetchGitRepos, gitCommand, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, type GitRepoList, type GitTarget } from "./git/git-api";
+import { fetchGitRepos, gitCommand, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitQuery, type GitRepoList, type GitTarget } from "./git/git-api";
+import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
 import { GitIconButton, GitState, GitTabs, type Anchored } from "./git/git-ui";
 
@@ -77,6 +78,17 @@ interface Props {
    * the session that resolves it. The panel knows git, not sessions.
    */
   onAiMerge?: (cwd: string, outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel) => void;
+  /**
+   * The number of changed files in the working tree, reported for the badge the
+   * shell wears on the button that opens this view.
+   *
+   * The badge belongs to **this** repository: the Git view has its own folder
+   * (`gitCwd`), and the file list's folder is a separate gesture with a separate
+   * answer, so the tree's count is not the number that may sit on this view's
+   * button. Reported from the panel (not from the Commit tab) so the number is the
+   * same on the Log tab as on the Commit tab, and it is read once for both.
+   */
+  onChangesCountChange?: (count: number) => void;
 }
 
 type PanelTab = "log" | "commit";
@@ -87,7 +99,7 @@ const SPLIT_STORAGE_KEY = "pi-git-split";
 const SPLIT_MIN = 170;
 const SPLIT_MAX = 420;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge }: Props) {
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   const [tab, setTab] = useState<PanelTab>("log");
@@ -240,6 +252,33 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const rebaseState = snapshot.rebaseState;
   const cherryPickState = snapshot.cherryPickState;
   const conflicts = snapshot.conflicts;
+
+  /**
+   * The working tree, read for the shell's badge.
+   *
+   * The number on the strip's Git button is the reason to press it, and it is a
+   * number about the repository this view reads — which is **not** the file list's
+   * folder. The Commit tab reads the same list for its own rows; the panel reads it
+   * so the badge has an answer on every tab, and hands that answer to the Commit tab
+   * as its seed, so the view's first read is one request and not two (the same seed
+   * the branch tree takes from the opening snapshot).
+   *
+   * `enabled: active` is the panel's own rule: a hidden view reads nothing. The
+   * panel's hooks sit above its `GitPanelActiveContext` provider, so this hook cannot
+   * learn "on screen" from the context and names it here.
+   */
+  const workingChanges = useGitQuery<WorkingTreeFile[]>(target, "getWorkingTreeChanges", {}, {
+    // `active` is a dep as well as the gate: `enabled: false` clears the answer, so
+    // coming back on screen is a new signature and a real read, not a panel that
+    // shows nothing and never asks again.
+    deps: [refreshToken, active],
+    enabled: active,
+  });
+  useEffect(() => {
+    // Only a landed answer is a number. A read in flight reports nothing, so the
+    // badge never drops to 0 for the length of a refresh.
+    if (workingChanges.data) onChangesCountChange?.(workingChanges.data.length);
+  }, [workingChanges.data, onChangesCountChange]);
 
   const current = branches.data?.find((branch) => branch.isCurrent) ?? null;
   const ahead = current?.ahead ?? 0;
@@ -737,6 +776,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
               target={target}
               refreshToken={refreshToken}
               currentBranch={current?.name ?? null}
+              // The panel's read answers the tab's first list; a refresh is a real read.
+              changesSeed={workingChanges.data}
               onBusy={setBusy}
               onChanged={refresh}
               onOpenFile={(filePath) => onOpenFile(filePath, filePath.split("/").pop() ?? filePath)}

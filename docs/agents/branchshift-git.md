@@ -105,6 +105,7 @@ host, the browser does it here.
 | Changed-file context menu: diff, file at revision, history, copy path/name, revert/cherry-pick selected changes | `FileContextMenu.tsx` | `components/git/log/CommitFileContextMenu.tsx`; diff/history open in the panel's file tabs | adapted |
 | Repo switching | `shared/components/RepoSwitcher.tsx` | `components/git/GitRepoSwitcher.tsx` over `/api/git/repos` | adapted |
 | Refresh on external git change | `gitWatcher.ts` → `gitStateChanged` | `/api/git/events` SSE + the in-process bus | ported |
+| Changed-file count on the view's way in (the strip button's badge) | — | `GitPanel` reads `getWorkingTreeChanges` for its own repository and reports it (`onChangesCountChange`) to `components/AppShell.tsx`; the tree's count is only the fallback, because `gitCwd` is not the file list's folder | adapted |
 
 ### Commit panel
 

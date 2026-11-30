@@ -16238,6 +16238,19 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   letter-spacing: 0.04em;
 }
 
+/* The switcher's second group: this checkout's worktrees above, the app's projects
+   below. Both are rows of plain names, so without a rule between them the menu reads
+   as one long list and the label says nothing — the separator is the app's hairline
+   token, the way every other menu group break in the app is drawn. */
+.git-repo-menu-section {
+  margin-top: 6px;
+  padding: 6px 8px 4px;
+  border-top: var(--hairline) solid var(--separator);
+  color: var(--text-muted);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.04em;
+}
+
 .git-repo-row {
   display: flex;
   align-items: center;
@@ -16290,6 +16303,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-items: center;
   gap: 2px;
   flex: 0 0 auto;
+}
+
+/* The header's tab row needs air from the repository chip on its left. At the row's
+   6px gap the active tab's plate sat hard against the chip's border and the two
+   controls read as one box; the chip is the view's repository and the tabs are what
+   to do with it, so they are separated. */
+.git-panel-header > .git-tabs {
+  margin-left: 10px;
 }
 
 .git-tab {
@@ -17765,6 +17786,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 @media (max-width: 640px) {
   .git-panel-header {
     flex-wrap: wrap;
+  }
+
+  /* The tabs wrap onto their own line, so the desktop's separation from the chip is
+     a stray indent here. */
+  .git-panel-header > .git-tabs {
+    margin-left: 0;
   }
 
   .git-repo-button {

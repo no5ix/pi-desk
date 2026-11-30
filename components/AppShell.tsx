@@ -446,7 +446,20 @@ export function AppShell() {
   useEffect(() => {
     setPref(APP_PREF_KEYS.fileTreeShowGenerated, fileTreeShowGenerated ? "1" : "0");
   }, [fileTreeShowGenerated]);
-  const [changesCount, setChangesCount] = useState(0);
+  /**
+   * The two numbers behind the Git button's badge.
+   *
+   * The file list reports the changed files of **its** folder; the Git view reports
+   * the changed files of **its own** repository (`gitCwd`). The panel's two folders
+   * are independent by design, so the tree's number is not the number the Git
+   * button may wear: the badge is the reason to open the view, and the view lists
+   * the files of the checkout it reads. The view's number wins as soon as it has
+   * read; the tree's is the fallback for a view that has never read, so the badge
+   * is never blank before the view's first answer lands.
+   */
+  const [treeChangesCount, setTreeChangesCount] = useState(0);
+  const [gitViewChangesCount, setGitViewChangesCount] = useState<number | null>(null);
+  const changesCount = gitViewChangesCount ?? treeChangesCount;
   const [changesCollapsed, setChangesCollapsed] = useState(true);
   const [sessionCatalog, setSessionCatalog] = useState<SessionInfo[]>([]);
   const [availableProjectRoots, setAvailableProjectRoots] = useState<string[]>([]);
@@ -1554,6 +1567,13 @@ export function AppShell() {
   // The Git view's folder, gated the same way. It is not `panelFolder`: the file list's
   // pick and the Git view's pick are separate gestures with separate answers.
   const gitFolder = gitListedCwd;
+  // A new repository is a new number. The view remounts on `gitFolder` (its key), and
+  // its first read lands a frame later: the count of the checkout it left is not a
+  // fact about this one, so the badge goes back to the file list's number until the
+  // view reports its own.
+  useEffect(() => {
+    setGitViewChangesCount(null);
+  }, [gitFolder]);
   // The Git view is **not** a tab of the bar: it is the strip's button, right after
   // the file list's toggle, and that button wears the count of changed files (the
   // number that decides opening the view). A view that opens from the tab row is
@@ -5821,6 +5841,7 @@ export function AppShell() {
                 fileHistoryPath={gitFileRequest?.kind === "history" ? gitFileRequest.path : null}
                 blameRequestPath={gitFileRequest?.kind === "blame" ? gitFileRequest.path : null}
                 onGitFileRequestDone={() => setGitFileRequest(null)}
+                onChangesCountChange={setGitViewChangesCount}
                 onAiMerge={handleAiMerge}
               />
             </div>
@@ -5943,11 +5964,11 @@ export function AppShell() {
                     <path d="m20 20-4-4" />
                   </svg>
                 </button>
-                {changesCount > 0 && (
+                {treeChangesCount > 0 && (
                   <button
                     type="button"
                     onClick={() => setChangesCollapsed((v) => !v)}
-                    title={translate("sidebar.changedFiles", { count: changesCount })}
+                    title={translate("sidebar.changedFiles", { count: treeChangesCount })}
                     aria-pressed={!changesCollapsed}
                     style={{
                       display: "flex", alignItems: "center", justifyContent: "center",
@@ -6036,7 +6057,7 @@ export function AppShell() {
                   onUploadBusyChange={setExplorerUploadBusy}
                   showHidden={fileTreeShowGenerated}
                   changesCollapsed={changesCollapsed}
-                  onChangesCountChange={setChangesCount}
+                  onChangesCountChange={setTreeChangesCount}
                   gitPanelOpen={gitPanelOpen}
                   onGitPanelOpenChange={(open) => {
                     // The tree's "Show Git Changes" opens the Git view through the one
