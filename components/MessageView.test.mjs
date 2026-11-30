@@ -747,3 +747,39 @@ test("a reply's model line keeps its time and names no model", () => {
   assert.match(line, /message-assistant-model-time/, "the clock stays");
   assert.doesNotMatch(line, /ukisai|Swift|IQ3_S/, "the provider and the model do not");
 });
+
+test("the two timestamps of a finished reply carry the full date, not only the clock", () => {
+  // A session read the next morning is a column of `05:40 AM` rows that belong to yesterday, and
+  // two replies nine hours apart in one day read identically. The model line above the report and
+  // the footer beside the turn's length are the two places the timestamp is the information, so
+  // both print the date with its year and the time.
+  const stamp = 1763000000000;
+  const html = renderMessage({
+    role: "assistant",
+    provider: "p",
+    model: "m",
+    timestamp: stamp,
+    content: [{ type: "text", text: "Done." }],
+  }, { showTimestamp: true, entryId: "e1", turnDurationMs: 61000 });
+  const year = new Date(stamp).toLocaleDateString("en", { year: "numeric" });
+  const month = new Date(stamp).toLocaleDateString("en", { month: "short" });
+  const day = new Date(stamp).toLocaleDateString("en", { day: "numeric" });
+
+  const at = html.indexOf("message-assistant-model");
+  const line = html.slice(at, html.indexOf("message-assistant-content"));
+  assert.ok(at > 0, "the model line is there");
+  for (const part of [month, day, year]) {
+    assert.ok(line.includes(part), `the line above the report carries ${part} (${line.slice(0, 160)})`);
+  }
+
+  const footer = html.match(/class="message-meta"[^>]*>([^<]*)</);
+  assert.ok(footer, "the footer carries a timestamp");
+  for (const part of [month, day, year]) {
+    assert.ok(footer[1].includes(part), `the footer stamp carries ${part} (${footer[1]})`);
+  }
+  assert.match(footer[1], /\d{1,2}:\d{2}/, `and the time, not only the date (${footer[1]})`);
+
+  // The turn's length keeps its compact shape: it is a duration, not a moment.
+  const duration = html.match(/class="message-turn-duration"[^>]*>([\s\S]*?)<\/span>/);
+  assert.ok(duration && !duration[1].includes(year), "the length stays compact (${duration?.[1]})");
+});

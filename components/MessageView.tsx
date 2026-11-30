@@ -321,6 +321,24 @@ function formatTime(ts?: number, locale?: string): string | null {
   return `${date} ${time}`;
 }
 
+/**
+ * The full stamp, in the app language: the date with its year, and the time.
+ *
+ * The two places a reply's timestamp *is* the information — the model line above the report, and
+ * the footer time beside the turn's length — answer one question: when did this run end. A bare
+ * `05:40 AM` cannot answer it. A session read the next morning is a column of times that belong
+ * to yesterday with nothing saying so, and the year matters too, because the transcript is read
+ * months later and the session files are never pruned. The compact `formatTime` stays for the
+ * rows where the time is decoration next to a label that already carries the day.
+ */
+function formatDateTime(ts?: number, locale?: string): string | null {
+  if (!ts) return null;
+  const d = new Date(ts);
+  const date = d.toLocaleDateString(locale ?? [], { year: "numeric", month: "short", day: "numeric" });
+  const time = d.toLocaleTimeString(locale ?? [], { hour: "2-digit", minute: "2-digit" });
+  return `${date}, ${time}`;
+}
+
 export function replaceUserMessageText(message: UserMessage, text: string): UserMessage {
   if (typeof message.content === "string") return { ...message, content: text };
 
@@ -764,11 +782,12 @@ function AssistantMessageView({
   expandLatestThinking?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const time = showTimestamp ? formatTime(message.timestamp, locale) : null;
+  const time = showTimestamp ? formatDateTime(message.timestamp, locale) : null;
   // The model line carries the reply's own time: the Process details card runs one
   // model line per reply, and a finished run with no times on them reads as one
-  // undated block. The footer keeps its own, sparser timestamp rules.
-  const modelTime = formatTime(message.timestamp, locale);
+  // undated block. Both this line and the footer carry the full date and time — the
+  // footer keeps no other date cue, and a turn read next week needs one.
+  const modelTime = formatDateTime(message.timestamp, locale);
   const blockItems = useMemo(() => (message.content ?? [])
     .map((block, originalIndex) => ({ block, originalIndex }))
     .filter(({ block }) => !isEmptyThinkingBlock(block, { isStreaming })), [message.content, isStreaming]);
