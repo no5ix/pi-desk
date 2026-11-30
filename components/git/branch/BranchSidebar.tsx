@@ -446,10 +446,13 @@ export function BranchSidebar({
       },
     ];
     if (row.holderPath && onOpenWorktree) {
+      // No hint. The row this menu belongs to already carries the branch's name, and the
+      // worktree's folder is the same word again in parentheses — a longer label, wider
+      // than the menu, that repeated the line above it. The path is in the row's own
+      // tooltip and in the switcher's list.
       items.splice(3, 0, {
         id: "open-worktree",
         label: t("git.openWorktree"),
-        hint: row.holderPath.split("/").pop(),
         onSelect: () => onOpenWorktree(row.holderPath!),
       });
     }
