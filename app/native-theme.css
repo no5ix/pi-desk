@@ -16856,7 +16856,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   top: 2px;
 }
 
-/* No rule under the branches header. The section header carries a bottom border as the
+/* The buttons after the field follow it down. The `+` belongs to the field — it opens a
+   branch from the tree the field is filtering — and the expand/collapse pair sits on the
+   same line at the column's edge, so a field riding 2px low with every plate centred
+   beside it split the row into two heights. All of the row's controls ride together. */
+.git-panel-section-header.is-search-row .git-icon-button {
+  position: relative;
+  top: 2px;
+} The section header carries a bottom border as the
    separation between a panel's header and its list, and the Log's header keeps it. In
    the branch column the row is the search field itself — the field's filled plate, the
    buttons and the tree's own LOCAL / REMOTE rows already say where the header ends — so
