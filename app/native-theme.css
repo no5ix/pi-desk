@@ -10039,6 +10039,7 @@ span.linenumber,
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  position: relative;
   padding: 2px 8px;
   filter: none;
 }
@@ -16719,18 +16720,22 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   border-bottom-right-radius: var(--radius-sm);
 }
 
-/* The border between two segments: one 1px line in the panel's own border ink, so a
-   three-glyph strip reads as three presses and not as one plate. It is a pseudo-element
-   on the leading edge of every segment but the first, inset from the strip's top and
-   bottom so it does not touch the rounded outside corners. A real border is the wrong
-   tool twice over: the glyph tabs are a fixed square (their width is the control
-   height), so a border would widen them, and the lit segment already spends its
-   box-shadow on the raised plate. */
-.git-tab + .git-tab::before {
+/* The border between two segments of a segmented strip: a full-height 1px line in the
+   themed border ink on the leading edge of every segment after the first, so the line
+   runs the whole height of the button and meets its top and bottom edges. Both strips
+   are flush rows (gap 0, every segment as tall as the row), so the line needs no inset
+   and meets nothing that is rounded.
+
+   A pseudo-element, not a real border: the glyph tabs are a fixed square (their width is
+   the control height) so a border would widen them, the lit segment already spends its
+   box-shadow on the raised plate, and a border would push a segment's label half a pixel
+   off its centre line. */
+.git-tabs > .git-tab + .git-tab::before,
+.file-viewer-mode-switch > .file-viewer-mode-button + .file-viewer-mode-button::before {
   content: "";
   position: absolute;
-  top: 4px;
-  bottom: 4px;
+  top: 0;
+  bottom: 0;
   left: 0;
   width: 1px;
   background: var(--border);
