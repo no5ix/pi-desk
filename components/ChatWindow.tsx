@@ -1125,16 +1125,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     setLoadingOlder(true);
     captureScrollAnchor(container);
     prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
-    void loadContext(sid, activeLeafId, oldestId)
-      .then((context) => {
-        // Keep the attempted cursor and timestamp when a request fails, goes stale,
-        // or makes no progress. The 1.2s cooldown then permits a genuine next user
-        // attempt without allowing a stream of wheel/scroll events to hammer a
-        // failing endpoint. A successful prepend changes historyCursor, so the next
-        // page has a different token and can be requested immediately.
-        void context;
-      })
-      .finally(() => {
+    // Keep the attempted cursor and timestamp when a request fails, goes stale,
+    // or makes no progress. The 1.2s cooldown then permits a genuine next user
+    // attempt without allowing a stream of wheel/scroll events to hammer a
+    // failing endpoint. A successful prepend changes historyCursor, so the next
+    // page has a different token and can be requested immediately.
+    void loadContext(sid, activeLeafId, oldestId).finally(() => {
         loadingOlderRef.current = false;
         setLoadingOlder(false);
       });
