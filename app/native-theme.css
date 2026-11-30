@@ -7358,6 +7358,16 @@ html.dark {
   user-select: none;
 }
 
+/* A reply that arrived as reasoning: the model wrote its report inside the thinking block and
+   ended with no text, so the answer is shown as the reply's prose (see `isReasoningOnlyReply`).
+   Only the notice line is styled here — the prose below is a normal markdown reply and keeps the
+   reply's own ink, spacing and code styling, so the report reads like a report. */
+.message-reasoning-answer-notice {
+  margin-bottom: 8px;
+  color: var(--text-muted);
+  font-size: var(--fs-micro);
+}
+
 /* The time a reply was made, next to the model that made it. The Process
    details card runs one model line per reply: with no time on the lines, a
    finished subagent's work reads as one undated block. */

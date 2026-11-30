@@ -123,6 +123,51 @@ export function hasAssistantAnswer(message: AssistantMessage): boolean {
   });
 }
 
+/**
+ * A reply that ended with its answer inside the reasoning: the model spent the turn on
+ * thinking, ended with `stopReason: "stop"`, and wrote no text and no image at all (measured in a
+ * real session: content `[{thinking}]`, the whole report inside it). Tool calls it made along the
+ * way stay steps.
+ *
+ * Read literally, `hasAssistantAnswer` says such a reply has no answer, and the app then
+ * hides the report twice over: the text the user came to read sits in a folded monospace
+ * reasoning card, and the turn is filed as process with nothing as its final answer. So a
+ * reasoning-only reply gets an answer — its last thinking block — and that block is shown
+ * as prose. The earlier reasoning of the same reply stays a card.
+ *
+ * Never true while the reply streams: the text can still land, and a report that flips
+ * between prose and a card mid-stream is worse than the card.
+ */
+export function isReasoningOnlyReply(message: AssistantMessage, options: DisplayOptions = {}): boolean {
+  if (options.isStreaming) return false;
+  // Only a reply that ENDED the turn is a report. A step of a turn (`stopReason: "toolUse"`) that
+  // carries reasoning and no text is normal — its reasoning is reasoning — and an error reply shows
+  // the error, while a reply cut off by the output limit shows the truncation notice with its steps
+  // left open (the text written before the last tool call has to stay visible, #906).
+  if (message.stopReason !== "stop") return false;
+  const blocks = getDisplayableAssistantBlocks(message, options);
+  let thinking = 0;
+  for (const block of blocks) {
+    if (block.type === "text") return false;
+    if (block.type === "image") return false;
+    if (block.type === "thinking") thinking += 1;
+  }
+  // The tool calls it made along the way stay steps: what makes this a report is that the turn ended
+  // with no text of its own, and the writing it did do is inside the reasoning.
+  return thinking > 0;
+}
+
+/** The block that carries a reasoning-only reply's answer: its last thinking block. -1 when
+ *  the reply is not reasoning-only (the caller passes the displayable blocks). */
+export function reasoningAnswerIndex(
+  blocks: AssistantContentBlock[],
+  message: AssistantMessage,
+  options: DisplayOptions = {},
+): number {
+  if (!isReasoningOnlyReply(message, options)) return -1;
+  return blocks.findLastIndex((block) => block.type === "thinking");
+}
+
 function isFinalAnswerBlock(block: AssistantContentBlock): boolean {
   return block.type === "text" || block.type === "image";
 }
@@ -132,7 +177,10 @@ export function splitFinalAssistantBlocks(
   options: DisplayOptions = {},
 ): { answerBlocks: AssistantContentBlock[]; processBlocks: AssistantContentBlock[] } {
   const blocks = getDisplayableAssistantBlocks(message, options);
-  const lastProcessIndex = blocks.findLastIndex((block) => !isFinalAnswerBlock(block));
+  // A reasoning-only reply's last thinking block is its answer: the turn ends on it, and the
+  // Process details group sits above it, the way the group sits above a text report.
+  const answerAt = reasoningAnswerIndex(blocks, message, options);
+  const lastProcessIndex = blocks.findLastIndex((block, index) => index !== answerAt && !isFinalAnswerBlock(block));
   if (lastProcessIndex === -1) {
     return { answerBlocks: blocks, processBlocks: [] };
   }
@@ -153,6 +201,9 @@ export function countToolCallBlocks(blocks: AssistantContentBlock[]): number {
  * last tool call sits in them and would be hidden (#906).
  */
 export function collapsesProcessDetails(answer: AssistantMessage | null): boolean {
+  // A reasoning-only reply is a report: the answer is its reasoning, shown as prose, so the
+  // turn's steps collapse above it like they do above a written answer.
+  if (answer && isReasoningOnlyReply(answer)) return true;
   return (answer?.content ?? []).some((block) => (
     block.type === "image" || (block.type === "text" && block.text.trim().length > 0)
   ));

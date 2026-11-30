@@ -45,7 +45,10 @@ test("the last thinking block of the newest reply is the one that opens", async 
     "the newest thinking of the reply, not the first");
   assert.match(view, /expandByDefault=\{expandLatestThinking && orderIndex === lastThinkingOrderIndex\} latestReply=\{expandLatestThinking\}/,
     "one block is the newest; the whole reply is the newest, and the switch reads the second");
-  assert.match(view, /if \(block\.type === "thinking"\) \{\s*return <ThinkingBlock[\s\S]*?expandByDefault=\{expandByDefault\} latestReply=\{latestReply\}/);
+  // The card is handed both props. The pattern allows a branch before the card: a reply whose only
+  // content is reasoning answers with prose first (ReasoningAnswerBlock), and its card stays the
+  // same card for every other thinking block.
+  assert.match(view, /if \(block\.type === "thinking"\) \{[\s\S]*?return <ThinkingBlock[\s\S]*?expandByDefault=\{expandByDefault\} latestReply=\{latestReply\}/);
   // The owner decides which reply is the newest, and yields to a live reply.
   assert.match(chat, /expandLatestThinking=\{!streamState\.isStreaming && idx === lastAssistantIndex\}/);
   assert.match(chat, /<MessageView message=\{streamState\.streamingMessage[\s\S]*?expandLatestThinking \/>/,

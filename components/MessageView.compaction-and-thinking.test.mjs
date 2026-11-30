@@ -65,3 +65,32 @@ test("every locale can open and close the compaction summary", () => {
     assert.ok(messages["chat.collapseCompaction"], `${locale} has chat.collapseCompaction`);
   }
 });
+
+test("a reply that arrived as reasoning is shown as the report, not as a thinking card", () => {
+  // The props type is a multi-line literal, so a lazy `\n}` match stops at its closing brace.
+  // Take the function from its name to the next top-level one.
+  const reasoningStart = messageView.indexOf("function ReasoningAnswerBlock(");
+  assert.ok(reasoningStart >= 0, "the reasoning-only reply has its own renderer");
+  const reasoning = messageView.slice(reasoningStart, messageView.indexOf("\nfunction ", reasoningStart + 10));
+  assert.match(reasoning, /SafeMarkdownBody[^>]*artifacts>\{block\.thinking\}/,
+    "the reasoning is rendered as the reply's markdown prose, artifacts and file links included");
+  assert.match(reasoning, /t\("chat\.replyArrivedAsReasoning"\)/,
+    "one muted line says the answer arrived as reasoning, so the report is not passed off as a normal reply");
+
+  assert.match(messageView, /answerFromReasoning=\{reasoningAnswer && orderIndex === lastThinkingOrderIndex\}/,
+    "only the newest reasoning of the reply is the answer; the reasoning before it stays a card");
+  const blockView = messageView.match(/function BlockView\([\s\S]*?\n\}/)[0];
+  assert.match(blockView, /if \(block\.type === "thinking"\) \{[\s\S]*if \(answerFromReasoning\) \{[\s\S]*<ReasoningAnswerBlock/,
+    "the thinking branch answers with prose before it reaches the card");
+
+  assert.match(css, /\.message-reasoning-answer-notice \{[^}]*color: var\(--text-muted\)/,
+    "the notice is the app's muted ink at the caption size, not a bespoke color");
+  assert.ok(!/\.message-reasoning-answer \{/.test(css),
+    "the prose is styled as a normal reply: the wrapper carries no rule of its own");
+
+  for (const locale of getSupportedLocales()) {
+    const messages = getLocalePlugin(locale).messages;
+    assert.ok(String(messages["chat.replyArrivedAsReasoning"] ?? "").length > 10,
+      `${locale} says it too, in its own words`);
+  }
+});

@@ -18,7 +18,7 @@ import { isBackgroundTaskNotification } from "@/lib/background-tasks/notificatio
 import { ClockIcon } from "./ClockIcon";
 import { ProcessDetailsContext } from "./process-details-context";
 import { MessageBranchAction } from "./message-branch-action";
-import { getAssistantErrorMessage, getThinkingPreview, hasAssistantAnswer, isAssistantTruncated, isEmptyThinkingBlock } from "@/lib/message-display";
+import { getAssistantErrorMessage, getThinkingPreview, hasAssistantAnswer, isAssistantTruncated, isEmptyThinkingBlock, isReasoningOnlyReply } from "@/lib/message-display";
 import { fillContentGaps } from "@/lib/assistant-content";
 import { isThinkingLevelRefusal, refusalAllowedValues } from "@/lib/thinking-level-error";
 import { diffGapLabel, parseUnifiedPatch, type SplitDiffCell, type SplitDiffFile } from "@/lib/patch";
@@ -786,6 +786,12 @@ function AssistantMessageView({
   const refusedAllowed = levelRefused ? refusalAllowedValues(providerError) : [];
   const truncated = isAssistantTruncated(message, { isStreaming });
   const unansweredTruncation = truncated && !hasAssistantAnswer(message);
+  const reasoningAnswer = isReasoningOnlyReply(message, { isStreaming });
+  // The turn ended on its reasoning: the model wrote the whole report inside a thinking block
+  // and produced no text (a real reply, measured: content `[{thinking}]`). The answer is that
+  // reasoning, so the newest block of the reply is shown as prose with one line that names what
+  // happened; the reasoning before it stays a card. `splitFinalAssistantBlocks` ends the turn on
+  // the same block, so the report is not folded into the turn's Process details either.
   const [copied, setCopied] = useState(false);
   // A finished, saved reply has an entry to branch from; the streaming tail has none
   // (its entry is not on disk, and forking it would copy a half answer). The caller hands
@@ -966,7 +972,7 @@ function AssistantMessageView({
 
       <div className="message-assistant-content" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {blockItems.map(({ block, originalIndex }, orderIndex) => (
-          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} searchTarget={block === searchBlock} toolResults={toolResults} isStreaming={isStreaming} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} cwd={cwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} expandByDefault={expandLatestThinking && orderIndex === lastThinkingOrderIndex} latestReply={expandLatestThinking} />
+          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} searchTarget={block === searchBlock} toolResults={toolResults} isStreaming={isStreaming} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} cwd={cwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} expandByDefault={expandLatestThinking && orderIndex === lastThinkingOrderIndex} latestReply={expandLatestThinking} answerFromReasoning={reasoningAnswer && orderIndex === lastThinkingOrderIndex} />
         ))}
       </div>
 
@@ -1131,11 +1137,25 @@ function AssistantMessageView({
   );
 }
 
-function BlockView({ block, searchTarget, toolResults, isStreaming, streamingDuration, toolCallDurations, cwd, onOpenFile, onOpenSession, sessionId, entryId, blockIndex, expandByDefault, latestReply }: { block: AssistantContentBlock; searchTarget?: boolean; toolResults?: Map<string, ToolResultMessage>; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; cwd?: string; onOpenFile?: (filePath: string, page?: number) => void; onOpenSession?: (sessionId: string) => void; sessionId?: string; entryId?: string; blockIndex: number; expandByDefault?: boolean; latestReply?: boolean }) {
+function BlockView({ block, searchTarget, toolResults, isStreaming, streamingDuration, toolCallDurations, cwd, onOpenFile, onOpenSession, sessionId, entryId, blockIndex, expandByDefault, latestReply, answerFromReasoning }: { block: AssistantContentBlock; searchTarget?: boolean; toolResults?: Map<string, ToolResultMessage>; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; cwd?: string; onOpenFile?: (filePath: string, page?: number) => void; onOpenSession?: (sessionId: string) => void; sessionId?: string; entryId?: string; blockIndex: number; expandByDefault?: boolean; latestReply?: boolean; answerFromReasoning?: boolean }) {
   if (block.type === "text") {
     return <div data-message-text data-search-target={searchTarget || undefined}><TextBlock block={block as TextContent} isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} /></div>;
   }
   if (block.type === "thinking") {
+    if (answerFromReasoning) {
+      // The report is in here. A folded monospace card is where the model's reasoning lives, and
+      // putting the answer in it hides the text the user opened the session to read, so this block
+      // renders as the reply's prose — with one line that says why it reads like that.
+      return (
+        <ReasoningAnswerBlock
+          block={block as ThinkingContent}
+          isStreaming={isStreaming}
+          cwd={cwd}
+          onOpenFile={onOpenFile}
+          searchTarget={searchTarget}
+        />
+      );
+    }
     return <ThinkingBlock block={block as ThinkingContent} duration={streamingDuration} sessionId={sessionId} entryId={entryId} blockIndex={blockIndex} expandByDefault={expandByDefault} latestReply={latestReply} />;
   }
   if (block.type === "toolCall") {
@@ -1152,6 +1172,30 @@ function BlockView({ block, searchTarget, toolResults, isStreaming, streamingDur
 
 function TextBlock({ block, isStreaming, cwd, onOpenFile }: { block: TextContent; isStreaming?: boolean; cwd?: string; onOpenFile?: (filePath: string, page?: number) => void }) {
   return <SafeMarkdownBody isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} artifacts>{block.text}</SafeMarkdownBody>;
+}
+
+/**
+ * A reasoning-only reply's answer, rendered as the reply's prose.
+ *
+ * The reply has no text block: the model wrote its report inside the reasoning. The text is
+ * shown as markdown — headings, lists and code fences are what the report is made of — under one
+ * muted line that names the situation, because a reply that reads like a report and arrived like
+ * reasoning should say so rather than look like a normal answer with the reasoning switched on.
+ */
+function ReasoningAnswerBlock({ block, isStreaming, cwd, onOpenFile, searchTarget }: {
+  block: ThinkingContent;
+  isStreaming?: boolean;
+  cwd?: string;
+  onOpenFile?: (filePath: string, page?: number) => void;
+  searchTarget?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="message-reasoning-answer" data-message-text data-search-target={searchTarget || undefined}>
+      <div className="message-reasoning-answer-notice">{t("chat.replyArrivedAsReasoning")}</div>
+      <SafeMarkdownBody isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} artifacts>{block.thinking}</SafeMarkdownBody>
+    </div>
+  );
 }
 
 export function ThinkingBlock({ block, duration, sessionId, entryId, blockIndex, expandByDefault = false, latestReply = false }: {
