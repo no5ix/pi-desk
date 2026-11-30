@@ -11,7 +11,7 @@ test("opening a session with a deleted cwd does not start a Pi runtime", () => {
   assert.ok(start > guard, "runtime startup happens only after the cwd guard");
   assert.match(source, /readSessionHeader\(filePath\)\?\.cwd/);
   assert.match(source, /type: "startup_error"/);
-  assert.match(source, /Content-Type": "text\\/event-stream"/);
+  assert.ok(source.includes("\"Content-Type\": \"text/event-stream\""));
 });
 
 test("an already-live session keeps its event stream even if its cwd was later removed", () => {
