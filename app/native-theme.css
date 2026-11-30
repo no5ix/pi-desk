@@ -16847,6 +16847,13 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-panel-section-header.is-search-row .git-search-input {
   flex: 1 1 auto;
   min-width: 0;
+  /* The field rides 2px below the row's centre line. Centred, its top edge met the row's
+     top and the text sat under the header's own height, while the buttons beside it —
+     plates of the same height — read as centred. A relative shift moves the paint only:
+     the row's box and the buttons' positions are untouched, and at 2px the field's own
+     box still ends on the row's edge, so nothing is clipped. */
+  position: relative;
+  top: 2px;
 }
 
 /* No rule under the branches header. The section header carries a bottom border as the
