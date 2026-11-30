@@ -1088,7 +1088,40 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return null;
       }
     } catch (e) {
-      if (isCurrent()) setError(String(e));
+      // The full session endpoint also assembles project/tree metadata. A removed
+      // workspace must never make that ancillary work the single point of failure
+      // for reading the transcript. Retry the history-only endpoint, which reads
+      // the same persisted session entries without resolving project metadata.
+      if (isCurrent()) {
+        try {
+          const historyParams = new URLSearchParams({
+            deferThinking: "1",
+            deferMedia: "1",
+            wholeTurns: "1",
+          });
+          const historyRes = await fetchWithRetry(
+            `/api/sessions/${encodeURIComponent(sid)}/context?${historyParams}`,
+            { shouldRetry: isCurrent },
+          );
+          if (!historyRes.ok) throw new Error(`HTTP ${historyRes.status}`);
+          const historyData = await historyRes.json() as { context: SessionData["context"] };
+          if (!isCurrent()) return null;
+          // This is a read-only fallback: show the complete available transcript
+          // while leaving project/tree/runtime metadata empty. The missing-folder
+          // notice independently prevents starting a task in the unavailable cwd.
+          setData(null);
+          setActiveLeafId(null);
+          setMessages(historyData.context.messages ?? []);
+          setEntryIds(historyData.context.entryIds ?? []);
+          setHistoryCursor(historyData.context.oldestEntryId ?? null);
+          setHasEarlierMessages(Boolean(historyData.context.hasMore));
+          setError(null);
+          messagesLoaded = true;
+          return null;
+        } catch (historyError) {
+          if (isCurrent()) setError(`${String(e)}; history fallback failed: ${String(historyError)}`);
+        }
+      }
       return "error";
     } finally {
       if (showLoading && !messagesLoaded && isCurrent()) setLoading(false);

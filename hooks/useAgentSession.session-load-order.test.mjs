@@ -48,3 +48,12 @@ test("the fast paths that keep the view stable stay intact", () => {
     "a newer branch/context request invalidates an older page without cross-cancelling concurrent reads");
   assert.match(source, /if \(d\.wrapperRebuilt\) \{/, "the disk-ahead wrapper rebuild keeps closing and reopening the stream");
 });
+
+
+test("initial session load falls back to the history-only endpoint when project metadata loading fails", () => {
+  assert.match(source, /history-only endpoint[\s\S]*?\/api\/sessions\/\$\{encodeURIComponent\(sid\)\}\/context/);
+  assert.match(source, /setMessages\(historyData\.context\.messages \?\? \[\]\)/);
+  assert.match(source, /setHistoryCursor\(historyData\.context\.oldestEntryId \?\? null\)/);
+  assert.match(source, /setHasEarlierMessages\(Boolean\(historyData\.context\.hasMore\)\)/);
+  assert.match(source, /setData\(null\);[\s\S]*?setError\(null\);/);
+});
