@@ -27,6 +27,25 @@ export function assignMessageKeys(
 ): string[] {
   const keys: string[] = [];
   const nextPending = new Map<number, { key: string; role: string }>();
+  // A key is a React key, so one pass may never print the same one twice. The alias map
+  // makes that possible: a transcript entry that reaches the client at two positions (a
+  // duplicated row, a window that grew over rows it already held) resolves to the same
+  // handed-over `local-N` at both, and React drops one of the two rows with "Encountered
+  // two children with the same key". The suffix is the occurrence count, so the key is
+  // unique inside the pass and stays the same across passes.
+  const seen = new Map<string, number>();
+  const uniqueKey = (base: string): string => {
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return count === 1 ? base : `${base}#${count}`;
+  };
+  const mintKey = (): string => {
+    // `nextLocal` only moves forward, so a minted key is new to this run; the loop covers
+    // an alias that already carries the `local-N` shape.
+    let key = `local-${tracker.nextLocal++}`;
+    while (seen.has(key)) key = `local-${tracker.nextLocal++}`;
+    return key;
+  };
   messages.forEach((message, idx) => {
     const previous = tracker.pending.get(idx);
     const inherited = previous && previous.role === message.role ? previous.key : undefined;
@@ -35,10 +54,12 @@ export function assignMessageKeys(
       // Each local key is handed over once: the position leaves `pending`
       // below, so no other entry id can inherit it.
       if (inherited && !tracker.aliases.has(entryId)) tracker.aliases.set(entryId, inherited);
-      keys.push(tracker.aliases.get(entryId) ?? entryId);
+      keys.push(uniqueKey(tracker.aliases.get(entryId) ?? entryId));
       return;
     }
-    const key = inherited ?? `local-${tracker.nextLocal++}`;
+    // A key already printed in this pass is not inherited a second time: that position
+    // mints its own, so the first row keeps the identity and the duplicate gets its own.
+    const key = uniqueKey(inherited && !seen.has(inherited) ? inherited : mintKey());
     nextPending.set(idx, { key, role: message.role });
     keys.push(key);
   });
