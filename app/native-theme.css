@@ -16857,6 +16857,15 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-height: 20px;
 }
 
+/* No rule under the branches header. The section header carries a bottom border as the
+   separation between a panel's header and its list, and the Log's header keeps it. In
+   the branch column the row is the search field itself — the field's filled plate, the
+   buttons and the tree's own LOCAL / REMOTE rows already say where the header ends — so
+   the line drew a second boundary straight under a row that was already a box. */
+.git-branch-sidebar .git-panel-section-header {
+  border-bottom: none;
+}
+
 /* The title is the row's flexible part. The count and the buttons are controls of the
    header's own height: a squeezed title costs one ellipsis, a squeezed button costs a
    control that leaves the panel. */
@@ -16945,6 +16954,15 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
      rule of its own, so 4px here), 5px below, and the same 20px field. The two rows
      then read as one band, and the lists under them start at one height. */
   padding: 4px 8px 5px;
+}
+
+/* No rule of its own under the Commits header. The section header's bottom border is
+   the separation from a list; under this header sits the filter row, and that row
+   carries its own top rule. Two 1px lines touching made a heavy double seam between the
+   title and its fields, so the header keeps no border and the filter row's rule is the
+   one line. */
+.git-log-panel > .git-panel-section-header {
+  border-bottom: none;
 }
 
 /* The filter row is the header's second line: a rule above it keeps the two
