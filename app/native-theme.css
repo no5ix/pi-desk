@@ -848,13 +848,14 @@
   }
 }
 
-/* Upstream .file-panel-expand-button — borderless 28px icon button. */
+/* Upstream .file-panel-expand-button — borderless icon button, square on the strip's
+   control token (28px outside the strip, 26px inside it) and the strip's own corner. */
 .file-panel-expand-button {
-  width: 28px;
+  width: var(--control-h-md);
   height: var(--control-h-md);
   background: transparent;
   border-left: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--strip-control-radius, var(--radius-md));
   color: var(--text-muted);
   transition: color var(--dur-fast) var(--ease-native), background var(--dur-fast) var(--ease-native);
 }
@@ -1882,8 +1883,9 @@ html.dark .conversation-navigator-preview {
 
 /* Compact local-file workbench: one chrome row, one chip language.
 
-   Everything in the right panel's header row is a 28px-tall chip with a 7px
-   radius, the same shape as the topbar chips and .sidebar-chrome-button:
+   Everything in the right panel's header row is a square chip with a small corner —
+   the row's own `--control-h-md` and `--strip-control-radius` below — the same shape
+   for the tabs and for the row's buttons:
    --bg-hover while hovered, --bg-selected while pinned on. The strip keeps the
    topbar's background so the row reads as one bar whether the panel is open or
    closed.
@@ -1895,9 +1897,14 @@ html.dark .conversation-navigator-preview {
 /* The row is 80% of the 48px band it used to be, and the row's own control token
    moves with it: the tabs, the `+` and the view toggles all read `--control-h-md`, so
    the pair is set here and every control in the strip fits the shorter band on its own.
-   A thumb keeps the tall strip and its 36px buttons (see the `pointer: coarse` rules). */
+   The strip's own radius sits beside the token: the row's controls are squares with a
+   plate, and an 8px corner on a 26px box reads as a pill — `--strip-control-radius` is
+   that corner, and the tabs, the `+`, the view toggles and the expand control all take
+   it, so the row keeps one shape. A thumb keeps the tall strip and its 36px buttons
+   (see the `pointer: coarse` rules). */
 .right-panel-tab-strip {
-  --control-h-md: 22px;
+  --control-h-md: 26px;
+  --strip-control-radius: 5px;
   display: flex;
   height: 38px;
   min-height: 38px;
@@ -1994,14 +2001,14 @@ html.dark .conversation-navigator-preview {
   position: relative;
   display: flex;
   flex: 0 0 auto;
-  min-width: 148px;
-  max-width: min(280px, 34vw);
+  min-width: 124px;
+  max-width: min(228px, 32vw);
   height: var(--control-h-md);
   padding: 0 6px 0 10px;
   align-items: center;
   gap: 7px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--strip-control-radius, var(--radius-md));
   background: transparent;
   color: var(--text-muted);
   cursor: default;
@@ -2169,9 +2176,9 @@ html.dark .conversation-navigator-preview {
   padding: 0;
   align-items: center;
   justify-content: center;
-  flex: 0 0 28px;
+  flex: 0 0 var(--control-h-md);
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--strip-control-radius, var(--radius-md));
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -2185,7 +2192,8 @@ html.dark .conversation-navigator-preview {
 
 /* A glyph, a plate on hover, nothing outlined: the strip's toggles wore a hairline
    plate of their own next to the Git view's bordered controls, and the row read as a
-   row of boxes. The plate is the background the tabs use. */
+   row of boxes. The plate is the background the tabs use, and the plate's corner is the
+   strip's own radius, so a toggle and the tab beside it are the same shape. */
 .file-workbench-icon-button {
   display: inline-flex;
   width: var(--control-h-md);
@@ -2194,7 +2202,7 @@ html.dark .conversation-navigator-preview {
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--strip-control-radius, var(--radius-md));
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
