@@ -2827,7 +2827,7 @@ function TextFileViewer({
                   title={wrapLines ? t("i18n.disableWrap") : t("i18n.enableWrap")}
                   aria-label={wrapLines ? t("i18n.disableWrap") : t("i18n.enableWrap")}
                   aria-pressed={wrapLines}
-                  className="file-viewer-icon-button"
+                  className="file-viewer-icon-button file-viewer-wrap-toggle"
                   style={{
                     background: wrapLines ? "var(--bg-selected)" : "transparent",
                     color: wrapLines ? "var(--text)" : "var(--text-muted)",

@@ -10337,7 +10337,9 @@ span.linenumber,
 
 /* The corners go the other way from the scale: a 24px chip in a 28px row is closer to a
    square than the app's default 8px radius reads at 20px, and the row's own edges are
-   4px away. One step down on the icon chips, tighter still on the outline's glyph. */
+   4px away. One step down on the icon chips, tighter still on the row's view switches —
+   the outline's glyph and the word wrap's, which sit side by side and read as one pair
+   only while their corners match. */
 .file-viewer-toolbar .file-viewer-icon-button,
 .file-viewer-toolbar .file-viewer-document-menu,
 .artifact-panel-toolbar .file-viewer-icon-button,
@@ -10345,7 +10347,8 @@ span.linenumber,
   border-radius: var(--radius-sm);
 }
 
-.file-viewer-toolbar .file-viewer-toc-toggle {
+.file-viewer-toolbar .file-viewer-toc-toggle,
+.file-viewer-toolbar .file-viewer-wrap-toggle {
   border-radius: var(--radius-xs);
 }
 
