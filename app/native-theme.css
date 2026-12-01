@@ -9217,8 +9217,11 @@ html.dark {
   color: var(--text);
 }
 
+/* A press is not a squeeze. These are tabs in a fixed strip: scaling one on mousedown
+   shrank the word inside a row that never moves, so the label twitched at every click.
+   The press answers in ink, the way the panel's other controls do. */
 .file-viewer-mode-button:active {
-  transform: scale(0.96);
+  color: var(--text);
 }
 
 
