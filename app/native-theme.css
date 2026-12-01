@@ -4997,6 +4997,18 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   --segment-gap: var(--choice-row-gap);
   --segment-radius: calc(var(--choice-row-radius) + var(--segment-inset));
   --segment-selected: var(--surface-elevated);
+  /* A strip's plate at rest and under the pointer is the row's ink mixed at a **strength**,
+     so one pair of numbers sizes every strip in the app: the file header's tabs, the Git
+     view's `Log` / `Commit`, the file list's `Names` / `Content` and the deeper `Content`
+     segment. The light theme takes the strong pair: its panel is a near-white `#f0f0f1`,
+     and the 7% that reads as a plate over a dark page lands ~15 levels under that panel on
+     paper, which the eye never finds. `html.dark` keeps the shallow pair, because over a
+     near-black page 13% of light ink is a lit box that outshines the raised
+     `--segment-selected` the strip is supposed to sit under. */
+  --tab-plate-strength: 13%;
+  --tab-plate-strength-hover: 19%;
+  --tab-plate-strength-deep: 17%;
+  --tab-plate-strength-deep-hover: 23%;
   /* The border between two segments of a flush strip: the seam is the row's own
      hairline ink, `--separator` — the same line the strip meets at its top edge (the
      tab strip's divider, the file header's bottom border). A strip of Source /
@@ -5024,6 +5036,13 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 
 html.dark {
   --segment-selected: color-mix(in srgb, var(--surface-elevated) 90%, white);
+  /* The shallow plate: `--text` is light here, so these strengths are what keep a tab at
+     rest **under** the raised `--segment-selected` (mixed at 13% the rest plate would
+     outshine the lit one and the strip would invert). */
+  --tab-plate-strength: 7%;
+  --tab-plate-strength-hover: 13%;
+  --tab-plate-strength-deep: 11%;
+  --tab-plate-strength-deep-hover: 16%;
   /* Deeper than the light theme's: the plates here are 7% white over a near-black page,
      so a light line reads as a lit seam and a black one is the deep gray the strip wants. */
   --segment-seam: rgba(0, 0, 0, 0.55);
@@ -10388,8 +10407,8 @@ span.linenumber,
      on, so a surface plate painted a hole in the strip for every tab that is not the
      one — the dark band before the active tab read as a gap the strip had opened, and
      the reader counted a space where there is only a tab at rest. */
-  --tab-plate: color-mix(in srgb, var(--text) 7%, transparent);
-  --tab-plate-hover: color-mix(in srgb, var(--text) 13%, transparent);
+  --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
   gap: 0;
   /* The strip is the row: as tall as the header, no box of its own, nothing clipped.
      upstream sized this switch as a 24px box with its own border, radius and
@@ -16959,8 +16978,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    in the file header's strip, so a row of words and a row of glyphs carry the same plate
    without one rule owing its geometry to the other. */
 .git-tabs {
-  --tab-plate: color-mix(in srgb, var(--text) 7%, transparent);
-  --tab-plate-hover: color-mix(in srgb, var(--text) 13%, transparent);
+  --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
   display: flex;
   align-items: center;
   align-self: center;
@@ -20269,8 +20288,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 /* The strip is the section's first row now: the search that is on rides under it, so the
    switch takes no top margin of its own. */
 .file-search-mode {
-  --tab-plate: color-mix(in srgb, var(--text) 7%, transparent);
-  --tab-plate-hover: color-mix(in srgb, var(--text) 13%, transparent);
+  --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
   display: flex;
   align-items: center;
   gap: 0;
@@ -20338,10 +20357,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    and arrives with switches, file filters and a replace row of its own. Its plate at rest
    (and under the pointer) sits a step deeper than the strip's, so the segment with more
    under it is the darker one before anything is clicked. The lit state stays one rule for
-   both: the raised plate is the switch's answer, not a mode's. */
+   both: the raised plate is the switch's answer, not a mode's. The strength is the
+   palette's deep pair, so the gap between the two segments is the same size in every
+   theme. */
 .file-search-mode-content {
-  --tab-plate: color-mix(in srgb, var(--text) 11%, transparent);
-  --tab-plate-hover: color-mix(in srgb, var(--text) 16%, transparent);
+  --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength-deep), transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-deep-hover), transparent);
 }
 
 .file-search-content {

@@ -185,11 +185,17 @@ same control in the same slot read as two controls.
 
 The
 strip's two outside corners round (`--radius-sm`, Names leading, Content trailing) and
-the seam between the segments stays square. `Content`'s plate is a step **deeper** than
-`Names`' at rest (`--tab-plate` at 11% of `--text`, against the strip's 7%, and 16%
-under the pointer): the mode that walks the workspace and brings switches, filters and a
-replace row reads as the heavier segment before anything is clicked, while the lit state
-stays one rule for both (`.file-search-mode-content` overrides only the two plate vars). None of the three fields — names, "Search
+the seam between the segments stays square. The plates mix `--text` at the palette's
+strengths (`--tab-plate-strength`, `-hover`, `-deep`, `-deep-hover`: **13 / 19 / 17 / 23%**
+in the light theme, **7 / 13 / 11 / 16%** in `html.dark`), so every segment strip in the app
+— the file header's tabs, the Git view's `Log` / `Commit`, this strip — deepens together with
+the page it sits on. The light theme needs the strong pair because a near-white panel hides
+a 7% film; the dark theme keeps the shallow one because 13% of light ink over near-black is
+a lit box that outshines the raised `--segment-selected` and inverts the strip.
+`Content`'s plate is the **deep** pair, a step under `Names`' at rest: the mode that walks
+the workspace and brings switches, filters and a replace row reads as the heavier segment
+before anything is clicked, while the lit state stays one rule for both
+(`.file-search-mode-content` overrides only the two plate vars). None of the three fields — names, "Search
 in files", "Replace with" — takes a line on focus: `--accent` is near-white in the dark
 theme, so the `inset` ring they used to draw was a white border on the box the user is
 typing into. It opens from the panel strip's magnifier, from a folder row's
