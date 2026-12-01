@@ -8077,6 +8077,14 @@ html.dark {
   gap: 6px;
 }
 .markdown-code-action {
+  /* The control's content is a glyph (2026-12, the code header's two buttons) or a word (a
+     preview's Source/Preview toggle, a formula's Copy), so the box centres whatever it is
+     given and keeps one line height for both. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 20px;
   border: 0;
   border-radius: var(--radius-sm);
   padding: 2px 7px;
@@ -8086,6 +8094,16 @@ html.dark {
   font: inherit;
   font-size: var(--fs-caption);
   line-height: 1.25;
+}
+/* A glyph's control is a square, not a word-shaped pill: the code header's wrap and copy
+   are the same 20px box, so the strip reads as two marks and not two chips. */
+.markdown-code-action:has(> svg) {
+  width: 20px;
+  padding: 0;
+}
+.markdown-code-action > svg {
+  display: block;
+  flex: 0 0 auto;
 }
 .markdown-code-action:hover:not(:disabled) {
   color: var(--text);

@@ -309,6 +309,7 @@ scripts/build-ayu-monokai.mjs             the generator
 vendor/ayu-monokai/Ayu Monokai-color-theme.json  the vendored theme (license: public/THIRD_PARTY_NOTICES.txt)
 components/FileViewer.tsx                 CodeReadView picks the Markdown sheet; the diff rows paint by class
 components/MermaidBlock.tsx               CodeBlock, the fenced block in chat and the preview
+components/CodeBlockIcons.tsx             the fence header's glyphs: wrap, the copy, the copy's check
 components/CodeEditor.tsx                the Edit view's heading decorations
 lib/editor/markdown-headings.ts           the heading levels, read from the text
 lib/ayu-palette.test.mjs                  the palette as a system
@@ -317,4 +318,5 @@ components/code-editor-language-loading.test.mjs  every language the editor colo
 lib/editor/markdown-headings.test.mjs     the ladder's reader
 e2e/markdown-editor-ink.mjs / .fixture.jsx  the ladder and inline code, painted
 e2e/ayu-theme.mjs / e2e/ayu-theme.fixture.jsx  the palette as a picture
+e2e/code-header-icons.mjs / .fixture.jsx  the fence header's two glyphs and the copy's second
 ```

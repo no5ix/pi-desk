@@ -8,6 +8,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { copyText } from "@/lib/clipboard";
 import { isImeComposing } from "@/lib/ime";
 import { chatScrollRoot, useNearViewport } from "@/hooks/useNearViewport";
+import { CheckIcon, CopyIcon, WrapIcon } from "@/components/CodeBlockIcons";
 
 interface MermaidBlockProps {
   code: string;
@@ -347,6 +348,8 @@ function MermaidZoomDialog({ svg, onClose }: { svg: string; onClose: () => void 
 export const CODE_FOLD_LINES = 30;
 /** A one- or two-line snippet (a command, a path) reads better without a gutter. */
 export const CODE_LINE_NUMBER_MIN_LINES = 3;
+/** How long a copy's check mark stays in place of the copy glyph (2026-12: one second). */
+export const COPY_FEEDBACK_MS = 1000;
 
 export function codeLineCount(code: string): number {
   return code.replace(/\n$/, "").split("\n").length;
@@ -370,6 +373,7 @@ interface CodeBlockProps {
 export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isStreaming }: CodeBlockProps) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
   // Long lines wrap by default, as pi's TUI shows them (C10, upstream #1369).
   const [wrap, setWrap] = useState(true);
   const [expanded, setExpanded] = useState(false);
@@ -382,10 +386,21 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   // source, so one thing does not have two readings in the app.
   const fenceTheme = /^markdown?$/.test((lang ?? "").toLowerCase()) ? markdownCodeTheme : calmCodeTheme;
 
+  // The header's controls are icons (2026-12), so a copy's news is the glyph: the sheet
+  // answers with a check for exactly a second, and a timer a re-render or an unmount leaves
+  // behind would put the copy glyph back over a block the reader is already past.
+  useEffect(() => () => {
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+  }, []);
+
   const copy = () => {
     copyText(code).then(() => {
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(false);
+      }, COPY_FEEDBACK_MS);
     });
   };
 
@@ -399,14 +414,19 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
             onClick={() => setWrap((value) => !value)}
             className={`markdown-code-action${wrap ? " is-active" : ""}`}
             aria-pressed={wrap}
+            title={wrap ? t("chat.codeNoWrap") : t("chat.codeWrap")}
+            aria-label={wrap ? t("chat.codeNoWrap") : t("chat.codeWrap")}
           >
-            {wrap ? t("chat.codeNoWrap") : t("chat.codeWrap")}
+            <WrapIcon />
           </button>
           <button
             onClick={copy}
             className="markdown-code-action"
+            title={copied ? t("i18n.copied") : t("i18n.copy")}
+            aria-label={copied ? t("i18n.copied") : t("i18n.copy")}
+            aria-live="polite"
           >
-            {copied ? t("i18n.copied") : t("i18n.copy")}
+            {copied ? <CheckIcon /> : <CopyIcon />}
           </button>
         </div>
       </div>

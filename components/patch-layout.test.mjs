@@ -48,5 +48,23 @@ test("a diff's rows carry keys, so the list does not warn", async () => {
 test("a code block's long lines wrap by default and the button turns that off (C10)", async () => {
   const source = await read("./MermaidBlock.tsx");
   assert.match(source, /const \[wrap, setWrap\] = useState\(true\);/);
-  assert.match(source, /\{wrap \? t\("chat\.codeNoWrap"\) : t\("chat\.codeWrap"\)\}/);
+  // The header's two controls became glyphs (2026-12), so the words left the strip: they are
+  // the button's accessible name and its tooltip, in both states, and the pressed state is
+  // still announced. A glyph with no name is the regression this pins.
+  assert.match(source, /title=\{wrap \? t\("chat\.codeNoWrap"\) : t\("chat\.codeWrap"\)\}/);
+  assert.match(source, /aria-label=\{wrap \? t\("chat\.codeNoWrap"\) : t\("chat\.codeWrap"\)\}/);
+  assert.match(source, /aria-pressed=\{wrap\}/);
+  assert.match(source, /<WrapIcon \/>/);
+});
+
+test("the code header's copy is a glyph that answers with a check for one second", async () => {
+  const source = await read("./MermaidBlock.tsx");
+  assert.match(source, /export const COPY_FEEDBACK_MS = 1000;/, "the check's stay is one second, and named");
+  assert.match(source, /\{copied \? <CheckIcon \/> : <CopyIcon \/>\}/, "the glyph is the news");
+  assert.match(source, /title=\{copied \? t\("i18n\.copied"\) : t\("i18n\.copy"\)\}/, "and the word is the tooltip");
+  assert.match(source, /window\.setTimeout\(\(\) => \{[\s\S]*?\}, COPY_FEEDBACK_MS\);/, "the timer is the named one");
+  assert.match(source, /copiedTimerRef\.current !== null\) window\.clearTimeout/, "a pending timer is cleared — on the next copy and on unmount");
+  const icons = await read("./CodeBlockIcons.tsx");
+  assert.match(icons, /aria-hidden="true"/, "the glyph is decoration; the button carries the word");
+  assert.match(icons, /stroke="currentColor"/, "and it paints in the ink the control wears");
 });

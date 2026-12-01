@@ -301,6 +301,7 @@ components/
   MessageView.tsx     renders one message (user/assistant/toolCall/toolResult)
   BranchNavigator.tsx in-session branch switcher
   MarkdownBody.tsx    markdown renderer
+  CodeBlockIcons.tsx  the fenced block's header glyphs: wrap, the copy, the copy's one-second check
   HtmlPreviewBlock.tsx / HtmlPreviewErrorBar.tsx  inline previews and their error strip
   ArtifactCard.tsx / ArtifactPanel.tsx / ArtifactView.tsx / artifact-tabs.ts  artifact card in messages, right-panel tab, shared viewer
   artifacts/          Artifacts page (cross-session list, search, preview) and its sidebar row
