@@ -262,8 +262,14 @@ test("keeps Mermaid source visible while the response is streaming", () => {
 test("previews complete HTML documents in a sandboxed frame", () => {
   const html = renderMarkdown("```html\n<!DOCTYPE html>\n<html><body><h1>Hi</h1></body></html>\n```");
 
-  assert.match(html, /<iframe[^>]*class="html-preview-frame[^"]*"/);
-  assert.match(html, /sandbox="allow-scripts[^"]*"/);
+  // The card, at the size the frame will be. The frame itself is mounted for the band
+  // around the reader's viewport (hooks/useNearViewport.ts), and a static render has no
+  // viewport — so the frame, and its sandbox, are measured on a live page:
+  // e2e/preview-frame-lifecycle.mjs reads the mounted iframe's `sandbox` attribute and
+  // requires allow-scripts in and allow-same-origin out. lib/html-preview.test.mjs pins
+  // the token list the frame is built from.
+  assert.match(html, /class="markdown-code-block html-preview-block/);
+  assert.match(html, /html-preview-placeholder/);
   assert.doesNotMatch(html, /allow-same-origin/);
   assert.match(html, />Source</);
 });
@@ -291,8 +297,10 @@ test("renders artifact directives only when asked to", () => {
   const withArtifacts = renderMarkdown(markdown, { artifacts: true });
   const without = renderMarkdown(markdown);
 
-  // No panel is registered in this render, so the artifact shows in place.
-  assert.match(withArtifacts, /<iframe[^>]*class="html-preview-frame[^"]*"/);
+  // No panel is registered in this render, so the artifact shows in place: the preview
+  // card, and not the directive's own text. The frame inside the card is the band's
+  // decision, so it is measured in a live browser (e2e/preview-frame-lifecycle.mjs).
+  assert.match(withArtifacts, /class="markdown-code-block html-preview-block/);
   assert.doesNotMatch(withArtifacts, /:::artifact/);
   assert.match(without, /:::artifact/);
 });

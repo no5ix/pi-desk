@@ -198,3 +198,38 @@ test("fit mode stays off unless asked for", () => {
   const plain = renderMermaid({ code: mermaidSrc, defaultPreview: true });
   assert.doesNotMatch(plain, /mermaid-fit/);
 });
+
+// A diagram is three costs at once: the render (mermaid is the largest library the page
+// can load, and it renders through a temporary document inside document.body), the SVG
+// (its labels are foreignObject trees), and the SVG string kept in this component's
+// state for as long as the row is mounted. Measured with
+// `node e2e/workspace-memory.mjs --fixture=16 --mermaid=all`: 16 fences in one
+// transcript held 49,793 DOM nodes at the peak of a walk (~2,560 per diagram, most of
+// them detached and reachable) and 7,187 elements in the document, against 24,879 /
+// 3,832 with the diagrams released. The band around the reader's viewport bounds all
+// three, so the render is driven by the band and not by the preview toggle.
+// e2e/preview-frame-lifecycle.mjs measures that in a live chat; these assertions pin the
+// wiring the measurement depends on.
+test("a diagram renders for the band around the reader, and the band is what stops it", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("./MermaidBlock.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /const diagramWanted = previewVisible && \(near \|\| zoomOpen\);/);
+  assert.match(source, /const \{ ref: blockRef, near \} = useNearViewport\(\{ root: chatScrollRoot \}\);/,
+    "the band is measured against the transcript's own scroller: a scroller clips, and a window-rooted band is the viewport wearing a margin (measured: 2 cards of a 15-card transcript)");
+  assert.match(source, /\}, \[code, currentKey, isDark, diagramWanted\]\);/, "the render effect is gated by the band");
+  assert.doesNotMatch(source, /\}, \[code, currentKey, isDark, previewVisible\]\);/,
+    "driven by the toggle alone, every diagram of a transcript renders the moment the transcript opens, and stays");
+  assert.match(source, /if \(!diagramWanted\) setRenderState\(null\);/,
+    "off the band the string goes, and the SVG's DOM goes with it");
+  assert.match(source, /<div className="markdown-code-block" ref={blockRef}>/,
+    "the box the reader scrolls past is the box that is observed");
+});
+
+test("the band never speaks for the reader's own Source toggle", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("./MermaidBlock.tsx", import.meta.url), "utf8");
+  // The band decides whether a preview is drawn. What the reader's toggle shows is the
+  // reader's, and a diagram is never unavailable — it is redrawn on the way back.
+  assert.match(source, /if \(!previewVisible\) \{[\s\S]{0,260}return <CodeBlock/);
+});

@@ -6,6 +6,7 @@ import { isImeComposing } from "@/lib/ime";
 import { downloadUrlAsFile } from "@/lib/desktop-native";
 import {
   HTML_PREVIEW_DEFAULT_HEIGHT,
+  HTML_PREVIEW_LOADING_HEIGHT,
   HTML_PREVIEW_SANDBOX,
   buildHtmlPreviewDocument,
   clampHtmlPreviewHeight,
@@ -13,10 +14,12 @@ import {
   htmlPreviewFileName,
   htmlPreviewFollowsTheme,
   htmlPreviewHasActiveContent,
+  shouldMountPreviewFrame,
   type HtmlPreviewKind,
 } from "@/lib/html-preview";
 import { getActiveArtifactSession, requestArtifactFix, requestArtifactPrompt, useArtifactFixSessionId, useArtifactPromptSessionId, useActiveArtifactSession } from "@/lib/artifact-store";
 import { useHtmlPreviewErrors, useHtmlPreviewFrameMessages, useHtmlPreviewOptions } from "@/hooks/useHtmlPreviewFrame";
+import { useNearViewport, chatScrollRoot } from "@/hooks/useNearViewport";
 import { usePreviewRuntime } from "@/lib/preview-runtime";
 import { canStreamPreview } from "@/lib/html-preview-stream";
 import { StreamingPreviewFrame } from "./StreamingPreviewFrame";
@@ -76,14 +79,28 @@ export function HtmlPreviewBlock({ code, lang, kind, isStreaming, defaultPreview
   const [height, setHeight] = useState(HTML_PREVIEW_DEFAULT_HEIGHT);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const previewVisible = showPreview && !isStreaming;
-  const options = useHtmlPreviewOptions(`${previewVisible ? 1 : 0}:${isStreaming ? "streaming" : code.length}`);
-  const runtimeState = usePreviewRuntime(kind === "react" && previewVisible);
-  // React documents inline the bundled runtime, so they wait until it loaded.
+  // A preview frame is a document of its own in an opaque origin, and a browser gives
+  // an opaque origin a process of its own (a React preview parses the 670 KB bundled
+  // runtime inside it). Measured on a conversation of 30 ```html fences: 25 frames
+  // mounted at once and every one of them still mounted after the reader scrolled to
+  // the far end and back — about 4 MB of browser memory per page whose source is 400
+  // bytes, and the page's own heap (lib/client-memory.ts) cannot see any of it. So the
+  // frame is built for the band around the viewport and given back when the reader is
+  // many screens away; the streaming preview is a separate element and is not gated.
+  const { ref: blockRef, near } = useNearViewport({ root: chatScrollRoot });
+  const frameMounted = shouldMountPreviewFrame({ showPreview, streaming: Boolean(isStreaming), near });
+  const options = useHtmlPreviewOptions(`${frameMounted ? 1 : 0}:${isStreaming ? "streaming" : code.length}`);
+  const runtimeState = usePreviewRuntime(kind === "react" && frameMounted);
+  // React documents inline the bundled runtime, so they wait until it loaded. Off the
+  // band, no document is built at all: the string is the big one (the runtime inlined),
+  // and building it for a frame nobody can see is pure waste.
   const srcDoc = useMemo(() => (
-    kind === "react" && !runtimeState.runtime
+    !frameMounted
       ? null
-      : buildHtmlPreviewDocument(kind, code, { ...options, runtime: runtimeState.runtime })
-  ), [kind, code, options, runtimeState.runtime]);
+      : kind === "react" && !runtimeState.runtime
+        ? null
+        : buildHtmlPreviewDocument(kind, code, { ...options, runtime: runtimeState.runtime })
+  ), [frameMounted, kind, code, options, runtimeState.runtime]);
   const themed = htmlPreviewFollowsTheme(kind, code);
   const { errors, addError, dismiss } = useHtmlPreviewErrors(code);
   const activeSessionId = useActiveArtifactSession();
@@ -99,7 +116,7 @@ export function HtmlPreviewBlock({ code, lang, kind, isStreaming, defaultPreview
     onSize: (value) => setHeight(clampHtmlPreviewHeight(value)),
     onError: addError,
     onPrompt,
-  }, previewVisible && !fullscreen);
+  }, frameMounted && !fullscreen);
 
   const previewLabel = kind === "svg" ? t("i18n.previewSvg") : kind === "react" ? t("i18n.previewReact") : t("i18n.previewHtml");
   // While it streams, a page that can be drawn faithfully is drawn as it
@@ -168,7 +185,7 @@ export function HtmlPreviewBlock({ code, lang, kind, isStreaming, defaultPreview
   const frameClass = `html-preview-frame${themed ? " is-themed" : ""}`;
 
   return (
-    <div className="markdown-code-block html-preview-block">
+    <div ref={blockRef} className="markdown-code-block html-preview-block">
       <div className="markdown-code-header">
         <span className="markdown-code-lang">{lang || kind}</span>
         <div className="markdown-code-actions">
@@ -196,8 +213,11 @@ export function HtmlPreviewBlock({ code, lang, kind, isStreaming, defaultPreview
         </div>
       </div>
       {!srcDoc ? (
-        <div className="html-preview-placeholder html-preview-loading" style={{ height: 120 }}>
-          {runtimeState.status === "error" ? null : t("preview.loadingComponent")}
+        // Off the band the box keeps the height the page last reported, so a reader who
+        // scrolls back finds the column where they left it and the chat's scroll anchor
+        // is not chased by a box that changed size on the way in.
+        <div className="html-preview-placeholder html-preview-loading" style={{ height: frameMounted ? HTML_PREVIEW_LOADING_HEIGHT : height }}>
+          {frameMounted && runtimeState.status !== "error" ? t("preview.loadingComponent") : null}
         </div>
       ) : fullscreen ? (
         <>

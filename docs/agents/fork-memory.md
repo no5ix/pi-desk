@@ -272,6 +272,117 @@ the wire (max frame 3.37 MB → 1.02 MB, 64 KB at the floor), and 100 MB of page
 state → 34 MB. Columns are bytes, not heap: process RSS and heap are the server
 bench's subject. `--json` for a diff between branches.
 
+## A preview card costs a process, a diagram costs a render: mounted for the reader, not for the transcript
+
+A ```html or ```svg preview is a sandboxed iframe, and `HTML_PREVIEW_SANDBOX` keeps
+`allow-same-origin` out on purpose — the frame is an opaque origin, and a browser
+puts an opaque origin in a renderer process of its own. A React preview is heavier
+still: its document inlines `public/preview-runtime/` (React, Sucrase, Tailwind,
+670 KB) because a sandboxed frame cannot fetch from the app's own origin. A
+```mermaid fence is the same shape of cost in another currency: a render through
+mermaid's temporary document inside `document.body`, an SVG whose labels are
+`foreignObject` trees, and the SVG string kept in the row's state.
+
+Measured on a conversation of 30 ```html fences (`node e2e/workspace-memory.mjs
+--fixture=30`, a synthetic session of exactly N fences so the frame count is a fact
+and not one transcript's accident): **25 frames mounted at once**, and all 25 **still
+mounted** after the reader walked to the far end of the transcript and back. Chromium
+says it best as its `Documents` metric: **26 live documents** for that page, and 26 of
+them retained when the reader came back. Each page is 400 bytes of source. The browser's
+process tree grew from 663 MB to 770 MB over the same page with no frames — ~4 MB per
+frame there — and the rule below moved that same step to 682 MB, i.e. ~1.65 MB per frame
+saved in headless Chromium, where every frame shares the page's process: the floor of the
+cost, not the ceiling. On the same fixture after the rule, with the band measured against
+the scroller: **6 frames in the band, 7 documents retained** after the walk, and the
+browser tree at that step 719.6 → 661.3 MB. `lib/client-memory.ts` reports none of it,
+because those bytes are not in the page's heap.
+`components/artifacts/ArtifactThumbnail.tsx` had already drawn the conclusion for the
+Artifacts page — "a frame per row is a whole document to parse, lay out and paint" —
+and shipped images instead. In the transcript the frame *is* the feature, so the answer
+is where the reader is standing.
+
+- `hooks/useNearViewport.ts` answers "in the band around the viewport" (1200 px above
+  and below). It starts closed — open on the first paint is the eager cost the hook
+  exists to remove, and the observer reports the initial position the moment it is
+  attached — and it answers with the band, not the viewport, so the frame is built
+  before the reader's scrollbar reaches it and is given back once the reader is many
+  screens away. It is per card, decided by the browser: no registry, no timer, and
+  nothing that could close a frame belonging to another conversation.
+- **The band needs a `root`, and this is the part that was wrong first.** A scroller
+  clips: an element 1000 px above the chat is clipped to nothing, and a `rootMargin`
+  around the *window* cannot reach it. Measured, a window-rooted 1200 px band mounted
+  **2 cards of a 15-card transcript** — the viewport, wearing a margin. `chatScrollRoot`
+  hands the observer the transcript's own `.chat-scroll-container` (the chat's scrollport,
+  the same element its scroll anchoring and its e2e probes measure), and the margin then
+  means 1200 px of transcript in each direction. A preview with no chat around it — a
+  panel's markdown preview — gets `null` and the window answers.
+- A diagram follows the same rule from `components/MermaidBlock.tsx`:
+  `diagramWanted = previewVisible && (near || zoomOpen)`, and off the band the render
+  state is set to `null`, which drops the SVG string and the SVG's DOM with it.
+  Measured with `node e2e/workspace-memory.mjs --fixture=16 --mermaid=all --sessions=1
+  --cycles=0 --pages=0 --scroll=0`, the same command on both trees: in-document elements
+  **7,187 → 4,137** on the open page and **7,187 → 3,832** when the reader is back at the
+  newest end; Chromium's node count at the peak of the walk **49,793 → 24,879** and
+  **8,832 → 5,268** collected; and its `Documents` metric — the number of live DOM
+  documents the page holds — **707 → 212** on the open page. That is ~2,560 nodes per
+  diagram, most of them detached and reachable, and the render's documents are left
+  behind the same way; the band bounds the drawn diagrams, the render count, and the
+  documents the render leaves. The zoom dialog keeps its diagram: a diagram the reader
+  opened is in front of them, and releasing it under the dialog would empty the dialog.
+  Drawing a diagram on the way back changes the column's height by design, and the chat's
+  own anchoring absorbs that — unlike a frame, whose box is held exactly (below).
+  `components/MermaidBlock.test.mjs` pins the wiring.
+- `shouldMountPreviewFrame` (lib/html-preview.ts) is the rule: a preview the reader
+  asked for, and never while the reply streams. The growing page is drawn by
+  `StreamingPreviewFrame`, a separate element; re-mounting a running frame on every
+  chunk re-runs the page's scripts.
+- The box keeps the height the page last reported (`clampHtmlPreviewHeight`, and
+  `HTML_PREVIEW_LOADING_HEIGHT` while a document is being built), so releasing a frame
+  moves the column by nothing. `e2e/preview-frame-lifecycle.mjs` requires the
+  scroller's `scrollHeight` and the top card's position to be **identical** across a
+  release, because the chat's scroll anchor (`pickScrollAnchor`, `applyScrollAnchor`)
+  is measured against them — a box that changes size on the way out is a jumped
+  viewport.
+- Off the band the document is not built at all, so a React preview's 670 KB inlined
+  runtime is never assembled for a frame nobody can see.
+- **A release is pixel-exact; a first mount is not, and that is the honest boundary.**
+  Releasing a frame leaves the box at the height the page last reported, so a release
+  moves nothing (asserted). A page mounting for the first time grows its box from the
+  320 px placeholder to the height the page reports, the column grows with it, and the
+  band's membership moves with the column: measured, a jump to the newest end kept
+  mounting frames for a few seconds as each page reported its size. That is the
+  transcript finding the height it needs, not a leak — it is bounded by the band, and it
+  is why the e2e measures the reader's toggle on the exact card it pressed and the totals
+  as inequalities. A fixed placeholder height would stop the growth and cut pages the
+  reader is reading, which is the worse trade.
+
+## Measuring the page: what was ruled out, with numbers
+
+`node e2e/workspace-memory.mjs` drives the browsing workflow — open four of the
+largest sessions on disk, load earlier pages, switch between them in cycles, walk a
+preview-heavy transcript, open the Artifacts page, idle, repeat — and samples
+Chromium's own `Performance.getMetrics` (heap, DOM nodes, live listeners, **`Documents`
+— live DOM documents, which is the metric that makes a preview-heavy transcript legible:
+a ```html fence is a document, and a diagram's render leaves them behind**), the
+in-page counts (mounted rows, frames, editors, terminals) and the browser's process
+tree RSS. `--json` writes a file for a before/after diff. Read the *per repeated
+cycle* line and the number after `HeapProfiler.collectGarbage`: a heap that grows and
+then flattens is the engine reusing its arena; a heap that climbs by a similar step
+every cycle, with nodes and listeners climbing with it, is retained state.
+
+Ruled out on this tree, with the measurements — the work is done, and a rule that
+quietly regrows any of these is the regression to watch for.
+
+| Suspect | Measured | Verdict |
+| --- | --- | --- |
+| "A long conversation mounts every message" | a 3915-message session renders **9 rows**; after three older pages, **69**; the loaded window slides and the rendered window is clamped (`MAX_NAVIGATED_LOADED_MESSAGES`) | virtualising the transcript buys nothing: there is nothing to virtualise |
+| "Switching sessions retains the last one" | 4 heavy sessions, 2 switch cycles: 96.4 → 69.2 MB, **42.4 MB** after a collect; 30.2 MB on a blank new session | flat, and given back |
+| "Subscriptions pile up" | listeners 954 → 1114 across cycles; 1031-1172 after each collect | stable; the pre-collect excess is garbage DOM, not live handlers |
+| "Streaming updates grow the page" | `node scripts/memory-bench.mjs --wire --calls 120`: wire 131.8 → 50.9 MB, page state 99.5 → 33.3 MB, 280 window rows handed back | Phases 5-8 are on this branch; the live path is not the remaining cost |
+| "The Artifacts page keeps its thumbnails" | opened and scrolled: 81.4 MB / 8346 nodes, **33.0 MB / 3486** after a collect | transient |
+| "Monaco models accumulate" | one editor host, one document, replaced per file; `model.dispose()` when the last reference goes; the `globalThis` editor registry is a per-module Set with a per-editor stop function | clean; nothing to change |
+| "Closed terminals keep their scrollback" | 0 `.xterm` in this workflow; the server's pruner trims a live shell's scrollback | not reached here; xterm's 8000-line buffer per `components/TerminalPanel.tsx` is the thing to measure if terminals become the report |
+
 ## Files
 
 `bin/server-flags.js`, `scripts/dev-server.mjs`, `scripts/web-dev.mjs`,
@@ -304,3 +415,15 @@ Tests: `scripts/server-flags.test.mjs`, `scripts/prod-server-flags.test.mjs`,
 (the wire: deferral, order, deltas, the budget), `lib/chat-lazy-load.test.mjs`
 (the sliding window, the cursor, the protected row),
 `components/memory-live-path.test.mjs` (the client half no unit test can reach).
+
+The page side has its own harnesses: `e2e/workspace-memory.mjs` (the browsing
+workflow, the browser's own metrics, `--fixture=N` for a controlled count of preview
+fences, `e2e/memory-fixture.mjs` writes that session), `e2e/preview-frame-lifecycle.mjs`
+(the frame is mounted, given back, and nothing moves), `hooks/useNearViewport.test.mjs`
+(the band, the start value, the disconnect), `lib/html-preview.test.mjs`
+(`shouldMountPreviewFrame` and the sandbox invariant), `components/MermaidBlock.test.mjs`
+(where the diagram rule lives). Files of that rule:
+`hooks/useNearViewport.ts` (the band, `chatScrollRoot`), `components/HtmlPreviewBlock.tsx`,
+`components/MermaidBlock.tsx`, `lib/html-preview.ts`,
+`components/StreamingPreviewFrame.tsx`, `components/MarkdownBody.tsx`,
+`components/ArtifactCard.tsx`.
