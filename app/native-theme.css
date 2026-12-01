@@ -17457,14 +17457,20 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   width: 100%;
   padding: 3px 8px;
   border: 0;
-  background: none;
+  /* The section's row is a control, not the tree's own label: LOCAL / REMOTE / TAGS are
+     the only way to fold a section, so the strip is drawn from the start, the way it was
+     drawn under the pointer, and the pointer has somewhere to land. */
+  background: var(--bg-hover);
   color: var(--text-muted);
   text-align: left;
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native);
 }
 
+/* The plate steps up under the pointer: a row already painted at `--bg-hover` would
+   otherwise answer the hover with nothing. */
 .git-tree-section-header:hover {
-  background: var(--bg-hover);
+  background: var(--bg-selected);
 }
 
 .git-tree-section-title {
