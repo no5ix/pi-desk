@@ -10624,6 +10624,22 @@ span.linenumber,
 }
 
 /* The outline column's **fold** button answers in ink alone, at rest, under the pointer and
+   under a press: no plate in any state (2026-12, by request). It sits under the file header's
+   whole row of controls, and a box that lights up there competes with the outline's rows for the
+   reader's eye. The chevron is the state — down onto the bar when the subtrees are folded, up off
+   it when they are open — and the family's ink (brighter under the pointer, accent while the fold
+   is on, faint when the outline has nothing to fold) and the press's squeeze stay. Written after
+   the family's states, at equal weight, so it wins by order. */
+:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) .file-toc-fold-toggle,
+:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) .file-toc-fold-toggle:hover:not(:disabled),
+:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) .file-toc-fold-toggle:active:not(:disabled),
+:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) .file-toc-fold-toggle:is([aria-pressed="true"], .is-active),
+:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) .file-toc-fold-toggle:is([aria-pressed="true"], .is-active):hover:not(:disabled) {
+  background: transparent !important;
+  box-shadow: none;
+}
+
+/* The outline column's **fold** button answers in ink alone, at rest, under the pointer and
    under a press: no plate in any state (2026-12, by request). It is the header's whole row
    stacked under the file's own controls, and a chip there that lights up competes with the
    outline's rows for the reader's eye; the glyph's chevron already carries the state — down onto
