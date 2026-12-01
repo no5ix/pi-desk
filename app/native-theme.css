@@ -17182,8 +17182,17 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   padding: 0 6px;
   border: 0;
   border-radius: 0;
-  background: var(--tab-plate);
-  color: var(--text-muted);
+  /* The Git strip's *unlit* segments wear the plate the selection used to wear, and the
+     selection wears the grey tint the unlit segments used to wear: the two are swapped.
+     The strip then reads as a light surface with one segment filled in, and a segment
+     that is not the current one stops looking pressed. This is the deliberate inverse of
+     the file header's and the file list's strips, which keep the raised-plate selection;
+     `--segment-selected` and `--tab-plate` are shared with them, so only these rules of
+     `.git-tab` move. No shadow on the unlit plate: the two segments share an edge, so a
+     raised plate on each draws its own shadow across the seam and the strip's one line
+     becomes two. */
+  background: var(--segment-selected);
+  color: var(--text);
   font-size: var(--fs-small);
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
@@ -17236,13 +17245,23 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text);
 }
 
-/* The lit tab is the raised plate and the ink, never an outline: the same surface,
-   shadow and weight as a mode that is on in the file header's strip. */
+/* The lit tab is the filled segment, never an outline: the grey tint the strip's
+   segments used to carry as their resting face. The ink stays `--text` and does not
+   swap with the plate — a muted glyph on a filled plate is the one combination the
+   eye cannot read, and the fill plus the weight already name the selection. */
 .git-tab.is-active {
-  background: var(--segment-selected);
-  box-shadow: var(--shadow-control);
+  background: var(--tab-plate);
+  box-shadow: none;
   color: var(--text);
   font-weight: var(--fw-semibold);
+}
+
+/* The fill answers the pointer. `.git-tab:hover` is the shallower rule and
+   `.git-tab.is-active` follows it in source order, so a hover on the filled segment
+   would paint nothing; the deeper tint is what the resting plate deepens to, exactly
+   as it does on the unlit segments. */
+.git-tab.is-active:hover {
+  background: var(--tab-plate-hover);
 }
 
 /* A tab row of glyphs: the Git panel's tab rows carry no words, so each tab is the
