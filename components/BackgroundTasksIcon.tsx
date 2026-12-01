@@ -7,10 +7,17 @@
 // (12, in the running green, where a live run wears its spinner). One glyph keeps those three
 // readable as one feature; the counts and the states next to it are the extension's own numbers.
 
-/** The app's Lucide `list-todo`: a list whose first two rows are checked. */
-export function BackgroundTasksIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
+/** The app's Lucide `list-todo`: a list whose first two rows are checked.
+ *
+ * `pulse` is the composer's case (components/ChatInput.tsx): the disc's Stop glyph names the
+ * work that is going, and the subagent head beside it already breathes (`agent-status-icon--pulse`).
+ * The other places animate their own wrapper (`.session-item-bg-tasks`, the header chip), so the
+ * default is the plain glyph.
+ */
+export function BackgroundTasksIcon({ size = 16, strokeWidth = 2, pulse = false }: { size?: number; strokeWidth?: number; pulse?: boolean }) {
   return (
     <svg
+      className={pulse ? "agent-status-icon--pulse" : undefined}
       width={size}
       height={size}
       viewBox="0 0 24 24"

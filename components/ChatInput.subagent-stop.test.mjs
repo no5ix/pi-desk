@@ -67,6 +67,44 @@ test("a live run puts the breathing head in the disc; a bare turn keeps the squa
   assert.ok(!turn.includes("agent-status-icon--pulse"), "and nothing breathes that is not running");
 });
 
+test("running background tasks put the breathing task list in the disc", () => {
+  // The header's chip and the sidebar's row said "shell work is running here" while the
+  // disc, the control the user reaches for, drew the same square as a plain turn. The disc
+  // wears the task list and breathes like the subagent head does; a live subagent outranks
+  // it, and when the tasks stop the square comes back.
+  const tasks = render({
+    onSend() {},
+    onAbort() {},
+    onAbortBackgroundTasks() {},
+    isStreaming: false,
+    backgroundTasksRunning: 2,
+  });
+  assert.match(tasks, /data-action="stop"/, "the disc is the Stop the tasks need");
+  assert.match(tasks, /aria-label="Stop 2 background task\(s\)"/, "named for the tasks");
+  assert.match(tasks, /<svg class="agent-status-icon--pulse" width="17" height="17" viewBox="0 0 24 24"[^>]*stroke-width="2.1"[^>]*>\s*<path d="m3 17 2 2 4-4"/, 
+    "the header's task list glyph, at disc size, breathing with the subagent head");
+  assert.ok(!tasks.includes('<rect x="3.5"'), "the square is gone while a task runs");
+  assert.ok(!tasks.includes('d="M12 8V5z"'), "no subagent running: the head does not paint");
+
+  const both = render({
+    onSend() {},
+    onAbort() {},
+    onAbortSubagents() {},
+    onAbortBackgroundTasks() {},
+    isStreaming: true,
+    subagentsRunning: true,
+    backgroundTasksRunning: 2,
+  });
+  assert.match(both, /<svg class="agent-status-icon--pulse" width="17" height="17" viewBox="0 0 24 24"[^>]*>\s*<path d="M12 8V5z"/,
+    "a live subagent owns the glyph the moment it starts");
+  assert.ok(!both.includes('d="m3 17 2 2 4-4"'), "and takes the list's place");
+
+  const settled = render({ onSend() {}, onAbort() {}, isStreaming: true, backgroundTasksRunning: 0 });
+  assert.match(settled, /<rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/,
+    "with the tasks stopped, the disc is the plain square again");
+  assert.ok(!settled.includes("agent-status-icon--pulse"), "and nothing breathes that is not running");
+});
+
 test("Stop stops the turn when there is one, and the runs when the session is idle", () => {
   // A running turn's Stop already cascades to the children it waits on
   // (lib/subagent-runtime.ts aborts the wait with the parent's signal); only an idle

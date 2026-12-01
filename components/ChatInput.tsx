@@ -73,6 +73,7 @@ import { applyComposerTextareaHeight, growComposerTextarea, measureComposerTextL
 import { TOOL_PRESET_MAP, type ThinkingLevelChoice } from "@/lib/composer-option-data";
 import { ComposerExpandIcon } from "./ComposerExpandIcon";
 import { AgentRunningIcon } from "./TopbarSubagents";
+import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
 import { useSessionMentionPalette } from "@/hooks/useSessionMentionPalette";
 import { useComposerCaret } from "@/hooks/useComposerCaret";
 import { armComposerCaret, isTouchPointer } from "@/lib/composer-caret";
@@ -3360,12 +3361,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             style={{ flexShrink: 0, alignSelf: "flex-end", ...(compact ? { display: "flex", alignItems: "center", gap: 6 } : null) }}
           >
             {showStop ? (
-              /* A live subagent run wears the header's breathing head (17px on a 24 box,
-                 so the head paints ~13px inside the disc, next to the arrow's 10px); the
-                 plain square stays for a turn with no run under it. The button is the same
-                 Stop — the glyph names what is working, not a second action. */
+              /* A live run wears the glyph that names it, and breathes: the header's head for a
+                 subagent, the task list for the conversation's background shell work (17px on a
+                 24 box, so the glyph paints ~13px inside the disc, next to the arrow's 10px).
+                 The plain square stays for a turn with no run under it, so when the last task
+                 stops the disc reverts to it. The button is the same Stop — the glyph names
+                 what is working, not a second action. */
               subagentsRunning ? (
                 <AgentRunningIcon size={17} strokeWidth={2.1} />
+              ) : backgroundTasksRunning > 0 ? (
+                <BackgroundTasksIcon size={17} strokeWidth={2.1} pulse />
               ) : (
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /></svg>
               )
