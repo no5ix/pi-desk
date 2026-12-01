@@ -17452,16 +17452,19 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   padding: 3px 8px;
   border: 0;
   /* The section's row is a control, not the tree's own label: LOCAL / REMOTE / TAGS are
-     the only way to fold a section, so the strip is drawn from the start, the way it was
-     drawn under the pointer, and the pointer has somewhere to land. */
-  background: var(--bg-hover);
+     the only way to fold a section, so the strip is drawn from the start and the pointer
+     has somewhere to land. It sits a step deeper than a row's hover — the row is a list
+     item, this is the row that owns the list — and stops short of `--bg-selected`, the
+     plate a selected branch wears, so a selected row directly under LOCAL never reads as
+     part of the header. */
+  background: color-mix(in srgb, var(--bg-hover) 45%, var(--bg-selected));
   color: var(--text-muted);
   text-align: left;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-native);
 }
 
-/* The plate steps up under the pointer: a row already painted at `--bg-hover` would
+/* The plate steps up under the pointer: a row already painted deep would
    otherwise answer the hover with nothing. */
 .git-tree-section-header:hover {
   background: var(--bg-selected);
