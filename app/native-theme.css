@@ -10529,15 +10529,15 @@ span.linenumber,
 .file-toc-header {
   --file-header-icon-w: var(--panel-header-control-h);
   --file-header-icon-gap: 4px;
-  /* The row's chips mix their plates from the strip's own strengths, declared on the **row**
-     (the strip declares the pair on itself, so a control outside the strip had nothing to
-     mix): one strength at rest, one under the pointer, one when the switch is on. The tokens
-     are on every chrome row that carries these chips — the file header, the artifact viewer's
-     row (the same element with both classes), and the outline column's header directly under
-     the file header, whose fold button is the same kind of control. */
-  --file-header-chip-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
+  /* The two plates these chips answer with, mixed from the mode strip's own strengths and
+     declared on the **row** (the strip declares the pair on itself, so a control outside the
+     strip had nothing to mix): the strip's hover strength under the pointer, and the selection
+     fill of a press. Nothing is declared for the resting state, because the chips wear no plate
+     at rest. The tokens are on every chrome row that carries these chips — the file header, the
+     artifact viewer's row (the same element with both classes), and the outline column's header
+     directly under the file header, whose fold button is the same kind of control. */
   --file-header-chip-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
-  --file-header-chip-plate-on: var(--bg-selected);
+  --file-header-chip-plate-press: var(--bg-selected);
 }
 
 /* **One family, six chips** (2026-12, by request): the Markdown mark, the language menu, the
@@ -10551,19 +10551,20 @@ span.linenumber,
    Six buttons, six recipes: the row read as a pile of controls and the pointer met a different
    answer on each one.
 
-   One box, one plate per state, one corner, one press. The resting plate is the header's tab
-   plate at the strip's own strength, so a chip and the mode tab beside it are the same shape at
-   the same strength; hover is that plate one step up; a switch that is **on** wears
-   `--bg-selected` in accent ink, the open state every other control in the app speaks.
+   One box, one centred glyph, one tight corner — and the plate is **the pointer's, never the
+   control's**: nothing at rest, the tab's hover plate under the cursor, the stronger plate of a
+   press, and a switch that is on marked by accent **ink** alone. That is the row's own language
+   elsewhere (`.context-panel-files-action`: "the open state is the ink, not a plate"), so a
+   control that is open cannot be mistaken for a control the pointer is resting on.
 
    `!important` carries the plate declarations: the components set these buttons' backgrounds
    inline (the word wrap's `aria-pressed` pair was one, the chat's quote-bar chips are others)
    and the global icon-button hover has answered with `!important` for a long time. Equal weight,
    so the chrome row's scope is what decides. The scope is the three rows' selector list written
-   once in `:is()` so the five states below stay readable.
+   once in `:is()` so the states below stay readable.
 
    The outline column's header is in the scope: its fold button sits directly under the file
-   header, and a flat chip under a row of plated chips is the same complaint one row down. */
+   header, and a plated chip under a row of plated chips is the same complaint one row down. */
 :is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button) {
   width: var(--file-header-icon-w);
   min-width: var(--file-header-icon-w);
@@ -10580,31 +10581,40 @@ span.linenumber,
   justify-content: center;
   gap: 1px;
   border-radius: var(--radius-xs);
-  background: var(--file-header-chip-plate) !important;
+  background: transparent !important;
   color: var(--text-muted);
   transition: color var(--dur-fast) var(--ease-native), background var(--dur-fast) var(--ease-native), transform var(--dur-fast) var(--ease-native);
 }
 
-/* Hover is the plate one step up, and only on a chip that is **off**: a hover of equal weight
-   over an on chip would lighten the switch the moment the pointer arrived, which is the trap the
-   workbench's own rule names. */
-:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):not([aria-pressed="true"]):not(.is-active):hover:not(:disabled) {
+/* The plate appears under the pointer — on every enabled chip, including a chip that is on, so
+   an open outline still answers the cursor that is aiming at it. */
+:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):hover:not(:disabled) {
   background: var(--file-header-chip-plate-hover) !important;
   color: var(--text);
 }
 
-/* The on state, with and without the pointer on it: stronger plate, accent ink, no shadow (the
-   mode tab's `--surface` plate and its raised shadow belong to a segmented strip, not to a row
-   of independent switches). */
-:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):is([aria-pressed="true"], .is-active),
-:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):is([aria-pressed="true"], .is-active):hover:not(:disabled) {
-  background: var(--file-header-chip-plate-on) !important;
+/* A switch that is **on** is ink, not a plate: accent glyph, no fill, no shadow (the mode tab's
+   `--surface` plate and its raised shadow belong to a segmented strip, not to a row of
+   independent switches). This rule names no `:hover` and carries no `!important` on the colour,
+   so the hover rule above keeps painting the plate while the pointer is on it. */
+:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):is([aria-pressed="true"], .is-active) {
+  background: transparent !important;
   color: var(--accent);
   box-shadow: none;
 }
 
-/* A press is the same squeeze on every chip, and a control that cannot act says so. */
+/* The on ink survives the pointer. Named on its own because the workbench family's
+   `.is-active:hover` rule paints `--text` at the same weight, and an open control the reader is
+   about to close must not lose the mark that says it is open. */
+:is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):is([aria-pressed="true"], .is-active):hover:not(:disabled) {
+  color: var(--accent);
+}
+
+/* A press is the same squeeze and the same stronger plate on every chip, and a control that
+   cannot act says so. */
 :is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):active:not(:disabled) {
+  background: var(--file-header-chip-plate-press) !important;
+  color: var(--accent);
   transform: scale(0.94);
 }
 
@@ -19554,10 +19564,11 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   cursor: default;
 }
 
-/* The panel's expand button, wearing the open state. */
+/* The panel's expand button, wearing the open state. Ink, not a plate: the family's rule above
+   keeps the row flat at rest, so the open outline is marked by the accent glyph alone and cannot
+   read as a chip the pointer is resting on. */
 .file-viewer-toc-toggle.is-active {
   color: var(--accent);
-  background: var(--bg-selected);
 }
 
 /* The panel's body row: the document, and its outline beside it. */
