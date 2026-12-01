@@ -10608,29 +10608,13 @@ span.linenumber,
   font-weight: var(--fw-regular);
 }
 
-/* The strip closes with the header's own rule, and nothing else on the tabs.
-
-   The row already ends in a hairline (`border-bottom: var(--hairline) solid var(--separator)`),
-   so the strip needs only the one line that separates it from the controls after it: the
-   last tab's right edge, drawn as the same 1px pseudo-element the inner seams use, in the
-   header's quieter `--separator` (theme scoped, so light and dark are done by the token).
-
-   Nothing at the leading edge (before "Source") and nothing under the active tab (2026-12,
-   by request). A line before the first tab painted a seam where the strip meets the controls
-   beside it, and the inset base line under the lit tab drew a second rule right on top of the
-   header's own — a bottom edge deeper than every resting tab, which read as the tab pressing
-   into the row instead of the tab the row is closed by. The plate alone says which tab is lit. */
-
-.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:last-child::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 0;
-  width: var(--hairline);
-  background: var(--separator);
-  pointer-events: none;
-}
+/* No line on the strip's edges: not before "Source", not after "Edit" (2026-12, by
+   request), and nothing under the active tab. The row's own `border-bottom` is the only
+   rule the strip meets, and the seams between the tabs are the tabs' own. A line at
+   either end painted a seam between the strip and the controls around it, and the inset
+   base line under the lit tab drew a second rule right on top of the header's own — a
+   bottom edge deeper than every resting tab, which read as the tab pressing into the row
+   instead of the tab the row is closed by. The plate alone says which tab is lit. */
 
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"],
 .artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"] {
