@@ -10496,27 +10496,8 @@ span.linenumber,
 
 /* The corners go the other way from the scale: a 24px chip in a 28px row is closer to a
    square than the app's default 8px radius reads at 20px, and the row's own edges are
-   4px away. One step down on the icon chips, tighter still on the row's view switches —
-   the outline's glyph and the word wrap's, which sit side by side and read as one pair
-   only while their corners match. */
-.file-viewer-toolbar .file-viewer-icon-button,
-.file-viewer-toolbar .file-viewer-document-menu,
-.artifact-panel-toolbar .file-viewer-icon-button,
-.artifact-panel-toolbar .file-viewer-document-menu {
-  border-radius: var(--radius-sm);
-}
-
-.file-viewer-toolbar .file-viewer-toc-toggle,
-.file-viewer-toolbar .file-viewer-wrap-toggle {
-  border-radius: var(--radius-xs);
-}
-
-/* The Markdown menu beside the outline's toggle: the header's tight corner, so the two
-   glyphs read as the row's own pair. Its box is the row's square, like every other icon
-   control in it (below). */
-.file-viewer-toolbar .markdown-menu-button {
-  border-radius: var(--radius-xs);
-}
+   4px away. One step down for the whole family — the corner is declared with the family's
+   box below, so six chips in one row cannot wear two shapes. */
 
 /* Every icon control in a header row is **one square and one gutter** (2026-12, by request).
    The row's trailing cluster had grown to five widths: the word wrap's chip is the header's
@@ -10535,11 +10516,40 @@ span.linenumber,
    promise of a card, and the row's two document menus promise the same card with no mark at
    all: in a header row the mark alone is the button, and `aria-haspopup="menu"`, the tooltip
    and the right-click carry the promise. Anywhere else the chevron stays. */
-.file-viewer-toolbar {
+.file-viewer-toolbar,
+.artifact-panel-toolbar {
   --file-header-icon-w: var(--panel-header-control-h);
   --file-header-icon-gap: 4px;
+  /* The row's chips mix their plates from the strip's own strengths, declared on the **row**
+     (the strip declares the pair on itself, so a control outside the strip had nothing to
+     mix): one strength at rest, one under the pointer, one when the switch is on. The tokens
+     are on both toolbars because the artifact viewer's row is the same element carrying both
+     classes, and its chips are the same family. */
+  --file-header-chip-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
+  --file-header-chip-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
+  --file-header-chip-plate-on: var(--bg-selected);
 }
 
+/* **One family, six chips** (2026-12, by request): the Markdown mark, the language menu, the
+   indent menu, the mention, the word wrap and the outline. They are built by three components
+   and carry three class names — `.file-viewer-icon-button`, `.file-viewer-mode-button` with
+   `.file-viewer-document-menu` / `.file-viewer-toc-toggle`, and `.file-workbench-icon-button`
+   with `.file-viewer-markdown-menu` — and each family painted its own plate: the icon chips sat
+   flat and washed 5% under the pointer, the outline's toggle wore the mode tab's resting plate,
+   the Markdown mark wore the workbench's opaque `--surface` wash, the corners split between
+   `--radius-sm` and `--radius-xs`, and a press scaled one chip and only darkened another's ink.
+   Six buttons, six recipes: the row read as a pile of controls and the pointer met a different
+   answer on each one.
+
+   One box, one plate per state, one corner, one press. The resting plate is the header's tab
+   plate at the strip's own strength, so a chip and the mode tab beside it are the same shape at
+   the same strength; hover is that plate one step up; a switch that is **on** wears
+   `--bg-selected` in accent ink, the open state every other control in the app speaks.
+
+   `!important` carries the plate declarations: the components set these buttons' backgrounds
+   inline (the word wrap's `aria-pressed` pair, the chat's quote-bar chips) and the global
+   icon-button hover has answered with `!important` for a long time. Equal weight, so the
+   toolbar's scope is what decides — and the inline styles can go one at a time afterwards. */
 .file-viewer-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button),
 .artifact-panel-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button) {
   width: var(--file-header-icon-w);
@@ -10548,19 +10558,51 @@ span.linenumber,
   flex: 0 0 var(--file-header-icon-w);
   flex-basis: var(--file-header-icon-w);
   padding: 0;
-}
-
-/* The outline's toggle is the one control in this cluster that wears the **text tab's** class
-   and carries a glyph. `.file-viewer-mode-button` declares no `display`, so at rest the button
-   is an inline-block box and its 14px mark rides the box's **left edge** inside the 24px square;
-   the strip's tabs are centred only by `.file-viewer-mode-switch > .file-viewer-mode-button`, and
-   this button is not a child of the strip, so it inherited none of that. The mark goes to the
-   square's centre on both axes, like every other icon chip in the row. */
-.file-viewer-toolbar .file-viewer-toc-toggle,
-.artifact-panel-toolbar .file-viewer-toc-toggle {
+  /* The glyph rides the box's centre, on both axes. `.file-viewer-mode-button` — the outline's
+     class — declares no `display`, so that button was an inline-block box and its mark rode the
+     square's left edge; the strip's tabs are centred only by their own `.file-viewer-mode-switch >`
+     rule, which is not this button's ancestor. */
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 1px;
+  border-radius: var(--radius-xs);
+  background: var(--file-header-chip-plate) !important;
+  color: var(--text-muted);
+  transition: color var(--dur-fast) var(--ease-native), background var(--dur-fast) var(--ease-native), transform var(--dur-fast) var(--ease-native);
+}
+
+/* Hover is the plate one step up, and only on a chip that is **off**: a hover of equal weight
+   over an on chip would lighten the switch the moment the pointer arrived, which is the trap the
+   workbench's own rule names. */
+.file-viewer-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):not([aria-pressed="true"]):not(.is-active):hover:not(:disabled),
+.artifact-panel-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):not([aria-pressed="true"]):not(.is-active):hover:not(:disabled) {
+  background: var(--file-header-chip-plate-hover) !important;
+  color: var(--text);
+}
+
+/* The on state, with and without the pointer on it: stronger plate, accent ink, no shadow (the
+   mode tab's `--surface` plate and its raised shadow belong to a segmented strip, not to a row
+   of independent switches). */
+.file-viewer-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):is([aria-pressed="true"], .is-active),
+.artifact-panel-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):is([aria-pressed="true"], .is-active),
+.file-viewer-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):is([aria-pressed="true"], .is-active):hover:not(:disabled),
+.artifact-panel-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):is([aria-pressed="true"], .is-active):hover:not(:disabled) {
+  background: var(--file-header-chip-plate-on) !important;
+  color: var(--accent);
+  box-shadow: none;
+}
+
+/* A press is the same squeeze on all six, and a control that cannot act says so. */
+.file-viewer-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):active:not(:disabled),
+.artifact-panel-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.file-viewer-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):disabled,
+.artifact-panel-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .file-viewer-toolbar .file-viewer-markdown-menu > svg:last-child,
@@ -10709,16 +10751,19 @@ span.linenumber,
   order: 0;
 }
 
-/* Unqualified by the switch, so the shared segment rule's hover (which carries the
-   attribute test in its `:not`) still beats this resting plate. */
-.file-viewer-toolbar .file-viewer-mode-button:not([aria-pressed="true"]),
-.artifact-panel-toolbar .file-viewer-mode-button:not([aria-pressed="true"]) {
+/* Scoped to the strip. This pair used to be unqualified by `.file-viewer-mode-switch`, so it
+   reached every `.file-viewer-mode-button` in the row — the outline's toggle and the two document
+   menus wore a tab's plate and a tab's hover while their neighbours wore none, which is the plate
+   the reader saw on two chips out of six. The strip's tabs keep the tab language; the row's chips
+   are plated by the family rule above. */
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:not([aria-pressed="true"]),
+.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:not([aria-pressed="true"]) {
   background: var(--tab-plate);
 }
 
 /* Hover is the stronger plate, so the resting tab still answers the pointer. */
-.file-viewer-toolbar .file-viewer-mode-button:hover:not([aria-pressed="true"]),
-.artifact-panel-toolbar .file-viewer-mode-button:hover:not([aria-pressed="true"]) {
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:hover:not([aria-pressed="true"]),
+.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:hover:not([aria-pressed="true"]) {
   background: var(--tab-plate-hover);
 }
 
@@ -19277,6 +19322,17 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      split: the tabs' name carries the row, and the chip keeps its plate. */
   .git-panel-toolbar > .git-tabs {
     margin-left: 0;
+  }
+
+  /* On a phone this strip is the page switch: three bare glyph squares — the branch tree,
+     the log, the commit workflow — with no labels and no gap between them. The desktop's
+     dark rule drops the seam because there the strip is a two-part band the reader taps
+     anywhere along, and its resting and lit plates already meet at a visible step; with a
+     third press, and a thumb aimed at one of three squares, the line is the only thing
+     that says where a press ends. Both themes answer it here: the light theme keeps its
+     gray seam, the dark theme takes its groove back. Source order after the dark rule. */
+  html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
+    display: block;
   }
 
   .git-log-author,
