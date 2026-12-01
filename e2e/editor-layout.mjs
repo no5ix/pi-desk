@@ -56,19 +56,22 @@ export async function checkEditorLayout(page, markdownFile) {
       row: box("#file-panel .file-viewer-body"),
       document: box("#file-panel .file-viewer-content"),
       outline: box("#file-panel .file-toc"),
+      strip: box("#file-panel .file-viewer-mode-switch"),
       editor: box(".code-editor-monaco"),
       monaco: box(".monaco-editor"),
     };
   });
   console.log(`${label}: boxes ${JSON.stringify(boxes)}`);
 
-  // The outline is a guest: it takes its 268px when the row can pay, and never more
-  // than 45% of it. A `flex: none` column at the full 268 took a narrow row's whole
-  // 240px and left the document 0 wide.
+  // The outline is a guest: it takes its width when the row can pay, and never more than 45%
+  // of it. Its floor is the header's mode strip (`Source / Preview / Diff / Edit`, measured in
+  // components/FileViewer.tsx) and the cap is raised to that floor, so the binding limit is the
+  // larger of the two — a cap under the minimum is not a minimum.
   if (boxes.outline && boxes.outline.w > 0) {
+    const cap = Math.max(Math.round(boxes.row.w * 0.45) + 1, boxes.strip?.w ?? 0);
     assert.ok(
-      boxes.outline.w <= Math.round(boxes.row.w * 0.45) + 1,
-      `${label}: the outline leaves the document its row: outline ${boxes.outline.w}px of a ${boxes.row.w}px row`,
+      boxes.outline.w <= cap,
+      `${label}: the outline leaves the document its row: outline ${boxes.outline.w}px of a ${boxes.row.w}px row, strip ${boxes.strip?.w ?? 0}px`,
     );
   }
   // A document column thinner than a line of prose, or a Monaco box that thin, is the

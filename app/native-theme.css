@@ -19116,16 +19116,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
      number as the default it starts from. An outline that reflows, and covers, the text it
      points at is a bad way to read a file, so the share below stays the cap. */
   width: var(--file-toc-width, 268px);
-  /* The floor is the drag's, not the sheet's: components/FileViewer.tsx clamps the width to
-     the measured width of the header's Source / Preview / Diff / Edit strip (160px for a file
-     with a single view). The sheet carries no floor of its own: a static `min-width` outranks
-     the share below when the row is narrow (CSS min beats max), and the share is the rule that
-     keeps the document readable. */
-  /* The outline is a guest in the document's row: it takes its width when the row can
-     pay, and never more than 45% of it. A fixed column in a narrow panel took the row's
-     whole width and left the document 0 wide, and an editor mounted at 0 width lays every
-     character on a line of its own — a file that reads as empty. */
-  max-width: 45%;
+  /* The floor is the header's mode strip — `Source / Preview / Diff / Edit` — measured by
+     components/FileViewer.tsx and written here as `--file-toc-min-width`: the column narrows to
+     exactly the strip and never to a sliver narrower than it (the ask, 2026-12, twice). 160px is
+     the fallback a file with a single view gets, before anything is measured. */
+  min-width: var(--file-toc-min-width, 160px);
+  /* The row's share, as the cap the same component writes: 45% when the row can pay, raised to
+     the floor when it cannot. A static `max-width: 45%` alone cut the column **narrower** than
+     the strip in a narrow panel — a cap under the minimum is not a minimum — while the share is
+     what keeps the document readable: a column in a narrow panel once took the row's whole
+     width and left the document 0 wide, and an editor mounted at 0 width lays every character
+     on a line of its own, a file that reads as empty. */
+  max-width: var(--file-toc-cap, 45%);
   min-height: 0;
   /* No rule on the column's inner edge: its plate (`--file-list-bg`) is a step deeper than the
      page on either side of it, and that step is the separation. A hairline there drew a second

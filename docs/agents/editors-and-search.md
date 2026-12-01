@@ -428,10 +428,13 @@ is not a number the component invented: it is the **measured** width of the head
 `Source / Preview / Diff / Edit` strip (`.file-viewer-mode-switch`, `modeStripRef`), the
 narrowest row the file's header can be, so the outline narrows to exactly that and the document
 under the header keeps a column the header fits; 160px is the fallback a file with a single
-view gets. The sheet carries **no floor** on `.file-toc`: a static `min-width` outranks
-`max-width` in CSS, so in a narrow panel it would push the column past its share and take the
-document's readability — the 45% share stays the layout's cap, the measured strip stays the
-drag's floor. The strip and the row are both observed, and `reclampWidth` answers the cap when
+view gets, before anything is measured. The floor reaches the **layout** as a variable, not only
+as the drag's clamp: the component writes `--file-toc-min-width` (the strip) and `--file-toc-cap`
+(45% of the row, **raised to the floor** when the row cannot pay), and the sheet reads
+`min-width: var(--file-toc-min-width, 160px)` with `max-width: var(--file-toc-cap, 45%)`. A static
+`max-width: 45%` alone cut the column *narrower* than the strip in a narrow panel — a cap under
+the minimum is not a minimum — while the share is what keeps the document readable. The strip and
+the row are both observed, and `reclampWidth` answers the cap when
 the panel, the expand button or the viewport moves the row. A drag and the separator's `Home`
 key both stop at the strip.
 

@@ -308,15 +308,19 @@ const REVEAL_FLASH_MS = 1400;
  * because a line the view will never render must not ask forever.
  */
 const REVEAL_RETRY_FRAMES = 30;
-/** The outline's column: the width the reader drags, the share of the row it may take, and
- *  the floor a drag cannot pass. The share is the number the sheet caps the column at
- *  (`max-width: 45%`), so the drag and the layout agree on the cap. The floor is
- *  **measured**: the width of the header's Source / Preview / Diff / Edit strip, the narrowest
- *  row the file's header can be, so the outline narrows to exactly that and the document under
- *  the header keeps a column the header fits. A file with one view has no strip, and this
- *  number is that file's floor. The sheet sets no floor of its own on `.file-toc`: a static
- *  `min-width` outranks `max-width` in CSS, so a narrow row would put the column past its
- *  share and take the document's readability. */
+/** The outline's column: the width the reader drags, the floor a drag cannot pass, and the
+ *  share of the row it may take.
+ *
+ *  The **floor is measured**: the width of the header's `Source / Preview / Diff / Edit` strip,
+ *  the narrowest row the file's header can be, so the column narrows to exactly the strip and
+ *  never to a sliver narrower than it (the ask, 2026-12, twice). A file with one view has no
+ *  strip, and `TOC_MIN_WIDTH` is that file's floor.
+ *
+ *  The **cap is the row's share** — 45% — so an outline can never starve the document it points
+ *  at. The two are written to the sheet as `--file-toc-min-width` and `--file-toc-cap`, and the
+ *  cap is raised to the floor when a row cannot pay 45% of itself: a static `max-width: 45%`
+ *  alone cut the column *narrower* than the strip in a narrow panel, which is the opposite of a
+ *  minimum. */
 const TOC_DEFAULT_WIDTH = 268;
 const TOC_MIN_WIDTH = 160;
 const TOC_MAX_WIDTH = 520;
@@ -2178,6 +2182,10 @@ function TextFileViewer({
     widthRef: tocWidthRef,
   });
   const reclampTocWidth = tocResizer.reclampWidth;
+  /** The two numbers the sheet clamps the dragged width by, so the strip's floor and the row's
+   *  share cannot disagree on the page the way a static `max-width` made them: the cap has to be
+   *  at least the floor, and `getMaxTocWidth` is written that way. */
+  const tocCapWidth = getMaxTocWidth();
   useEffect(() => {
     // The two numbers the drag answers moves with the layout: the row's width is the cap,
     // the strip's width is the floor. Both move when the panel's own resizer moves, when the
@@ -3195,7 +3203,11 @@ function TextFileViewer({
             className="file-toc"
             id="file-toc"
             ref={tocResizer.panelRef}
-            style={{ "--file-toc-width": `${tocResizer.width}px` } as CSSProperties}
+            style={{
+              "--file-toc-width": `${tocResizer.width}px`,
+              "--file-toc-min-width": `${tocMinWidth}px`,
+              "--file-toc-cap": `${tocCapWidth}px`,
+            } as CSSProperties}
             role="complementary"
             aria-label={t("files.tocToggle")}
           >

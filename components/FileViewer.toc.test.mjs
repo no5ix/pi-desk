@@ -79,7 +79,7 @@ await test("the bar opens from the toolbar's corner, and closes from its own", (
   assert.match(viewer, /className=\{`file-viewer-mode-button file-viewer-toc-toggle\$\{tocOpen \? " is-active" : ""\}\`\}/,
     "the toolbar's outline button shows the state it is in");
   assert.match(viewer, /aria-pressed=\{tocOpen\}\s*\n\s*aria-controls="file-toc"/, "announced, and pointing at the bar it opens");
-  assert.match(viewer, /className="file-toc"[\s\S]{0,200}?role="complementary"/, "the bar is a complementary region");
+  assert.match(viewer, /className="file-toc"[\s\S]{0,400}?role="complementary"/, "the bar is a complementary region");
   // The bar's own corner folds its headings, not the bar: the toolbar's button at
   // the other corner opens and closes the column, and one control cannot do both.
   assert.match(viewer, /onClick=\{toggleTocHeadings\}/, "the corner folds every heading that owns children");
@@ -164,8 +164,11 @@ await test("the outline's width is dragged, and capped to the row's share", () =
   assert.match(viewer, /minWidth: tocMinWidth,/, "the drag's floor is the measured strip");
   assert.match(viewer, /const \[tocMinWidth, setTocMinWidth\] = useState\(TOC_MIN_WIDTH\);/, "and a file with no strip starts at the fallback");
   assert.match(viewer, /new ResizeObserver\(\(\) => \{\s*measureTocFloor\(\);\s*reclampTocWidth\(\);/, "one observer measures the floor and reclamps the cap");
-  assert.ok(!/\.file-toc \{[^}]*min-width:/.test(css), "the sheet sets no floor of its own: a static min-width outranks the row's share in a narrow panel");
-  assert.match(css, /\.file-toc \{[^}]*max-width: 45%;/, "and the share stays the layout's cap");
+  assert.match(css, /\.file-toc \{[^}]*min-width: var\(--file-toc-min-width, 160px\);/, "the sheet's floor is the variable the measurement writes");
+  assert.match(css, /\.file-toc \{[^}]*max-width: var\(--file-toc-cap, 45%\);/, "and the cap is the row's share, raised to the floor when the row cannot pay");
+  assert.match(viewer, /"--file-toc-min-width": `\$\{tocMinWidth\}px`/, "the floor reaches the sheet as a variable");
+  assert.match(viewer, /"--file-toc-cap": `\$\{tocCapWidth\}px`/, "and so does the cap");
+  assert.match(viewer, /const tocCapWidth = getMaxTocWidth\(\);/, "the cap is the share, floored by the strip");
   assert.match(css, /width: var\(--file-toc-width, 268px\);/, "the column takes the dragged width, with the default as the fallback");
   assert.match(css, /\.file-toc-resize-handle \{\n\s*z-index: 3;/, "the handle rides above the document");
 });
