@@ -902,6 +902,9 @@ function GroupRow({
       </span>
       <span className="git-folder-mark"><FolderIcon /></span>
       <span className="sidebar-project-context-menu-branch-name">{item.label}</span>
+      {/* The count belongs to the folder, so it wears the folder's name as its suffix:
+          the number sat in the panel's far right column, 300px from the name that owns
+          it, and the reader's eye had to cross the row to find which folder said "29". */}
       <span className="git-tree-section-count">{item.count}</span>
     </div>
   );

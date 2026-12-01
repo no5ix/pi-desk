@@ -17828,10 +17828,26 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   letter-spacing: 0.04em;
 }
 
+/* The count is a badge, not a column at the panel's right edge. In a folder row the
+   number belongs to the folder it follows — the reader's eye is on the name, and a
+   number printed in the far column answers a question nobody asked there — so the
+   folder row's name stops growing (`.git-branch-row.is-group` below) and the badge
+   sits right after it. The plate is a pill (`border-radius: 999px`) sized by its own
+   content, so `3` and `103` both read as one object rather than stray list text. */
 .git-tree-section-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
-  color: var(--text-dim);
+  box-sizing: border-box;
+  min-width: 1.65em;
+  height: 1.65em;
+  padding: 0 0.45em;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-hover) 75%, transparent);
+  color: var(--text-muted);
   font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
 }
 
 .git-branch-row,
@@ -17903,6 +17919,14 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   overflow: hidden;
   text-overflow: ellipsis;
   overflow-wrap: normal;
+}
+
+/* A folder row carries no star, no ahead/behind track and no menu button, so nothing
+   sits behind its count and the name has no reason to fill the row to keep them off.
+   Shrinking the name to its content moves the count's badge next to the folder it
+   counts, instead of into the panel's far right column. */
+.git-branch-row.is-group .sidebar-project-context-menu-branch-name {
+  flex: 0 1 auto;
 }
 
 .git-branch-mark,
