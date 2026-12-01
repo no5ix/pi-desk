@@ -81,7 +81,8 @@ const HEADERS = [
 test("every right-panel header row is the file header's height", () => {
   for (const selector of HEADERS) {
     const body = ruleBody(selector);
-    assert.match(body, /(^|\n)\s*(min-)?height:\s*var\(--panel-header-h\);/, `${selector} takes the panel's header height`);
+    assert.match(body, /(^|\n)\s*(min-)?height:\s*(calc\()?var\(--panel-header-h\)/,
+      `${selector} takes the panel's header height (the token, or the token plus its own 1px rule)`);
     const px = /(^|\n)\s*(min-)?height:\s*\d+px/.exec(body);
     assert.ok(!px, `${selector} keeps no height of its own (${px?.[0].trim() ?? ""})`);
   }
@@ -150,17 +151,18 @@ test("the file list's row and a file's row are one height, and their buttons rid
       `${selector} centres the controls of its row`,
     );
   }
-  // The file list's row closes with a rule of its own (2026-12, by request). It used to
-  // paint none, on the theory that the panel's columns carry the separation; in practice
-  // the row, the search row that opens under it and the folders below ran into one block
-  // of the same plate, with nothing marking the header's bottom edge. The width and the
-  // ink are the panel's own pair — `--hairline` in `--separator`, what the workbench
-  // toolbar and the desktop tier's colour already name.
+  // The file list's row closes with a rule of its own (2026-12, by request), the same
+  // pair the Git view's `Commits` header across the column wears: the box is
+  // `--panel-header-h` over a 1px `--separator` rule, so the two heads open and end on
+  // one line. It used to paint no rule, on the theory that the panel's columns carry the
+  // separation; in practice the row, the search row that opens under it and the folders
+  // below ran into one block of the same plate, with nothing marking the header's bottom
+  // edge.
   const filesBody = ruleBody(".context-panel-files-toolbar");
   assert.match(
     filesBody,
-    /border-bottom: var\(--hairline\) solid var\(--separator\);/,
-    "the file list's row carries the panel's hairline under its controls",
+    /border-bottom: 1px solid var\(--separator\);/,
+    "the file list's row carries the Commits header's 1px rule under its controls",
   );
   assert.ok(
     !css.includes(".context-panel-files-toolbar::after"),

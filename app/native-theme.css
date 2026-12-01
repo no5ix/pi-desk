@@ -10248,14 +10248,16 @@ span.linenumber,
      cluster at the row's right edge spread wider than the glyphs it carried, so the row
      read as a list of separate islands. */
   gap: 4px;
-  flex: 0 0 auto;
-  height: var(--panel-header-h);
-  min-height: var(--panel-header-h);
-  /* The row's bottom rule is its own, not the column's: the header sits over the
-     folders and the search row that opens under it, and with no rule of its own the
-     row, the filter and the tree ran into one block of the same plate. A hairline in
-     the palette's `--separator` — the width and the ink every other header row in the
-     panel wears (the workbench toolbar, and at the desktop tier this row's colour). */
+  flex: 0 0 calc(var(--panel-header-h) + 1px);
+  height: calc(var(--panel-header-h) + 1px);
+  min-height: calc(var(--panel-header-h) + 1px);
+  /* The row's bottom rule is its own, not the column's, and it is the Commits header's
+     own pair: the box is `--panel-header-h` and the 1px rule is drawn *under* that
+     height, in the palette's `--separator` — the width and the ink the Git view's
+     `Commits` header across the column wears. The two heads open and end on one line.
+     With no rule of its own the row, the search row that opens under it and the folders
+     below ran into one block of the same plate; the rule and the height are why the
+     file list's header no longer sits 1px off the header beside it. */
   /* The row's padding is the free space split evenly, so a control sits on the row's
      middle; the numbers come off the row's own pair, so the thumb's 44/36 tier centres
      the same way. */
@@ -10265,7 +10267,7 @@ span.linenumber,
   box-sizing: border-box;
   background: var(--file-list-bg) !important;
   position: relative;
-  border-bottom: var(--hairline) solid var(--separator);
+  border-bottom: 1px solid var(--separator);
 }
 
 /* The File List's own name, at the head of the row of controls. The row used to
