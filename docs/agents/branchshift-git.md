@@ -171,24 +171,42 @@ host, the browser does it here.
   `app/native-theme-panel-headers.test.mjs`.
   The commit page's strip is its row's **only content**, so it takes the row and closes it
   on both edges: `padding-inline: 0`, plus a 0,4,0 reset of the side column's
-  `padding-right: 14px` (whose 6px handle band now lies over the last tab's trailing edge —
-  the glyph sits a third of the column away), and three segments at `flex: 1 1 0` with the
-  app's `--border` divider drawn full-height between the presses (the strip's own groove
-  ink `--git-tab-seam` is sized for glyph boxes on the page, not a flush band of
-  full-height tabs). The toolbar's strip **closes the row's trailing edge**, so its last
-  tab (`Commit`) ends on the column's border and its first lands on the seam of the commit
-  strip's first segment one row below: the row's `--git-toolbar-pad-inline-end` is `0px`
-  (the token the strip's width is read off), the row's free space is the
+  `padding-right: var(--git-side-column-edge)` (the full-bleed band is the exception to the
+  edge air; a band is one surface the reader taps anywhere along), and three segments at
+  `flex: 1 1 0` with a full-height divider between the presses, in **the strip's own seam
+  ink** `--git-tab-seam` — the same ink as the divider between the toolbar's Log / Branch /
+  Commit presses, because the two strips sit one under the other down the same column and
+  by request (2026-12) their seams are one line in both themes. The band briefly overrode
+  it with the app's `--border` (text ink at the separator alpha): in the dark theme that is
+  a **light** hairline, so the phone's band divided itself the opposite way from the row
+  above it, which kept the deep groove. No per-strip override — the shared `.git-tabs`
+  seam rule is the whole answer. The strip is **one commit-strip segment wide** and the row's own
+  presses keep the column's edge: `--git-toolbar-pad-inline-end` is
+  `var(--git-side-column-edge)` — **14px**, the air that clears the split handle's 6px reach
+  (2026-12, by request: the row's fetch button sat flush on the column's `border-right`, so
+  its outer 6px belonged to the divider, drawn over the line and unreachable). The width is
+  read off the row's box, so the air costs the band nothing: the row's free space is the
   `.git-toolbar-spacer` placed **in front of** the strip in the markup, and the strip is
   **exactly one of those segments wide** —
   `flex: 0 0 calc((100% + var(--git-toolbar-pad-inline-end)) / 3)`, tabs at `flex: 1 1 0`,
   floor `min-width: fit-content` (the tabs' own squares: the row clips, and a clipped tab
   is a tab that is gone). The picker (`min-width: 0`, an ellipsizing name) gives at the
-  split's minimum. The toolbar's tabs carry no seam in the **dark** theme
+  split's minimum. **That minimum is a head row's own width**: the Commit page's row is seven
+  glyph presses of the header pair's control cap, their 2px gaps and the 14px edge air on each
+  side — `7×24 + 6×2 + 14 + 14 = 208px` — and nothing in that row ellipsizes, so
+  `SPLIT_MIN` in `components/GitPanel.tsx` is 208 (it was 168, where the row's seventh glyph
+  ended 28px outside the column, over the border and under the handle). `.git-commit-toolbar`
+  pads by the token and clips (`overflow: hidden`) rather than painting over the column's
+  border, and the arithmetic is pinned by `components/git/panel-reports-2.test.mjs`. The toolbar's tabs carry no seam in the **dark** theme
   (`html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before { display: none }`,
   by request) — the resting `--surface` and the lit `--segment-selected` plates already
   meet at a visible step there — while the light theme keeps its gray line, whose plates
   are translucent films and would read as one tab without it.
+  **On a phone (≤640px) the dark theme's toolbar seam is restored** (`display: block`,
+  source order after the dark rule): there the strip is three bare glyph squares and the
+  line is the only thing that says where a press ends, so both Git strips draw the same
+  `--git-tab-seam` line in both themes — pinned by
+  `app/native-theme-panel-headers.test.mjs`.
 - Every string goes through `useI18n`/`translate` with `en`, `zh-CN`, `zh-TW`.
 
 ## What the history page walks, and what the status row says while git runs

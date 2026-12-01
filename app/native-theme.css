@@ -1723,6 +1723,17 @@
      One box, one rule, everywhere: `--panel-header-h` over `--hairline` in `--separator`. */
   --panel-header-h: 28px;
   --panel-header-control-h: 24px;
+  /* The air a row's **independent presses** keep from the panel's edge. Named once, because the
+     number is one measurement of one object: the Git view's split handle is 12px wide, centred
+     on the side column's `border-right` at a `z-index` above the rows, so it reaches 6px into
+     the column — a plate that ends on the border is drawn over the line and is part
+     unpressable (2026-12, by request: at the old split floor the commit page's seventh glyph
+     ended 20px outside the column, over the border and under the handle). 14px covers the reach
+     and keeps the plate's own air; the Git view's head rows — its toolbar's tail, the section
+     headers, the commit page's presses — keep it, and `SPLIT_MIN` in `components/GitPanel.tsx`
+     is measured with it. A full-bleed band (the page strip, which closes its row on purpose)
+     is the exception, and says so where it is placed. */
+  --git-side-column-edge: 14px;
   /* The conversation's header and the right panel's tab strip are one band: the two rows
      sit side by side at the top of the window, so they are read against each other. The
      strip's 38px is the number — its tabs and its `+` are sized inside it — and the
@@ -10580,16 +10591,22 @@ span.linenumber,
      directly under the file header, whose fold button is the same kind of control. */
   --file-header-chip-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
   --file-header-chip-plate-press: var(--bg-selected);
-  /* The plate of a control in this row that is **on** — the mode strip's lit tab and the
-     outline's toggle, which opens the column beside the file. It is the **deep** strength of
+  /* The plate of a control in this row that is **on** — today the outline's toggle alone, the
+     switch that opens the column beside the file (the mode strip's tabs gave their plate back:
+     the open tab wears the resting fill and lights its glyph, 2026-12 second pass). It is the
+     **deep** strength of
      the row's ink, deliberately one step under the tabs at rest, because the ask (2026-12) is
      that the button naming the open view sits deeper than the plate of the column it opened:
      the outline column and the file list paint `--file-list-bg` (light `#e8e8ea`, 232), the
      strip stands on `--file-header-bg` (`--editor-bg` #f4f4f7, 244) and `--text` is `#1d1d1f`
      (29), so 17% lands the plate on **207** — 25 levels under the outline's plate, where the
      old 7% lit tab landed on 229, three levels under it: the same gray, and the open button
-     read as part of the column rather than as the thing holding it open. `html.dark` below
-     takes the raised surface back, where every film of light ink is a lift. */
+     read as part of the column rather than as the thing holding it open. The **light** theme
+     takes this plate off the toggle further below, where the accent glyph is the whole mark;
+     `html.dark` below takes the raised surface back, where every film of light ink is a lift —
+     and measures nothing there today, because `.file-viewer-shell` rebinds `--surface` to the
+     file's own page (`--editor-bg`), so the fill it names is the page under it: named by
+     `e2e/file-header-active-plate.mjs`, unfixed, because this strip's tabs are the task. */
   --file-header-plate-on: color-mix(in srgb, var(--text) var(--tab-plate-strength-deep), transparent);
 }
 
@@ -10624,9 +10641,10 @@ html.dark .file-toc-header {
    The **outline's toggle** is the family's one exception (2026-12, by request): it opens the
    column that stands under this row, and ink alone left its box the file's page — shallower than
    the plate of the column it holds open. Its on state wears the row's deep plate
-   (`--file-header-plate-on`, above and below) under the same accent ink; the mention, the wrap,
-   the two document menus and the Markdown mark stay ink, and the outline's **fold** button two
-   rows down stays plate-free in every state.
+   (`--file-header-plate-on`, above and below) under the same accent ink, and the **light** theme
+   takes that plate away again further below, where the accent glyph alone is the mark; the mention,
+   the wrap, the two document menus and the Markdown mark stay ink, and the outline's **fold**
+   button two rows down stays plate-free in every state.
 
    `!important` carries the plate declarations: the components set these buttons' backgrounds
    inline (the word wrap's `aria-pressed` pair was one, the chat's quote-bar chips are others)
@@ -10704,12 +10722,13 @@ html.dark .file-toc-header {
    (`--file-header-plate-on`, 207 on the light page) is deeper than the column's own plate and
    than every tab at rest, so the button and the column read as one open state while the accent
    ink stays the mark. `!important` because the family rule above zeroes this state's background
-   at the same weight; source order is the tie. The strip's tabs already answer in the same
-   plate, so the row's four switches — `<>`, the eye, the outline, the
-   pencil — say "on" in one fill (the `[aria-pressed="true"]` rule below). A press keeps the
+   at the same weight; source order is the tie. The strip's tabs no longer say "on" in this fill
+   (2026-12, second pass — they wear the resting fill and light their glyph), so this switch is
+   the row's only plate-paying control and the four switches no longer share one fill. A press keeps the
    plate: the fill of a press (`--bg-selected`) is shallower than the fill of a switch that is
    on, and a press that lightened the button the reader is closing said the opposite of the
-   squeeze. */
+   squeeze. The strip's tabs no longer answer in this plate (2026-12, second pass): they wear the
+   resting fill and light their glyph, so this switch is the row's only plate-paying control. */
 :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-toc-toggle:is([aria-pressed="true"], .is-active) {
   background: var(--file-header-plate-on) !important;
 }
@@ -17245,10 +17264,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 /* The strip is exactly **one segment of the commit page's strip wide** — the two rows are
-   read against each other down the column, and the strip's right edge now falls on the
-   line between the commit strip's first and second segments, so `Log` + `Commit` is one
-   third of the column and the seams above and below line up on one rhythm. The row's
-   content box is the column less its trailing padding, hence `(100% + the token) / 3`.
+   read against each other down the column, so `Log` + `Commit` is one third of the column and
+   the strips' rhythm is one measure. The width is the point, and the token is why it survives
+   the row's trailing air: the row's content box is the column less that padding, hence
+   `(100% + the token) / 3`.
 
    Its floor is its own content (`fit-content`, the tabs' squares): shrinking past that
    pushes the strip's box under its tabs, and the row clips, so a clipped tab is a tab
@@ -17571,7 +17590,15 @@ html.dark .git-tabs {
    line, and a border would push a labelled segment's text half a pixel off its centre.
 
    The two strips share the geometry and not the ink: the file header's tabs take the
-   row's hairline (`--segment-seam`), the Git strip takes its own gray (`--git-tab-seam`). */
+   row's hairline (`--segment-seam`), the Git strip takes its own gray (`--git-tab-seam`).
+
+   Every Git strip takes that one ink, so no strip overrides it. The toolbar's Log / Branch
+   / Commit and the commit page's Commit / Shelf / Idea Shelf sit one under the other down
+   the same column, and by request (2026-12) the line between two presses is **one line**
+   in both rows, in both themes. The band briefly wore the app's `--border` (text ink at
+   the separator alpha, "a dark line on a light plate and a light line on a dark one"):
+   on a phone that painted a **light** hairline between the band's plates while the row
+   above kept the deep groove, so the two rows divided themselves in opposite directions. */
 .git-tabs > .git-tab + .git-tab::before,
 .file-viewer-mode-switch > .file-viewer-mode-button + .file-viewer-mode-button::before {
   content: "";
@@ -17686,15 +17713,6 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   width: auto;
 }
 
-/* A divider between the three presses. The strip's seam ink is the palette's groove
-   (`--git-tab-seam`), sized for glyph boxes standing on the panel's page; this strip is
-   now a flush, edge-to-edge band of full-height tabs, and the line between two presses
-   is the app's divider: `--border`, text ink at its separator alpha, so it reads as a
-   dark line on a light plate and a light line on a dark one, in both themes. */
-.git-commit-panel .git-panel-section-header .git-tabs > .git-tab + .git-tab::before {
-  background: var(--border);
-}
-
 .git-tab-badge {
   min-width: 15px;
   padding: 0 4px;
@@ -17805,7 +17823,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    plate ended on the line it used to cover, drawn over the border *and* unreachable
    under the handle. */
 .git-log-split .git-side-column .git-panel-section-header {
-  padding-right: 14px;
+  padding-right: var(--git-side-column-edge);
 }
 
 /* The commit page's head row keeps the column's edge air on **both** sides, and says so on
@@ -18964,7 +18982,6 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 .git-commit-toolbar {
   display: flex;
   align-items: center;
-  --git-side-column-edge: 14px;
   gap: 2px;
   flex: 0 0 var(--panel-header-h);
   height: var(--panel-header-h);
@@ -19621,7 +19638,9 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      anywhere along, and its resting and lit plates already meet at a visible step; with a
      third press, and a thumb aimed at one of three squares, the line is the only thing
      that says where a press ends. Both themes answer it here: the light theme keeps its
-     gray seam, the dark theme takes its groove back. Source order after the dark rule. */
+     gray seam, the dark theme takes its groove back. Source order after the dark rule.
+     The commit page's band one row below is the same ink (`--git-tab-seam`, no override),
+     so the phone's two strips are cut by one line in both themes. */
   html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
     display: block;
   }

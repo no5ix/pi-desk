@@ -24,9 +24,15 @@ const gitPanel = (await readFile(new URL("../components/GitPanel.tsx", import.me
  *  tail of a selector list is **not** that rule: `.a,` then newline then `.b {` is the shared
  *  rule of `a` and `b`, and matching `.b {` inside it made a pin read the body of a token
  *  block (2026-12: the `.file-toc-header` height pin met the chrome rows' `--file-header-*`
- *  block, which carries no height at all, so the row the test names was never the rule). */
+ *  block, which carries no height at all, so the row the test names was never the rule).
+ *
+ *  The escape class is `[.*+?^${}()|[\]\\]` — brackets in the order a regex class reads them.
+ *  An earlier spelling (`…|[\\]\\]`) closed the class before the escaped `]`, so the pattern
+ *  became "any of these, then a literal ]": nothing matched, the selector went through
+ *  unescaped, and a selector holding ` + ` (`.git-tab + .git-tab::before`) turned its own
+ *  spaces into quantifiers and matched no rule at all. */
 function ruleBody(selector) {
-  const re = new RegExp(`^${selector.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")} \\{`, "gm");
+  const re = new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`, "gm");
   for (let start = re.exec(css); start; start = re.exec(css)) {
     const from = Math.max(css.lastIndexOf("}", start.index) + 1, css.lastIndexOf("*/", start.index) + 2);
     if (css.slice(from, start.index).includes(",")) continue;
@@ -322,8 +328,9 @@ test("the file list's row and a file's row are one height, and their buttons rid
   );
   assert.match(
     ruleBody(".git-panel-toolbar"),
-    /--git-toolbar-pad-inline-end: 0px;[\s\S]*padding: 0 var\(--git-toolbar-pad-inline-end\) 0 0;/,
-    "the row carries no padding at either edge: the picker starts on its edge and the strip closes it",
+    /--git-toolbar-pad-inline-end:\s*var\(--git-side-column-edge\);[\s\S]*padding: 0 var\(--git-toolbar-pad-inline-end\) 0 0;/,
+    "the row starts on its own edge and keeps the column's edge air behind its presses — the strip's "
+    + "third is read off the row's box (`(100% + the token) / 3`), so the air costs the band nothing",
   );
 });
 test("every control in the file header fits the row it lives in", () => {
@@ -424,6 +431,29 @@ test("the Git strip's seams: one ink, and none between the toolbar's tabs in the
     css.indexOf("html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {")
       > css.indexOf(".git-tabs > .git-tab + .git-tab::before {"),
     "the dark rule is scoped and placed after the shared seam ink",
+  );
+});
+
+test("both Git strips' dividers are one ink, in both themes and on a phone", () => {
+  // The toolbar's Log / Branch / Commit and the commit page's Commit / Shelf / Idea Shelf
+  // sit one under the other down the same column, so the line between two presses is one
+  // line in both rows, in both themes: both take `--git-tab-seam` (the gray in the light
+  // theme, the deep groove in the dark one). By request (2026-12). The band briefly
+  // overrode it with the app's `--border` — text ink at the separator alpha, so in the
+  // dark theme a **light** hairline split the band's plates while the row above it kept
+  // the dark groove: two rows, two directions of division. No per-strip override exists,
+  // so the strip's own ink is the answer and a merge that re-adds one is what this pins.
+  assert.match(ruleBody(".git-tabs > .git-tab + .git-tab::before"), /background: var\(--git-tab-seam\);/,
+    "the Git strips' seam is one token, drawn by the shared rule");
+  assert.doesNotMatch(css, /\.git-commit-panel[^{]*\.git-tab \+ \.git-tab::before \{[^}]*background:/,
+    "the commit page's band overrides no seam ink — it takes the strip's ink like the toolbar's");
+  const darkSeam = "html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {";
+  const mobile = css.lastIndexOf(darkSeam);
+  assert.ok(mobile > css.indexOf(darkSeam), "the phone answers the toolbar's seam back on");
+  assert.match(
+    css.slice(mobile),
+    /^html\.dark \.git-panel-toolbar > \.git-tabs > \.git-tab \+ \.git-tab::before \{\s*display: block;/,
+    "and there the dark theme's toolbar line is the same groove ink the band below it draws",
   );
 });
 
