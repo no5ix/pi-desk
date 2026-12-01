@@ -19207,6 +19207,29 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
     min-height: 36px;
   }
 
+  /* The plate grew, the drawing inside it did not. Every glyph of the panel's head rows
+     is a 13/14px SVG (the width/height are presentation attributes on the element) sitting
+     in the 36px box above, so on a phone the row read as wide empty plates with a small
+     arrow printed in the middle. CSS beats the presentation attributes and the `viewBox`
+     scales the drawing, so the glyphs are grown with their boxes: 20px on a 36px plate —
+     the same ratio the desktop's 13px in a 24px plate — and the row's height (44px on a
+     thumb) has the room. Scoped to the panel: a dialog's strip keeps its own scale. */
+  .git-panel .git-icon-button svg,
+  .git-panel .git-tabs .git-tab svg,
+  .git-panel .git-row-menu-button svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* The repository's face is its name with two pieces of furniture — the folder that
+     leads it and the chevron that closes it. At 13px and 12px they read as punctuation
+     beside a phone's type; they are the parts that never shrink, so growing them costs
+     the name an ellipsis and nothing else. */
+  .git-panel .git-repo-button > svg {
+    width: 18px;
+    height: 18px;
+  }
+
   .git-search-input,
   .git-date-input {
     min-height: 36px;
