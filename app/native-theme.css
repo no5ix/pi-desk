@@ -10447,11 +10447,20 @@ span.linenumber,
 
 /* The row of the header's plain controls (the download, the copy, the document
    menus): the same cap as a control in it, so the row the header carries is never
-   taller than the header. */
+   taller than the header.
+
+   And the row's order is the DOM's. Upstream gives this group `order: -1`, which pulled
+   the mention and the wrap to the leading edge of the controls cluster — ahead of the
+   document menus and the watcher's dot — so the controls that answer for the text on
+   screen were split in two: `@`, wrap, then dot, outline, Download, then the strip. The
+   strip closes the row and its first tab is "Source", so every one of these belongs in
+   front of it, read left to right in the order the row is built: dot, mention, wrap,
+   outline, Download, then Source / Preview / Diff / Edit. */
 .file-viewer-toolbar .file-viewer-actions,
 .artifact-panel-toolbar .file-viewer-actions {
   height: var(--panel-header-control-h);
   align-items: center;
+  order: 0;
 }
 
 /* Unqualified by the switch, so the shared segment rule's hover (which carries the
