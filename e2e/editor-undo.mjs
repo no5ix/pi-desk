@@ -28,6 +28,7 @@ const fixture = `
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { CodeEditor } from "@/components/CodeEditor";
+import { I18nProvider } from "@/hooks/useI18n";
 
 const INITIAL = "export function keep(x: number) {\\n  return x + 1;\\n}\\n";
 
@@ -66,7 +67,11 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(
+  <I18nProvider>
+    <App />
+  </I18nProvider>,
+);
 `;
 await mkdir(`${out}/src`, { recursive: true });
 await writeFileSafe(`${out}/src/fixture.jsx`, fixture);

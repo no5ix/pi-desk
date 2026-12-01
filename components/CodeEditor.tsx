@@ -25,6 +25,7 @@ import {
   type IndentSetting,
 } from "@/lib/editor/document-settings";
 import { recallEditorViewState, saveEditorViewState } from "@/lib/editor/view-state";
+import { documentValueNeedsApply, documentValueSyncOf } from "@/lib/editor/document-sync";
 import { perf } from "@/lib/perf-marks";
 import {
   applyMarkdownSaveHooks,
@@ -624,6 +625,21 @@ interface Props {
   languageOverride?: string | null;
   /** The indentation the reader chose, over the document's own detected shape. */
   indent?: IndentSetting | null;
+  /**
+   * The name of the bytes the parent is showing, and the only thing that tells a
+   * document change from an old snapshot of this editor's own words.
+   *
+   * The parent owns it and moves it when, and only when, its text comes from a new
+   * read of the document (the first read, a reload, a watcher's change, a document
+   * switch). Typing, a save's settle and a clear of the draft do not move it. A prop
+   * whose source is the one this editor already applied is therefore text the model
+   * owns, and the model keeps it; a prop with a new source is the document moving, and
+   * it is applied. `lib/editor/document-sync.ts` is the rule and its reasoning.
+   *
+   * Omitted is the old contract: everything that is not this editor's own report is
+   * applied.
+   */
+  contentSource?: string | null;
   minHeight?: number;
 }
 
@@ -640,6 +656,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   documentKey,
   languageOverride,
   indent,
+  contentSource,
   minHeight = 240,
 }, ref) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -659,6 +676,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
    * word typed next, and the file flashed back to the pre-edit lines.
    */
   const reportedRef = useRef<string | null>(null);
+  /**
+   * The bytes this editor last took from its parent, by name. A `value` whose source
+   * is this one is an older snapshot of a document the model has loaded and typed on,
+   * and the model is the one that wins — see `lib/editor/document-sync.ts`.
+   */
+  const appliedSourceRef = useRef<string | null>(null);
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
   const [failed, setFailed] = useState<string | null>(null);
@@ -976,6 +999,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         ?? monaco.editor.createModel(value, language, uri);
       editor.setModel(model);
       modelRef.current = model;
+      // The model was built from, or swapped to, the bytes the parent is showing: the
+      // same fact the value effect records when it writes one, so a later render of
+      // the same source is known to be a snapshot of what is already here.
+      appliedSourceRef.current = contentSource ?? null;
       // The document's chosen indentation, applied the moment the model exists: Monaco's
       // own detection is on at birth, and a choice replaces it before the first paint.
       applyIndentToModel(model, indent);
@@ -1026,6 +1053,16 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
 
   // A reload (an external change accepted by the user) sets the buffer; typing
   // never flows back here, because the parent's `value` is the buffer itself.
+  //
+  // That holds only while the parent's text really is the buffer. A render that
+  // carries an older snapshot of the document — a save's settle that clears the draft
+  // before it states the disk's bytes, a read that was in the air while the reader
+  // typed on, a parent whose state lands in two passes — is a string the model has
+  // never carried, so the report test below cannot see it, and the document is
+  // replaced in the middle of typing: the keystrokes vanish, the caret is put back at
+  // a column the older text does not have, and the next character lands inside the
+  // word (`test` typed fast becomes `tset`). `contentSource` is the parent's word for
+  // what its bytes are, and `lib/editor/document-sync.ts` is the rule that reads it.
   useEffect(() => {
     const editor = editorRef.current;
     const model = editor?.getModel();
@@ -1037,8 +1074,22 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       return;
     }
     const current = model.getValue();
-    if (current === value) return;
-    if (reportedRef.current === value) return;
+    const sync = documentValueSyncOf({
+      value,
+      current,
+      reported: reportedRef.current,
+      contentSource,
+      appliedSource: appliedSourceRef.current,
+    });
+    // The parent's bytes are accounted for, in every branch: the model already
+    // carries them (`none`), they are this editor's own report coming back (`echo`),
+    // they are older than the model and the model stands (`stale`), or they are the
+    // document and are written below (`external`). Marking them here is what makes a
+    // later render of the same source a known snapshot instead of a fresh document —
+    // including the render whose text the model happened to match, which is how the
+    // disk's older bytes arrive the first time.
+    if (contentSource != null) appliedSourceRef.current = contentSource;
+    if (!documentValueNeedsApply(sync)) return;
     const position = editor.getPosition();
     const scrollTop = editor.getScrollTop();
     // Not `model.setValue`. A full-model flush (`_setValueFromTextBuffer`) drops
@@ -1050,7 +1101,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     model.applyEdits([{ range: model.getFullModelRange(), text: value }]);
     if (position) editor.setPosition(position);
     editor.setScrollTop(scrollTop);
-  }, [value, documentId]);
+  }, [value, documentId, contentSource]);
 
   // The syntax the document is shown in, applied to its model. The language is a
   // property of one document, and it changes when the reader picks one in the header's
