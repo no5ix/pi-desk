@@ -10718,6 +10718,26 @@ html.dark .file-toc-header {
   background: var(--file-header-plate-on) !important;
 }
 
+/* The **light** theme asks the open outline for no plate at all (2026-12, by request): over
+   the file's page the deep fill read as a chip the cursor was resting on, and the accent
+   glyph already names the column that stands open beside it. The dark theme keeps the plate —
+   over near-black every film of dark ink is invisible, so there the fill is the only mark
+   that reads. Written after the plate rule above, so the equal-weight `!important` resolves
+   here by order. The family's hover and press plates are re-asserted for the lit state: the
+   switch the reader is aiming at, and the squeeze of the press, still answer the pointer. */
+html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-toc-toggle:is([aria-pressed="true"], .is-active) {
+  background: transparent !important;
+  box-shadow: none;
+}
+
+html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-toc-toggle:is([aria-pressed="true"], .is-active):hover:not(:disabled) {
+  background: var(--file-header-chip-plate-hover) !important;
+}
+
+html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-toc-toggle:is([aria-pressed="true"], .is-active):active:not(:disabled) {
+  background: var(--file-header-chip-plate-press) !important;
+}
+
 /* The outline column's **fold** button answers in ink alone, at rest, under the pointer and
    under a press: no plate in any state (2026-12, by request). It is the header's whole row
    stacked under the file's own controls, and a chip there that lights up competes with the
@@ -17196,14 +17216,15 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 0 0 auto;
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
-  /* No lead on the left and none on the right: the row's head starts on its own edge and
-     the tab strip closes it, so the strip's last tab ends on the column's border. The
-     number is a token because the strip's width is read off the row's box: the row's
-     content box is the column less this number, and the strip's third is
-     `(100% + it) / 3` to land on the commit page's own segment. The split handle's 6px
-     reach lies over the last tab's trailing edge — the glyph sits at the tab's centre,
-     and a strip that closes a row ends on the row. */
-  --git-toolbar-pad-inline-end: 0px;
+  /* No lead on the left; the trailing edge keeps the column's air. The row's head starts on
+     its own edge, and the number is a token because the strip's width is read off the row's
+     box: the row's content box is the column less this number, and the strip's third is
+     `(100% + it) / 3` — so the strip stays exactly one commit-page segment wide while the
+     glyph presses behind it keep the column's edge. They used to sit flush on the column's
+     `border-right` (2026-12, by request): the split handle is 12px wide, centred on that
+     line, so the fetch button's outer 6px lay under the handle at every width — the plate
+     the reader aims at was partly the divider's. */
+  --git-toolbar-pad-inline-end: var(--git-side-column-edge);
   padding: 0 var(--git-toolbar-pad-inline-end) 0 0;
   /* The Commits header's own rule: the panel's `--separator` ink (a division *inside*
      one surface, not the outline of one). This row and that header are read against each
@@ -17787,6 +17808,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   padding-right: 14px;
 }
 
+/* The commit page's head row keeps the column's edge air on **both** sides, and says so on
+   itself (`--git-side-column-edge`, in `.git-commit-toolbar` below) — 2026-12, by request. Its
+   presses are seven glyph plates with nothing flexible in the row, so dragged narrow the last
+   one — the expand glyph — ran past the column's `border-right` and painted over the line,
+   under the handle's 6px reach, unreachable. Independent presses keep the column's edge air;
+   a full-bleed band (the page strip, which closes its row on purpose) is the exception. */
+
 .git-narrow {
   display: flex;
   flex: 1 1 auto;
@@ -17941,26 +17969,26 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   top: var(--git-search-row-ride);
 }
 
-/* The branches header closes with the same rule as every other head in the panel (2026-12,
-   by request): the file header's `--hairline` in `--separator`, inside the row's
-   `--panel-header-h` box. It used to paint no rule at all, on the theory that the field's
-   filled plate and the tree's LOCAL / REMOTE rows already said where the header ended — and
-   that left the column's head the only one of the panel's heads with no bottom line, a
-   shorter box than the file list's and the Commits head beside it, measured 1px off. The
-   base rule carries the pair now, so this row only has to not take it away. */
-.git-branch-sidebar .git-panel-section-header {
-  border-bottom: var(--hairline) solid var(--separator, var(--border));
+/* The branches head carries **no** rule under the search field (2026-12, by request). Every
+   other head in the panel closes with the file header's `--hairline` in `--separator`, and
+   this row wore one too; under the field's filled plate, with the tree's LOCAL / REMOTE rows
+   starting right below it, the line read as a second divider stacked above the tree's own
+   rows. Named on the row's own class so it beats the base rule's pair at higher weight, and
+   the Commits head beside it keeps its rule. */
+.git-branch-sidebar .git-panel-section-header.is-search-row {
+  border-bottom: none;
 }
 
 /* The air under the branch search row, equal to the air above it. The field rides
    `--git-search-row-ride` below the row's centre line, so its top edge has that ride plus
    the half of the row's spare height above it (3px for a pointer, 3px for a thumb) of panel
-   under the column's top border, while its bottom edge lands on the row's own rule: LOCAL
-   started directly under the box and the head of the column read as one dense block. The
+   under the column's top border, while its bottom edge sits where the head's rule used to
+   close: LOCAL started directly under the box and the head of the column read as one dense
+   block. The
    row's bottom air is that same measured ride, so the field is centred in the head it owns
    and the first section row opens on the inset the field opens on. The number is read off
-   the row's own token, never typed: the pair moves for a thumb, the rule lives inside the
-   box now, and the gap has to move with both. */
+   the row's own token, never typed: the pair moves for a thumb, and the gap has to move with
+   both — the air stays with the field gone from the head's rule. */
 .git-branch-sidebar .git-panel-section-header.is-search-row {
   --git-search-row-air: var(--git-search-row-ride);
   margin-bottom: var(--git-search-row-air);
@@ -18936,12 +18964,20 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 .git-commit-toolbar {
   display: flex;
   align-items: center;
+  --git-side-column-edge: 14px;
   gap: 2px;
   flex: 0 0 var(--panel-header-h);
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
-  padding: 0 8px;
+  padding: 0 var(--git-side-column-edge);
   border-bottom: var(--hairline) solid var(--separator, var(--border));
+  /* Nothing of the row paints outside the column, as the section headers' rule says: the
+     presses are plates of the row's control height and the row has no flexible part, so an
+     over-narrow column clips the row at its own box, behind the column's edge air — a plate
+     drawn over the column's border is a plate the reader cannot press, and one that tells
+     them the panel is wider than it is. The row never wraps: a second line would move every
+     target on a drag and break the head's height. */
+  overflow: hidden;
 }
 
 .git-change-group-header {

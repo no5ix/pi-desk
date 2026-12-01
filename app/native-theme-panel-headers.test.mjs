@@ -123,11 +123,9 @@ test("every right-panel head closes with the file header's rule", () => {
         "`--hairline` in `--separator`, inside the row's `--panel-header-h` box",
     );
   }
-  // The branches head and the Commits head are named through rules scoped under the section
-  // header, and each paints its rule **in that rule**: the base rule alone is not what the
-  // reader sees there, and the branch tree's head used to paint `border-bottom: none`.
+  // The Commits head is named through a rule scoped under the section header, and it paints
+  // its rule **in that rule**: the base rule alone is not what the reader sees there.
   for (const selector of [
-    ".git-branch-sidebar .git-panel-section-header", // the branches head, which used to paint no rule
     ".git-log-panel > .git-panel-section-header", // the Commits head
   ]) {
     const body = rulesNaming(selector).find((b) => /border-bottom:/.test(b));
@@ -142,6 +140,19 @@ test("every right-panel head closes with the file header's rule", () => {
     assert.ok(!/(^|\n)\s*(min-)?height:/.test(body), `${selector} keeps the section header's box, not a height of its own`);
     assert.ok(!/border-bottom:\s*none/.test(body), `${selector} never paints the panel's head rule away`);
   }
+  // The branches head is the panel's one head that carries **no** rule (2026-12, by request):
+  // the search field's filled plate and the tree's LOCAL / REMOTE rows already say where the
+  // header ends, and the hairline under the field read as a second divider stacked above the
+  // tree's own rows. It is named on the row's own class, at higher weight than the base rule,
+  // so the Commits head and every other head keep their rule.
+  const branchHead = rulesNaming(".git-branch-sidebar .git-panel-section-header.is-search-row")
+    .find((b) => /border-bottom:/.test(b));
+  assert.ok(branchHead, "the branches head names its own bottom edge");
+  assert.match(branchHead, /border-bottom:\s*none;/, "the branches head paints no rule under the search field");
+  assert.ok(
+    rulesNaming(".git-log-panel > .git-panel-section-header").some((b) => /border-bottom:\s*var\(--hairline\)/.test(b)),
+    "taking the branches head's rule does not take the Commits head's with it",
+  );
   // The file list's row pads the free space around a control **inside the box that carries
   // the rule**, so a 24px plate sits on the whole row's centre line: the bottom half of the
   // free space is the rule's width short. The numbers come off the pair, so a thumb's 44/36
@@ -471,25 +482,72 @@ test("a file's header rows ride the file's page, in both themes", () => {
   }
 });
 
-test("the file header's on-plate is deeper than the outline column it opens", () => {
-  // The file header's four switches — `<>` Source, the eye Preview, the outline's toggle, the
-  // pencil Edit — name the view the reader is on, and in the light theme the lit tab painted
-  // `--tab-plate-active`: 7% of the row's ink over the file's page (#f4f4f7, 244) lands on 229,
-  // while the outline column and the file list paint `--file-list-bg` #e8e8ea (232). Three
-  // levels: one gray, so the control that holds the outline open read as part of the column —
-  // and the outline's own toggle wore the family's ink-only on state, a box of bare 244,
-  // **shallower** than the column it opens. The ask (2026-12) is one rule for all four: an
-  // active button sits deeper than the outline's plate. The ordering is arithmetic on the
-  // tokens, so the test does it.
+test("the mode strip's lit tab paints no plate — the glyph is the state", () => {
+  // The strip's tabs (`<>` Source, the eye Preview, `−+` Diff, the pencil Edit) are one band of
+  // four equal boxes. Picking a view used to fill the picked box deeper than its neighbours
+  // (`--file-header-plate-on`, and before that the raised `--surface` with its shadow): the
+  // strip read as a tab lifted out of the row, and the plate the pointer paints was pre-empted
+  // on the box the cursor was aiming at. By request (2026-12, second pass): activating a tab
+  // changes **no background** — the lit tab wears the fill its neighbours wear and its glyph is
+  // lit in the row's on-ink, the same `--accent` every other switch in this row wears when it
+  // is on. `--file-header-plate-on` is left to the outline's toggle below, the row's one
+  // plate-paying switch, because it opens a column of its own.
   const light = blockFrom(css.lastIndexOf(":root {", css.indexOf("--tab-plate-strength-deep-hover: 23%;")));
+  /** A rule body without its comments: the sheet reasons about the plate a rule replaced, and
+   *  prose naming `--surface` is not that rule painting `--surface`. */
+  const decls = (body) => body.replace(/\/\*[\s\S]*?\*\//g, "");
   const at = css.indexOf('.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"],');
-  const pressed = css.slice(at, css.indexOf("}", at));
+  assert.notEqual(at, -1, "the strip's lit tab is a rule of its own");
+  const pressed = decls(css.slice(at, css.indexOf("}", at)));
   assert.ok(
     pressed.includes('.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"]'),
-    "the artifact panel's strip is the same control and takes the same plate",
+    "the artifact panel's strip is the same control and takes the same rule",
   );
-  assert.match(pressed, /background:\s*var\(--file-header-plate-on\);/, "the lit tab paints the row's on-plate, not `--surface` and not the old 7% film");
+  assert.match(pressed, /background:\s*var\(--tab-plate\);/, "the lit tab wears the fill its neighbours wear");
+  assert.match(pressed, /color:\s*var\(--accent\);/, "the state is the glyph's ink — the row's on-ink");
+  assert.match(pressed, /box-shadow:\s*none;/, "and the base rule's raised plate stays off the row's own rule");
+  assert.ok(
+    !/--file-header-plate-on|--surface/.test(pressed),
+    "no plate token reaches the lit tab: the row's deep plate is the outline's toggle's answer, not a tab's",
+  );
+  const restAt = css.indexOf('.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:not([aria-pressed="true"]),');
+  assert.notEqual(restAt, -1, "the tabs at rest are a rule of their own");
+  assert.match(decls(css.slice(restAt, css.indexOf("}", restAt))), /background:\s*var\(--tab-plate\);/,
+    "the resting fill is the same declaration, so activating a tab moves no colour");
+  // The pointer lifts every tab, the open one included. Named with no `aria-pressed` exclusion
+  // and written after the lit rule at equal weight, so it wins the background there.
+  const hoverAt = css.indexOf('.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:hover:not(:disabled),');
+  assert.notEqual(hoverAt, -1, "the strip's hover names no aria-pressed exclusion — the open tab answers the pointer too");
+  assert.ok(hoverAt > at, "written after the lit rule, so the equal-weight tie resolves to the hover");
+  assert.match(decls(css.slice(hoverAt, css.indexOf("}", hoverAt))), /background:\s*var\(--tab-plate-hover\);/,
+    "the pointer's plate is the stronger strength of the same colour");
 
+  // The pointer's plate is the stronger strength of the same ink, so the strip keeps one colour
+  // and answers the cursor with strength, not with a second fill.
+  const strengths = (block) => ({
+    rest: Number(/--tab-plate-strength:\s*(\d+)%/.exec(block)?.[1]),
+    hover: Number(/--tab-plate-strength-hover:\s*(\d+)%/.exec(block)?.[1]),
+  });
+  const lightInk = strengths(light);
+  // The dark strengths live in the block that re-plates the tabs (a later `html.dark` than the
+  // palette's first block), so the block is taken from the marker inside it.
+  const darkInk = strengths(blockFrom(css.lastIndexOf("html.dark {", css.indexOf("--tab-plate-strength-deep-hover: 16%;"))));
+  assert.ok(lightInk.hover > lightInk.rest, `light: the pointer's plate is stronger than the resting fill (${lightInk.hover}% over ${lightInk.rest}%)`);
+  assert.ok(darkInk.hover > darkInk.rest, `dark: and so is it over the editor's near-black (${darkInk.hover}% over ${darkInk.rest}%)`);
+});
+
+test("the row's deep plate token sits under the outline column it opens", () => {
+  // The row's **deep** plate (`--file-header-plate-on`) is now this one switch's answer, the
+  // outline's toggle, and the ordering is arithmetic on the tokens: 7% of the row's ink over the
+  // file's page (#f4f4f7, 244) lands the tabs' resting fill on 229, while the outline column and
+  // the file list paint `--file-list-bg` #e8e8ea (232) — three levels, one gray — and the
+  // toggle's 17% lands on 207: 25 levels under the column it opens. Ink alone left the button
+  // that owns the open column on a box of bare 244, **shallower** than the column (2026-12, first
+  // pass); the strip's tabs gave their plate back in the second pass, so this token is no longer
+  // shared with a tab. In the **light** theme the toggle is asked for no plate at all (pinned by
+  // "the outline's toggle is the row's plate-paying switch…"), so what this token owns today is
+  // the dark theme's raised fill and the seam of the press.
+  const light = blockFrom(css.lastIndexOf(":root {", css.indexOf("--tab-plate-strength-deep-hover: 23%;")));
   const rows = rulesNaming(".file-viewer-toolbar").filter((body) => /--file-header-plate-on/.test(body));
   assert.equal(rows.length, 1, "the chrome rows declare the on-plate once, on the row");
   assert.match(
@@ -519,7 +577,7 @@ test("the file header's on-plate is deeper than the outline column it opens", ()
   assert.ok(outlinePlate - mix(deep) > 15, `the step is visible, not three levels (${Math.round(mix(deep))} against ${outlinePlate})`);
 });
 
-test("the outline's toggle pays a plate while the column is open", () => {
+test("the outline's toggle is the row's plate-paying switch, and the light theme asks it for none", () => {
   // The family rule makes a switch that is on **ink only**. For the mention, the wrap and the
   // document menus that is right; for the outline's toggle it left the button that owns the
   // open column on a box of bare `--file-header-bg` (244), shallower than the column (232) it
@@ -551,4 +609,26 @@ test("the outline's toggle pays a plate while the column is open", () => {
   const fold = css.slice(foldAt, css.indexOf("}", foldAt));
   assert.match(fold, /background:\s*transparent\s*!important;/, "no plate at rest, lit, or pressed");
   assert.ok(!/--file-header-plate-on/.test(fold), "the row's on-plate does not reach it");
+
+  // The **light** theme takes this one state's plate away (2026-12, by request): over the
+  // file's page the deep fill read as a chip the cursor was resting on, and the accent glyph
+  // is the mark that says the column stands open. The dark theme keeps the plate, and the
+  // family's hover and press plates are re-asserted for the lit state so the open switch
+  // still answers the pointer and the squeeze.
+  const lightTocOn = css.indexOf(
+    'html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-toc-toggle:is([aria-pressed="true"], .is-active) {',
+  );
+  assert.notEqual(lightTocOn, -1, "the light theme zeroes the open outline's plate");
+  const lightToc = css.slice(lightTocOn, css.indexOf("}", lightTocOn));
+  assert.match(lightToc, /background:\s*transparent\s*!important;/, "no fill on the open outline in the light theme");
+  assert.ok(lightTocOn > tocOn, "and it is written after the plate, so the equal-weight !important resolves to it");
+  const lightTocHover = css.indexOf(
+    'html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-toc-toggle:is([aria-pressed="true"], .is-active):hover:not(:disabled) {',
+  );
+  assert.notEqual(lightTocHover, -1, "the open outline still lifts under the pointer in the light theme");
+  assert.match(
+    css.slice(lightTocHover, css.indexOf("}", lightTocHover)),
+    /background:\s*var\(--file-header-chip-plate-hover\)\s*!important;/,
+    "and on the family's own hover plate, not a number of its own",
+  );
 });
