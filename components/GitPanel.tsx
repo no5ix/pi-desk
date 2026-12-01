@@ -718,6 +718,11 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           </span>
         </GitIconButton>
 
+        {/* The row's free space goes in front of the strip, not behind it: the strip
+            closes the row, so its last tab — `Commit` — ends on the column's border and
+            its first lands on the seam of the commit page's strip one row below. */}
+        <span className="git-toolbar-spacer" />
+
         {/* The strip is the phone's only page switch, so it carries the branch tree as
             its own row between Log and Commit. On the split the tree is always beside
             the log, so that row is not offered and a phone's `branches` tab — the panel
@@ -734,8 +739,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             { id: "commit", label: t("git.tabCommit"), icon: <GitCommitIcon /> },
           ]}
         />
-
-        <span className="git-toolbar-spacer" />
     </div>
   );
 

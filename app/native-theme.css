@@ -16919,12 +16919,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 0 0 auto;
   height: calc(var(--panel-header-h) + 1px);
   min-height: var(--panel-header-h);
-  /* No lead on the left: the row's head starts on the row's own edge, the way the strip
-     does when it closes a row. The trailing air is the split handle's reach, and it is a
-     token because the strip's width is read off the row's box: the row's content box is
-     the column less this number, and the strip's third is `(100% + it) / 3` to land on
-     the commit page's own segment. */
-  --git-toolbar-pad-inline-end: 8px;
+  /* No lead on the left and none on the right: the row's head starts on its own edge and
+     the tab strip closes it, so the strip's last tab ends on the column's border. The
+     number is a token because the strip's width is read off the row's box: the row's
+     content box is the column less this number, and the strip's third is
+     `(100% + it) / 3` to land on the commit page's own segment. The split handle's 6px
+     reach lies over the last tab's trailing edge — the glyph sits at the tab's centre,
+     and a strip that closes a row ends on the row. */
+  --git-toolbar-pad-inline-end: 0px;
   padding: 0 var(--git-toolbar-pad-inline-end) 0 0;
   /* The Commits header's own rule: the panel's `--separator` ink (a division *inside*
      one surface, not the outline of one). This row and that header are read against each
@@ -16970,6 +16972,9 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-width: 0;
 }
 
+/* The row's free space, asked for by the row's own flexible part. It sits **in front of**
+   the tab strip (the panel puts it there in the markup), so the strip closes the row's
+   trailing edge and the leftover opens between the repository's fetch and the strip. */
 .git-toolbar-spacer {
   flex: 1 1 auto;
   min-width: 0;
@@ -17282,6 +17287,16 @@ html.dark .git-tabs {
 
 .git-tabs > .git-tab + .git-tab::before {
   background: var(--git-tab-seam);
+}
+
+/* No line between the toolbar's tabs in the dark theme: the row's head is a band the
+   reader presses anywhere along it, and there the resting plate (`--surface`) and the lit
+   plate (`--segment-selected`) already meet at a visible step, so the deep groove drew a
+   cut the plates had no use for. The light theme keeps its gray seam — its plates are
+  translucent films over a light page, and without the line the two tabs read as one
+  tab. */
+html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
+  display: none;
 }
 
 .git-tab:hover {

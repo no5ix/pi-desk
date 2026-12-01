@@ -212,8 +212,8 @@ test("the file list's row and a file's row are one height, and their buttons rid
   );
   assert.match(
     ruleBody(".git-panel-toolbar"),
-    /--git-toolbar-pad-inline-end: 8px;[\s\S]*padding: 0 var\(--git-toolbar-pad-inline-end\) 0 0;/,
-    "the row carries no lead (the picker starts on its edge) and its trailing air is a token, read by the strip's width",
+    /--git-toolbar-pad-inline-end: 0px;[\s\S]*padding: 0 var\(--git-toolbar-pad-inline-end\) 0 0;/,
+    "the row carries no padding at either edge: the picker starts on its edge and the strip closes it",
   );
 });
 test("every control in the file header fits the row it lives in", () => {
@@ -300,6 +300,23 @@ test("the Git strips swap the resting plate and the lit plate", () => {
     "one ordering for every Git strip, not a scoped inversion of one of them");
 });
 
+test("the Git strip's seams: one ink, and none between the toolbar's tabs in the dark theme", () => {
+  // The commit page's strip keeps the divider between its three presses. The toolbar's
+  // pair is a band the reader presses anywhere along it, and in the dark theme the resting
+  // and lit plates already meet at a visible step, so the deep groove is a cut the plates
+  // had no use for (by request, dark only).
+  assert.match(
+    css.slice(css.indexOf("html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {")),
+    /^html\.dark \.git-panel-toolbar > \.git-tabs > \.git-tab \+ \.git-tab::before \{\s*display: none;/,
+    "no line between the toolbar's tabs in the dark theme",
+  );
+  assert.ok(
+    css.indexOf("html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {")
+      > css.indexOf(".git-tabs > .git-tab + .git-tab::before {"),
+    "the dark rule is scoped and placed after the shared seam ink",
+  );
+});
+
 test("the panel's fetch button is ink in every state", () => {
   // The head of the Git row is a repository picker that wears no box, a band of tabs, and
   // this one glyph. Its square plate — at rest, under the pointer, on the press — was the
@@ -314,6 +331,10 @@ test("the panel's fetch button is ink in every state", () => {
 
   const at = css.indexOf(".git-icon-button.is-plain,");
   assert.notEqual(at, -1, "the sheet carries the plain rule");
+  const spacer = gitPanel.indexOf("git-toolbar-spacer");
+  const strip = gitPanel.indexOf("<GitTabs");
+  assert.ok(spacer > 0 && strip > 0 && spacer < strip,
+    "the row's free space sits in front of the strip, so `Commit` closes the row's edge");
   const rest = css.slice(at, css.indexOf("}", at));
   assert.match(rest, /background: none;/, "no plate at rest, lit, or pressed");
   const hoverAt = css.indexOf(".git-icon-button.is-plain:hover:not(:disabled) {");
