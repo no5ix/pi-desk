@@ -2129,19 +2129,13 @@ html.dark .conversation-navigator-preview {
   border-bottom: none;
 }
 
-.right-panel-tab-strip::after {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  /* The row's rule is a hairline, not a full pixel: the strip, the panel's header rows
-     and every column divider in the shell wear `--hairline` (0.5px on a retina display),
-     and at 1px this one row drew the heaviest line in the panel. */
-  height: var(--hairline);
-  background: var(--separator);
-  content: "";
-  pointer-events: none;
-}
+/* No rule under the panel's topbar (2026-12, by request). The row used to draw a
+   `--hairline` `--separator` line with a `::after` overlay, because the strip is a bar
+   of `--surface` above plates of its own; the shell already separates it from the work
+   below by the row's plate (`--workbench-bg` at the desktop tier) and by the file
+   header's and the file list's own rules, so the extra line drew a third edge across a
+   column that is already split twice. `border-bottom` stays `none` and no pseudo-element
+   replaces it. */
 
 .file-tab-bar-slot {
   display: flex;
@@ -12686,9 +12680,6 @@ html.native-desktop :is(
 
   .right-panel-container:not(.right-panel-full-width) .right-panel-tab-strip {
     background: var(--workbench-bg);
-  }
-  .right-panel-container:not(.right-panel-full-width) .right-panel-tab-strip::after {
-    background: var(--separator);
   }
   /* Each column keeps its own plate at this tier: the file's header rows are the file's
      plate (`--file-header-bg`, the colour of the Source / Preview / Diff / Edit page under
