@@ -180,17 +180,23 @@ host, the browser does it here.
   it with the app's `--border` (text ink at the separator alpha): in the dark theme that is
   a **light** hairline, so the phone's band divided itself the opposite way from the row
   above it, which kept the deep groove. No per-strip override — the shared `.git-tabs`
-  seam rule is the whole answer. The strip is **one commit-strip segment wide** and the row's own
-  presses keep the column's edge: `--git-toolbar-pad-inline-end` is
+  seam rule is the whole answer. The toolbar's strip is **its presses and nothing else, and it
+  closes the row on the column's border** (2026-12, by request): `flex: 0 0 auto` with every tab
+  at `width: var(--panel-header-control-h)` and
+  `margin-inline-end: calc(-1 * var(--git-toolbar-pad-inline-end))`, so the last press (`Commit`)
+  ends on the row's rule and `Log` meets it edge to edge. It used to be a third of the row
+  (`flex: 0 0 calc((100% + var(--git-toolbar-pad-inline-end)) / 3)`, tabs at `flex: 1 1 0`, floor
+  `min-width: fit-content`) floated off the border by the row's trailing padding: the lit `Commit`
+  plate sat mid-row with a band of empty plate on each side, so the page switch read as two
+  separate squares. The commit band one row below already closes its row, and the two rows are read
+  against each other down the column, so both end on one line; the split handle overlaps this tab's
+  outer 6px exactly as it overlaps that band's last segment, with the glyph centred clear of it.
+  The row's own **independent presses** keep the column's edge:
+  `--git-toolbar-pad-inline-end` is
   `var(--git-side-column-edge)` — **14px**, the air that clears the split handle's 6px reach
   (2026-12, by request: the row's fetch button sat flush on the column's `border-right`, so
-  its outer 6px belonged to the divider, drawn over the line and unreachable). The width is
-  read off the row's box, so the air costs the band nothing: the row's free space is the
-  `.git-toolbar-spacer` placed **in front of** the strip in the markup, and the strip is
-  **exactly one of those segments wide** —
-  `flex: 0 0 calc((100% + var(--git-toolbar-pad-inline-end)) / 3)`, tabs at `flex: 1 1 0`,
-  floor `min-width: fit-content` (the tabs' own squares: the row clips, and a clipped tab
-  is a tab that is gone). The picker (`min-width: 0`, an ellipsizing name) gives at the
+  its outer 6px belonged to the divider, drawn over the line and unreachable). The row's free space is the
+  `.git-toolbar-spacer` placed **in front of** the strip in the markup. The picker (`min-width: 0`, an ellipsizing name) gives at the
   split's minimum. **That minimum is a head row's own width**: the Commit page's row is seven
   glyph presses of the header pair's control cap, their 2px gaps and the 14px edge air on each
   side — `7×24 + 6×2 + 14 + 14 = 208px` — and nothing in that row ellipsizes, so

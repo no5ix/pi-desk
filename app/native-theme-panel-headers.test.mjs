@@ -308,18 +308,20 @@ test("the file list's row and a file's row are one height, and their buttons rid
   );
   assert.match(
     ruleBody(".git-panel-toolbar > .git-tabs"),
-    /flex: 0 0 calc\(\(100% \+ var\(--git-toolbar-pad-inline-end\)\) \/ 3\);[\s\S]*min-width: fit-content;/,
-    "the toolbar strip is exactly one commit-strip segment wide, floored at its own tabs",
+    /flex: 0 0 auto;[\s\S]*margin-inline-end: calc\(-1 \* var\(--git-toolbar-pad-inline-end\)\);/,
+    "the toolbar strip is its own presses and no more, pulled onto the column's border: the last "
+    + "press ends on the row's rule and the presses touch, so the page switch reads as one control",
   );
   assert.match(
     ruleBody(".git-commit-panel .git-panel-section-header .git-tab"),
     /flex: 1 1 0;/,
-    "the commit strip's segments are thirds of the same column — the measure the row above matches",
+    "the commit strip's segments are thirds of the column, closing the same row edge as the row above",
   );
   assert.match(
     ruleBody(".git-panel-toolbar > .git-tabs > .git-tab"),
-    /flex: 1 1 0;[\s\S]*min-width: var\(--panel-header-control-h\);/,
-    "its tabs split the strip's third evenly, each floored at the square a glyph needs",
+    /flex: 0 0 auto;[\s\S]*width: var\(--panel-header-control-h\);/,
+    "its tabs are the square a glyph needs, side by side — a segment grown past its glyph is "
+    + "empty plate between the presses",
   );
   assert.match(
     ruleBody(".git-panel-toolbar > .git-icon-button"),
@@ -329,8 +331,8 @@ test("the file list's row and a file's row are one height, and their buttons rid
   assert.match(
     ruleBody(".git-panel-toolbar"),
     /--git-toolbar-pad-inline-end:\s*var\(--git-side-column-edge\);[\s\S]*padding: 0 var\(--git-toolbar-pad-inline-end\) 0 0;/,
-    "the row starts on its own edge and keeps the column's edge air behind its presses — the strip's "
-    + "third is read off the row's box (`(100% + the token) / 3`), so the air costs the band nothing",
+    "the row starts on its own edge and keeps the column's edge air behind its glyph presses; the "
+    + "tab strip is the row's one exception and gives that air back with its own negative margin",
   );
 });
 test("every control in the file header fits the row it lives in", () => {

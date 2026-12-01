@@ -152,9 +152,9 @@ await test("8. the filter row keeps its own band of space, and one box for every
   assert.match(css, /\.git-filter-row \{[\s\S]*?padding: 5px 8px;/,
     "5px above the fields under the header's own rule and 5px below, so the fields sit at the "
     + "same height as the branch tree's search row and the two lists start level");
-  assert.match(css, /\.git-log-panel > \.git-panel-section-header \{[\s\S]*?border-bottom: 1px solid var\(--separator, var\(--border\)\);/,
-    "the Commits header carries the rule that closes it, in the repository row's ink, so the "
-    + "two heads across the split are one band");
+  assert.match(css, /\.git-log-panel > \.git-panel-section-header \{[\s\S]*?border-bottom: var\(--hairline\) solid var\(--separator, var\(--border\)\);/,
+    "the Commits header carries the rule that closes it, in the file header's ink and width, drawn "
+    + "inside its own `--panel-header-h` box, so the two heads across the split are one band");
   assert.doesNotMatch(css, /\.git-log-panel \.git-filter-row \{[^}]*border-top:/,
     "and the filter row keeps none, or the two 1px lines touch into a double seam");
   assert.match(css, /\.git-panel-section-header\.is-search-row \{\s*\n\s*gap: 4px;/,
@@ -165,4 +165,71 @@ await test("8. the filter row keeps its own band of space, and one box for every
     + "controls keep their box and nothing overlaps");
   assert.match(css, /\.git-search-input,\s*\n\.git-date-input \{[\s\S]{0,120}?height: var\(--panel-header-control-h\);/,
     "and the date boxes take the header's control height with the text boxes, so the row is one height");
+  assert.match(css, /\.git-panel-section-header\.is-search-row \{[\s\S]*?--git-search-row-ride: calc\(\(var\(--panel-header-h\) - var\(--panel-header-control-h\)\) \/ 2 - var\(--hairline\)\);/,
+    "the field's ride down the header row is the row's spare height less the rule the box carries "
+    + "inside it, so its box ends on that rule and `overflow: hidden` clips nothing");
+  assert.match(css, /\.git-branch-sidebar \.git-panel-section-header\.is-search-row \{\s*\n\s*--git-search-row-air: var\(--git-search-row-ride\);\s*\n\s*margin-bottom: var\(--git-search-row-air\);/,
+    "the branch search row's bottom air is the field's ride, read off the row's own token, so the "
+    + "field is not glued to the LOCAL row and the gap moves with the header pair (28/24 for a "
+    + "pointer, 44/36 for a thumb) and with the rule that lives inside the box");
+});
+
+await test("9. the fold rows are a shallow strip, and the ladder under them keeps its order", () => {
+  // LOCAL / REMOTE / TAGS are the tree's only fold control, so the strip is painted —
+  // but it is the row that owns a list, not a row of it. At 45% hover / 55% selected the
+  // plate sat three quarters of the way from a row's surface to `--bg-selected`, the plate
+  // a selected branch wears (measured: 0.076 alpha against a 0.05 row hover and a 0.10
+  // selection), so the three headers outshouted the branches under them. The mix leans to
+  // the rows' own surface: measured 0.062 dark / 0.047 light.
+  assert.match(css, /\.git-tree-section-header \{[\s\S]*?background: color-mix\(in srgb, var\(--bg-hover\) 75%, var\(--bg-selected\)\);/,
+    "the fold strip is a shallow step off the rows' surface, not most of the way to a selection");
+  assert.match(css, /\.git-tree-section-header:hover \{\s*\n\s*background: var\(--bg-selected\);/,
+    "and the pointer still answers with the deeper plate, so the strip stays a control "
+    + "above a row's hover and below a selection — the ladder only narrows");
+});
+
+await test("10. the side column is as wide as its widest head row, and no press lands on the divider", () => {
+  // The split handle is 12px wide, centred on the side column's `border-right` at a
+  // `z-index` above the rows, so it reaches 6px into the column. A plate that ends on that
+  // line is drawn over the divider and the divider answers the press, not the button — which
+  // is the report: the commit page's seventh glyph (expand) sat outside the column, over the
+  // line, unreachable. Every head row's independent presses now keep one measured edge air,
+  // and the column's floor is measured off the row that needs the most of it.
+  const edge = Number(/--git-side-column-edge:\s*(\d+)px/.exec(css)?.[1]);
+  assert.ok(Number.isFinite(edge), "the panel names the head rows' edge air once");
+  assert.ok(edge >= 14, `the air covers the handle's 6px reach and leaves the plate air of its own (${edge}px)`);
+
+  const rule = (selector) => {
+    const at = new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`, "m").exec(css);
+    assert.ok(at, `the sheet styles ${selector}`);
+    return css.slice(at.index + at[0].length, css.indexOf("}", at.index));
+  };
+  const toolbar = rule(".git-commit-toolbar");
+  assert.match(toolbar, /padding:\s*0 var\(--git-side-column-edge\);/,
+    "the commit page's presses pad by the token, on both edges, in every layout (phone stack included)");
+  assert.match(toolbar, /overflow: hidden;/,
+    "and the row clips at its own box: a plate drawn over the column's border is a plate the "
+    + "reader cannot press, and one that tells them the panel is wider than it is");
+  assert.match(css, /\.git-panel-toolbar \{[\s\S]*?--git-toolbar-pad-inline-end:\s*var\(--git-side-column-edge\);/,
+    "the panel row's trailing presses keep the same air; the tab strip is the deliberate exception "
+    + "— a band that closes its row — and pays the air back with `margin-inline-end`");
+  assert.match(css, /\.git-log-split \.git-side-column \.git-panel-section-header \{\s*\n\s*padding-right: var\(--git-side-column-edge\);/,
+    "the section headers read the same number, not a second literal 14px");
+
+  // The floor: seven glyph presses of the pointer tier's control cap, their 2px gaps, and the
+  // edge air on both sides. Nothing in that row ellipsizes, so the column cannot be narrower.
+  const control = Number(/--panel-header-control-h:\s*(\d+)px/.exec(css)?.[1]);
+  assert.ok(Number.isFinite(control), "the header pair names the control cap the presses take");
+  const need = 7 * control + 6 * 2 + 2 * edge;
+  const floor = Number(/const SPLIT_MIN = (\d+);/.exec(gitPanel)?.[1]);
+  assert.ok(Number.isFinite(floor), "the panel names its split floor");
+  assert.ok(floor >= need, `the split floor is the commit row's own width: SPLIT_MIN ${floor}px < ${need}px `
+    + `(7 presses of ${control}px + six 2px gaps + ${edge}px of edge air on each side)`);
+  assert.ok(/const SPLIT_MIN = 208;/.test(gitPanel), "the floor is the measured 208px, not a looser guess");
+
+  // The deliberate exception is a **band**, not a row of presses: the commit page's
+  // three-segment strip closes its row edge to edge, because it is one surface the reader taps
+  // anywhere along (its own rule zeroes the padding, and the row's head is the strip).
+  assert.match(css, /\.git-commit-panel \.git-panel-section-header \{\s*\n\s*padding-inline: 0;\s*\n\}/,
+    "the full-bleed strip is the exception to the edge air — a band that closes its row, not presses that need clearance");
 });
