@@ -81,7 +81,11 @@ test("the header names the file, then shows where it lives, in muted ink", () =>
   const pair = /\.file-viewer-path-name \+ \.file-viewer-path-dir \{([^}]*)\}/.exec(css);
   assert.ok(pair, "the name and its tail have a rule of their own");
   const gap = Number(/margin-inline-start:\s*(-?\d+)px/.exec(pair[1])?.[1]);
-  assert.ok(gap <= 0 && gap >= -6, `the tail sits close to the name it describes (${gap}px)`);
+  // The air beside the name is the row's own control gap: 8px of **positive** margin, set in
+  // 4fc0efbe because the mono tail at the row's 6px gap sat against the name's last glyph
+  // (`stale2.mddocs/agents/…`, one word). Glued is the bug; a wide gutter reads as two
+  // unrelated captions, so the band is the row's, not a number the rule invented.
+  assert.ok(gap >= 4 && gap <= 10, `the tail keeps the row's air beside the name (${gap}px)`);
   // A temp buffer and a file the browser picked have no folder; the row says what they are.
   assert.match(block, /pathNote/, "a pathless document's note is in the same place");
   const pathRule = css.slice(css.indexOf(".file-viewer-path-dir {"));

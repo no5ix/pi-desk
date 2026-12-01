@@ -115,7 +115,8 @@ test("a CSV/TSV preview is its table and a binary file offers only its download 
   const source = (await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
   assert.match(source, /isDelimitedTable && effectiveDisplayMode === "preview" \? \(\s*<DelimitedTable/);
   assert.match(source, /\) : isBinary \? \([\s\S]*?t\("files\.binaryNoPreview"\)[\s\S]*?getFileApiUrl\(filePath, "download", sourceSessionId\)/);
-  // The wrap switch is for text only, and a wide line keeps its number in view.
-  assert.match(source, /effectiveDisplayMode === "source" && !isBinary && \(/);
+  // The wrap switch is for text only, and a wide line keeps its number in view. "Text" is
+  // both reading views now — the source and the editor — so the guard names both.
+  assert.match(source, /\(effectiveDisplayMode === "source" \|\| effectiveDisplayMode === "edit"\) && !isBinary && \(/);
   assert.match(source, /lineNumberStyle=\{wrapLines \? FILE_LINE_NUMBER_STYLE : FILE_PINNED_LINE_NUMBER_STYLE\}/);
 });

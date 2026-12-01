@@ -420,6 +420,33 @@ the reader had not looked at, and the tab's dot is already the mark that says an
 its way to disk. The outline starts closed, because a column that opens by itself takes
 width from the file the reader opened.
 
+**The outline's column is the reader's, and its floor is the header's.** Its width is dragged
+from the column's left edge (`panel-resize-handle` + `hooks/useResizablePanel`, the width kept
+per device in `pi-file-toc-width`, written as `--file-toc-width`, 268px by default) and capped
+at 45% of the document's row, so an outline can never starve the text it points at. The floor
+is not a number the component invented: it is the **measured** width of the header's
+`Source / Preview / Diff / Edit` strip (`.file-viewer-mode-switch`, `modeStripRef`), the
+narrowest row the file's header can be, so the outline narrows to exactly that and the document
+under the header keeps a column the header fits; 160px is the fallback a file with a single
+view gets. The sheet carries **no floor** on `.file-toc`: a static `min-width` outranks
+`max-width` in CSS, so in a narrow panel it would push the column past its share and take the
+document's readability — the 45% share stays the layout's cap, the measured strip stays the
+drag's floor. The strip and the row are both observed, and `reclampWidth` answers the cap when
+the panel, the expand button or the viewport moves the row. A drag and the separator's `Home`
+key both stop at the strip.
+
+**The panel's two side columns are one plate, and no rules.** The file list and the outline
+paint the same token, `--file-list-bg`, a clear notch deeper than the sidebar's plate in both
+themes (light `#e8e8ea` under `--bg-panel`'s `#f0f0f1`, dark `#131314` under the page's
+`#19191a`), with the document's page (`--editor-bg`) as the surface between them. Neither column
+carries a hairline on its inner edge — the step in the plate *is* the separation, and a rule
+drew a second line beside it — and the resize handle in the seam stays invisible (`app/native-theme.css`).
+A file's own header rows (`.file-viewer-toolbar`, `.file-workbench-toolbar`) paint
+`--file-header-bg`, which is `var(--editor-bg)` in **both** themes: the header is the top of the
+file's page, and the dark theme used to ride the panel's page (`#242424`) over the file's
+near-black (`#0b0e14`), which put a band across the top of every open file. The pins are
+`components/FileViewer.toc.test.mjs` and `app/native-theme-panel-headers.test.mjs`.
+
 The tab's **trailing slot** (`file-tab-trailing`, `app/native-theme.css`) is a fixed 20px
 box that carries the unsaved dot and the close `×` in the same place, never both. A dirty
 tab at rest is the dot alone — the `×` is at `opacity: 0` with `pointer-events: none`, so
@@ -443,11 +470,12 @@ edits — one `applyEdits`, undoable, and the tab takes its unsaved mark.
 
 Files: `components/FileViewer.tsx`, `components/EditorDocumentMenus.tsx`,
 `components/CodeEditor.tsx`, `lib/editor/document-settings.ts`,
-`lib/browser-file-open.ts`, `app/native-theme.css`.
+`lib/browser-file-open.ts`, `hooks/useResizablePanel.ts`, `app/native-theme.css`.
 
 Tests: `components/FileViewer.header.test.mjs`,
 `lib/editor/document-settings.test.mjs`, `lib/browser-file-open.test.mjs`,
-`e2e/editor-document.mjs`, `e2e/git-tab.mjs`.
+`components/FileViewer.toc.test.mjs`, `app/native-theme-panel-headers.test.mjs`,
+`e2e/editor-document.mjs`, `e2e/editor-layout.mjs`, `e2e/git-tab.mjs`.
 
 ## 8. The model is the document while the reader types
 

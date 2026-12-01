@@ -1599,3 +1599,14 @@ answers from a measurement that has not happened), and `.file-toc { max-width: 4
 `e2e/editor-layout.mjs` measures the row, the outline's share, the document's column,
 the Monaco box, and the editor's own text — a file whose words read as words is the
 proof the layout is not collapsed.
+
+**The panel's side columns are plates, not framed cards.** The file list and a Markdown
+file's outline paint one token, `--file-list-bg`, a notch deeper than the sidebar's plate in
+both themes, and neither carries a hairline on its inner edge: the step in the plate is the
+separation, and a rule drew a second line beside it. The outline's width is the reader's
+(dragged from the column's left edge, kept per device, 45% of the row as its cap) and its floor
+is measured — the width of the header's `Source / Preview / Diff / Edit` strip, the narrowest
+row the file's header can be. A file's own header rows paint `--file-header-bg`, which is
+`var(--editor-bg)` in both themes, so the header is the top of the file's page and not a band
+of the panel's. The rules and the pins are written out in
+[editors-and-search.md](editors-and-search.md).

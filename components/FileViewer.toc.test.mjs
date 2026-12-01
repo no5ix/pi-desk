@@ -79,7 +79,7 @@ await test("the bar opens from the toolbar's corner, and closes from its own", (
   assert.match(viewer, /className=\{`file-viewer-mode-button file-viewer-toc-toggle\$\{tocOpen \? " is-active" : ""\}\`\}/,
     "the toolbar's outline button shows the state it is in");
   assert.match(viewer, /aria-pressed=\{tocOpen\}\s*\n\s*aria-controls="file-toc"/, "announced, and pointing at the bar it opens");
-  assert.match(viewer, /className="file-toc" id="file-toc" role="complementary"/, "the bar is a complementary region");
+  assert.match(viewer, /className="file-toc"[\s\S]{0,200}?role="complementary"/, "the bar is a complementary region");
   // The bar's own corner folds its headings, not the bar: the toolbar's button at
   // the other corner opens and closes the column, and one control cannot do both.
   assert.match(viewer, /onClick=\{toggleTocHeadings\}/, "the corner folds every heading that owns children");
@@ -99,7 +99,15 @@ await test("the bar opens from the toolbar's corner, and closes from its own", (
     "the document and the outline are columns of one row");
   assert.match(css, /\.file-viewer-body \.file-viewer-content \{\s*min-width: 0;/,
     "the document may shrink, so the outline never pushes it sideways");
-  assert.match(css, /\.file-toc \{[^}]*width: 268px;[^}]*\}/, "the outline has its own width");
+  assert.match(css, /\.file-toc \{[^}]*width: var\(--file-toc-width, 268px\);[^}]*\}/, "the outline has its own width");
+  // The column is separated by its plate, not by a rule: the outline wears the file list's
+  // `--file-list-bg`, a step under the document's page, and a hairline on its inner edge drew
+  // a second line beside that step (2026-12, by request).
+  assert.ok(!/\.file-toc \{[^}]*border-left:/.test(css), "the outline carries no rule on the document's side");
+  assert.ok(
+    !/\.right-panel-body > \.file-tree-panel \{[^}]*border-right:/.test(css),
+    "and the file list carries none on its inner edge, for the same reason",
+  );
   assert.doesNotMatch(css, /\.file-toc \{[^}]*position: absolute;/, "it is not an overlay");
   assert.doesNotMatch(css, /\.file-toc \{[^}]*z-index;/, "it has nothing to sit above");
   assert.match(viewer, /className="file-viewer-body"/, "the row is in the markup");
@@ -134,5 +142,37 @@ await test("the outline speaks in all three languages", () => {
     ]) {
       assert.match(source, new RegExp(String.raw`"${key}": "[^"]+"`), `${key} is in ${name}`);
     }
+  }
+});
+
+await test("the outline's width is dragged, and capped to the row's share", () => {
+  // The column used to be a fixed 268px, so the reader could only take it or leave it.
+  // It is drag-sized on the panel's own idiom (hooks/useResizablePanel, the separator at
+  // the column's left edge, the width kept per device), and the sheet's 45% share is the
+  // cap the drag cannot pass — an outline that starves the document it points at is a bad
+  // way to read a file.
+  assert.match(viewer, /cssVariable: "--file-toc-width"/, "the width is one variable the drag writes");
+  assert.match(viewer, /storageKey: "pi-file-toc-width"/, "and it is kept for the next file");
+  assert.match(viewer, /data-resize-handle="file-toc"/, "the separator names the column");
+  assert.match(viewer, /aria-controls="file-toc"/, "and points a keyboard reader at it");
+  assert.match(viewer, /const TOC_MAX_ROW_SHARE = 0\.45;/, "the drag's cap is the layout's share");
+  // The floor is not a number chosen: it is the header's own Source / Preview / Diff / Edit
+  // strip, measured, so the outline narrows to exactly the narrowest row the file's header can
+  // be (2026-12, by request). A file with one view has no strip, and the fallback is the sheet's.
+  assert.match(viewer, /ref=\{modeStripRef\} className="file-viewer-mode-switch"/, "the strip is the element that is measured");
+  assert.match(viewer, /Math\.round\(strip\.getBoundingClientRect\(\)\.width\)/, "its box, padding included");
+  assert.match(viewer, /minWidth: tocMinWidth,/, "the drag's floor is the measured strip");
+  assert.match(viewer, /const \[tocMinWidth, setTocMinWidth\] = useState\(TOC_MIN_WIDTH\);/, "and a file with no strip starts at the fallback");
+  assert.match(viewer, /new ResizeObserver\(\(\) => \{\s*measureTocFloor\(\);\s*reclampTocWidth\(\);/, "one observer measures the floor and reclamps the cap");
+  assert.ok(!/\.file-toc \{[^}]*min-width:/.test(css), "the sheet sets no floor of its own: a static min-width outranks the row's share in a narrow panel");
+  assert.match(css, /\.file-toc \{[^}]*max-width: 45%;/, "and the share stays the layout's cap");
+  assert.match(css, /width: var\(--file-toc-width, 268px\);/, "the column takes the dragged width, with the default as the fallback");
+  assert.match(css, /\.file-toc-resize-handle \{\n\s*z-index: 3;/, "the handle rides above the document");
+});
+
+await test("the outline's resize label speaks in all three languages", async () => {
+  const plugins = await read("lib/i18n/locale-plugins.ts");
+  for (const value of ["Resize outline", "调整大纲宽度", "調整大綱寬度"]) {
+    assert.ok(plugins.includes(`"layout.resizeToc": "${value}"`), `${value} is one of the three`);
   }
 });

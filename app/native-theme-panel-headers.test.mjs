@@ -52,6 +52,21 @@ function rulesNaming(selector) {
   return bodies;
 }
 
+/** A whole block from `at` (a theme block), brace-counted: `html.dark` carries nested
+ *  `@media` rules, so its first `}` is not its end. */
+function blockFrom(at) {
+  assert.notEqual(at, -1, "the block is in the sheet");
+  let depth = 0;
+  for (let i = css.indexOf("{", at); i < css.length; i += 1) {
+    if (css[i] === "{") depth += 1;
+    else if (css[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return css.slice(at, i);
+    }
+  }
+  return assert.fail("the block is closed");
+}
+
 const HEADERS = [
   ".context-panel-files-toolbar", // the file list
   ".file-viewer-toolbar", // a file — the row whose height the rest take
@@ -219,4 +234,32 @@ test("the two segmented strips share the seam's geometry and not its ink", () =>
     "the Git strip answers with its own seam ink");
   assert.match(css, /^\s*--git-tab-seam: #d6d6d6;$/m, "the light theme's Git seam is the gray that separates the plates");
   assert.match(css, /^\s*--git-tab-seam: rgba\(0, 0, 0, 0\.55\);$/m, "the dark theme keeps the deep groove");
+});
+
+test("a file's header rows ride the file's page, in both themes", () => {
+  // The rows that head an open file — its path and mode strip, its breadcrumb — are the top of
+  // the file's own surface. The light theme always named `--editor-bg`, the colour the file's
+  // text sits on; the dark theme named the panel's page (#242424) while the file under it was
+  // the editor's near-black (#0b0e14), so every open file carried a band across its top
+  // (2026-12, by request). One token in both themes, and it is the token the content names.
+  const light = blockFrom(css.lastIndexOf(":root {", css.indexOf("--workbench-bg: #fcfcfd;")));
+  const dark = blockFrom(css.indexOf("html.dark {"));
+  assert.match(light, /--file-header-bg:\s*var\(--editor-bg\);/, "the light theme's header is the file's page");
+  assert.match(dark, /--file-header-bg:\s*var\(--editor-bg\);/, "so is the dark theme's — the editor's near-black, not the panel's plate");
+  assert.ok(
+    !/--file-header-bg:\s*var\(--workbench-bg\);/.test(dark),
+    "no file header rides the panel's page in the dark theme",
+  );
+  const pages = rulesNaming(".file-viewer-content");
+  assert.ok(
+    pages.some((body) => /--bg:\s*var\(--editor-bg\);/.test(body)),
+    "the file's content is `--editor-bg`, the number the header rows now name",
+  );
+  for (const selector of [".file-viewer-toolbar", ".file-workbench-toolbar"]) {
+    assert.match(
+      ruleBody(selector),
+      /background:\s*var\(--file-header-bg\)\s*!important;/,
+      `${selector} paints the file's plate`,
+    );
+  }
 });

@@ -57,6 +57,7 @@ import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
 import { useI18n } from "@/hooks/useI18n";
+import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { getDesktopPlatform } from "@/lib/desktop-window";
 import { revealLabelKey } from "@/lib/file-context-menu";
 import { appNotify } from "@/lib/notification-store";
@@ -307,6 +308,19 @@ const REVEAL_FLASH_MS = 1400;
  * because a line the view will never render must not ask forever.
  */
 const REVEAL_RETRY_FRAMES = 30;
+/** The outline's column: the width the reader drags, the share of the row it may take, and
+ *  the floor a drag cannot pass. The share is the number the sheet caps the column at
+ *  (`max-width: 45%`), so the drag and the layout agree on the cap. The floor is
+ *  **measured**: the width of the header's Source / Preview / Diff / Edit strip, the narrowest
+ *  row the file's header can be, so the outline narrows to exactly that and the document under
+ *  the header keeps a column the header fits. A file with one view has no strip, and this
+ *  number is that file's floor. The sheet sets no floor of its own on `.file-toc`: a static
+ *  `min-width` outranks `max-width` in CSS, so a narrow row would put the column past its
+ *  share and take the document's readability. */
+const TOC_DEFAULT_WIDTH = 268;
+const TOC_MIN_WIDTH = 160;
+const TOC_MAX_WIDTH = 520;
+const TOC_MAX_ROW_SHARE = 0.45;
 const DISPLAY_MODE_LABELS: Record<DisplayMode, string> = {
   source: "Source",
   preview: "Preview",
@@ -2126,6 +2140,60 @@ function TextFileViewer({
     setTocOpen(next);
     reportViewerState();
   }, [reportViewerState]);
+  // The outline's width is the reader's, dragged the way the panel's other columns are:
+  // the separator is the column's left edge, the number is kept per device, and the cap is
+  // what the row can pay — an outline that reflows the text it points at is a bad way to
+  // read a file, so it never takes more than the sheet's 45% share.
+  const tocWidthRef = useRef(TOC_DEFAULT_WIDTH);
+  /** The header's mode strip, measured for the outline's floor (see `TOC_MIN_WIDTH`). The
+   *  strip is conditional markup — a file with a single view has none — so the measurement
+   *  answers 0 and the fallback takes over. */
+  const modeStripRef = useRef<HTMLDivElement | null>(null);
+  const [tocMinWidth, setTocMinWidth] = useState(TOC_MIN_WIDTH);
+  const measureTocFloor = useCallback(() => {
+    const strip = modeStripRef.current;
+    const measured = strip ? Math.round(strip.getBoundingClientRect().width) : 0;
+    const floor = measured > 0 ? measured : TOC_MIN_WIDTH;
+    // The updater answers the same number when nothing moved, so the observer's first
+    // frame (it fires on `observe`) never re-renders, and a drag cannot loop on it.
+    setTocMinWidth((current) => (Math.abs(current - floor) < 1 ? current : floor));
+  }, []);
+  const getMaxTocWidth = useCallback(
+    () => Math.max(
+      tocMinWidth,
+      Math.min(TOC_MAX_WIDTH, Math.floor((viewerRowRef.current?.clientWidth ?? 0) * TOC_MAX_ROW_SHARE)),
+    ),
+    [tocMinWidth],
+  );
+  const tocResizer = useResizablePanel({
+    ariaLabel: t("layout.resizeToc"),
+    cssVariable: "--file-toc-width",
+    defaultWidth: TOC_DEFAULT_WIDTH,
+    getMaxWidth: getMaxTocWidth,
+    // The column sits at the row's right edge, so a drag moves its left edge.
+    growthDirection: "left",
+    maxWidth: TOC_MAX_WIDTH,
+    minWidth: tocMinWidth,
+    storageKey: "pi-file-toc-width",
+    widthRef: tocWidthRef,
+  });
+  const reclampTocWidth = tocResizer.reclampWidth;
+  useEffect(() => {
+    // The two numbers the drag answers moves with the layout: the row's width is the cap,
+    // the strip's width is the floor. Both move when the panel's own resizer moves, when the
+    // panel is expanded, and when the viewport changes, and the observer is the measurement
+    // for each; the reclamp is the answer for the cap.
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      measureTocFloor();
+      reclampTocWidth();
+    });
+    const row = viewerRowRef.current;
+    const strip = modeStripRef.current;
+    if (row) observer.observe(row);
+    if (strip) observer.observe(strip);
+    return () => observer.disconnect();
+  }, [measureTocFloor, reclampTocWidth]);
   const tocHeadings = useMemo(() => parseMarkdownHeadings(draft ?? viewerContent), [draft, viewerContent]);
   /**
    * The outline's own folding. A heading's line is its key, and a line in the set
@@ -2875,7 +2943,7 @@ function TextFileViewer({
               they change the file and not the view. The strip closes the row, and its lit
               tab's base line meets the header's rule. */}
           {displayModes.length > 1 && (
-            <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
+            <div ref={modeStripRef} className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
               {displayModes.map((mode) => {
                 const active = effectiveDisplayMode === mode;
                 return (
@@ -3115,7 +3183,22 @@ function TextFileViewer({
           corner folds its headings, which is the question a reader of a long
           document asks once the column is open. */}
       {isMarkdown && tocOpen ? (
-        <div className="file-toc" id="file-toc" role="complementary" aria-label={t("files.tocToggle")}>
+        <>
+          <div
+            {...tocResizer.separatorProps}
+            className={`panel-resize-handle file-toc-resize-handle${tocResizer.isResizing ? " is-resizing" : ""}`}
+            data-resize-handle="file-toc"
+            aria-controls="file-toc"
+            title={`${t("layout.resizeToc")}: ${t("layout.resizeHint")}`}
+          />
+          <div
+            className="file-toc"
+            id="file-toc"
+            ref={tocResizer.panelRef}
+            style={{ "--file-toc-width": `${tocResizer.width}px` } as CSSProperties}
+            role="complementary"
+            aria-label={t("files.tocToggle")}
+          >
           <div className="file-toc-header">
             {/* Fold the outline's headings, not the outline: the column stays, and
                 every heading that owns children folds under it, leaving the
@@ -3188,6 +3271,7 @@ function TextFileViewer({
             ))}
           </div>
         </div>
+        </>
       ) : null}
       </div>
     </div>

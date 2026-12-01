@@ -884,7 +884,8 @@
 .panel-resize-handle:focus-visible::after {
   background: color-mix(in srgb, var(--border) 92%, var(--text-muted));
 }
-.file-tree-resize-handle {
+.file-tree-resize-handle,
+.file-toc-resize-handle {
   z-index: 3;
 }
 .file-tree-panel {
@@ -897,12 +898,12 @@
   overflow: hidden;
   border-left: var(--hairline) solid var(--border);
   /* The list is a surface of its own, not the canvas it stands on. Its header row (the
-     name, the filter, the folder menu) already paints `--bg`, so a transparent body left
-     the toolbar one colour and the folders under it the workbench's — the column read as a
-     row floating over the chat's page. The body takes the row's colour: one deeper plate,
-     and in the sidebar (which paints `--bg-panel`, the same number in this palette) the
-     column stays seamless with it. The colour is the list's own token, and that token is
-     the sidebar's number (`--bg-panel`) in both themes, so the two lists never drift. */
+     name, the filter, the folder menu) already paints `--file-list-bg`, so a transparent body
+     left the toolbar one colour and the folders under it the workbench's — the column read as a
+     row floating over the chat's page. The body takes the row's colour: one plate, and a notch
+     deeper than the page it stands on (the sidebar paints `--bg-panel`, and the ask, 2026-12,
+     is for the columns to sit back from it). The colour is the list's own token, and the panel's
+     outline reads the same token, so the side columns of the panel never drift apart. */
   background: var(--file-list-bg);
 }
 
@@ -1447,14 +1448,16 @@
      they stay readable on selected rows and the tinted sidebar. */
   --bg: #f0f0f1;
   --bg-panel: #f0f0f1;
-  /* The file list's plate, as one token (read by `.file-tree-panel`). The list is the left
-     sidebar's twin: two lists of the same shell, so they take the same number, by name —
-     `--bg-panel`, the value `.app-sidebar` paints. A step deeper here turned the column
-     into a well of its own and made the search strip's segments, which are films of ink
-     over this plate, sit darker than the search field beside them; the ask (2026-12, twice)
-     is one plate for the two lists. Naming the token after the sidebar's role — not
-     repeating a hex — is what keeps the pair from drifting when the palette moves. */
-  --file-list-bg: var(--bg-panel);
+  /* The file list's plate, as one token (read by `.file-tree-panel` and, through it, by the
+     Markdown outline). The list and the outline are the panel's two side columns: one plate
+     for both, so they read as one piece of furniture, and **a step deeper than the sidebar's
+     plate** (`--bg-panel`, #f0f0f1) — the ask (2026-12) is for the columns to sit back from
+     the page, not to match it. The step is one clear notch of ink, hand-picked off the
+     palette (the same way `--composer-bg` is), and the document's page (`--editor-bg`) stays
+     the lightest surface of the three. The search strip's segments are films of `--text`
+     mixed over this plate (`--tab-plate-strength` and its pair), so they ride the step and
+     never drift from it. */
+  --file-list-bg: #e8e8ea;
   --bg-hover: rgba(0, 0, 0, 0.04);
   --bg-selected: rgba(0, 0, 0, 0.07);
   --sidebar-selected: rgba(0, 0, 0, 0.08);
@@ -1470,8 +1473,11 @@
      separates from the page it lies on. */
   --workbench-bg: #fcfcfd;
   /* The file panel's own header rows (the path row, the mode strip, the breadcrumb) sit on
-     the file's plate, not the conversation's page: `--editor-bg` in the light theme, and
-     the panel's page in the dark theme, where they always rode the panel. */
+     the file's plate, not the conversation's page: `--editor-bg`, the colour of the page the
+     file's text is on, in **both** themes. The rows used to ride the panel's page in the dark
+     theme (#242424) while the file under them was the editor's near-black (#0b0e14), which put
+     a band across the top of every open file; a header that reads as the top of its own file is
+     the ask (2026-12). */
   --file-header-bg: var(--editor-bg);
   --surface-muted: rgba(255, 255, 255, 0.64);
   --surface-elevated: #ffffff;
@@ -1699,9 +1705,10 @@ html.dark {
   color-scheme: dark;
   --bg: #19191a;
   --bg-panel: #19191a;
-  /* The file list is the sidebar's twin here too: the same number the left column paints,
-     which in this palette is the page's own near-black. */
-  --file-list-bg: var(--bg-panel);
+  /* The panel's two side columns step back from the page here too: one notch under the
+     page's own near-black (#19191a), and still a step above the document's page (#0b0e14),
+     so the file's page reads as the deepest surface and the columns frame it. */
+  --file-list-bg: #131314;
   --bg-hover: rgba(255, 255, 255, 0.05);
   --bg-selected: rgba(255, 255, 255, 0.10);
   --sidebar-selected: rgba(255, 255, 255, 0.10);
@@ -1709,8 +1716,10 @@ html.dark {
   --separator: rgba(255, 255, 255, 0.09);
   --surface: #242424;
   --workbench-bg: #242424;
-  /* A dark page keeps its header rows on the panel's page, as they have always ridden it. */
-  --file-header-bg: var(--workbench-bg);
+  /* The file's header rows ride the file's page here too: the editor's near-black, the exact
+     number the open file's text sits on. The panel's page (#242424) belongs to the tab strip
+     above, not to the file. */
+  --file-header-bg: var(--editor-bg);
   --surface-muted: rgba(36, 36, 36, 0.72);
   --surface-elevated: #262626;
   /* The composer's card is a **grey plate** in the dark theme, not a black-blue one.
@@ -9546,8 +9555,9 @@ html.dark {
 
 /* A Markdown outline beside the file is a column of the shell, not of the document: it
    wears the file list's plate (`--file-list-bg`), so the two side columns of the panel read
-   as one furniture and the document's page (`--editor-bg`) is the surface between them. Its
-   hairlines stay the editor's, because they are drawn against the document. */
+   as one furniture and the document's page (`--editor-bg`) is the surface between them. The
+   plate is the whole separation — the column carries no rule of its own against the
+   document — so the editor's hairline inks stay for what is drawn inside it. */
 .file-toc {
   --bg-panel: var(--file-list-bg);
   --border: var(--editor-border);
@@ -12454,7 +12464,9 @@ html.native-desktop :is(
 .right-panel-body > .file-tree-panel {
   order: -2;
   border-left: none;
-  border-right: var(--hairline) solid var(--separator);
+  /* No rule on the list's inner edge either, and the same reason: the list's plate is a step
+     deeper than the page beside it, so the colour is the separation and a hairline drew a
+     second line beside it. The resize handle sits in that seam and stays invisible. */
 }
 .right-panel-body > .file-tree-resize-handle {
   order: -1;
@@ -19099,14 +19111,25 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: none;
   display: flex;
   flex-direction: column;
-  width: 268px;
-  /* The outline is a guest in the document's row: it takes its 268px when the row can
-     pay, and never more than 45% of it. A fixed `flex: none` column in a narrow panel
-     took the row's whole 240px and left the document 0 wide, and an editor mounted at
-     0 width lays every character on a line of its own — a file that reads as empty. */
+  /* The width is the reader's: dragged from the column's left edge and kept per device
+     (`--file-toc-width`, hooks/useResizablePanel in components/FileViewer.tsx), with this
+     number as the default it starts from. An outline that reflows, and covers, the text it
+     points at is a bad way to read a file, so the share below stays the cap. */
+  width: var(--file-toc-width, 268px);
+  /* The floor is the drag's, not the sheet's: components/FileViewer.tsx clamps the width to
+     the measured width of the header's Source / Preview / Diff / Edit strip (160px for a file
+     with a single view). The sheet carries no floor of its own: a static `min-width` outranks
+     the share below when the row is narrow (CSS min beats max), and the share is the rule that
+     keeps the document readable. */
+  /* The outline is a guest in the document's row: it takes its width when the row can
+     pay, and never more than 45% of it. A fixed column in a narrow panel took the row's
+     whole width and left the document 0 wide, and an editor mounted at 0 width lays every
+     character on a line of its own — a file that reads as empty. */
   max-width: 45%;
   min-height: 0;
-  border-left: var(--hairline) solid var(--separator);
+  /* No rule on the column's inner edge: its plate (`--file-list-bg`) is a step deeper than the
+     page on either side of it, and that step is the separation. A hairline there drew a second
+     line beside the plate, and the two columns read as framed cards. */
   background: var(--bg-panel);
 }
 
