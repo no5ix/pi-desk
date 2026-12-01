@@ -199,12 +199,28 @@ const USER_BUBBLE_MAX_HEIGHT = 900;
  * that without the row being wrong: the flush. A session the server holds open
  * answers from its in-memory manager, and a brand-new session's file appears only
  * when pi flushes it — so a card the stream painted a moment ago can name an entry
- * the file does not carry yet. One short retry crosses that gap. */
-const THINKING_RETRY_DELAY_MS = 400;
+ * the file does not carry yet. A short ladder of retries crosses that gap: the flush
+ * of a session that is being written is not a fixed 400 ms, and the second and third
+ * attempt are what turns a card that would have said "unavailable" into the reasoning
+ * the reader clicked for. A server-side failure (5xx) gets the same ladder — the file
+ * is the same file a moment later — and a 4xx that is not a 404 is a real answer, so
+ * it is not retried. */
+const THINKING_RETRY_DELAYS_MS = [400, 1600, 4000];
 
 class ThinkingEntryMissingError extends Error {
   constructor() {
     super("thinking entry not found");
+  }
+}
+
+/** A read that failed for a reason that carries a status. The number stays here and in
+ *  the console: the card says what it means in words. */
+class ThinkingLoadError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`HTTP ${status}`);
+    this.status = status;
   }
 }
 
@@ -216,11 +232,15 @@ function requestThinkingContent(sessionId: string, entryId: string, blockIndex: 
     // from the plumbing is what the user sees where an answer should be. Words come
     // from the app's own string; the status stays in the console.
     if (response.status === 404) throw new ThinkingEntryMissingError();
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw new ThinkingLoadError(response.status);
     const data = await response.json() as { thinking?: unknown };
     if (typeof data.thinking !== "string") throw new Error("Invalid thinking response");
     return data.thinking;
   });
+}
+
+function thinkingRetryDelay(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
 function loadThinkingContent(sessionId: string, entryId: string, blockIndex: number): Promise<string> {
@@ -228,25 +248,98 @@ function loadThinkingContent(sessionId: string, entryId: string, blockIndex: num
   const cached = thinkingContentCache.get(key);
   if (cached) return cached;
 
-  const request = requestThinkingContent(sessionId, entryId, blockIndex)
-    .catch((error) => {
-      if (!(error instanceof ThinkingEntryMissingError)) throw error;
-      return new Promise<void>((resolve) => setTimeout(resolve, THINKING_RETRY_DELAY_MS))
-        .then(() => requestThinkingContent(sessionId, entryId, blockIndex));
-    })
-    .then((thinking) => {
-      // The bytes are known now: account for them, so the byte cap can evict.
-      thinkingContentCache.set(key, Promise.resolve(thinking), thinking.length);
-      return thinking;
-    }).catch((error) => {
-      thinkingContentCache.delete(key);
-      throw error;
-    });
+  const attempt = async (): Promise<string> => {
+    let lastError: unknown = new Error("thinking content unavailable");
+    for (let index = 0; index <= THINKING_RETRY_DELAYS_MS.length; index += 1) {
+      try {
+        return await requestThinkingContent(sessionId, entryId, blockIndex);
+      } catch (error) {
+        lastError = error;
+        const retriable = error instanceof ThinkingEntryMissingError
+          || (error instanceof ThinkingLoadError && error.status >= 500);
+        if (!retriable || index >= THINKING_RETRY_DELAYS_MS.length) throw error;
+        await thinkingRetryDelay(THINKING_RETRY_DELAYS_MS[index]);
+      }
+    }
+    throw lastError;
+  };
+
+  const request = attempt().then((thinking) => {
+    // The bytes are known now: account for them, so the byte cap can evict.
+    thinkingContentCache.set(key, Promise.resolve(thinking), thinking.length);
+    return thinking;
+  }).catch((error) => {
+    // A failed read is not a fact about the entry, only about this moment: drop the key
+    // so the next expand asks again.
+    thinkingContentCache.delete(key);
+    throw error;
+  });
 
   // In flight the entry must already be in the cache, so a second expand of the
   // same block does not fire a second request.
   thinkingContentCache.set(key, request, THINKING_INFLIGHT_ESTIMATE_BYTES);
   return request;
+}
+
+/**
+ * The full text of a deferred thinking block, asked for when something needs to show it.
+ *
+ * A card that cannot read its entry never goes blank and never prints a status: it shows
+ * the preview the block already carries, with one muted line under it saying the rest is
+ * not there. `release()` hands the fetched text back when the card collapses (the
+ * byte-budget rule in `lib/client-memory.ts`), and the next expand asks again.
+ */
+function useDeferredThinking(options: {
+  sessionId?: string;
+  entryId?: string;
+  blockIndex: number;
+  deferred?: boolean;
+  enabled: boolean;
+}): { content: string | null; loading: boolean; failed: boolean; release: () => void } {
+  const { sessionId, entryId, blockIndex, deferred, enabled } = options;
+  const [content, setContent] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const contentRef = useRef<string | null>(null);
+  contentRef.current = content;
+
+  useEffect(() => {
+    if (!enabled || !deferred || content !== null) return;
+    // A block with no session and no entry has nothing to ask for; the preview stands.
+    if (!sessionId || !entryId) {
+      setFailed(true);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setFailed(false);
+    loadThinkingContent(sessionId, entryId, blockIndex)
+      .then((value) => {
+        if (cancelled) return;
+        setContent(value);
+        setLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        // The address of the failed read belongs in the console, where it is the one
+        // thing that can be chased down; on the card it is a number nobody can use.
+        console.warn("[thinking] deferred content unavailable", { sessionId, entryId, blockIndex, error });
+        setFailed(true);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, deferred, content, sessionId, entryId, blockIndex]);
+
+  const release = useCallback(() => {
+    if (!shouldReleaseOnCollapse(contentRef.current)) return;
+    setContent(null);
+    setLoading(false);
+    setFailed(false);
+  }, []);
+
+  return { content, loading, failed, release };
 }
 
 interface Props {
@@ -1172,6 +1265,9 @@ function BlockView({ block, searchTarget, toolResults, isStreaming, streamingDur
           cwd={cwd}
           onOpenFile={onOpenFile}
           searchTarget={searchTarget}
+          sessionId={sessionId}
+          entryId={entryId}
+          blockIndex={blockIndex}
         />
       );
     }
@@ -1201,18 +1297,38 @@ function TextBlock({ block, isStreaming, cwd, onOpenFile }: { block: TextContent
  * muted line that names the situation, because a reply that reads like a report and arrived like
  * reasoning should say so rather than look like a normal answer with the reasoning switched on.
  */
-function ReasoningAnswerBlock({ block, isStreaming, cwd, onOpenFile, searchTarget }: {
+function ReasoningAnswerBlock({ block, isStreaming, cwd, onOpenFile, searchTarget, sessionId, entryId, blockIndex }: {
   block: ThinkingContent;
   isStreaming?: boolean;
   cwd?: string;
   onOpenFile?: (filePath: string, page?: number) => void;
   searchTarget?: boolean;
+  sessionId?: string;
+  entryId?: string;
+  blockIndex: number;
 }) {
   const { t } = useI18n();
+  // History keeps the preview of a long reasoning block, and here the reasoning IS the
+  // answer: the report the reader opened the session to read. Ask for its full text the
+  // moment the row is on screen, and show the preview while it arrives — a report cut to
+  // its first 240 characters read as a complete one.
+  const { content, loading, failed } = useDeferredThinking({
+    sessionId,
+    entryId,
+    blockIndex,
+    deferred: block.deferred === true,
+    enabled: true,
+  });
+  const text = content ?? block.thinking;
   return (
     <div className="message-reasoning-answer" data-message-text data-search-target={searchTarget || undefined}>
       <div className="message-reasoning-answer-notice">{t("chat.replyArrivedAsReasoning")}</div>
-      <SafeMarkdownBody isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} artifacts>{block.thinking}</SafeMarkdownBody>
+      <SafeMarkdownBody isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} artifacts>{text}</SafeMarkdownBody>
+      {block.deferred && content === null && (
+        <div className={failed ? "thinking-card-note is-failure" : "thinking-card-note"}>
+          {loading ? t("i18n.loadingThinking") : t("i18n.thinkingUnavailable")}
+        </div>
+      )}
     </div>
   );
 }
@@ -1244,12 +1360,14 @@ export function ThinkingBlock({ block, duration, sessionId, entryId, blockIndex,
   const [expanded, setExpanded] = useState(expandedByRule);
   // A click is the user's own choice: after that the rule stops moving this card.
   const touchedRef = useRef(false);
-  const [content, setContent] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const tRef = useRef(t);
-  tRef.current = t;
   const preview = getThinkingPreview(block.thinking);
+  const { content, loading, failed, release } = useDeferredThinking({
+    sessionId,
+    entryId,
+    blockIndex,
+    deferred: block.deferred === true,
+    enabled: expanded,
+  });
 
   // A is the newest while it streams and stays open after it ends with nothing following
   // it. The moment B starts, A is history and closes on its own: the conversation keeps
@@ -1270,54 +1388,15 @@ export function ThinkingBlock({ block, duration, sessionId, entryId, blockIndex,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insideProcessDetails, expandByDefault, latestReply]);
 
-  // Load deferred history content whenever the block is expanded.
-  // loadThinkingContent() memoizes in-flight promises and drops failed ones
-  // from its cache, so re-running this effect is cheap and a failed load can
-  // be retried by collapsing and expanding the block again.
-  useEffect(() => {
-    if (!expanded || !block.deferred || content !== null) return;
-    if (!sessionId || !entryId) {
-      setError(tRef.current("i18n.thinkingUnavailable"));
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    loadThinkingContent(sessionId, entryId, blockIndex)
-      .then((value) => {
-        if (!cancelled) {
-          setContent(value);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          // The missing entry is said in the app's words; every other failure keeps
-          // the status the server gave, because a 500 is a fact the reader can act on.
-          setError(err instanceof ThinkingEntryMissingError
-            ? tRef.current("i18n.thinkingUnavailable")
-            : errorMessage(err));
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [expanded, block.deferred, content, sessionId, entryId, blockIndex]);
-
-  // Phase 6: a collapsed card hands its fetched reasoning back once it is big
-  // enough that re-reading it is cheaper than holding it. The effect (not the
-  // click) is the rule: a card that closes for any reason — the position rule,
-  // the switch, a click — releases the same way, and the next expand fills it
-  // in again, from the cache while the cache holds it.
+  // The full text is asked for while the card is open and handed back when it closes.
+  // Phase 6: a collapsed card's fetched reasoning can be bytes nobody is looking at. The
+  // effect (not the click) is the rule: a card that closes for any reason — the position
+  // rule, the switch, a click — releases the same way, and the next expand fills it in
+  // again, from the cache while the cache holds it.
   useEffect(() => {
     if (expanded) return;
-    if (shouldReleaseOnCollapse(content)) {
-      setContent(null);
-      setLoading(false);
-      setError(null);
-    }
-  }, [expanded, content]);
+    release();
+  }, [expanded, content, release]);
 
   return (
     <div className="thinking-card" style={{
@@ -1367,17 +1446,13 @@ export function ThinkingBlock({ block, duration, sessionId, entryId, blockIndex,
         )}
       </button>
       {expanded && (
-        <div
-          style={{
-            padding: "8px 10px",
-            color: error ? "var(--danger)" : "var(--text-muted)",
-            fontSize: "var(--fs-caption)",
-            lineHeight: 1.6,
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-          }}
-        >
-           {loading ? t("i18n.loadingThinking") : error ?? (block.deferred ? content : block.thinking)}
+        <div className="thinking-card-body">
+          <div className="thinking-card-text">{content ?? block.thinking}</div>
+          {block.deferred && content === null && (
+            <div className={failed ? "thinking-card-note is-failure" : "thinking-card-note"}>
+              {loading ? t("i18n.loadingThinking") : t("i18n.thinkingUnavailable")}
+            </div>
+          )}
         </div>
       )}
       {duration !== undefined && (

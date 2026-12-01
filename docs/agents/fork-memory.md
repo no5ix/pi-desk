@@ -162,12 +162,20 @@ the server holds open answers from the wrapper's in-memory `SessionManager`
 it — so a card the stream painted a moment ago can name an entry that the file does not
 carry yet, and the route answers 404. The card used to print `HTTP 404`, which is the
 app quoting its own plumbing where the reader asked for reasoning. So
-`components/MessageView.tsx` treats a 404 as its own kind of news: the request is
-retried once after `THINKING_RETRY_DELAY_MS`, which crosses the flush, and a card that
-stays empty says `i18n.thinkingUnavailable` ("Thinking content unavailable") in the
-three languages. Any other status keeps its number — a 500 is a fact the reader can act
-on, and hiding it is the other way to lie. `e2e/thinking-deferred-404.mjs` drives the
-fixture's stub of the entry route in all three shapes (404-then-200, 404 forever, 500).
+`components/MessageView.tsx` treats a 404 as its own kind of news: the read goes down a
+short ladder of retries (`THINKING_RETRY_DELAYS_MS` — the flush of a session being
+written is not one fixed 400 ms), and a card that never gets its text keeps the
+**preview the block already carries** with one muted line saying the rest is not there
+(`i18n.thinkingUnavailable`, in the three languages). No card ever wears a status code,
+for a 404 or a 500: a number from the plumbing is what the reader sees where an answer
+should be, and an empty box under "unavailable" is a dead end they can only re-click.
+The address of the failed read (`sessionId`, `entryId`, `blockIndex`, the status) goes to
+the console, where it is the one thing that can be chased down. The same rule covers a
+reasoning-only reply: its reasoning **is** the answer, so `ReasoningAnswerBlock` asks for
+the deferred text the moment the row is on screen — a report cut to its first 240
+characters used to read as a complete one. `e2e/thinking-deferred-404.mjs` drives the
+fixture's stub of the entry route in all three shapes (404-then-200, 404 forever, 500
+forever) and pins the ladder, the preview, the words, and the absence of any code.
 The same shape lives beside it — `…/tool-result-image` and `…/tool-result-content` are
 read the same way and still surface their status; the thinking card is the one measured.
 

@@ -357,6 +357,20 @@ The next step, if it comes back: a machine where it happens, with the card's
 `sessionId`/`entryId` (the DevTools request line names both) and the session file open
 beside it.
 
+**2026-12-01 — the report came back ("`Thinking content unavailable` or `404`").** The
+cause is still not reproduced, so the card was made to stop lying and to stop dying. A
+404 (and any 5xx) is retried down a ladder — 400 ms, 1.6 s, 4 s — because a session being
+flushed is not one fixed 400 ms; a card that never gets its text keeps the **preview the
+block already carries** with one muted line naming the failure; and no thinking card ever
+prints a status code, for a 404 **or** a 500 — the report quoted `404` again, so the
+number is off the surface and lives in a `console.warn` with the read's full address
+(session, entry, block). A reasoning-only reply's report is fetched too
+(`ReasoningAnswerBlock`), where a text cut to its first 240 characters read as complete.
+`e2e/thinking-deferred-404.mjs` is rewritten to the new promise (ladder, preview, words,
+no code); its old "a 500 keeps its status" assertion is the behaviour the user
+photographed, so it is retired, not re-pinned. The route's side of the boundary is
+unchanged and still unproven.
+
 ## 2026-11-28 — six e2e checks fail at the base commit (not this batch)
 
 `git worktree add --detach /tmp/pi-wt-base bd7202b1`, this tree's `node_modules`

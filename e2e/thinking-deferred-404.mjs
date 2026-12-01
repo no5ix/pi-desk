@@ -9,18 +9,19 @@ import { chromium } from "playwright";
  *
  * In a long conversation a thinking card carries a preview and fetches the
  * reasoning from the session's entry: `/api/sessions/<id>/entries/<entryId>/thinking`.
- * When that route answers 404 the card showed `HTTP 404` — a code from the plumbing,
+ * When that route answered 404 the card showed `HTTP 404` — a code from the plumbing,
  * printed where the reader expected the reasoning.
  *
  * A 404 says the entry is not where the row says it is, and there is one window that
  * explains it while the row stays right: the flush. A session the server holds open
  * answers from its in-memory manager, and a brand-new session's file appears only when
  * pi flushes it, so a card the stream painted a moment ago can name an entry the file
- * does not carry yet. So the first 404 is retried — and a card that stays empty says
- * so in the app's words, because a status code tells the reader nothing they can act
- * on. A server failure keeps its status: that one is a fact.
+ * does not carry yet. The flush is not a fixed 400 ms, so the read is retried down a
+ * short ladder (four attempts). Whatever is left standing says so in the app's words —
+ * **never** a status code, for a 404 or a 500 — and the preview the block already
+ * carries stays on the card, so a failed read is a short answer and not an empty box.
  *
- * The fixture stubs the entry route: 404-then-200, 404 forever, 500.
+ * The fixture stubs the entry route: 404-then-200, 404 forever, 500 forever.
  */
 const out = "test-results/thinking-deferred-404";
 await mkdir(out, { recursive: true });
@@ -75,6 +76,11 @@ const body0 = (page) => page.evaluate(() => document.querySelector('section[data
 const requests = (page) => page.evaluate(() => window.__thinkingRequests.length);
 
 const DEFERRED_THINKING = "The reasoning that arrived on the second try.";
+const DEFERRED_PREVIEW = "Turn zero's preview…";
+/** One request plus the ladder in `components/MessageView.tsx`'s THINKING_RETRY_DELAYS_MS. */
+const THINKING_ATTEMPTS = 4;
+/** The ladder's whole wait (400 + 1600 + 4000 ms) plus the round trips. */
+const LADDER_MS = 6500;
 
 // The flush race: the entry is not there yet, then it is. The reader sees the
 // reasoning, not the gap.
@@ -84,36 +90,42 @@ const DEFERRED_THINKING = "The reasoning that arrived on the second try.";
   await page.waitForTimeout(1500);
   const count = await requests(page);
   const body = await body0(page);
-  assert.equal(count, 2, `the first 404 was retried once (${count} requests). ${pageErrors.join("; ")}`);
+  assert.equal(count, 2, `the first 404 was retried and landed (${count} requests). ${pageErrors.join("; ")}`);
   assert.ok(body.includes(DEFERRED_THINKING), `the reasoning arrived after the retry (${JSON.stringify(body.slice(0, 160))})`);
   assert.ok(!/HTTP \d\d\d/.test(body), `the card quotes a status code: ${JSON.stringify(body.slice(0, 160))}`);
   await context.close();
 }
 
-// The entry never arrives: the card says so in the app's words, never a code.
+// The entry never arrives: the card keeps its preview and names the failure in the
+// app's words — never a code — after the whole ladder of retries.
 {
   const { context, page, pageErrors } = await open("defer=missing");
   await card0(page).click();
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(LADDER_MS);
   const count = await requests(page);
   const body = await body0(page);
-  assert.equal(count, 2, `a missing entry is retried once too (${count} requests). ${pageErrors.join("; ")}`);
+  assert.equal(count, THINKING_ATTEMPTS, `a missing entry is retried down the ladder (${count} requests). ${pageErrors.join("; ")}`);
   assert.ok(!body.includes(DEFERRED_THINKING), "nothing arrived");
   assert.match(body, /Thinking content unavailable/, `the missing entry is named in words (${JSON.stringify(body.slice(0, 160))})`);
+  assert.ok(body.includes(DEFERRED_PREVIEW), `the card keeps the preview it carries (${JSON.stringify(body.slice(0, 160))})`);
   assert.ok(!/HTTP \d\d\d/.test(body), `a 404 is printed as a code: ${JSON.stringify(body.slice(0, 160))}`);
   await context.close();
 }
 
-// A server failure keeps its status: that number is news the reader can act on.
+// A server failure is news too, and it is news in the same words: the reader cannot act
+// on a number, and "404"/"500" on a card is the report this fixture exists to kill.
 {
   const { context, page, pageErrors } = await open("defer=server");
   await card0(page).click();
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(LADDER_MS);
   const body = await body0(page);
-  assert.match(body, /HTTP 500/, `a server failure keeps its status (${JSON.stringify(body.slice(0, 160))}). ${pageErrors.join("; ")}`);
+  assert.equal(await requests(page), THINKING_ATTEMPTS, "a 5xx gets the ladder too — the file is the same file a moment later");
+  assert.match(body, /Thinking content unavailable/, `the failure is named in words (${JSON.stringify(body.slice(0, 160))}). ${pageErrors.join("; ")}`);
+  assert.ok(body.includes(DEFERRED_PREVIEW), `the card keeps the preview it carries (${JSON.stringify(body.slice(0, 160))})`);
+  assert.ok(!/HTTP \d\d\d/.test(body), `a server failure is printed as a code: ${JSON.stringify(body.slice(0, 160))}`);
   await context.close();
 }
 
 await browser.close();
 server.close();
-console.log("e2e/thinking-deferred-404.mjs: a deferred card retries the entry route once, and a thinking card that stays empty says so in words — only a server failure keeps its status code");
+console.log("e2e/thinking-deferred-404.mjs: a deferred card retries the entry route down a short ladder, keeps its preview, and says any failure in words — no thinking card ever wears a status code");
