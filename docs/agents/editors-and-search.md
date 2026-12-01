@@ -326,10 +326,14 @@ printing `⨯ unhandledRejection: Canceled: Canceled`. Everything else flows on:
 `Error`, a `RequestTimeoutError`, an `AbortError`, a string reason. The stated cost of
 cutting the chain: a page listener registered after the gate (an error reporter, an
 analytics sink) does not see cancellations. The gate must be **first**, hence the document
-head (a classic script runs during parsing, before the dev overlay's deferred module
-script); it is also installed from the editor's Monaco load for a page without the root
-layout, and both share one install flag, so the listener is added once. A module-side
-gate alone can silence the browser and never the overlay. **Never widen the rule:** the
+head. Which listener is first is Next's own code, so this is stated as the measurement it
+is: in the reader's scenario on a real dev server, a gate installed from the editor's
+module silenced the browser and left the `[browser] ⨯ unhandledRejection: Canceled:
+Canceled` line in the terminal, and the same gate installed from the head printed nothing.
+The module-side install remains, for a page that hosts the editor without the root layout;
+both share one install flag, and only the install that added the listener owns its stop.
+`e2e/editor-view-state-cancel.mjs` measures the page-side half of the same fact: a
+listener registered after the gate is never handed a cancellation. **Never widen the rule:** the
 shape is a cancellation, and a gate that swallows more is how a real failure goes
 unreported (`lib/fetch-timeout.ts` solved its sibling case by handling the app's own
 promise, which is what to prefer wherever the promise is the app's). The structural cure

@@ -85,9 +85,10 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: FONT_INIT_SCRIPT }} />
         {/* Monaco's cancellations are taken out of the rejection chain before the dev
             overlay's own listener runs: the overlay forwards every rejection it is
-            handed, so marking the event handled is not enough — and a module cannot be
-            first, because Next registers its listener from a deferred script. The rule,
-            what it accepts, and why the chain is cut: lib/cancellation-gate.ts. */}
+            handed, so marking the event handled is not enough. The head is what was
+            measured to precede that listener — a module-side install silenced the browser
+            and left the terminal line in place. The rule, what it accepts, and why the
+            chain is cut: lib/cancellation-gate.ts. */}
         <script dangerouslySetInnerHTML={{ __html: CANCELLATION_GATE_SCRIPT }} />
         <script
           dangerouslySetInnerHTML={{

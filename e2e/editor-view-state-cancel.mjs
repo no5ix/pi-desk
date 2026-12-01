@@ -129,10 +129,24 @@ async function clickWordThenSwitchBack() {
   return { place, highlights, restored: await driver("place") };
 }
 
+/**
+ * The browser's own report of a cancellation, read **per phase**. The ungated control
+ * phase is meant to produce one, so a phase that expects silence counts only what
+ * arrived while it ran — a check over the whole page reads the control's entries as a
+ * failure and goes stale the moment a check moves below phase 3.
+ */
+let browserMark = 0;
+const browserCanceledInPhase = () => reported.canceled.slice(browserMark);
+const settleBrowserReports = async () => {
+  await page.waitForTimeout(300);
+  browserMark = reported.canceled.length;
+};
+
 // ---------------------------------------------------------------------------
 // 1. The reader's gesture, with the app's rule in force.
 // ---------------------------------------------------------------------------
 const gated = await clickWordThenSwitchBack();
+await settleBrowserReports();
 const gatedRejections = await driver("rejections");
 const downstreamAfterGate = await driver("downstream");
 const gatedCancellations = gatedRejections.filter((entry) => entry.name === "Canceled" && entry.message === "Canceled");
@@ -155,18 +169,20 @@ check("the cancellation never reaches the listener registered after the gate", (
   assert.deepEqual(downstream, [], `a later listener was handed the cancellation, so the overlay prints it: ${JSON.stringify(downstreamAfterGate)}`);
 });
 check("the browser reports no cancellation of its own", () => {
-  assert.deepEqual(reported.canceled, [], `the browser reported: ${JSON.stringify(reported.canceled)}`);
+  assert.deepEqual(browserCanceledInPhase(), [], `the browser reported: ${JSON.stringify(browserCanceledInPhase())}`);
 });
 
 // ---------------------------------------------------------------------------
 // 2. The widget unmounted and mounted again on the same document.
 // ---------------------------------------------------------------------------
 await driver("clearRejections");
+await settleBrowserReports();
 await driver("unmount");
 await page.waitForTimeout(200);
 await driver("mount");
 await page.waitForSelector(".monaco-editor .view-lines", { timeout: 40_000 });
 await page.waitForTimeout(1_200);
+await settleBrowserReports();
 const remountRejections = await driver("rejections");
 const remountCancellations = remountRejections.filter((entry) => entry.name === "Canceled" && entry.message === "Canceled");
 check("the remount's restore is the same path, and is marked handled too", () => {
@@ -174,7 +190,7 @@ check("the remount's restore is the same path, and is marked handled too", () =>
   assert.deepEqual(remountCancellations.filter((entry) => !entry.prevented), []);
 });
 check("the browser still reports no cancellation", () => {
-  assert.deepEqual(reported.canceled, [], `the browser reported: ${JSON.stringify(reported.canceled)}`);
+  assert.deepEqual(browserCanceledInPhase(), [], `the remount's restore: ${JSON.stringify(browserCanceledInPhase())}`);
 });
 
 // ---------------------------------------------------------------------------
@@ -183,6 +199,9 @@ check("the browser still reports no cancellation", () => {
 // ---------------------------------------------------------------------------
 await driver("clearRejections");
 const gateOffFlag = await driver("stopGate");
+// The mark sits **before** the gesture: this phase expects the browser's own report, so
+// its check reads the entries the ungated gesture produced.
+await settleBrowserReports();
 const ungatedGesture = await clickWordThenSwitchBack();
 const ungatedRejections = await driver("rejections");
 const downstreamUngated = await driver("downstream");
@@ -201,6 +220,11 @@ check("with the rule off, the later listener is handed the cancellations — the
     assert.ok(downstreamCancellations.length >= 1,
       `the later listener saw: ${JSON.stringify(downstreamUngated.slice(downstreamAfterGate.length))}`);
   });
+check("with the rule off, the browser's own report of the cancellation is back", () => {
+  const browserCanceled = browserCanceledInPhase().filter((entry) => entry.name === "Canceled" && entry.message === "Canceled");
+  assert.ok(browserCanceled.length >= 1,
+    `the ungated gesture left no browser-level report: ${JSON.stringify(reported.canceled)}`);
+});
 const gateOnFlag = await driver("startGate");
 check("the rule installs again on request", () => {
   assert.equal(gateOnFlag, true);
@@ -210,6 +234,7 @@ check("the rule installs again on request", () => {
 // 4. A rejection the app did not cancel stays the report's.
 // ---------------------------------------------------------------------------
 await driver("clearRejections");
+await settleBrowserReports();
 await driver("rejectForReal", "a read that really failed");
 await page.waitForTimeout(300);
 const all = await driver("rejections");
@@ -223,9 +248,10 @@ check("a real rejection reaches the listener registered after the gate", () => {
   assert.ok(downstreamAll.some((entry) => entry.message === "a read that really failed"),
     `the later listener saw: ${JSON.stringify(downstreamAll)}`);
 });
-check("the browser still reports that real rejection", () => {
+check("the browser still reports that real rejection, and reports no cancellation", () => {
   assert.ok(reported.pageErrors.some((entry) => entry.message === "a read that really failed"),
     `pageerrors: ${JSON.stringify(reported.pageErrors.map((entry) => entry.message))}`);
+  assert.deepEqual(browserCanceledInPhase(), [], "nothing here cancels anything, so no cancellation may be reported");
 });
 
 // ---------------------------------------------------------------------------

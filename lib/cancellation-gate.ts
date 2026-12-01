@@ -43,17 +43,21 @@
  * Canceled: Canceled`, the report this file answers) from its own listener, without
  * asking whether the page handled it. The gate therefore also cuts the propagation chain,
  * which is why it is installed **first** — the document head (`app/layout.tsx`, beside
- * the theme and font init scripts), not a module. Next registers its listener from a
- * deferred module script, and a classic script in the head runs during parsing, before
- * any module; a listener added from a module — the editor's, which loads Monaco later
- * still — would always be second and could only silence the browser, never the overlay.
- * The module-side install covers a page that hosts the editor without the root layout,
- * and both installs share one flag, so the listener is added once.
+ * the theme and font init scripts), not a module. Which listener is first is not the
+ * app's to reason about: the overlay's bootstrap is Next's own code. The ordering here is
+ * the measured one — in the reader's scenario against a real dev server, a gate installed
+ * from the editor's module silenced the browser and left
+ * `[browser] ⨯ unhandledRejection: Canceled: Canceled` in the terminal; the same gate from
+ * the head printed nothing. The module-side install still covers a page that hosts the
+ * editor without the root layout, and both installs share one flag, so the listener is
+ * added once.
  *
  * Cutting the chain is scoped to the cancellation, and the cost is stated: a page
  * listener added after the gate — an error reporter, an analytics sink — does not see
  * cancellations, exactly as it does not see them in a browser where an unhandled
- * rejection was never raised. Every other rejection is dispatched in full.
+ * rejection was never raised. Every other rejection is dispatched in full. Only the
+ * install that added the listener owns its stop; in the app that is the head script, and
+ * the module's stop is the no-op it must be.
  */
 
 /** The word a cancelled operation carries: Monaco's `CancellationError` name and message. */
