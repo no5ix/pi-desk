@@ -17998,9 +17998,25 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 /* A folder row carries no star, no ahead/behind track and no menu button, so nothing
    sits behind its count and the name has no reason to fill the row to keep them off.
    Shrinking the name to its content moves the count's badge next to the folder it
-   counts, instead of into the panel's far right column. */
+   counts, instead of into the panel's far right column. The shared 4em floor (the branch
+   menu's, where a name shares its box with a `remote` tag) is what left the number a
+   dozen pixels past a short name like `wt`: the box ran past the glyphs, and the badge
+   hung off the box. Two glyphs is the floor here — a name that gives way ellipsizes and
+   the row's tooltip keeps the whole path. */
 .git-branch-row.is-group .sidebar-project-context-menu-branch-name {
   flex: 0 1 auto;
+  min-width: 2ch;
+}
+
+/* The number is the folder's suffix, not a badge at the end of a long gap: 2px behind the
+   name's last glyph (the row's own gap is 5px, so the plate is pulled 3px forward), and a
+   plate that hugs its digits. The shared 1.65em field is right for the section headers'
+   `103` at the panel's edge; in a folder row it made a single `1` a half-empty chip and set
+   its number a dozen pixels from the name it belongs to. */
+.git-branch-row.is-group .git-tree-section-count {
+  margin-inline-start: -3px;
+  min-width: 1.45em;
+  padding-inline: 0.32em;
 }
 
 .git-branch-mark,
