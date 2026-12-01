@@ -4959,9 +4959,11 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   /* The border between two segments of a flush strip. It sits a tier below the panel's
      `--border` in purpose and a tier above it in strength: the strip's plates are 7% ink,
      so an edge the colour of `--border` (8–12%) vanished into them and the segments read
-     as one plate. A deep gray, mixed from black, so the line is darker than every plate it
-     separates — the same direction a groove between two raised keys goes in both themes. */
-  --segment-seam: rgba(0, 0, 0, 0.32);
+     as one plate. Mixed from black, so the line is darker than every plate it separates —
+     the direction a groove between two raised keys goes. The light theme's is a **shallow**
+     gray (16%): on a white page the plates are already separated by their own lit fill, and
+     a 32% black line read as a hard rule drawn over the strip, not as a seam in it. */
+  --segment-seam: rgba(0, 0, 0, 0.16);
   --menu-radius: calc(var(--choice-row-radius) + var(--choice-inset) + 1px);
   --menu-inset: var(--choice-inset);
   --menu-row-radius: var(--choice-row-radius);
@@ -16294,6 +16296,35 @@ button.custom-message-header {
    plate. With the inline fill gone from the component, this needs no `!important`. */
 .thinking-card {
   background: #00a8ff21;
+}
+
+/* The expanded card: its reasoning, and the one line under it that names what the
+   reasoning is. `components/MessageView.tsx` carried these as inline declarations. */
+.thinking-card-body {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: var(--fs-caption);
+  line-height: 1.6;
+}
+
+.thinking-card-text {
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A deferred block whose full text the app could not read keeps the preview the block
+   already carries and says so here. Words, never a status code: a number from the
+   plumbing is what a reader sees where an answer should be, and an empty card under a
+   "unavailable" label is a dead end they can only re-click. */
+.thinking-card-note {
+  margin-top: 6px;
+  color: var(--text-dim);
+}
+
+.thinking-card-note.is-failure {
+  color: var(--danger);
 }
 
 /* The newest reply's "Branch in new chat" chip, and the tail row's copy of it: on a
