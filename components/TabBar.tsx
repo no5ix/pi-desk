@@ -352,6 +352,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuIte
           label={t("tabBar.openMenuTitle")}
           items={openMenuItems ?? []}
           width={openMenu.width}
+          maxHeight={openMenu.maxHeight}
           onClose={openMenu.close}
         />
       )}
@@ -363,6 +364,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, openMenuIte
           label={tabMenuLabel ?? t("tabBar.openMenuTitle")}
           items={buildTabMenu(tabMenuTab)}
           width={tabMenu.width}
+          maxHeight={tabMenu.maxHeight}
           onClose={() => {
             tabMenu.close();
             setTabMenuTab(null);

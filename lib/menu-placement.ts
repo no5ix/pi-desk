@@ -31,6 +31,17 @@ export const MENU_GAP = 4;
  */
 export const MENU_MAX_HEIGHT_PX = 420;
 export const MENU_MAX_HEIGHT_CSS = "min(70vh, 420px)";
+/**
+ * The same cap as CSS, for a caller that narrowed it.
+ *
+ * Placement estimates a menu's height from a number; the panel must settle at that
+ * same number, or the estimate is a lie: the box grows past the spot it was placed in
+ * and the tail of a long list falls off the screen, unreachable. A menu opened with
+ * `maxHeight: 380` therefore gets its cap written the way the shared one is spelled.
+ */
+export function menuMaxHeightCss(maxHeight = MENU_MAX_HEIGHT_PX): string {
+  return maxHeight === MENU_MAX_HEIGHT_PX ? MENU_MAX_HEIGHT_CSS : `min(70vh, ${maxHeight}px)`;
+}
 /** The height a menu is placed for: the cap it settles at, inside the window. */
 export function menuExpectedHeight(viewportHeight: number, maxHeight = MENU_MAX_HEIGHT_PX): number {
   return Math.min(maxHeight, Math.round(viewportHeight * 0.7));

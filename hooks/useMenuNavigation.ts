@@ -23,7 +23,22 @@ export function useMenuNavigation(
     ));
     const buttons = items();
     const selected = buttons.find((button) => button.getAttribute("aria-selected") === "true" || button.getAttribute("aria-checked") === "true");
-    (selected ?? buttons[0])?.focus({ preventScroll: true });
+    /**
+     * Focus a row, and bring it into the menu's own box.
+     *
+     * `preventScroll` is deliberate: a menu opened over a chat must not move the page
+     * behind it. It has a cost the moment the menu is capped and scrolls (the file
+     * list's `Open Project/Folder` names every project the app knows): the arrow key
+     * moves the selection into a part of the list the reader cannot see, which reads
+     * as the keys stopping working. So the row is revealed in the nearest box that
+     * scrolls — the menu, never the page, which placement already keeps whole.
+     */
+    const focusRow = (row: HTMLElement | null | undefined) => {
+      if (!row) return;
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+    };
+    focusRow(selected ?? buttons[0]);
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event)) return;
       const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
@@ -34,7 +49,7 @@ export function useMenuNavigation(
         const next = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1
           : index < 0 ? (event.key === "ArrowUp" ? rows.length - 1 : 0)
           : (index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
-        rows[next]?.focus({ preventScroll: true });
+        focusRow(rows[next]);
       } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
         // A row can carry a "save as default" star beside it. It is not one of the rows, so
         // Right reaches it and Left comes back; Enter then saves, as a click would.
@@ -45,11 +60,11 @@ export function useMenuNavigation(
           const star = row?.querySelector<HTMLButtonElement>("button.app-default-star:not(:disabled)");
           if (star) {
             event.preventDefault();
-            star.focus({ preventScroll: true });
+            focusRow(star);
           }
         } else if (event.key === "ArrowLeft" && active.matches("button.app-default-star")) {
           event.preventDefault();
-          row?.querySelector<HTMLButtonElement>('[role="option"]')?.focus({ preventScroll: true });
+          focusRow(row?.querySelector<HTMLButtonElement>('[role="option"]'));
         }
       } else if (event.key === "Escape") {
         event.preventDefault();

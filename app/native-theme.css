@@ -17563,7 +17563,15 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   position: fixed;
   z-index: var(--z-popover);
   width: 244px;
+  /* The cap is not a number of this sheet's own: it is the height the placement
+     estimated the menu from (`MENU_MAX_HEIGHT_CSS`, and the narrowed number a caller
+     passes), and `useAnchoredMenu` hands it to the panel as a style so the box settles
+     exactly where it was placed. The file list's `Open Project/Folder` names every
+     project the app knows, and a box that grows with that list runs past the window's
+     bottom — the rows at its tail on screen and unreachable. `contain`: the list's own
+     scroll never chains into the page behind the menu. */
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* The rows of the anchored menus (the tab bar's `+`, the file list's

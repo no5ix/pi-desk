@@ -4,6 +4,7 @@ import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useMenuNavigation } from "@/hooks/useMenuNavigation";
 import { popClass } from "@/hooks/usePopTransition";
+import { MENU_MAX_HEIGHT_CSS } from "@/lib/menu-placement";
 
 /**
  * One row of an anchored menu. `heading` is a caption, not a row: it labels the
@@ -37,6 +38,13 @@ interface Props {
   onClose?: () => void;
   className?: string;
   width?: number;
+  /**
+   * The panel's height cap, as CSS. It is the number the placement estimated the
+   * menu's height from (hooks/useAnchoredMenu.ts), and the box has to settle at it:
+   * the file list's `Open Project/Folder` names every project the app knows, and a
+   * box that grows with that list runs past the window's bottom edge, so the rows at
+   * its tail are on screen and unreachable. The list scrolls inside the cap. */
+  maxHeight?: string;
 }
 
 /**
@@ -59,6 +67,7 @@ export function AppPopoverMenu({
   onClose = () => {},
   className = "",
   width,
+  maxHeight = MENU_MAX_HEIGHT_CSS,
 }: Props) {
   useMenuNavigation(true, menuRef, onClose);
 
@@ -68,7 +77,7 @@ export function AppPopoverMenu({
       className={`native-popover app-menu app-popover-menu${popClass(closing)}${className ? ` ${className}` : ""}`}
       role="menu"
       aria-label={label}
-      style={{ top: pos.top, left: pos.left, ...(width ? { width } : null) }}
+      style={{ top: pos.top, left: pos.left, maxHeight, ...(width ? { width } : null) }}
     >
       {items.map((item, index) => {
         if (item.heading) {

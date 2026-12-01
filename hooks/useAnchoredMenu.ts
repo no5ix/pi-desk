@@ -7,6 +7,7 @@ import {
   MENU_MARGIN,
   MENU_MAX_HEIGHT_PX,
   menuExpectedHeight,
+  menuMaxHeightCss,
   placeMenuWithinViewport,
   scrollMovesAnchor,
 } from "@/lib/menu-placement";
@@ -34,6 +35,14 @@ export interface AnchoredMenu {
    * this is the measured number the menu wears.
    */
   width: number;
+  /**
+   * The height cap the placement was computed with, spelled as CSS. The panel wears
+   * it (`components/AppPopoverMenu.tsx`): placement estimated the menu's height from
+   * this number, so a box that grows past it lands below the spot it was placed in
+   * and the last rows of a long list sit off the screen, unreachable. Cap and
+   * estimate are one number, and the list scrolls inside it.
+   */
+  maxHeight: string;
   menuRef: RefObject<HTMLDivElement | null>;
   /** Open beside `anchor`, or close the menu that anchor opened. */
   toggle: (anchor: HTMLElement) => void;
@@ -55,6 +64,9 @@ export interface AnchoredMenu {
 export function useAnchoredMenu(options: { minWidth?: number; maxHeight?: number } = {}): AnchoredMenu {
   const minWidth = options.minWidth ?? 244;
   const maxHeight = options.maxHeight ?? MENU_MAX_HEIGHT_PX;
+  // The panel's own cap, as CSS, from the same number `menuExpectedHeight` estimates
+  // with: the box settles where it was placed.
+  const maxHeightCss = menuMaxHeightCss(maxHeight);
   const [pos, setPos] = useState<AnchoredMenuPos | null>(null);
   const [width, setWidth] = useState(minWidth);
   const open = pos !== null;
@@ -125,5 +137,5 @@ export function useAnchoredMenu(options: { minWidth?: number; maxHeight?: number
     };
   }, [open]);
 
-  return { open, mounted: pop.mounted, closing: pop.closing, pos, width, menuRef, toggle, close };
+  return { open, mounted: pop.mounted, closing: pop.closing, pos, width, maxHeight: maxHeightCss, menuRef, toggle, close };
 }

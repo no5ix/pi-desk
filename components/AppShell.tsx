@@ -5956,6 +5956,7 @@ export function AppShell() {
                     label={translate("files.openProjectFolderTitle")}
                     items={filesProjectMenuItems}
                     width={filesProjectMenu.width}
+                    maxHeight={filesProjectMenu.maxHeight}
                     onClose={filesProjectMenu.close}
                   />
                 )}

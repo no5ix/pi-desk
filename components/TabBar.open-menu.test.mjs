@@ -16,6 +16,8 @@ import { readFileSync } from "node:fs";
 const tabbar = readFileSync(new URL("./TabBar.tsx", import.meta.url), "utf8");
 const popover = readFileSync(new URL("./AppPopoverMenu.tsx", import.meta.url), "utf8");
 const appShell = readFileSync(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const anchored = readFileSync(new URL("../hooks/useAnchoredMenu.ts", import.meta.url), "utf8");
+const navigation = readFileSync(new URL("../hooks/useMenuNavigation.ts", import.meta.url), "utf8");
 const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
 const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
 
@@ -87,4 +89,25 @@ test("its rows are the app's menu rows, at the phone's finger size", () => {
   assert.match(coarse, /min-height: 44px;/, "44px on a touch device — the `+` menu is a thumb's control too");
   const label = cssNoComments.match(/\.app-popover-menu-label \{[\s\S]*?\}/)?.[0] ?? "";
   assert.match(label, /text-overflow: ellipsis;/, "a project named at length is cut, not wrapped, not spilling");
+});
+
+test("a long list scrolls inside the height the menu was placed for", () => {
+  // The file list's `Open Project/Folder` names every project the app knows. Placement
+  // estimated the menu's height from a number (`menuExpectedHeight`), and the panel had
+  // no cap of its own, so the box grew past the estimate and ran below the window's
+  // bottom edge: the last rows were painted, on screen, and unreachable — no scroll
+  // anywhere to reach them. The cap is placement's own number, handed to the panel.
+  assert.match(popover, /maxHeight = MENU_MAX_HEIGHT_CSS/, "the panel's cap is the shared number, imported and not retyped");
+  assert.match(popover, /style=\{\{ top: pos\.top, left: pos\.left, maxHeight,/, "and the panel wears it, beside the spot it was placed in");
+  assert.match(anchored, /menuMaxHeightCss\(maxHeight\)/, "the hook hands the cap to its caller, a narrowed number included");
+  assert.match(tabbar, /maxHeight=\{openMenu\.maxHeight\}/, "the caller passes it: the box settles where it was placed");
+
+  const portalled = cssNoComments.match(/\.app-popover-menu \{[\s\S]*?\}/)?.[0] ?? "";
+  assert.match(portalled, /overflow-y: auto;/, "the rows scroll in the capped box");
+  assert.match(portalled, /overscroll-behavior: contain;/, "and the list's scroll never chains into the page behind the menu");
+
+  // The keyboard, in a capped menu: the row an arrow key lands on has to be a row the
+  // reader can see.
+  assert.match(navigation, /row\.focus\(\{ preventScroll: true \}\);/, "the page behind the menu stays where it was");
+  assert.match(navigation, /row\.scrollIntoView\(\{ block: "nearest" \}\);/, "and the row the key moved to is revealed inside the menu");
 });

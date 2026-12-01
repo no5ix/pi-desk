@@ -176,6 +176,7 @@ export function MarkdownMenuButton({ run, disabled = false, className }: Props) 
           label={t("markdown.menu.title")}
           items={items}
           width={menu.width}
+          maxHeight={menu.maxHeight}
           onClose={menu.close}
         />
       ) : null}

@@ -1357,6 +1357,18 @@ uninitialized `const`). The toggle also raises a phone's keyboard through
   current project carries the check; the row's tooltip is the full path, because
   the path is the identity and a workspace of linked worktrees is a list of rows
   whose visible names are identical.
+- **The menu's box is capped to the height the placement estimated, and its rows
+  scroll.** `maxHeight={menu.maxHeight}` — the shared `MENU_MAX_HEIGHT_CSS`, or
+  `menuMaxHeightCss(n)` for a caller that narrowed the number — is the same number
+  `menuExpectedHeight` buys the placement with, and the panel wears it
+  (`overflow-y: auto`, `overscroll-behavior: contain`). The app can know dozens of
+  projects: a box with no cap of its own grew past the estimate, ran below the window's
+  bottom edge, and its last rows sat painted on screen and unreachable, with no scroll
+  anywhere to get to them. `useMenuNavigation` keeps the keyboard honest in a capped
+  menu: the row an arrow key moves to is revealed (`scrollIntoView({ block: "nearest" })`)
+  after the `preventScroll` focus that leaves the page behind the menu where it was.
+  Pinned by `components/TabBar.open-menu.test.mjs`, `components/AppShell.open-anything.test.mjs`
+  and `lib/menu-placement.test.mjs`.
 - **The project list is state, not a derived view** (`lib/added-projects.ts`).
   The sidebar's projects come from the sessions on disk, and `Open Folder`
   creates no session — so a folder adopted through this menu was gone on the next

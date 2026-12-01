@@ -233,6 +233,9 @@ test("the file list's row asks for a project, and carries the tree's own switch"
   assert.match(items, /title: root,/, "and the canonical path is the row's tooltip: the name is never the identity");
   assert.match(items, /checked: root === panelCwd/, "the folder this panel shows carries the check");
   assert.match(items, /onSelect: \(\) => void handleSelectKnownProject\(root\)/, "a row validates the folder, then replaces the folder this list shows");
+  const menu = block("filesProjectMenu.mounted && filesProjectMenu.pos", "onClose={filesProjectMenu.close}", "the file list's project menu");
+  assert.match(menu, /maxHeight=\{filesProjectMenu\.maxHeight\}/,
+    "the box is capped to the height placement estimated: the app can know dozens of projects, and a list longer than the window scrolls, so every row stays reachable");
   assert.match(items, /label: translate\("files\.showGenerated"\),\n\s*checked: fileTreeShowGenerated/, "the generated-folders switch rides in the menu, where the tree's own choices live");
 
   // The list itself: active, added (persisted), session-derived — deduped by path.
