@@ -7,6 +7,7 @@ const hookSource = await readFile(new URL("../hooks/useProjectWorktreeActions.ts
 const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const pickerSource = await readFile(new URL("./ProjectContextMenu.tsx", import.meta.url), "utf8");
 const worktreeLibSource = await readFile(new URL("../lib/worktree.ts", import.meta.url), "utf8");
+const routeSource = await readFile(new URL("../app/api/worktrees/route.ts", import.meta.url), "utf8");
 const messages = Object.fromEntries(await Promise.all(["en", "zh-CN", "zh-TW"].map(async (locale) => [
   locale,
   await readFile(new URL(`../lib/i18n/messages/${locale}.ts`, import.meta.url), "utf8"),
@@ -135,15 +136,37 @@ test("a row's clear removes that branch's worktree, confirmed first, and both li
     "and the repository's own folder is refused at the git boundary");
   // The first press is a question, not a discard: the dirty answer is what escalates.
   assert.match(hookSource, /removeProjectWorktree\(projectRoot, removal\.path, removal\.force\)/);
-  assert.match(hookSource, /if \(result === "needs-force"\) \{[\s\S]*?setConfirmRemove\(\{ path: removal\.path, force: true \}\);/,
+  assert.match(hookSource, /if \(result\.outcome === "needs-force"\) \{[\s\S]*?setConfirmRemove\(\{ path: removal\.path, force: true \}\);/,
     "uncommitted changes are asked about again, with force, before anything goes");
   const removeBody = hookSource.slice(hookSource.indexOf("const remove = useCallback"), hookSource.indexOf("}, [busy, onWorktreeRemoved]);"));
   assert.match(removeBody, /if \(busy\) return;/, "one removal at a time");
   assert.match(removeBody, /\} catch \(e\) \{\s*setError\(message\(e\)\);/,
     "git's refusal — a folder in use, a folder not empty — is shown in the panel, not swallowed");
-  // The confirm strip belongs to the row that asked.
+  assert.match(removeBody, /const left = \[result\.trashError, result\.pruneError\][\s\S]*?if \(left\.length\) setError\(left\.join\(" "\)\);/,
+    "a folder the Trash would not take, or a prune that failed, is said in the panel — and git is never asked again for a worktree it has already deregistered");
+  // The folder is part of the removal: git deletes it when it can, the route sends what is
+  // left to the system Trash (the app's rule for every removed folder), and git's own
+  // record of the checkout is pruned, so the next read of the branch picker and the
+  // Worktrees list agrees with the disk.
+  assert.match(worktreeLibSource, /export async function trashRemovedWorktreeFolder\(/);
+  assert.match(worktreeLibSource, /const target = await moveFolderToTrash\(worktreePath, options\);/,
+    "the leftover folder goes to the Trash, never erased");
+  assert.match(worktreeLibSource, /export function trashableFolder\(path: string\): boolean/, "and a root or the home is never a trash target");
+  assert.match(worktreeLibSource, /export async function pruneWorktrees\(cwd: string\)[\s\S]*?\["worktree", "prune"\]/,
+    "`git worktree prune` is the mechanism");
+  assert.match(routeSource, /await removeWorktree\(body\.cwd, body\.path, body\.force === true\);[\s\S]*?const trash = await trashRemovedWorktreeFolder\(body\.path\);[\s\S]*?await pruneWorktrees\(body\.cwd\);/,
+    "the route removes the checkout, sends the folder to the Trash, then prunes git");
+  assert.match(routeSource, /pruneError = errorMessage\(error\);/, "a prune that fails is reported, and never undoes the removal");
+  // The row's removal slot is four states on one icon: trash, tick, question, disc. The
+  // confirm strip that used to pop out of the row is gone from this component entirely.
+  assert.ok(!pickerSource.includes("removalStrip"), "nothing pops out of the row: the component has no confirm strip");
+  assert.match(pickerSource, /const asking = slot\.path !== null && confirmRemove\?\.path === slot\.path;/);
+  assert.match(pickerSource, /if \(asking && worktreeBusy\) \{[\s\S]*?aria-busy="true"/, "the press lands as the turning, switched-off disc");
+  assert.match(pickerSource, /if \(asking && confirmRemove\?\.force\) \{[\s\S]*?<QuestionIcon \/>/,
+    "git's refusal — changes, submodules — is the question mark, in the same slot");
+  assert.match(pickerSource, /if \(asking\) \{[\s\S]*?<CheckIcon \/>/, "the first press arms the tick");
+  // The ask belongs to the row that asked: it names a path, and only that row's slot moves.
   assert.match(pickerSource, /const removable = removableWorktreeForBranch\(row\);/);
-  assert.match(pickerSource, /if \(removable && confirmRemove\?\.path === removable\) \{\s*return <div key=\{key\}>\{removalStrip\(\)\}<\/div>;/);
   // Afterwards both lists are re-read, from a folder that still exists: a folder git has
   // just deleted answers "not a git repository" with no worktrees at all, which is exactly
   // the answer that cannot name the main checkout the composer has to move to.

@@ -7,9 +7,11 @@ import {
   listRemoteBranches,
   listWorktrees,
   partitionBranchList,
+  pruneWorktrees,
   removeWorktree,
   resolveProject,
   switchBranch,
+  trashRemovedWorktreeFolder,
   WorktreeBranchInUseError,
   worktreeRemovalRequiresForce,
 } from "@/lib/worktree";
@@ -164,7 +166,31 @@ export async function DELETE(req: Request) {
     if (denied) return denied;
 
     await removeWorktree(body.cwd, body.path, body.force === true);
-    return NextResponse.json({ success: true });
+    // git deletes the folder it removes, and for a checkout holding bulk a running
+    // dev server has open it deregisters the worktree first and cannot delete the
+    // folder ("Directory not empty"). The folder is the removal the user asked for,
+    // so what is left goes to the system Trash — never erased, and a folder the
+    // system will not take is reported, not retried.
+    const trash = await trashRemovedWorktreeFolder(body.path);
+    // The last half of the removal: git's record of the checkout is pruned, so the next
+    // read of the branch picker, the Worktrees list and the sidebar's groups agrees with
+    // the disk. A prune that fails is reported and never undoes the removal.
+    let pruned = true;
+    let pruneError: string | null = null;
+    try {
+      await pruneWorktrees(body.cwd);
+    } catch (error) {
+      pruned = false;
+      pruneError = errorMessage(error);
+    }
+    return NextResponse.json({
+      success: true,
+      trashed: trash.moved,
+      trashTarget: trash.target,
+      trashError: trash.error,
+      pruned,
+      pruneError,
+    });
   } catch (error) {
     const message = errorMessage(error);
     // Git refuses some worktree removals without --force, including worktrees

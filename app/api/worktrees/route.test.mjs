@@ -102,6 +102,23 @@ test("create, list, switch and remove a worktree inside an allowed repo", async 
   const forced = await call(route.DELETE, "DELETE", { cwd: repo, path: worktreePath, force: true });
   assert.equal(forced.status, 200);
   assert.equal(existsSync(worktreePath), false);
+  // The answer carries the folder's fate too. git deleted the folder itself, so the Trash
+  // step had nothing to move and reports no error; for a checkout whose folder a running
+  // server has open, git deregisters it and dies with "Directory not empty", and the same
+  // call moves what is left to the system Trash (the folder's own path is named when the
+  // Trash will not take it — `lib/worktree.test.mjs` measures both fates).
+  const forcedBody = await forced.json();
+  assert.equal(forcedBody.success, true);
+  assert.equal(forcedBody.trashed, false, "git took the folder itself, so there was nothing to move");
+  assert.equal(forcedBody.trashTarget, null);
+  assert.equal(forcedBody.trashError, null);
+  // The removal ends with `git worktree prune`: git's own record of the checkout is gone,
+  // so the branch picker and the Worktrees list read the checkouts that exist. A prune that
+  // fails is reported and never undoes the removal.
+  assert.equal(forcedBody.pruned, true);
+  assert.equal(forcedBody.pruneError, null);
+  const records = execFileSync("git", ["-C", repo, "worktree", "list", "--porcelain"], { encoding: "utf8" });
+  assert.ok(!records.includes(`worktree ${worktreePath}`), "git no longer records the removed checkout");
 
   const main = await call(route.DELETE, "DELETE", { cwd: repo, path: repo, force: true });
   assert.equal(main.status, 400);

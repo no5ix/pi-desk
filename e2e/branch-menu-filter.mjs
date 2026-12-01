@@ -200,7 +200,7 @@ const clearButton = (branch) => page
 assert.equal(await clearButton("fix/b").isDisabled(), true, "a branch with no worktree of its own has nothing to remove");
 assert.equal(await clearButton("main").isDisabled(), true, "the project's own folder is never a checkout to take away");
 assert.equal(await clearButton("feat/x").isEnabled(), true, "the worktree this folder stands on is");
-assert.equal(await clearButton("feat/x").getAttribute("title"), "Remove feat/x's worktree checkout; the branch is kept",
+assert.equal(await clearButton("feat/x").getAttribute("title"), "Remove feat/x's worktree checkout and move its folder to the Trash; the branch is kept",
   "and the icon says what it removes, in the words of this row");
 assert.equal(await clearButton("fix/b").getAttribute("title"), "This branch has no worktree checkout to remove",
   "and a greyed one says why");
@@ -281,8 +281,32 @@ assert.deepEqual(
   [["switch", "main"], ["worktree", "fix/b"]],
   "one click switches to a branch, one opens the new-worktree form for it",
 );
-// The row's clear asks for the removal of that row's worktree, and of that one only: the
-// confirm strip and the git call live above this fixture, in the chip's action hook.
+// The row's clear asks for the removal of that row's worktree, and of that one only.
+const rowSlot = (branch) => page
+  .locator(`.sidebar-project-context-menu-row--branch:has([data-branch="${branch}"]) .sidebar-project-context-menu-branch-action--remove`);
+const rowBox = (branch) => page.locator(`.sidebar-project-context-menu-row--branch:has([data-branch="${branch}"])`).boundingBox();
+const nameBox = (branch) => page
+  .locator(`.sidebar-project-context-menu-row--branch:has([data-branch="${branch}"]) .sidebar-project-context-menu-branch-name`).boundingBox();
+const boxesOf = async (branch) => {
+  // The measure is the row's own: the list scrolls as its buttons are clicked, so a
+  // viewport — or even a panel — coordinate measures the scroll. What must not move is the
+  // slot and the name inside the row, and the row's own size.
+  const row = await rowBox(branch);
+  const rel = (box) => ({
+    x: Math.round((box.x - row.x) * 10) / 10,
+    y: Math.round((box.y - row.y) * 10) / 10,
+    width: Math.round(box.width * 10) / 10,
+    height: Math.round(box.height * 10) / 10,
+  });
+  return {
+    menu: Math.round((await page.locator(".sidebar-project-context-menu").boundingBox()).width * 10) / 10,
+    row: { width: Math.round(row.width * 10) / 10, height: Math.round(row.height * 10) / 10 },
+    slot: rel(await rowSlot(branch).boundingBox()),
+    name: rel(await nameBox(branch)),
+  };
+};
+const TRASH_CLASS = "sidebar-project-context-menu-branch-action sidebar-project-context-menu-branch-action--remove";
+const idleBoxes = await boxesOf("feat/x");
 await clearButton("feat/x").click();
 state = await page.evaluate(STATE);
 assert.deepEqual(
@@ -290,6 +314,59 @@ assert.deepEqual(
   [["remove", "/repo-worktrees/feat-x"]],
   "the clear names the worktree it is asking to remove",
 );
+// One slot, four states, and nothing ever pops out of the row: the trash asks, the tick
+// answers, the question mark is git's refusal (changes, submodules), the disc works.
+// First press: the trash becomes the tick, in the same slot of the same row.
+assert.equal(await rowSlot("feat/x").getAttribute("class"), `${TRASH_CLASS} sidebar-project-context-menu-branch-action--remove--confirm`,
+  "the trash became the tick, in the same slot of the same row");
+assert.equal(await rowSlot("feat/x").getAttribute("title"), "Confirm: remove feat/x's worktree checkout and its folder",
+  "the tick says what the second press does");
+assert.equal(await rowSlot("main").getAttribute("class"), TRASH_CLASS, "one row asks at a time: the others keep their trash");
+const tickBoxes = await boxesOf("feat/x");
+// The tick asks git, without force. For a checkout with changes it is refused, and the
+// answer is the question mark — the app never discards uncommitted files on a bare press,
+// and never grows a dialog to say so.
+await rowSlot("feat/x").click();
+assert.equal(await rowSlot("feat/x").getAttribute("class"), `${TRASH_CLASS} sidebar-project-context-menu-branch-action--remove--force`,
+  "git's refusal is the question mark, in the same slot");
+assert.equal(await rowSlot("feat/x").getAttribute("title"),
+  "This checkout has changes or submodules — press to force-remove feat/x's checkout and send its folder to the Trash",
+  "the question says what this press costs");
+assert.equal(await page.locator(".sidebar-project-context-menu-confirm").count(), 0,
+  "nothing popped out: the list has no confirm strip in any state");
+assert.deepEqual((await page.evaluate(STATE)).calls.filter((call) => call[0] === "confirm"), [["confirm", "/repo-worktrees/feat-x", false]],
+  "the tick asked git first, without force");
+const questionBoxes = await boxesOf("feat/x");
+// The question mark: the disc, switched off, while git removes the checkout, the folder
+// goes to the Trash, and git prunes its record.
+await rowSlot("feat/x").click();
+assert.match(await rowSlot("feat/x").getAttribute("class"), /is-removing/, "the slot is the disc while the removal runs");
+assert.equal(await rowSlot("feat/x").isDisabled(), true, "and it is switched off, so one removal runs at a time");
+assert.equal(await rowSlot("feat/x").getAttribute("title"), "Removing feat/x's worktree checkout…",
+  "the disc says which checkout is being removed");
+assert.deepEqual((await page.evaluate(STATE)).calls.filter((call) => call[0] === "confirm"),
+  [["confirm", "/repo-worktrees/feat-x", false], ["confirm", "/repo-worktrees/feat-x", true]],
+  "the question mark is the press that carries the force");
+const discBoxes = await boxesOf("feat/x");
+// The removal lands: the disc goes and the slot is the trash again — this is where the chip
+// re-reads the branch picker and the worktree list.
+await page.evaluate(() => window.__finishRemoval());
+await page.waitForFunction(() => !document.querySelector(".is-removing"));
+assert.equal(await rowSlot("feat/x").getAttribute("class"), TRASH_CLASS, "the slot is the trash again once the removal has landed");
+const settledBoxes = await boxesOf("feat/x");
+// The four states are one box. Arming a row, git's refusal, the running removal and the row
+// settling back change no geometry: the names in the list never jump under a reader's eye.
+for (const [state, boxes] of [["tick", tickBoxes], ["question", questionBoxes], ["running", discBoxes], ["settled", settledBoxes]]) {
+  assert.equal(boxes.menu, idleBoxes.menu, `the ${state} panel is the same width as the idle panel`);
+  for (const key of ["width", "height"]) {
+    assert(Math.abs(boxes.row[key] - idleBoxes.row[key]) < 0.5, `the ${state} row keeps its ${key} (${boxes.row[key]} vs ${idleBoxes.row[key]})`);
+  }
+  for (const key of ["x", "y", "width", "height"]) {
+    assert(Math.abs(boxes.slot[key] - idleBoxes.slot[key]) < 0.5,
+      `the ${state} removal slot keeps the idle slot's ${key} in the row (${boxes.slot[key]} vs ${idleBoxes.slot[key]})`);
+    assert(Math.abs(boxes.name[key] - idleBoxes.name[key]) < 0.5, `the ${state} branch name keeps its ${key} in the row (${boxes.name[key]} vs ${idleBoxes.name[key]})`);
+  }
+}
 server.close();
 
 // The short project: three branches is a list you read. No box.

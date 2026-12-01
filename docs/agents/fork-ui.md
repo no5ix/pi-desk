@@ -909,20 +909,20 @@ row is this folder) is what says which of the two glyphs the head of the list we
 what a row will do (`sidebar.currentBranchTitle` on the main checkout,
 `sidebar.currentWorktreeBranchTitle` in a linked folder, `sidebar.mainCheckoutBranchTitle`,
 `sidebar.branchInWorktreeTitle`, `sidebar.branchRemoteTitle`, `sidebar.switchBranchTitle`).
-A removal is confirmed in the row of the branch that owns the worktree, so the
-`Worktrees…` page has no menu item any more — the branches with folders are rows here —
-and the desktop shell keeps its native popup with its own page. The page's one
-non-branch action — `git fetch --prune` — is the **title row's corner icon**
-(`.sidebar-project-context-menu-heading--row`): the ↻ glyph alone, named to a screen
-reader by `sidebar.fetchBranches` and titled, so the list's first line is its first
-branch; while the fetch runs the glyph turns and the button is disabled. The heading
-carries the menu row's own height (`--menu-row-height`) with the button or without it,
-so the panel never moves when the read answers.
-A filter box appears once
-the list is longer than `BRANCH_FILTER_THRESHOLD`, and a query unfolds every group: a search
-that answers from inside a folded group is a dead end. The box is a quiet field, not a
-form: `border: 0` and a background one step raised off the panel
-(`--bg-selected`), with the accent ring only while it holds the caret.
+A removal never pops a strip, a dialog, or a page out of the list: it is one slot in four
+states, on the row's own icon, and every state is the same 26px box, so no branch name in
+the list moves while a removal is asked, armed, refused and run. The trash asks; the check
+mark answers the ask; Git's refusal — a checkout with changes, untracked files, or
+submodules — turns the check mark into a question mark, and only that press carries
+`--force`, so uncommitted files are never discarded by a bare press; the turning,
+switched-off disc is the removal running. The Worktrees page's rows carry the same four
+states in their own measure, and a checkout that cannot be removed (the repository's own
+folder, a branch with no linked checkout) keeps the slot greyed rather than losing it.
+A completed removal removes the checkout with `git worktree remove`, moves the folder to
+the system Trash (`lib/trash.ts`, never an erase — a folder the system will not take is
+named in the panel, never retried against Git), runs `git worktree prune` so Git's
+records agree with disk, and re-reads the branch picker and the worktree list from a
+folder that still exists.
 
 **Nothing in this panel may be cut, so the panel is as wide as its longest name.**
 `.sidebar-project-context-menu--wide` is `width: max-content` with a 240px floor and a

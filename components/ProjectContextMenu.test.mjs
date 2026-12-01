@@ -83,12 +83,23 @@ test("creating a worktree posts the branch and returns its path", async () => {
 });
 
 test("removing a dirty worktree asks for force first, then reports git's refusal", async () => {
-  const calls = stubFetch(200, { success: true });
-  assert.equal(await removeProjectWorktree(ROOT, FEATURE.path, false), "removed");
+  const calls = stubFetch(200, {
+    success: true, trashed: true, trashTarget: "/home/lynx/.Trash/feature", trashError: null, pruned: true, pruneError: null,
+  });
+  assert.deepEqual(await removeProjectWorktree(ROOT, FEATURE.path, false), { outcome: "removed", trashError: null, pruneError: null });
   assert.deepEqual(calls[0], { url: "/api/worktrees", method: "DELETE", body: { cwd: ROOT, path: FEATURE.path, force: false } });
 
+  // The checkout is gone from git with its folder still on disk (a Trash that will not
+  // take it: another volume, a file a running server holds). The removal succeeded and
+  // the sentence about the folder rides along for the panel to show — git is never asked
+  // again for a worktree it has already deregistered.
+  stubFetch(200, { success: true, trashed: false, trashError: "its folder could not be moved to the Trash", pruned: false, pruneError: "git worktree prune failed" });
+  assert.deepEqual(await removeProjectWorktree(ROOT, FEATURE.path, false), {
+    outcome: "removed", trashError: "its folder could not be moved to the Trash", pruneError: "git worktree prune failed",
+  });
+
   stubFetch(409, { error: "contains modified or untracked files", dirty: true });
-  assert.equal(await removeProjectWorktree(ROOT, FEATURE.path, false), "needs-force");
+  assert.deepEqual(await removeProjectWorktree(ROOT, FEATURE.path, false), { outcome: "needs-force", trashError: null, pruneError: null });
   await assert.rejects(removeProjectWorktree(ROOT, FEATURE.path, true), /modified or untracked/);
   stubFetch(400, { error: "Cannot remove the main worktree" });
   await assert.rejects(removeProjectWorktree(ROOT, ROOT, false), /main worktree/);
@@ -237,23 +248,39 @@ test("a branch row names the worktree its removal can take away, and only that o
   // The panel is measured for the wider column, so a long name never paints under the trash.
   assert.match(menuSource, /BRANCH_ROW_RIGHT_PX \+ \(onCreateWorktreeFromBranch \? BRANCH_ACTION_PX : 0\)/);
 });
-test("a branch row's removal is confirmed in the row and escalates to force on a dirty checkout", () => {
-  const asking = render({ view: "branches", onCreateWorktreeFromBranch: () => {}, confirmRemove: { path: FEATURE.path, force: false } });
-  assert.ok(asking.includes("sidebar.confirmRemoveWorktree"), "the strip is the row's answer");
-  assert.ok(asking.includes("i18n.remove") && asking.includes("sidebar.cancel"), "Remove and Cancel, in the row");
-  assert.ok(!asking.includes('data-branch="feature"'), "the row that asked is the strip, not a row");
-  assert.ok(asking.includes('data-branch="dev"'), "and the other rows stay rows");
-  assert.equal(asking.match(/sidebar-project-context-menu-branch-action--remove/g)?.length, 3,
-    "the asking row's icon is replaced by the strip");
-  // Nothing is discarded on the first press: git's `409 { dirty: true }` answer is what
-  // asks the second time, for a force, with the cost named.
-  const forcing = render({ view: "branches", onCreateWorktreeFromBranch: () => {}, confirmRemove: { path: FEATURE.path, force: true } });
-  assert.ok(forcing.includes("sidebar.forceRemoveCheckout"), "the strip says what a force costs");
-  assert.match(forcing, /sidebar-project-context-menu-danger[^>]*>sidebar\.force</);
-  // The Worktrees page keeps the same strip for a row that is a folder.
-  assert.ok(render({ view: "worktrees", confirmRemove: { path: FEATURE.path, force: false } }).includes("sidebar.confirmRemoveWorktree"));
-  // The danger ink and the shared greyed state come from the fork's theme file.
-  assert.match(cssSource, /\.sidebar-project-context-menu \.sidebar-project-context-menu-branch-action--remove:hover:not\(:disabled\) \{[\s\S]*?color: var\(--danger\);/);
+test("a branch row's removal is one slot in four states, and no strip ever pops out of it", () => {
+  const idle = render({ view: "branches", onCreateWorktreeFromBranch: () => {} });
+  assert.ok(!idle.includes("sidebar-project-context-menu-confirm"), "the branch list carries no confirm strip at all");
+  assert.ok(!idle.includes("--remove--confirm") && !idle.includes("--remove--force"), "nothing is armed before the trash is pressed");
+
+  const slots = (html) => html.match(/class="[^"]*sidebar-project-context-menu-branch-action--remove[^"]*"/g) ?? [];
+  // First press: the trash becomes the tick, in the same slot of the same row.
+  const tick = render({ view: "branches", onCreateWorktreeFromBranch: () => {}, confirmRemove: { path: FEATURE.path, force: false } });
+  assert.match(tick, /class="sidebar-project-context-menu-branch-action sidebar-project-context-menu-branch-action--remove sidebar-project-context-menu-branch-action--remove--confirm"/);
+  assert.ok(tick.includes("sidebar.confirmRemoveBranchWorktreeTitle(feature)"), "the tick names what the second press does");
+  assert.ok(!tick.includes("sidebar.removeBranchWorktreeTitle(feature)"), "the asked row's slot is the tick now");
+  assert.equal(slots(tick).length, 4, "one slot per row, in every state");
+  assert.ok(tick.includes('data-branch="feature"'), "the row stays a row: nothing pops out of the list");
+
+  // git's refusal (changes, submodules) is the question mark — in the same slot, never a strip.
+  const question = render({ view: "branches", onCreateWorktreeFromBranch: () => {}, confirmRemove: { path: FEATURE.path, force: true } });
+  assert.match(question, /class="sidebar-project-context-menu-branch-action sidebar-project-context-menu-branch-action--remove sidebar-project-context-menu-branch-action--remove--force"/);
+  assert.ok(question.includes("sidebar.forceRemoveBranchWorktreeTitle(feature)"), "the question says what a force costs");
+  assert.ok(!question.includes("sidebar-project-context-menu-confirm"), "git's refusal grows no strip either");
+  assert.ok(question.includes('data-branch="feature"') && question.includes('data-branch="dev"'), "every row stays a row");
+
+  // The press lands: the slot is a switched-off disc while git removes the checkout, moves
+  // the folder to the Trash and prunes the record.
+  const running = render({ view: "branches", onCreateWorktreeFromBranch: () => {}, confirmRemove: { path: FEATURE.path, force: true }, worktreeBusy: true });
+  assert.match(running, /class="sidebar-project-context-menu-branch-action sidebar-project-context-menu-branch-action--remove is-removing"[^>]*disabled/);
+  assert.ok(running.includes("sidebar.removingBranchWorktreeTitle(feature)"), "the disc says which checkout is being removed");
+  assert.ok(running.includes("sidebar-project-context-menu-branch-spinner"), "and it turns");
+  assert.ok(!running.includes("--remove--force"), "the question is gone: the press landed");
+
+  // The inks are the app's, in the fork's sheet, on the shared slot.
+  assert.match(cssSource, /--remove:hover:not\(:disabled\),\s*\.sidebar-project-context-menu \.worktree-remove-button:hover:not\(:disabled\) \{[\s\S]*?color: var\(--danger\);/);
+  assert.match(cssSource, /--remove--confirm:hover:not\(:disabled\)[\s\S]*?color: var\(--accent\);/);
+  assert.match(cssSource, /--remove--force:hover:not\(:disabled\)[\s\S]*?color: var\(--danger\);/);
   assert.match(cssSource, /\.sidebar-project-context-menu \.sidebar-project-context-menu-branch-action:disabled \{[\s\S]*?opacity: 0\.45;/);
 });
 test("the current row wears the glyph of the folder it is on", () => {
@@ -444,29 +471,40 @@ test("the worktree page switches, removes non-main checkouts and creates new one
   const html = render({ view: "worktrees" });
   assert.match(html, /sidebar-project-context-menu--wide/);
   assert.ok(html.includes("sidebar.switchWorktree"));
-  // One remove button per linked checkout; the main checkout is never removable.
-  assert.equal(html.match(/worktree-remove-button/g)?.length, 2);
+  // One slot per row: a linked checkout asks with its trash, and the repository's own folder
+  // is the greyed trash — the row never loses the icon, only that gesture is off.
+  assert.equal(html.match(/class="worktree-remove-button"/g)?.length, 3);
   assert.ok(html.includes(`sidebar.removeWorktreeTitle(${FEATURE.path})`));
   assert.ok(html.includes(`sidebar.removeWorktreeTitle(${DEV.path})`));
   assert.ok(!html.includes(`sidebar.removeWorktreeTitle(${ROOT})`), "the project's own folder is not a checkout to remove");
+  assert.match(html, /class="worktree-remove-button"[^>]*disabled[^>]*title="sidebar.noBranchWorktreeTitle"/, "its slot is the greyed one");
   // Current-checkout semantics drive the shared selection pill; main keeps its tag.
   assert.match(html, /aria-current="true"><span class="sidebar-project-context-menu-label">feature<\/span>/);
   assert.match(html, /<span class="sidebar-project-context-menu-label">main<\/span><span class="sidebar-project-context-menu-branch-tag">sidebar.main<\/span>/);
   assert.ok(html.includes("sidebar.newWorktree"));
 });
 
-test("a removal is confirmed in place, and a dirty checkout asks for force", () => {
-  const confirm = render({ view: "worktrees", confirmRemove: { path: FEATURE.path, force: false } });
-  assert.ok(confirm.includes("sidebar.confirmRemoveWorktree"));
-  assert.ok(confirm.includes("i18n.remove"));
-  // The row that asked stops asking: its button is replaced by the strip, while the
-  // other checkouts keep theirs.
-  assert.equal(confirm.match(/worktree-remove-button/g)?.length, 1);
-  assert.ok(!confirm.includes(`sidebar.removeWorktreeTitle(${FEATURE.path})`), "the confirmed row has no button of its own");
-  assert.ok(confirm.includes(`sidebar.removeWorktreeTitle(${DEV.path})`));
-  const force = render({ view: "worktrees", confirmRemove: { path: FEATURE.path, force: true } });
-  assert.ok(force.includes("sidebar.forceRemoveCheckout"));
-  assert.match(force, /sidebar-project-context-menu-danger[^>]*>sidebar.force</);
+test("a removal never pops a strip out: the Worktrees page's slot is the trash, the tick, the question, the disc", () => {
+  const idle = render({ view: "worktrees" });
+  assert.ok(!idle.includes("sidebar-project-context-menu-confirm"), "no strip in the idle page");
+  assert.ok(idle.includes(`sidebar.removeWorktreeTitle(${FEATURE.path})`), "a checkout's row asks with its trash");
+  assert.ok(idle.includes("sidebar.noBranchWorktreeTitle"), "the repository's own folder is the greyed trash, not a missing button");
+  assert.match(idle, /class="worktree-remove-button"[^>]*disabled/);
+
+  const tick = render({ view: "worktrees", confirmRemove: { path: FEATURE.path, force: false } });
+  assert.match(tick, /class="worktree-remove-button worktree-remove-button--confirm"/);
+  assert.ok(tick.includes("sidebar.confirmRemoveWorktreeRowTitle"), "the tick says what the press does");
+  assert.ok(!tick.includes("sidebar-project-context-menu-confirm"), "the ask is a state of the slot, not a strip in the list");
+  assert.match(tick, /class="worktree-remove-button"[^>]*disabled/, "one row is asked at a time");
+
+  const question = render({ view: "worktrees", confirmRemove: { path: FEATURE.path, force: true } });
+  assert.match(question, /class="worktree-remove-button worktree-remove-button--force"/);
+  assert.ok(question.includes("sidebar.forceRemoveWorktreeRowTitle"), "git's refusal is the question mark, in the same slot");
+  assert.ok(!question.includes("sidebar-project-context-menu-confirm"), "and it grows no strip either");
+
+  const disc = render({ view: "worktrees", confirmRemove: { path: FEATURE.path, force: false }, worktreeBusy: true });
+  assert.match(disc, /class="worktree-remove-button is-removing"[^>]*disabled/);
+  assert.ok(disc.includes(`sidebar.removingWorktreeRowTitle(${FEATURE.path})`), "the disc says which checkout it is removing");
 });
 
 test("worktrees and fetch are hidden for a folder that is not a git repository", () => {

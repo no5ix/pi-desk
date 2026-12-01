@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { useState } from "react";
 import { ProjectContextMenuPanel } from "@/components/ProjectContextMenu.tsx";
 
 /**
@@ -29,7 +30,10 @@ const TRANSLATED = {
   "sidebar.mainCheckoutBranchTitle": "{branch} is checked out in the project's own folder — work there",
   "sidebar.openWorktreeForBranchTitle": "{branch} is checked out in a worktree — work in that folder",
   "sidebar.worktreeFromBranchTitle": "New worktree from {branch}",
-  "sidebar.removeBranchWorktreeTitle": "Remove {branch}'s worktree checkout; the branch is kept",
+  "sidebar.removeBranchWorktreeTitle": "Remove {branch}'s worktree checkout and move its folder to the Trash; the branch is kept",
+  "sidebar.confirmRemoveBranchWorktreeTitle": "Confirm: remove {branch}'s worktree checkout and its folder",
+  "sidebar.removingBranchWorktreeTitle": "Removing {branch}'s worktree checkout…",
+  "sidebar.forceRemoveBranchWorktreeTitle": "This checkout has changes or submodules — press to force-remove {branch}'s checkout and send its folder to the Trash",
   "sidebar.noBranchWorktreeTitle": "This branch has no worktree checkout to remove",
   "sidebar.confirmRemoveWorktree": "Remove this worktree checkout?",
   "sidebar.forceRemoveCheckout": "Has changes or submodules. Force remove checkout?",
@@ -95,7 +99,19 @@ const SHORT = {
 export function renderFixture(root, { short = false } = {}) {
   const calls = [];
   window.__calls = calls;
-  createRoot(root).render(
+  createRoot(root).render(<Fixture short={short} calls={calls} />);
+}
+
+/**
+ * The chip's own half of the removal: one slot in three states, owned above the panel
+ * (`hooks/useProjectWorktreeActions.ts`) — the trash asks, the tick answers, the disc
+ * works. The fixture is that owner for these clicks, and it hands the completion to the
+ * test (`__finishRemoval`) so the running state is measured, not raced.
+ */
+function Fixture({ short, calls }) {
+  const [confirmRemove, setConfirmRemove] = useState(null);
+  const [worktreeBusy, setWorktreeBusy] = useState(false);
+  return (
     <ProjectContextMenuPanel
       menuRef={{ current: null }}
       projectRoot="/repo"
@@ -107,16 +123,37 @@ export function renderFixture(root, { short = false } = {}) {
       canReveal={false}
       revealLabel="Reveal"
       projectRevealError={null}
+      confirmRemove={confirmRemove}
+      worktreeBusy={worktreeBusy}
       t={t}
       onSwitchBranch={(branch) => calls.push(["switch", branch])}
       onCreateWorktreeFromBranch={(branch) => calls.push(["worktree", branch])}
-      onRequestRemove={(path) => calls.push(["remove", path])}
+      onRequestRemove={(path) => {
+        calls.push(["remove", path]);
+        setConfirmRemove({ path, force: false });
+      }}
+      onConfirmRemove={(removal) => {
+        calls.push(["confirm", removal.path, removal.force]);
+        if (!removal.force) {
+          // The chip's hook asks git first, without force. For a checkout with changes or
+          // submodules git refuses, and the answer is the question mark in the same slot.
+          setConfirmRemove({ path: removal.path, force: true });
+          return;
+        }
+        // The force press runs the removal; the fixture hands the completion to the test, so
+        // the running state is measured and not raced.
+        setWorktreeBusy(true);
+        window.__finishRemoval = () => {
+          setWorktreeBusy(false);
+          setConfirmRemove(null);
+        };
+      }}
       onFetch={() => calls.push(["fetch"])}
       onReveal={() => {}}
       onArchive={() => {}}
       onRestore={() => {}}
       onClose={() => calls.push(["close"])}
-    />,
+    />
   );
 }
 
