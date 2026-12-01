@@ -4966,6 +4966,13 @@ html:not(.dark) .session-item.is-selected .session-item-time {
      7% white over a near-black page, so a light hairline seam reads as a lit edge and
      the groove between two raised keys is the dark one. */
   --segment-seam: var(--separator);
+  /* The Git strip's seam is its own ink, not the header's hairline. The Git tab rows
+     (Commit / Shelf / Idea Shelf, Log / Commit) are glyph boxes on the panel's page, not
+     tabs in the file header: at the hairline's 8% the line between them vanished into the
+     7% plates and the strip read as three loose buttons with nothing joining them. This
+     is the gray that separates them: a step deeper than every plate it stands between,
+     measured on the panel's surface. */
+  --git-tab-seam: #d6d6d6;
   --menu-radius: calc(var(--choice-row-radius) + var(--choice-inset) + 1px);
   --menu-inset: var(--choice-inset);
   --menu-row-radius: var(--choice-row-radius);
@@ -4979,6 +4986,10 @@ html.dark {
   /* Deeper than the light theme's: the plates here are 7% white over a near-black page,
      so a light line reads as a lit seam and a black one is the deep gray the strip wants. */
   --segment-seam: rgba(0, 0, 0, 0.55);
+  /* The same deep groove the strip's plates want here: over a near-black page a flat
+     #d6d6d6 line reads as a lit rule drawn between the keys, so the Git strip keeps the
+     dark seam and only the light theme takes the gray. */
+  --git-tab-seam: rgba(0, 0, 0, 0.55);
 }
 
 /* Config lists share menu geometry, including selected + adjacent hover.
@@ -16860,7 +16871,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    A pseudo-element, not a real border: the glyph tabs are a fixed square (their width is
    the control height) so a border would widen them, the lit segment already spends its
    box-shadow on the raised plate, and a border would push a segment's label half a pixel
-   off its centre line. */
+   off its centre line.
+
+   The two strips share the geometry and not the ink: the file header's tabs take the
+   row's hairline (`--segment-seam`), the Git strip takes its own gray (`--git-tab-seam`). */
 .git-tabs > .git-tab + .git-tab::before,
 .file-viewer-mode-switch > .file-viewer-mode-button + .file-viewer-mode-button::before {
   content: "";
@@ -16871,6 +16885,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   width: 1px;
   background: var(--segment-seam);
   pointer-events: none;
+}
+
+.git-tabs > .git-tab + .git-tab::before {
+  background: var(--git-tab-seam);
 }
 
 .git-tab:hover {
