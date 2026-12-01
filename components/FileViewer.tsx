@@ -2647,29 +2647,6 @@ function TextFileViewer({
         )}
 
         <div className="file-viewer-controls">
-          {/* The display mode leads the row: Source / Preview / Diff / Edit is the choice
-              every other control in this header belongs to — the language and the indent
-              menus are the editor's, the outline is the document's, the wrap is the
-              view's — so the row asks the question first and the rest answer it. */}
-          {displayModes.length > 1 && (
-            <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
-              {displayModes.map((mode) => {
-                const active = effectiveDisplayMode === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => updateDisplayMode(mode)}
-                    title={mode === "diff" ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead") : undefined}
-                    aria-pressed={active}
-                    className="file-viewer-mode-button"
-                  >
-                    {DISPLAY_MODE_LABELS[mode]}
-                  </button>
-                );
-              })}
-            </div>
-          )}
           {/* The Markdown commands, in one icon-only button, left of the outline's
               toggle, for as long as this header belongs to a Markdown buffer the editor
               owns. It used to be a strip of fifteen buttons above the editor (it cost
@@ -2885,6 +2862,30 @@ function TextFileViewer({
               title={indentMenuTitle(t, indentOverride ?? null, detectedIndent)}
             />
           ) : null}
+          {/* The display mode sits at the row's trailing edge, after every control it
+              governs: the language and the indent menus are the editor's, the outline is
+              the document's, the wrap and the mention are the view's, and the strip that
+              picks which of those views is on screen reads as the row's own switch when it
+              closes the row — and its lit tab's base line meets the header's rule. */}
+          {displayModes.length > 1 && (
+            <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
+              {displayModes.map((mode) => {
+                const active = effectiveDisplayMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => updateDisplayMode(mode)}
+                    title={mode === "diff" ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead") : undefined}
+                    aria-pressed={active}
+                    className="file-viewer-mode-button"
+                  >
+                    {DISPLAY_MODE_LABELS[mode]}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
