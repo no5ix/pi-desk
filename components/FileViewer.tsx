@@ -1298,6 +1298,21 @@ function TextFileViewer({
 }: Props) {
   const { t } = useI18n();
   const [data, setData] = useState<FileData | null>(null);
+  /**
+   * The counter inside `contentSource`: the editor's name for the bytes it is being
+   * shown.
+   *
+   * The model is the document while the reader types, and the viewer's draft is a
+   * report of it, so a render that carries anything else is one of two things: a
+   * read's answer (the file moved, the reader reloaded it, the document changed) —
+   * apply it; or an older snapshot of the words the reader is typing — keep the model.
+   * A string of bytes cannot tell those apart; a read that was asked for and answered
+   * can. This counter moves on every accepted read and nowhere else — not on typing,
+   * not on a save's settle, not on a clear of the draft — and it is what lets the
+   * editor refuse the second and take the first. `lib/editor/document-sync.ts` is the
+   * rule that reads it.
+   */
+  const [contentSourceSeq, setContentSourceSeq] = useState(0);
   const [gitDiff, setGitDiff] = useState<GitFileDiffResponse | null>(null);
   const [gitDiffLoading, setGitDiffLoading] = useState(false);
   const [gitDiffResolved, setGitDiffResolved] = useState(false);
@@ -1619,6 +1634,12 @@ function TextFileViewer({
         setData((current) => offset && current
           ? { ...d, content: current.content + d.content }
           : d);
+        // The bytes on screen are now the ones this read reported. The stamp in
+        // `contentSource` carries most of that news; this counter is the part a stamp
+        // cannot be: a deliberate read of bytes that have not moved (a Reload of a file
+        // nobody touched), and a continuation read that answers with the stamp of the
+        // page it extends.
+        setContentSourceSeq((source) => source + 1);
         applyBase(stamp, { authoritative });
         setExternalChange((current) => (draftRef.current === null ? false : current));
         return d;
@@ -2534,6 +2555,18 @@ function TextFileViewer({
   if (!data && !isDeletedDiff) return null;
 
   const content = viewerContent;
+  /**
+   * The bytes the editor is being shown, named. The document, then the read that
+   * produced them (its counter, and the version and modification time it reported).
+   *
+   * Typing is not in this name, and that is the point: the editor's model is the
+   * document while the reader types, and a render whose source is the one the editor
+   * already applied is an older snapshot of its own words, not the file. Every real
+   * document change moves the name — the first read, a watcher's change, a Reload, a
+   * tab's document — because every one of them is a read. `lib/editor/document-sync.ts`
+   * is the rule, and `contentSourceSeq` is the parent's half of it.
+   */
+  const contentSource = `${documentId}|${untitled ? "untitled" : "file"}|${contentSourceSeq}|${data?.version ?? ""}|${data?.mtimeMs ?? 0}`;
   const lines = sourceLines;
   const displayModes: DisplayMode[] = untitled
     // A buffer with no path: nothing to read as source, preview, or diff.
@@ -2907,6 +2940,7 @@ function TextFileViewer({
               languageOverride={languageOverride}
               indent={indentOverride ?? null}
               value={draft ?? content}
+              contentSource={contentSource}
               // The buffer the editor must show. While the file's read is in flight
               // `content` is the viewer's placeholder (""), not the file's text, and a
               // remount (a tab switch, a panel reopened, a dev-mode double mount) is

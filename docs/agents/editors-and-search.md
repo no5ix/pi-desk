@@ -396,6 +396,48 @@ Tests: `components/FileViewer.header.test.mjs`,
 `lib/editor/document-settings.test.mjs`, `lib/browser-file-open.test.mjs`,
 `e2e/editor-document.mjs`, `e2e/git-tab.mjs`.
 
+## 8. The model is the document while the reader types
+
+Typing fast used to corrupt the text: `test` became `tset`, `tst`, a word with a letter
+missing, characters in the wrong order. Typing slowly was fine. The keystrokes are not
+the part that breaks — a full-document write is, and the write came from the app. The
+editor's value effect took any `value` that was neither the model's text nor the text of
+the editor's last report and replaced the whole document with it. A render carrying an
+**older snapshot of the same document** is exactly that: the disk's bytes a save's settle
+is about to replace, a read that was in the air while the reader typed on, a parent that
+clears its draft one render before it states the new content. The replacement deletes the
+keystrokes, and `editor.setPosition` puts the caret at a column the older text does not
+have, so the *next* character lands inside the word — `tset`. What the auto-save then
+writes to disk is the truncated buffer, because the replacement fired the change report
+that feeds the draft.
+
+The rule is `lib/editor/document-sync.ts`, and it needs one fact the text cannot carry:
+**what the parent's bytes are**. The parent names them with `contentSource` — the document
+plus the read that produced them (`contentSourceSeq` in `FileViewer` moves on every
+accepted read and nowhere else; typing, a save's settle and a clear of the draft never
+move it). A prop whose source is the one the editor already applied is an older snapshot
+of text the model owns, and the model stands; a prop with a new source is the document
+moving — the first read, a Reload, a watcher's change, a tab's document — and it is
+applied. A parent that names no source keeps the old contract, which is what the editor's
+test fixtures do. Marking the source is part of the rule: a render whose text the model
+already matches marks it applied, because that is how the disk's older bytes arrive the
+first time, and the settle that re-states them must be refused.
+
+Consequences worth keeping: the auto-save machine needed no change (its revision and
+one-write-per-file rules already held — measured in the harness, scenarios 1-4 pass
+before and after), and the document replacement that survives is the document's own, so
+the caret, the selection and the undo stack are untouched by ordinary typing.
+
+Files: `lib/editor/document-sync.ts`, `components/CodeEditor.tsx`,
+`components/FileViewer.tsx`, `lib/editor/auto-save.ts`.
+
+Tests: `lib/editor/document-sync.test.mjs` (the decision table),
+`e2e/editor-typing-sync.mjs` with `e2e/editor-typing-sync.fixture.jsx` (real Monaco,
+real typing, a files API whose read and write answer at a latency the test sets: typing
+before the debounce, across it, a write response mid-typing, a read mid-typing, a stale
+render between keystrokes, the settle in two passes, the `tset` sequence, and the reload,
+external update, undo/redo and two-document isolation that must keep working).
+
 ## What is not verified
 
 - `e2e/editor-find.mjs` needs a Chromium download and an esbuild bundle of the
