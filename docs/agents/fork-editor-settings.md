@@ -242,6 +242,13 @@ would find nothing.
   without its teardown cannot leave a dead editor.
 - The scope is a function, re-read on every change: the same editor shows another
   file, and the language and files layers follow the buffer, not the mount.
+- `registerMonacoEditor(monaco, editor, scope, overrides)` takes a fourth function:
+  the **view's own layer**, applied over the record on every apply. The file header's
+  word-wrap toggle is the case that demanded it. Registration hands the record over
+  the moment the editor is created, so a `wordWrap: "on"` written only in
+  `monaco.editor.create` was reset to the record's `off` before the first paint, and
+  the toolbar's wrap button did nothing in `Edit` while it worked in `Source`. An
+  override that returns `{}` says nothing and leaves the record in charge.
 - `onDidUpdateEditorModel` re-wires the model the registration owns, so a viewer that
   swaps the buffer in the same editor re-reads the layers and starts owning the new
   model's indentation.
@@ -254,7 +261,10 @@ would find nothing.
 
 `CodeEditor.tsx` creates the editor from
 `editorOptionsOf(readEditorSettings(), { languageId, fileName })` and overrides only
-`value`/`language`/`theme`/`readOnly`/`wordWrap`/`ariaLabel`. There is no second
+`value`/`language`/`theme`/`readOnly`/`wordWrap`/`ariaLabel`. The `wordWrap` override is
+registered as the registry's `overrides` layer (`wordWrapRef`) as well as written at
+creation, because the registry applies the record after the create and on every change
+after that. There is no second
 path: the old hard-coded option block and the two `editor.addCommand(...)` calls are
 gone, and `components/EditorSettings.section.test.mjs` fails if they come back.
 

@@ -763,6 +763,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   // when the flag changes.
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
+  /**
+   * The header's word-wrap toggle for this tab.
+   *
+   * A layer above the Settings › Editor record, and it has to be read as a layer:
+   * `registerMonacoEditor` hands the record to the editor the moment it is created,
+   * so a `wordWrap: "on"` written only at creation is reset to the record's `off`
+   * before the first paint, and the toolbar's wrap button did nothing in Edit while
+   * it worked in the read view. The ref is the registry's override layer (it is read
+   * on every apply, long after the create effect's closure) and the value the update
+   * effect below writes.
+   */
+  const wordWrapRef = useRef(wordWrap);
+  wordWrapRef.current = wordWrap;
 
   const language = useMemo(
     () => languageOverride ?? languageForPath(filePath),
@@ -909,7 +922,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           // buffers that have no path at all.
           fileName: filePath || uri?.path,
         };
-      });
+      }, () =>
+        // The wrap toggle sits over the record for this editor alone. Read on every
+        // apply — registration, a settings change, a model switch — so an apply of the
+        // record never erases the tab's own choice; "off" says nothing and leaves the
+        // record's `editor.wordWrap` in charge, exactly as at creation.
+        (wordWrapRef.current ? { wordWrap: "on" } : {}));
       const stopSync = syncMonacoWithEditorSettings(monaco);
       // The page's subscription is deliberately not in the teardown list: the sync is
       // one per Monaco module, and every editor mounting gets the *same* stop back.

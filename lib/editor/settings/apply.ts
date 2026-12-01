@@ -116,6 +116,19 @@ interface EditorRegistration {
   monaco: MonacoModuleLike;
   editor: EditorLike;
   scope: (() => EditorScope) | null;
+  /**
+   * The view's own options, applied **over** the record on every apply.
+   *
+   * The record is the baseline and the file header owns a few switches that outrank
+   * it for one open tab — the wrap toggle is the one that started this. A registry
+   * that writes only the record erases them: registration applies the record the
+   * moment the editor is created, so a header toggle set at creation was reset to
+   * the record's value before the first paint, and the button did nothing.
+   *
+   * A function, read on every apply, for the same reason `scope` is one: the
+   * toggle moves while the editor stays alive.
+   */
+  overrides: (() => Record<string, unknown>) | null;
   dispose: (() => void) | null;
   /** The model whose options this registration owns, and its option listener. */
   model: EditorModelLike | null;
@@ -161,9 +174,19 @@ export function editorScopeOf(editor: EditorLike): EditorScope {
  *
  * `scope` is a function, read on every change: the same editor shows a different
  * file, and the language and files layers follow it.
+ *
+ * `overrides` is a function too, and it is the layer **above** the record: this
+ * viewer's own switches (the header's word wrap) sit over the settings for this one
+ * editor, and every apply — registration, a settings change, a model switch — keeps
+ * them, because an apply that writes the record alone silently takes them away.
  */
-export function registerMonacoEditor(monaco: MonacoModuleLike, editor: EditorLike, scope: (() => EditorScope) | null = null): () => void {
-  const entry: EditorRegistration = { monaco, editor, scope, dispose: null, model: null, modelSubscription: null, lastDecision: "", lastFile: null };
+export function registerMonacoEditor(
+  monaco: MonacoModuleLike,
+  editor: EditorLike,
+  scope: (() => EditorScope) | null = null,
+  overrides: (() => Record<string, unknown>) | null = null,
+): () => void {
+  const entry: EditorRegistration = { monaco, editor, scope, overrides, dispose: null, model: null, modelSubscription: null, lastDecision: "", lastFile: null };
   const disposables: DisposableLike[] = [];
   try {
     disposables.push(editor.onDidDispose(() => remove()));
@@ -384,7 +407,9 @@ function registrationScope(entry: EditorRegistration): EditorScope {
 export function applyToRegistration(entry: EditorRegistration, file: EditorSettingsFile): void {
   entry.lastFile = file;
   const scope = registrationScope(entry);
-  entry.editor.updateOptions(editorOptionsOf(file, scope));
+  const options = editorOptionsOf(file, scope);
+  const overrides = entry.overrides?.();
+  entry.editor.updateOptions(overrides ? { ...options, ...overrides } : options);
   const model = entry.editor.getModel();
   if (model && model !== entry.model) wireModel(entry, model);
   const indent = modelIndentation(file, scope, model);

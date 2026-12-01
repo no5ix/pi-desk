@@ -2634,22 +2634,11 @@ function TextFileViewer({
             choice the row now carries as a control, and a line count and a byte count
             are news to nobody in the header of the file they are already looking at.
             What the truncated name cannot show — the full path — is on its tooltip. */}
-        {!isDeletedDiff && !untitled && (
-          <span
-            title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
-            aria-label={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
-            className="file-viewer-live-indicator"
-            style={{
-              background: watching ? "var(--success)" : "var(--border)",
-              boxShadow: watching ? "0 0 4px var(--success)" : "none",
-            }}
-          />
-        )}
-
         <div className="file-viewer-controls">
-          {/* The Markdown commands, in one icon-only button, left of the outline's
-              toggle, for as long as this header belongs to a Markdown buffer the editor
-              owns. It used to be a strip of fifteen buttons above the editor (it cost
+          {/* The Markdown commands, in one icon-only button, at the row's leading
+              edge and away from the view's cluster, for as long as this header belongs
+              to a Markdown buffer the editor owns. It used to be a strip of fifteen
+              buttons above the editor (it cost
               the document a line), then a button in the panel's strip — a row shared
               with the Git view and the terminals, and the panel's strip lit a tab while
               this row names a buffer. The rows edit this document, so the control lives
@@ -2659,26 +2648,6 @@ function TextFileViewer({
               className="file-viewer-markdown-menu"
               run={runMarkdownInEditor}
             />
-          ) : null}
-          {/* The outline's way in, at the corner of the toolbar: a Markdown file
-              has sections, and a reader wants to jump between them. */}
-          {isMarkdown && effectiveDisplayMode !== "diff" ? (
-            <button
-              type="button"
-              className={`file-viewer-mode-button file-viewer-toc-toggle${tocOpen ? " is-active" : ""}`}
-              onClick={toggleTocOpen}
-              aria-pressed={tocOpen}
-              aria-controls="file-toc"
-              title={t("files.tocToggle")}
-              aria-label={t("files.tocToggle")}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M4 5v14" />
-                <path d="M8 6h12" />
-                <path d="M11 12h9" />
-                <path d="M11 18h9" />
-              </svg>
-            </button>
           ) : null}
           {/* The editor's state, in the toolbar's own row. The dedicated
               "Unsaved changes" row is gone: the editor saves a second after the
@@ -2762,6 +2731,49 @@ function TextFileViewer({
             </button>
           )}
 
+          {/* The document's own two settings, ahead of the view's cluster and its
+              Download: what it is written in, and how it indents. Both belong to this
+              tab, and both take
+              effect on the document on screen — the choice is kept on the tab, so the
+              next tab is not wearing this file's language, and the file's bytes are
+              untouched until a "Convert" row is asked for them. */}
+          {effectiveDisplayMode === "edit" && canEdit ? (
+            <LanguageMenuButton
+              languages={languageOptions?.length
+                ? languageOptions
+                : [{ id: activeLanguage, label: languageLabelOf(activeLanguage, languageOptions) }]}
+              loading={languageOptions === null}
+              onOpen={loadLanguageOptions}
+              current={activeLanguage}
+              onSelect={(language) => onLanguageChange?.(language)}
+              title={t("editor.languageMode", { name: languageLabelOf(activeLanguage, languageOptions) })}
+            />
+          ) : null}
+          {effectiveDisplayMode === "edit" && canEdit ? (
+            <IndentMenuButton
+              current={indentOverride ?? null}
+              detected={detectedIndent}
+              onIndentChange={(setting) => onIndentChange?.(setting)}
+              onDetectIndent={() => onIndentChange?.(null)}
+              onConvert={handleConvertIndent}
+              onTrimTrailing={handleTrimTrailing}
+              title={indentMenuTitle(t, indentOverride ?? null, detectedIndent)}
+            />
+          ) : null}
+          {/* The watcher’s dot rides with the controls it speaks about: a file
+              moving on disk is news about the text in the pane beside these buttons,
+              and the trailing cluster is where the reader looks for the view’s switches. */}
+          {!isDeletedDiff && !untitled && (
+            <span
+              title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
+              aria-label={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
+              className="file-viewer-live-indicator"
+              style={{
+                background: watching ? "var(--success)" : "var(--border)",
+                boxShadow: watching ? "0 0 4px var(--success)" : "none",
+              }}
+            />
+          )}
           <div className="file-viewer-actions">
             {isHtml && effectiveDisplayMode === "preview" && htmlHasScripts && (
               <button
@@ -2831,42 +2843,36 @@ function TextFileViewer({
               </>
             )}
           </div>
-
+          {/* The outline's way in, in the row's trailing cluster with the other
+              switches over this text: a Markdown file has sections, and a reader wants
+              to jump between them. */}
+          {isMarkdown && effectiveDisplayMode !== "diff" ? (
+            <button
+              type="button"
+              className={`file-viewer-mode-button file-viewer-toc-toggle${tocOpen ? " is-active" : ""}`}
+              onClick={toggleTocOpen}
+              aria-pressed={tocOpen}
+              aria-controls="file-toc"
+              title={t("files.tocToggle")}
+              aria-label={t("files.tocToggle")}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 5v14" />
+                <path d="M8 6h12" />
+                <path d="M11 12h9" />
+                <path d="M11 18h9" />
+              </svg>
+            </button>
+          ) : null}
           {!isDeletedDiff && <DownloadLink filePath={filePath} sourceSessionId={sourceSessionId} />}
-
-          {/* The document's own two settings, beside the file's Download: what it is
-              written in, and how it indents. Both belong to this tab, and both take
-              effect on the document on screen — the choice is kept on the tab, so the
-              next tab is not wearing this file's language, and the file's bytes are
-              untouched until a "Convert" row is asked for them. */}
-          {effectiveDisplayMode === "edit" && canEdit ? (
-            <LanguageMenuButton
-              languages={languageOptions?.length
-                ? languageOptions
-                : [{ id: activeLanguage, label: languageLabelOf(activeLanguage, languageOptions) }]}
-              loading={languageOptions === null}
-              onOpen={loadLanguageOptions}
-              current={activeLanguage}
-              onSelect={(language) => onLanguageChange?.(language)}
-              title={t("editor.languageMode", { name: languageLabelOf(activeLanguage, languageOptions) })}
-            />
-          ) : null}
-          {effectiveDisplayMode === "edit" && canEdit ? (
-            <IndentMenuButton
-              current={indentOverride ?? null}
-              detected={detectedIndent}
-              onIndentChange={(setting) => onIndentChange?.(setting)}
-              onDetectIndent={() => onIndentChange?.(null)}
-              onConvert={handleConvertIndent}
-              onTrimTrailing={handleTrimTrailing}
-              title={indentMenuTitle(t, indentOverride ?? null, detectedIndent)}
-            />
-          ) : null}
-          {/* The display mode sits at the row's trailing edge, after every control it
-              governs: the language and the indent menus are the editor's, the outline is
-              the document's, the wrap and the mention are the view's, and the strip that
-              picks which of those views is on screen reads as the row's own switch when it
-              closes the row — and its lit tab's base line meets the header's rule. */}
+          {/* The display mode is the row's last thing, and the cluster it picks between
+              sits directly in front of it: the watcher's dot, the mention, the wrap, the
+              outline, the file's Download — every control that answers for the text on
+              screen, read left to right in the order the strip's tabs are asked about.
+              The document's own menus (the Markdown commands, the language, the indent)
+              stay ahead of that cluster, because they change the file and not the view.
+              The strip closes the row, and its lit tab's base line meets the header's
+              rule. */}
           {displayModes.length > 1 && (
             <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
               {displayModes.map((mode) => {
