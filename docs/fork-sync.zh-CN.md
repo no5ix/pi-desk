@@ -57,7 +57,8 @@ major/minor 配对由发布测试检查。不要通过重新解析全部 caret �
 
 ```powershell
 npm ci
-npm test -- --test-timeout=60000
+# 完整测试集（`npm test`）由 CI 运行，本地在任何情况下都不跑（见 docs/merge-verification.md）
+node --test components/fork-extractions.test.mjs scripts/upstream-css-baseline.test.mjs
 npx tsc --noEmit
 npm run lint
 node scripts/upstream-css-baseline.mjs update 6fcd7d4

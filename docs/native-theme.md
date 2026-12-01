@@ -207,7 +207,10 @@ bottom. Touch sizing changes the shared `--composer-send-size`, so both radii up
 
 ## After an upstream merge
 
-1. `npm test`. A failing `upstream-css-baseline` test means fork rules crept back into an
+1. `node --test scripts/upstream-css-baseline.test.mjs components/fork-extractions.test.mjs`,
+   plus the focused tests for what the merge touched. CI runs the full suite; never
+   run it here ([Merge Verification](./merge-verification.md)). A failing
+   `upstream-css-baseline` test means fork rules crept back into an
    upstream file: move them here and restore the file. `fork-extractions.test.mjs` catches a
    dropped `native-theme.css` import or a reverted component.
 2. Any new upstream UI renders with upstream defaults. Attach classNames and style it here.

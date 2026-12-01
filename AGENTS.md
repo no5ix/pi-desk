@@ -22,19 +22,20 @@ Keep execution proportional to task size.
 - Do not create documentation merely to report that a small task has started or finished. Do not copy unrelated plans or stale progress from another branch. Preserve historical notes, but label inherited or superseded tasks clearly.
 - Track each acceptance criterion as not started, in progress, implemented, or verified when a task has enough complexity to benefit from a written tracker. Only verified criteria count as complete.
 
-### 3. Handle tests and baseline failures honestly and efficiently
+### 3. Never run the full test suite — focused tests only
 
-- Classify the change using [Merge Verification](docs/merge-verification.md) before choosing checks. Select the lowest level that adequately covers the actual regression risk; repository size, number of commits, or a multi-file diff alone does not make a task high risk.
+- **Never run the full test suite, in any situation, for any task, at any risk level.** That covers `npm test`, `npm run test:release-tools`, any `--test` invocation over every `app/`, `lib/`, `runtime/`, `scripts/`, `components/`, `hooks/`, `relay/`, `relay-shell/` or `public/` test file, and any full target-baseline or full merged-tree suite. This project does not need one from an agent: CI is the whole-tree gate and runs the full suite on every push and pull request. A user may run it by hand; an agent never does. Pinned by `scripts/agent-test-policy.test.mjs`, which fails on the permissive wording ("not automatic", "at most once by default", "only when the level requires it").
+- Classify the change using [Merge Verification](docs/merge-verification.md) before choosing checks. Select the lowest level that adequately covers the actual regression risk; repository size, number of commits, or a multi-file diff alone does not make a task high risk — and no level ever asks for a full suite.
 - Start with the narrowest meaningful tests for the changed behavior and directly affected callers. Inspect nearby tests and call sites; do not run unrelated test files merely because they are easy to invoke.
-- L0/L1 changes do not require the full unit suite. L2 changes require focused tests for each affected area plus relevant static/integration checks; a full suite is not automatic. L3 changes normally require one full unit-suite run against the final tree.
+- A higher level means broader *focused* coverage — a focused file per affected area, the relevant static, integration, E2E and build checks — never a bigger test run. `node --experimental-strip-types --test <the files you need>` is the command; the level changes how many files you name, not the scope you sweep.
 - Run typecheck and lint only when relevant to the changed files, affected types, or explicit project/CI requirements. A CSS-only, text-only, or other non-code change does not automatically require repository-wide typecheck and lint.
-- Do not run a full target-baseline suite or a full merged-tree suite for routine changes. Prefer a trustworthy CI result or cached baseline report for the exact target commit and equivalent test environment. A baseline is reusable only when its target SHA, Node version, dependency-lockfile hash, test command, and relevant environment match.
-- Run a fresh full baseline suite only when a high-risk comparison genuinely requires it, no trustworthy matching result exists, the target commit or test environment changed, or reproducing an existing failure is necessary to classify a suspected regression.
-- For a merge, run the full unit suite at most once by default, against the final merged tree, and only when the selected risk level requires it. Never skip relevant tests solely to make verification faster.
-- Never automatically rerun a timed-out or failed full suite with a longer timeout. First inspect the actual process exit status, captured output, last completed test, reporter behavior, and resource usage. Then decide whether a focused retry, a corrected invocation, or CI is the appropriate next step. A retry requires a specific diagnosis and documented reason.
+- Never run a full target-baseline suite. Baseline evidence is CI's result for the exact target commit, or a recorded report. A baseline is reusable only when its target SHA, Node version, dependency-lockfile hash, test command, and relevant environment match. When no trustworthy matching result exists, say so and record the comparison as unverified; do not generate the baseline locally.
+- A merge is verified the same way: focused tests for the merged surface and the relevant integration checks, with CI's run as the whole-tree gate. Never a local full-suite run at L1, L2, or L3.
+- Never skip relevant tests solely to make verification faster.
+- Never automatically rerun a timed-out or failed test command with a longer timeout. First inspect the actual process exit status, captured output, last completed test, reporter behavior, and resource usage. Then decide whether a focused retry, a corrected invocation, or CI is the appropriate next step. A retry requires a specific diagnosis and documented reason.
 - Preserve test output in a file when useful, but do not pipe a live test process through a command that can obscure its exit status or output. Use a reporter that emits incremental results; inspect the log while the process is running.
 - Compare results with a matching recorded baseline when one exists. Classify failures as pre-existing, newly introduced, fixed, flaky/environment-dependent, or infrastructure failures. A matching test name alone does not prove a failure is pre-existing; compare the assertion/error and execution context.
-- Run independent checks concurrently only when resource use permits; avoid launching duplicate suites that contend for CPU, memory, or disk.
+- Run independent checks concurrently only when resource use permits; avoid launching duplicate test runs that contend for CPU, memory, or disk.
 - If a test cannot run because of an external dependency or environment limitation, try a meaningful alternative and state exactly what remains unverified. Do not weaken or delete tests to make a report green.
 - Never claim a build, test, lint, typecheck, browser check, or benchmark passed unless it actually ran and passed.
 
@@ -124,8 +125,8 @@ Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
   `node_modules` under the running server, and a first `npm run dev` from this shell hits
   the `__NEXT_PRIVATE_*` trap above.
 - A worktree's `node_modules` can lag the lockfile (created before an SDK bump), which
-  fails tests that pin newer SDK behaviour. `npm test` runs `npm run check:deps` first and
-  stops with the mismatched packages; `npm ci` fixes it.
+  fails tests that pin newer SDK behaviour. `npm run check:deps` (the `pretest` step)
+  names the mismatched packages; `npm ci` fixes it.
 - Windows test fixtures use `scripts/test-platform.mjs`: directory links are junctions,
   unavailable file links skip only their own subtests, and POSIX mode checks remain
   active on POSIX hosts. Shell-command fixtures select native Git Bash inside the

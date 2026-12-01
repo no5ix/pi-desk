@@ -163,7 +163,9 @@ This starts the existing Next.js dev server and opens it in a native Tauri windo
 ### Common Checks
 
 ```bash
-# Node tests (identical to the CI sync gate, including components/ tests)
+# Node tests — the full suite, which CI runs on every push. Day-to-day work and
+# agents run focused test files instead; the full suite is never run locally
+# (docs/merge-verification.md)
 npm test
 
 # TypeScript

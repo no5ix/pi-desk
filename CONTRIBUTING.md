@@ -42,7 +42,7 @@ These are declined however well they are implemented:
 - **For a feature, open an issue first** that describes the use case. A quick answer on whether it fits can save you from building it.
 - **Keep it to one change per pull request.** Split unrelated fixes into separate ones.
 - **For a bug fix, explain how to reproduce it** on `main` and why the change fixes the cause.
-- **Run the checks:** `npm test`, `node_modules/.bin/tsc --noEmit`, and `npm run lint`. Do not run `next build` during development (see [AGENTS.md](./AGENTS.md)).
+- **Run the checks:** the focused tests for the change, plus `node_modules/.bin/tsc --noEmit` and `npm run lint` where the change makes them useful. **Never run the full suite (`npm test`) — in any situation, for any task:** CI is the whole-tree gate and runs it on every push ([Merge Verification](./docs/merge-verification.md)). Do not run `next build` during development (see [AGENTS.md](./AGENTS.md)).
 - **Translate new UI text.** Add every new string in `en`, `zh-CN` and `zh-TW` ([Internationalization](./docs/i18n.md)).
 - **Read the relevant topic notes.** [AGENTS.md](./AGENTS.md) maps each area of the code to a note in `docs/agents/`. Read the notes for every file you change.
 - **Avoid new runtime dependencies.** If one is needed, say why.

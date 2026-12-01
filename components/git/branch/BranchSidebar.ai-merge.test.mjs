@@ -161,18 +161,24 @@ test("the prompt is the contract with the reader that finishes the merge, at the
   assert.match(en, /[Ff]orce-push/, "and never to force-push");
   assert.match(en, /Report at the end/, "and to report what it did, checks and results included");
 
-  // The three blocks are the repository's own levels (`docs/merge-verification.md`),
-  // with the cost of each named: L1 does not pay for the full suite, L2 pays for it
-  // once on the merged tree, L3 pays for the baseline and the classification.
+  // The three blocks are the repository's own levels (`docs/merge-verification.md`).
+  // None of them pays for the full suite: every level, in every language, says out
+  // loud that the full unit suite is not the agent's work — CI carries the
+  // whole-tree result — and no block asks for a whole-tree run at all.
   const verify = pack.match(/"git\.aiMergeVerifyL[123]": ".*",\n/g) ?? [];
   assert.equal(verify.length, 9, `three verification blocks per locale pack, got ${verify.length}`);
   const [l1, l2, l3] = verify;
+  const refusesFullSuite = /Never run the full unit suite|切勿运行完整单元测试集|切勿執行完整單元測試集/;
+  const asksForFullSuite = /full unit suite once|full unit suite on the merged tree|full unit suite against the final|一次完整单元测试集|一次完整單元測試集|完整单元测试集只跑一次|完整單元測試集只跑一次/;
+  for (const block of verify) {
+    assert.match(block, refusesFullSuite, "every level, in every locale, refuses the full suite in words");
+    assert.doesNotMatch(block, asksForFullSuite, "and no level asks for a whole-tree run");
+  }
   assert.match(l1, /Level 1 — Routine/, "L1 is named as the repository's Level 1");
   assert.match(l1, /typecheck, lint, the focused tests/, "L1 runs the checks the change calls for");
-  assert.match(l1, /[Dd]o not run the target-baseline suite or the full unit suite/, "and says out loud what L1 must not run");
+  assert.match(l1, /target-baseline run/, "and names the target-baseline run as out of scope");
   assert.match(l2, /Level 2 — Significant/, "L2 is named as the repository's Level 2");
   assert.match(l2, /focused tests for each affected area/, "L2 covers every area the merge touched");
-  assert.match(l2, /full unit suite once against the final merged tree/, "L2 runs the full suite once, on the merged tree");
   assert.match(l2, /integration tests relevant to the change/, "and the integration tests the change calls for");
   assert.match(l3, /Level 3 — High risk/, "L3 is named as the repository's Level 3");
   assert.match(l3, /target baseline/, "L3 establishes the baseline it compares against");

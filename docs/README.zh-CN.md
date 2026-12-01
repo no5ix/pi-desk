@@ -149,7 +149,8 @@ npm run desktop:dev
 ### 常用检查
 
 ```bash
-# Node 测试（与 CI 同步门禁完全一致，含 components/ 测试）
+# Node 测试（完整测试集，CI 每次推送都会跑）。日常改动只跑针对性的测试文件，
+# 任何情况下本地都不跑完整测试集（见 docs/merge-verification.md）
 npm test
 
 # TypeScript

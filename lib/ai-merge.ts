@@ -38,12 +38,17 @@ export type AiMergePlanKind =
  * How hard the reader must verify a conflicted merge, chosen by the menu row:
  *
  * - `routine` (L1): the diff and the resolution reviewed, the tests that cover
- *   the change, typecheck/lint where the change calls for them. No full suite.
- * - `significant` (L2): focused tests per area, lint and typecheck, the full
- *   unit suite once on the merged tree, the relevant integration tests.
- * - `high` (L3): the target baseline, the full unit suite on the merged tree,
- *   the integration/E2E/build checks the changed surface calls for, and every
- *   failure classified against that baseline.
+ *   the change, typecheck/lint where the change calls for them.
+ * - `significant` (L2): focused tests per area, lint and typecheck, and the
+ *   relevant integration tests, all on the merged tree.
+ * - `high` (L3): the target baseline read from CI, focused tests for every
+ *   affected area, the integration/E2E/build checks the changed surface calls
+ *   for, and every failure classified against that baseline.
+ *
+ * No level asks for the full unit suite: `npm test` is CI's whole-tree run, and
+ * an agent never runs it at L1, L2, or L3 (`docs/merge-verification.md`). The
+ * level changes how much focused coverage the merge needs, never the scope of a
+ * sweep.
  *
  * The names are the repository's own (`docs/merge-verification.md`), so a merge
  * the app verifies and a merge a developer verifies are read the same way.

@@ -135,7 +135,9 @@ tab 的关闭按钮只在悬停或当前 tab 上出现。拖拽条是贴在现�
 
 ## 合并上游之后
 
-1. 跑 `npm test`。`upstream-css-baseline` 测试失败，说明有 fork 规则又混进了上游文件：
+1. 跑 `node --test scripts/upstream-css-baseline.test.mjs components/fork-extractions.test.mjs`，
+   再加本次改动相关的针对性测试。完整测试集由 CI 运行，本地绝不运行
+   （[合并验证](./merge-verification.md)）。`upstream-css-baseline` 测试失败，说明有 fork 规则又混进了上游文件：
    把规则搬到这里，再还原那个文件。`fork-extractions.test.mjs` 会发现 `native-theme.css` 的引入丢失、
    或组件改动被还原的情况。
 2. 上游新增的界面会以上游默认样式显示：给它挂上 className，在这里补样式。

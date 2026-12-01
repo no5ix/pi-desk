@@ -24,7 +24,7 @@ Use this sequence:
 2. Establish a baseline when practical, using the base commit or CI evidence.
 3. Implement the smallest coherent change.
 4. Add or update regression tests for the behavior and edge cases.
-5. Run focused tests, then the broadest relevant test/type/lint/build/E2E checks available.
+5. Run focused tests, then the relevant type/lint/integration/build/E2E checks. Never run the full test suite at any level: CI is the whole-tree gate, and this project needs no local whole-tree run (`docs/merge-verification.md`).
 6. Compare failures against the baseline. Do not attribute an existing failure to the new branch, and do not hide a new regression as a baseline failure.
 7. Review the full diff and repeat relevant checks after fixes.
 8. Record commands, exact outcomes, and any unverified criteria.
@@ -58,7 +58,7 @@ Delegate bounded work with clear inputs, outputs, acceptance criteria, and file 
 
 Do not upgrade Pi packages merely because a newer version exists. Inspect the upstream GitHub commits, release notes, changelog, and relevant source changes; identify the concrete bug or capability the upgrade addresses. Check every installed `@earendil-works/*` package and the SDK's directly related packages as a compatible set.
 
-This repository pins Pi packages exactly. Preserve the exact-version policy and existing `overrides` that bind `pi-background-tasks` to this app's Pi packages. Verify the installed tree with `npm run check:deps`, run the focused integration tests for AgentSession lifecycle, compaction, streaming/events, background tasks, abort behavior, and extension APIs, then run the full test suite. Treat the Pi CLI/TUI behavior and public SDK contracts as the compatibility reference; do not invent fork-only extension API options to paper over UI differences.
+This repository pins Pi packages exactly. Preserve the exact-version policy and existing `overrides` that bind `pi-background-tasks` to this app's Pi packages. Verify the installed tree with `npm run check:deps`, then run the focused integration tests for AgentSession lifecycle, compaction, streaming/events, background tasks, abort behavior, and extension APIs. An upgrade is the Level 3 case whose whole-tree run belongs to CI: never run the full test suite locally to cover it — read CI's result for the upgrade commit, and say what stays unverified when CI has not produced it. Treat the Pi CLI/TUI behavior and public SDK contracts as the compatibility reference; do not invent fork-only extension API options to paper over UI differences.
 
 At the current base commit, the Pi package family is pinned to 1.6.1. This is a baseline fact, not a permanent target: future upgrades must be justified by inspected changes and tests, not by this document's version number.
 

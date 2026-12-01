@@ -419,17 +419,21 @@ project list.
   every locale pack, dropped into the prompt's step 3):
   - **L1 Routine** — review the source-to-target diff and the resolution, run
     the tests that cover the change and its direct callers, typecheck/lint where
-    the change calls for them, and say in words that the target-baseline suite
-    and the full unit suite are *not* run.
-  - **L2 Significant** — focused tests per affected area, lint and typecheck,
-    the full unit suite **once** against the final merged tree, the relevant
-    integration tests.
-  - **L3 High risk** — establish the target baseline first (the policy's record:
-    `target_sha`, `node_version`, `lockfile_sha256`, `test_command`, `platform`,
-    `result`, `report_location`, `completed_at`), the full unit suite on the
-    merged tree, the integration/E2E/build checks the changed surface calls for,
-    and every failure classified against the baseline (new regression,
-    pre-existing, fixed, environment/flaky, infrastructure).
+    the change calls for them, and say in words that the target-baseline run and
+    the full unit suite are *not* run.
+  - **L2 Significant** — focused tests per affected area on the merged tree,
+    lint and typecheck, the relevant integration tests. The full unit suite is
+    **never** part of it: the level raises how much focused coverage the merge
+    needs, and CI carries the whole-tree result.
+  - **L3 High risk** — establish the target baseline **from CI** (the policy's
+    record: `target_sha`, `node_version`, `lockfile_sha256`, `test_command`,
+    `platform`, `result`, `report_location`, `completed_at`), focused tests for
+    every affected area, the integration/E2E/build checks the changed surface
+    calls for, and every failure classified against the baseline (new regression,
+    pre-existing, fixed, environment/flaky, infrastructure). No level, in any
+    language, asks the reader to run the full suite — `git.aiMergeVerifyL1/2/3`
+    each say so out loud, and `components/git/branch/BranchSidebar.ai-merge.test.mjs`
+    pins that across all three packs.
 - **The states are refused *before* git runs, by name.** `mergeWithAgentHandoff`
   probes first and returns an `AgentMergeFailureReason`: `mergeInProgress`,
   `rebaseInProgress`, `cherryPickInProgress`, `detachedHead`, `sameBranch`,

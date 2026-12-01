@@ -237,7 +237,7 @@ Adding to a shared file is fine — just make the decision explicit:
 ## Commands
 
 ```
-npm test        # the same gate CI runs: lib + scripts + components tests
+npm test        # the full-suite gate CI runs on every push; agents never run it locally
 npm run drift   # cosmetic vs structural drift, flags stale manifest risk levels
 npm run lint    # eslint + branding check
 ```

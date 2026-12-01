@@ -145,8 +145,13 @@ inside the panel and from the command line.
 
 ## Verification
 
-Run `npm test` for native PTY, lease, output cursor, input queue, and storage
-checks, and `components/TerminalPanel.options.test.mjs` for the glyph size, the
+Run the terminal's own test files for native PTY, lease, output cursor, input
+queue, and storage checks — `node --experimental-strip-types --test
+lib/terminal-manager.test.mjs lib/terminal-input.test.mjs
+lib/terminal-shells.test.mjs lib/terminal-focus.test.mjs
+lib/terminal-extra-keys.test.mjs components/TerminalPanel.test.mjs
+components/TerminalComposer.test.mjs` — and
+`components/TerminalPanel.options.test.mjs` for the glyph size, the
 Option-as-Meta option, the chords that complete it, and the phone's keyboard
 path: the split handlers (the landing releases and the lift focuses, in both
 event families, as removable named listeners), the panel focusing the field on a

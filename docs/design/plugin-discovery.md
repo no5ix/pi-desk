@@ -48,4 +48,4 @@ npm 搜索结果不一定包含 pi manifest、README、准确资源类型或兼�
 
 搜索参数、上游异常与超时、分页、过滤、过期响应、scope 下的安装状态和安装动作做针对性验证。自动化安装只在临时 agent dir 中进行。检查桌面/手机、明暗主题、键盘与已有安装管理无回归。
 
-执行项目要求的 npm test、tsc --noEmit、npm run lint；涉及菜单时补 ui-menu-consistency 与 option-controls。先对齐此设计，再按 CONTRIBUTING 建功能 issue 讨论，之后开发并开 PR；不自动向外发布讨论。
+执行改动相关的针对性测试、tsc --noEmit、npm run lint；完整测试集（npm test）由 CI 运行，本地在任何情况下都不跑（见 [合并验证](../merge-verification.md)）；涉及菜单时补 ui-menu-consistency 与 option-controls。先对齐此设计，再按 CONTRIBUTING 建功能 issue 讨论，之后开发并开 PR；不自动向外发布讨论。
