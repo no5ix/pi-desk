@@ -20330,6 +20330,17 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font-weight: var(--fw-semibold);
 }
 
+/* The two modes are not equal, so the strip does not draw them equal. `Names` rides the
+   index the `@` menu already keeps and answers as you type; `Content` walks the workspace
+   and arrives with switches, file filters and a replace row of its own. Its plate at rest
+   (and under the pointer) sits a step deeper than the strip's, so the segment with more
+   under it is the darker one before anything is clicked. The lit state stays one rule for
+   both: the raised plate is the switch's answer, not a mode's. */
+.file-search-mode-content {
+  --tab-plate: color-mix(in srgb, var(--text) 11%, transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--text) 16%, transparent);
+}
+
 .file-search-content {
   margin-top: 4px;
   min-width: 0;

@@ -2165,7 +2165,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         <div className="file-search-mode" role="group" aria-label={t("sidebar.searchMode")}>
           <button
             type="button"
-            className={`file-search-mode-button${searchMode === "names" ? " is-active" : ""}`}
+            className={`file-search-mode-button file-search-mode-names${searchMode === "names" ? " is-active" : ""}`}
             aria-pressed={searchMode === "names"}
             title={t("sidebar.searchNamesHint")}
             onClick={() => setSearchMode("names")}
@@ -2174,7 +2174,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
           </button>
           <button
             type="button"
-            className={`file-search-mode-button${searchMode === "content" ? " is-active" : ""}`}
+            className={`file-search-mode-button file-search-mode-content${searchMode === "content" ? " is-active" : ""}`}
             aria-pressed={searchMode === "content"}
             title={t("sidebar.searchContentHint")}
             onClick={() => setSearchMode("content")}

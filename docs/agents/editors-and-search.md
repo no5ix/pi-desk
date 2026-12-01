@@ -185,7 +185,11 @@ same control in the same slot read as two controls.
 
 The
 strip's two outside corners round (`--radius-sm`, Names leading, Content trailing) and
-the seam between the segments stays square. None of the three fields — names, "Search
+the seam between the segments stays square. `Content`'s plate is a step **deeper** than
+`Names`' at rest (`--tab-plate` at 11% of `--text`, against the strip's 7%, and 16%
+under the pointer): the mode that walks the workspace and brings switches, filters and a
+replace row reads as the heavier segment before anything is clicked, while the lit state
+stays one rule for both (`.file-search-mode-content` overrides only the two plate vars). None of the three fields — names, "Search
 in files", "Replace with" — takes a line on focus: `--accent` is near-white in the dark
 theme, so the `inset` ring they used to draw was a white border on the box the user is
 typing into. It opens from the panel strip's magnifier, from a folder row's
