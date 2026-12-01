@@ -2421,7 +2421,11 @@ html.dark .conversation-navigator-preview {
   }
 
   .file-viewer-toolbar {
-    padding-inline: 10px;
+    /* The row's inline padding is the strip's negative margin's number (see the
+       `.file-viewer-mode-switch` rule): a narrow header moves the edge and the strip
+       that closes the row follows the same token. */
+    --file-header-pad-inline-start: 10px;
+    --file-header-pad-inline-end: 10px;
   }
 }
 
@@ -9307,7 +9311,11 @@ html.dark {
 @media (max-width: 380px) {
   .file-viewer-toolbar {
     gap: 6px !important;
-    padding-inline: 8px !important;
+    /* `!important` for the same reason the padding carried it: the row's own rule below
+       is later in the sheet, so a narrow header has to outrank it. The padding itself is
+       read off these two tokens, so the strip's negative margin moves with them. */
+    --file-header-pad-inline-start: 8px !important;
+    --file-header-pad-inline-end: 8px !important;
   }
 
   .file-viewer-mode-button {
@@ -10137,7 +10145,13 @@ span.linenumber,
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
   flex-basis: var(--panel-header-h);
-  padding: 0 12px 0 14px;
+  /* The row's inline padding, as the two numbers the strip reads back (below): the
+     mode strip closes this row, and its last tab has to meet the header's edge, not
+     stop a padding's width short of it. One token, so the narrow-header rules and the
+     strip cannot drift apart. */
+  --file-header-pad-inline-start: 14px;
+  --file-header-pad-inline-end: 12px;
+  padding: 0 var(--file-header-pad-inline-end) 0 var(--file-header-pad-inline-start);
   background: var(--bg) !important;
   border-bottom: var(--hairline) solid var(--separator) !important;
 }
@@ -10395,6 +10409,19 @@ span.linenumber,
   justify-content: flex-start;
 }
 
+/* The strip is the row's last thing, so it closes the row: its trailing tab's plate
+   meets the header's right edge. The row's inline-end padding sat behind the strip as
+   a band of bare header — a gap after "Edit" that made the strip look like it stopped
+   short of the row it ends. The strip takes that padding back. The number is the row's
+   own token, so the narrow-header rules move the edge and the strip follows.
+
+   The artifact viewer's row is excluded: its strip is followed by Copy and Download, so
+   it is not that row's last thing and a strip that pulled its neighbours left would
+   push the download onto the edge. */
+.file-viewer-toolbar:not(.artifact-panel-toolbar) .file-viewer-mode-switch {
+  margin-inline-end: calc(var(--file-header-pad-inline-end) * -1);
+}
+
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,
 .artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
   height: var(--panel-header-h);
@@ -10402,6 +10429,12 @@ span.linenumber,
   flex: 0 0 auto;
   padding: 0 6px;
   border-radius: 0;
+  /* The tab's ink is the same at rest and lit: the shared segmented control lifts the
+     selected row to semibold, which suited a settings row, and here the strip's tab
+     already says which one is the view — the plate and the base line meet the header's
+     rule. Bolding the label on top of that moved the label's width, so picking Source
+     or Edit shook every tab after it. Pinned at the resting weight in both states. */
+  font-weight: var(--fw-regular);
 }
 
 /* The strip's edges and the lit tab's base are the header's own rule.
@@ -10443,6 +10476,9 @@ span.linenumber,
 
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"] {
   box-shadow: var(--shadow-control), inset 0 calc(var(--hairline) * -1) 0 var(--separator);
+  /* The shared segmented control's selected state is semibold; the file header's tab
+     keeps the resting weight, so the label never changes ink when its tab is picked. */
+  font-weight: var(--fw-regular);
 }
 
 /* The row of the header's plain controls (the download, the copy, the document
