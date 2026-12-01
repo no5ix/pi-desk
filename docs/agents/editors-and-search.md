@@ -209,10 +209,19 @@ the viewer never moves — which is exactly how this first shipped.
   `docs/agents/fork-editor-theme.md`) has its tail drawn as plain rows, and those
   rows carry the same `data-line-number`, **numbered on from the line the colour
   stopped at** — a reveal, a selection-mention and a range in a 5946-line file
-  address the right line in both halves, which is what the offset exists for;
+  address the right line in both halves, which is what the offset exists for.
+  The row is asked for over a bounded number of frames (`REVEAL_RETRY_FRAMES`) and the
+  request is **spent only when the row has a box**: a panel that is still opening has no
+  scroll position to move to, and a latch set before the jump is the report that clicking
+  a result opened the file and went nowhere;
 - **edit** — Monaco reveals the line, puts the caret on it and flashes it
   (`.editor-revealed-line`, one `createDecorationsCollection`, cleared on the
-  flash's timer and on unmount);
+  flash's timer and on unmount). The request travels to `CodeEditor` as `revealLine` plus
+  `revealToken`, and the **widget's** effect carries it, gated on the editor being created
+  and applied again on the frame the panel's box settles: the frame a file's read lands in
+  is not a frame Monaco exists in, so the viewer's own effect answers only for the views
+  that draw rows (it used to fire the imperative handle into a frame with no editor, spend
+  the request, and leave the file at its top);
 - **preview** — the rendered document has no lines, so the viewer **switches to
   source** first: a reader who clicked line 1284 asked for a line. (The outline's
   own jump stays in the preview, where a heading *is* an element.)

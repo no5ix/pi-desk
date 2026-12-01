@@ -600,6 +600,12 @@ interface Props {
   /** Line to reveal and focus, for a blame jump. */
   revealLine?: number;
   /**
+   * Which reveal request this is. A line is an address and the token is the asking, so
+   * pressing the same search result twice moves the caret twice instead of restating a
+   * line the document already carries.
+   */
+  revealToken?: number;
+  /**
    * The open file's Find and Replace is **Monaco's own widget**, opened over this
    * buffer by the record's `pi.editor.find` chord (⌘/Ctrl+F). Its Replace edits the
    * **model**, so a draft the reader typed is replaced as it stands, the tab's
@@ -630,6 +636,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   wordWrap = false,
   loading = false,
   revealLine,
+  revealToken,
   documentKey,
   languageOverride,
   indent,
@@ -659,6 +666,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   /** The one line a reveal request jumped to, painted until the flash ends. */
   const revealDecorationsRef = useRef<ReturnType<NonNullable<typeof editorRef.current>["createDecorationsCollection"]> | null>(null);
   const revealTimerRef = useRef<number | null>(null);
+  /** The reveal request this widget has already carried out. */
+  const revealAskRef = useRef<number | null>(null);
   /** The pending write of this document's scroll and caret; see the mount effect. */
   const viewStateTimerRef = useRef<number | null>(null);
   const viewStateSubscriptionsRef = useRef<{ dispose(): void }[]>([]);
@@ -975,11 +984,20 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       // written just above, and it outranks them — see `claimModelIndentation`.
       applyEditorSettingsTo(editor);
     }
-    if (revealLine) {
-      editor.revealLineInCenter(revealLine);
-      editor.setPosition({ lineNumber: revealLine, column: 1 });
-      editor.focus();
-      flashRevealedLine(revealLine);
+    if (revealLine && revealAskRef.current !== (revealToken ?? revealLine)) {
+      revealAskRef.current = revealToken ?? revealLine;
+      // The panel's box is still being measured on the frame a tab opens in, and a scroll
+      // asked of a layout that is not final is clamped to the smaller viewport: the jump
+      // lands a few lines off, or not at all. Applied now and again once the box settled.
+      const apply = () => {
+        editor.layout();
+        editor.revealLineInCenter(revealLine);
+        editor.setPosition({ lineNumber: revealLine, column: 1 });
+        editor.focus();
+        flashRevealedLine(revealLine);
+      };
+      apply();
+      frame = window.requestAnimationFrame(apply);
       restoredRef.current = documentId;
     } else if (restoredRef.current !== documentId) {
       // The document's place, taken back from the store — once. The panel's remount
@@ -1004,7 +1022,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       if (frame !== 0) window.cancelAnimationFrame(frame);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documentId, ready, language, revealLine, indent]);
+  }, [documentId, ready, language, revealLine, revealToken, indent]);
 
   // A reload (an external change accepted by the user) sets the buffer; typing
   // never flows back here, because the parent's `value` is the buffer itself.

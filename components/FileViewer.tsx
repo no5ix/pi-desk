@@ -300,6 +300,13 @@ interface FileData {
 
 /** How long a revealed line keeps its flash: long enough to catch the eye mid-scroll. */
 const REVEAL_FLASH_MS = 1400;
+/**
+ * How many frames a reveal keeps asking for its row. The panel opens with a
+ * measurement pass and a long file lays its rows out over more than one frame, so the
+ * frame after the file's read is not always the frame the row is on screen in. Bounded,
+ * because a line the view will never render must not ask forever.
+ */
+const REVEAL_RETRY_FRAMES = 30;
 const DISPLAY_MODE_LABELS: Record<DisplayMode, string> = {
   source: "Source",
   preview: "Preview",
@@ -2258,6 +2265,11 @@ function TextFileViewer({
     if (!revealLine || revealLine < 1 || loading || data === null) return;
     const request = revealToken ?? revealLine;
     if (revealDoneRef.current === request) return;
+    // Monaco owns its own jump. The editor is created after this effect's first frame, and
+    // the widget's own reveal effect is the one gated on `ready`; firing the imperative
+    // handle from a frame the editor does not exist in spent the request and left the file
+    // open at its top — the search result that "just opens the file".
+    if (effectiveDisplayMode === "edit") return;
     if (effectiveDisplayMode === "preview") {
       updateDisplayMode("source");
       return;
@@ -2269,15 +2281,22 @@ function TextFileViewer({
       void fetchContent(filePath, { offset: data.nextOffset, authoritative: true });
       return;
     }
-    revealDoneRef.current = request;
     const line = revealLine;
-    const frame = window.requestAnimationFrame(() => {
-      if (effectiveDisplayMode === "edit") {
-        editorRef.current?.revealLine(line);
+    let frame = 0;
+    let attempt = 0;
+    const apply = () => {
+      const node = contentRef.current?.querySelector<HTMLElement>(`[data-line-number="${line}"]`);
+      const box = node?.getBoundingClientRect();
+      if (!node || !box || box.height === 0 || box.width === 0) {
+        // The row is not in the DOM yet, or it has no box because the panel is still
+        // opening. A panel with no width has no scroll position to move to: the jump
+        // lands nowhere and stays there. Ask again on the next frames, and spend the
+        // request only once the row was really reached — a jump that gave up silently is
+        // the report that clicking a result opened the file and went nowhere.
+        if (attempt++ < REVEAL_RETRY_FRAMES) frame = window.requestAnimationFrame(apply);
         return;
       }
-      const node = contentRef.current?.querySelector<HTMLElement>(`[data-line-number="${line}"]`);
-      if (!node) return;
+      revealDoneRef.current = request;
       node.scrollIntoView({ block: "center", behavior: "smooth" });
       node.classList.add("is-revealed");
       if (revealFlashRef.current !== null) window.clearTimeout(revealFlashRef.current);
@@ -2285,7 +2304,8 @@ function TextFileViewer({
         node.classList.remove("is-revealed");
         revealFlashRef.current = null;
       }, REVEAL_FLASH_MS);
-    });
+    };
+    frame = window.requestAnimationFrame(apply);
     return () => window.cancelAnimationFrame(frame);
   }, [revealLine, revealToken, loading, data, effectiveDisplayMode, filePath, fetchContent, updateDisplayMode]);
   // Prism colours the top of the document and the plain rows carry the rest, so a
@@ -2874,6 +2894,12 @@ function TextFileViewer({
             <CodeEditor
               ref={editorRef}
               filePath={filePath}
+              // A search result, a blame jump, an outline row: the line the reader asked
+              // for. The widget's own effect is gated on the editor being created, so the
+              // jump survives a panel that opens around it; the token is the asking, so
+              // the same line pressed twice moves the caret twice.
+              revealLine={revealLine}
+              revealToken={revealToken}
               // The document's identity, its language and its indentation: the model,
               // the syntax and the tab stop are keyed and set per document, so a tab
               // switch carries nobody's settings onto anybody else's file.
