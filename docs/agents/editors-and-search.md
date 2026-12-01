@@ -189,7 +189,13 @@ the seam between the segments stays square. The plates mix `--text` at the palet
 strengths (`--tab-plate-strength`, `-hover`, `-deep`, `-deep-hover`: **13 / 19 / 17 / 23%**
 in the light theme, **7 / 13 / 11 / 16%** in `html.dark`), so every segment strip in the app
 — the file header's tabs, the Git view's `Log` / `Commit`, this strip — deepens together with
-the page it sits on. The light theme needs the strong pair because a near-white panel hides
+the page it sits on. **The file header's lit tab is a plate of its own** (`--tab-plate-active`,
+which the strip's `[aria-pressed="true"]` rule paints): in the light theme it is `--text` at 7%
+over the file's page, so it reads **deeper than the panel's topbar** (`--workbench-bg` #fcfcfd)
+and **shallower than the three tabs at rest** (13%) — the ask, 2026-12. `--surface` (#ffffff)
+was the whitest thing on the row, so the strip read as opening a hole for the view it names. The
+dark theme keeps `--tab-plate-active: var(--surface)`, where the resting film is 7% of light ink
+over near-black and the lit tab has to be the lighter step. The light theme needs the strong pair because a near-white panel hides
 a 7% film; the dark theme keeps the shallow one because 13% of light ink over near-black is
 a lit box that outshines the raised `--segment-selected` and inverts the strip.
 `Content`'s plate is the **deep** pair, a step under `Names`' at rest: the mode that walks

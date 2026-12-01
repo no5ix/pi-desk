@@ -5121,6 +5121,16 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   --tab-plate-strength-hover: 19%;
   --tab-plate-strength-deep: 17%;
   --tab-plate-strength-deep-hover: 23%;
+  /* A strip's **selected** tab is a plate of its own, and in the light theme it sits between
+     two surfaces it has to agree with: deeper than the right panel's topbar plate
+     (`--workbench-bg`, #fcfcfd — the strip's ground is the file's page, `--editor-bg`
+     #f4f4f7, already a step under that topbar, so any ink over it keeps the lit tab below
+     the topbar) and **shallower** than the 13% plate of the tabs at rest. `--surface`
+     (#ffffff) was the whitest thing on the row, which read as the strip opening a hole for
+     the active tab; 7% of the row's ink is the lit tab the ask names (2026-12). The dark
+     theme keeps the raised `--surface` (see `html.dark`), where the resting plate is 7% of
+     light ink over a near-black page and the lit tab must be the lighter step. */
+  --tab-plate-active: color-mix(in srgb, var(--text) 7%, transparent);
   /* The border between two segments of a flush strip: the seam is the row's own
      hairline ink, `--separator` — the same line the strip meets at its top edge (the
      tab strip's divider, the file header's bottom border). A strip of Source /
@@ -5155,6 +5165,11 @@ html.dark {
   --tab-plate-strength-hover: 13%;
   --tab-plate-strength-deep: 11%;
   --tab-plate-strength-deep-hover: 16%;
+  /* The lit tab is the **raised** surface here, as it has always been: the resting plate is
+     7% of light ink over a near-black page, so the selected tab has to be the lighter step,
+     not the darker one. The light theme's ordering (a lit tab shallower than the tabs at
+     rest) is the file header's page, not this palette's. */
+  --tab-plate-active: var(--surface);
   /* Deeper than the light theme's: the plates here are 7% white over a near-black page,
      so a light line reads as a lit seam and a black one is the deep gray the strip wants. */
   --segment-seam: rgba(0, 0, 0, 0.55);
@@ -10623,7 +10638,12 @@ span.linenumber,
   pointer-events: none;
 }
 
-.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"] {
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"],
+.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"] {
+  /* The lit tab is its own plate: in the light theme it is deeper than the panel's topbar and
+     shallower than the tabs at rest (`--tab-plate-active`), never the white `--surface` hole a
+     strip opens for the view it names. */
+  background: var(--tab-plate-active);
   box-shadow: var(--shadow-control), inset 0 calc(var(--hairline) * -1) 0 var(--separator);
   /* The shared segmented control's selected state is semibold; the file header's tab
      keeps the resting weight, so the label never changes ink when its tab is picked. */

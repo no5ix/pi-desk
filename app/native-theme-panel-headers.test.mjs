@@ -263,3 +263,35 @@ test("a file's header rows ride the file's page, in both themes", () => {
     );
   }
 });
+
+test("the lit tab sits between the panel's topbar and the tabs at rest", () => {
+  // The file header's `Source / Preview / Diff / Edit` strip: the tab that names the view took
+  // `--surface` (#ffffff), the whitest thing on the row, so the strip read as opening a hole for
+  // the active tab, and the tab was shallower than the panel's topbar above it. The ask (2026-12)
+  // is one plate between two surfaces: deeper than the topbar's plate, shallower than the three
+  // tabs at rest. The ordering is arithmetic on the tokens, so the test does it.
+  const light = blockFrom(css.lastIndexOf(":root {", css.indexOf("--tab-plate-strength-deep-hover: 23%;")));
+  const dark = blockFrom(css.lastIndexOf("html.dark {", css.indexOf("--tab-plate-strength-deep-hover: 16%;")));
+  const at = css.indexOf('.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"],');
+  const pressed = css.slice(at, css.indexOf("}", at));
+  assert.ok(
+    pressed.includes('.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"]'),
+    "the artifact panel's strip is the same control and takes the same plate",
+  );
+  assert.match(pressed, /background:\s*var\(--tab-plate-active\);/, "the lit tab paints its own plate, not `--surface`");
+  const mixedStrength = (block) => Number(/--tab-plate-active:\s*color-mix\(in srgb, var\(--text\)\s+(\d+)%/.exec(block)?.[1]);
+  const restStrength = (block) => Number(/--tab-plate-strength:\s*(\d+)%/.exec(block)?.[1]);
+  const palette = blockFrom(css.lastIndexOf(":root {", css.indexOf("--workbench-bg: #fcfcfd;")));
+  assert.ok(palette.includes("--editor-bg: #f4f4f7;"), "the light theme's file page, the strip's ground");
+  assert.ok(palette.includes("--workbench-bg: #fcfcfd;"), "and the panel's topbar plate the lit tab has to sit under");
+  assert.match(palette, /--file-header-bg:\s*var\(--editor-bg\);/, "the strip stands on the file's page in the light theme");
+  // `--text` #1d1d1f (29) mixed at p% over the file's page #f4f4f7 (244): the number a tab lands on.
+  const mix = (pct) => (pct / 100) * 29 + (1 - pct / 100) * 244;
+  const topbar = 252; // --workbench-bg #fcfcfd, the panel's topbar plate
+  const activeLight = mixedStrength(light);
+  assert.ok(Number.isFinite(activeLight), "the light theme names the lit plate's strength");
+  assert.ok(activeLight < restStrength(light), `the lit tab is shallower than the tabs at rest (${activeLight}% under ${restStrength(light)}%)`);
+  assert.ok(mix(activeLight) < topbar, `and deeper than the panel's topbar (${Math.round(mix(activeLight))} under ${topbar})`);
+  assert.ok(mix(activeLight) > mix(restStrength(light)), "so the order is topbar, lit tab, resting tabs");
+  assert.match(dark, /--tab-plate-active:\s*var\(--surface\);/, "the dark theme keeps the raised surface as the lit step");
+});
