@@ -1442,11 +1442,10 @@
   --separator: rgba(0, 0, 0, 0.08);
   --surface: #ffffff;
   /* Card colors form Pi's continuous reading surface. The title bar, the transcript
-     and the right panel are this one surface: #eff1f5, a paper a step off white so a
-     long read is not glare, and cool so it sits with the sidebar's #f0f0f1 plate. The
-     white `--surface` (fields, cards, previews) stays above it, so the hierarchy over
-     the page is the palette's own, unchanged. */
-  --workbench-bg: #eff1f5;
+     and the right panel are this one surface: #fcfcfd, paper a hair off white so a long
+     read is not a glare and the white `--surface` of fields, cards and previews still
+     separates from the page it lies on. */
+  --workbench-bg: #fcfcfd;
   --surface-muted: rgba(255, 255, 255, 0.64);
   --surface-elevated: #ffffff;
   /* The composer's card, in a role of its own. On paper it is the card's surface
@@ -1549,13 +1548,13 @@
      reads these numbers out of this block, so the Edit panel, its completion menu, the
      read view, the Markdown preview and the panel terminals are painted from it and
      cannot drift off the chat's page. */
-  --editor-bg: #eff1f5;
+  --editor-bg: #fcfcfd;
   --editor-fg: #1d1d1f;
   /* The code surface and the code ink, in the role names the components ask by:
      a fence, a code chip and the read view ask for `--code-*`, and get the
      palette's page and ink. */
   --code-fg: var(--editor-fg);
-  --editor-current-line: #e6e6eb;
+  --editor-current-line: #f3f3f6;
   --editor-selection: rgba(59, 108, 246, 0.22);
   --editor-selection-inactive: rgba(59, 108, 246, 0.1);
   --editor-cursor: #1d1d1f;
