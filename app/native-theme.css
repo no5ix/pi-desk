@@ -15943,6 +15943,16 @@ a:focus-visible {
   background: var(--code-surface);
 }
 
+/* A fence inside the prompt's bubble steps one ink deeper than the bubble itself.
+   The page's fence surface (`--bg-panel`) is the same grey the prompt is tinted
+   with on paper, so a block in the prompt ran into it — the header was the only
+   edge the block had (2026-12). The step is a film of the theme's ink over that
+   surface: a notch darker on paper, a notch lighter in the dark theme (where the
+   bubble is the raised plate), so the block reads as a block in both. */
+.message-user-bubble .markdown-code-block {
+  --code-surface: color-mix(in srgb, var(--text) 5%, var(--bg-panel));
+}
+
 .mermaid-block {
   background: var(--code-surface);
 }

@@ -711,6 +711,19 @@ function FileViewerToolbar({
   const liveLabel = watching ? t("i18n.liveSync") : t("i18n.notWatching");
   return (
     <div className="file-viewer-toolbar">
+      {/* The watcher's dot leads the row, before the file's name: whether the file is
+          live on disk is the first thing this header says, and the trailing cluster
+          belongs to the view's controls. */}
+      <span
+        title={liveLabel}
+        aria-label={liveLabel}
+        className={`file-viewer-live-status${watching ? " is-live" : ""}`}
+      >
+        {/* The dot, not the word: "Live"/"Static" is the same fact the dot carries, and
+            the row's width belongs to the file's name. The label is on the dot, and the
+            e2e reads the dot's state by its class. */}
+        <span className="file-viewer-live-indicator" />
+      </span>
       <div className="file-viewer-identity">
         <span className="file-viewer-file-icon" aria-hidden="true">
           {getFileIcon(getFileName(filePath), 15)}
@@ -732,16 +745,6 @@ function FileViewerToolbar({
             count, a byte count. They are on the name's tooltip, for the reader who
             wants them, and the row is the file's name and its controls. */}
       </div>
-      <span
-        title={liveLabel}
-        aria-label={liveLabel}
-        className={`file-viewer-live-status${watching ? " is-live" : ""}`}
-      >
-        {/* The dot, not the word: "Live"/"Static" is the same fact the dot carries, and
-            the row's width belongs to the file's name. The label is on the dot, and the
-            e2e reads the dot's state by its class. */}
-        <span className="file-viewer-live-indicator" />
-      </span>
       <div className="file-viewer-controls">
         {children}
         <DesktopPathActions filePath={filePath} />
@@ -2687,6 +2690,20 @@ function TextFileViewer({
           inline style — 5px of padding, its own border, its own ink — which fought the
           sheet's one-line height and clipped the 28px controls it contains. */}
       <div className="file-viewer-toolbar">
+        {/* The watcher's dot leads the row, before the file's name: whether the file is
+            live on disk is the first thing the header says. It used to ride with the
+            view's switches in the trailing cluster, where it read as one of them. */}
+        {!isDeletedDiff && !untitled && (
+          <span
+            title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
+            aria-label={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
+            className="file-viewer-live-indicator"
+            style={{
+              background: watching ? "var(--success)" : "var(--border)",
+              boxShadow: watching ? "0 0 4px var(--success)" : "none",
+            }}
+          />
+        )}
         <span className="file-viewer-path" style={{ fontFamily: "var(--font-mono)" }} title={untitled ? (pathNote ?? t("files.untitledTitle")) : filePath}>
           {untitled ? (
             <>
@@ -2836,20 +2853,6 @@ function TextFileViewer({
               title={indentMenuTitle(t, indentOverride ?? null, detectedIndent)}
             />
           ) : null}
-          {/* The watcher’s dot rides with the controls it speaks about: a file
-              moving on disk is news about the text in the pane beside these buttons,
-              and the trailing cluster is where the reader looks for the view’s switches. */}
-          {!isDeletedDiff && !untitled && (
-            <span
-              title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
-              aria-label={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
-              className="file-viewer-live-indicator"
-              style={{
-                background: watching ? "var(--success)" : "var(--border)",
-                boxShadow: watching ? "0 0 4px var(--success)" : "none",
-              }}
-            />
-          )}
           <div className="file-viewer-actions">
             {isHtml && effectiveDisplayMode === "preview" && htmlHasScripts && (
               <button
