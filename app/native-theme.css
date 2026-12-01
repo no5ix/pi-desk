@@ -873,6 +873,13 @@
   min-height: 0;
   overflow: hidden;
   border-left: var(--hairline) solid var(--border);
+  /* The list is a surface of its own, not the canvas it stands on. Its header row (the
+     name, the filter, the folder menu) already paints `--bg`, so a transparent body left
+     the toolbar one colour and the folders under it the workbench's — the column read as a
+     row floating over the chat's page. The body takes the row's colour: one deeper plate,
+     and in the sidebar (which paints `--bg-panel`, the same number in this palette) the
+     column stays seamless with it. */
+  background: var(--bg);
 }
 
 /* The file list is kept mounted while its toggle is off, so that opening it again is a
@@ -12369,9 +12376,6 @@ html.native-desktop :is(
   .right-panel-container:not(.right-panel-full-width) .file-workbench-toolbar {
     background: transparent !important;
     border-bottom-color: var(--separator) !important;
-  }
-  .right-panel-container:not(.right-panel-full-width) .file-tree-panel {
-    background: transparent;
   }
 }
 
