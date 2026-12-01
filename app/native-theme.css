@@ -18322,6 +18322,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 .git-panel-section-header .git-chip {
   flex: 0 1 auto;
   min-width: 0;
+  /* The chip is the row's press — the branch the log is read on — so it takes the row's
+     control cap, the same box the filter glyph beside it wears (24px on the split, 36px
+     under a thumb). Its natural box was the label's line plus 1px of padding: a strip a
+     third shorter than the control it shares the row with, so the pill read as a label
+     and, on a phone, as a target thinner than every other press in the row. The cap
+     centres the name and its × in the plate. */
+  height: var(--panel-header-control-h);
 }
 
 .git-chip-label {
