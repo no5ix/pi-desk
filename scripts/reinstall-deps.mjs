@@ -18,9 +18,13 @@
 // The fix for the second one is **not** to stop the runtime. The runtime is the user's daemon: they
 // run `npm ci` all the time and need their agents served through it, so this script leaves it running
 // by default, and the runtime never stops itself for an install (`runtime/main.ts`, `bin/runtime.mjs`
-// say the same). What makes that safe is the park below: the old tree is *moved* aside with one
-// atomic `rename`, so npm never tears down the tree a live process is resolving paths inside, and the
-// install starts against an empty directory.
+// say the same). What makes that safe is that the install **never runs inside the tree a live process
+// is using**: the new tree is built in a staging copy of the source and landed by renames, so
+// `node_modules/<pkg>` keeps resolving for every lazy `import()` a running agent makes for the whole
+// install. Parking the old tree *first* and installing in place is what broke that - measured with a
+// real run: `npm run dev`, one prompt, five subagents, `npm run ci:safe` twice, and four subagent runs
+// died on `Cannot find module .../pi-ai/dist/api/openai-completions.js`, a path that existed again the
+// moment npm finished. That shape is kept behind `--in-place` for a disk-constrained machine.
 //
 // What this script does, in order:
 //
@@ -32,12 +36,12 @@
 //   3. **Find a dev server serving this checkout** by asking the operating system which processes
 //      have this directory as their cwd. Refuse to install over it, and name the process, unless
 //      `--stop-server` said otherwise.
-//   4. **Park** `node_modules` with one atomic `rename` instead of letting npm delete it in place.
-//      The install then starts against an empty directory, so there is no in-place teardown to race,
-//      and a process that is still using the old tree keeps its own handles. Removing the parked tree
-//      is the last step, is retried, and never fails the install.
-//   5. **`npm ci`**, retried once after another park, because a filesystem can be busy for a reason
-//      this script cannot see.
+//   4. **`npm ci` in a staging copy** of the source (36 MB here, under a second), then **land it**:
+//      one `rename` moves the old tree to `node_modules.trash-<stamp>` and the next moves the new one
+//      into `node_modules`. The outage window is two `rename` syscalls instead of the length of the
+//      install, and a failed staging install never touches this checkout's `node_modules` at all.
+//      `--in-place` runs the old shape (park, then `npm ci` here, retried once after another park).
+//   5. **Sweep** the parked trees. Removal is the last step, is retried, and never fails the install.
 //
 // At the end it says what the running runtime is now serving: the tree it booted from, the new tree,
 // and the one command that moves it (`npm run runtime:stop`). An install that rewrote the same
@@ -50,7 +54,7 @@
 
 import { spawn } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, realpathSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, realpathSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -63,7 +67,8 @@ const RETRY_MS = 250;
 const REMOVAL_ATTEMPTS = 3;
 
 /**
- * `--stop-runtime`, `--stop-server`, `--force`, `--no-sweep`, `--cwd <path>`, `-- <npm args>`.
+ * `--stop-runtime`, `--stop-server`, `--in-place`, `--force`, `--no-sweep`, `--cwd <path>`,
+ * `-- <npm args>`.
  *
  * npm 11 swallows a flag written without the `--` separator: `npm run ci:safe --stop-runtime` is
  * parsed as an *npm* config (`npm warn Unknown cli config "--stop-runtime"`), the banner prints
@@ -76,7 +81,7 @@ const REMOVAL_ATTEMPTS = 3;
  * memory must never again mean "stop my daemon".
  */
 export function parseArgs(argv, env = process.env) {
-  const options = { stopRuntime: false, stopServer: false, force: false, sweep: true, keepRuntimeFlag: false, npmArgs: [], cwd: process.cwd(), help: false, sources: {} };
+  const options = { stopRuntime: false, stopServer: false, force: false, sweep: true, keepRuntimeFlag: false, inPlace: false, npmArgs: [], cwd: process.cwd(), help: false, sources: {} };
   const from = (name, value) => { options.sources[name] = value; return value; };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -87,6 +92,8 @@ export function parseArgs(argv, env = process.env) {
     else if (token === "--stop-server") { options.stopServer = true; from("stopServer", "argv"); }
     else if (token === "--force") { options.force = true; from("force", "argv"); }
     else if (token === "--no-sweep") { options.sweep = false; from("sweep", "argv"); }
+    else if (token === "--in-place") { options.inPlace = true; from("install", "argv (--in-place)"); }
+    else if (token === "--staged") { options.inPlace = false; from("install", "argv (--staged)"); }
     else if (token === "--keep-runtime") { options.keepRuntimeFlag = true; from("stopRuntime", "argv (--keep-runtime, now the default)"); }
     else if (token === "--cwd") { options.cwd = resolve(argv[++i] ?? "."); from("cwd", "argv"); }
     else if (token === "--help" || token === "-h") options.help = true;
@@ -125,6 +132,12 @@ export function applyNpmConfigFlags(options, env = process.env) {
   if (!options.sources.stopServer && read("stop_server") === true) { options.stopServer = true; options.sources.stopServer = "npm_config_stop_server"; }
   if (!options.sources.force && read("ci_safe_force") === true) { options.force = true; options.sources.force = "npm_config_ci_safe_force"; }
   if (!options.sources.sweep && read("no_sweep") === true) { options.sweep = false; options.sources.sweep = "npm_config_no_sweep"; }
+  if (!options.sources.install) {
+    // npm's record of `npm run ci:safe --in-place`, which is how a flag that never reached argv still
+    // picks the install shape. `--staged` is the reverse spelling of the default.
+    if (read("in_place") === true) { options.inPlace = true; options.sources.install = "npm_config_in_place"; }
+    else if (read("staged") === true) { options.inPlace = false; options.sources.install = "npm_config_staged"; }
+  }
   if (!options.sources.cwd) {
     const cwd = read("cwd");
     if (typeof cwd === "string" && cwd.startsWith("/")) { options.cwd = resolve(cwd); options.sources.cwd = "npm_config_cwd"; }
@@ -136,6 +149,7 @@ export function applyNpmConfigFlags(options, env = process.env) {
 export function formatOptions(options) {
   const where = (name) => (options.sources?.[name] && !String(options.sources[name]).startsWith("argv")) ? ` [from ${options.sources[name]}]` : "";
   return `options: runtime=${options.stopRuntime ? "stop (--stop-runtime)" : "keep running (default)"}${where("stopRuntime")}`
+    + ` · install=${options.inPlace ? "in-place (--in-place)" : "staged (npm ci in a staging copy, landed by renames)"}${where("install")}`
     + ` · server=${options.stopServer ? "stop (--stop-server)" : "keep running"}${where("stopServer")}`
     + ` · force=${options.force ? "on (--force)" : "off"}${where("force")}`
     + ` · sweep=${options.sweep ? "on" : "off (--no-sweep)"}${where("sweep")}`;
@@ -208,6 +222,42 @@ export function parkTree({ path, to, attempts = REMOVAL_ATTEMPTS, rename = renam
     }
   }
   return { parked: false, from: path, to, reason: `${String(lastError?.code ?? "rename")} ${String(lastError?.message ?? "")}`.trim() };
+}
+
+/**
+ * The staging tree's name prefix: a sibling of `node_modules`, so it is on the same filesystem and
+ * `rename` can land it, and the whole name is the prefix so an interrupted run's copy is easy to spot.
+ */
+export const STAGING_PREFIX = "node_modules.staging-";
+
+/** What a staged install copies: the source the install lifecycle scripts read, not the trees. */
+export function stagedInstallSourceEntries(name) {
+  return name !== "node_modules"
+    && name !== ".git"
+    && name !== ".next"
+    && name !== ".next-desktop"
+    && !name.startsWith(PARK_PREFIX)
+    && !name.startsWith(STAGING_PREFIX);
+}
+
+/**
+ * Copy the checkout's source into `to` so `npm ci` can run there. The lifecycle scripts are the
+ * reason: this project's `postinstall` runs `node bin/prepare-terminal.js`, which resolves `node-pty`
+ * relative to itself, so a staging dir holding only `package.json` fails on the missing `bin/` and
+ * would patch nothing. Symlinks are preserved, and the trees that are not source (`node_modules` and
+ * its parked/staging siblings, the build output, `.git`) are skipped.
+ */
+export function stageSourceTree({ cwd, to, copy = cpSync, list = readdirSync, filter = stagedInstallSourceEntries }) {
+  mkdirSync(to, { recursive: true });
+  const copied = [];
+  for (const name of list(cwd)) {
+    if (!filter(name)) {
+      continue;
+    }
+    copy(join(cwd, name), join(to, name), { recursive: true, preserveSymlinks: true, force: true, errorOnExist: false });
+    copied.push(name);
+  }
+  return { to, copied };
 }
 
 /** Remove a parked tree, retried, and never fatal: the install already succeeded at this point. */
@@ -391,6 +441,96 @@ export async function reinstall(options = {}, hooks = {}) {
       if (result.parked && result.to) parked.push(result.to);
       return result;
     };
+    const npm = hooks.npm ?? "npm";
+    const npmCi = (at) => (hooks.runNpm ?? runNpm)({ cwd: at, npm, args: ["ci", ...options.npmArgs], ...(hooks.spawn ? { spawnImpl: hooks.spawn } : {}) });
+    const sweep = () => {
+      if (options.sweep) {
+        // `listParked` answers names; `parked` holds paths. `rmSync` with `force: true` shrugs at a path
+        // that does not exist, so feeding it bare names "succeeds" and leaves the real tree in the
+        // checkout forever - which is what a tree from an interrupted run used to do.
+        const leftovers = [...parked, ...listParked({ dir: cwd, ...(hooks.read ? { read: hooks.read } : {}) }).map((name) => join(cwd, name))];
+        const swept = [];
+        for (const path of new Set(leftovers)) {
+          const removed = removeParked({ path, ...(hooks.rm ? { remove: hooks.rm } : {}), onRetry: (error, attempt) => log(`removing ${path}, attempt ${String(attempt)}: ${String(error?.code ?? error)}`) });
+          swept.push(removed);
+          if (!removed.removed) log(`left ${path} in place (${removed.reason}); delete it when nothing is using it.`);
+        }
+        report.swept = swept;
+      } else {
+        report.parked = parked;
+        log(`parked trees kept (pass no --no-sweep to have them removed): ${parked.join(", ")}`);
+      }
+    };
+
+    if (!options.inPlace) {
+      // Build the new tree where nothing is running, then land it. A live Node process holds no fd on a
+      // module it already compiled and resolves a later `import()` against `node_modules/<pkg>` by path,
+      // so the install must never empty that path: staged, a running agent's lazy import meets its own
+      // tree for every second of the install, and the swap is two renames. A staging failure is also the
+      // safe shape - `node_modules` was never moved, so the checkout keeps working.
+      const staging = join(cwd, `${STAGING_PREFIX}${stamp}`);
+      const newTree = join(staging, "node_modules");
+      report.staged = { staging, inPlace: false };
+      try {
+        const stagedSource = stageSourceTree({ cwd, to: staging, ...(hooks.copy ? { copy: hooks.copy } : {}), ...(hooks.list ? { list: hooks.list } : {}) });
+        step("stage", { result: "ok", detail: `${String(stagedSource.copied.length)} source entries → ${staging}` });
+        let stagedInstall = await npmCi(staging);
+        if (stagedInstall.ok && !existsSync(join(newTree, ".package-lock.json"))) {
+          stagedInstall = { ok: false, code: null, error: "the staged install produced no node_modules/.package-lock.json" };
+        }
+        step("npm ci (staged)", { result: stagedInstall.ok ? "ok" : "failed", detail: stagedInstall.error ?? `exit ${String(stagedInstall.code)}` });
+        if (!stagedInstall.ok) {
+          report.ok = false;
+          report.blocked = `npm ci failed in the staging tree: ${String(stagedInstall.code ?? stagedInstall.error ?? "signal")}. This checkout's node_modules was never moved, so it still works; the staging copy is at ${staging} - read it, then delete it.`;
+          log(report.blocked);
+          return report;
+        }
+
+        const moved = park();
+        if (!moved.parked && !moved.absent) {
+          report.blocked = `node_modules could not be moved aside to land the staged tree (${moved.reason}). Nothing was deleted: the current tree is still in place and the new one is at ${newTree}.`;
+          return { ...report, ok: false };
+        }
+        step("swap", { result: "landed", detail: `${newTree} → ${nodeModules}`, attempts: moved.attempts, parked: moved.to ?? null });
+        const swap = hooks.swap ?? renameSync;
+        try {
+          swap(newTree, nodeModules);
+        } catch (error) {
+          const reason = String(error?.code ?? error?.message ?? error);
+          let restored = false;
+          if (moved.to) {
+            try {
+              swap(moved.to, nodeModules);
+              restored = true;
+            } catch {
+              restored = false;
+            }
+          }
+          report.ok = false;
+          report.blocked = `the staged tree could not be landed (${reason}); ${restored ? "the previous node_modules is back in place" : `the previous tree is parked at ${String(moved.to)}`}. Delete ${staging} when done.`;
+          return report;
+        }
+
+        removeParked({ path: staging, ...(hooks.rm ? { remove: hooks.rm } : {}), onRetry: (error, attempt) => log(`removing the staging copy, attempt ${String(attempt)}: ${String(error?.code ?? error)}`) });
+        report.ok = true;
+        report.staged = { staging, inPlace: false, landed: true };
+        sweep();
+        log(runtime.stopped
+          ? `installed. The runtime was stopped (--stop-runtime): \`npm run dev\` starts a runtime that boots from the new tree.`
+          : `${runtime.skipped && runtime.pid
+            ? `installed. The runtime kept running (pid ${String(runtime.pid)}) and kept serving the tree it booted from: the new tree was built in a staging copy and landed by rename, so no lazy import in a running agent met a missing path. \`npm run runtime:stop\` moves the daemon to the new tree when you want it there.`
+            : `installed. No runtime was running, so \`npm run dev\` starts one from the new tree.`}`);
+        return report;
+      } catch (error) {
+        const reason = String(error?.code ?? error?.message ?? error);
+        log(`staged install unavailable (${reason}); falling back to the in-place install (park, then \`npm ci\` here).`);
+        report.staged = { staging, inPlace: true, fellBack: true, reason };
+        rmSync(staging, { recursive: true, force: true });
+      }
+    }
+
+    // In-place: park `node_modules`, then `npm ci` in this checkout. This is the shape that leaves the
+    // path a live process resolves through missing for the length of the install, so it is opt-in.
     const first = park();
     if (!first.parked && !first.absent) {
       report.blocked = `node_modules could not be moved aside (${first.reason}). Stop the dev server, then plain \`npm ci\` will work too; the runtime needs no stop.`;
@@ -401,12 +541,11 @@ export async function reinstall(options = {}, hooks = {}) {
       ? `no node_modules here: a clean install.`
       : `node_modules parked at ${String(first.to)} (one atomic rename: no in-place teardown to race).`);
 
-    const npm = hooks.npm ?? "npm";
-    let install = await (hooks.runNpm ?? runNpm)({ cwd, npm, args: ["ci", ...options.npmArgs], ...(hooks.spawn ? { spawnImpl: hooks.spawn } : {}) });
+    let install = await npmCi(cwd);
     if (!install.ok && install.error && install.error.includes("ENOTEMPTY")) {
       const again = park();
       log(`npm reported ${String(install.error)}; parked again at ${String(again.to ?? "nothing")} and retrying.`);
-      install = await (hooks.runNpm ?? runNpm)({ cwd, npm, args: ["ci", ...options.npmArgs], ...(hooks.spawn ? { spawnImpl: hooks.spawn } : {}) });
+      install = await npmCi(cwd);
     }
     step("npm ci", { result: install.ok ? "ok" : "failed", detail: install.error ?? `exit ${String(install.code)}` });
     report.ok = install.ok;
@@ -415,22 +554,7 @@ export async function reinstall(options = {}, hooks = {}) {
       return { ...report, parked };
     }
 
-    if (options.sweep) {
-      // `listParked` answers names; `parked` holds paths. `rmSync` with `force: true` shrugs at a path
-      // that does not exist, so feeding it bare names "succeeds" and leaves the real tree in the
-      // checkout forever - which is what a tree from an interrupted run used to do.
-      const leftovers = [...parked, ...listParked({ dir: cwd, ...(hooks.read ? { read: hooks.read } : {}) }).map((name) => join(cwd, name))];
-      const swept = [];
-      for (const path of new Set(leftovers)) {
-        const removed = removeParked({ path, ...(hooks.rm ? { remove: hooks.rm } : {}), onRetry: (error, attempt) => log(`removing ${path}, attempt ${String(attempt)}: ${String(error?.code ?? error)}`) });
-        swept.push(removed);
-        if (!removed.removed) log(`left ${path} in place (${removed.reason}); delete it when nothing is using it.`);
-      }
-      report.swept = swept;
-    } else {
-      report.parked = parked;
-      log(`parked trees kept (pass no --no-sweep to have them removed): ${parked.join(", ")}`);
-    }
+    sweep();
 
     log(runtime.stopped
       ? `installed. The runtime was stopped (--stop-runtime): \`npm run dev\` starts a runtime that boots from the new tree.`
@@ -467,17 +591,27 @@ const HELP = `npm run ci:safe [-- <npm args>]
 
 Reinstall this checkout's dependencies from package-lock.json, in the state a working checkout is
 really in: the install lock, the runtime left running, a refusal to install under a live dev server,
-node_modules parked by one atomic rename (so npm never tears a live tree down in place), then npm ci,
-then the parked trees removed.
+\`npm ci\` in a staging copy of the source, the new tree landed by renames, then the parked trees
+removed.
 
 The Pi SDK runtime is NOT stopped by default. It is the daemon that serves the user's agents: it
 outlives every install, and nothing - not this script, not a web restart, not the runtime's own
 install guard - stops it. An install that rewrote the same content changes nothing for it; an install
 that really changed the tree is reported, and moving the daemon to the new tree is a user command.
 
+The install never runs inside the tree a live process is using. A running Node process holds no fd on a
+module it has already compiled and resolves a later \`import()\` against \`node_modules/<pkg>\` by path:
+build the new tree in a staging copy and land it with two renames, and every lazy import in a running
+agent keeps resolving in its own tree for the whole install. Park the old tree first and install in
+place and that path is missing for the length of the install - that is the shape behind --in-place.
+
   --stop-runtime  stop this checkout's runtime (its own graceful stop) so the next start boots from
                   the new tree. Without it the runtime keeps serving the tree it booted from.
   --stop-server   stop the dev server that is serving this checkout (SIGTERM) instead of refusing
+  --in-place      the old shape: park node_modules, then npm ci in this checkout. Only for a machine
+                  without room for a second tree (node_modules is ~1 GB here, a staged install peaks
+                  near three trees)
+  --staged        spell out the default
   --force         install even under a live server (its lazy requires will fail until it restarts)
   --no-sweep      keep the parked trees instead of deleting them
   --cwd <path>    the checkout to reinstall (default: this one)
@@ -490,8 +624,9 @@ npm passes arguments to this script only after a separator, and swallows a flag 
   npm run ci:safe -- --stop-server -- --no-audit
 
 As a fallback the flags are also read from npm's own record of a swallowed flag
-(npm_config_stop_runtime, npm_config_stop_server, npm_config_no_sweep, npm_config_cwd); --force is
-argv-only, because npm already owns \`force\`. The first line of a run prints the resolved options.
+(npm_config_stop_runtime, npm_config_stop_server, npm_config_no_sweep, npm_config_cwd,
+npm_config_in_place); --force is argv-only, because npm already owns \`force\`. The first line of a run
+prints the resolved options.
 `;
 
 // The CLI. Imported functions are what the tests drive; the process is what the user runs.

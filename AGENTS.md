@@ -51,7 +51,7 @@ Keep execution proportional to task size.
 
 - Create the requested branch from the exact requested base ref; record and verify the starting SHA before editing.
 - Never reset, clean, overwrite, or stage unrelated user changes. Stage only files this task changed; never use `git add -A` unless the entire working tree is known to be authored by this task.
-- Treat each Git worktree as an independent checkout: it needs its own install (`npm run ci:safe`, which parks that checkout's `node_modules` aside and leaves its Pi SDK runtime running; plain `npm ci` does neither), and the launchers say so in one line when `node_modules` is missing (never a `Cannot find module` loader stack). Dev servers in every checkout try port 30141 first and walk up to the first free port; set `PI_WEB_PORT` or pass `-p` / `-port` / `--port` (with a space: npm swallows the glued `-p30141`) to request a specific port, which is then used as asked and fails loudly when occupied.
+- Treat each Git worktree as an independent checkout: it needs its own install (`npm run ci:safe`, which builds the new tree in a staging copy and lands it by renames and leaves its Pi SDK runtime running; plain `npm ci` does neither), and the launchers say so in one line when `node_modules` is missing (never a `Cannot find module` loader stack). Dev servers in every checkout try port 30141 first and walk up to the first free port; set `PI_WEB_PORT` or pass `-p` / `-port` / `--port` (with a space: npm swallows the glued `-p30141`) to request a specific port, which is then used as asked and fails loudly when occupied.
 - Do not rebase or rewrite a shared branch. Never force-push a branch you did not create, and never push `main` / `master` directly.
 
 ### 6. Commit and push verified work
@@ -134,8 +134,9 @@ Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
   `approve --all`. **Reinstall with `npm run ci:safe`, not plain `npm ci`**: it takes a per-checkout
   install lock, **leaves this checkout's Pi SDK runtime running** (it is the user's daemon; `--stop-runtime`
   is the opt-in, and `--keep-runtime` is an accepted no-op), refuses to install under a dev server serving
-  this checkout (or stops it with `--stop-server`), and moves `node_modules` aside with one atomic `rename`
-  instead of deleting it in place. **Flags go after `--`** (`npm run ci:safe -- --stop-runtime`): npm 11
+  this checkout (or stops it with `--stop-server`), and builds the new tree in a staging copy
+  (`node_modules.staging-*`) and lands it with two renames, so the path a live process resolves lazy
+  `import()`s through is never empty; `--in-place` runs the old park-then-install shape. **Flags go after `--`** (`npm run ci:safe -- --stop-runtime`): npm 11
   parses a bare `--flag` as its own config — the user's transcript shows `npm warn Unknown cli config
   "--keep-runtime"` above a banner with no arguments — so the flag silently vanished and produced the
   opposite action. The script also reads npm's record of a swallowed flag (`npm_config_*`) and prints the
@@ -143,9 +144,13 @@ Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
   with `ENOTEMPTY: directory not empty, rmdir node_modules/<pkg>` when anything re-creates an entry in a
   directory its parallel teardown just emptied (a live server, a second npm, an MCP `npm exec` — which is
   why repeating it seconds later succeeds), and it deletes the dependencies under a live runtime, which
-  then keeps answering `/health` from memory while every lazy `import()` fails — the park plus the install
-  fingerprint is the answer: the runtime keeps running on the tree it booted from and reports that the
-  tree moved. A first `npm run dev` from this shell also hits the `__NEXT_PRIVATE_*` trap above.
+  then keeps answering `/health` from memory while every lazy `import()` fails — measured with the real
+  thing: `npm run dev`, one prompt, five subagents, `npm run ci:safe` twice, and four subagent runs died on
+  `Cannot find module …/pi-ai/dist/api/openai-completions.js`. Parking the old tree first did **not** fix
+  that: a live Node process holds no fd on a module it has already compiled and resolves its next
+  `import()` against `node_modules/<pkg>` by path, and the park removes that path for the length of the
+  install. The staged install plus the install fingerprint is the answer: the runtime keeps running on the
+  tree it booted from, keeps resolving it, and reports that the tree moved. A first `npm run dev` from this shell also hits the `__NEXT_PRIVATE_*` trap above.
 - A worktree's `node_modules` can lag the lockfile (created before an SDK bump), which
   fails tests that pin newer SDK behaviour. `npm run check:deps` (the `pretest` step)
   names the mismatched packages; `npm ci` fixes it.

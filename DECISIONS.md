@@ -3081,3 +3081,33 @@ pure layer already carries the direction, and `bridge.ts` must not import Monaco
   and this hook re-runs on every folder switch, so it is exactly the code that drops in-flight
   requests. The tail catch does not report — a render failure is the shell's error surface to
   speak through, not a branch chip's.
+
+---
+
+# Follow-up: the install is a deployment while a daemon is running
+
+- **`npm ci` builds a staging tree and lands it; it no longer runs inside `node_modules`.** A live Node
+  process holds no fd on a module it has already compiled and resolves its next `import()` against
+  `node_modules/<pkg>` **by path**. The first pass parked the old tree aside, which removed that path for
+  the length of the install: measured, `--in-place` left the user's exact lazy-import path unresolvable
+  for 18 s (57 of 218 probes, `ERR_MODULE_NOT_FOUND`), which is four dead subagent runs; staged, the same
+  probe answered 1201 times across a 33 s install with 0 failures. The install is therefore a deployment:
+  `npm ci` in `node_modules.staging-<stamp>`, then two `rename`s — old tree out, new tree in. The outage
+  window is the gap between two syscalls, not a minute of npm.
+- **A staging failure never costs the checkout its tree.** The old shape parked first, so a failed install
+  left the checkout with no dependencies at all; staged, nothing is moved until the new tree is complete
+  (npm's own `node_modules/.package-lock.json` in the staging copy is the completeness marker), the copy
+  is kept and named for reading, and a swap that cannot land renames the previous tree back. A staging
+  failure is **not** retried in place: an in-place retry is the window that kills a live process.
+- **`--in-place` keeps the old shape, and `--staged` spells out the default.** The staging copy costs a
+  second `node_modules` (~1 GB here, 42 GB free, peak near three trees during the swap); a machine
+  without that room opts into in-place knowingly, with the flag printed in the run's first line. The
+  staging copy is the **source**, not just `package.json`, because `postinstall` runs
+  `node bin/prepare-terminal.js`, which resolves `node-pty` relative to itself — 36 MB, copied in well
+  under a second, `node_modules`/`.git`/`.next*`/parked/staging skipped.
+- **The install fingerprint keeps its classification role, and the swap does not fake drift.** Landing a
+  new tree replaces the receipt's inode with identical bytes, which is `severity: "none"`: the daemon
+  logged `install tree rewritten with identical content: staying` after both installs, and drifted
+  (reported, still serving) only when the bytes move. Drift stays a report and never a gate — the
+  accepted trade from the first pass is unchanged: a daemon that lazily imports a package whose version
+  moved loads the new version inside an old process.

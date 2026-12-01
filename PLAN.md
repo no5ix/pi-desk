@@ -305,3 +305,38 @@ session suites, and anything the runtime owns.
 `components/fork-extractions.test.mjs` (the task was killed mid-run). The `runtime/*` suites spawn real
 runtime processes, so AC3's end-to-end proof and the `bin/runtime.mjs` socket-parity path are
 unexecuted; the same rules are pinned by the endpoint suite, which does run.
+
+---
+
+# Follow-up on this branch: an install must not interrupt a running agent
+
+Inherited from the task above (same branch, same area). The first pass stopped `npm ci` from killing the
+daemon. The user then measured what it left behind: `npm run dev`, one prompt, five subagents, Ctrl-C,
+`npm run ci:safe` twice, `npm run dev` — the main agent and **one** subagent were still running, and the
+other four subagent runs had died with
+
+```
+Error: Cannot find module '/Users/…/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js'
+imported from /Users/…/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.lazy.js
+```
+
+**The park was the hole.** A live Node process holds no fd on a module it has already compiled, and it
+resolves a later `import()` against `node_modules/<pkg>` **by path**. Park `node_modules` first and that
+path does not exist for the whole install — every lazy load in the window fails, and it fails with a
+path that exists again the moment npm finishes. "The runtime keeps running" was true and not enough: the
+runs inside it were dying.
+
+## Acceptance
+
+1. `npm run ci:safe` (the default) never empties `node_modules` while the install runs: `npm ci` builds
+   the tree in a staging copy of the source (`node_modules.staging-<stamp>`, a sibling so `rename` is
+   cheap) and it is landed by two renames.
+2. A lazy import in a live process resolves through `node_modules/<pkg>` for the whole install, measured
+   on the user's exact module path across a real install — not argued from the code.
+3. A staging install that fails leaves this checkout's `node_modules` exactly as it was (nothing was
+   moved) and names the staging copy; a swap that cannot land puts the previous tree back.
+4. `--in-place` keeps the old park-then-install shape for a machine without room for a second tree
+   (`node_modules` is ~1 GB here), and keeps its `ENOTEMPTY` retry and its sweep.
+5. The runtime is left running by default, as before; the fingerprint still classifies the landed tree
+   (`severity: "none"` when the lockfile did not change).
+6. Focused suites green; `docs/agents/runtime.md` and `AGENTS.md` describe the staged shape.

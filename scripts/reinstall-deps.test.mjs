@@ -9,7 +9,12 @@
 //     is the proof of the shape: the same command 6 s later, clean.
 //   - The same command, run in a checkout whose dev server and Pi SDK runtime are live, deletes the
 //     dependencies under both. The runtime half is fixed in `runtime/main.ts` and `bin/runtime.mjs`;
-//     this script is the half that stops arranging the situation: lock, stop, park, install, sweep.
+//     this script is the half that stops arranging the situation: lock, leave the runtime alone, build
+//     the new tree in a staging copy, land it by renames, sweep. Parking the old tree *before* the
+//     install - the shape now behind `--in-place` - is what a real run measured as broken: four
+//     subagent runs died on `Cannot find module .../pi-ai/dist/api/openai-completions.js`, because a
+//     live Node process holds no fd on a module it already compiled and resolves its next `import()`
+//     against `node_modules/<pkg>` by path, and that path was gone for the length of the install.
 //
 // What is pinned here is the order and the refusals. The install is injected: this suite must not
 // reach the network, and the point is the sequence around npm, not npm.
@@ -29,7 +34,10 @@ import {
   parkTree,
   reinstall,
   removeParked,
+  stageSourceTree,
+  stagedInstallSourceEntries,
   stopRuntimeForCheckout,
+  STAGING_PREFIX,
 } from "./reinstall-deps.mjs";
 
 function checkoutWithTree() {
@@ -38,6 +46,10 @@ function checkoutWithTree() {
   writeFileSync(join(dir, "node_modules/next/dist/next.js"), "the old tree");
   writeFileSync(join(dir, "node_modules/.package-lock.json"), "{}");
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "pi-web", version: "0.15.0" }));
+  mkdirSync(join(dir, "scripts"), { recursive: true });
+  writeFileSync(join(dir, "scripts/check-installed-deps.mjs"), "// the pretest entry\n");
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  writeFileSync(join(dir, "bin/prepare-terminal.js"), "// the postinstall entry\n");
   return dir;
 }
 
@@ -48,7 +60,7 @@ function stateDir() {
 /** A clean, hermetic `reinstall`: no npm, no lsof, no runtime, no signals. */
 function harness(dir, { processes = [], npmFails = [], isAlive = () => false, kill = () => undefined } = {}) {
   const agentDir = stateDir();
-  const calls = { npm: [], killed: [], log: [] };
+  const calls = { npm: [], npmCwd: [], killed: [], log: [] };
   const options = parseArgs([], {});
   options.cwd = dir;
   const hooks = {
@@ -61,6 +73,7 @@ function harness(dir, { processes = [], npmFails = [], isAlive = () => false, ki
     sleep: async () => undefined,
     runNpm: async ({ cwd, args }) => {
       calls.npm.push(args);
+      calls.npmCwd.push(cwd);
       const failure = npmFails.shift();
       if (failure) {
         // The shape of a failed `npm ci`: it wrote part of the tree, then lost the race. The next
@@ -111,9 +124,13 @@ test("--stop-server stops that server, and the install goes ahead", async () => 
   }
 });
 
-test("node_modules is parked by one rename, so npm never tears a live tree down in place", async () => {
+test("--in-place parks node_modules, so npm never tears a live tree down in place", async () => {
+  // The old install shape, kept behind a flag. It is what the user measured: park first means
+  // `node_modules/<pkg>` does not exist for the length of the install, and a live runtime's next lazy
+  // `import()` fails there. The default (the next test) never empties that path.
   const dir = checkoutWithTree();
   const { calls, options, hooks } = harness(dir);
+  options.inPlace = true;
   try {
     const report = await reinstall(options, hooks);
     assert.equal(report.ok, true);
@@ -121,14 +138,134 @@ test("node_modules is parked by one rename, so npm never tears a live tree down 
     assert.equal(park.result, "moved");
     assert.match(park.detail, /node_modules\.trash-\d{8}T\d{6}-\d+$/, "the parked name is timestamped and pid-tagged");
     assert.match(calls.log.join("\n"), /one atomic rename/, "the log says why");
+    assert.equal(calls.npmCwd[0], dir, "npm ran in this checkout, with node_modules parked aside");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("an install that reports ENOTEMPTY is parked and retried once", async () => {
+test("the default builds the new tree in a staging copy and lands it by renames", async () => {
+  // The reason is a measured outage: `npm run dev`, one prompt, five subagents, `npm run ci:safe` twice,
+  // and four subagent runs died on `Cannot find module .../pi-ai/dist/api/openai-completions.js` - a
+  // path the park had removed for the length of the install. Staged, a live process resolves its lazy
+  // imports in its own tree the whole time, and the swap is two renames.
+  const dir = checkoutWithTree();
+  const { calls, options, hooks } = harness(dir);
+  try {
+    const report = await reinstall(options, hooks);
+    assert.equal(report.ok, true, `the install completed: ${report.blocked ?? ""}`);
+    assert.ok(calls.npmCwd[0].startsWith(join(dir, STAGING_PREFIX)), `npm ran in a staging copy, not in the checkout: ${calls.npmCwd[0]}`);
+    assert.equal(report.steps.find((step) => step.name === "npm ci"), undefined, "there is no in-place install step");
+    assert.equal(report.steps.find((step) => step.name === "npm ci (staged)").result, "ok");
+    assert.equal(report.steps.find((step) => step.name === "swap").result, "landed");
+    assert.equal(readFileSync(join(dir, "node_modules/.package-lock.json"), "utf8"), "{\"lockfileVersion\":3}", "node_modules is the tree npm built in staging");
+    assert.throws(() => statSync(join(dir, "node_modules/next/dist/next.js")), { code: "ENOENT" }, "the old tree is no longer at node_modules");
+    assert.deepEqual(listParked({ dir }), [], "the old tree was swept");
+    assert.deepEqual(readdirSync(dir).filter((n) => n.startsWith(STAGING_PREFIX)), [], "the staging copy is gone");
+    assert.ok(statSync(join(dir, "bin/prepare-terminal.js")), "the checkout's own source is untouched by the copy");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the swap is two renames with no install between them", async () => {
+  const dir = checkoutWithTree();
+  const { calls, options, hooks } = harness(dir);
+  const order = [];
+  hooks.rename = (from, to) => {
+    order.push({ at: "park", from, to });
+    renameSync(from, to);
+  };
+  hooks.swap = (from, to) => {
+    order.push({ at: "swap", from, to });
+    renameSync(from, to);
+  };
+  try {
+    const report = await reinstall(options, hooks);
+    assert.equal(report.ok, true, `the install completed: ${report.blocked ?? ""}`);
+    assert.deepEqual(order.map((entry) => entry.at), ["park", "swap"], "the old tree goes out and the new one lands, back to back");
+    assert.equal(order[0].from, join(dir, "node_modules"), "the park moves the checkout's tree");
+    assert.match(order[0].to, /node_modules\.trash-\d{8}T\d{6}-\d+$/, "out, to a parked name");
+    assert.equal(order[1].to, join(dir, "node_modules"), "the staged tree lands at node_modules");
+    assert.ok(order[1].from.startsWith(join(dir, STAGING_PREFIX)), `from the staging copy: ${order[1].from}`);
+    assert.equal(calls.npm.length, 1, "npm ran once");
+    assert.ok(calls.npmCwd[0].startsWith(join(dir, STAGING_PREFIX)), `and inside the staging copy: ${calls.npmCwd[0]}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a staging install that fails leaves this checkout's node_modules exactly as it was", async () => {
+  // The safe shape of a failure. The in-place path had already parked the tree, so a failed install
+  // left the checkout with no dependencies at all; staged, the tree is never moved until the new one
+  // is known to be complete.
   const dir = checkoutWithTree();
   const { calls, options, hooks } = harness(dir, { npmFails: ["ENOTEMPTY: directory not empty, rmdir node_modules/typebox"] });
+  try {
+    const report = await reinstall(options, hooks);
+    assert.equal(report.ok, false);
+    assert.match(report.blocked, /node_modules was never moved/, "the message says the checkout still works");
+    assert.equal(readFileSync(join(dir, "node_modules/next/dist/next.js"), "utf8"), "the old tree", "the tree is intact");
+    assert.deepEqual(listParked({ dir }), [], "nothing was parked, so there is nothing to sweep");
+    assert.equal(calls.npm.length, 1, "a staging failure is reported, not retried in place under a live process");
+    assert.equal(readdirSync(dir).filter((n) => n.startsWith(STAGING_PREFIX)).length, 1, "the staging copy is kept to read, and named in the message");
+    assert.match(report.blocked, new RegExp(`${STAGING_PREFIX}`));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a swap that cannot land puts the previous tree back at node_modules", async () => {
+  const dir = checkoutWithTree();
+  const { options, hooks } = harness(dir);
+  hooks.swap = (from, to) => {
+    if (to === join(dir, "node_modules") && from.startsWith(join(dir, STAGING_PREFIX))) {
+      const error = new Error("renaming across devices is not permitted");
+      error.code = "EXDEV";
+      throw error;
+    }
+    renameSync(from, to);
+  };
+  try {
+    const report = await reinstall(options, hooks);
+    assert.equal(report.ok, false);
+    assert.match(report.blocked, /the staged tree could not be landed \(EXDEV\)/);
+    assert.match(report.blocked, /the previous node_modules is back in place/, "the checkout is left serving its old tree");
+    assert.equal(readFileSync(join(dir, "node_modules/next/dist/next.js"), "utf8"), "the old tree");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the staging copy carries the source the lifecycle scripts read, and none of the trees", () => {
+  // `postinstall` runs `node bin/prepare-terminal.js`, which resolves `node-pty` relative to itself, so
+  // a staging dir holding only package.json fails the install; and copying node_modules triples work.
+  const skip = ["node_modules", "node_modules.trash-20260101T000000-1", `${STAGING_PREFIX}20260101T000000-1`, ".git", ".next", ".next-desktop"];
+  assert.deepEqual(skip.filter(stagedInstallSourceEntries), [], "the trees are never copied");
+  const keep = ["package.json", "package-lock.json", "bin", "scripts", "app", "lib", ".pi", ".npmrc", "next.config.ts"];
+  assert.deepEqual(keep.filter(stagedInstallSourceEntries), keep, "the source is copied");
+
+  const dir = mkdtempSync(join(tmpdir(), "pi-ci-safe-stage-src-"));
+  writeFileSync(join(dir, "package.json"), "{}");
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  writeFileSync(join(dir, "bin/prepare-terminal.js"), "// postinstall\n");
+  mkdirSync(join(dir, "node_modules/next"), { recursive: true });
+  writeFileSync(join(dir, "node_modules/next/package.json"), "{}");
+  const to = join(dir, STAGING_PREFIX + "probe");
+  try {
+    const staged = stageSourceTree({ cwd: dir, to });
+    assert.deepEqual(staged.copied.sort(), ["bin", "package.json"]);
+    assert.equal(readFileSync(join(to, "bin/prepare-terminal.js"), "utf8").includes("postinstall"), true, "the lifecycle script is where npm will look for it");
+    assert.equal(readdirSync(to).includes("node_modules"), false, "the tree is not copied");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--in-place: an install that reports ENOTEMPTY is parked and retried once", async () => {
+  const dir = checkoutWithTree();
+  const { calls, options, hooks } = harness(dir, { npmFails: ["ENOTEMPTY: directory not empty, rmdir node_modules/typebox"] });
+  options.inPlace = true;
   try {
     const report = await reinstall(options, hooks);
     assert.equal(calls.npm.length, 2, "the install ran twice");
@@ -140,9 +277,10 @@ test("an install that reports ENOTEMPTY is parked and retried once", async () =>
   }
 });
 
-test("a failed install leaves the parked trees where the user can see them", async () => {
+test("--in-place: a failed install leaves the parked trees where the user can see them", async () => {
   const dir = checkoutWithTree();
   const { options, hooks } = harness(dir, { npmFails: ["ENOTEMPTY: directory not empty", "EPERM: operation not permitted"] });
+  options.inPlace = true;
   try {
     const report = await reinstall(options, hooks);
     assert.equal(report.ok, false);
@@ -190,8 +328,8 @@ test("a checkout with no node_modules at all installs cleanly (a fresh worktree)
   try {
     const report = await reinstall(options, hooks);
     assert.equal(report.ok, true);
-    assert.equal(report.steps.find((step) => step.name === "park").result, "absent");
-    assert.ok(statSync(join(dir, "node_modules/next/package.json")));
+    assert.equal(report.steps.find((step) => step.name === "swap").parked, null, "there was no old tree to park");
+    assert.ok(statSync(join(dir, "node_modules/next/package.json")), "the fresh tree is in place");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -283,6 +421,14 @@ test("--keeps the flags honest: --stop-runtime, --stop-server, --force, --no-swe
   const legacy = parseArgs(["--keep-runtime"], {});
   assert.equal(legacy.keepRuntimeFlag, true);
   assert.equal(legacy.stopRuntime, false, "--keep-runtime is the default now, so it cannot stop anything");
+
+  // The install shape. Staged is the default because a live runtime resolves its lazy imports through
+  // `node_modules/<pkg>`; in-place is the opt-out for a machine without room for a second tree.
+  assert.equal(parseArgs([], {}).inPlace, false, "the default install is staged");
+  assert.equal(parseArgs(["--in-place"], {}).inPlace, true);
+  assert.equal(parseArgs(["--staged"], {}).inPlace, false, "the default can be spelled out");
+  assert.match(formatOptions(parseArgs(["--in-place"], {})), /install=in-place \(--in-place\)/);
+  assert.match(formatOptions(parseArgs([], {})), /install=staged/, "the first line says which shape is running");
 });
 
 test("npm 11 swallows a flag written without `--`; the script reads npm's own record of it", () => {
@@ -301,6 +447,10 @@ test("npm 11 swallows a flag written without `--`; the script reads npm's own re
 
   const argvWins = parseArgs(["--no-sweep"], { npm_config_no_sweep: "false" });
   assert.equal(argvWins.sweep, false, "an explicit argv flag beats npm's record");
+  assert.equal(parseArgs([], { npm_config_in_place: "true" }).inPlace, true, "npm's record of --in-place picks the install shape");
+  assert.equal(parseArgs(["--staged"], { npm_config_in_place: "true" }).inPlace, false, "and an explicit --staged beats it");
+  assert.match(formatOptions(parseArgs([], { npm_config_in_place: "true" })), /install=in-place \(--in-place\) \[from npm_config_in_place\]/);
+  assert.equal(parseArgs([], { npm_config_staged: "true" }).inPlace, false);
   assert.equal(parseArgs([], { npm_config_force: "true" }).force, false, "npm owns `force`; this script's --force is argv-only");
   assert.equal(parseArgs([], {}).stopRuntime, false, "an empty env changes nothing");
 });
@@ -376,9 +526,9 @@ test("the parked tree is named `node_modules.trash-…`, so a later run can find
   try {
     const report = await reinstall(options, hooks);
     assert.equal(report.ok, true);
-    const park = report.steps.find((step) => step.name === "park");
-    assert.match(park.detail, /node_modules\.trash-\d{8}T\d{6}-\d+$/);
-    assert.ok(!park.detail.includes("node_modules.node_modules"), `the name is not doubled: ${park.detail}`);
+    const swap = report.steps.find((step) => step.name === "swap");
+    assert.match(swap.parked, /node_modules\.trash-\d{8}T\d{6}-\d+$/);
+    assert.ok(!swap.parked.includes("node_modules.node_modules"), `the name is not doubled: ${swap.parked}`);
     assert.deepEqual(listParked({ dir }), [], "this run's tree and the interrupted run's leftover are both swept");
   } finally {
     rmSync(dir, { recursive: true, force: true });

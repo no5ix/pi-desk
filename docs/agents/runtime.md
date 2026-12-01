@@ -163,21 +163,34 @@ when a human repeats it six seconds later. `ci:safe`:
   must never again mean "stop my daemon";
 - refuses to install under a dev server serving that checkout (`lsof` answers which processes have the
   directory as their cwd; `--stop-server` says stop it);
-- parks `node_modules` with one atomic `rename` to a sibling named `node_modules.trash-<stamp>`, so npm
-  never tears a live tree down in place and a process still resolving paths keeps its tree. The name is
-  the prefix and nothing more: an earlier shape produced `node_modules.node_modules.trash-…`, and
-  because `rmSync … force: true` shrugs at a path that does not exist, sweeping a *bare name* from
-  `listParked` silently "succeeded" — a tree left by an interrupted run stayed in the checkout forever;
-- installs, retries once on `ENOTEMPTY`, and sweeps the parked trees, where a busy directory cannot
-  fail the install.
+- **builds the new tree in a staging copy** (`node_modules.staging-<stamp>`, a sibling of
+  `node_modules` so the `rename` that lands it is cheap) and runs `npm ci` **there**, then lands it: one
+  `rename` moves the old tree to `node_modules.trash-<stamp>` and the next moves the new one into
+  `node_modules`. The install never runs inside the tree a live process is resolving through. This is
+  the fix for the outage the park left behind, measured with a real run: `npm run dev`, one prompt, five
+  subagents, `npm run ci:safe` twice — four subagent runs died on `Cannot find module
+  …/pi-ai/dist/api/openai-completions.js`, a path the park had removed for the length of the install,
+  because a live Node process holds no fd on a module it has already compiled and resolves its next
+  `import()` against `node_modules/<pkg>` **by path**. The staging copy carries the source (36 MB here,
+  under a second; `node_modules`, `.git`, `.next*` and the parked/staging siblings are skipped) because
+  `postinstall` runs `node bin/prepare-terminal.js`, which resolves `node-pty` relative to itself. A
+  staging install that fails leaves this checkout's `node_modules` exactly as it was — nothing was moved
+  — and names the staging copy so the user can read it;
+- `--in-place` runs the old shape (park `node_modules`, then `npm ci` here, retried once on `ENOTEMPTY`),
+  for a machine without room for a second tree. The parked name is the prefix and nothing more: an
+  earlier shape produced `node_modules.node_modules.trash-…`, and because `rmSync … force: true` shrugs
+  at a path that does not exist, sweeping a *bare name* from `listParked` silently "succeeded" — a tree
+  left by an interrupted run stayed in the checkout forever;
+- sweeps the parked trees, where a busy directory cannot fail the install.
 
 **Flags go after `--`.** npm 11 parses a flag written without the separator as its own config: the
 user's transcript shows `npm warn Unknown cli config "--keep-runtime"` above a banner of
 `node scripts/reinstall-deps.mjs` with nothing after it — the script ran flag-less, and the flag that
 meant "keep" produced a stop. So `npm run ci:safe -- --stop-runtime`. As a backstop the flags are also
 read from npm's record of a swallowed flag (`npm_config_stop_runtime`, `npm_config_stop_server`,
-`npm_config_no_sweep`, `npm_config_cwd`), `--force` is argv-only because npm owns `force`, and the run's
-first line prints the resolved options so a lost flag is visible in the output.
+`npm_config_no_sweep`, `npm_config_cwd`, `npm_config_in_place`), `--force` is argv-only because npm owns
+`force`, and the run's first line prints the resolved options — including the install shape — so a lost
+flag is visible in the output.
 
 ## The shape of an answer: JSON, and flat where depth is the data
 
@@ -339,10 +352,13 @@ and the guard, which reports a confirmed change once per tree, adopts an identic
 armed, and has no power to end a process), `runtime/runtime-install-guard.test.mjs` (the host's
 boundary: reads and mutating calls both answered through a drift, `/health` and `/status` telling the
 truth, `runtime_shutting_down` reserved for a shutdown), and
-`scripts/reinstall-deps.test.mjs` (the lock, the refusals, the park name and the sweep of a previous
-run's tree, the `ENOTEMPTY` retry, the runtime left running by default, `--stop-runtime` asked once by
-name, and npm's swallowed flags read from `npm_config_*` —
-the install itself is injected, so the suite reaches no network),
+`scripts/reinstall-deps.test.mjs` (the lock, the refusals, the staged install and the two renames that
+land it with no install between them, a staging failure that leaves this checkout's `node_modules`
+untouched, a swap that cannot land and puts the previous tree back, the source the lifecycle scripts
+need and the trees the copy skips, the parked name and the sweep of a previous run's tree, the
+`--in-place` `ENOTEMPTY` retry, the runtime left running by default, `--stop-runtime` asked once by name,
+and npm's swallowed flags read from `npm_config_*` — the install itself is injected, so the suite reaches
+no network),
 `lib/runtime-architecture.test.mjs` (ownership, the
 one registry, local-only, no abort on disconnect, the UI states), `runtime/events.test.mjs`
 (the numbering, the window, the gap), `runtime/process.test.mjs` (a real runtime process: health,

@@ -4716,3 +4716,54 @@ a base run in a real checkout, where the server boots.
 - A picked file writing back in Safari and Firefox — those browsers give the app bytes and a name
   and no handle, so the code path is the read-only one, and the read-only label is what the E2E
   asserts.
+
+---
+
+# Follow-up: the staged install (the park was the hole)
+
+## Implemented
+
+`scripts/reinstall-deps.mjs`:
+- `STAGING_PREFIX`, `stagedInstallSourceEntries`, `stageSourceTree` — copy the source (36 MB here;
+  `node_modules`, `.git`, `.next*` and the parked/staging siblings are skipped) into
+  `node_modules.staging-<stamp>`, a sibling so `rename` is cheap. The source, not just `package.json`,
+  because `postinstall` runs `node bin/prepare-terminal.js`, which resolves `node-pty` relative to itself.
+- `npm ci` runs **in the staging copy**; the tree lands by two `rename`s — old → `node_modules.trash-<stamp>`,
+  staged `node_modules` → `node_modules`. The path a live process resolves lazy `import()`s through is
+  never empty for more than the gap between two syscalls.
+- A staging install that fails never moves this checkout's tree and names the copy to read; a swap that
+  cannot land puts the previous tree back at `node_modules`. A staging failure is **not** retried in
+  place: an in-place retry is exactly the window that kills a live process's lazy import.
+- `--in-place` runs the old park-then-install shape (its `ENOTEMPTY` retry and sweep kept), `--staged`
+  spells out the default, both are read from npm's `npm_config_*` record, and the run's first line prints
+  the shape.
+
+## Measured, with the runtime live (pid 45385) and the probe resolving the user's exact path
+
+`node_modules/@earendil-works/pi-ai/dist/api/openai-completions.lazy.js`, imported in a **fresh process**
+every 150 ms — the resolution a live daemon performs, with nothing cached.
+
+- **staged `npm run ci:safe`**: install 19:03:08.182Z → 19:03:41.508Z (33 s; `added 841 packages … in 17s`).
+  Probe window 19:01:03Z → 19:04:55Z, **1201 samples, 0 failures**.
+- The runtime stayed pid 45385 the whole time, `status` healthy, and its log says exactly what the design
+  promises: `install tree rewritten with identical content: staying. receipt inode 90853162 … sha256
+  7074e6c4d603 → receipt inode 90973662 … sha256 7074e6c4d603` — the landed tree is a **new inode with
+  identical bytes**, so `severity: "none"`: no drift sentence, no stop, no gate.
+- After: `node_modules` is the new tree; no `node_modules.staging-*` and no `node_modules.trash-*` left
+  in the checkout.
+- **contrast, `--in-place` (the shape the user hit, same probe):** install 19:05:42.354Z → 19:06:40.245Z
+  (58 s). **57 of 218 samples inside the window failed with `ERR_MODULE_NOT_FOUND`**, from 19:05:51.584Z
+  to 19:06:09.580Z — an 18-second hole in which that exact path did not resolve. Every lazy import that
+  lands in it dies, which is exactly four dead subagents and one lucky one.
+- The runtime survived both installs: pid 45385, `sessions 0 running`, and after the in-place one its log
+  repeats `install tree rewritten with identical content: staying … sha256 7074e6c4d603`. So the daemon
+  and the fingerprint both behave; the failure was purely the **path window**, and only the staged shape
+  closes it.
+
+## Focused suites
+
+`scripts/reinstall-deps.test.mjs` 22/22 (the staged land, the two renames with no install between them,
+a staging failure that leaves `node_modules` untouched, a swap that restores the previous tree, the copy
+filter, and the `--in-place` tests that keep the old contract);
+`runtime/runtime-ownership.test.mjs` + `runtime/runtime-install-guard.test.mjs` +
+`lib/runtime-install-stamp.test.mjs` 25/25; eslint clean on the changed files.
