@@ -14,6 +14,7 @@ const { parseMarkdownHeadings } = await jiti.import("../lib/markdown.ts");
 
 const read = (rel) => readFile(new URL(`../${rel}`, import.meta.url), "utf8");
 const viewer = await read("components/FileViewer.tsx");
+const panelWorkspace = await read("hooks/usePanelWorkspace.ts");
 const css = await read("app/native-theme.css");
 const en = await read("lib/i18n/messages/en.ts");
 const cn = await read("lib/i18n/messages/zh-CN.ts");
@@ -107,8 +108,21 @@ await test("the bar opens from the toolbar's corner, and closes from its own", (
   // outline is a lookup, not the reading. The toolbar's corner is the way in, and it
   // wears the state. (Inside the column, a heading's children start expanded: the
   // outline's job is to show the document's shape, and that is the assertion above.)
-  assert.match(viewer, /const \[tocOpen, setTocOpen\] = useState\(false\);/, "the outline starts closed");
-  assert.match(viewer, /onClick=\{\(\) => setTocOpen\(\(open\) => !open\)\}/, "and one click opens it");
+  assert.match(viewer, /const \[tocOpen, setTocOpen\] = useState\(initialTocOpen\);/, "the outline starts closed");
+  assert.match(viewer, /onClick=\{toggleTocOpen\}/, "and one click opens it");
+  // The column is the reader's, and the tab is what remembers it. The viewer
+  // unmounts when the strip moves to another tab, so an open outline that lived
+  // only in the component closed itself on a tab switch and on a reload — the
+  // reader came back to a document whose contents had gone away. It rides the tab's
+  // viewer record, exactly as word wrap and the scroll do.
+  assert.match(viewer, /const initialTocOpen = initialState\?\.tocOpen === true;/, "the tab's record decides what reopens");
+  assert.match(viewer, /viewerStateRef\.current\.tocOpen = next;\s*\n\s*setTocOpen\(next\);\s*\n\s*reportViewerState\(\);/,
+    "the toggle writes the record's mirror and reports it, as the wrap toggle does");
+  assert.match(viewer, /tocOpen: initialTocOpen,/, "the record seeds the mirror the report sends");
+  assert.match(panelWorkspace, /tocOpen: tab\.viewerState\?\.tocOpen,/, "the panel's record carries the column");
+  assert.match(panelWorkspace, /tocOpen: tab\.tocOpen \?\? false,/, "and a reload reopens it");
+  assert.match(css, /--segment-seam: var\(--separator\);/, "the light strip's seam is the row's own hairline ink");
+  assert.match(css, /--segment-seam: rgba\(0, 0, 0, 0\.55\);/, "the dark strip keeps its deep groove");
   assert.match(css, /\.file-toc-row\.is-level-2 \{ padding-left: 20px; \}/, "the tree is read as an indent, not a list");
 });
 

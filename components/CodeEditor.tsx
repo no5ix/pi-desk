@@ -10,9 +10,13 @@ import {
 } from "react";
 import {
   AYU_MONOKAI_NAME,
+  AYU_MONOKAI_LIGHT_NAME,
   ayuMonokaiMonacoColors,
   ayuMonokaiMonacoRules,
+  ayuMonokaiLightMonacoColors,
+  ayuMonokaiLightMonacoRules,
 } from "@/lib/editor/ayu-monokai";
+import { useTheme } from "@/hooks/useTheme";
 import { completeWords, collectDocumentWords, prefixAtCaret } from "@/lib/editor/word-completions";
 import { markdownHeadingLevelsOfText } from "@/lib/editor/markdown-headings";
 import { useI18n } from "@/hooks/useI18n";
@@ -64,6 +68,23 @@ const VIEW_STATE_WRITE_DELAY_MS = 100;
  * id this app registers it under.
  */
 export const EDITOR_THEME = "ayu-monokai";
+/**
+ * The same palette on paper: the light theme's token rules and surface are the
+ * `--code-*` / `--editor-*` tokens of `app/native-theme.css`'s light block, so a
+ * file open in `Edit` wears the colours its `Source` tab already paints — one file,
+ * one reader, one ink. Generated beside the dark theme, in the same run.
+ */
+export const EDITOR_THEME_LIGHT = "ayu-monokai-light";
+/**
+ * Which palette the `Edit` panel wears, for the app's theme.
+ *
+ * The app's theme is the answer: a light page with a dark editor card is the one
+ * surface in the app that does not follow it, and it is the surface the reader
+ * looks at longest.
+ */
+export function editorThemeIdFor(appTheme: "light" | "dark"): string {
+  return appTheme === "dark" ? EDITOR_THEME : EDITOR_THEME_LIGHT;
+}
 
 /**
  * Open **Monaco's own** Find and Replace widget over this editor.
@@ -451,6 +472,19 @@ function loadMonaco(language: string): Promise<MonacoModule> {
         })),
         colors: ayuMonokaiMonacoColors as Record<string, string>,
       });
+      // The paper theme, registered beside it. The base is Monaco's own light
+      // theme, so the keys the palette does not name (a widget's shadow, a focus
+      // ring, the minimap) are light defaults and never the dark ones.
+      monaco.editor.defineTheme(EDITOR_THEME_LIGHT, {
+        base: "vs",
+        inherit: true,
+        rules: ayuMonokaiLightMonacoRules.map((rule) => ({
+          token: rule.token,
+          foreground: rule.foreground.replace("#", ""),
+          ...(rule.fontStyle ? { fontStyle: rule.fontStyle } : {}),
+        })),
+        colors: ayuMonokaiLightMonacoColors as Record<string, string>,
+      });
       registerWordCompletion(monaco);
     }
     return monaco;
@@ -672,6 +706,15 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const editorShellRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<import("monaco-editor/esm/vs/editor/editor.api").editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<MonacoModule | null>(null);
+  // The app's theme is the editor's theme. `lib/editor/ayu-monokai.ts` ships both
+  // palettes; this is the only place that decides which one a file is read in.
+  const { theme: appTheme } = useTheme();
+  const editorThemeId = editorThemeIdFor(appTheme);
+  // The editor is created after Monaco resolves, which is a frame the app's theme can
+  // move in. The create reads the current answer from the ref, so a switch during the
+  // load is not painted over with the theme the page wore at mount.
+  const editorThemeIdRef = useRef(editorThemeId);
+  editorThemeIdRef.current = editorThemeId;
   const modelFileRef = useRef<string | null>(null);
   /** The document whose stored scroll and caret this widget has already taken back. */
   const restoredRef = useRef<string | null>(null);
@@ -805,7 +848,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         ...options,
         value,
         language,
-        theme: EDITOR_THEME,
+        theme: editorThemeIdRef.current,
         // The app knows when a file is not to be written, and a view-level wrap
         // toggle is the reader's gesture for the open file: both sit above the
         // record, which sets the baseline every editor starts from.
@@ -953,6 +996,15 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     // The editor is created once; file and option changes are applied below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // The app's theme moving mid-session repaints every open editor. Monaco's theme
+  // service is global, so this is the whole switch: `updateOptions` on each editor
+  // would be the same call, and a rebuild is unthinkable — the cursor, the
+  // selection, the scroll and the undo stack are what a reader would lose.
+  useEffect(() => {
+    const monaco = monacoRef.current;
+    if (!monaco) return;
+    monaco.editor.setTheme(editorThemeId);
+  }, [editorThemeId]);
 
   /**
    * Paint the line a reveal request landed on, for the length of the flash.
@@ -1383,7 +1435,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           The editor did not start: {failed}
         </div>
       ) : null}
-      <span className="sr-only">{AYU_MONOKAI_NAME} theme</span>      <span className="sr-only">{AYU_MONOKAI_NAME} theme</span>
+      <span className="sr-only">{appTheme === "dark" ? AYU_MONOKAI_NAME : AYU_MONOKAI_LIGHT_NAME} theme</span>
     </div>
   );
 });

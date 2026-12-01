@@ -52,7 +52,7 @@ import { parseFrontmatter } from "@/lib/frontmatter";
 import { markdownImageAddress, markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
 import { FrontmatterCard } from "./FrontmatterCard";
-import { DiffView, DiffLayoutSwitch } from "./DiffView";
+import { DiffView } from "./DiffView";
 import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
@@ -1362,8 +1362,13 @@ function TextFileViewer({
   const initialWrapLines = resolveInitialWrapLines(initialState, filePath);
   const initialScrollTop = initialState?.scrollTop ?? 0;
   const initialScrollLeft = initialState?.scrollLeft ?? 0;
+  // The outline's column is the reader's switch as much as word wrap is: the tab's
+  // record carries it, so switching to another tab and back — and a reload — reopen
+  // the contents the reader left open. No record, no column: it starts closed.
+  const initialTocOpen = initialState?.tocOpen === true;
   const [displayMode, setDisplayMode] = useState<DisplayMode>(requestedInitialDisplayMode);
   const [wrapLines, setWrapLines] = useState(initialWrapLines);
+  const [tocOpen, setTocOpen] = useState(initialTocOpen);
   const [watching, setWatching] = useState(false);
   // HTML preview: the file is served from the app origin so its relative CSS,
   // images and fonts load, which is only safe with scripts off (sandbox without
@@ -1419,6 +1424,7 @@ function TextFileViewer({
     wrapLines: initialWrapLines,
     scrollTop: initialScrollTop,
     scrollLeft: initialScrollLeft,
+    tocOpen: initialTocOpen,
   });
   const onStateChangeRef = useRef(onStateChange);
   // The shell hands the dirty report as a fresh arrow on every render, so the report
@@ -1566,6 +1572,7 @@ function TextFileViewer({
       wrapLines: initialWrapLines,
       scrollTop: initialScrollTop,
       scrollLeft: initialScrollLeft,
+      tocOpen: initialTocOpen,
     };
 
     viewerStateRef.current = nextState;
@@ -1574,6 +1581,7 @@ function TextFileViewer({
     displayModeRef.current = requestedInitialDisplayMode;
     setDisplayMode(requestedInitialDisplayMode);
     setWrapLines(initialWrapLines);
+    setTocOpen(initialTocOpen);
 
     return () => {
       if (stateReportTimerRef.current !== null) {
@@ -1587,6 +1595,7 @@ function TextFileViewer({
     sourceSessionId,
     requestedInitialDisplayMode,
     initialWrapLines,
+    initialTocOpen,
     initialScrollTop,
     initialScrollLeft,
   ]);
@@ -2102,11 +2111,21 @@ function TextFileViewer({
 
   const viewerContent = data?.content ?? "";
   const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
-  // The outline. It is a column of the panel, and it starts **closed**: the headings
-  // of a Markdown file are the shape of it, and a reader who opened the file to read
-  // wants the text, not a second column of contents taking half the width. The toolbar
-  // row opens it, and the state is the reader's from then on.
-  const [tocOpen, setTocOpen] = useState(false);
+  // The outline. It is a column of the panel, and with no record behind it it
+  // starts **closed**: the headings of a Markdown file are the shape of it, and a
+  // reader who opened the file to read wants the text, not a second column of
+  // contents taking half the width. The toolbar row opens it, and from then on the
+  // state is the reader's: it rides the tab's viewer record, so switching to
+  // another tab and back (and a reload) finds the column where they left it. The
+  // column unmounting is not a request to close it.
+  const toggleTocOpen = useCallback(() => {
+    // The ref is the state's mirror, as word wrap's is: the next value is read
+    // from it, because a side effect must not sit inside a state updater.
+    const next = !viewerStateRef.current.tocOpen;
+    viewerStateRef.current.tocOpen = next;
+    setTocOpen(next);
+    reportViewerState();
+  }, [reportViewerState]);
   const tocHeadings = useMemo(() => parseMarkdownHeadings(draft ?? viewerContent), [draft, viewerContent]);
   /**
    * The outline's own folding. A heading's line is its key, and a line in the set
@@ -2647,7 +2666,7 @@ function TextFileViewer({
             <button
               type="button"
               className={`file-viewer-mode-button file-viewer-toc-toggle${tocOpen ? " is-active" : ""}`}
-              onClick={() => setTocOpen((open) => !open)}
+              onClick={toggleTocOpen}
               aria-pressed={tocOpen}
               aria-controls="file-toc"
               title={t("files.tocToggle")}
@@ -2725,29 +2744,11 @@ function TextFileViewer({
               ) : null}
             </span>
           ) : null}
-          {displayModes.length > 1 && (
-            <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
-              {displayModes.map((mode) => {
-                const active = effectiveDisplayMode === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => updateDisplayMode(mode)}
-                    title={mode === "diff" ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead") : undefined}
-                    aria-pressed={active}
-                    className="file-viewer-mode-button"
-                  >
-                    {DISPLAY_MODE_LABELS[mode]}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {/* The diff's layout is the app's one diff display mode, and this is the
-              same control the Settings row is: switching it here repaints every
-              diff in the app, open tabs included. */}
-          {effectiveDisplayMode === "diff" && <DiffLayoutSwitch />}
+          {/* The diff's layout (Split / Unified) is not this row's news: it is the app's
+              one display mode for every diff, and the control that owns it is Settings —
+              a row of this file's header changing every other diff in the app was a
+              control whose reach the row never showed. The strip's four tabs are the row's
+              own choice, so they are the row's controls. */}
           {/* A file the agent changed and the working tree also changed: both
               records exist, so the diff view says which one it shows and swaps. */}
           {effectiveDisplayMode === "diff" && hasSessionDiff && hasGitDiff && (
@@ -2803,7 +2804,10 @@ function TextFileViewer({
                 <MentionIcon size={14} />
               </button>
             )}
-            {effectiveDisplayMode === "source" && !isBinary && (
+            {/* Word wrap is the view's switch for any text the tab shows, not the read
+                view's: the editor honours it too (`CodeEditor`'s `wordWrap`), and a long
+                line in a narrow panel is the same problem while typing as while reading. */}
+            {(effectiveDisplayMode === "source" || effectiveDisplayMode === "edit") && !isBinary && (
               <>
                 <button
                   type="button"
@@ -2858,6 +2862,30 @@ function TextFileViewer({
               title={indentMenuTitle(t, indentOverride ?? null, detectedIndent)}
             />
           ) : null}
+          {/* The display mode sits at the row's trailing edge, after every control it
+              governs: the language and the indent menus are the editor's, the outline is
+              the document's, the wrap and the mention are the view's, and the strip that
+              picks which of those views is on screen reads as the row's own switch when it
+              closes the row — and its lit tab's base line meets the header's rule. */}
+          {displayModes.length > 1 && (
+            <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
+              {displayModes.map((mode) => {
+                const active = effectiveDisplayMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => updateDisplayMode(mode)}
+                    title={mode === "diff" ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead") : undefined}
+                    aria-pressed={active}
+                    className="file-viewer-mode-button"
+                  >
+                    {DISPLAY_MODE_LABELS[mode]}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

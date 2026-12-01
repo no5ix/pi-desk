@@ -4985,14 +4985,23 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   --segment-gap: var(--choice-row-gap);
   --segment-radius: calc(var(--choice-row-radius) + var(--segment-inset));
   --segment-selected: var(--surface-elevated);
-  /* The border between two segments of a flush strip. It sits a tier below the panel's
-     `--border` in purpose and a tier above it in strength: the strip's plates are 7% ink,
-     so an edge the colour of `--border` (8–12%) vanished into them and the segments read
-     as one plate. Mixed from black, so the line is darker than every plate it separates —
-     the direction a groove between two raised keys goes. The light theme's is a **shallow**
-     gray (16%): on a white page the plates are already separated by their own lit fill, and
-     a 32% black line read as a hard rule drawn over the strip, not as a seam in it. */
-  --segment-seam: rgba(0, 0, 0, 0.16);
+  /* The border between two segments of a flush strip: the seam is the row's own
+     hairline ink, `--separator` — the same line the strip meets at its top edge (the
+     tab strip's divider, the file header's bottom border). A strip of Source /
+     Preview / Diff / Edit tabs sits directly under that line, so a seam mixed stronger
+     than it read as a grid drawn over the header: the verticals were darker than the
+     horizontal they met, and the strip looked boxed in rather than continued.
+     The dark theme's is a **deep** gray instead (see `html.dark`): there the plates are
+     7% white over a near-black page, so a light hairline seam reads as a lit edge and
+     the groove between two raised keys is the dark one. */
+  --segment-seam: var(--separator);
+  /* The Git strip's seam is its own ink, not the header's hairline. The Git tab rows
+     (Commit / Shelf / Idea Shelf, Log / Commit) are glyph boxes on the panel's page, not
+     tabs in the file header: at the hairline's 8% the line between them vanished into the
+     7% plates and the strip read as three loose buttons with nothing joining them. This
+     is the gray that separates them: a step deeper than every plate it stands between,
+     measured on the panel's surface. */
+  --git-tab-seam: #d6d6d6;
   --menu-radius: calc(var(--choice-row-radius) + var(--choice-inset) + 1px);
   --menu-inset: var(--choice-inset);
   --menu-row-radius: var(--choice-row-radius);
@@ -5006,6 +5015,10 @@ html.dark {
   /* Deeper than the light theme's: the plates here are 7% white over a near-black page,
      so a light line reads as a lit seam and a black one is the deep gray the strip wants. */
   --segment-seam: rgba(0, 0, 0, 0.55);
+  /* The same deep groove the strip's plates want here: over a near-black page a flat
+     #d6d6d6 line reads as a lit rule drawn between the keys, so the Git strip keeps the
+     dark seam and only the light theme takes the gray. */
+  --git-tab-seam: rgba(0, 0, 0, 0.55);
 }
 
 /* Config lists share menu geometry, including selected + adjacent hover.
@@ -10357,6 +10370,47 @@ span.linenumber,
   border-radius: 0;
 }
 
+/* The strip's edges and the lit tab's base are the header's own rule.
+
+   The row closes with a hairline (`border-bottom: var(--hairline) solid var(--separator)`),
+   and the strip is the row's tabs: with no line at its left edge (before "Source"), none
+   at its right (after "Edit") and nothing under the active tab, the strip read as plates
+   floating in the header — the tab that names the view never met the rule the header is
+   closed by. Three lines, one ink, and that ink is the header's `--separator` (theme
+   scoped, so light and dark are done by the token):
+
+   the first tab's left edge and the last tab's right edge are the same 1px pseudo-element
+   the inner seams use — the seam between two tabs keeps its own `--segment-seam`, a
+   stronger ink, and the strip's edges are the header's quieter one — and the active tab's
+   base is an inset shadow, because a pseudo-element cannot carry both the base line and
+   its own leading seam, and a real border would push a label off the segment's centre
+   line and widen a fixed box. */
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:first-child::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--hairline);
+  background: var(--separator);
+  pointer-events: none;
+}
+
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:last-child::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: var(--hairline);
+  background: var(--separator);
+  pointer-events: none;
+}
+
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"] {
+  box-shadow: var(--shadow-control), inset 0 calc(var(--hairline) * -1) 0 var(--separator);
+}
+
 /* The row of the header's plain controls (the download, the copy, the document
    menus): the same cap as a control in it, so the row the header carries is never
    taller than the header. */
@@ -15136,13 +15190,6 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   overflow-wrap: anywhere;
 }
 
-/* The diff's layout switch rides in the pane's toolbar beside the Source / Diff /
-   Edit switch, and is the Settings row's control in another place. */
-.diff-layout-switch {
-  flex-shrink: 0;
-}
-
-
 @media (max-width: 640px) {
   .chat-live-files {
     padding: 0 10px;
@@ -16878,7 +16925,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 /* The border between two segments of a segmented strip: a full-height 1px line in the
-   strip's seam ink (`--segment-seam`, a deep gray in both themes) on the leading edge of
+   strip's seam ink — the row's hairline (`--separator`) in the light theme, a deep gray
+   in the dark one — on the leading edge of
    every segment after the first, so the line runs the whole height of the button and
    meets its top and bottom edges. Both strips are flush rows (gap 0, every segment as
    tall as the row), so the line needs no inset and meets nothing that is rounded.
@@ -16886,7 +16934,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    A pseudo-element, not a real border: the glyph tabs are a fixed square (their width is
    the control height) so a border would widen them, the lit segment already spends its
    box-shadow on the raised plate, and a border would push a segment's label half a pixel
-   off its centre line. */
+   off its centre line.
+
+   The two strips share the geometry and not the ink: the file header's tabs take the
+   row's hairline (`--segment-seam`), the Git strip takes its own gray (`--git-tab-seam`). */
 .git-tabs > .git-tab + .git-tab::before,
 .file-viewer-mode-switch > .file-viewer-mode-button + .file-viewer-mode-button::before {
   content: "";
@@ -16897,6 +16948,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   width: 1px;
   background: var(--segment-seam);
   pointer-events: none;
+}
+
+.git-tabs > .git-tab + .git-tab::before {
+  background: var(--git-tab-seam);
 }
 
 .git-tab:hover {
@@ -17292,6 +17347,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  /* The sheet styles the scrollbar (`::-webkit-scrollbar`, 8px), so the gutter is part
+     of the box: a list that starts overflowing — which is what pointing into it and
+     scrolling does — took the 8px out of every row, and the row re-flowed under the
+     pointer. The gutter is reserved from the first render, so a row's box is the same
+     width with a thumb and without one. */
+  scrollbar-gutter: stable;
 }
 
 .git-tree-section {
@@ -17381,6 +17442,22 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 .git-branch-row.is-current .sidebar-project-context-menu-branch-name {
   font-weight: 600;
+}
+
+/* A branch name in the Git view is **one line**. The shared class comes from the
+   branch *menu*, where a long prefixed name shares its box with a `remote` tag and
+   `overflow-wrap: anywhere` is the right give (see the token's note above). In the
+   panel the name is the row's own flexible part with a star, a track and a menu
+   button behind it, and there the same rule broke a name inside a word the moment the
+   row's box gave way — the reader pointed at a branch, its name jumped from one line
+   to three, and a hover that should add a background repainted the list. Clipped and
+   ellipsized, the name keeps its line and the row keeps its height; the full name is
+   in the row's tooltip and in the row's menu. The 4em floor the menu sets stays. */
+.git-branch-row .sidebar-project-context-menu-branch-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
 }
 
 .git-branch-mark,

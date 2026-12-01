@@ -73,7 +73,7 @@ test("the corner is measured out of the box, released and restored", () => {
   // wrapped sentence and appeared on a card that was only tall. So the count comes from the
   // element, released from every height bound it carries. `!important` inline declarations
   // are the only thing that beats the expanded editor's stylesheet `!important`.
-  assert.match(chatInput, /import \{ growComposerTextarea, measureComposerTextLines \} from "@\/lib\/composer-textarea-height";/,
+  assert.match(chatInput, /import \{ applyComposerTextareaHeight, growComposerTextarea, measureComposerTextLines, prefersReducedMotion \} from "@\/lib\/composer-textarea-height";/,
     "the count is asked of the module that owns the composer's height, next to the autosize it shares the box with");
   const measure = /export function measureComposerTextLines\(textarea: HTMLTextAreaElement\): number \{[\s\S]*?\n\}/.exec(heightSource);
   assert.ok(measure, "the measurement is exported");
@@ -119,8 +119,8 @@ test("the corner is measured out of the box, released and restored", () => {
   assert.ok(/measureComposerTextLines\(ta\)/.test(call[0]), "it is the module's function doing the counting");
   assert.ok(/setTextLines\(\(current\) => \(current === lines \? current : lines\)\)/.test(call[0]),
     "the state only moves on a real change: a resize fires on every pixel, and a new array each time would re-render the composer mid-typing");
-  assert.ok(/useEffect\(\(\) => \{\s*\n\s*measureTextLines\(\);\s*\n\s*\}, \[value, expanded, composerTier, measureTextLines\]\);/.test(chatInput),
-    "the prompt, the tier and the card's own state are what the count depends on");
+  assert.ok(/useLayoutEffect\(\(\) => \{\s*\n\s*measureTextLines\(\);\s*\n\s*\}, \[value, expanded, stacked, composerTier, measureTextLines\]\);/.test(chatInput),
+    "the prompt, the tier and the card's own state are what the count depends on, and the count is taken in the LAYOUT phase: a passive effect runs after the paint, so a paste painted the wrapped text clipped in the one-row card for a frame and folded on the next — the composer jumped once");
   assert.ok(/new ResizeObserver\(\(\) => measureTextLines\(\)\)/.test(chatInput) && /observer\.observe\(ta\)/.test(chatInput),
     "and the box is observed: a window drag, a keyboard or an open panel re-wraps the same text, and the corner has to follow");
 });

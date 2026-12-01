@@ -98,6 +98,9 @@ export function panelWorkspaceRecord(options: UsePanelWorkspaceOptions): PanelWo
         wrapLines: tab.viewerState?.wrapLines,
         scrollTop: tab.viewerState?.scrollTop,
         scrollLeft: tab.viewerState?.scrollLeft,
+        // The outline is the reader's, so the panel remembers it: the record is
+        // what a reload reads, and the tab list is what a tab switch reads.
+        tocOpen: tab.viewerState?.tocOpen,
         page: tab.page,
       })),
     terminalTabs: options.terminalTabs.map((tab) => ({ id: tab.id, cwd: tab.cwd })),
@@ -157,6 +160,7 @@ function fileTabsFromWorkspace(workspace: PanelWorkspace): Tab[] {
           wrapLines: tab.wrapLines ?? wrapsByDefault(tab.filePath),
           scrollTop: tab.scrollTop ?? 0,
           scrollLeft: tab.scrollLeft ?? 0,
+          tocOpen: tab.tocOpen ?? false,
         }
       : undefined,
     viewerRevision: 0,

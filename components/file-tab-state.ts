@@ -46,6 +46,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
         wrapLines: false,
         scrollTop: 0,
         scrollLeft: 0,
+        tocOpen: false,
       } : undefined,
       viewerRevision: 0,
     }];
@@ -108,6 +109,10 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
         wrapLines: tab.viewerState?.wrapLines ?? false,
         scrollTop: 0,
         scrollLeft: 0,
+        // The outline is the reader's column, not the mode's: a tab opened as a diff
+        // keeps the contents they had open, and a diff that has no outline for the
+        // mode simply never shows one.
+        tocOpen: tab.viewerState?.tocOpen ?? false,
       };
       bumpRevision = true;
     }

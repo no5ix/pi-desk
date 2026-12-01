@@ -14,6 +14,14 @@ export interface FileViewerState {
   wrapLines?: boolean;
   scrollTop: number;
   scrollLeft: number;
+  /**
+   * The Markdown outline, open or closed. A reader who opened the contents column
+   * for this file wants it back when they come back to the tab: the switch belongs
+   * to the tab, exactly as word wrap and the scroll do, and a tab switch that
+   * closed it took the reader's own layout away. Undefined means never chosen:
+   * the outline starts closed.
+   */
+  tocOpen?: boolean;
 }
 
 /**

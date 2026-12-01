@@ -161,3 +161,28 @@ await test("10b. the Projects group is the app's whole project list, with names 
   assert.ok(!row.includes("git-repo-row-tag"), "and no worktree tag");
   assert.match(row, /title=\{project\.path\}/, "the full path is the row's tip");
 });
+
+test("hovering a branch row adds a background and nothing else", () => {
+  // The report: the pointer crossed a branch row and its name jumped from one line to
+  // three. The list's box gives way by a scrollbar's 8px the moment it starts
+  // overflowing, and the row's name carried the branch *menu*'s `overflow-wrap:
+  // anywhere` (the menu's rule, where a prefixed name shares its box with a `remote`
+  // tag), so the name broke inside the word. In the Git view the name is the row's own
+  // flexible part, so it keeps one line and ellipsizes, and the list reserves the
+  // scrollbar's gutter so the row's box does not move under the pointer.
+  assert.match(
+    css,
+    /\.git-branch-row \.sidebar-project-context-menu-branch-name \{[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*overflow-wrap: normal;[^}]*\}/,
+    "a branch name is one line, cut with an ellipsis, never broken inside a word",
+  );
+  assert.match(css, /\.git-tree-scroll,[^{]*\{[^}]*scrollbar-gutter: stable;/,
+    "the list keeps its scrollbar's gutter, so a row never re-flows");
+
+  // Hover stays ink: the row's hover rule paints a plate and reveals the row's own
+  // buttons by opacity. Nothing in it may add a box the name has to share.
+  const hoverStart = css.indexOf(".git-branch-row:hover,");
+  const hover = css.slice(hoverStart, css.indexOf(".git-branch-row.is-selected", hoverStart));
+  assert.ok(hoverStart > 0, "the row's hover rule is there");
+  assert.match(hover, /background: var\(--bg-hover\);/, "and it is a background");
+  assert.doesNotMatch(hover, /padding|margin|width:|gap:|content:/, "no box, no content: the row cannot re-flow under the pointer");
+});

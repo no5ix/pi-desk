@@ -198,3 +198,22 @@ test("the file list's row carries classed buttons, not per-button style", () => 
   // is where changes are read and acted on, so the switch left the row (AppShell).
   assert.ok(actions >= 4, `every control in the row is a .context-panel-files-action (found ${actions})`);
 });
+
+test("the two segmented strips share the seam's geometry and not its ink", () => {
+  // Both strips are flush rows, so the line between two segments is one pseudo-element.
+  // The file header's tabs (Source / Preview / Diff / Edit) sit under the header's
+  // hairline and take it; the Git strip's glyph boxes (Commit / Shelf / Idea Shelf) sit
+  // on the panel's page, where that hairline vanished into the 7% plates and the strip
+  // read as three loose buttons. One rule for the line, one override for the Git ink.
+  const sharedStart = css.indexOf(".git-tabs > .git-tab + .git-tab::before,");
+  const gitOverrideStart = css.indexOf(".git-tabs > .git-tab + .git-tab::before {", sharedStart);
+  assert.notEqual(sharedStart, -1, "both strips are drawn by one rule");
+  assert.notEqual(gitOverrideStart, -1, "and the Git strip's ink is set apart below it");
+  const shared = css.slice(sharedStart, gitOverrideStart);
+  assert.match(shared, /width: 1px;/, "one full-height line, drawn the same way in both strips");
+  assert.match(shared, /background: var\(--segment-seam\);/, "the shared rule paints the header's hairline seam");
+  assert.match(css.slice(gitOverrideStart), /^\.git-tabs > \.git-tab \+ \.git-tab::before \{\s*background: var\(--git-tab-seam\);\s*\}/,
+    "the Git strip answers with its own seam ink");
+  assert.match(css, /^\s*--git-tab-seam: #d6d6d6;$/m, "the light theme's Git seam is the gray that separates the plates");
+  assert.match(css, /^\s*--git-tab-seam: rgba\(0, 0, 0, 0\.55\);$/m, "the dark theme keeps the deep groove");
+});

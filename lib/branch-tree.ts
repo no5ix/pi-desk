@@ -144,6 +144,23 @@ export function branchSegments(name: string): string[] {
 }
 
 /**
+ * The folders a branch name lives under: `fix/wt/x` → `["fix", "fix/wt"]`.
+ *
+ * The collapse state is keyed by a group's **full** prefix (`flattenBranchTree`), so
+ * revealing a row means removing exactly these prefixes — every level of its chain, and
+ * nothing that belongs to a neighbour. A bare name (`probe`) has no chain.
+ */
+export function ancestorGroupPrefixes(name: string): string[] {
+  const prefixes: string[] = [];
+  let prefix = "";
+  for (const segment of branchSegments(name).slice(0, -1)) {
+    prefix = prefix ? `${prefix}/${segment}` : segment;
+    prefixes.push(prefix);
+  }
+  return prefixes;
+}
+
+/**
  * The rest of the list as a tree of the path each branch name already carries.
  *
  * A group is a folder: it says what the branches under it have in common, and it

@@ -6,6 +6,7 @@ import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState } from 
 import type { AiMergeRiskLevel } from "@/lib/ai-merge";
 import { BranchSidebar, type GitRefIdentity } from "./git/branch/BranchSidebar";
 import { LogPanel, type GitLocateRequest } from "./git/log/LogPanel";
+import type { BranchPanelTarget, GitBranchRevealRequest } from "./git/log/branch-panel-targets";
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog } from "./git/dialogs/GitDialogs";
 import { fetchGitRepos, gitCommand, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitQuery, type GitRepoList, type GitTarget } from "./git/git-api";
@@ -180,6 +181,26 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    */
   const handleLocateHandled = useCallback((stamp: number) => {
     setLocateRequest((request) => (request && request.stamp <= stamp ? null : request));
+  }, []);
+  /**
+   * The reverse `Locate`: a commit row's `Locate … on Branches Panel`.
+   *
+   * The log names the ref, the branches tree owns its folds, its sections and its scroll,
+   * so the panel is the wire in this direction too. The row wears the same `Locate` mark,
+   * because the news is the same: this is the ref the commits list is sitting on. On the
+   * phone the pages are tabs, so the press is also the request to look at the tree.
+   */
+  const [branchRevealRequest, setBranchRevealRequest] = useState<GitBranchRevealRequest | null>(null);
+  const branchRevealStampRef = useRef(0);
+  const revealBranchRef = useCallback((ref: BranchPanelTarget) => {
+    branchRevealStampRef.current += 1;
+    setLocatedRef({ type: ref.section, name: ref.name, fullRef: ref.fullRef });
+    setBranchRevealRequest({ ...ref, stamp: branchRevealStampRef.current });
+    if (isNarrow) setTab("branches");
+  }, [isNarrow]);
+  /** The tree has taken the press, so the request is dropped: one reveal per press. */
+  const handleBranchRevealHandled = useCallback((stamp: number) => {
+    setBranchRevealRequest((request) => (request && request.stamp <= stamp ? null : request));
   }, []);
   const [dialog, setDialog] = useState<
     | null
@@ -413,6 +434,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     setSelectedRef(null);
     setLocatedRef(null);
     setLocateRequest(null);
+    setBranchRevealRequest(null);
     setRepos(null);
   }, [cwd]);
 
@@ -752,6 +774,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       selected={selectedRef}
       located={locatedRef}
       onLocate={locateBranch}
+      revealRequest={branchRevealRequest}
+      onRevealHandled={handleBranchRevealHandled}
       onSelect={(ref) => {
         setSelectedRef(ref);
         // On the phone the pages are tabs: picking a branch is the request to look at
@@ -776,6 +800,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       selectedRef={selectedRef}
       locateRequest={locateRequest}
       onLocateHandled={handleLocateHandled}
+      onLocateBranchRef={revealBranchRef}
       onClearRef={() => setSelectedRef(null)}
       fileFilter={fileFilter}
       onClearFileFilter={() => setFileFilter(null)}

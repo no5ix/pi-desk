@@ -82,6 +82,9 @@ test("every explicit diff activation resets the mode and increments the revision
     wrapLines: true,
     scrollTop: 0,
     scrollLeft: 0,
+    // The outline is the reader's column, not the mode's: the diff tab inherits the
+    // choice the tab had, and a tab that never opened the outline gets a closed one.
+    tocOpen: false,
   });
 
   const returnedToSource = saveFileViewerState(first, tabA.id, 1, tabA.viewerState);

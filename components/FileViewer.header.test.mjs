@@ -115,7 +115,10 @@ test("the header does not narrate saving", () => {
 });
 
 test("the outline is closed until the reader asks for it", () => {
-  assert.match(source, /const \[tocOpen, setTocOpen\] = useState\(false\);/, "the outline starts closed");
+  assert.match(source, /const \[tocOpen, setTocOpen\] = useState\(initialTocOpen\);/, "the outline starts closed");
+  // Closed is the *default*, not a rule the viewer re-imposes: the tab's record
+  // carries the column, so the reader's own choice outlives a tab switch.
+  assert.match(source, /const initialTocOpen = initialState\?\.tocOpen === true;/, "and with no record it is closed");
   const block = toolbarBlock();
   assert.match(block, /file-viewer-toc-toggle/, "with a toggle in the row that opens it");
   assert.match(block, /aria-pressed=\{tocOpen\}/, "and the toggle reports the state it is in");

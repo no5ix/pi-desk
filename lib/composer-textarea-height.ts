@@ -34,6 +34,43 @@ export function measureComposerTextarea(textarea: HTMLTextAreaElement): number {
   return height;
 }
 
+/**
+ * Which write owns the box.
+ *
+ * A height write can be deferred by a frame (the px -> px pair the transition needs), and
+ * a prompt change can change the card's SHAPE in the same step — a paste that wraps the
+ * prompt stacks the card, and the stacked card gives the text the whole width, so the
+ * prompt needs fewer lines than the measurement taken a moment ago at the one-row width.
+ * The deferred write then lands after the shape's own effect has already put the text at
+ * its final height, and it overwrites that number with a stale one: the text grows inside
+ * a card whose animated height was measured over the shorter box, the taller content is
+ * clipped by the fold's `overflow: hidden`, and the card jumps once when the hand-written
+ * height is released at the transition's end — measured: the composer shook once on a
+ * paste. Every writer therefore claims a generation, and a queued write that no longer
+ * holds it is dropped.
+ */
+const heightWriteGeneration = new WeakMap<HTMLTextAreaElement, number>();
+
+function nextGeneration(textarea: HTMLTextAreaElement): number {
+  return (heightWriteGeneration.get(textarea) ?? 0) + 1;
+}
+
+/**
+ * Put the text at `height` NOW and make that write the one that owns the box.
+ *
+ * A caller that animates the height by hand (the corner's tall editor pins the height the
+ * box stood at and flushes it) must write through here, so a grow queued by an earlier
+ * keystroke cannot land afterwards and replace a measured number with an older one.
+ */
+export function applyComposerTextareaHeight(
+  textarea: HTMLTextAreaElement,
+  height: number | string,
+): void {
+  heightWriteGeneration.set(textarea, nextGeneration(textarea));
+  const target = typeof height === "number" ? `${height}px` : height;
+  if (textarea.style.height !== target) textarea.style.height = target;
+}
+
 /** The composer's resting line box, when the element's own `line-height` is unreadable. */
 const FALLBACK_LINE_RATIO = 1.4;
 
@@ -122,19 +159,25 @@ export function growComposerTextarea(
   { animate = true }: { animate?: boolean } = {},
 ): void {
   if (!textarea) return;
+  // Claim the box first, whatever happens next: this call knows the prompt newer than any
+  // write already in flight, so that one is dead — even when this call writes nothing.
+  const generation = nextGeneration(textarea);
+  heightWriteGeneration.set(textarea, generation);
   const target = `${measureComposerTextarea(textarea)}px`;
-  if (!animate || prefersReducedMotion()) {
-    textarea.style.height = target;
+  if (!animate || prefersReducedMotion() || typeof requestAnimationFrame !== "function") {
+    applyComposerTextareaHeight(textarea, target);
     return;
   }
   if (textarea.style.height === target) return;
-  if (typeof requestAnimationFrame !== "function") {
-    textarea.style.height = target;
-    return;
-  }
   requestAnimationFrame(() => {
-    // The prompt changed while the frame was in flight (a fast typist, a paste, a
-    // draft restored): the newest write owns the height.
-    if (textarea.style.height !== target) textarea.style.height = target;
+    // A newer write owns the height: the card's fold put the text at the height the NEW
+    // shape needs, measured in that shape. This frame's number came from the shape the
+    // card left, and writing it is the jump this module exists to prevent.
+    if (heightWriteGeneration.get(textarea) !== generation) return;
+    // Nothing else wrote, but the shape may still have moved between the ask and the
+    // frame (the line count, and with it the card's shape, is a state update). Measure
+    // where the box stands now, so the number written is the one the card lands at.
+    const landed = `${measureComposerTextarea(textarea)}px`;
+    if (textarea.style.height !== landed) textarea.style.height = landed;
   });
 }

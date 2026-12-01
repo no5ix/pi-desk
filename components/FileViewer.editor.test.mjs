@@ -176,9 +176,9 @@ await test("the editor paints with the generated Ayu Monokai theme, not a hand-c
   assert.match(editor, /base: "vs-dark",/);
   assert.match(editor, /rules: ayuMonokaiMonacoRules\.map/);
   assert.match(editor, /colors: ayuMonokaiMonacoColors/);
-  assert.match(editor, /theme: EDITOR_THEME/);
+  assert.match(editor, /theme: editorThemeIdRef\.current/, "the editor is created in the palette the app's theme names, read at the moment the build runs — the load is async and a switch during it must win");
   assert.match(editor, /import \{\s*AYU_MONOKAI_NAME,[\s\S]*?\} from "@\/lib\/editor\/ayu-monokai";/);
-  assert.match(editor, /theme: EDITOR_THEME,/);
+  assert.match(editor, /defineTheme\(EDITOR_THEME_LIGHT/, "both generated palettes are registered, so a theme switch has a theme to switch to");
   // The palette is generated from the vendored theme file, and the generator is
   // the only place a colour literal appears.
   const generated = fs.readFileSync("lib/editor/ayu-monokai.ts", "utf8");
