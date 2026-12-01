@@ -34,6 +34,12 @@ const LAUNCHER_FILES = [
   "bin/next-launch.js",
   "bin/keep-alive.js",
   "bin/network-exposure-warning.js",
+  // The launchers import the runtime supervisor at module scope, so the fixture must carry it and
+  // the one library it reads (npm's install receipt). Leave them out and every launcher test dies in
+  // Node's ESM resolver - `Cannot find module …/bin/runtime.mjs` - which is exactly the loader stack
+  // the "no installed dependencies" test exists to catch, arriving for the wrong reason.
+  "bin/runtime.mjs",
+  "lib/runtime-install-stamp.mjs",
   "scripts/dev-server.mjs",
   "scripts/start-server.mjs",
   "scripts/lan-server.mjs",
