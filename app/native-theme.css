@@ -1418,12 +1418,6 @@
   --bg-panel: #f0f0f1;
   --bg-hover: rgba(0, 0, 0, 0.04);
   --bg-selected: rgba(0, 0, 0, 0.07);
-  /* A field's fill: the surface it sits on, pressed a step deeper. The search fields
-     in the file list carry no border at all, so the fill is the only thing that says
-     "type here" — and it has to work in both palettes, where --bg and --bg-panel are
-     the same number and a border was all the separation there was. Mixed from --bg, so
-     every theme that moves --bg moves the field with it. */
-  --bg-field: color-mix(in srgb, var(--bg) 86%, #000);
   --sidebar-selected: rgba(0, 0, 0, 0.08);
   /* Two edge tiers: --border outlines a surface (cards, inputs, code blocks);
      --separator divides rows inside one. A hairline is 0.5px on retina, so
@@ -20207,7 +20201,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 /* The field, its fill and nothing else. It used to wear a hairline, and so did the
    mode row beside it and the two content-search fields under that: the column grew a
    stack of outlined rectangles, one per control, and the tree below had none of them.
-   A field here is a well in the panel — the deeper fill is the whole affordance.
+   A field here is a plate in the panel — the fill is the whole affordance, and it is
+   the fill the Git view's fields wear (`--bg-hover`), not the pressed-in well these
+   three used to draw: that read as a sunken box in a light palette and as a different
+   kind of control from the branch column's "Search branches" field at the other end of
+   the workbench, which is the same box in every other way.
 
    One box for all three wells of this section. They used to carry two metric sets —
    the names field sized by its own `6px` padding at `--fs-micro` (measured 28.5px),
@@ -20231,7 +20229,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   border: 0;
   border-radius: var(--radius-xs);
   outline: none;
-  background: var(--bg-field);
+  background: var(--bg-hover);
   color: var(--text);
   font-size: var(--fs-caption);
 }
