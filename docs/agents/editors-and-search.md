@@ -184,8 +184,18 @@ measured 28.5px against 24px, so the field grew and slid when the mode switched 
 same control in the same slot read as two controls.
 
 The
-strip's two outside corners round (`--radius-sm`, Names leading, Content trailing) and
-the seam between the segments stays square. The plates mix `--text` at the palette's
+strip is **shorter than the field it switches** and **centred over it**: `--file-search-mode-h`
+is **20px** (28px for a thumb, where the field is 36px), not the panel header's
+`--panel-header-control-h` it used to share. The strip is not a header row — it is a choice
+floating above a box that spans the panel — and at the header's 24px it was taller than that
+box while sitting flush left, so the pair read as a label of its first segment. The row now
+answers `justify-content: center` (`.file-search-mode`), and its outside corner follows the
+shorter box: `--file-search-mode-radius` is **4px** (5px on a thumb), because the header's
+`--radius-sm` reads as a pill on a 20px segment (the tab strip's `--strip-control-radius` is
+the same rule at its own height). Names leading, Content trailing, and
+the seam between the segments stays square. `e2e/file-search-mode-strip.mjs` mounts the real
+`FileExplorer` and measures the strip's box against the field's, the centring, and the corner
+stack, in both pointer classes and both themes. The plates mix `--text` at the palette's
 strengths (`--tab-plate-strength`, `-hover`, `-deep`, `-deep-hover`: **13 / 19 / 17 / 23%**
 in the light theme, **7 / 13 / 11 / 16%** in `html.dark`), so every segment strip in the app
 — the file header's tabs, the Git view's `Log` / `Commit`, this strip — deepens together with

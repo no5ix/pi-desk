@@ -20,14 +20,22 @@ const css = (await readFile(new URL("./native-theme.css", import.meta.url), "utf
 const appShell = (await readFile(new URL("../components/AppShell.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const gitPanel = (await readFile(new URL("../components/GitPanel.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
-/** The body of the base rule for `selector` (a rule whose selector is exactly this). */
+/** The body of the base rule for `selector` (a rule whose selector is exactly this). The
+ *  tail of a selector list is **not** that rule: `.a,` then newline then `.b {` is the shared
+ *  rule of `a` and `b`, and matching `.b {` inside it made a pin read the body of a token
+ *  block (2026-12: the `.file-toc-header` height pin met the chrome rows' `--file-header-*`
+ *  block, which carries no height at all, so the row the test names was never the rule). */
 function ruleBody(selector) {
-  const start = new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`, "m").exec(css);
-  assert.ok(start, `the sheet styles ${selector}`);
-  const open = start.index + start[0].length;
-  const close = css.indexOf("}", open);
-  assert.notEqual(close, -1, `${selector}'s rule is closed`);
-  return css.slice(open, close);
+  const re = new RegExp(`^${selector.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")} \\{`, "gm");
+  for (let start = re.exec(css); start; start = re.exec(css)) {
+    const from = Math.max(css.lastIndexOf("}", start.index) + 1, css.lastIndexOf("*/", start.index) + 2);
+    if (css.slice(from, start.index).includes(",")) continue;
+    const open = start.index + start[0].length;
+    const close = css.indexOf("}", open);
+    assert.notEqual(close, -1, `${selector}'s rule is closed`);
+    return css.slice(open, close);
+  }
+  return assert.fail(`the sheet styles ${selector} as a rule of its own`);
 }
 
 /** Every top-level rule that names `selector` as one of its selector terms. A cap two
@@ -82,11 +90,68 @@ const HEADERS = [
 test("every right-panel header row is the file header's height", () => {
   for (const selector of HEADERS) {
     const body = ruleBody(selector);
-    assert.match(body, /(^|\n)\s*(min-)?height:\s*(calc\()?var\(--panel-header-h\)/,
-      `${selector} takes the panel's header height (the token, or the token plus its own 1px rule)`);
+    assert.match(body, /(^|\n)\s*(min-)?height:\s*var\(--panel-header-h\);/,
+      `${selector} takes the panel's header height — the token's box, with its own rule inside it`);
+    // The rule is drawn *inside* the box (`* { box-sizing: border-box }`, the shape the file
+    // header has always drawn). A row that grew its rule **under** the token
+    // (`calc(var(--panel-header-h) + 1px)`) stood 29px beside the file header's 28px: the panel's
+    // heads opened on one line at the top of the panel and ended one pixel apart.
+    const grown = /(^|\n)\s*(min-)?height:\s*calc\(var\(--panel-header-h\)\s*\+/.exec(body);
+    assert.ok(!grown, `${selector} keeps no height above the row's own box (${grown?.[0].trim() ?? ""})`);
     const px = /(^|\n)\s*(min-)?height:\s*\d+px/.exec(body);
     assert.ok(!px, `${selector} keeps no height of its own (${px?.[0].trim() ?? ""})`);
   }
+});
+
+// The heads the reader sees at once: the file list's row and the open file's row stacked at
+// the top of the panel, and the Git view's heads (its own row, the branch tree's search row,
+// the Commits row, the commit page's toolbar) beside them, all read against the file header.
+// One box, one rule.
+test("every right-panel head closes with the file header's rule", () => {
+  for (const selector of [
+    ".file-viewer-toolbar", // the measure
+    ".context-panel-files-toolbar", // the file list
+    ".git-panel-toolbar", // the Git view's row
+    ".git-panel-section-header", // its Branches / Commits sections
+    ".git-commit-toolbar", // the commit page's toolbar
+  ]) {
+    const body = ruleBody(selector);
+    assert.match(
+      body,
+      /border-bottom:\s*var\(--hairline\)\s+solid\s+var\(--separator\b[^;]*?\)(\s*!important)?;/,
+      `${selector} closes with the file header's rule: the row's ` +
+        "`--hairline` in `--separator`, inside the row's `--panel-header-h` box",
+    );
+  }
+  // The branches head and the Commits head are named through rules scoped under the section
+  // header, and each paints its rule **in that rule**: the base rule alone is not what the
+  // reader sees there, and the branch tree's head used to paint `border-bottom: none`.
+  for (const selector of [
+    ".git-branch-sidebar .git-panel-section-header", // the branches head, which used to paint no rule
+    ".git-log-panel > .git-panel-section-header", // the Commits head
+  ]) {
+    const body = rulesNaming(selector).find((b) => /border-bottom:/.test(b));
+    assert.ok(body, `${selector} paints the head's rule in its own rule`);
+    assert.match(
+      body,
+      /border-bottom:\s*var\(--hairline\)\s+solid\s+var\(--separator\b[^;]*?\);/,
+      `${selector} closes with the file header's rule (the row's \`--hairline\` in \`--separator\`)`,
+    );
+    // …and nothing else: no height of its own (the section header owns the box), and the rule
+    // is never taken away.
+    assert.ok(!/(^|\n)\s*(min-)?height:/.test(body), `${selector} keeps the section header's box, not a height of its own`);
+    assert.ok(!/border-bottom:\s*none/.test(body), `${selector} never paints the panel's head rule away`);
+  }
+  // The file list's row pads the free space around a control **inside the box that carries
+  // the rule**, so a 24px plate sits on the whole row's centre line: the bottom half of the
+  // free space is the rule's width short. The numbers come off the pair, so a thumb's 44/36
+  // tier centres the same way.
+  const filesBody = ruleBody(".context-panel-files-toolbar");
+  assert.match(
+    filesBody,
+    /padding:\s*\n\s*calc\(\(var\(--panel-header-h\) - var\(--panel-header-control-h\)\) \/ 2\)\s*\n\s*8px\s*\n\s*calc\(\(var\(--panel-header-h\) - var\(--panel-header-control-h\)\) \/ 2 - var\(--hairline\)\)\s*\n\s*8px;/,
+    "the file list's row centres its controls in the box, rule included",
+  );
 });
 
 test("the controls in those rows fit the row they live in", () => {
@@ -137,6 +202,38 @@ test("a thumb lifts the row and its controls together", () => {
   assert.match(css, /--panel-header-h:\s*28px;/, "a pointer gets the panel's 28px row — the file header's scale, now the panel's, so the file list's row and a file's row are one height");
   assert.match(css, /--panel-header-control-h:\s*24px;/, "and 24px controls in it, with air on both sides of the row");
 });
+// The Git view is the one panel that stacks **three** of these head rows in a single column
+// (its own row, the branches' search row, the commit workflow's presses), so the thumb's
+// 44/36 pair is a fifth of a phone's screen spent on chrome before a branch is read, and
+// the three rows did not agree among themselves. The panel re-declares the pair one notch
+// under the thumb's, and its rules keep naming the tokens, so the pins above still read the
+// box they name. Everything else in the panel — the file header, a shell, the file list, the
+// outline — stays at 44/36.
+test("the Git panel's thumb tier is one smaller row, not three", () => {
+  const at = css.indexOf("/* A finger, not a cursor: the panel's icon buttons get a thumb plate");
+  assert.notEqual(at, -1, "the Git view's thumb block is in the sheet");
+  const git = css.slice(at, at + 5000);
+  assert.match(
+    git,
+    /\.git-panel \{\s*--panel-header-h: 36px;\s*--panel-header-control-h: 32px;\s*\}/,
+    "the panel's head rows are 36px of row around a 32px control under a thumb",
+  );
+  assert.match(
+    git,
+    /\.git-panel \.git-icon-button,[\s\S]{0,160}?width: 32px;\s*height: 32px;/,
+    "its glyph plates are the control cap, so a button never outgrows the row it stands in",
+  );
+  assert.match(
+    git,
+    /\.git-panel \.git-tabs \.git-tab \{\s*min-height: 32px;/,
+    "the strip's segments carry no floor above that row",
+  );
+  assert.match(
+    git,
+    /\.git-panel \.git-search-input,\s*\.git-panel \.git-date-input \{\s*min-height: 32px;/,
+    "and the branch filter is not a field taller than the row that clips it",
+  );
+});
 test("the file list's row and a file's row are one height, and their buttons ride its centre line", () => {
   // The file header used to declare `--panel-header-h: 28px` on the row for a fine
   // pointer while the file list stayed at the panel's 23px: two rows side by side in
@@ -152,18 +249,20 @@ test("the file list's row and a file's row are one height, and their buttons rid
       `${selector} centres the controls of its row`,
     );
   }
-  // The file list's row closes with a rule of its own (2026-12, by request), the same
-  // pair the Git view's `Commits` header across the column wears: the box is
-  // `--panel-header-h` over a 1px `--separator` rule, so the two heads open and end on
-  // one line. It used to paint no rule, on the theory that the panel's columns carry the
-  // separation; in practice the row, the search row that opens under it and the folders
-  // below ran into one block of the same plate, with nothing marking the header's bottom
-  // edge.
+  // The file list's row closes with a rule of its own (2026-12, by request), and it is the
+  // **file header's** pair exactly: the box is `--panel-header-h` and the `--hairline`
+  // `--separator` rule is drawn inside it, as `.file-viewer-toolbar` draws its own, so the two
+  // rows stacked at the top of the panel open and end on one line — and so do the Git view's
+  // heads across the panel. The row used to paint no rule at all, on the theory that the
+  // panel's columns carry the separation; in practice the row, the search row that opens under
+  // it and the folders below ran into one block of the same plate, with nothing marking the
+  // header's bottom edge. It then carried the rule *under* the token (29px), which put its line
+  // a pixel under the file header's.
   const filesBody = ruleBody(".context-panel-files-toolbar");
   assert.match(
     filesBody,
-    /border-bottom: 1px solid var\(--separator\);/,
-    "the file list's row carries the Commits header's 1px rule under its controls",
+    /border-bottom:\s*var\(--hairline\)\s+solid\s+var\(--separator\);/,
+    "the file list's row carries the file header's rule, inside its own box",
   );
   assert.ok(
     !css.includes(".context-panel-files-toolbar::after"),
@@ -372,34 +471,84 @@ test("a file's header rows ride the file's page, in both themes", () => {
   }
 });
 
-test("the lit tab sits between the panel's topbar and the tabs at rest", () => {
-  // The file header's `Source / Preview / Diff / Edit` strip: the tab that names the view took
-  // `--surface` (#ffffff), the whitest thing on the row, so the strip read as opening a hole for
-  // the active tab, and the tab was shallower than the panel's topbar above it. The ask (2026-12)
-  // is one plate between two surfaces: deeper than the topbar's plate, shallower than the three
-  // tabs at rest. The ordering is arithmetic on the tokens, so the test does it.
+test("the file header's on-plate is deeper than the outline column it opens", () => {
+  // The file header's four switches — `<>` Source, the eye Preview, the outline's toggle, the
+  // pencil Edit — name the view the reader is on, and in the light theme the lit tab painted
+  // `--tab-plate-active`: 7% of the row's ink over the file's page (#f4f4f7, 244) lands on 229,
+  // while the outline column and the file list paint `--file-list-bg` #e8e8ea (232). Three
+  // levels: one gray, so the control that holds the outline open read as part of the column —
+  // and the outline's own toggle wore the family's ink-only on state, a box of bare 244,
+  // **shallower** than the column it opens. The ask (2026-12) is one rule for all four: an
+  // active button sits deeper than the outline's plate. The ordering is arithmetic on the
+  // tokens, so the test does it.
   const light = blockFrom(css.lastIndexOf(":root {", css.indexOf("--tab-plate-strength-deep-hover: 23%;")));
-  const dark = blockFrom(css.lastIndexOf("html.dark {", css.indexOf("--tab-plate-strength-deep-hover: 16%;")));
   const at = css.indexOf('.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"],');
   const pressed = css.slice(at, css.indexOf("}", at));
   assert.ok(
     pressed.includes('.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"]'),
     "the artifact panel's strip is the same control and takes the same plate",
   );
-  assert.match(pressed, /background:\s*var\(--tab-plate-active\);/, "the lit tab paints its own plate, not `--surface`");
-  const mixedStrength = (block) => Number(/--tab-plate-active:\s*color-mix\(in srgb, var\(--text\)\s+(\d+)%/.exec(block)?.[1]);
-  const restStrength = (block) => Number(/--tab-plate-strength:\s*(\d+)%/.exec(block)?.[1]);
+  assert.match(pressed, /background:\s*var\(--file-header-plate-on\);/, "the lit tab paints the row's on-plate, not `--surface` and not the old 7% film");
+
+  const rows = rulesNaming(".file-viewer-toolbar").filter((body) => /--file-header-plate-on/.test(body));
+  assert.equal(rows.length, 1, "the chrome rows declare the on-plate once, on the row");
+  assert.match(
+    rows[0],
+    /--file-header-plate-on:\s*color-mix\(in srgb, var\(--text\) var\(--tab-plate-strength-deep\), transparent\);/,
+    "the on-plate is the deep strength of the row's ink, not a literal gray",
+  );
+  const darkRows = rulesNaming("html.dark .file-viewer-toolbar").filter((body) => /--file-header-plate-on/.test(body));
+  assert.equal(darkRows.length, 1, "the dark theme overrides it on the same rows");
+  assert.match(darkRows[0], /--file-header-plate-on:\s*var\(--surface\);/, "the dark theme keeps the raised surface: over near-black every film of dark ink is invisible");
+
   const palette = blockFrom(css.lastIndexOf(":root {", css.indexOf("--workbench-bg: #fcfcfd;")));
   assert.ok(palette.includes("--editor-bg: #f4f4f7;"), "the light theme's file page, the strip's ground");
-  assert.ok(palette.includes("--workbench-bg: #fcfcfd;"), "and the panel's topbar plate the lit tab has to sit under");
+  assert.ok(palette.includes("--file-list-bg: #e8e8ea;"), "and the outline column's plate, the number the on-plate has to beat");
+  assert.ok(palette.includes("--workbench-bg: #fcfcfd;"), "and the panel's topbar plate it has to sit under");
   assert.match(palette, /--file-header-bg:\s*var\(--editor-bg\);/, "the strip stands on the file's page in the light theme");
-  // `--text` #1d1d1f (29) mixed at p% over the file's page #f4f4f7 (244): the number a tab lands on.
+  // `--text` #1d1d1f (29) mixed at p% over the file's page #f4f4f7 (244): the number a plate lands on.
   const mix = (pct) => (pct / 100) * 29 + (1 - pct / 100) * 244;
+  const deep = Number(/--tab-plate-strength-deep:\s*(\d+)%/.exec(light)?.[1]);
+  const rest = Number(/--tab-plate-strength:\s*(\d+)%/.exec(light)?.[1]);
+  const outlinePlate = 232; // --file-list-bg #e8e8ea: the outline column and the file list
   const topbar = 252; // --workbench-bg #fcfcfd, the panel's topbar plate
-  const activeLight = mixedStrength(light);
-  assert.ok(Number.isFinite(activeLight), "the light theme names the lit plate's strength");
-  assert.ok(activeLight < restStrength(light), `the lit tab is shallower than the tabs at rest (${activeLight}% under ${restStrength(light)}%)`);
-  assert.ok(mix(activeLight) < topbar, `and deeper than the panel's topbar (${Math.round(mix(activeLight))} under ${topbar})`);
-  assert.ok(mix(activeLight) > mix(restStrength(light)), "so the order is topbar, lit tab, resting tabs");
-  assert.match(dark, /--tab-plate-active:\s*var\(--surface\);/, "the dark theme keeps the raised surface as the lit step");
+  assert.ok(Number.isFinite(deep) && Number.isFinite(rest), "the light theme names both strengths");
+  assert.ok(deep > rest, `the on-plate is deeper than the tabs at rest (${deep}% over ${rest}%)`);
+  assert.ok(mix(deep) < outlinePlate, `and deeper than the outline column's plate (${Math.round(mix(deep))} under ${outlinePlate})`);
+  assert.ok(mix(deep) < topbar, `and deeper than the panel's topbar (${Math.round(mix(deep))} under ${topbar})`);
+  assert.ok(outlinePlate - mix(deep) > 15, `the step is visible, not three levels (${Math.round(mix(deep))} against ${outlinePlate})`);
+});
+
+test("the outline's toggle pays a plate while the column is open", () => {
+  // The family rule makes a switch that is on **ink only**. For the mention, the wrap and the
+  // document menus that is right; for the outline's toggle it left the button that owns the
+  // open column on a box of bare `--file-header-bg` (244), shallower than the column (232) it
+  // holds open. The exception is written after the family's on-state rule, because both carry
+  // `!important` at equal weight and source order is the only tie-break.
+  const familyOn = css.indexOf(
+    ':is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):is([aria-pressed="true"], .is-active) {',
+  );
+  const tocOn = css.indexOf(
+    ':is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-toc-toggle:is([aria-pressed="true"], .is-active) {',
+  );
+  assert.notEqual(familyOn, -1, "the family's on state is ink, not a plate");
+  assert.notEqual(tocOn, -1, "the outline's toggle is the named exception");
+  const toc = css.slice(tocOn, css.indexOf("}", tocOn));
+  assert.match(toc, /background:\s*var\(--file-header-plate-on\)\s*!important;/, "the open toggle wears the row's on-plate");
+  assert.ok(tocOn > familyOn, "the exception is written after the family rule, so the equal-weight !important resolves to it");
+  const pressOn = css.indexOf(
+    ':is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-toc-toggle:is([aria-pressed="true"], .is-active):active:not(:disabled) {',
+  );
+  assert.notEqual(pressOn, -1, "and its press keeps the plate");
+  assert.match(css.slice(pressOn, css.indexOf("}", pressOn)), /background:\s*var\(--file-header-plate-on\)\s*!important;/,
+    "a press never lightens the switch that is on (`--bg-selected` is shallower than it)");
+
+  // The outline column's **fold** button is a different control, and it stays plate-free in
+  // every state (by request): it sits under the file header, and a filled box there competes
+  // with the outline's rows.
+  const foldAt = css.indexOf(":is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) .file-toc-fold-toggle,");
+  assert.notEqual(foldAt, -1, "the fold button's plate-free rule is in the sheet");
+  const fold = css.slice(foldAt, css.indexOf("}", foldAt));
+  assert.match(fold, /background:\s*transparent\s*!important;/, "no plate at rest, lit, or pressed");
+  assert.ok(!/--file-header-plate-on/.test(fold), "the row's on-plate does not reach it");
 });

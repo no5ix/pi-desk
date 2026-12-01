@@ -10,7 +10,8 @@ import { chromium } from "playwright";
  *
  * Two things are measured, at a desktop width and at a phone width:
  *
- *  - the control a thumb aims at has a thumb's plate (36px) when the device has
+ *  - the control a thumb aims at has a thumb's plate (36px, 32px inside the Git panel,
+ *    whose head rows are a 36px band — see the phone block below) when the device has
  *    a finger, at every level of the view — the branch row, the tab, the row's
  *    own menu button;
  *  - no level makes the *page* scroll sideways. A long commit subject, a long
@@ -81,11 +82,14 @@ async function expectNoSidewaysScroll(page, label, level) {
     `${label}: ${level} does not widen the page (scrollWidth ${scrollWidth} > clientWidth ${clientWidth})`);
 }
 
-async function touchPlates(page, label, selectors) {
+/** A thumb's plate. The floor is a parameter: the panel's head rows are a 36px band with a
+ *  32px control cap (three of them stack in one phone column), everything outside them —
+ *  the strip's toggles, a list row — keeps the thumb's 36. */
+async function touchPlates(page, label, selectors, min = 36) {
   for (const selector of selectors) {
     const plate = await box(page, selector);
-    assert.ok(plate.w >= 36 && plate.h >= 36,
-      `${label}: a finger gets ${plate.w}×${plate.h} on ${selector} (36 required)`);
+    assert.ok(plate.w >= min && plate.h >= min,
+      `${label}: a finger gets ${plate.w}×${plate.h} on ${selector} (${min} required)`);
   }
 }
 
@@ -185,7 +189,7 @@ async function panel(label, { width, height, touch, theme = "light" }) {
     // control inside it is. Measured as what it is.
     const commitRow = await box(page, "#git-panel .git-log-row");
     assert.ok(commitRow.h >= 32, `${label}: a commit row is at least the grid's 32 (${commitRow.h})`);
-    await touchPlates(page, label, ["#git-panel .git-row-menu-button", "#git-panel .git-icon-button"]);
+    await touchPlates(page, label, ["#git-panel .git-row-menu-button", "#git-panel .git-icon-button"], 32);
   }
 
   // ─── level 3: one commit, its files and its diff ───
@@ -303,11 +307,10 @@ async function panel(label, { width, height, touch, theme = "light" }) {
       const branch = document
         .querySelector("#git-panel .git-panel-section-header.is-search-row .git-search-input")
         ?.getBoundingClientRect();
-      const branchRow = document
-        .querySelector("#git-panel .git-panel-section-header.is-search-row")
-        ?.getBoundingClientRect();
+      const branchRowEl = document.querySelector("#git-panel .git-panel-section-header.is-search-row");
+      const branchRow = branchRowEl?.getBoundingClientRect();
       const boxes = [...(row?.querySelectorAll("input") ?? [])].map((el) => Math.round(el.getBoundingClientRect().height));
-      return field && above && branch && branchRow
+      return field && above && branch && branchRow && branchRowEl
         ? {
           gap: Math.round(field.top - above.bottom),
           // The field is inside its header row, not past its edge: the header's own box
@@ -316,6 +319,18 @@ async function panel(label, { width, height, touch, theme = "light" }) {
           insideRow: branch.right <= branchRow.right + 1 && branch.left >= branchRow.left - 1,
           boxes,
           branchBox: Math.round(branch.height),
+          // The branches head is one of the panel's heads: its box is `--panel-header-h`
+          // **with the rule inside it**, and its rule is the file header's (`--hairline` in
+          // `--separator`). It used to paint no rule at all, so the column's head was the only
+          // head in the panel that ended without a line, a box 1px off its neighbours.
+          branchRowHeight: branchRow.height,
+          branchRowRule: (() => {
+            const s = getComputedStyle(branchRowEl);
+            return { width: s.borderBottomWidth, color: s.borderBottomColor };
+          })(),
+          // The token is read **where the row lives**: the panel re-declares the pair for a
+          // thumb, so the value at `:root` (44px) is not the value this row uses.
+          rowH: parseFloat(getComputedStyle(branchRowEl).getPropertyValue("--panel-header-h")),
         }
         : null;
     });
@@ -329,20 +344,25 @@ async function panel(label, { width, height, touch, theme = "light" }) {
 
     // ─── the split's two heads are one band ───
     // The repository row (the side column's head) and the `Commits` header (the main
-    // column's head) sit side by side, so they are read against each other. Both are the
-    // panel header's height with their own 1px rule drawn under it, in `--separator`, so
-    // the two boxes open together and their rules are one line. The repository row used
-    // to be `min-height` plus `padding: 3px` — a 24px control made it 31px, and its
-    // `--border` line sat three pixels under the Commits header's and painted heavier
-    // than the line beside it. The Commits header used to have no rule of its own: the
-    // filter row below it carried the only line, and that line went away with the filter
-    // row, leaving the commits list without the separation every other panel header has.
+    // column's head) sit side by side, so they are read against each other. Each is the panel
+    // header's box — `--panel-header-h` — with its own rule drawn *inside* that box in
+    // `--separator`, the pair the file header's row draws, so the two boxes open together,
+    // their rules are one line, and both are as tall as the file's head above them. The
+    // repository row used to be `min-height` plus `padding: 3px` — a 24px control made it
+    // 31px, and its `--border` line sat three pixels under the Commits header's and painted
+    // heavier than the line beside it. The Commits header used to have no rule of its own: the
+    // filter row below it carried the only line, and that line went away with the filter row,
+    // leaving the commits list without the separation every other panel header has. Both then
+    // carried the token **plus** 1px with the rule under it, which is the row that left them a
+    // pixel taller than the file header's head and a pixel below its line.
     const heads = await page.evaluate(() => {
       const toolbar = document.querySelector("#git-panel .git-panel-toolbar");
       const header = document.querySelector("#git-panel .git-log-panel > .git-panel-section-header");
       const picker = toolbar?.querySelector(".git-repo-button");
       if (!toolbar || !header || !picker) return null;
-      const rowH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel-header-h"));
+      // Each row's own token, not the root's: the Git panel's head rows are a tier of
+      // their own under a thumb (36/32), and that is the box these rows are built from.
+      const rowH = parseFloat(getComputedStyle(toolbar).getPropertyValue("--panel-header-h"));
       const tb = toolbar.getBoundingClientRect();
       const hb = header.getBoundingClientRect();
       const ts = getComputedStyle(toolbar);
@@ -354,16 +374,24 @@ async function panel(label, { width, height, touch, theme = "light" }) {
         toolbarTop: tb.top,
         headerTop: hb.top,
         pickerHeight: picker.getBoundingClientRect().height,
-        controlH: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel-header-control-h")),
+        controlH: parseFloat(getComputedStyle(toolbar).getPropertyValue("--panel-header-control-h")),
         toolbarRule: { width: ts.borderBottomWidth, color: ts.borderBottomColor, top: tb.bottom - parseFloat(ts.borderBottomWidth) },
         commitsRule: { width: hs.borderBottomWidth, color: hs.borderBottomColor, top: hb.bottom - parseFloat(hs.borderBottomWidth) },
       };
     });
     assert.ok(heads, `${label}: the repository row and the Commits header are measurable`);
-    assert.equal(Math.round(heads.toolbarHeight), Math.round(heads.rowH) + 1,
-      `${label}: the repository row is the panel header's height over its rule (${heads.toolbarHeight}px vs ${heads.rowH}px + rule)`);
-    assert.equal(Math.round(heads.headerHeight), Math.round(heads.rowH) + 1,
-      `${label}: the Commits header is the panel header's height over its own rule (${heads.headerHeight}px vs ${heads.rowH}px + rule)`);
+    assert.equal(Math.round(heads.toolbarHeight), Math.round(heads.rowH),
+      `${label}: the repository row is the panel header's box, its rule drawn inside it (${heads.toolbarHeight}px vs ${heads.rowH}px)`);
+    assert.equal(Math.round(heads.headerHeight), Math.round(heads.rowH),
+      `${label}: the Commits header is the same box (${heads.headerHeight}px vs ${heads.rowH}px)`);
+    // The branches head, one row under the repository row, is the same box and the same rule:
+    // every head the reader sees at once in the panel is measured by the file header.
+    assert.equal(Math.round(filterGap.branchRowHeight), Math.round(heads.rowH),
+      `${label}: the branches head is the panel header's box too (${filterGap.branchRowHeight}px vs ${heads.rowH}px)`);
+    assert.equal(filterGap.branchRowRule.color, heads.commitsRule.color,
+      `${label}: and closes with the same rule's ink (${filterGap.branchRowRule.color} vs ${heads.commitsRule.color})`);
+    assert.equal(filterGap.branchRowRule.width, heads.commitsRule.width,
+      `${label}: and its width (${filterGap.branchRowRule.width} vs ${heads.commitsRule.width})`);
     assert.ok(heads.pickerHeight <= heads.toolbarHeight - 1,
       `${label}: the repository picker fits the row it leads (${heads.pickerHeight} of ${heads.toolbarHeight})`);
     assert.ok(heads.pickerHeight >= heads.controlH - 1,
@@ -378,6 +406,38 @@ async function panel(label, { width, height, touch, theme = "light" }) {
         `${label}: the two heads start at the same line (toolbar ${heads.toolbarTop}, Commits ${heads.headerTop})`);
       assert.ok(Math.abs(heads.toolbarRule.top - heads.commitsRule.top) <= 0.5,
         `${label}: and their rules are the same line (toolbar ${heads.toolbarRule.top}, Commits ${heads.commitsRule.top})`);
+    }
+    if (touch) {
+      // A thumb lifts the panel's head rows, but not to the file header's 44px: the Git view
+      // stacks three of them in one phone column — its own row, the branches' search row, the
+      // Commits head — and 44px of each is a fifth of the screen before a branch is read. The
+      // panel re-declares the pair one notch under the thumb's (36px of row, 32px of control),
+      // so its heads are **one** measure; the file header, a shell and the file list keep the
+      // root's 44/36.
+      const stacked = await page.evaluate(() => {
+        const rows = [
+          document.querySelector("#git-panel .git-panel-toolbar"),
+          document.querySelector("#git-panel .git-panel-section-header.is-search-row"),
+          document.querySelector("#git-panel .git-log-panel > .git-panel-section-header"),
+        ];
+        const panelEl = document.querySelector("#git-panel");
+        return {
+          heights: rows.map((el) => (el ? Math.round(el.getBoundingClientRect().height) : 0)),
+          panelRowH: Math.round(parseFloat(getComputedStyle(panelEl).getPropertyValue("--panel-header-h"))),
+          panelControlH: Math.round(parseFloat(getComputedStyle(panelEl).getPropertyValue("--panel-header-control-h"))),
+          rootRowH: Math.round(parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel-header-h"))),
+        };
+      });
+      const [stackToolbar, stackBranches, stackCommits] = stacked.heights;
+      assert.ok(stackToolbar > 0 && stackBranches > 0 && stackCommits > 0,
+        `${label}: the phone shows the three head rows (${JSON.stringify(stacked.heights)})`);
+      assert.equal(stacked.panelRowH, 36, `${label}: the Git panel's head row is 36px for a thumb (root is ${stacked.rootRowH})`);
+      assert.equal(stacked.panelControlH, 32, `${label}: around a 32px control`);
+      for (const [name, height] of [["the repository row", stackToolbar], ["the branches head", stackBranches], ["the Commits head", stackCommits]]) {
+        assert.equal(height, stacked.panelRowH, `${label}: ${name} is the panel's one head row (${height} vs ${stacked.panelRowH})`);
+      }
+      assert.ok(stacked.panelRowH < stacked.rootRowH,
+        `${label}: and the Git view's heads are the smaller row, not the file header's (${stacked.panelRowH} vs ${stacked.rootRowH})`);
     }
     // The column says when, not “14h”: a commit list is read across a week.
     const dateText = (await page.locator("#git-panel .git-log-date").first().innerText()).trim();
@@ -412,7 +472,15 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   assert.ok(await page.locator("#git-panel .git-change-row").count() >= 3, `${label}: every change is a row`);
   assert.ok(await page.locator("#git-panel .git-checkbox").count() >= 3, `${label}: each row carries the stage/unstage control`);
   await expectNoSidewaysScroll(page, label, "the commit panel");
-  if (touch) await touchPlates(page, label, ["#git-panel .git-tabs .git-tab"]);
+  if (touch) {
+    await touchPlates(page, label, ["#git-panel .git-tabs .git-tab"], 32);
+    // The commit page's own toolbar is the third row of that stack, so it is the same box.
+    const commitRow = await box(page, "#git-panel .git-commit-toolbar");
+    const panelRowH = await page.evaluate(() =>
+      Math.round(parseFloat(getComputedStyle(document.querySelector("#git-panel")).getPropertyValue("--panel-header-h"))));
+    assert.equal(Math.round(commitRow.h), panelRowH,
+      `${label}: the commit toolbar is the panel's one head row (${commitRow.h} vs ${panelRowH})`);
+  }
 
   results.push({
     label,

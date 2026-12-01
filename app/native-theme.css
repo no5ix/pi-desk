@@ -10748,10 +10748,13 @@ html.dark .file-toc-header {
    Three more rules complete the tab language. No gutter between the tabs — four labels
    with 4px of the band between each read as four loose chips, and the row is one strip.
    A tighter label (6px, not the switch's 8px), so four tabs cost the header less width.
-   And a plate at rest on every inactive tab: the header's own surface, shallower than
-   the active one and shallower than the hover plate, so the strip says "four tabs" before
-   the pointer arrives and not only under it. The tokens are declared on the row, so the
-   three states mix the same colour at three strengths. */
+   And a plate at rest on **every** tab, the lit one included: the header's own surface at
+   its weakest, and the pointer's answer the stronger plate. The strip is one band of four
+   equal boxes, and picking one of them paints nothing (2026-12, by request): the tab the
+   reader is on is the tab whose glyph is lit, not a box filled deeper than its neighbours —
+   the same language as the row's other switches, where "the plate is the pointer's, never
+   the control's". The tokens are declared on the row, so the states mix the same colour at
+   two strengths: rest and pointer. */
 .file-viewer-toolbar .file-viewer-mode-switch,
 .artifact-panel-toolbar .file-viewer-mode-switch {
   /* The plate at rest is the header's ink at its weakest, not `--surface` mixed over
@@ -10827,19 +10830,24 @@ html.dark .file-toc-header {
    either end painted a seam between the strip and the controls around it, and the inset
    base line under the lit tab drew a second rule right on top of the header's own — a
    bottom edge deeper than every resting tab, which read as the tab pressing into the row
-   instead of the tab the row is closed by. The plate alone says which tab is lit. */
+   instead of the tab the row is closed by. The lit glyph says which tab is open. */
 
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"],
 .artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"] {
-  /* The lit tab is its own plate: in the light theme it is the row's **deep** plate
-     (`--file-header-plate-on`) — deeper than the outline column's plate (`--file-list-bg`),
-     deeper than the tabs at rest, and shallower than the panel's topbar — never the white
-     `--surface` hole a strip opens for the view it names, and never the 7% film that landed
-     three levels under the outline's plate and read as the column's own colour. */
-  background: var(--file-header-plate-on);
-  /* The plate alone says which tab is lit — no raised shadow, because its 1px blur fell on
-     the header's `border-bottom` under the lit tab and made that stretch of the row's rule
-     deeper than the three tabs at rest (2026-12, by request). */
+  /* Activating a tab changes no background. The lit tab wears **the plate its neighbours
+     wear** (`--tab-plate`), so the strip stays one band and the only thing that moves when
+     a view is picked is the glyph (2026-12, by request). The lit tab used to paint the row's
+     deep plate (`--file-header-plate-on`, and before that the raised `--surface`): four
+     boxes of which one was filled lighter, so the strip read as a tab lifted out of the row
+     and the pointer's own plate was pre-empted on the box the cursor is aiming at. This is
+     the row's own language: the plate belongs to the pointer, the state belongs to the ink
+     — `--accent`, the ink every other switch in this row wears when it is on (`@` mention,
+     word wrap, the document menus, the outline). */
+  background: var(--tab-plate);
+  color: var(--accent);
+  /* No raised shadow, and never the base rule's: its 1px blur fell on the header's
+     `border-bottom` under the lit tab and made that stretch of the row's rule deeper than
+     the tabs at rest (2026-12, by request). */
   box-shadow: none;
   /* The shared segmented control's selected state is semibold; the file header's tab
      keeps the resting weight, so the label never changes ink when its tab is picked. */
@@ -10874,9 +10882,12 @@ html.dark .file-toc-header {
   background: var(--tab-plate);
 }
 
-/* Hover is the stronger plate, so the resting tab still answers the pointer. */
-.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:hover:not([aria-pressed="true"]),
-.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:hover:not([aria-pressed="true"]) {
+/* Hover is the stronger plate, so every tab answers the pointer — the open one included.
+   It is written after the lit rule, at equal weight, so the lit tab lifts under the cursor
+   while keeping its accent glyph: the base `:hover` ink rule is 0-3-0 and loses to the lit
+   rule's 0-4-0. A tab that is on is still a tab the reader is about to press. */
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:hover:not(:disabled),
+.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:hover:not(:disabled) {
   background: var(--tab-plate-hover);
 }
 
@@ -19427,11 +19438,38 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 /* A finger, not a cursor: the panel's icon buttons get a thumb plate, as the
    app's other panels do. */
 @media (pointer: coarse) {
+  /* The Git view is the one panel that stacks **three** of these head rows in a single
+     column — its own row (the repository, its fetch, the page strip), the row under it
+     (the branches' search, or the commit page's own strip), and the row under that (the
+     commit workflow's presses). At the thumb's 44/36 pair those three eat 132px of a
+     phone's screen, more than a fifth of the card, before a single branch is read, and the
+     rows did not even agree among themselves: a strip stretched to 44 beside a field of 36
+     beside seven 36px plates read as three bands of three measures. The panel therefore
+     re-declares the pair one notch under the thumb's: 36px of row around a 32px target,
+     every one of its heads, because every one of its heads is token-sized. The panel's other
+     heads — the file header on its own page, a shell, the file list, the outline — keep 44/36
+     (a diff's header is inside the panel and takes 36 with the rest of its rows), and
+     the head rows keep `height: var(--panel-header-h)` verbatim, so the height pin in
+     `app/native-theme-panel-headers.test.mjs` reads the same token and the box it names. */
+  .git-panel {
+    --panel-header-h: 36px;
+    --panel-header-control-h: 32px;
+  }
+
   .git-icon-button,
   .git-row-menu-button,
   .git-panel-action {
     width: 36px;
     height: 36px;
+  }
+
+  /* Inside the panel the plate is the pair's control cap, so a button never outgrows the
+     row it stands in. Dialogs keep the 36px plate outside the panel. */
+  .git-panel .git-icon-button,
+  .git-panel .git-row-menu-button,
+  .git-panel .git-panel-action {
+    width: 32px;
+    height: 32px;
   }
 
   /* The file tree's rows are dense (24px, as upstream laid them out), so its
@@ -19448,18 +19486,24 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
     min-height: 36px;
   }
 
+  /* In the panel the segment's floor is that row's control cap: the strips stretch to
+     their row, and a tab floored above the row pushes the strip past its own rule. */
+  .git-panel .git-tabs .git-tab {
+    min-height: 32px;
+  }
+
   /* The plate grew, the drawing inside it did not. Every glyph of the panel's head rows
      is a 13/14px SVG (the width/height are presentation attributes on the element) sitting
      in the 36px box above, so on a phone the row read as wide empty plates with a small
      arrow printed in the middle. CSS beats the presentation attributes and the `viewBox`
-     scales the drawing, so the glyphs are grown with their boxes: 20px on a 36px plate —
-     the same ratio the desktop's 13px in a 24px plate — and the row's height (44px on a
-     thumb) has the room. Scoped to the panel: a dialog's strip keeps its own scale. */
+     scales the drawing, so the glyphs are grown with their boxes: the same ratio the
+     desktop's 13px in a 24px plate — 18px on the panel's 32px plate, 20px on the 36px plate
+     a dialog's strip uses. Scoped to the panel: a dialog's strip keeps its own scale. */
   .git-panel .git-icon-button svg,
   .git-panel .git-tabs .git-tab svg,
   .git-panel .git-row-menu-button svg {
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
   }
 
   /* The repository's face is its name with two pieces of furniture — the folder that
@@ -19467,13 +19511,20 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      beside a phone's type; they are the parts that never shrink, so growing them costs
      the name an ellipsis and nothing else. */
   .git-panel .git-repo-button > svg {
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
   }
 
   .git-search-input,
   .git-date-input {
     min-height: 36px;
+  }
+
+  /* The branch filter rides its row (`--git-search-row-ride`), so a field floored above the
+     row's box is a field the row clips: in the panel it takes the row's cap. */
+  .git-panel .git-search-input,
+  .git-panel .git-date-input {
+    min-height: 32px;
   }
 
   /* A row the thumb aims at is a thumb's height: the branch, the change, the
