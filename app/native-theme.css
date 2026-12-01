@@ -1422,7 +1422,13 @@
      Palette attribution and license: public/THIRD_PARTY_NOTICES.txt.
      Small labels use a darker shade of the same gray so
      they stay readable on selected rows and the tinted sidebar. */
-  --bg: #f0f0f1;
+  /* The canvas is warm paper, not the cool gray the palette shipped: #f6f3ed. The roles
+     under it are unchanged — `--bg-panel` (the sidebar and the file list) stays the
+     palette's #f0f0f1 plate and `--workbench-bg` the chat's white — and the films over
+     this canvas are films of ink (`--bg-hover`, `--bg-selected`, `--separator`), so they
+     read on a warm page exactly as they did on a cool one. The dark theme's `--bg` is
+     untouched. */
+  --bg: #f6f3ed;
   --bg-panel: #f0f0f1;
   /* The file list's plate, as one token (read by `.file-tree-panel`). The list is the left
      sidebar's twin: two lists of the same shell, so they take the same number, by name —
