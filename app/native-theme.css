@@ -878,8 +878,9 @@
      the toolbar one colour and the folders under it the workbench's — the column read as a
      row floating over the chat's page. The body takes the row's colour: one deeper plate,
      and in the sidebar (which paints `--bg-panel`, the same number in this palette) the
-     column stays seamless with it. */
-  background: var(--bg);
+     column stays seamless with it. The colour is the list's own token, so the light page
+     can sink the plate a step below the panel and the dark page keeps the panel number. */
+  background: var(--file-list-bg);
 }
 
 /* The file list is kept mounted while its toggle is off, so that opening it again is a
@@ -1423,6 +1424,14 @@
      they stay readable on selected rows and the tinted sidebar. */
   --bg: #f0f0f1;
   --bg-panel: #f0f0f1;
+  /* The file list's plate, as one token (read by `.file-tree-panel`). The column used to
+     take the panel's number, which on paper is the very gray the sidebar is and a hair
+     under the chat's white — so the tree read as the page showing through, not as a
+     column of its own. One clear step deeper here: the list sits in a shallow well beside
+     the conversation, its white search field and its rows of ink stay the same, and the
+     search strip's segments (which are films of ink over this plate) stay deeper than it
+     in the same order: field, panel, segment. The dark theme keeps the panel's number. */
+  --file-list-bg: #e9e9eb;
   --bg-hover: rgba(0, 0, 0, 0.04);
   --bg-selected: rgba(0, 0, 0, 0.07);
   --sidebar-selected: rgba(0, 0, 0, 0.08);
@@ -1649,6 +1658,9 @@ html.dark {
   color-scheme: dark;
   --bg: #19191a;
   --bg-panel: #19191a;
+  /* A dark page already reads the file list as a column: its rows are lit films over a
+     near-black plate, and deepening the plate would only mute the rows. Unchanged. */
+  --file-list-bg: var(--bg);
   --bg-hover: rgba(255, 255, 255, 0.05);
   --bg-selected: rgba(255, 255, 255, 0.10);
   --sidebar-selected: rgba(255, 255, 255, 0.10);
@@ -10156,7 +10168,7 @@ span.linenumber,
     calc((var(--panel-header-h) - var(--panel-header-control-h)) / 2)
     8px;
   box-sizing: border-box;
-  background: var(--bg) !important;
+  background: var(--file-list-bg) !important;
   position: relative;
   border-bottom: none;
 }
@@ -20393,6 +20405,30 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .file-search-mode-content {
   --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength-deep), transparent);
   --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-deep-hover), transparent);
+}
+
+/* On paper this strip stays shallow. The palette's strong pair was sized for a plate the
+   eye can find, but inside the file list the row sits on the panel's own `--bg`, and a 17%
+   film of near-black ink read as a dark chip pressed into the list — darker than the search
+   field beside it and darker than the row wants. So the light theme takes its own strengths
+   for this strip: the segment at rest is a very shallow gray, `Content` one step deeper, and
+   every one of them stays deeper than the list's background (which is the panel's `--bg`),
+   exactly in that order: field, panel, segment. The lit segment keeps the raised surface and
+   the weight, and **no shadow**: the strip is a flat row in a flat list, and the two
+   segments are told apart by ink and weight, not by an elevation nothing around them has.
+   A dark page keeps the palette's shallow pair and its shadow untouched. */
+html:not(.dark) .file-search-mode {
+  --tab-plate-strength: 7%;
+  --tab-plate-strength-hover: 10%;
+}
+
+html:not(.dark) .file-search-mode-content {
+  --tab-plate-strength-deep: 9%;
+  --tab-plate-strength-deep-hover: 12%;
+}
+
+html:not(.dark) .file-search-mode-button.is-active {
+  box-shadow: none;
 }
 
 .file-search-content {
