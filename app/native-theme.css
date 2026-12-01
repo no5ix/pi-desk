@@ -1445,6 +1445,26 @@
   margin-top: 3px;
 }
 
+/* The same overflow, one rule for every settings row: the shared picker's own
+   `width: 100%` is the row's whole content box, so a row that lays label and box
+   side by side has to bound the box — a label that will not give, or a row that
+   forbids shrinking, leaves the box at 100% and it runs past the card's right
+   edge, clipped by the dialog. A 0 floor and a 100% ceiling keep the box inside
+   the card at every width, and the label's column takes only what it needs. */
+.settings-general .settings-option > .app-select-trigger,
+.settings-general .settings-chat-option > .app-select-trigger,
+.settings-appearance .settings-option > .app-select-trigger {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.settings-general .settings-option > .settings-option-text,
+.settings-general .settings-chat-option > span:first-child,
+.settings-appearance .settings-option > .settings-option-text {
+  min-width: 0;
+}
+
 /* ---- end of fork base layer ---------------------------------------------- */
 
 :root {
