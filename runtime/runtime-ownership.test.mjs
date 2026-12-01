@@ -16,7 +16,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,8 @@ import {
   socketPathFor,
   writeRuntimeEndpoint,
 } from "../lib/runtime-endpoint.ts";
+import { readInstallStamp } from "../lib/runtime-install-stamp.mjs";
+import { ensureRuntime, runtimeStateDir, stopRuntime as supervisorStop } from "../bin/runtime.mjs";
 import { RUNTIME_PROTOCOL_VERSION } from "../lib/runtime-protocol.ts";
 import { closeRuntimeClient, connectRuntime, getRuntimeStatus, requestRuntime } from "../lib/runtime-client.ts";
 
@@ -210,5 +212,130 @@ test("a record that does not match the socket is named, and the client is not le
     }
     await stopRuntime(live.child);
     for (const dir of [projectRoot, agentDir, foreignRoot, foreignAgent]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The install tree under a live runtime (`npm ci` in a checkout that is in use)
+//
+// `/health` is answered from memory, so a runtime whose `node_modules` was deleted answers `ok`
+// while every lazy `import()` of a dependency fails. `ensureRuntime` adopts any runtime that answers,
+// which is right for a web restart and fatal here: the checkout is wedged, and restarting Next
+// re-adopts the same broken process. Measured on a real machine, with the app's own log naming
+// `@earendil-works/pi-ai/dist/api/openai-completions.js` as the file that could not be found.
+// ---------------------------------------------------------------------------
+
+/** A checkout the runtime can boot in, with npm's install receipt in place. */
+function checkoutRoot() {
+  const dir = mkdtempSync(join(tmpdir(), "pi-own-checkout-"));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "pi-web", version: "0.15.0" }));
+  mkdirSync(join(dir, "node_modules"), { recursive: true });
+  writeFileSync(join(dir, "node_modules/.package-lock.json"), "{\"lockfileVersion\":3}");
+  return dir;
+}
+
+/** The shape of `npm ci`: the receipt is replaced, and npm gives the new file a new inode. */
+function reinstallReceipt(dir) {
+  const temp = join(dir, "receipt.json");
+  writeFileSync(temp, "{\"lockfileVersion\":3,\"packages\":{\"next\":{}}}");
+  renameSync(temp, join(dir, "node_modules/.package-lock.json"));
+  return readInstallStamp(dir);
+}
+
+async function healthOf(endpoint) {
+  const response = await rawRequest(endpoint, "/health", {});
+  let body = null;
+  try { body = JSON.parse(response.body); } catch { /* not JSON; the assertions below say so */ }
+  return { status: response.status, body };
+}
+
+test("a runtime whose install tree was replaced reports the drift, then retires itself and yields its address", async () => {
+  // The self-retire is the half the architecture was missing. It goes through the runtime's own stop
+  // path, so the runs are journalled, the listener is closed by its owner and the endpoint record is
+  // removed - never unlinked from outside, which is the rule that keeps a stolen socket from
+  // happening.
+  const projectRoot = checkoutRoot();
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-own-agent-drift-"));
+  const env = { ...runtimeEnv(agentDir, projectRoot), PI_RUNTIME_INSTALL_GUARD_MS: "120", PI_RUNTIME_INSTALL_GUARD_CONFIRMATIONS: "2" };
+  const live = await startRuntime(env);
+  try {
+    const booted = await healthOf(live.endpoint);
+    assert.equal(booted.status, 200);
+    assert.ok(booted.body?.installStamp, "the runtime says what it booted from");
+    assert.equal(booted.body.installStamp.ino, readInstallStamp(projectRoot).ino);
+    assert.equal(booted.body.installDrift, undefined);
+
+    reinstallReceipt(projectRoot);
+
+    let drift = null;
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline && !drift) {
+      drift = (await healthOf(live.endpoint).catch(() => null))?.body?.installDrift ?? null;
+      if (!drift) await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    assert.ok(drift, "the drift is named on /health, so a page can say what is happening");
+    assert.match(drift, /npm rewrote node_modules\/\.package-lock\.json/);
+
+    // The second sighting ends the process, gracefully.
+    const stoppedAt = Date.now() + 15_000;
+    while (live.child.exitCode === null && Date.now() < stoppedAt) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(live.child.exitCode, 0, `the runtime stopped itself (code ${String(live.child.exitCode)}, logs:\n${live.logs.join("")})`);
+    assert.equal(readRuntimeEndpoint(live.key, env), null, "and removed its own record: the address is free for a runtime built from the tree that is here now");
+    assert.match(readFileSync(env.PI_RUNTIME_LOG, "utf8"), /install drift confirmed 1 of 2 times/);
+  } finally {
+    await stopRuntime(live.child);
+    for (const dir of [projectRoot, agentDir]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the supervisor replaces a runtime whose install tree is gone, and the record the client reads is a working runtime", async () => {
+  // The user's scenario, end to end: `npm ci` while the server ran, then a web restart. The runtime
+  // from before the install answers `/health` from memory, so a naive supervisor adopts it and every
+  // route keeps failing. `ensureRuntime` must notice the fingerprint, retire it through its own
+  // graceful stop, and start one built from the tree that is on disk - which is what lets the web
+  // client's reconnect (a fresh record read, a `runtimeId` verified) land on a working runtime.
+  const projectRoot = checkoutRoot();
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-own-agent-replace-"));
+  // A guard that will not fire on its own: this test proves the *supervisor* does the replacing.
+  const env = { ...runtimeEnv(agentDir, projectRoot), PI_RUNTIME_INSTALL_GUARD_MS: "600000", PI_RUNTIME_INSTALL_GUARD_CONFIRMATIONS: "2" };
+  const before = await startRuntime(env);
+  try {
+    reinstallReceipt(projectRoot);
+
+    const health = await healthOf(before.endpoint);
+    assert.equal(health.status, 200, "the drifted runtime still answers /health: liveness is not the fact that matters");
+    assert.equal(health.body.installDrift, undefined, "with its guard asleep nothing marks it: the supervisor has to read the tree");
+
+    const adopted = await ensureRuntime({ cwd: projectRoot, env, timeoutMs: 90_000 });
+    assert.equal(adopted.adopted, false, "the drifted runtime is not adopted");
+    assert.equal(adopted.started, true, "a runtime built from the current tree is started");
+    assert.ok(adopted.replacedInstallTree, "and the report says why: the supervisor does not do this silently");
+    assert.notEqual(adopted.record.pid, before.endpoint.pid, "a different process");
+    assert.notEqual(adopted.record.runtimeId, before.endpoint.runtimeId);
+    assert.ok(endpointPathFor(adopted.record.key, env).startsWith(runtimeStateDir(env)), "and its record is in this checkout's state directory, which is what a restarting web process reads");
+
+    const retired = Date.now() + 20_000;
+    while (before.child.exitCode === null && Date.now() < retired) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(before.child.exitCode, 0, "the drifted runtime left through its own stop path");
+
+    const fresh = await healthOf(adopted.record);
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.body.installStamp.ino, readInstallStamp(projectRoot).ino, "the new runtime is stamped with the install that is on disk");
+    assert.equal(fresh.body.installDrift, undefined, "and it is clean");
+
+    // The web client's own handshake against the new record: the path a restarting server takes.
+    const info = await rawRequest(adopted.record, "/info", { "x-pi-runtime-token": adopted.record.token, "x-pi-protocol": String(RUNTIME_PROTOCOL_VERSION) });
+    assert.equal(info.status, 200, "the record's token opens the new runtime");
+    assert.equal(JSON.parse(info.body).runtimeId, adopted.record.runtimeId);
+
+    const stopped = await supervisorStop({ cwd: projectRoot, env, reason: "test cleanup" });
+    assert.equal(stopped.stopped, true);
+  } finally {
+    await stopRuntime(before.child);
+    for (const dir of [projectRoot, agentDir]) rmSync(dir, { recursive: true, force: true });
   }
 });

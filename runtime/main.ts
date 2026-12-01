@@ -47,6 +47,12 @@ import {
   writeRuntimeEndpoint,
 } from "../lib/runtime-endpoint.ts";
 import { startRuntimeServer, type RuntimeEndpointTarget } from "../lib/runtime-ipc.ts";
+import {
+  INSTALL_GUARD_CONFIRMATIONS,
+  formatInstallStamp,
+  readInstallStamp,
+  startInstallGuard,
+} from "../lib/runtime-install-stamp.mjs";
 import { RuntimeHost, type RuntimeCallError } from "./host.ts";
 
 const require = createRequire(import.meta.url);
@@ -108,6 +114,23 @@ function readAppVersion(): string {
 
 /** `--session` is the debug form: one named session id, so a test can pin one runtime's logs. */
 
+/**
+ * The guard's clock, overridable for a test.
+ *
+ * Five seconds and two sightings is right for a machine that is being used: it is longer than the
+ * window in which an install has legitimately removed the receipt, and short enough that a runtime
+ * whose tree is gone stops before a session runs into it. A test that has to watch the stop happens
+ * in real time, so the pair is settable by env - the same reason `--session` exists.
+ */
+function guardSettings(): { intervalMs?: number; confirmations?: number } {
+  const settings: { intervalMs?: number; confirmations?: number } = {};
+  const interval = Number(process.env.PI_RUNTIME_INSTALL_GUARD_MS);
+  const confirmations = Number(process.env.PI_RUNTIME_INSTALL_GUARD_CONFIRMATIONS);
+  if (Number.isFinite(interval) && interval >= 50) settings.intervalMs = interval;
+  if (Number.isInteger(confirmations) && confirmations >= 1) settings.confirmations = confirmations;
+  return settings;
+}
+
 export async function main(): Promise<void> {
   const cwd = realpathSync(process.env.PI_RUNTIME_CWD ?? process.cwd());
   const agentDir = process.env.PI_CODING_AGENT_DIR ?? "";
@@ -117,6 +140,12 @@ export async function main(): Promise<void> {
   const runtimeId = generateRuntimeId();
   const startedAt = Date.now();
   const appVersion = readAppVersion();
+  // Read before the SDK is touched: this is the tree the process is about to load its code from,
+  // and the guard's whole job is to notice when it stops being that tree. An `npm ci` in this
+  // checkout deletes it; a live Node process holds no fd on a module it already compiled, so the
+  // only sign is a lazy `import()` of a path that is gone - which is why this is checked on a clock
+  // and reported on `/health`, not discovered by a failing session.
+  const installStamp = readInstallStamp(cwd);
 
   const existing = readRuntimeEndpoint(key);
   if (existing) {
@@ -159,6 +188,7 @@ export async function main(): Promise<void> {
     appVersion,
     startedAt,
     stateDir,
+    installStamp,
     log,
   });
   host.boot();
@@ -229,6 +259,7 @@ export async function main(): Promise<void> {
     appVersion,
     nodeVersion: process.version,
     logPath: process.env.PI_RUNTIME_LOG ?? "",
+    installStamp,
   };
   writeRuntimeEndpoint(record);
   process.env.PI_RUNTIME_ENDPOINT_FILE = endpointPathFor(key);
@@ -253,10 +284,12 @@ export async function main(): Promise<void> {
   );
 
   let stopping = false;
+  let releaseInstallGuard: () => void = () => undefined;
   const stop = async (reason: string, code: number): Promise<void> => {
     if (stopping) return;
     stopping = true;
     clearInterval(heartbeat);
+    releaseInstallGuard();
     const deadline = setTimeout(() => {
       log(`the graceful stop (${reason}) passed its deadline; exiting.`);
       process.exit(code);
@@ -283,6 +316,30 @@ export async function main(): Promise<void> {
   // The `/shutdown` method and the `runtime.shutdown` RPC both end the process through here, so
   // there is one stop path: record what is running, shut the sessions down, close the listener.
   host.onRequestStop(() => { void stop("runtime.shutdown request", 0); });
+
+  // The install guard: one `stat` of npm's install receipt on a clock, and the two things that
+  // follow from a change. The first sighting marks the host, so `/health` says what is happening,
+  // mutating calls are refused by name, and a page can read the conversation that is ending. The
+  // second sighting ends the process through the one stop path - the sessions are journalled, the
+  // listener is closed and the endpoint record is removed by this process, which is the only one
+  // allowed to take its own address away. A runtime that outlived its own dependencies and kept
+  // answering `/health` is the wedge that made a checkout unrecoverable: the supervisor adopts any
+  // runtime that answers, and the web client stays `connected` to a process that cannot load code.
+  releaseInstallGuard = startInstallGuard({
+    cwd,
+    stamp: installStamp,
+    ...guardSettings(),
+    onDrift: (found, strikes) => {
+      host.setInstallDrift(found.reason);
+      log(`install drift confirmed ${String(strikes)} of ${String(INSTALL_GUARD_CONFIRMATIONS)} times: ${found.reason} `
+        + `(booted from ${formatInstallStamp(found.from)}; on disk ${formatInstallStamp(found.to)}).`);
+    },
+    onReplace: (found) => {
+      log(`stopping: ${found.reason}`);
+      void stop("the install tree was replaced under this runtime", 0);
+    },
+  });
+  log(`install fingerprint: ${formatInstallStamp(installStamp)}.`);
 
   process.on("uncaughtException", (error: Error) => {
     // A crash ends the runs this process owns; the state record is left open so the next runtime

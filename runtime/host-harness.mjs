@@ -40,6 +40,9 @@ export async function startRuntimeHost(options = {}) {
     appVersion: "test",
     startedAt: Date.now(),
     stateDir,
+    // The install fingerprint the entry point reads before anything runs. A test that wants the
+    // drift path passes one and then calls `host.setInstallDrift(...)`, exactly as the guard does.
+    ...(options.installStamp ? { installStamp: options.installStamp } : {}),
     log: (line) => {
       logs.push(line);
       if (options.log) options.log(line);

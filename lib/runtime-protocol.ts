@@ -276,6 +276,9 @@ export interface RuntimeSessionSnapshot {
 export interface RuntimeStatus {
   runtimeId: string;
   pid: number;
+  /** The install tree this process booted from, and the drift it has seen. */
+  installStamp?: RuntimeInstallStamp;
+  installDrift?: string;
   /** The runtime's own executable start, so a supervisor can prove it did not restart. */
   startedAt: number;
   uptimeMs: number;
@@ -327,6 +330,28 @@ export interface RuntimeInterruptedSession {
 export type RuntimeTransportKind = "unix" | "tcp";
 
 /**
+ * The install tree a process booted from, so its supervisor can prove the tree is still the same one.
+ *
+ * A detached runtime is built to outlive a `next dev` restart, and it cannot outlive `npm ci` in its
+ * own checkout: the dependencies it loads lazily are gone, while `/health` - which touches no disk -
+ * keeps answering. The fingerprint is npm's install receipt, `node_modules/.package-lock.json`, which
+ * npm rewrites with a new inode at the end of every install; the `node_modules` directory's own inode
+ * does *not* move across `npm ci`, and the receipt's mtime moves for reasons that change nothing, so
+ * neither is compared. `lib/runtime-install-stamp.mjs` is the one implementation of reading it.
+ */
+export interface RuntimeInstallStamp {
+  cwd: string;
+  receiptPath: string;
+  /** False when the receipt is gone: the tree was removed, or was never installed. */
+  present: boolean;
+  ino: number;
+  size: number;
+  /** Reported, never compared. */
+  mtimeMs: number;
+  appVersion: string;
+}
+
+/**
  * The record written to `runtime/endpoint-<key>.json` (mode 0600) and read by the web process.
  * It names a specific running process: `runtimeId` and `pid` are how a client proves it reconnected
  * to the same runtime it knew, and how a stale file left by a dead process is recognised.
@@ -355,6 +380,13 @@ export interface RuntimeEndpointRecord {
   appVersion: string;
   nodeVersion: string;
   logPath: string;
+  /**
+   * The install tree this runtime booted from, so a supervisor can prove the tree is still there.
+   *
+   * Optional on purpose, and an absent stamp means *unknown*, never *stale*: a runtime started by an
+   * older build writes no stamp, and refusing to adopt it would wedge a checkout that is working.
+   */
+  installStamp?: RuntimeInstallStamp;
 }
 
 export interface RuntimeHealth {
@@ -367,6 +399,10 @@ export interface RuntimeHealth {
   seq: number;
   sessions: number;
   running: number;
+  /** The install tree this process booted from, and the drift it has seen (see `RuntimeInstallStamp`). */
+  installStamp?: RuntimeInstallStamp;
+  /** Set when the install tree was replaced under this process: it refuses mutating calls and is stopping. */
+  installDrift?: string;
 }
 
 // ---------------------------------------------------------------------------

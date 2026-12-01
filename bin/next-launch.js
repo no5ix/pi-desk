@@ -69,7 +69,7 @@ function describeMissingNextBin(pkgDir) {
     installedNodeModules
       ? "  cause: node_modules exists without a usable next package - the install is incomplete."
       : "  cause: this checkout has no node_modules. Every checkout, linked worktrees included, needs its own install.",
-    "  fix: npm ci   (stop any dev server in this checkout first - npm ci removes node_modules under it)",
+    "  fix: npm run ci:safe   (it stops this checkout's dev server and Pi SDK runtime first, and moves node_modules aside instead of deleting it under them; plain npm ci does neither)",
   ].join("\n");
 }
 

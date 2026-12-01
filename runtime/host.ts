@@ -84,6 +84,7 @@ import {
   type RuntimeErrorInfo,
   type RuntimeEventFrame,
   type RuntimeInterruptedSession,
+  type RuntimeInstallStamp,
   type RuntimeLeafEntry,
   type RuntimeMethod,
   type RuntimeStatus,
@@ -100,6 +101,12 @@ export interface RuntimeHostOptions {
   log(line: string): void;
   /** Where `runtime-state.json` (the crash-recovery record) lives. */
   stateDir: string;
+  /**
+   * The install tree this process booted from. The entry point reads it before anything runs, the
+   * guard watches it, and `/health`, `/info` and the endpoint record carry it so a supervisor can
+   * prove a live runtime is still built from the tree that is on disk now.
+   */
+  installStamp?: RuntimeInstallStamp;
 }
 
 /** A command the runtime refuses, with the code the web route needs to answer with. */
@@ -154,6 +161,15 @@ export class RuntimeHost {
   private openRpc = 0;
   private shuttingDown = false;
   private shutdownReason: string | null = null;
+  /**
+   * Set when the install tree under this process was replaced (`npm ci`). The process is not broken
+   * yet - what it has already loaded keeps working, because Node compiled it - so reads are still
+   * answered and pages can still be read. What it must not do is start anything: a session, a tool
+   * call, an MCP child is loaded lazily, and a lazy `import()` of a path whose file was deleted
+   * throws in the middle of a run. So mutating calls are refused by name, and the guard ends the
+   * process a moment later.
+   */
+  private installDrift: string | null = null;
   private lastHeartbeatAt = Date.now();
   private statePath: string;
   private stateRecord: RuntimeStateRecord;
@@ -260,6 +276,22 @@ export class RuntimeHost {
   }
 
   /**
+   * The install tree under this process is not the one it booted from.
+   *
+   * The guard's first sighting calls this; its second sighting ends the process. Reporting it here
+   * is what lets the UI say "this runtime's dependencies were replaced; it is stopping" instead of
+   * showing a session that dies on its next tool call.
+   */
+  setInstallDrift(reason: string): void {
+    if (this.installDrift) return;
+    this.installDrift = reason;
+  }
+
+  get installDriftReason(): string | null {
+    return this.installDrift;
+  }
+
+  /**
    * Who ends the process. The manager owns the sessions and the event log; the entry owns the
    * listener, the endpoint record and the exit. A `runtime.shutdown` call therefore asks the
    * process to stop, and the process performs the whole stop - so the state record, the endpoint
@@ -355,6 +387,8 @@ export class RuntimeHost {
       seq: this.events.sequence,
       sessions: listRpcSessionWrappers().filter((w) => w.isAlive()).length,
       running: getRunningRpcSessionIds().length,
+      ...(this.options.installStamp ? { installStamp: this.options.installStamp } : {}),
+      ...(this.installDrift ? { installDrift: this.installDrift } : {}),
     };
   }
 
@@ -397,7 +431,9 @@ export class RuntimeHost {
       nodeVersion: process.version,
       cwd: this.options.cwd,
       agentDir: this.options.agentDir,
-      health: this.shuttingDown ? "shutting-down" : "ok",
+      health: this.shuttingDown ? "shutting-down" : this.installDrift ? "degraded" : "ok",
+      ...(this.options.installStamp ? { installStamp: this.options.installStamp } : {}),
+      ...(this.installDrift ? { installDrift: this.installDrift } : {}),
       sessions: {
         total: sessions.length,
         alive: listRpcSessionWrappers().filter((w) => w.isAlive()).length,
@@ -534,6 +570,17 @@ export class RuntimeHost {
   async call(method: RuntimeMethod, params: Record<string, unknown>, context: { key?: string; signal?: AbortSignal }): Promise<unknown> {
     if (this.shuttingDown && method !== "health" && method !== "info" && method !== "status") {
       throw new RuntimeCallError("the runtime is shutting down", runtimeError("runtime_shutting_down", "the runtime is shutting down"));
+    }
+    // An install ran under this process (`npm ci`): the code it loads lazily is not the code it
+    // booted with, so a new session, tool call or MCP child would be built from a tree that is
+    // gone. Reads stay open: what this process already loaded works, and a page must be able to
+    // read the conversation that is ending. The code is `runtime_shutting_down` because that is
+    // what this is: the guard ends the process on its next sighting.
+    if (this.installDrift && isMutatingMethod(method)) {
+      throw new RuntimeCallError(
+        this.installDrift,
+        runtimeError("runtime_shutting_down", this.installDrift, { installDrift: true, reason: this.installDrift }),
+      );
     }
     const key = typeof context.key === "string" && context.key.length > 0 ? context.key : null;
     if (key && isMutatingMethod(method)) {

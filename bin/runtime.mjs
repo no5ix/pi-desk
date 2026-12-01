@@ -32,6 +32,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { formatInstallStamp, installStampDrift, readInstallStamp } from "../lib/runtime-install-stamp.mjs";
+
 export const RUNTIME_SUBDIR = "pi-desk";
 export const RUNTIME_DIR_NAME = "runtime";
 const SUPERVISOR_FILE = "supervisor.json";
@@ -140,6 +142,52 @@ export async function probeEndpoint(record, timeoutMs = 1500) {
 }
 
 /**
+ * Why this live runtime is not built from the install tree that is on disk now, or null.
+ *
+ * `/health` is an in-memory answer: a runtime whose `node_modules` was deleted answers it perfectly,
+ * keeps its clients `connected`, and fails on the next lazy `import()` of a dependency - which is how
+ * a `npm ci` in a live checkout left the checkout unrecoverable, because "adopt a runtime that
+ * answers" adopted the same broken process on every restart. The install fingerprint is the fact
+ * `/health` cannot fake; the runtime reports it and the record carries it.
+ *
+ * A runtime that reports no fingerprint (one started by an older build) is *unknown*, and unknown is
+ * never a reason to stop a working runtime: refusing to adopt it would wedge the checkout it serves.
+ */
+export function installDriftReason(record, health, cwd) {
+  if (!record) return null;
+  const claimed = health?.installStamp ?? record.installStamp ?? null;
+  if (!claimed) return null;
+  const treeRoot = record.cwd || cwd;
+  const found = installStampDrift(claimed, readInstallStamp(treeRoot, { readFile: (path) => readFileSync(path, "utf8") }));
+  return found ? `${found.reason} (runtime pid ${String(record.pid)} booted from ${formatInstallStamp(found.from)}; this checkout's tree is ${formatInstallStamp(found.to)})` : null;
+}
+
+/**
+ * Ask a drifted runtime to retire, and wait for it to be gone.
+ *
+ * The stop is the runtime's own graceful path (`/shutdown`), which journals the runs, closes the
+ * listener and removes its record. There is no kill and no unlink here: a socket a live process
+ * listens on is never taken away from it, and a second runtime is never bound over a live listener.
+ */
+async function retireDriftedRuntime({ cwd, env, record, reason, timeoutMs = 15_000 }) {
+  const stopped = await stopRuntime({ cwd, env, reason, timeoutMs: Math.min(timeoutMs, 20_000) }).catch((error) => ({
+    stopped: false, reason: error instanceof Error ? error.message : String(error),
+  }));
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const probe = await probeEndpoint(readEndpointRecord(cwd, env), 1000);
+    if (!probe.live && !(await socketIsLive(runtimeSocketPath(cwd, env), 500))) {
+      return { stopped: true, acknowledged: stopped.stopped === true };
+    }
+    await sleep(250);
+  }
+  return {
+    stopped: false,
+    reason: `the runtime for ${cwd} (pid ${String(record?.pid)}) was asked to retire because ${reason}, and it is still answering on ${String(record?.socketPath ?? runtimeSocketPath(cwd, env))}. This tool will not stop it by signal, unlink its socket, or start a second runtime over it. Check its log, stop it with \`node bin/runtime.mjs stop\` from the checkout that owns it, and start the web server again.`,
+  };
+}
+
+/**
  * Is a live process listening on this Unix socket path?
  *
  * A connect to a listener succeeds; a leftover socket file answers `ECONNREFUSED`. This asks the
@@ -227,31 +275,58 @@ const START_ARGS = [
  * Ensure a runtime is running for `cwd`, starting one detached when none answers.
  *
  * The readiness probe is a real `/health` over the socket, not the existence of a file: a record
- * is only adopted when a runtime answers it. A runtime that answers is never replaced.
+ * is only adopted when a runtime answers it. A runtime that answers is never replaced - **unless it
+ * is no longer built from the install tree on disk**, which is the one case where a live runtime is
+ * the disease rather than the cure: `npm ci` deleted the dependencies it loads lazily, so `/health`
+ * answers from memory while every real call fails. That runtime is asked to retire, and a fresh one
+ * starts from the tree that is here now.
  */
 export async function ensureRuntime(options = {}) {
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
   const timeoutMs = options.timeoutMs ?? 45_000;
-  const record = readEndpointRecord(cwd, env);
-  const probe = await probeEndpoint(record);
-  if (probe.live) {
-    return { started: false, adopted: true, record, info: probe.info };
-  }
   const logPath = options.logPath ?? runtimeLogPath(cwd, env);
   mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+  const record = readEndpointRecord(cwd, env);
+  let probe = await probeEndpoint(record);
+  if (probe.live) {
+    const drift = installDriftReason(record, probe.info, cwd);
+    if (!drift) {
+      return { started: false, adopted: true, record, info: probe.info };
+    }
+    const retired = await retireDriftedRuntime({ cwd, env, record, reason: drift });
+    appendFileSync(logPath, `\n--- runtime retired for a replaced install tree ${new Date().toISOString()} `
+      + `(pid ${String(record?.pid)}, ${String(record?.runtimeId)}): ${drift} - ${retired.stopped ? "stopped" : `refusing to start over it: ${String(retired.reason)}`} ---\n`, "utf8");
+    if (!retired.stopped) throw new Error(retired.reason);
+    probe = await probeEndpoint(readEndpointRecord(cwd, env));
+    if (probe.live) {
+      throw new Error(`a runtime is still answering for ${cwd} after the retire (pid ${String(record?.pid)}): this tool will not start a second runtime for one checkout`);
+    }
+    return startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, startedBecause: drift, detached: options.detached !== false });
+  }
+  return startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detached: options.detached !== false });
+}
+
+/**
+ * The spawn half of `ensureRuntime`: start one detached runtime and wait for it to answer.
+ *
+ * Split out because two paths reach it - "nothing is running" and "the runtime that is running was
+ * built from a tree that is gone" - and both must end in the same readiness probe, the same refusal
+ * to bind over a live listener, and the same supervisor record.
+ */
+async function startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, startedBecause = null, detached = true }) {
+  const socketPath = runtimeSocketPath(cwd, env);
   // A live listener on this checkout's socket path, with no record of ours to explain it, is a
   // runtime from another state directory. Spawning over it is how one runtime steals another's
   // socket: the older process keeps running with its clients connected to an inode that is no
   // longer bound, every one of their calls is answered `unauthorized`, and nothing can say why.
   // Refuse, and name both state directories.
-  const socketPath = runtimeSocketPath(cwd, env);
   if (await socketIsLive(socketPath)) {
     const reason = `a live runtime is listening on ${socketPath} and this checkout's record (${runtimeEndpointPath(cwd, env)}) does not name it. That runtime belongs to another state directory; this one is ${runtimeStateDir(env)}. Give this checkout its own PI_RUNTIME_STATE_DIR / PI_RUNTIME_SOCKET_DIR, or stop that runtime from the checkout that owns it.`;
     appendFileSync(logPath, `\n--- runtime start refused ${new Date().toISOString()} (${reason}) ---\n`, "utf8");
     throw new Error(reason);
   }
-  appendFileSync(logPath, `\n--- runtime start requested ${new Date().toISOString()} (previous: ${probe.reason}) ---\n`, "utf8");
+  appendFileSync(logPath, `\n--- runtime start requested ${new Date().toISOString()} (previous: ${probe.reason}${startedBecause ? "; the previous runtime was retired for a replaced install tree" : ""}) ---\n`, "utf8");
   rotateLogFile(logPath);
 
   const child = spawn(process.execPath, START_ARGS, {
@@ -266,8 +341,8 @@ export async function ensureRuntime(options = {}) {
     },
     // Detached: no terminal, no process group shared with the web process. stdio goes to the log
     // file, because a detached process whose pipe closes dies on its next write.
-    detached: options.detached !== false,
-    stdio: options.detached === false ? "inherit" : ["ignore", openSync(logPath, "a"), openSync(logPath, "a")],
+    detached,
+    stdio: detached ? ["ignore", openSync(logPath, "a"), openSync(logPath, "a")] : "inherit",
   });
   child.unref();
 
@@ -291,7 +366,7 @@ export async function ensureRuntime(options = {}) {
           updatedAt: Date.now(),
         };
         writeSupervisorState(state, env);
-        return { started: true, adopted: false, record: fresh, pid: child.pid };
+        return { started: true, adopted: false, ...(startedBecause ? { replacedInstallTree: startedBecause } : {}), record: fresh, pid: child.pid };
       }
       lastReason = ready.reason;
     }
@@ -399,8 +474,13 @@ export async function runtimeStatus(options = {}) {
     };
   }
   const status = await requestRuntime(record, "GET", "/info", null, 3000).catch(() => null);
+  // The one thing a live runtime can hide: `/health` is answered from memory, so a runtime whose
+  // dependencies were deleted answers `ok`. The install fingerprint is what turns "running" into
+  // "running, and about to stop itself", and the sentence below is the one a user can act on.
+  const drift = installDriftReason(record, status?.installStamp ? { installStamp: status.installStamp } : probe.info, cwd);
   return {
     running: true,
+    ...(drift ? { installDrift: drift } : {}),
     record,
     info: status,
     supervisor: entry,
@@ -497,6 +577,10 @@ function report(args, value) {
       `  log          ${value.logPath}`,
       `  sessions     ${String(info.sessions ?? 0)} running, ${String(info.agentSessions ?? 0)} loaded`,
       `  mcp children ${String(info.mcpProcesses ?? 0)}, tool calls ${String(info.activeToolCalls ?? 0)}`,
+      ...(value.installDrift
+        ? [`  INSTALL TREE ${value.installDrift}`,
+           `  fix          npm run ci:safe   (it stops this checkout's dev server and runtime, then installs from the lockfile)`]
+        : []),
     ].join("\n") + "\n");
     return;
   }

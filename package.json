@@ -42,6 +42,7 @@
     "runtime": "node bin/runtime.mjs start",
     "runtime:status": "node bin/runtime.mjs status",
     "runtime:stop": "node bin/runtime.mjs stop",
+    "ci:safe": "node scripts/reinstall-deps.mjs",
     "dev:stop": "node bin/runtime.mjs stop",
     "dev:lan": "node scripts/lan-server.mjs dev",
     "build": "next build --webpack",

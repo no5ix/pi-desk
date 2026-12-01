@@ -30,6 +30,7 @@ npm run runtime          # start one for this checkout, detached
 npm run runtime:status   # state, pid, uptime, sessions, tool calls, MCP children
 npm run runtime:stop     # graceful: the runtime records what it was running, then stops
 npm run dev:runtime      # foreground, for reading its output while developing
+npm run ci:safe          # reinstall this checkout's dependencies without breaking its server or its runtime
 ```
 
 Every launcher (`npm run dev`, `web`, `start`, `lan`) starts the runtime first and prints its
@@ -92,6 +93,62 @@ title through `session.autoName`, background tasks through `lib/background-tasks
 The same test asserts the runtime *does* reach it — a refactor that deleted the runtime would turn
 the first assertion green. And it asserts one registry: `globalThis.__piSessions` exists in exactly
 one file.
+
+## The install tree: `npm ci` under a live runtime
+
+A detached runtime outlives the web process on purpose, and it survives a `next dev` restart, a config
+change and Ctrl-C. What it cannot survive is an install in its own checkout, and this was measured:
+`npm ci` in a checkout whose dev server and runtime were live. Node **closes the fd of a module source
+once it has compiled it**, so the running process holds nothing on the files npm deletes — `lsof`
+reports zero deleted handles, `/health` (an in-memory answer) keeps saying `ok`, and the first thing
+that fails is a *lazy* import resolved by path. The measured error named
+`@earendil-works/pi-ai/dist/api/openai-completions.js`, imported from
+`…/openai-completions.lazy.js`, whose body is `lazyApi(() => import("./openai-completions.js"))`.
+
+That runtime is worse than a dead one. `ensureRuntime` adopts any runtime that answers `/health` — the
+rule that makes pressing `npm run dev` twice safe — so every web restart adopted the same process that
+could no longer load its own code, and the client stayed `connected` to it: a healthy socket ends no
+stream, so no reconnect ever ran. Force-killing the web server recovered the checkout, because the
+*runtime* was the thing that had to die; restarting Next never could.
+
+The fact `/health` cannot fake is the **install fingerprint**: npm's install receipt,
+`node_modules/.package-lock.json`, which npm rewrites **with a new inode** at the end of every install.
+Measured, and the rule follows the measurement: `npm ci` leaves the `node_modules` directory's own
+inode alone, gives the receipt a new inode, and leaves the receipt untouched when a dev server writes
+`node_modules/.cache` — the false positive that would stop a runtime for a reason that changed nothing.
+The receipt's *mtime* is reported and never compared: a `touch`, a restore, a copy and a clock all move
+it.
+
+`lib/runtime-install-stamp.mjs` is the one implementation (plain JavaScript, because the plain-node
+supervisor must read it; `lib/runtime-install-stamp.d.mts` is its typed face, and the stamp's shape is
+wire vocabulary in `lib/runtime-protocol.ts`). Three things follow from a drift:
+
+- **The runtime reports it.** `/health` and `/status` carry `installStamp` and, once the guard has seen
+  the drift, `installDrift` in words an operator can act on. Reads stay open — what this process
+  compiled works, and a page has to finish reading the conversation that is ending — while mutating
+  methods are refused with `runtime_shutting_down` and `data.installDrift`, because a new session, tool
+  call or MCP child is loaded lazily out of a tree that is gone.
+- **The runtime retires itself**, on the second consecutive sighting (five seconds apart, so an
+  install's legitimate remove-then-write window cannot kill running sessions). It goes through its own
+  stop path: runs journalled, listener closed by its owner, endpoint record removed. Nothing outside
+  ever unlinks a socket a live listener answers, and that rule is untouched.
+- **The supervisor replaces it.** `ensureRuntime` compares the runtime's stamped tree with the tree on
+  disk. Match → adopt, as always, and a runtime reporting **no** stamp is *unknown*, never stale:
+  refusing to adopt an older build's runtime would wedge a healthy checkout. Drift → ask that runtime
+  to retire (`/shutdown`), wait for its address to be free, start a fresh one, and report
+  `replacedInstallTree`. It never signals a runtime, never unlinks its socket, and refuses rather than
+  binding over a live listener.
+
+The install side is `npm run ci:safe` (`scripts/reinstall-deps.mjs`), because plain `npm ci` in a live
+checkout is what arranged the outage — and because that command fails on its own terms too: npm tears
+the tree down with parallel workers and `rmdir`s each directory, so anything that re-creates an entry in
+a directory it just emptied (a live server, a second npm, an MCP `npm exec`, a watcher) produces
+`ENOTEMPTY: directory not empty, rmdir node_modules/<pkg>` — which is why the same command succeeds
+when a human repeats it six seconds later. `ci:safe` takes a per-checkout lock, stops this checkout's
+runtime through its own graceful stop, **refuses** to install under a dev server serving that checkout
+(`lsof` answers which processes have the directory as their cwd; `--stop-server` says stop it), parks
+`node_modules` with one atomic `rename` so npm never tears a live tree down in place, installs, retries
+once on `ENOTEMPTY`, and sweeps the parked trees where a busy directory cannot fail the install.
 
 ## The shape of an answer: JSON, and flat where depth is the data
 
@@ -207,12 +264,28 @@ second start refuses to spawn a parallel runtime over it.
 - A runtime that dies is *not* auto-restarted by the web process, on purpose: restarting it would
   destroy the sessions of everyone using the app, so the app says the runtime stopped and gives the
   command. The supervisor adopts a live runtime instead of starting a second one.
+- An install in the checkout (`npm ci`) **is** a restart of the runtime, and the one restart that is
+  forced: the dependencies it loads lazily are gone. It reports the drift, retires itself, and the
+  supervisor starts a runtime built from the tree that is on disk — see
+  [the install tree](#the-install-tree-npm-ci-under-a-live-runtime).
 
 ## Development switches
 
 `PI_RUNTIME_STATE_DIR`, `PI_RUNTIME_SOCKET_DIR`, `PI_RUNTIME_INSTANCE_KEY`, `PI_RUNTIME_TRANSPORT`
 (`unix`/`tcp`), `PI_RUNTIME_PORT_MIN`/`PI_RUNTIME_PORT_MAX`, `PI_RUNTIME_CWD`,
 `PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG`, `PI_RUNTIME_NO_REEXEC`.
+`PI_RUNTIME_INSTALL_GUARD_MS` / `PI_RUNTIME_INSTALL_GUARD_CONFIRMATIONS` set the install tree's clock
+(five seconds, two sightings by default): the guard has to be slower than an install's
+remove-then-write window, and a test that watches a runtime retire should not have to wait ten seconds.
+
+A launcher honours these from its own environment, which is a trap and not a bug: the Pi desktop app's
+shell exports `PI_RUNTIME_CWD`, `PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG` and
+`PI_RUNTIME_ENDPOINT_FILE` for the checkout it launched from, and `scripts/dev-server.mjs` passes
+`process.env.PI_RUNTIME_CWD ?? pkgDir` to `ensureRuntime`. Measured: `npm run dev` in a **worktree**, from
+that shell, printed `Pi SDK runtime: adopted the runtime already running for this checkout (pid 46736,
+unix) · log …/runtime-502048e39f862bd0.log` — a record of the **main** checkout. So the launcher's own line
+is the thing to read: it names the adopted pid and the log path, and that is the runtime the app is talking
+to. Unset the four variables (or use a normal terminal) to work on a checkout's own runtime.
 
 ## Tests
 
@@ -221,7 +294,15 @@ must compute identically - the endpoint path **and the socket path** - the launc
 `cleanStaleSocket` leaves a socket a live listener answers alone, proved against a real Unix socket),
 `runtime/runtime-ownership.test.mjs` (the outage with real processes: two checkouts of one project root
 in two state directories stay two runtimes, each record opening only its own runtime; and a record that
-names a socket it cannot open, which leaves the client `disconnected` with the socket named),
+names a socket it cannot open, which leaves the client `disconnected` with the socket named; and the
+install tree — a real runtime, its receipt replaced under it, reports the drift on `/health`, retires
+itself and removes its own record, and `ensureRuntime` starts a replacement stamped with the tree that
+is on disk), `lib/runtime-install-stamp.test.mjs` (the fingerprint and the drift rule, including the two
+measured facts: `npm ci` replaces the receipt's inode, and a `node_modules/.cache` write is not drift;
+and the guard's confirm-then-stop), `runtime/runtime-install-guard.test.mjs` (the host's gate: reads
+answered, mutating calls refused by name, `/health` and `/status` telling the truth), and
+`scripts/reinstall-deps.test.mjs` (the lock, the refusals, the park, the `ENOTEMPTY` retry, the sweep —
+the install itself is injected, so the suite reaches no network),
 `lib/runtime-architecture.test.mjs` (ownership, the
 one registry, local-only, no abort on disconnect, the UI states), `runtime/events.test.mjs`
 (the numbering, the window, the gap), `runtime/process.test.mjs` (a real runtime process: health,

@@ -57,7 +57,11 @@ function main() {
   for (const { name, expected, installed } of mismatches) {
     console.error(`  ${name}: lock ${expected}, installed ${installed ?? "(missing)"}`);
   }
-  console.error("Run `npm ci` to reinstall from the lockfile.");
+  // The sentence is an instruction, and instructions get followed: the last time this printed, the
+  // agent that read it ran `npm ci` in a checkout whose dev server and Pi SDK runtime were live, and
+  // both lost their dependencies under them. So name the checkout, and name the command that stops
+  // them first.
+  console.error(`Run \`npm run ci:safe\` in ${process.cwd()} to reinstall from the lockfile: it stops this checkout's dev server and Pi SDK runtime, then replaces node_modules. Plain \`npm ci\` does none of that, so run it only with both stopped.`);
   process.exitCode = 1;
 }
 
