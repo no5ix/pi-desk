@@ -16937,9 +16937,16 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 /* The tab strip and the icon buttons are the row's fixed part: they never shrink. The
    strip fills the row's height (the file header's strip does), the glyph buttons stay
    chips centred on its line. */
+/* The tab strip closes the row it heads: it fills the space left by the repository and
+   its fetch, so nothing sits empty after its last tab. The glyph buttons are the row's
+   fixed part and never shrink. Its floor is its own content (`fit-content`, the tabs'
+   squares): shrinking past that would push the strip's box under its tabs, and the row
+   clips, so a clipped tab is a tab that is gone. The picker — `min-width: 0`, its name
+   ellipsizes — is the part that gives. */
 .git-panel-toolbar > .git-tabs {
   align-self: stretch;
-  flex-shrink: 0;
+  flex: 1 1 auto;
+  min-width: fit-content;
 }
 
 .git-panel-toolbar > .git-icon-button {
@@ -17289,6 +17296,16 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   align-self: stretch;
   height: 100%;
   min-height: 0;
+}
+
+/* The toolbar's tabs split what the row has left, so the strip ends on the row's edge
+   instead of stopping after the last glyph. Their floor is the square a glyph needs —
+   the picker is the row's flexible part and ellipsizes first, and a tab that squeezed
+   below its glyph is a control the reader cannot press. */
+.git-panel-toolbar > .git-tabs > .git-tab {
+  flex: 1 1 0;
+  min-width: var(--panel-header-control-h);
+  width: auto;
 }
 
 /* The commit page's strip is its row's only content, so it takes the row: the strip

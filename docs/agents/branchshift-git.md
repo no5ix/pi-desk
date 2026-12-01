@@ -166,7 +166,11 @@ host, the browser does it here.
   the strip's own groove ink (`--git-tab-seam`) is sized for glyph boxes on the page, not
   for a flush band of full-height tabs. The handle's 6px band now lies over the last tab's
   trailing edge: the glyph sits a third of the column away, and a strip that closes a row
-  ends on the row, by request.
+  ends on the row, by request. The toolbar's strip closes its row the same way — `flex:
+  1 1 auto` with `min-width: fit-content`, its tabs at `flex: 1 1 0` over a
+  `--panel-header-control-h` floor — so no empty band sits after the `Commit` glyph. The
+  row clips, so the strip's floor is its own tabs' squares and the picker (`min-width:
+  0`, an ellipsizing name) is the part that gives first.
 - Every string goes through `useI18n`/`translate` with `en`, `zh-CN`, `zh-TW`.
 
 ## What the history page walks, and what the status row says while git runs

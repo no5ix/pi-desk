@@ -190,6 +190,16 @@ test("the file list's row and a file's row are one height, and their buttons rid
     "the tab strip fills the row too, so the row's head is one band",
   );
   assert.match(
+    ruleBody(".git-panel-toolbar > .git-tabs"),
+    /flex: 1 1 auto;[\s\S]*min-width: fit-content;/,
+    "the toolbar's strip closes its row, and its floor is its own tabs (the row clips)",
+  );
+  assert.match(
+    ruleBody(".git-panel-toolbar > .git-tabs > .git-tab"),
+    /flex: 1 1 0;[\s\S]*min-width: var\(--panel-header-control-h\);/,
+    "its tabs split what the row has left, each floored at the square a glyph needs",
+  );
+  assert.match(
     ruleBody(".git-panel-toolbar > .git-icon-button"),
     /align-self: center;/,
     "while the glyph buttons stay chips on its centre line",
