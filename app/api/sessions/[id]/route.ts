@@ -16,6 +16,7 @@ import {
 } from "@/lib/session-reader";
 import { sessionPathKey } from "@/lib/session-path";
 import { abortSubagent, evictSessionWrapperIfDiskAhead, getLiveRpcSession, getLiveSessionView, getRpcSession, getRpcSessionInfos, renameRpcSession, shutdownRuntimeSession } from "@/lib/runtime-client";
+import { runtimeFailureResponse } from "@/lib/runtime-http";
 import { projectTreeForResponse, toSummaryTree } from "@/lib/project-tree";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
 import { computeSessionStats } from "@/lib/session-stats";
@@ -180,7 +181,11 @@ export async function GET(
       },
     );
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    // A live session's content is the runtime's to give. When it is not answering, that is the news -
+    // with a status that says the server side is not ready - and the chat area prints the sentence
+    // beside its Retry, instead of the bare `Error: HTTP 500` an outage used to leave there.
+    return runtimeFailureResponse(error, "the runtime did not answer the session read")
+      ?? NextResponse.json({ error: String(error) }, { status: 500 });
   }
 }
 
@@ -224,7 +229,8 @@ export async function PATCH(
     invalidateSessionListCache();
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return runtimeFailureResponse(error, "the runtime did not answer the rename")
+      ?? NextResponse.json({ error: String(error) }, { status: 500 });
   }
 }
 

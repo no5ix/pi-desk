@@ -41,6 +41,7 @@ import {
   removeStaleRuntimeEndpoint,
   runtimeInstanceKey,
   runtimePaths,
+  socketOccupantReason,
   socketPathFor,
   staleRuntimeEndpointReason,
   writeRuntimeEndpoint,
@@ -126,14 +127,27 @@ export async function main(): Promise<void> {
     }
     log(`the endpoint record is stale (${reason}); removing it${existing.transport === "unix" ? " and its socket" : ""}.`);
     removeStaleRuntimeEndpoint(key, existing);
-    cleanStaleSocket(existing.socketPath ?? null);
+    await cleanStaleSocket(existing.socketPath ?? null);
   }
 
   const token = generateRuntimeToken();
   const socketPath = socketPathFor(key);
   const transport = socketPath ? "unix" : "tcp";
   const requestedPort = Number(process.env.PI_RUNTIME_PORT);
-  if (transport === "unix") cleanStaleSocket(socketPath);
+  if (transport === "unix") {
+    // Never steal a socket. A live listener is a working runtime with clients connected to that
+    // inode: unlinking it strands them (every call they make is then answered by a process whose
+    // token they do not have) and leaves this process serving a record nobody can reach. The socket
+    // name carries this state dir's tag, so reaching here means the socket namespaces were forced
+    // together (`PI_RUNTIME_SOCKET_DIR`) - say so instead of winning the fight.
+    const occupant = await socketOccupantReason(socketPath);
+    if (occupant) {
+      log(`the socket ${socketPath} is taken: ${occupant}.`);
+      log(`this runtime (state dir ${stateDir}) will not remove a live socket. Give this checkout its own PI_RUNTIME_SOCKET_DIR, or stop the other runtime from the checkout that owns it.`);
+      process.exit(EXIT_ALREADY_RUNNING);
+    }
+    await cleanStaleSocket(socketPath);
+  }
   // A fixed port is a deliberate choice (a test, a container); the default is an ephemeral port,
   // because nothing in the app is supposed to reach a runtime by number.
   const port = Number.isFinite(requestedPort) && requestedPort > 0 ? requestedPort : 0;
@@ -149,7 +163,9 @@ export async function main(): Promise<void> {
   });
   host.boot();
 
-  const server = await startRuntimeServer({
+  let server: Awaited<ReturnType<typeof startRuntimeServer>>;
+  try {
+    server = await startRuntimeServer({
     token,
     transport,
     socketPath: socketPath ?? undefined,
@@ -180,7 +196,17 @@ export async function main(): Promise<void> {
         return host.openStream(subscription);
       },
     },
-  });
+    });
+  } catch (error) {
+    // The address is taken (or the socket directory is not writable). The reason goes in the log:
+    // a process that booted the SDK, failed to listen and wrote no endpoint record is the
+    // "not running" report that reads like a repo bug.
+    const code = (error as { code?: string } | null)?.code;
+    log(`the runtime cannot listen${transport === "unix" ? ` on ${socketPath}` : ` on port ${String(port)}`}: ${error instanceof Error ? error.message : String(error)}`
+      + (code === "EADDRINUSE" ? " - a live listener owns that address, and this process will not take it over" : ""));
+    await host.shutdown("the runtime could not listen").catch(() => undefined);
+    process.exit(1);
+  }
 
   const target: RuntimeEndpointTarget = server.target;
   const record: RuntimeEndpointRecord = {

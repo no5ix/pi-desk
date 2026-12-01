@@ -56,6 +56,25 @@ shape it cannot read. Nothing binds a non-loopback address; a LAN-exposed web se
 the runtime reachable, and the runtime's own HTTP surface is `/health`, `/info`, `/status`,
 `/rpc`, `/stream`, `/shutdown`.
 
+**The socket is keyed by the state directory as well as the project root** (`socketNameFor`:
+`r<key>-<tag>.sock`, the tag a hash of the resolved state directory). The rule it replaces - key the
+socket by the project root alone - is the one that put two `pi-desk-runtime` processes on one machine:
+the endpoint record lives in the state directory, so a checkout with its own `PI_CODING_AGENT_DIR` (a
+test run with a scratch agent directory, a second app instance) reads "no endpoint record", concludes
+nothing is running, and binds the socket the first runtime is listening on. The first runtime keeps
+running with its clients connected to an inode that is no longer bound, and every one of their calls is
+answered `unauthorized`. Keying the socket and the record together makes the two namespaces the same
+width, and the supervisor's parity check (`bin/runtime.mjs` `runtimeSocketPath` against
+`socketPathFor`) is what stops the two sides drifting apart again.
+
+**A socket a live listener answers is never removed.** `cleanStaleSocket` asks the operating system
+(`socketHasLiveListener`: a connect to a listener succeeds, a leftover file answers `ECONNREFUSED`)
+and not only the record in its own state directory - "my directory has no record of it" is not evidence
+that it is dead, it is evidence that it is somebody else's. `socketOccupantReason` says who owns it;
+the runtime refuses to bind over a live listener and exits; `bin/runtime.mjs` refuses to spawn over
+one, in `start` and in `--foreground`. The supervisor's stale-record cleanup unlinks a socket only when
+its record's process is gone *and* nothing answers it.
+
 A record is trusted only while its process is alive, its heartbeat is recent, and its socket exists.
 A stale record is removed and named; the app never connects to a leftover socket file, because a
 socket path is an inode that can be owned by whatever process created it next.
@@ -148,6 +167,27 @@ The states mean different things, and the words say so:
 A browser disconnect never aborts an agent. The event stream's cancel path releases the session's
 idle timer (`session.release`) and counts the stream out; the run continues.
 
+**A refusal is not an outage, and it is not retryable.** `unauthorized` means the record and the
+socket do not agree - the address belongs to a runtime this record's token does not open. The client
+closes the transport, drops the state to `disconnected` with the socket path in the message, and the
+next request re-reads the record (a runtime that stopped publishes its replacement's, which is the
+self-heal). What it must not do is keep the state `connected`: `connectRuntime` short-circuits while
+the state is `connected`, so a wedged transport means every route answers 500 forever - which is what
+the sidebar's "Could not load conversations", the task card's `Request failed (500)` and the composer's
+`HTTP 500` all were, over two healthy runtimes.
+
+Routes answer a runtime outage through `lib/runtime-http.ts`: the runtime's `code` and its sentence in
+the body, and a status that means *the server side is not ready* (503, and 504 for a timeout). A route
+that catches is also a route that keeps the rejection inside the request: a runtime call that reaches
+Next uncaught is logged as `unhandledRejection` and answers a bare 500, and the composer printed
+`HTTP 500` while the runtime's own instruction sat in the response body - so `useAgentSession` reads
+the body, not the status. `/api/sessions` goes further and degrades: the disk scan is the conversation
+list and the runtime only adds the live state to it, so an outage answers that list with
+`runtimeAvailable: false` and the reason, and the sidebar keeps its projects. The Tasks page answers
+`{ tasks: [], error }` with 503, and `groupTasks` refuses to render a payload that is not a list - one
+route answered `{ tasks: <Promise> }` (`JSON.stringify` of a promise is `{}`) and `snapshots.map` took
+the page down.
+
 ## Idempotency
 
 A mutating call (`RUNTIME_MUTATING_METHODS`: a prompt, a steer, an abort, a start, a shutdown, a
@@ -177,7 +217,12 @@ second start refuses to spawn a parallel runtime over it.
 ## Tests
 
 `lib/runtime-endpoint.test.mjs` (discovery, staleness, the layout the supervisor and the client
-must compute identically, the launcher rules), `lib/runtime-architecture.test.mjs` (ownership, the
+must compute identically - the endpoint path **and the socket path** - the launcher rules, and that
+`cleanStaleSocket` leaves a socket a live listener answers alone, proved against a real Unix socket),
+`runtime/runtime-ownership.test.mjs` (the outage with real processes: two checkouts of one project root
+in two state directories stay two runtimes, each record opening only its own runtime; and a record that
+names a socket it cannot open, which leaves the client `disconnected` with the socket named),
+`lib/runtime-architecture.test.mjs` (ownership, the
 one registry, local-only, no abort on disconnect, the UI states), `runtime/events.test.mjs`
 (the numbering, the window, the gap), `runtime/process.test.mjs` (a real runtime process: health,
 info, RPC, auth, protocol refusal, idempotency, replay, and the shutdown record). The modules the

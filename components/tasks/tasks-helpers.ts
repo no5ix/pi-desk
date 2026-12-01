@@ -39,9 +39,14 @@ export function groupTasks(
   snapshots: AgentTaskSnapshot[],
   runningSessionIds: ReadonlySet<string>,
 ): Record<TaskGroup, TaskRow[]> {
-  const byId = new Map(snapshots.map((snapshot) => [snapshot.sessionId, snapshot]));
+  // Both lists are the server's answer. A payload that is not a list - one route answered an
+  // unawaited promise, and `JSON.stringify` of a promise is `{}` - is a failed read, and a failed
+  // read is a notice on the page, not a render that throws and takes the app down.
+  const rows = Array.isArray(snapshots) ? snapshots : [];
+  const visibleSessions = Array.isArray(sessions) ? sessions : [];
+  const byId = new Map(rows.map((snapshot) => [snapshot.sessionId, snapshot]));
   const groups: Record<TaskGroup, TaskRow[]> = { waiting: [], running: [], recent: [] };
-  const visible = sessions
+  const visible = visibleSessions
     .filter((session) => session.relation?.kind !== "subagent" && !session.transient)
     .sort((a, b) => Date.parse(b.modified) - Date.parse(a.modified));
   for (const session of visible) {

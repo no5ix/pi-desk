@@ -118,8 +118,10 @@ export interface BuildEntriesInput {
  */
 export function buildCalendarEntries({ data, sessions, snapshots, runningSessionIds, chatLabel }: BuildEntriesInput): CalendarEntry[] {
   const entries: CalendarEntry[] = [];
-  const byId = new Map(sessions.map((session) => [session.id, session]));
-  const snapshotsById = new Map(snapshots.map((snapshot) => [snapshot.sessionId, snapshot]));
+  // Same guard as `groupTasks`: these lists come off the wire, and a payload that is not a list is a
+  // failed read, not a render that throws.
+  const byId = new Map((Array.isArray(sessions) ? sessions : []).map((session) => [session.id, session]));
+  const snapshotsById = new Map((Array.isArray(snapshots) ? snapshots : []).map((snapshot) => [snapshot.sessionId, snapshot]));
   const runSessionIds = new Set(data.runs.flatMap((run) => (run.sessionId ? [run.sessionId] : [])));
 
   for (const [sessionId, prompts] of Object.entries(data.prompts)) {

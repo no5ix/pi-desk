@@ -32,6 +32,8 @@ export function TasksView({ sessions, runningSessionIds, onOpenSession, onOpenSc
   const { t, locale } = useI18n();
   const [mode, setModeState] = useState<TasksMode>(() => (getPref(APP_PREF_KEYS.tasksMode) === "calendar" ? "calendar" : "list"));
   const [snapshots, setSnapshots] = useState<AgentTaskSnapshot[] | null>(null);
+  /** Why the last read failed, in the server's words: the notice is a sentence, not a shrug. */
+  const [failure, setFailure] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
   const runningKey = [...runningSessionIds].sort().join(",");
@@ -48,15 +50,25 @@ export function TasksView({ sessions, runningSessionIds, onOpenSession, onOpenSc
       load: async () => {
         try {
           const response = await fetch("/api/agent/tasks", { cache: "no-store" });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const data = await response.json() as { tasks: AgentTaskSnapshot[] };
+          const data = await response.json().catch(() => null) as { tasks?: AgentTaskSnapshot[]; error?: string } | null;
+          // A list, or the reason there is not one. This fed its payload straight into
+          // `snapshots.map`, and one route that answered an unawaited promise (`{}` where the list
+          // should be) took the whole page down with "snapshots.map is not a function".
+          const tasks = Array.isArray(data?.tasks) ? data.tasks : null;
+          if (!response.ok || tasks === null) {
+            throw new Error(data?.error ?? `HTTP ${String(response.status)}`);
+          }
           if (!cancelled) {
-            setSnapshots(data.tasks);
+            setSnapshots(tasks);
+            setFailure(null);
             setFailed(false);
           }
-          return { live: data.tasks.some((task) => task.running || task.waiting.length > 0) };
+          return { live: tasks.some((task) => task.running || task.waiting.length > 0) };
         } catch (error) {
-          if (!cancelled) setFailed(true);
+          if (!cancelled) {
+            setFailure(error instanceof Error ? error.message : String(error));
+            setFailed(true);
+          }
           throw error;
         }
       },
@@ -160,7 +172,12 @@ export function TasksView({ sessions, runningSessionIds, onOpenSession, onOpenSc
           </div>
           {modeSwitch}
         </header>
-        {failed && <p className="scheduled-error" role="alert">{t("tasks.loadFailed")}</p>}
+        {failed && (
+          <p className="scheduled-error" role="alert">
+            {t("tasks.loadFailed")}
+            {failure ? `: ${failure}` : ""}
+          </p>
+        )}
         {snapshots === null && !failed && <p className="scheduled-hint">{t("tasks.loading")}</p>}
         {snapshots !== null && groups.waiting.length + groups.running.length === 0 && (
           <p className="scheduled-hint">{t("tasks.nothingRunning")}</p>

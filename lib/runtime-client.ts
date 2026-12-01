@@ -297,14 +297,24 @@ export async function connectRuntime(options: { force?: boolean; timeoutMs?: num
       info = await transport.info(options.timeoutMs ?? 5_000) as typeof info;
       transport.close();
     } catch (error) {
-      const unavailable = error instanceof RuntimeTransportError && error.code === "runtime_unavailable";
+      const code = error instanceof RuntimeTransportError ? error.code : "runtime_unavailable";
+      const address = record.transport === "unix"
+        ? String(record.socketPath)
+        : `${record.host ?? "127.0.0.1"}:${String(record.port ?? 0)}`;
+      // A refusal is not an outage. A socket that answers `unauthorized` is a working runtime whose
+      // token this record does not have: the address belongs to a runtime started from another state
+      // directory, and the pid and the heartbeat of *our* record say nothing about it. Naming the
+      // socket is the point - it is the one address a client of this record can act on.
+      const words = code === "unauthorized"
+        ? `the runtime socket ${address} is answered by a process this app's endpoint record cannot open (the record names pid ${record.pid}, ${record.runtimeId}): the socket belongs to a runtime started from another state directory. Stop that runtime from the checkout that owns it, or give this checkout its own PI_RUNTIME_STATE_DIR / PI_RUNTIME_SOCKET_DIR.`
+        : (error instanceof Error ? error.message : String(error));
       setState({
-        state: unavailable ? "unavailable" : "disconnected",
-        lastError: error instanceof Error ? error.message : String(error),
+        state: code === "runtime_unavailable" ? "unavailable" : "disconnected",
+        lastError: words,
       });
       throw new RuntimeClientError(
-        error instanceof Error ? error.message : String(error),
-        unavailable ? "runtime_unavailable" : "runtime_unavailable",
+        words,
+        code === "unauthorized" ? "unauthorized" : "runtime_unavailable",
       );
     }
     if (info.protocol !== RUNTIME_PROTOCOL_VERSION) {
@@ -456,6 +466,26 @@ export async function requestRuntime<T = unknown>(
         throw new RuntimeClientError(error instanceof Error ? error.message : String(error), code);
       }
       const transient = code === "runtime_unavailable" || code === "runtime_disconnecting" || code === "timeout" || code === "cancelled";
+      if (code === "unauthorized") {
+        // The record and the socket do not agree. A transport to a process this record cannot
+        // authenticate to must not stay open: the state would read `connected` forever, every route
+        // would answer 500 with a refusal, and the sidebar would report no conversations at all.
+        // Drop it, re-read the record (a runtime that stopped publishes its replacement's), and
+        // give the request one more chance against the address the record names now.
+        current.transport?.close();
+        current.transport = null;
+        current.endpoint = null;
+        setState({ state: "disconnected", lastError: error instanceof Error ? error.message : String(error) });
+        if (attempt < retries) {
+          await connectRuntime({ force: true }).catch(() => undefined);
+          continue;
+        }
+        throw new RuntimeClientError(
+          error instanceof Error ? error.message : String(error),
+          "unauthorized",
+          (error as { data?: Record<string, unknown> })?.data,
+        );
+      }
       if (!transient || attempt === retries) {
         throw new RuntimeClientError(error instanceof Error ? error.message : String(error), code, (error as { data?: Record<string, unknown> })?.data);
       }

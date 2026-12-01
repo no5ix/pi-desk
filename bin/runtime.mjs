@@ -26,8 +26,9 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import http from "node:http";
+import net from "node:net";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -61,6 +62,32 @@ export function runtimeKeyFor(cwd) {
 
 export function runtimeEndpointPath(cwd, env = process.env) {
   return join(runtimeStateDir(env), `endpoint-${runtimeKeyFor(cwd)}.json`);
+}
+
+/** The socket directory, shared with lib/runtime-endpoint.ts: the shortest one that fits `sun_path`. */
+export function runtimeSocketDir(env = process.env) {
+  if (env.PI_RUNTIME_SOCKET_DIR) return resolve(env.PI_RUNTIME_SOCKET_DIR);
+  const root = existsSync("/tmp") ? "/tmp" : resolve(tmpdir());
+  const uid = typeof process.getuid === "function"
+    ? String(process.getuid())
+    : createHash("sha256").update(env.USER || env.USERNAME || homedir()).digest("hex").slice(0, 8);
+  return join(root, "pi-desk", uid);
+}
+
+/**
+ * The socket path, shared with lib/runtime-endpoint.ts.
+ *
+ * The name carries the state directory as well as the project root, because the endpoint record -
+ * the only thing that proves a runtime is *this* checkout's - lives in the state directory. Keyed by
+ * the project root alone, two checkouts with different `PI_CODING_AGENT_DIR` compute one socket path
+ * and cannot see each other's record, so both conclude "nothing is running" and the second bind
+ * steals the first one's address.
+ */
+export function runtimeSocketPath(cwd, env = process.env) {
+  if (env.PI_RUNTIME_TRANSPORT === "tcp") return null;
+  if (process.platform === "win32" && env.PI_RUNTIME_TRANSPORT !== "unix") return null;
+  const namespace = createHash("sha256").update(resolve(runtimeStateDir(env))).digest("hex").slice(0, 8);
+  return join(runtimeSocketDir(env), `r${runtimeKeyFor(cwd)}-${namespace}.sock`);
 }
 
 function supervisorPath(env) {
@@ -110,6 +137,31 @@ export async function probeEndpoint(record, timeoutMs = 1500) {
   } catch (error) {
     return { live: false, reason: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * Is a live process listening on this Unix socket path?
+ *
+ * A connect to a listener succeeds; a leftover socket file answers `ECONNREFUSED`. This asks the
+ * operating system, so it is the only way to see a runtime this state directory has no record of -
+ * which is the case the stale-record rules are blind to, and the case a naive start used to steal.
+ */
+export function socketIsLive(socketPath, timeoutMs = 1500) {
+  if (!socketPath || process.platform === "win32" || !existsSync(socketPath)) return Promise.resolve(false);
+  return new Promise((resolvePromise) => {
+    const socket = net.createConnection({ path: socketPath });
+    let settled = false;
+    const finish = (live) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolvePromise(live);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
 }
 
 function pidAlive(pid) {
@@ -188,6 +240,17 @@ export async function ensureRuntime(options = {}) {
   }
   const logPath = options.logPath ?? runtimeLogPath(cwd, env);
   mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+  // A live listener on this checkout's socket path, with no record of ours to explain it, is a
+  // runtime from another state directory. Spawning over it is how one runtime steals another's
+  // socket: the older process keeps running with its clients connected to an inode that is no
+  // longer bound, every one of their calls is answered `unauthorized`, and nothing can say why.
+  // Refuse, and name both state directories.
+  const socketPath = runtimeSocketPath(cwd, env);
+  if (await socketIsLive(socketPath)) {
+    const reason = `a live runtime is listening on ${socketPath} and this checkout's record (${runtimeEndpointPath(cwd, env)}) does not name it. That runtime belongs to another state directory; this one is ${runtimeStateDir(env)}. Give this checkout its own PI_RUNTIME_STATE_DIR / PI_RUNTIME_SOCKET_DIR, or stop that runtime from the checkout that owns it.`;
+    appendFileSync(logPath, `\n--- runtime start refused ${new Date().toISOString()} (${reason}) ---\n`, "utf8");
+    throw new Error(reason);
+  }
   appendFileSync(logPath, `\n--- runtime start requested ${new Date().toISOString()} (previous: ${probe.reason}) ---\n`, "utf8");
   rotateLogFile(logPath);
 
@@ -261,7 +324,7 @@ export async function stopRuntime(options = {}) {
   if (!probe.live) {
     // The record is stale: the runtime is gone (its own exit removes the record; a kill -9 does
     // not). Clean the record so the next start is not gated on a phantom.
-    removeEndpointFiles(record, env);
+    await removeEndpointFiles(record, env);
     return { stopped: false, reason: `no live runtime (was: ${probe.reason}); removed the stale record` };
   }
   try {
@@ -272,7 +335,7 @@ export async function stopRuntime(options = {}) {
   }
 }
 
-function removeEndpointFiles(record, env) {
+async function removeEndpointFiles(record, env) {
   const key = runtimeKeyFor(process.cwd());
   const path = runtimeEndpointPath(process.cwd(), env);
   try {
@@ -281,8 +344,16 @@ function removeEndpointFiles(record, env) {
     // already gone
   }
   if (record.socketPath) {
+    // A socket a live process listens on is never unlinked, whoever wrote the record: removing it
+    // takes the address away from a working runtime and strands every client connected to it.
+    const ownerGone = !record.pid || !pidAlive(record.pid);
     try {
-      if (existsSync(record.socketPath) && statSync(record.socketPath).isSocket()) unlinkSync(record.socketPath);
+      if (ownerGone
+        && existsSync(record.socketPath)
+        && statSync(record.socketPath).isSocket()
+        && !(await socketIsLive(record.socketPath))) {
+        unlinkSync(record.socketPath);
+      }
     } catch {
       // best effort
     }
@@ -303,9 +374,30 @@ export async function runtimeStatus(options = {}) {
   const state = readSupervisorState(env);
   const entry = state?.[runtimeKeyFor(cwd)] ?? null;
   if (!record) {
-    return { running: false, reason: "no runtime endpoint record", logPath: runtimeLogPath(cwd, env) };
+    const foreign = await socketIsLive(runtimeSocketPath(cwd, env));
+    return {
+      running: false,
+      reason: foreign
+        ? `no record in ${runtimeStateDir(env)}, but a live runtime is listening on ${runtimeSocketPath(cwd, env)}: it belongs to another state directory`
+        : "no runtime endpoint record",
+      socketPath: runtimeSocketPath(cwd, env),
+      logPath: runtimeLogPath(cwd, env),
+    };
   }
-  if (!probe.live) return { running: false, reason: probe.reason, record, logPath: runtimeLogPath(cwd, env), supervisor: entry };
+  if (!probe.live) {
+    // A `401` from an open socket is not an outage: the socket is answered by a runtime this record
+    // does not name, so its address was taken by a runtime of another state directory.
+    const taken = /401/.test(probe.reason ?? "") && await socketIsLive(record.socketPath ?? null);
+    return {
+      running: false,
+      reason: taken
+        ? `${probe.reason} - the socket ${record.socketPath} is answered by a runtime this record does not name (it belongs to another state directory than ${runtimeStateDir(env)})`
+        : probe.reason,
+      record,
+      logPath: runtimeLogPath(cwd, env),
+      supervisor: entry,
+    };
+  }
   const status = await requestRuntime(record, "GET", "/info", null, 3000).catch(() => null);
   return {
     running: true,
@@ -368,6 +460,11 @@ async function startForeground(cwd) {
   const existing = await probeEndpoint(readEndpointRecord(cwd));
   if (existing.live) {
     process.stderr.write(`a Pi SDK runtime is already running for ${cwd} (pid ${String(readEndpointRecord(cwd).pid)}); this process is not needed.\n`);
+    process.exit(3);
+  }
+  const socketPath = runtimeSocketPath(cwd);
+  if (await socketIsLive(socketPath)) {
+    process.stderr.write(`the socket ${socketPath} is answered by a live runtime this checkout's record does not name; refusing to bind over it. Stop that runtime from its own checkout, or start this one with its own PI_RUNTIME_STATE_DIR / PI_RUNTIME_SOCKET_DIR.\n`);
     process.exit(3);
   }
   const logPath = runtimeLogPath(cwd);

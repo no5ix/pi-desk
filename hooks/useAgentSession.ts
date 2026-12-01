@@ -971,7 +971,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         deleteSessionViewSnapshot(sid);
         return null;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // The route answers an outage with the runtime's sentence; a status code alone made the chat
+      // area say "Error: HTTP 500" over a session that exists on disk.
+      if (!res.ok) {
+        const failure = await res.json().catch(() => null) as { error?: unknown } | null;
+        throw new Error(typeof failure?.error === "string" ? failure.error : `HTTP ${String(res.status)}`);
+      }
       const d = await res.json() as SessionData;
       if (!isCurrent()) return null;
       // Freshness check: when the disk snapshot is unchanged (same opaque
@@ -1237,7 +1242,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             : {}),
         }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // The body names the failure. Throwing `HTTP 500` hid the sentence the route answered -
+      // "the runtime token is missing or wrong", "The Pi SDK runtime is not running. Start it with
+      // `npm run dev`" - and the reader saw a status code where there was an instruction.
+      if (!res.ok) {
+        const failure = await res.json().catch(() => null) as { error?: unknown; message?: unknown } | null;
+        const reason = typeof failure?.error === "string"
+          ? failure.error
+          : typeof failure?.message === "string" ? failure.message : null;
+        throw new Error(reason ?? `HTTP ${String(res.status)}`);
+      }
       const result = await res.json() as {
         sessionId: string;
         model?: SelectedModel | null;

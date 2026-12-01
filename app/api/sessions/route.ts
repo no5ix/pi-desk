@@ -40,14 +40,23 @@ export async function GET(req: Request) {
       : listAllSessions({ force });
     // Capture before awaiting: mutations during the scan still require a later refresh.
     const sessionListVersion = getSessionListVersion();
-    const [persistedSessions, runtimeSessions, chatWorkspaceCwd] = await Promise.all([
+    const [persistedSessions, runtimeList, chatWorkspaceCwd] = await Promise.all([
       persistedSessionsPromise,
       // The runtime's live sessions first (they are the ones with state the disk file does not
       // have), merged with the disk scan by the caller. `getSessionListVersion` is captured above
       // so a mutation during the scan still asks for a refresh.
-      getRpcSessionInfos().then(attachSessionProjectInfo),
+      //
+      // A runtime that is not answering is news, not a reason to show the reader no conversations:
+      // the disk scan is the list, and the runtime only adds the live state to it. Thrown here, the
+      // whole route answered 500 and the sidebar said "Could not load conversations" over an empty
+      // `Projects (0)` while every session file was on disk and readable.
+      getRpcSessionInfos().then(attachSessionProjectInfo).then(
+        (sessions) => ({ ok: true as const, sessions }),
+        (error: unknown) => ({ ok: false as const, error }),
+      ),
       ensureChatWorkspace(),
     ]);
+    const runtimeSessions = runtimeList.ok ? runtimeList.sessions : [];
     allowFileRoot(chatWorkspaceCwd);
     if (Date.now() - lastChatFolderPrune > PRUNE_INTERVAL_MS) {
       lastChatFolderPrune = Date.now();
@@ -65,9 +74,18 @@ export async function GET(req: Request) {
     const payload = {
       sessions,
       sessionListVersion,
-      runningSessionIds: getRunningRpcSessionIds(),
-      awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
-      completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
+      // The mirrored live state is the runtime's news. While it is not answering, the mirror is a
+      // memory: report no running session rather than a run that ended an hour ago, and name the
+      // outage so the page can pair its list with the runtime chip's sentence.
+      runningSessionIds: runtimeList.ok ? getRunningRpcSessionIds() : [],
+      awaitingInputSessionIds: runtimeList.ok ? getAwaitingInputRpcSessionIds() : [],
+      completionNotificationSuppressedSessionIds: runtimeList.ok
+        ? getCompletionNotificationSuppressedRpcSessionIds()
+        : [],
+      runtimeAvailable: runtimeList.ok,
+      ...(runtimeList.ok
+        ? {}
+        : { runtimeError: runtimeList.error instanceof Error ? runtimeList.error.message : String(runtimeList.error) }),
       chatWorkspaceCwd,
     };
     return perf?.attach(jsonResponse(
