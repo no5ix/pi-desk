@@ -271,6 +271,23 @@ test("the two segmented strips share the seam's geometry and not its ink", () =>
   assert.match(css, /^\s*--git-tab-seam: rgba\(0, 0, 0, 0\.55\);$/m, "the dark theme keeps the deep groove");
 });
 
+test("the toolbar's Log / Commit pair swaps the resting plate and the lit plate", () => {
+  // By request: in the Git row's head, the segment the reader is on is the **filled** one
+  // and the segments they may press are the shallow ones. The commit page's strip one row
+  // below keeps the file header's ordering (its own request), so the swap is scoped to the
+  // toolbar and pinned here: an upstream merge, or a reader tidying the shared strip rules,
+  // leaves one strip inverted and nothing says which one was meant.
+  assert.match(ruleBody(".git-panel-toolbar .git-tab"), /background: var\(--tab-plate-active\);/,
+    "the toolbar strip's segments rest on the plate the selection wears elsewhere");
+  assert.match(ruleBody(".git-panel-toolbar .git-tab.is-active"), /background: var\(--tab-plate\);/,
+    "and the segment that is on wears the resting plate");
+  assert.match(ruleBody(".git-panel-toolbar .git-tab:not(.is-active):hover"),
+    /background: var\(--tab-plate-hover\);/,
+    "the swap carries its own unlit hover, so a resting segment still answers the pointer");
+  assert.match(ruleBody(".git-tab.is-active"), /background: var\(--tab-plate-active\);/,
+    "the shared strip keeps the file header's ordering, unswapped");
+});
+
 test("a file's header rows ride the file's page, in both themes", () => {
   // The rows that head an open file — its path and mode strip, its breadcrumb — are the top of
   // the file's own surface. The light theme always named `--editor-bg`, the colour the file's

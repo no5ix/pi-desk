@@ -17272,6 +17272,31 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font-weight: var(--fw-regular);
 }
 
+/* The toolbar's `Log` / `Commit` pair, by request: its resting plate and its lit plate
+   are **swapped**. The segments at rest take the shallow plate the selection wears, and
+   the segment that is on takes the deeper tint — so the tab the reader is on is the
+   filled one and the two they may press are the light ones. Deliberate, and the one
+   place the app inverts the file header's strip (the commit page's Commit / Shelf / Idea
+   Shelf strip beside it keeps the file header's ordering, as asked for there): the ink
+   stays the swap's anchor — `--text-muted` at rest, `--text` when lit — because in the
+   dark theme the lit plate is the subtler of the two and the glyph carries the state.
+
+   Scoped after the shared rules on purpose: `.git-tab:hover` (0,2,0) sits before
+   `.git-tab.is-active` (0,2,0) and is beaten by source order, so the swap carries its own
+   unlit hover (0,3,1) and the lit tab keeps its plate under the pointer. */
+.git-panel-toolbar .git-tab {
+  background: var(--tab-plate-active);
+}
+
+.git-panel-toolbar .git-tab:not(.is-active):hover {
+  background: var(--tab-plate-hover);
+  color: var(--text);
+}
+
+.git-panel-toolbar .git-tab.is-active {
+  background: var(--tab-plate);
+}
+
 /* A tab row of glyphs: the Git panel's tab rows carry no words, so each tab is the
    square its icon buttons already are — the glyph centred, the label in the tooltip
    and in the accessible name. */

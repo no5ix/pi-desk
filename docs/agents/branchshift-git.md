@@ -171,6 +171,13 @@ host, the browser does it here.
   `--panel-header-control-h` floor — so no empty band sits after the `Commit` glyph. The
   row clips, so the strip's floor is its own tabs' squares and the picker (`min-width:
   0`, an ellipsizing name) is the part that gives first.
+  **The toolbar's `Log` / `Commit` pair swaps the resting plate and the lit plate** (by
+  request): its segments at rest wear `--tab-plate-active` and the one that is on wears
+  `--tab-plate`, while the commit page's strip one row below keeps the file header's
+  ordering. The ink is the swap's anchor — `--text-muted` at rest, `--text` lit — because
+  in the dark theme the lit plate is the subtler of the two. Scoped to `.git-panel-toolbar
+  .git-tab` after the shared rules, with its own unlit hover, and pinned by
+  `app/native-theme-panel-headers.test.mjs` so a merge cannot quietly un-invert one strip.
 - Every string goes through `useI18n`/`translate` with `en`, `zh-CN`, `zh-TW`.
 
 ## What the history page walks, and what the status row says while git runs
