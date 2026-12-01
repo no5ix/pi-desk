@@ -60,9 +60,24 @@ export function createUnparsedToolCallExtension(
       pi.on("agent_before_settle", (event) => {
         if (used >= budget || !isEnabled()) return undefined;
         if (event.outcome !== "completed") return undefined;
-        // Another handler already asked for the continuation, and a context pi
-        // cannot continue (no user or tool result to append to) is a refusal.
-        if (event.continue || !event.context.canContinue) return undefined;
+        // Another handler already asked for the continuation.
+        //
+        // Do NOT pre-check `event.context.canContinue` here. pi's boundary
+        // preview computes it from the context as it stands: it is false
+        // whenever the last message is the assistant reply (pi's
+        // `_buildBoundaryContext`: `finalRole !== "assistant"`, with only
+        // queued-message escapes) - and a tool call printed as text is always
+        // a context ending on that assistant reply. Checking the preview
+        // self-refused the one case this handler exists for: the run settled
+        // in silence and the user watched an interruption with no note
+        // (measured 2026-12-01: a session ending `stop` on a printed
+        // `<tool_call>` block, extension registered, event delivered, no
+        // continuation). Continuity is created by the append - pi's
+        // `convertToLlm` maps a committed `custom_message` to role "user" -
+        // and pi validates the post-append context itself: a continuation it
+        // cannot run is reported as an invalid boundary continuation, never
+        // silently taken.
+        if (event.continue) return undefined;
         const messages = event.context.contextMessages;
         const last = messages[messages.length - 1];
         const printed = assistantEndedOnUnparsedToolCall(last as never);
