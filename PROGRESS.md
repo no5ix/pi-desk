@@ -1,3 +1,63 @@
+# PROGRESS — the pi-desk runtime is a daemon: `npm ci` never stops it
+
+Branch `wt/runtime-reinstall-safe`, base `cf7450eef0fb41f81a7ecec01e6f139b4a9d79b4`. Node `v24.22.1`,
+Darwin arm64, npm `11.19.1`. Level 2 — Focused (behaviour inversion in the runtime/supervisor/install
+path; no manifest change).
+
+## Done and verified
+
+- `lib/runtime-install-stamp.mjs` (+ `.d.mts`): the stamp gained the receipt's **sha256 bytes**; drift
+  answers carry a `severity` (`none` / `transient` / `changed`); `isInstallDriftActionable` is the
+  single act-on test; `startInstallGuard` lost its `onReplace` exit path and gained `onAdopt`
+  (re-baseline on an identical rewrite) and `transientMs` for the install's own removal window.
+- `runtime/main.ts`: the guard marks the host and logs; it **never** calls `stop()`. `guardSettings()`
+  also reads `PI_RUNTIME_INSTALL_GUARD_TRANSIENT_MS`.
+- `runtime/host.ts`: the drift gate on mutating calls is gone (drift is a report); `installStamp`/
+  `installDrift` added to `info()`, which is what the supervisor's `status` reads; the doc comments now
+  say so.
+- `bin/runtime.mjs`: `installDriftReason` filters `severity: "none"`; `retireDriftedRuntime` is deleted;
+  `ensureRuntime` adopts a live runtime (drift attached to the report + a line in the supervisor log);
+  new shared `runtimeLaunchLine` prints the drift sentence in every launcher.
+- `scripts/{dev-server,web-dev,start-server,lan-server}.mjs`: all four use `runtimeLaunchLine`.
+- `scripts/reinstall-deps.mjs`: default = leave the runtime running; `--stop-runtime` opt-in;
+  `--keep-runtime` = accepted no-op; `npm_config_*` fallback for flags npm 11 swallows (`--force` stays
+  argv-only); the resolved options are printed first; the park name is `node_modules.trash-<stamp>`
+  (was `node_modules.node_modules.trash-…`); the closing sentence reports what the runtime is serving.
+  **Sweep bug found and fixed:** `listParked` answers names and `rmSync … force: true` shrugs at a
+  missing path, so a tree left by an interrupted run was never deleted (pinned by the new test).
+- Docs: `docs/agents/runtime.md` (the install-tree section, the restart table, the switches, the test
+  list), `AGENTS.md` (the hard rule rewritten to the daemon rule; the two `ci:safe` sentences).
+
+## Focused verification (no full suite, per the repo rule)
+
+- `runtime/runtime-ownership.test.mjs` **5/5** with real runtime processes: drift reported on `/health`
+  and `/info`, process/record/socket intact long past the old stop point, user's stop is the only exit;
+  identical rewrite leaves `/health` clean and logs "staying"; `ensureRuntime` adopts the drifted runtime
+  and starts nothing second.
+- `runtime/runtime-install-guard.test.mjs` **4/4**; `lib/runtime-install-stamp.test.mjs` **16/16**;
+  `scripts/reinstall-deps.test.mjs` **17/17**.
+- Focused set (guard, process, events, architecture, endpoint, http, stamp, reinstall-deps,
+  port-launch, lan-server, startup-timing, server-flags, prod-server-flags): **100 tests, 99 pass,
+  0 fail**.
+- `tsc --noEmit` clean; `eslint` on the changed files clean.
+
+## Environment findings (recorded, deliberately not folded into this branch)
+
+- `npm test` runs `node --experimental-strip-types` (strip-only), which refuses a TS **parameter
+  property**. `lib/runtime-client.ts` uses two, so `runtime/runtime-ownership.test.mjs` — the suite that
+  pins the socket-ownership and install-tree rules — fails to load under the repo's own command. Verified
+  byte-identical failure at HEAD (`git worktree add --detach /tmp/pi-baseline-reinstall HEAD`), and 6/7
+  `scripts/server-port-launch.test.mjs` tests fail at HEAD for the fixture reason fixed below. All of
+  these were run with `--experimental-transform-types` added for this task's verification.
+- `scripts/server-port-launch.test.mjs` fixture copied the launchers without `bin/runtime.mjs` and
+  `lib/runtime-install-stamp.mjs`, so `dev-server.mjs` died in Node's ESM resolver (`Cannot find module
+  …/bin/runtime.mjs`) — 6 tests failing at HEAD. Fixed by adding the two files to `LAUNCHER_FILES`; now
+  6/6 pass.
+
+---
+
+# Inherited, from another merge (kept for history, not this task)
+
 # PROGRESS — merged: `wt/hp3-bg-aimerge-esc` into `test-merge/test-merge-pi-desk-main`
 
 Target `7acdf4ac` (`test-merge/test-merge-pi-desk-main`), source `9d112f8f`

@@ -1,15 +1,15 @@
 // What a runtime does the moment its install tree is replaced under it.
 //
-// The measured outage: `npm ci` in a live checkout. The runtime keeps running (by design, so a web
-// restart never interrupts an agent), npm deletes the dependencies it loads lazily, `/health` - an
-// in-memory answer - keeps saying `ok`, and the first sign of trouble is a session dying on a lazy
-// `import()` of a file that is gone. A runtime in that state is worse than a dead one, because the
-// web client stays `connected` to it and no reconnect ever happens.
+// The measured outage: `npm ci` in a live checkout. The runtime outlives the server by design, npm
+// deletes the dependencies it loads lazily, `/health` - an in-memory answer - keeps saying `ok`, and
+// the first sign of trouble is a session dying on a lazy `import()` of a path that moved.
 //
-// So the drift is not a silent exit. The first sighting marks the host: reads stay open (what this
-// process already compiled works, and a page must be able to read the conversation that is ending),
-// mutating calls are refused *by name*, and `/health` and `/status` say what is happening. The
-// second sighting ends the process, which the entry point's own stop path performs.
+// The answer is **not** to stop the runtime. It is the user's daemon: it serves their agents, and
+// they run `npm ci` constantly. So the drift is a report, never a gate and never an exit: `/health`
+// and `/status` say `degraded` and name the user's own restart command, and every call this process
+// can serve from the tree it booted from - reads *and* prompts - keeps being served. The old rule
+// (refuse mutating calls, exit on the second sighting) killed a daemon serving six agents over a
+// rewrite that changed nothing.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -23,10 +23,11 @@ const STAMP = {
   ino: 111,
   size: 4096,
   mtimeMs: 1_700_000_000_000,
+  hash: "a".repeat(64),
   appVersion: "0.15.0",
 };
 
-const DRIFT = "npm rewrote node_modules/.package-lock.json (inode 111 → 222): an install ran under this runtime, so its dependencies are not the ones it loaded.";
+const DRIFT = "npm rewrote node_modules/.package-lock.json (inode 111 → 222) with different content: an install changed the tree under this runtime. It keeps serving the tree it booted from; `npm run dev:stop` moves it to the new tree.";
 
 test("/health carries the install fingerprint the process booted from", async () => {
   const runtime = await startRuntimeHost({ installStamp: STAMP });
@@ -59,27 +60,32 @@ test("drift is reported in the runtime's own words, on health and on status", as
   }
 });
 
-test("drift refuses the calls that would load code from a tree that is gone, and keeps the reads", async () => {
+test("drift is a report, not a gate: an install leaves the runtime serving its agents", async () => {
+  // The user's rule, pinned at the wire boundary: an install moved the tree, and the calls that keep
+  // their agents running are answered. `runtime_shutting_down` belongs to a shutdown, not to an install.
   const runtime = await startRuntimeHost({ installStamp: STAMP });
   try {
-    // Reads first: what this process compiled keeps working, and a page that is showing a
-    // conversation must be able to finish reading it.
     const sessions = await runtime.call("sessions.list", { includeTransient: false });
-    assert.ok(Array.isArray(sessions), "reads are answered while the runtime is winding down");
+    assert.ok(Array.isArray(sessions), "reads are answered");
 
     runtime.host.setInstallDrift(DRIFT);
 
-    const refused = await runtime.call("session.start", { cwd: process.cwd(), message: "hi" }).catch((error) => error);
-    assert.ok(refused, "a mutating call is refused, not queued");
-    assert.match(refused.message, /npm rewrote node_modules/, `the refusal names the cause: ${refused.message}`);
-    assert.equal(refused.info.code, "runtime_shutting_down", "the web route already answers this code in words");
-    assert.equal(refused.info.data.installDrift, true, "the route can tell a replaced install from a plain shutdown");
+    const renamed = await runtime.call("session.rename", { sessionId: "00000000-0000-4000-8000-000000000000", name: "kept running" });
+    assert.equal(renamed, false, "the call ran: an unknown id answers `false`, it is not a refusal");
+    assert.equal(runtime.host.isShuttingDown, false, "an install is not a shutdown");
 
-    // After the refusal, the reads still answer: the gate is about new work, not about going dark.
+    // Reads keep answering, and `/info` stays open, so the supervisor's probe and the page's reads
+    // are never blocked by a report.
     assert.ok(Array.isArray(await runtime.call("sessions.list", { includeTransient: false })));
-    // And a shutdown is still answered, so the supervisor's graceful stop is never blocked by the gate.
     const info = await runtime.call("info");
     assert.equal(info.cwd, process.cwd());
+
+    // The report itself is what the user sees, and it names their own command.
+    const health = await runtime.call("health");
+    assert.equal(health.installDrift, DRIFT);
+    assert.match(health.installDrift, /keeps serving the tree it booted from/);
+    assert.match(health.installDrift, /npm run dev:stop/);
+    assert.equal((await runtime.call("status")).health, "degraded", "the status says so too, without the process leaving");
   } finally {
     await runtime.stop();
   }

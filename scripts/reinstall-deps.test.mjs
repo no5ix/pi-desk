@@ -23,11 +23,13 @@ import { join } from "node:path";
 import {
   acquireInstallLock,
   findServingProcesses,
+  formatOptions,
   listParked,
   parseArgs,
   parkTree,
   reinstall,
   removeParked,
+  stopRuntimeForCheckout,
 } from "./reinstall-deps.mjs";
 
 function checkoutWithTree() {
@@ -47,7 +49,7 @@ function stateDir() {
 function harness(dir, { processes = [], npmFails = [], isAlive = () => false, kill = () => undefined } = {}) {
   const agentDir = stateDir();
   const calls = { npm: [], killed: [], log: [] };
-  const options = parseArgs([]);
+  const options = parseArgs([], {});
   options.cwd = dir;
   const hooks = {
     env: { PI_RUNTIME_STATE_DIR: agentDir },
@@ -264,11 +266,121 @@ test("the cwd probe reads lsof's record format and never targets itself", () => 
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("--keeps the flags honest: --stop-server, --force, --keep-runtime, --no-sweep, and npm args after --", () => {
-  const options = parseArgs(["--stop-server", "--keep-runtime", "--no-sweep", "--", "--no-audit"]);
+test("--keeps the flags honest: --stop-runtime, --stop-server, --force, --no-sweep, and npm args after --", () => {
+  const options = parseArgs(["--stop-runtime", "--stop-server", "--force", "--no-sweep", "--", "--no-audit"], {});
+  assert.equal(options.stopRuntime, true, "stopping the runtime is the opt-in");
   assert.equal(options.stopServer, true);
-  assert.equal(options.keepRuntime, true);
+  assert.equal(options.force, true);
   assert.equal(options.sweep, false);
   assert.deepEqual(options.npmArgs, ["--no-audit"]);
-  assert.equal(parseArgs([]).force, false);
+
+  const none = parseArgs([], {});
+  assert.equal(none.stopRuntime, false, "the default never stops the runtime: it is the user's daemon");
+  assert.equal(none.force, false);
+
+  // Old muscle memory must not mean "stop my daemon" again: `--keep-runtime` is accepted, and is a
+  // no-op that says so.
+  const legacy = parseArgs(["--keep-runtime"], {});
+  assert.equal(legacy.keepRuntimeFlag, true);
+  assert.equal(legacy.stopRuntime, false, "--keep-runtime is the default now, so it cannot stop anything");
+});
+
+test("npm 11 swallows a flag written without `--`; the script reads npm's own record of it", () => {
+  // Measured on the user's transcript: `npm run ci:safe --keep-runtime` printed
+  // `npm warn Unknown cli config "--keep-runtime"`, ran the script with no arguments, and stopped the
+  // runtime the flag was asking to keep. A silently lost flag is the bug this pins.
+  const swallowed = parseArgs([], { npm_config_stop_runtime: "true", npm_config_stop_server: "true", npm_config_no_sweep: "true", npm_config_cwd: "/tmp/other-checkout" });
+  assert.equal(swallowed.stopRuntime, true);
+  assert.equal(swallowed.stopServer, true);
+  assert.equal(swallowed.sweep, false);
+  assert.equal(swallowed.cwd, "/tmp/other-checkout");
+  assert.match(formatOptions(swallowed), /from npm_config_stop_runtime/);
+
+  const legacy = parseArgs([], { npm_config_keep_runtime: "true" });
+  assert.equal(legacy.stopRuntime, false, "npm's record of --keep-runtime cannot mean 'stop' either");
+
+  const argvWins = parseArgs(["--no-sweep"], { npm_config_no_sweep: "false" });
+  assert.equal(argvWins.sweep, false, "an explicit argv flag beats npm's record");
+  assert.equal(parseArgs([], { npm_config_force: "true" }).force, false, "npm owns `force`; this script's --force is argv-only");
+  assert.equal(parseArgs([], {}).stopRuntime, false, "an empty env changes nothing");
+});
+
+test("the default run leaves the runtime running, and says what it is now serving", async () => {
+  const dir = checkoutWithTree();
+  const { calls, options, hooks } = harness(dir);
+  let askedToStop = 0;
+  hooks.stopRuntime = async () => { askedToStop += 1; return { stopped: true, pid: 4242 }; };
+  try {
+    const report = await reinstall(options, hooks);
+    assert.equal(report.ok, true, `the install completed: ${report.blocked ?? ""}`);
+    assert.equal(askedToStop, 0, "the runtime's graceful stop was never asked for");
+    assert.equal(report.steps.find((step) => step.name === "runtime").result, "kept");
+    const log = calls.log.join("\n");
+    assert.match(log, /runtime=keep running \(default\)/, "the run states the resolved options, first line");
+    assert.match(log, /left running/);
+    assert.match(log, /npm run runtime:stop/, "and names the command that moves the daemon");
+    assert.doesNotMatch(log, /this script stopped it/, "the old sentence is gone: with the default it was a lie");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--stop-runtime asks for the graceful stop, by name, and the report says so", async () => {
+  const dir = checkoutWithTree();
+  const { calls, options, hooks } = harness(dir);
+  const reasons = [];
+  hooks.stopRuntime = async ({ reason }) => { reasons.push(reason); return { stopped: true, pid: 4242 }; };
+  options.stopRuntime = true;
+  try {
+    const report = await reinstall(options, hooks);
+    assert.equal(report.ok, true);
+    assert.deepEqual(reasons, ["dependency reinstall (npm run ci:safe --stop-runtime)"], "the stop is asked through the app's own path, and says why");
+    assert.equal(report.steps.find((step) => step.name === "runtime").result, "stopped");
+    const log = calls.log.join("\n");
+    assert.match(log, /runtime=stop \(--stop-runtime\)/);
+    assert.match(log, /stopped \(--stop-runtime\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("stopRuntimeForCheckout: the default asks for nothing, the opt-in asks once", async () => {
+  const dir = checkoutWithTree();
+  const state = stateDir();
+  const env = { PI_RUNTIME_STATE_DIR: state };
+  const calls = [];
+  try {
+    const kept = await stopRuntimeForCheckout({ cwd: dir, env, stop: async () => { calls.push("stop"); return { stopped: true, pid: 1 }; } });
+    assert.equal(kept.stopped, false);
+    assert.equal(kept.skipped, true, "the runtime is left running");
+    assert.deepEqual(calls, [], "nothing was asked of it");
+    assert.match(kept.reason, /--stop-runtime/, "and the reason names the way to ask");
+
+    const stopped = await stopRuntimeForCheckout({ cwd: dir, stopRuntime: true, env, stop: async () => { calls.push("stop"); return { stopped: true, pid: 7 }; } });
+    assert.deepEqual(calls, ["stop"]);
+    assert.equal(stopped.stopped, true);
+  } finally {
+    for (const path of [dir, state]) rmSync(path, { recursive: true, force: true });
+  }
+});
+
+test("the parked tree is named `node_modules.trash-…`, so a later run can find it", async () => {
+  // An earlier shape appended the prefix to `node_modules.` and produced
+  // `node_modules.node_modules.trash-…`. The sweep only removed the exact path it had just made, so a
+  // tree left by an interrupted run was invisible to `listParked` and stayed in the checkout forever.
+  const dir = checkoutWithTree();
+  const { options, hooks } = harness(dir);
+  const leftover = join(dir, "node_modules.trash-20260101T000000-1");
+  mkdirSync(join(leftover, "next"), { recursive: true });
+  writeFileSync(join(leftover, "next", "package.json"), "{}");
+  try {
+    const report = await reinstall(options, hooks);
+    assert.equal(report.ok, true);
+    const park = report.steps.find((step) => step.name === "park");
+    assert.match(park.detail, /node_modules\.trash-\d{8}T\d{6}-\d+$/);
+    assert.ok(!park.detail.includes("node_modules.node_modules"), `the name is not doubled: ${park.detail}`);
+    assert.deepEqual(listParked({ dir }), [], "this run's tree and the interrupted run's leftover are both swept");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

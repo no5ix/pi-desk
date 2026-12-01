@@ -3,7 +3,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLogPath } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine } from "../bin/runtime.mjs";
 
 const require = createRequire(import.meta.url);
 const { getHelpText, parseLaunchOptions } = require("../bin/pi-web-options.js");
@@ -81,11 +81,7 @@ if (!scriptArgs.includes("--no-runtime")) {
   const cwd = process.env.PI_RUNTIME_CWD ?? pkgDir;
   try {
     const runtime = await ensureRuntime({ cwd });
-    console.log(
-      `[pi-web] Pi SDK runtime: ${runtime.adopted ? "adopted" : "started"}`
-      + ` (pid ${String(runtime.record.pid)}, ${runtime.record.transport})`
-      + ` · log ${runtimeLogPath(cwd)}`,
-    );
+    console.log(runtimeLaunchLine(runtime, { cwd }));
   } catch (error) {
     console.error(`[pi-web] the Pi SDK runtime did not start: ${error instanceof Error ? error.message : String(error)}`);
     console.error("[pi-web] sessions cannot be created until it does · retry with: npm run dev:runtime");

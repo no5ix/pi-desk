@@ -278,9 +278,15 @@ export class RuntimeHost {
   /**
    * The install tree under this process is not the one it booted from.
    *
-   * The guard's first sighting calls this; its second sighting ends the process. Reporting it here
-   * is what lets the UI say "this runtime's dependencies were replaced; it is stopping" instead of
-   * showing a session that dies on its next tool call.
+   * Reporting it is what lets `/health`, `/status`, the debug panel and the supervisor say "this
+   * runtime's dependencies moved; it is serving the tree it booted from, restart it to move" - the
+   * silent version was the measured outage, where `/health` answered `ok` from memory while a lazy
+   * `import()` of a moved path was already doomed.
+   *
+   * It is a **report, not a gate.** The runtime is the user's daemon and an install never ends it, so
+   * every call this process can serve from the tree it loaded stays served - including prompts and
+   * tool calls, which is what keeps a user's agents running through the `npm ci` they run all the
+   * time. Only `shuttingDown` refuses calls, and only because the process is on its way out.
    */
   setInstallDrift(reason: string): void {
     if (this.installDrift) return;
@@ -407,6 +413,12 @@ export class RuntimeHost {
       platform: process.platform,
       methods: RUNTIME_METHOD_LIST,
       shuttingDown: this.shuttingDown,
+      // Which install tree this process runs from, and the drift it has seen. `/info` is the identity
+      // answer the supervisor's `status` reads, so the tree belongs in it: an install moved the tree,
+      // this runtime keeps serving the old one, and the report says so. A drift is never a shutdown -
+      // `shuttingDown` above is the field that means going away.
+      ...(this.options.installStamp ? { installStamp: this.options.installStamp } : {}),
+      ...(this.installDrift ? { installDrift: this.installDrift } : {}),
     };
   }
 
@@ -571,17 +583,12 @@ export class RuntimeHost {
     if (this.shuttingDown && method !== "health" && method !== "info" && method !== "status") {
       throw new RuntimeCallError("the runtime is shutting down", runtimeError("runtime_shutting_down", "the runtime is shutting down"));
     }
-    // An install ran under this process (`npm ci`): the code it loads lazily is not the code it
-    // booted with, so a new session, tool call or MCP child would be built from a tree that is
-    // gone. Reads stay open: what this process already loaded works, and a page must be able to
-    // read the conversation that is ending. The code is `runtime_shutting_down` because that is
-    // what this is: the guard ends the process on its next sighting.
-    if (this.installDrift && isMutatingMethod(method)) {
-      throw new RuntimeCallError(
-        this.installDrift,
-        runtimeError("runtime_shutting_down", this.installDrift, { installDrift: true, reason: this.installDrift }),
-      );
-    }
+    // Install drift is deliberately **not** gated here. An install moved the tree under this process:
+    // every module it already compiled works, a dependency it loads lazily resolves to the version
+    // that is on disk now, and the agents the user is running keep running - which is the whole reason
+    // the daemon outlives `npm ci`. The news is carried on `/health` and `/status` (and in the
+    // supervisor's report) as `degraded` plus the sentence naming `npm run dev:stop`; the user chooses
+    // when to move the daemon to the new tree.
     const key = typeof context.key === "string" && context.key.length > 0 ? context.key : null;
     if (key && isMutatingMethod(method)) {
       const cached = this.idempotency.get(key);

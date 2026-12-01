@@ -10,18 +10,25 @@
 //     server in the same checkout, a second npm, an MCP server's `npm exec`, a file watcher - makes
 //     that `rmdir` fail. Nothing is broken afterwards, which is why the retry succeeds and why the
 //     first failure reads like a repo bug.
-//   - The web server in that checkout dies mid-run, and the Pi SDK runtime that owns every running
-//     agent outlives it with its dependencies deleted: a live Node process holds no fd on a module
-//     it has already compiled, so it keeps answering `/health` from memory and fails only on a lazy
-//     `import()`. `bin/runtime.mjs` and `runtime/main.ts` handle that half; this script is the half
-//     that stops asking for it.
+//   - The web server in that checkout dies mid-run, and the Pi SDK runtime - the daemon that owns
+//     every running agent - outlives it with its dependencies deleted. A live Node process holds no
+//     fd on a module it has already compiled, so it keeps answering `/health` from memory and the
+//     damage shows up only at a lazy `import()`.
+//
+// The fix for the second one is **not** to stop the runtime. The runtime is the user's daemon: they
+// run `npm ci` all the time and need their agents served through it, so this script leaves it running
+// by default, and the runtime never stops itself for an install (`runtime/main.ts`, `bin/runtime.mjs`
+// say the same). What makes that safe is the park below: the old tree is *moved* aside with one
+// atomic `rename`, so npm never tears down the tree a live process is resolving paths inside, and the
+// install starts against an empty directory.
 //
 // What this script does, in order:
 //
 //   1. **Lock** the checkout, so two installs cannot run in it at once. A stale lock (its pid is
 //      gone) is taken over, and the takeover is printed.
-//   2. **Stop this checkout's runtime** - the app's own graceful stop, `/shutdown`, which journals
-//      the runs, closes the listener and removes the endpoint record. No signal, no unlink.
+//   2. **Leave the runtime running** (the default). `--stop-runtime` asks the app's own graceful
+//      stop - `/shutdown`, which journals the runs, closes the listener and removes the endpoint
+//      record. No signal, no unlink, and no stop on any other path.
 //   3. **Find a dev server serving this checkout** by asking the operating system which processes
 //      have this directory as their cwd. Refuse to install over it, and name the process, unless
 //      `--stop-server` said otherwise.
@@ -32,8 +39,13 @@
 //   5. **`npm ci`**, retried once after another park, because a filesystem can be busy for a reason
 //      this script cannot see.
 //
+// At the end it says what the running runtime is now serving: the tree it booted from, the new tree,
+// and the one command that moves it (`npm run runtime:stop`). An install that rewrote the same
+// content - `npm ci` from an unchanged lockfile - changes nothing for that runtime at all, which is
+// the case `lib/runtime-install-stamp.mjs` can prove from npm's receipt bytes.
+//
 // Nothing here deletes a user's `node_modules.trash-*` tree from a previous run without sweeping it
-// on the same rules, and nothing here runs a install in a checkout other than the one it was called
+// on the same rules, and nothing here runs an install in a checkout other than the one it was called
 // from.
 
 import { spawn } from "node:child_process";
@@ -42,7 +54,7 @@ import { mkdirSync, readFileSync, renameSync, realpathSync, rmSync, writeFileSyn
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { runtimeKeyFor, runtimeStateDir, stopRuntime } from "../bin/runtime.mjs";
+import { readEndpointRecord, runtimeKeyFor, runtimeStateDir, stopRuntime } from "../bin/runtime.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
@@ -50,23 +62,83 @@ const PARK_PREFIX = "node_modules.trash-";
 const RETRY_MS = 250;
 const REMOVAL_ATTEMPTS = 3;
 
-/** `--stop-server`, `--force`, `--keep-runtime`, `--no-sweep`, `-- <npm args>` */
-export function parseArgs(argv) {
-  const options = { stopServer: false, force: false, keepRuntime: false, sweep: true, npmArgs: [], cwd: process.cwd() };
+/**
+ * `--stop-runtime`, `--stop-server`, `--force`, `--no-sweep`, `--cwd <path>`, `-- <npm args>`.
+ *
+ * npm 11 swallows a flag written without the `--` separator: `npm run ci:safe --stop-runtime` is
+ * parsed as an *npm* config (`npm warn Unknown cli config "--stop-runtime"`), the banner prints
+ * `node scripts/reinstall-deps.mjs` with nothing after it, and the script runs with no arguments -
+ * measured on the user's own transcript, where the flag they typed made the opposite thing happen.
+ * npm exports the swallowed flag as `npm_config_stop_runtime`, so every flag is read from there too,
+ * and `formatOptions` prints what the run decided, in its first line, where a lost flag is visible.
+ *
+ * `--keep-runtime` is accepted and is a no-op: keeping the runtime is the default now. Old muscle
+ * memory must never again mean "stop my daemon".
+ */
+export function parseArgs(argv, env = process.env) {
+  const options = { stopRuntime: false, stopServer: false, force: false, sweep: true, keepRuntimeFlag: false, npmArgs: [], cwd: process.cwd(), help: false, sources: {} };
+  const from = (name, value) => { options.sources[name] = value; return value; };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === "--") {
       options.npmArgs = argv.slice(i + 1);
       break;
-    } else if (token === "--stop-server") options.stopServer = true;
-    else if (token === "--force") options.force = true;
-    else if (token === "--keep-runtime") options.keepRuntime = true;
-    else if (token === "--no-sweep") options.sweep = false;
-    else if (token === "--cwd") options.cwd = resolve(argv[++i] ?? ".");
+    } else if (token === "--stop-runtime") { options.stopRuntime = true; from("stopRuntime", "argv"); }
+    else if (token === "--stop-server") { options.stopServer = true; from("stopServer", "argv"); }
+    else if (token === "--force") { options.force = true; from("force", "argv"); }
+    else if (token === "--no-sweep") { options.sweep = false; from("sweep", "argv"); }
+    else if (token === "--keep-runtime") { options.keepRuntimeFlag = true; from("stopRuntime", "argv (--keep-runtime, now the default)"); }
+    else if (token === "--cwd") { options.cwd = resolve(argv[++i] ?? "."); from("cwd", "argv"); }
     else if (token === "--help" || token === "-h") options.help = true;
     else options.npmArgs.push(token);
   }
+  applyNpmConfigFlags(options, env);
   return options;
+}
+
+/** npm's own record of a flag it swallowed: `npm run ci:safe --force` arrives as `npm_config_force`. */
+function npmConfigFlag(env, name) {
+  const value = env?.[`npm_config_${name}`];
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "") return null;
+  if (["true", "1", "yes"].includes(normalized)) return true;
+  if (["false", "0", "no"].includes(normalized)) return false;
+  return value;
+}
+
+/**
+ * Fill in the flags npm swallowed, without ever overriding an explicit argv flag.
+ *
+ * Only the flags this script owns are read. `npm_config_force` in particular is *not* an npm flag
+ * worth guessing at, and reading it means an install that deletes a tree never gets a silent
+ * "install under a live server" from a config file written for something else - so `force` is taken
+ * from npm's record only under its own name.
+ */
+export function applyNpmConfigFlags(options, env = process.env) {
+  const read = (name) => npmConfigFlag(env, name);
+  if (!options.sources.stopRuntime) {
+    const stopRuntimeFlag = read("stop_runtime");
+    if (stopRuntimeFlag === true) { options.stopRuntime = true; options.sources.stopRuntime = "npm_config_stop_runtime"; }
+    if (read("keep_runtime") === true) { options.keepRuntimeFlag = true; options.sources.stopRuntime = "npm_config_keep_runtime (--keep-runtime, now the default)"; }
+  }
+  if (!options.sources.stopServer && read("stop_server") === true) { options.stopServer = true; options.sources.stopServer = "npm_config_stop_server"; }
+  if (!options.sources.force && read("ci_safe_force") === true) { options.force = true; options.sources.force = "npm_config_ci_safe_force"; }
+  if (!options.sources.sweep && read("no_sweep") === true) { options.sweep = false; options.sources.sweep = "npm_config_no_sweep"; }
+  if (!options.sources.cwd) {
+    const cwd = read("cwd");
+    if (typeof cwd === "string" && cwd.startsWith("/")) { options.cwd = resolve(cwd); options.sources.cwd = "npm_config_cwd"; }
+  }
+  return options;
+}
+
+/** The run's first line: what the flags decided, so a flag npm swallowed cannot pass unnoticed. */
+export function formatOptions(options) {
+  const where = (name) => (options.sources?.[name] && !String(options.sources[name]).startsWith("argv")) ? ` [from ${options.sources[name]}]` : "";
+  return `options: runtime=${options.stopRuntime ? "stop (--stop-runtime)" : "keep running (default)"}${where("stopRuntime")}`
+    + ` · server=${options.stopServer ? "stop (--stop-server)" : "keep running"}${where("stopServer")}`
+    + ` · force=${options.force ? "on (--force)" : "off"}${where("force")}`
+    + ` · sweep=${options.sweep ? "on" : "off (--no-sweep)"}${where("sweep")}`;
 }
 
 /**
@@ -199,10 +271,26 @@ export function findServingProcesses({ cwd, run = execFileSync, platform = proce
   return { supported: true, processes: [...found.values()].filter((entry) => entry.pid !== process.pid), reason: null };
 }
 
-/** Stop this checkout's runtime, through the supervisor's own graceful stop. */
-export async function stopRuntimeForCheckout({ cwd, keepRuntime, stop = stopRuntime, env = process.env }) {
-  if (keepRuntime) return { stopped: false, skipped: true, reason: "--keep-runtime" };
-  const result = await stop({ cwd, env, reason: "dependency reinstall (npm run ci:safe)" }).catch((error) => ({
+/**
+ * This checkout's runtime, by the default the user asked for: **left running.**
+ *
+ * The runtime serves their agents across `npm ci`, so not stopping it is the rule, and `--stop-runtime`
+ * is the opt-in that asks for the app's own graceful stop (`/shutdown`: the runs are journalled, the
+ * listener closes, the endpoint record is removed by the runtime itself). No signal, no unlink.
+ */
+export async function stopRuntimeForCheckout({ cwd, stopRuntime: stopRequested = false, stop = stopRuntime, env = process.env }) {
+  if (!stopRequested) {
+    const record = readEndpointRecord(cwd, env);
+    return {
+      stopped: false,
+      skipped: true,
+      pid: record?.pid ?? null,
+      reason: record
+        ? `left running (pid ${String(record.pid)}): the runtime is the user's daemon, and an install does not stop it - pass --stop-runtime to move it to the new tree`
+        : "nothing to stop (no runtime endpoint record for this checkout): --stop-runtime would have nothing to stop",
+    };
+  }
+  const result = await stop({ cwd, env, reason: "dependency reinstall (npm run ci:safe --stop-runtime)" }).catch((error) => ({
     stopped: false, reason: error instanceof Error ? error.message : String(error),
   }));
   return result;
@@ -241,18 +329,22 @@ export async function reinstall(options = {}, hooks = {}) {
   if (lock.tookOver) log(`the install lock of pid ${String(lock.tookOver)} was stale and has been taken over.`);
 
   try {
+    log(formatOptions(options));
+    if (options.keepRuntimeFlag) {
+      log(`note: --keep-runtime is the default now, so it does nothing. Pass --stop-runtime to stop the runtime.`);
+    }
     const runtime = await stopRuntimeForCheckout({
       cwd,
-      keepRuntime: options.keepRuntime,
+      stopRuntime: options.stopRuntime,
       env,
       ...(hooks.stopRuntime ? { stop: hooks.stopRuntime } : {}),
     });
     step("runtime", runtime.stopped
-      ? { result: "stopped", detail: `pid ${String(runtime.pid ?? "?")} retired gracefully` }
+      ? { result: "stopped", detail: `pid ${String(runtime.pid ?? "?")} retired gracefully (--stop-runtime)` }
       : { result: runtime.skipped ? "kept" : "none", detail: runtime.reason ?? "runtime stop reported nothing" });
     log(runtime.stopped
-      ? `Pi SDK runtime: stopped (its sessions are journalled; the runtime starts again with the server).`
-      : `Pi SDK runtime: ${runtime.skipped ? "left running (--keep-runtime)" : `nothing to stop (${String(runtime.reason ?? "no record")})`}`);
+      ? `Pi SDK runtime: stopped (--stop-runtime); its sessions are journalled, and the next start boots from the new tree.`
+      : `Pi SDK runtime: ${runtime.skipped ? `left running${runtime.pid ? ` (pid ${String(runtime.pid)})` : ""} - it keeps serving the tree it booted from; \`npm run runtime:stop\` moves it to the new tree` : `nothing to stop (${String(runtime.reason ?? "no record")})`}`);
 
     const serving = (hooks.findServing ?? findServingProcesses)({ cwd, ...(hooks.runLsof ? { run: hooks.runLsof } : {}), platform: process.platform });
     report.serving = serving;
@@ -290,14 +382,18 @@ export async function reinstall(options = {}, hooks = {}) {
     const nodeModules = join(cwd, "node_modules");
     const parked = [];
     const park = () => {
-      const to = `${nodeModules}.${PARK_PREFIX}${stamp}${parked.length > 0 ? `.${String(parked.length + 1)}` : ""}`;
+      // `node_modules.trash-<stamp>`, as a sibling of `node_modules`. The prefix is the whole name,
+      // so `listParked` finds a tree an interrupted run left behind; an earlier shape of this line
+      // appended the prefix to `node_modules.` and produced `node_modules.node_modules.trash-…`,
+      // which the sweep only ever cleaned by remembering the exact path it had just made.
+      const to = join(cwd, `${PARK_PREFIX}${stamp}${parked.length > 0 ? `.${String(parked.length + 1)}` : ""}`);
       const result = parkTree({ path: nodeModules, to, ...(hooks.rename ? { rename: hooks.rename } : {}), onRetry: (error, attempt) => log(`parking node_modules, attempt ${String(attempt)}: ${String(error?.code ?? error)}`) });
       if (result.parked && result.to) parked.push(result.to);
       return result;
     };
     const first = park();
     if (!first.parked && !first.absent) {
-      report.blocked = `node_modules could not be moved aside (${first.reason}). Stop the dev server and the runtime, then plain \`npm ci\` will work too.`;
+      report.blocked = `node_modules could not be moved aside (${first.reason}). Stop the dev server, then plain \`npm ci\` will work too; the runtime needs no stop.`;
       return { ...report, ok: false };
     }
     step("park", { result: first.absent ? "absent" : "moved", detail: first.to ?? "", attempts: first.attempts });
@@ -320,7 +416,10 @@ export async function reinstall(options = {}, hooks = {}) {
     }
 
     if (options.sweep) {
-      const leftovers = [...parked, ...listParked({ dir: cwd, ...(hooks.read ? { read: hooks.read } : {}) })];
+      // `listParked` answers names; `parked` holds paths. `rmSync` with `force: true` shrugs at a path
+      // that does not exist, so feeding it bare names "succeeds" and leaves the real tree in the
+      // checkout forever - which is what a tree from an interrupted run used to do.
+      const leftovers = [...parked, ...listParked({ dir: cwd, ...(hooks.read ? { read: hooks.read } : {}) }).map((name) => join(cwd, name))];
       const swept = [];
       for (const path of new Set(leftovers)) {
         const removed = removeParked({ path, ...(hooks.rm ? { remove: hooks.rm } : {}), onRetry: (error, attempt) => log(`removing ${path}, attempt ${String(attempt)}: ${String(error?.code ?? error)}`) });
@@ -333,7 +432,11 @@ export async function reinstall(options = {}, hooks = {}) {
       log(`parked trees kept (pass no --no-sweep to have them removed): ${parked.join(", ")}`);
     }
 
-    log(`installed. The runtime is not running (this script stopped it): \`npm run dev\` starts the server and the runtime together, and the runtime reports its install fingerprint on \`npm run runtime:status\`.`);
+    log(runtime.stopped
+      ? `installed. The runtime was stopped (--stop-runtime): \`npm run dev\` starts a runtime that boots from the new tree.`
+      : `${runtime.skipped && runtime.pid
+        ? `installed. The runtime kept running (pid ${String(runtime.pid)}): it serves the tree it booted from. \`npm run runtime:stop\` moves it to the new tree; an install that changed nothing in the lockfile needs no restart at all.`
+        : `installed. No runtime was running, so \`npm run dev\` starts one from the new tree.`}`);
     return report;
   } finally {
     releaseInstallLock(lock);
@@ -362,16 +465,33 @@ const sleepMs = sleep;
 
 const HELP = `npm run ci:safe [-- <npm args>]
 
-Reinstall this checkout's dependencies from package-lock.json, in the state a working checkout is in:
-the install lock, this checkout's runtime stopped by its own graceful stop, a refusal to install under
-a live dev server, node_modules parked by one atomic rename (so npm never tears a live tree down in
-place), then npm ci, then the parked trees removed.
+Reinstall this checkout's dependencies from package-lock.json, in the state a working checkout is
+really in: the install lock, the runtime left running, a refusal to install under a live dev server,
+node_modules parked by one atomic rename (so npm never tears a live tree down in place), then npm ci,
+then the parked trees removed.
 
+The Pi SDK runtime is NOT stopped by default. It is the daemon that serves the user's agents: it
+outlives every install, and nothing - not this script, not a web restart, not the runtime's own
+install guard - stops it. An install that rewrote the same content changes nothing for it; an install
+that really changed the tree is reported, and moving the daemon to the new tree is a user command.
+
+  --stop-runtime  stop this checkout's runtime (its own graceful stop) so the next start boots from
+                  the new tree. Without it the runtime keeps serving the tree it booted from.
   --stop-server   stop the dev server that is serving this checkout (SIGTERM) instead of refusing
-  --force         install even so (a live server's lazy requires will fail until it restarts)
-  --keep-runtime  do not stop this checkout's Pi SDK runtime
+  --force         install even under a live server (its lazy requires will fail until it restarts)
   --no-sweep      keep the parked trees instead of deleting them
   --cwd <path>    the checkout to reinstall (default: this one)
+  --keep-runtime  accepted, and a no-op: keeping the runtime is the default now
+
+npm passes arguments to this script only after a separator, and swallows a flag written without one
+(npm 11: \`npm warn Unknown cli config "--stop-runtime"\`, and the script runs flag-less). So write:
+
+  npm run ci:safe -- --stop-runtime
+  npm run ci:safe -- --stop-server -- --no-audit
+
+As a fallback the flags are also read from npm's own record of a swallowed flag
+(npm_config_stop_runtime, npm_config_stop_server, npm_config_no_sweep, npm_config_cwd); --force is
+argv-only, because npm already owns \`force\`. The first line of a run prints the resolved options.
 `;
 
 // The CLI. Imported functions are what the tests drive; the process is what the user runs.

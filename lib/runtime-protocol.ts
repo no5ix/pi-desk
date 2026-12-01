@@ -348,6 +348,12 @@ export interface RuntimeInstallStamp {
   size: number;
   /** Reported, never compared. */
   mtimeMs: number;
+  /**
+   * sha256 of the receipt's bytes: the content fact. `npm ci` from an unchanged lockfile moves the
+   * inode and keeps the bytes, and the bytes are what tells "the tree was rewritten" from "the tree
+   * changed". Empty when the receipt is gone or unreadable, which compares as *unknown*.
+   */
+  hash: string;
   appVersion: string;
 }
 
@@ -401,7 +407,11 @@ export interface RuntimeHealth {
   running: number;
   /** The install tree this process booted from, and the drift it has seen (see `RuntimeInstallStamp`). */
   installStamp?: RuntimeInstallStamp;
-  /** Set when the install tree was replaced under this process: it refuses mutating calls and is stopping. */
+  /**
+   * Set when an install changed the tree under this process. The runtime **keeps running** and keeps
+   * serving the tree it booted from; the sentence names how the user moves it to the new tree. This
+   * is not a shutdown and never refuses a call - only `shutting-down` does that.
+   */
   installDrift?: string;
 }
 

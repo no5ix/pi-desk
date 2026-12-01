@@ -1,4 +1,58 @@
-# npm ci under a live checkout: installable, and reconnectable
+# The pi-desk runtime is a daemon: `npm ci` never stops it
+
+Branch: `wt/runtime-reinstall-safe` · Base: `cf7450eef0fb41f81a7ecec01e6f139b4a9d79b4` (`fix(runtime): an install retires the runtime that outlived it…`, clean tree)
+
+## The three requests (the user's words, from live transcripts)
+
+1. The runtime must keep running until **the user** kills or stops it: `npm ci` and any other command
+   must not affect it, because they run `npm ci` constantly and need the runtime to serve their agents.
+2. Replace `npm run ci:safe -- --keep-runtime` with `npm run ci:safe -- --stop-runtime` and implement
+   the related code.
+3. `npm run ci:safe` must not stop/kill the runtime by default.
+
+Measured evidence behind it, from the user's own log `~/.pi/agent/pi-desk/runtime/runtime-81fab0e75307a9ca.log`:
+- `npm run ci:safe --keep-runtime` → npm 11 swallowed the flag (`npm warn Unknown cli config`), the script
+  ran flag-less, and the script stopped the runtime. Reproduced in `/tmp/npm-arg-probe` on npm 11.19.1:
+  `npm run probe --keep-runtime` → `argv: []`; `npm run probe -- --keep-runtime` → `argv: ["--keep-runtime"]`.
+- With the flag honoured, the runtime's own install guard retired it ~10 s later (`install drift
+  confirmed 2 of 2 times`, `stopping: … is gone`) — **with six agent runs active** at the shutdown
+  (`shutting down (runtime.shutdown request); 6 run(s) were active: …`).
+- The receipt is `434098 bytes` at every boot in that log, a **new inode each time**: `npm ci` from an
+  unchanged lockfile replaces the file and changes nothing.
+
+## Acceptance criteria
+
+1. **Nothing that touches the install tree ends the runtime**: not `scripts/reinstall-deps.mjs`, not
+   `ensureRuntime`, not the runtime's own install guard. Only the user (`dev:stop`, `runtime:stop`,
+   `restart`, `runtime.shutdown`, `SIGINT`/`SIGTERM`) and a crash end it. → *verified: 5/5
+   `runtime/runtime-ownership.test.mjs`, real processes.*
+2. Drift is a **report**: `/health`, `/info`, `/status` say `degraded` + the sentence naming
+   `npm run dev:stop`; reads **and** mutating calls keep being served. `runtime_shutting_down` is
+   reserved for a shutdown. → *verified: `runtime/runtime-install-guard.test.mjs` 4/4.*
+3. `npm ci` from an unchanged lockfile is not news: the stamp carries the receipt's **sha256 bytes**, so
+   an identical rewrite re-baselines, logs `… staying`, and leaves `/health` clean. → *verified in both
+   suites.*
+4. `npm run ci:safe` default = **leave the runtime running**; `--stop-runtime` is the opt-in; `--keep-runtime`
+   is accepted as a no-op; flags are also read from npm's `npm_config_*` record; the run prints its
+   resolved options. → *verified: `scripts/reinstall-deps.test.mjs` 17/17.*
+5. No regression in the ownership/socket rules, the park/`ENOTEMPTY` install, the launchers, typecheck.
+   → *verified: focused set (see PROGRESS below).*
+
+## Out of scope (recorded, not silently skipped)
+
+- The UI has no consumer of `installDrift` (verified: no `installDrift` in `app/`, `components/`,
+  `hooks/`), so no panel shows the sentence yet. A Settings/Debug surface for "the runtime is serving an
+  older tree; restart it" is a follow-up.
+- Node's strip-only mode: `npm test` (`node --experimental-strip-types`) cannot load any suite that
+  imports a file with a TS **parameter property** (`lib/runtime-client.ts`, `lib/shell-words.ts`,
+  `lib/mcp-host.ts`, `lib/git/**`, … — 20 sites). Verified identical at HEAD. `runtime/runtime-ownership.test.mjs`
+  therefore does not run in the repo's own suite on Node 24; this task verified it with
+  `--experimental-transform-types` added. One-line fix (`--experimental-transform-types` in `test`) is a
+  separate change; it changes every suite's runtime, so it is not folded into a runtime-behaviour branch.
+
+---
+
+# Superseded — the earlier task on this branch (implemented, committed, pushed)
 
 Branch: `wt/runtime-reinstall-safe` · Base: `92c2ebb5631e96348661500279fef411b90511b2` (main checkout HEAD, clean tree)
 
