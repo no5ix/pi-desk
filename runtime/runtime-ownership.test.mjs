@@ -16,7 +16,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,8 @@ import {
   socketPathFor,
   writeRuntimeEndpoint,
 } from "../lib/runtime-endpoint.ts";
+import { readInstallStamp } from "../lib/runtime-install-stamp.mjs";
+import { ensureRuntime, runtimeLaunchLine, runtimeLogPath, stopRuntime as supervisorStop } from "../bin/runtime.mjs";
 import { RUNTIME_PROTOCOL_VERSION } from "../lib/runtime-protocol.ts";
 import { closeRuntimeClient, connectRuntime, getRuntimeStatus, requestRuntime } from "../lib/runtime-client.ts";
 
@@ -210,5 +212,182 @@ test("a record that does not match the socket is named, and the client is not le
     }
     await stopRuntime(live.child);
     for (const dir of [projectRoot, agentDir, foreignRoot, foreignAgent]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The install tree under a live runtime (`npm ci` in a checkout that is in use)
+//
+// `/health` is answered from memory, so a runtime whose `node_modules` was replaced answers `ok`
+// while a lazy `import()` of a moved path would fail. The first answer this repo gave was to stop
+// such a runtime, and the user's `npm ci` habit showed what that costs: a daemon serving six agents
+// died over a rewrite that changed nothing (`receipt … 434098 bytes` at every boot, a new inode each
+// time), and `--keep-runtime` became a flag that could not work.
+//
+// The rule these tests pin is the opposite: **an install never stops the runtime.** It reports what
+// moved, in the runtime's own words, and keeps serving the tree it booted from - reads *and* writes -
+// until the user stops it. `npm ci` from an unchanged lockfile is not even news.
+// ---------------------------------------------------------------------------
+
+/** A checkout the runtime can boot in, with npm's install receipt in place. */
+function checkoutRoot() {
+  const dir = mkdtempSync(join(tmpdir(), "pi-own-checkout-"));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "pi-web", version: "0.15.0" }));
+  mkdirSync(join(dir, "node_modules"), { recursive: true });
+  writeFileSync(join(dir, "node_modules/.package-lock.json"), "{\"lockfileVersion\":3}");
+  return dir;
+}
+
+/** The shape of `npm ci`: the receipt is replaced, and npm gives the new file a new inode. */
+function reinstallReceipt(dir, content = "{\"lockfileVersion\":3,\"packages\":{\"next\":{}}}") {
+  const temp = join(dir, "receipt.json");
+  writeFileSync(temp, content);
+  renameSync(temp, join(dir, "node_modules/.package-lock.json"));
+  return readInstallStamp(dir);
+}
+
+async function healthOf(endpoint) {
+  const response = await rawRequest(endpoint, "/health", {});
+  let body = null;
+  try { body = JSON.parse(response.body); } catch { /* not JSON; the assertions below say so */ }
+  return { status: response.status, body };
+}
+
+/**
+ * The runtime's `/info` over the socket, with the record's token. It carries the same install
+ * fields as `/health`, and answering it with a token is the proof that the runtime is being served,
+ * not just reporting.
+ */
+async function infoOf(endpoint) {
+  const response = await rawRequest(endpoint, "/info", {
+    "x-pi-runtime-token": endpoint.token,
+    "x-pi-protocol": String(RUNTIME_PROTOCOL_VERSION),
+  });
+  let body = null;
+  try { body = JSON.parse(response.body); } catch { /* the assertion below names it */ }
+  return { status: response.status, body };
+}
+
+test("a moved install tree is reported and the runtime keeps running: the daemon rule", async () => {
+  // The runtime is the user's daemon. The tree moved under it, so `/health` and `/status` say so and
+  // name the user's own command; the process, its record and its socket are untouched, and the only
+  // thing that ends it in this test is the user's stop at the end.
+  const projectRoot = checkoutRoot();
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-own-agent-drift-"));
+  const env = { ...runtimeEnv(agentDir, projectRoot), PI_RUNTIME_INSTALL_GUARD_MS: "120", PI_RUNTIME_INSTALL_GUARD_CONFIRMATIONS: "2" };
+  const live = await startRuntime(env);
+  try {
+    const booted = await healthOf(live.endpoint);
+    assert.equal(booted.status, 200);
+    assert.ok(booted.body?.installStamp, "the runtime says what it booted from");
+    assert.equal(booted.body.installStamp.ino, readInstallStamp(projectRoot).ino);
+    assert.equal(booted.body.installDrift, undefined);
+
+    reinstallReceipt(projectRoot);
+
+    let drift = null;
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline && !drift) {
+      drift = (await healthOf(live.endpoint).catch(() => null))?.body?.installDrift ?? null;
+      if (!drift) await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    assert.ok(drift, "the drift is named on /health, so a page can say what is happening");
+    assert.match(drift, /npm rewrote node_modules\/\.package-lock\.json/);
+    assert.match(drift, /npm run dev:stop/, "and the sentence tells the user how to move the daemon, which is the only way it moves");
+
+    // The process is still here, serving, long past the confirmations the old rule stopped on.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    assert.equal(live.child.exitCode, null, `the install did not stop the runtime (logs:\n${live.logs.join("")})`);
+    const record = readRuntimeEndpoint(live.key, env);
+    assert.ok(record, "its endpoint record survives: the address is not taken away from a live listener");
+    assert.equal(record.runtimeId, live.endpoint.runtimeId, "the same runtime the clients are connected to");
+    const status = await infoOf(live.endpoint);
+    assert.equal(status.status, 200, "it answers a real authenticated call");
+    assert.equal(status.body.installDrift, drift, "and the report is on the call the debug panel reads");
+    assert.match(readFileSync(env.PI_RUNTIME_LOG, "utf8"), /install drift confirmed /);
+
+    // And only the user ends it.
+    const stopped = await supervisorStop({ cwd: projectRoot, env, reason: "the user's stop" });
+    assert.equal(stopped.stopped, true);
+    const gone = Date.now() + 20_000;
+    while (live.child.exitCode === null && Date.now() < gone) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(live.child.exitCode, 0, `the user's stop ended it through its own stop path (code ${String(live.child.exitCode)})`);
+    assert.equal(readRuntimeEndpoint(live.key, env), null, "and it removed its own record");
+  } finally {
+    await stopRuntime(live.child);
+    for (const dir of [projectRoot, agentDir]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an install that rewrote the same content is not news, and is not a reason to restart anything", async () => {
+  // The case the user lives in: `npm ci` from an unchanged `package-lock.json`. npm moves the
+  // receipt's inode and writes the same bytes, so the installed set - and every path a lazy import
+  // resolves to - is unchanged. The guard re-baselines and says so in the log; `/health` stays clean.
+  const projectRoot = checkoutRoot();
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-own-agent-identical-"));
+  const env = { ...runtimeEnv(agentDir, projectRoot), PI_RUNTIME_INSTALL_GUARD_MS: "120", PI_RUNTIME_INSTALL_GUARD_CONFIRMATIONS: "2" };
+  const live = await startRuntime(env);
+  try {
+    const booted = readInstallStamp(projectRoot);
+    reinstallReceipt(projectRoot, booted.present ? "{\"lockfileVersion\":3}" : "{}");
+    const after = readInstallStamp(projectRoot);
+    assert.notEqual(after.ino, booted.ino, "npm's rewrite really did move the inode");
+    assert.equal(after.hash, booted.hash, "and the content is the same");
+
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    const health = await healthOf(live.endpoint);
+    assert.equal(health.status, 200);
+    assert.equal(health.body.installDrift, undefined, "an identical rewrite is not drift");
+    assert.equal(live.child.exitCode, null, "and it is no reason to stop the daemon");
+    assert.match(readFileSync(env.PI_RUNTIME_LOG, "utf8"), /install tree rewritten with identical content: staying/);
+  } finally {
+    await stopRuntime(live.child);
+    for (const dir of [projectRoot, agentDir]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the supervisor adopts a runtime whose tree moved, and says so - it never replaces a live runtime", async () => {
+  // The user's scenario, end to end: `npm ci` while the server ran, then a web restart. The runtime
+  // is adopted - it owns the agent sessions - and the launcher's line reports the tree moved under
+  // it. Nothing here spawns a second runtime, stops the first, or takes its address.
+  const projectRoot = checkoutRoot();
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-own-agent-adopt-"));
+  // A guard that will not fire on its own: this test proves the *supervisor* reads the tree.
+  const env = { ...runtimeEnv(agentDir, projectRoot), PI_RUNTIME_INSTALL_GUARD_MS: "600000", PI_RUNTIME_INSTALL_GUARD_CONFIRMATIONS: "2" };
+  const before = await startRuntime(env);
+  try {
+    reinstallReceipt(projectRoot);
+
+    const health = await healthOf(before.endpoint);
+    assert.equal(health.status, 200, "the runtime with the moved tree answers /health: it is the user's daemon, not a corpse");
+    assert.equal(health.body.installDrift, undefined, "with its guard asleep nothing marked it: the supervisor has to read the tree");
+
+    const adopted = await ensureRuntime({ cwd: projectRoot, env, timeoutMs: 90_000 });
+    assert.equal(adopted.adopted, true, "the live runtime is adopted");
+    assert.equal(adopted.started, false, "no second runtime is started for one checkout");
+    assert.equal(adopted.record.pid, before.endpoint.pid, "the same process the clients are connected to");
+    assert.equal(adopted.record.runtimeId, before.endpoint.runtimeId, "the same runtime: a reconnect lands where it was");
+    assert.ok(adopted.installDrift, "and the report says the tree moved: the supervisor does not stay quiet about it");
+    assert.match(adopted.installDrift, /npm rewrote node_modules\/\.package-lock\.json/);
+
+    // The launcher's line is where the user reads it.
+    const line = runtimeLaunchLine(adopted, { cwd: projectRoot });
+    assert.match(line, /adopted the runtime already running for this checkout/);
+    assert.match(line, /an install changed this checkout's tree under the running runtime/);
+    assert.match(line, /npm run runtime:stop/, "and it names the command that moves the daemon");
+    assert.match(readFileSync(runtimeLogPath(projectRoot, env), "utf8"), /runtime adopted with a moved install tree/);
+
+    // A restart of the web process keeps working against the same record.
+    const info = await rawRequest(adopted.record, "/info", { "x-pi-runtime-token": adopted.record.token, "x-pi-protocol": String(RUNTIME_PROTOCOL_VERSION) });
+    assert.equal(info.status, 200, "the record's token opens the runtime");
+    assert.equal(JSON.parse(info.body).runtimeId, adopted.record.runtimeId);
+
+    const stopped = await supervisorStop({ cwd: projectRoot, env, reason: "test cleanup" });
+    assert.equal(stopped.stopped, true, "the user's stop is the thing that ends it");
+  } finally {
+    await stopRuntime(before.child);
+    for (const dir of [projectRoot, agentDir]) rmSync(dir, { recursive: true, force: true });
   }
 });

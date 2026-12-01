@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLogPath } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine } from "../bin/runtime.mjs";
 
 const require = createRequire(import.meta.url);
 const { checkNetworkExposure } = require("../bin/network-exposure-warning.js");
@@ -58,11 +58,7 @@ try {
 if (!scriptArgs.includes("--no-runtime")) {
   try {
     const runtime = await ensureRuntime({ cwd: root });
-    console.log(
-      `[pi-web] Pi SDK runtime: ${runtime.adopted ? "adopted" : "started"}`
-      + ` (pid ${String(runtime.record.pid)}, ${runtime.record.transport}; local only)`
-      + ` · log ${runtimeLogPath(root)}`,
-    );
+    console.log(runtimeLaunchLine(runtime, { cwd: root, scope: "local only" }));
   } catch (error) {
     console.error(`[pi-web] the Pi SDK runtime did not start: ${error instanceof Error ? error.message : String(error)}`);
     console.error("[pi-web] sessions cannot be created until it does · retry with: npm run runtime");

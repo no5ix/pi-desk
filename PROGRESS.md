@@ -1,3 +1,63 @@
+# PROGRESS — the pi-desk runtime is a daemon: `npm ci` never stops it
+
+Branch `wt/runtime-reinstall-safe`, base `cf7450eef0fb41f81a7ecec01e6f139b4a9d79b4`. Node `v24.22.1`,
+Darwin arm64, npm `11.19.1`. Level 2 — Focused (behaviour inversion in the runtime/supervisor/install
+path; no manifest change).
+
+## Done and verified
+
+- `lib/runtime-install-stamp.mjs` (+ `.d.mts`): the stamp gained the receipt's **sha256 bytes**; drift
+  answers carry a `severity` (`none` / `transient` / `changed`); `isInstallDriftActionable` is the
+  single act-on test; `startInstallGuard` lost its `onReplace` exit path and gained `onAdopt`
+  (re-baseline on an identical rewrite) and `transientMs` for the install's own removal window.
+- `runtime/main.ts`: the guard marks the host and logs; it **never** calls `stop()`. `guardSettings()`
+  also reads `PI_RUNTIME_INSTALL_GUARD_TRANSIENT_MS`.
+- `runtime/host.ts`: the drift gate on mutating calls is gone (drift is a report); `installStamp`/
+  `installDrift` added to `info()`, which is what the supervisor's `status` reads; the doc comments now
+  say so.
+- `bin/runtime.mjs`: `installDriftReason` filters `severity: "none"`; `retireDriftedRuntime` is deleted;
+  `ensureRuntime` adopts a live runtime (drift attached to the report + a line in the supervisor log);
+  new shared `runtimeLaunchLine` prints the drift sentence in every launcher.
+- `scripts/{dev-server,web-dev,start-server,lan-server}.mjs`: all four use `runtimeLaunchLine`.
+- `scripts/reinstall-deps.mjs`: default = leave the runtime running; `--stop-runtime` opt-in;
+  `--keep-runtime` = accepted no-op; `npm_config_*` fallback for flags npm 11 swallows (`--force` stays
+  argv-only); the resolved options are printed first; the park name is `node_modules.trash-<stamp>`
+  (was `node_modules.node_modules.trash-…`); the closing sentence reports what the runtime is serving.
+  **Sweep bug found and fixed:** `listParked` answers names and `rmSync … force: true` shrugs at a
+  missing path, so a tree left by an interrupted run was never deleted (pinned by the new test).
+- Docs: `docs/agents/runtime.md` (the install-tree section, the restart table, the switches, the test
+  list), `AGENTS.md` (the hard rule rewritten to the daemon rule; the two `ci:safe` sentences).
+
+## Focused verification (no full suite, per the repo rule)
+
+- `runtime/runtime-ownership.test.mjs` **5/5** with real runtime processes: drift reported on `/health`
+  and `/info`, process/record/socket intact long past the old stop point, user's stop is the only exit;
+  identical rewrite leaves `/health` clean and logs "staying"; `ensureRuntime` adopts the drifted runtime
+  and starts nothing second.
+- `runtime/runtime-install-guard.test.mjs` **4/4**; `lib/runtime-install-stamp.test.mjs` **16/16**;
+  `scripts/reinstall-deps.test.mjs` **17/17**.
+- Focused set (guard, process, events, architecture, endpoint, http, stamp, reinstall-deps,
+  port-launch, lan-server, startup-timing, server-flags, prod-server-flags): **100 tests, 99 pass,
+  0 fail**.
+- `tsc --noEmit` clean; `eslint` on the changed files clean.
+
+## Environment findings (recorded, deliberately not folded into this branch)
+
+- `npm test` runs `node --experimental-strip-types` (strip-only), which refuses a TS **parameter
+  property**. `lib/runtime-client.ts` uses two, so `runtime/runtime-ownership.test.mjs` — the suite that
+  pins the socket-ownership and install-tree rules — fails to load under the repo's own command. Verified
+  byte-identical failure at HEAD (`git worktree add --detach /tmp/pi-baseline-reinstall HEAD`), and 6/7
+  `scripts/server-port-launch.test.mjs` tests fail at HEAD for the fixture reason fixed below. All of
+  these were run with `--experimental-transform-types` added for this task's verification.
+- `scripts/server-port-launch.test.mjs` fixture copied the launchers without `bin/runtime.mjs` and
+  `lib/runtime-install-stamp.mjs`, so `dev-server.mjs` died in Node's ESM resolver (`Cannot find module
+  …/bin/runtime.mjs`) — 6 tests failing at HEAD. Fixed by adding the two files to `LAUNCHER_FILES`; now
+  6/6 pass.
+
+---
+
+# Inherited, from another merge (kept for history, not this task)
+
 # PROGRESS — merged: `wt/hp3-bg-aimerge-esc` into `test-merge/test-merge-pi-desk-main`
 
 Target `7acdf4ac` (`test-merge/test-merge-pi-desk-main`), source `9d112f8f`
@@ -4656,3 +4716,54 @@ a base run in a real checkout, where the server boots.
 - A picked file writing back in Safari and Firefox — those browsers give the app bytes and a name
   and no handle, so the code path is the read-only one, and the read-only label is what the E2E
   asserts.
+
+---
+
+# Follow-up: the staged install (the park was the hole)
+
+## Implemented
+
+`scripts/reinstall-deps.mjs`:
+- `STAGING_PREFIX`, `stagedInstallSourceEntries`, `stageSourceTree` — copy the source (36 MB here;
+  `node_modules`, `.git`, `.next*` and the parked/staging siblings are skipped) into
+  `node_modules.staging-<stamp>`, a sibling so `rename` is cheap. The source, not just `package.json`,
+  because `postinstall` runs `node bin/prepare-terminal.js`, which resolves `node-pty` relative to itself.
+- `npm ci` runs **in the staging copy**; the tree lands by two `rename`s — old → `node_modules.trash-<stamp>`,
+  staged `node_modules` → `node_modules`. The path a live process resolves lazy `import()`s through is
+  never empty for more than the gap between two syscalls.
+- A staging install that fails never moves this checkout's tree and names the copy to read; a swap that
+  cannot land puts the previous tree back at `node_modules`. A staging failure is **not** retried in
+  place: an in-place retry is exactly the window that kills a live process's lazy import.
+- `--in-place` runs the old park-then-install shape (its `ENOTEMPTY` retry and sweep kept), `--staged`
+  spells out the default, both are read from npm's `npm_config_*` record, and the run's first line prints
+  the shape.
+
+## Measured, with the runtime live (pid 45385) and the probe resolving the user's exact path
+
+`node_modules/@earendil-works/pi-ai/dist/api/openai-completions.lazy.js`, imported in a **fresh process**
+every 150 ms — the resolution a live daemon performs, with nothing cached.
+
+- **staged `npm run ci:safe`**: install 19:03:08.182Z → 19:03:41.508Z (33 s; `added 841 packages … in 17s`).
+  Probe window 19:01:03Z → 19:04:55Z, **1201 samples, 0 failures**.
+- The runtime stayed pid 45385 the whole time, `status` healthy, and its log says exactly what the design
+  promises: `install tree rewritten with identical content: staying. receipt inode 90853162 … sha256
+  7074e6c4d603 → receipt inode 90973662 … sha256 7074e6c4d603` — the landed tree is a **new inode with
+  identical bytes**, so `severity: "none"`: no drift sentence, no stop, no gate.
+- After: `node_modules` is the new tree; no `node_modules.staging-*` and no `node_modules.trash-*` left
+  in the checkout.
+- **contrast, `--in-place` (the shape the user hit, same probe):** install 19:05:42.354Z → 19:06:40.245Z
+  (58 s). **57 of 218 samples inside the window failed with `ERR_MODULE_NOT_FOUND`**, from 19:05:51.584Z
+  to 19:06:09.580Z — an 18-second hole in which that exact path did not resolve. Every lazy import that
+  lands in it dies, which is exactly four dead subagents and one lucky one.
+- The runtime survived both installs: pid 45385, `sessions 0 running`, and after the in-place one its log
+  repeats `install tree rewritten with identical content: staying … sha256 7074e6c4d603`. So the daemon
+  and the fingerprint both behave; the failure was purely the **path window**, and only the staged shape
+  closes it.
+
+## Focused suites
+
+`scripts/reinstall-deps.test.mjs` 22/22 (the staged land, the two renames with no install between them,
+a staging failure that leaves `node_modules` untouched, a swap that restores the previous tree, the copy
+filter, and the `--in-place` tests that keep the old contract);
+`runtime/runtime-ownership.test.mjs` + `runtime/runtime-install-guard.test.mjs` +
+`lib/runtime-install-stamp.test.mjs` 25/25; eslint clean on the changed files.

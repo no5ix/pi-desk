@@ -2,8 +2,9 @@
 
 - Create a hardlink for custom.css to `/Users/lynx/.pi/agent/desktop`: run this command on the project root path `ln ./custom.css /Users/lynx/.pi/agent/desktop/custom.css`
 - web version (he AI agent will keep going even if you close the webpage, as long as the server is still up):
-    - prod: `npm run build` then  `npm start`, if you encounter some errors, run `npm ci` first
-    - dev: `npm run dev`, if you encounter some errors, run `npm ci` first
+    - prod: `npm run build` then  `npm start`, if you encounter some errors, run `npm run ci:safe` first
+    - dev: `npm run dev`, if you encounter some errors, run `npm run ci:safe` first
+      (`npm run ci:safe` stops this checkout's server and its Pi SDK runtime before reinstalling; plain `npm ci` stops nothing and can fail or wedge the runtime - see [Reinstalling Dependencies](#reinstalling-dependencies))
 - desktop version (he AI agent will stop if you close the desktop app): 
     - dev: `npm run desktop:dev`
 
@@ -143,6 +144,18 @@ Every way of starting the server - `npm run dev`, `npm run web`, `npm start`, th
 Do not run `next build` or `npm run build` during normal development. They write into `.next/` and can disrupt a running dev server; production builds are done by the desktop preparation script or by CI.
 
 ### Network Exposure (LAN)
+
+### Reinstalling Dependencies
+
+Reinstall with `npm run ci:safe`, not plain `npm ci`. It takes a per-checkout install lock, stops this
+checkout's dev server and the detached Pi SDK runtime that owns the running conversations, and moves
+`node_modules` aside with one `rename` instead of deleting it under them. Plain `npm ci` does none of
+that, so it can fail with `ENOTEMPTY: directory not empty, rmdir node_modules/<pkg>` when a live process
+re-creates an entry in a directory its teardown just emptied (which is why repeating the command seconds
+later succeeds), and it deletes the dependencies under a live runtime - which keeps answering health
+checks from memory while every lazily-loaded module stops resolving, so the server reconnects to a
+runtime that can no longer do the work. `npm run ci:safe -- --stop-server` stops the dev server for you;
+`npm run ci:safe -- --help` lists the switches. See [Runtime](./docs/agents/runtime.md).
 
 `npm run dev` and `npm start` listen on `127.0.0.1` only. `npm run dev:lan`, `npm run start:lan` and `pi-web -H 0.0.0.0` listen on every interface. Pi Agent can run shell commands (the terminal tab and the agent's own tools) and read files as you, so **anyone who can reach the port gets the same access**. Before using a LAN mode, set a password:
 

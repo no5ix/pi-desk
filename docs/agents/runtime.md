@@ -30,6 +30,7 @@ npm run runtime          # start one for this checkout, detached
 npm run runtime:status   # state, pid, uptime, sessions, tool calls, MCP children
 npm run runtime:stop     # graceful: the runtime records what it was running, then stops
 npm run dev:runtime      # foreground, for reading its output while developing
+npm run ci:safe          # reinstall this checkout's dependencies without breaking its server or its runtime
 ```
 
 Every launcher (`npm run dev`, `web`, `start`, `lan`) starts the runtime first and prints its
@@ -92,6 +93,104 @@ title through `session.autoName`, background tasks through `lib/background-tasks
 The same test asserts the runtime *does* reach it — a refactor that deleted the runtime would turn
 the first assertion green. And it asserts one registry: `globalThis.__piSessions` exists in exactly
 one file.
+
+## The install tree: `npm ci` under a live runtime
+
+**The rule, first: the runtime is the user's daemon, and no install, no web restart and no guard stops
+it.** It is ended by the user (`npm run dev:stop`, `node bin/runtime.mjs stop`, `runtime.shutdown`,
+`SIGINT`/`SIGTERM`) and by its own crash. The user runs `npm ci` many times a day and needs their
+agents served through it, so this section is about *reporting* a tree that moved, never about killing
+the process that is serving them.
+
+The measured hazard is real, and the fingerprint exists to see it. Node **closes the fd of a module
+source once it has compiled it**, so after `npm ci` a running process holds nothing on the files npm
+deleted — `lsof` reports zero deleted handles, `/health` (an in-memory answer) keeps saying `ok`, and
+the first visible failure is a *lazy* import resolved by path. The measured error named
+`@earendil-works/pi-ai/dist/api/openai-completions.js`, imported from
+`…/openai-completions.lazy.js`, whose body is `lazyApi(() => import("./openai-completions.js"))`.
+
+What the first answer to that hazard cost is also measured. The runtime used to retire itself on the
+second drift sighting, and the user's `npm ci` habit turned that into an outage: their own log shows
+the runtime stopping, restarting, and stopping again, while **six agent runs were active** — over
+rewrites that changed nothing (the receipt was `434098 bytes` at every boot, a new inode each time).
+`--keep-runtime` could not work, because the script's flag and the runtime's guard were two different
+killers. The fingerprint's job is therefore to tell the two rewrites apart.
+
+The fact `/health` cannot fake is the **install fingerprint**: npm's install receipt,
+`node_modules/.package-lock.json`, plus its **bytes** (sha256), its inode, its size, and the app
+version. Measured, and the rule follows the measurement: `npm ci` leaves the `node_modules` directory's
+own inode alone, gives the receipt a new inode, and leaves the receipt untouched when a dev server
+writes `node_modules/.cache` — the false positive. The receipt's *mtime* is reported and never
+compared: a `touch`, a restore, a copy and a clock all move it. The receipt's `packages` map carries
+every installed package's version, resolved target and `integrity`, so **equal bytes means npm resolved
+and wrote the identical set** — and the native payload `bin/prepare-terminal.js` stages in `postinstall`
+is derived from that set, so equal bytes cover it too. That is what makes "identical" a claim the
+runtime is entitled to make about the code it loads lazily.
+
+`lib/runtime-install-stamp.mjs` is the one implementation (plain JavaScript, because the plain-node
+supervisor must read it; `lib/runtime-install-stamp.d.mts` is its typed face, and the stamp's shape is
+wire vocabulary in `lib/runtime-protocol.ts`). Its verdict carries a `severity`, and every consumer actson the severity:
+
+- `none` — **an identical rewrite.** `npm ci` from an unchanged lockfile moves the inode and keeps the
+  bytes. The guard re-baselines the stamp, logs `install tree rewritten with identical content:
+  staying`, and says nothing to the UI. This is the common case, and it is not news.
+- `transient` — the receipt is gone/appearing: the install's own remove-then-write window. Reported
+  only if it outlasts `INSTALL_GUARD_TRANSIENT_MS`, and reported as a sentence, never as an action.
+- `changed` — the receipt's bytes moved, or the app version moved. `/health` and `/status` say
+  `degraded` and carry `installDrift` in words that name the user's own command (`npm run dev:stop`).
+  **Nothing is gated and nothing exits**: every call this process can serve from the tree it booted
+  from — reads *and* prompts, tool calls and MCP children — keeps being served. `runtime_shutting_down`
+  belongs to a shutdown, and an install is not one.
+
+**The supervisor never replaces a live runtime.** `ensureRuntime` probes `/health`, adopts what answers,
+and attaches the drift sentence to the adoption (`{ adopted: true, installDrift }`) plus a line in the
+runtime log (`runtime adopted with a moved install tree`). A runtime reporting **no** stamp is
+*unknown*, never stale. Moving the daemon to a new tree is a user command, and it is the only way:
+`npm run runtime:stop`, `npm run dev:stop`, `restart`, or the install's own `--stop-runtime`.
+`runtimeLaunchLine` (`bin/runtime.mjs`) is the shared launcher sentence, so all four launchers
+(`dev`, `web`, `start`, `lan`) say the same thing and none can forget the drift.
+
+The install side is `npm run ci:safe` (`scripts/reinstall-deps.mjs`), because plain `npm ci` in a live
+checkout is what arranged the hazard — and because that command fails on its own terms too: npm tears
+the tree down with parallel workers and `rmdir`s each directory, so anything that re-creates an entry in
+a directory it just emptied (a live server, a second npm, an MCP `npm exec`, a watcher) produces
+`ENOTEMPTY: directory not empty, rmdir node_modules/<pkg>` — which is why the same command succeeds
+when a human repeats it six seconds later. `ci:safe`:
+
+- takes a per-checkout install lock;
+- **leaves the runtime running** (the default). `--stop-runtime` asks for the app's graceful stop so the
+  next start boots from the new tree. `--keep-runtime` is accepted and is a no-op — old muscle memory
+  must never again mean "stop my daemon";
+- refuses to install under a dev server serving that checkout (`lsof` answers which processes have the
+  directory as their cwd; `--stop-server` says stop it);
+- **builds the new tree in a staging copy** (`node_modules.staging-<stamp>`, a sibling of
+  `node_modules` so the `rename` that lands it is cheap) and runs `npm ci` **there**, then lands it: one
+  `rename` moves the old tree to `node_modules.trash-<stamp>` and the next moves the new one into
+  `node_modules`. The install never runs inside the tree a live process is resolving through. This is
+  the fix for the outage the park left behind, measured with a real run: `npm run dev`, one prompt, five
+  subagents, `npm run ci:safe` twice — four subagent runs died on `Cannot find module
+  …/pi-ai/dist/api/openai-completions.js`, a path the park had removed for the length of the install,
+  because a live Node process holds no fd on a module it has already compiled and resolves its next
+  `import()` against `node_modules/<pkg>` **by path**. The staging copy carries the source (36 MB here,
+  under a second; `node_modules`, `.git`, `.next*` and the parked/staging siblings are skipped) because
+  `postinstall` runs `node bin/prepare-terminal.js`, which resolves `node-pty` relative to itself. A
+  staging install that fails leaves this checkout's `node_modules` exactly as it was — nothing was moved
+  — and names the staging copy so the user can read it;
+- `--in-place` runs the old shape (park `node_modules`, then `npm ci` here, retried once on `ENOTEMPTY`),
+  for a machine without room for a second tree. The parked name is the prefix and nothing more: an
+  earlier shape produced `node_modules.node_modules.trash-…`, and because `rmSync … force: true` shrugs
+  at a path that does not exist, sweeping a *bare name* from `listParked` silently "succeeded" — a tree
+  left by an interrupted run stayed in the checkout forever;
+- sweeps the parked trees, where a busy directory cannot fail the install.
+
+**Flags go after `--`.** npm 11 parses a flag written without the separator as its own config: the
+user's transcript shows `npm warn Unknown cli config "--keep-runtime"` above a banner of
+`node scripts/reinstall-deps.mjs` with nothing after it — the script ran flag-less, and the flag that
+meant "keep" produced a stop. So `npm run ci:safe -- --stop-runtime`. As a backstop the flags are also
+read from npm's record of a swallowed flag (`npm_config_stop_runtime`, `npm_config_stop_server`,
+`npm_config_no_sweep`, `npm_config_cwd`, `npm_config_in_place`), `--force` is argv-only because npm owns
+`force`, and the run's first line prints the resolved options — including the install shape — so a lost
+flag is visible in the output.
 
 ## The shape of an answer: JSON, and flat where depth is the data
 
@@ -207,12 +306,32 @@ second start refuses to spawn a parallel runtime over it.
 - A runtime that dies is *not* auto-restarted by the web process, on purpose: restarting it would
   destroy the sessions of everyone using the app, so the app says the runtime stopped and gives the
   command. The supervisor adopts a live runtime instead of starting a second one.
+- An install in the checkout (`npm ci`) is **not** a restart of the runtime, and nothing forces one.
+  The tree the runtime boots from is never swapped under it: an install that rewrote the same content
+  changes nothing at all, and an install that really changed the tree is reported (`degraded`, plus the
+  sentence naming `npm run dev:stop`) while the daemon keeps serving the agents that are running.
+  Moving it is the user's command, and `npm run ci:safe -- --stop-runtime` is the install that asks
+  first — see [the install tree](#the-install-tree-npm-ci-under-a-live-runtime).
 
 ## Development switches
 
 `PI_RUNTIME_STATE_DIR`, `PI_RUNTIME_SOCKET_DIR`, `PI_RUNTIME_INSTANCE_KEY`, `PI_RUNTIME_TRANSPORT`
 (`unix`/`tcp`), `PI_RUNTIME_PORT_MIN`/`PI_RUNTIME_PORT_MAX`, `PI_RUNTIME_CWD`,
 `PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG`, `PI_RUNTIME_NO_REEXEC`.
+`PI_RUNTIME_INSTALL_GUARD_MS` / `PI_RUNTIME_INSTALL_GUARD_CONFIRMATIONS` / `PI_RUNTIME_INSTALL_GUARD_TRANSIENT_MS`
+set the install tree's clock (five seconds, two sightings, three minutes of tolerated absence by
+default): the guard has to be slower than an install's remove-then-write window, and a test that watches
+a drift report happen should not have to wait ten seconds. The guard **only reports** - these numbers
+change how fast the app learns, never whether a runtime survives.
+
+A launcher honours these from its own environment, which is a trap and not a bug: the Pi desktop app's
+shell exports `PI_RUNTIME_CWD`, `PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG` and
+`PI_RUNTIME_ENDPOINT_FILE` for the checkout it launched from, and `scripts/dev-server.mjs` passes
+`process.env.PI_RUNTIME_CWD ?? pkgDir` to `ensureRuntime`. Measured: `npm run dev` in a **worktree**, from
+that shell, printed `Pi SDK runtime: adopted the runtime already running for this checkout (pid 46736,
+unix) · log …/runtime-502048e39f862bd0.log` — a record of the **main** checkout. So the launcher's own line
+is the thing to read: it names the adopted pid and the log path, and that is the runtime the app is talking
+to. Unset the four variables (or use a normal terminal) to work on a checkout's own runtime.
 
 ## Tests
 
@@ -220,8 +339,26 @@ second start refuses to spawn a parallel runtime over it.
 must compute identically - the endpoint path **and the socket path** - the launcher rules, and that
 `cleanStaleSocket` leaves a socket a live listener answers alone, proved against a real Unix socket),
 `runtime/runtime-ownership.test.mjs` (the outage with real processes: two checkouts of one project root
-in two state directories stay two runtimes, each record opening only its own runtime; and a record that
-names a socket it cannot open, which leaves the client `disconnected` with the socket named),
+in two state directories stay two runtimes, each record opening only its own runtime; a record that
+names a socket it cannot open, which leaves the client `disconnected` with the socket named; and the
+install tree with a real runtime - its receipt replaced under it, it reports the drift on `/health` and
+`/status` and **keeps running**, record and address intact, and the user's stop is the only thing that
+ends it; an identical rewrite leaves `/health` clean and logs "staying"; and `ensureRuntime` adopts the
+runtime whose tree moved, with the drift on the report and on `runtimeLaunchLine`, and starts nothing
+second), `lib/runtime-install-stamp.test.mjs` (the fingerprint and the drift rule, with the measured
+facts: `npm ci` replaces the receipt's inode; the bytes say whether the tree moved - an unchanged
+lockfile is `severity: "none"`; a `node_modules/.cache` write is not drift; the mtime is never compared;
+and the guard, which reports a confirmed change once per tree, adopts an identical rewrite and stays
+armed, and has no power to end a process), `runtime/runtime-install-guard.test.mjs` (the host's
+boundary: reads and mutating calls both answered through a drift, `/health` and `/status` telling the
+truth, `runtime_shutting_down` reserved for a shutdown), and
+`scripts/reinstall-deps.test.mjs` (the lock, the refusals, the staged install and the two renames that
+land it with no install between them, a staging failure that leaves this checkout's `node_modules`
+untouched, a swap that cannot land and puts the previous tree back, the source the lifecycle scripts
+need and the trees the copy skips, the parked name and the sweep of a previous run's tree, the
+`--in-place` `ENOTEMPTY` retry, the runtime left running by default, `--stop-runtime` asked once by name,
+and npm's swallowed flags read from `npm_config_*` — the install itself is injected, so the suite reaches
+no network),
 `lib/runtime-architecture.test.mjs` (ownership, the
 one registry, local-only, no abort on disconnect, the UI states), `runtime/events.test.mjs`
 (the numbering, the window, the gap), `runtime/process.test.mjs` (a real runtime process: health,

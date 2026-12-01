@@ -1,3 +1,78 @@
+# DECISIONS — the pi-desk runtime is a daemon: `npm ci` never stops it
+
+Branch `wt/runtime-reinstall-safe`, base `cf7450eef0fb41f81a7ecec01e6f139b4a9d79b4`.
+
+## The runtime is the user's daemon; a drift is a report, never a gate and never an exit
+
+**Decision.** Nothing that touches the install tree ends the runtime: not `npm run ci:safe`, not
+`ensureRuntime`, not the runtime's own install guard. The guard classifies the tree and reports; the
+host keeps answering reads **and** mutating calls through a drift; the supervisor adopts a live runtime
+drifted included. `runtime_shutting_down` is reserved for a shutdown.
+
+**Why.** The user runs `npm ci` many times a day and needs their agents served. The branch's own previous
+commit (`cf7450ee`, "an install retires the runtime that outlived it") made the daemon kill itself, and
+the user's transcript shows the cost: a shutdown with **six agent runs active**, over rewrites that
+changed nothing, and a `--keep-runtime` flag that could not work because two separate killers were
+involved. `AGENTS.md` carried the old rule as a hard rule; it is rewritten, with the measured hazard
+still recorded (the lazy-`import()` failure, `/health` answered from memory) so the reason for the
+fingerprint survives the reversal.
+
+**The trade, stated.** A runtime on an old tree that lazily imports a package whose **version** moved
+picks up the new version's code inside an old process. That is the hazard the retirement used to avoid,
+and it is now accepted: the process is not killed, so the user's agents survive; the report (`degraded`,
+`installDrift` naming `npm run dev:stop`) tells them the tree moved and what to do. The park
+(`node_modules` moved aside by one `rename`, not deleted in place) keeps the old tree's bytes resolvable
+for the window that matters.
+
+## `severity: "none"` is the point: the receipt's bytes, not just its inode
+
+**Decision.** The stamp compares npm's receipt **sha256 bytes** (plus inode, size, app version). An
+identical rewrite re-baselines and says nothing; a content change is news; the receipt's absence is
+`transient` until it outlasts `INSTALL_GUARD_TRANSIENT_MS`.
+
+**Why.** Measured in the user's runtime log: the receipt is `434098 bytes` at every boot, a new inode
+every time. `npm ci` from an unchanged lockfile is the common case, and an inode-only rule called it a
+reason to stop a working daemon. The receipt's `packages` map carries version, resolved target and
+`integrity` for every installed package, so equal bytes is a claim the runtime can honestly make about
+the code it loads lazily, including the native payload `bin/prepare-terminal.js` stages in `postinstall`
+(its inputs are that same set).
+
+## `--stop-runtime` replaces `--keep-runtime`, and npm's swallowed flags are read back
+
+**Decision.** `npm run ci:safe` leaves the runtime running by default; `--stop-runtime` is the opt-in;
+`--keep-runtime` is accepted as a labelled no-op. Flags are also read from `npm_config_*`, and the run
+prints its resolved options on the first line. `--force` stays argv-only because npm owns `force`.
+
+**Why.** npm 11 parses `npm run ci:safe --stop-runtime` as its own config: the user's transcript shows
+`npm warn Unknown cli config "--keep-runtime"` above a banner of `node scripts/reinstall-deps.mjs` with
+nothing after it, and the flag that meant "keep" produced a stop. Reproduced in `/tmp/npm-arg-probe`
+(`argv: []` without the separator, `argv: ["--keep-runtime"]` with it). A flag that silently disappears
+into the destructive default is the bug; the fallback plus the printed options make it visible.
+
+## Two defects found while verifying, fixed in this branch
+
+- **The sweep never removed a previous run's parked tree.** `listParked` answers bare names, the sweep
+  fed them to `rmSync … force: true`, which succeeds on a path that does not exist relative to the
+  process cwd. Pinned by a test that leaves a `node_modules.trash-*` tree and asserts it is gone.
+- **The park name was doubled** (`node_modules.node_modules.trash-…`), which is why only the exact path
+  the run had just made was ever swept. The name is now `node_modules.trash-<stamp>`.
+
+## Not folded in: the test command's strip-only mode
+
+**Decision.** Leave `npm test` as `node --experimental-strip-types`. Verification of the runtime suites
+here used `--experimental-transform-types`.
+
+**Why.** Strip-only mode refuses a TS parameter property, and the repo uses them in ~20 places
+(`lib/runtime-client.ts`, `lib/shell-words.ts`, `lib/mcp-host.ts`, `lib/git/**`, …), so
+`runtime/runtime-ownership.test.mjs` — the suite that pins the socket-ownership and install-tree rules —
+does not run under the repo's own command on Node 24. Verified identical at HEAD via
+`git worktree add --detach /tmp/pi-baseline-reinstall HEAD`. Changing the test command moves every suite
+and every CI job: a separate, deliberate change, not a passenger in a runtime-behaviour branch.
+
+---
+
+# Inherited, from another merge (kept for history, not this task)
+
 # DECISIONS — merged: `wt/dt1-left-right-independent` into `test-merge/test-merge-pi-desk-main`
 
 ## The right panel answers to the panel, and a chat is not a veto over it
@@ -3006,3 +3081,33 @@ pure layer already carries the direction, and `bridge.ts` must not import Monaco
   and this hook re-runs on every folder switch, so it is exactly the code that drops in-flight
   requests. The tail catch does not report — a render failure is the shell's error surface to
   speak through, not a branch chip's.
+
+---
+
+# Follow-up: the install is a deployment while a daemon is running
+
+- **`npm ci` builds a staging tree and lands it; it no longer runs inside `node_modules`.** A live Node
+  process holds no fd on a module it has already compiled and resolves its next `import()` against
+  `node_modules/<pkg>` **by path**. The first pass parked the old tree aside, which removed that path for
+  the length of the install: measured, `--in-place` left the user's exact lazy-import path unresolvable
+  for 18 s (57 of 218 probes, `ERR_MODULE_NOT_FOUND`), which is four dead subagent runs; staged, the same
+  probe answered 1201 times across a 33 s install with 0 failures. The install is therefore a deployment:
+  `npm ci` in `node_modules.staging-<stamp>`, then two `rename`s — old tree out, new tree in. The outage
+  window is the gap between two syscalls, not a minute of npm.
+- **A staging failure never costs the checkout its tree.** The old shape parked first, so a failed install
+  left the checkout with no dependencies at all; staged, nothing is moved until the new tree is complete
+  (npm's own `node_modules/.package-lock.json` in the staging copy is the completeness marker), the copy
+  is kept and named for reading, and a swap that cannot land renames the previous tree back. A staging
+  failure is **not** retried in place: an in-place retry is the window that kills a live process.
+- **`--in-place` keeps the old shape, and `--staged` spells out the default.** The staging copy costs a
+  second `node_modules` (~1 GB here, 42 GB free, peak near three trees during the swap); a machine
+  without that room opts into in-place knowingly, with the flag printed in the run's first line. The
+  staging copy is the **source**, not just `package.json`, because `postinstall` runs
+  `node bin/prepare-terminal.js`, which resolves `node-pty` relative to itself — 36 MB, copied in well
+  under a second, `node_modules`/`.git`/`.next*`/parked/staging skipped.
+- **The install fingerprint keeps its classification role, and the swap does not fake drift.** Landing a
+  new tree replaces the receipt's inode with identical bytes, which is `severity: "none"`: the daemon
+  logged `install tree rewritten with identical content: staying` after both installs, and drifted
+  (reported, still serving) only when the bytes move. Drift stays a report and never a gate — the
+  accepted trade from the first pass is unchanged: a daemon that lazily imports a package whose version
+  moved loads the new version inside an old process.

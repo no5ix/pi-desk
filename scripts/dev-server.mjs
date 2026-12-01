@@ -19,7 +19,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLogPath } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine } from "../bin/runtime.mjs";
 
 const require = createRequire(import.meta.url);
 const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
@@ -68,12 +68,7 @@ if (!noRuntime) {
   const cwd = process.env.PI_RUNTIME_CWD ?? pkgDir;
   try {
     const runtime = await ensureRuntime({ cwd });
-    console.log(
-      `[pi-web] Pi SDK runtime: ${runtime.adopted ? "adopted the runtime already running for this checkout" : "started"}`
-      + ` (pid ${String(runtime.record.pid)}, ${runtime.record.transport})`
-      + ` · log ${runtimeLogPath(cwd)}`
-      + " · Next restarts do not stop it",
-    );
+    console.log(runtimeLaunchLine(runtime, { cwd, tail: " · Next restarts do not stop it" }));
   } catch (error) {
     console.error(`[pi-web] the Pi SDK runtime did not start: ${error instanceof Error ? error.message : String(error)}`);
     console.error(`[pi-web] web routes that create sessions will report \"The Pi SDK runtime is not running\" until it does.\n           retry with: npm run dev:runtime`);

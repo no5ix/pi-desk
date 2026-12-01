@@ -47,6 +47,12 @@ import {
   writeRuntimeEndpoint,
 } from "../lib/runtime-endpoint.ts";
 import { startRuntimeServer, type RuntimeEndpointTarget } from "../lib/runtime-ipc.ts";
+import {
+  INSTALL_GUARD_CONFIRMATIONS,
+  formatInstallStamp,
+  readInstallStamp,
+  startInstallGuard,
+} from "../lib/runtime-install-stamp.mjs";
 import { RuntimeHost, type RuntimeCallError } from "./host.ts";
 
 const require = createRequire(import.meta.url);
@@ -108,6 +114,26 @@ function readAppVersion(): string {
 
 /** `--session` is the debug form: one named session id, so a test can pin one runtime's logs. */
 
+/**
+ * The guard's clock, overridable for a test.
+ *
+ * Five seconds and two sightings is right for a machine that is being used: it is longer than the
+ * window in which an install has legitimately removed the receipt, and short enough that the app
+ * learns about a real tree change in seconds. The guard only ever *reports*, so a slow clock is a
+ * late notice and never a survival risk. A test that has to watch a report happen in real time sets
+ * the pair by env - the same reason `--session` exists.
+ */
+function guardSettings(): { intervalMs?: number; confirmations?: number; transientMs?: number } {
+  const settings: { intervalMs?: number; confirmations?: number; transientMs?: number } = {};
+  const interval = Number(process.env.PI_RUNTIME_INSTALL_GUARD_MS);
+  const confirmations = Number(process.env.PI_RUNTIME_INSTALL_GUARD_CONFIRMATIONS);
+  const transientMs = Number(process.env.PI_RUNTIME_INSTALL_GUARD_TRANSIENT_MS);
+  if (Number.isFinite(interval) && interval >= 50) settings.intervalMs = interval;
+  if (Number.isInteger(confirmations) && confirmations >= 1) settings.confirmations = confirmations;
+  if (Number.isFinite(transientMs) && transientMs >= 0) settings.transientMs = transientMs;
+  return settings;
+}
+
 export async function main(): Promise<void> {
   const cwd = realpathSync(process.env.PI_RUNTIME_CWD ?? process.cwd());
   const agentDir = process.env.PI_CODING_AGENT_DIR ?? "";
@@ -117,6 +143,12 @@ export async function main(): Promise<void> {
   const runtimeId = generateRuntimeId();
   const startedAt = Date.now();
   const appVersion = readAppVersion();
+  // Read before the SDK is touched: this is the tree the process is about to load its code from,
+  // and the guard's whole job is to notice when it stops being that tree. An `npm ci` in this
+  // checkout deletes it; a live Node process holds no fd on a module it already compiled, so the
+  // only sign is a lazy `import()` of a path that is gone - which is why this is checked on a clock
+  // and reported on `/health`, not discovered by a failing session.
+  const installStamp = readInstallStamp(cwd);
 
   const existing = readRuntimeEndpoint(key);
   if (existing) {
@@ -159,6 +191,7 @@ export async function main(): Promise<void> {
     appVersion,
     startedAt,
     stateDir,
+    installStamp,
     log,
   });
   host.boot();
@@ -229,6 +262,7 @@ export async function main(): Promise<void> {
     appVersion,
     nodeVersion: process.version,
     logPath: process.env.PI_RUNTIME_LOG ?? "",
+    installStamp,
   };
   writeRuntimeEndpoint(record);
   process.env.PI_RUNTIME_ENDPOINT_FILE = endpointPathFor(key);
@@ -253,10 +287,12 @@ export async function main(): Promise<void> {
   );
 
   let stopping = false;
+  let releaseInstallGuard: () => void = () => undefined;
   const stop = async (reason: string, code: number): Promise<void> => {
     if (stopping) return;
     stopping = true;
     clearInterval(heartbeat);
+    releaseInstallGuard();
     const deadline = setTimeout(() => {
       log(`the graceful stop (${reason}) passed its deadline; exiting.`);
       process.exit(code);
@@ -283,6 +319,39 @@ export async function main(): Promise<void> {
   // The `/shutdown` method and the `runtime.shutdown` RPC both end the process through here, so
   // there is one stop path: record what is running, shut the sessions down, close the listener.
   host.onRequestStop(() => { void stop("runtime.shutdown request", 0); });
+
+  // The install guard: one `stat` of npm's install receipt on a clock, plus its bytes. It **never
+  // ends this process.** The runtime is the user's daemon: it outlives a `next dev` restart, a
+  // Ctrl-C and every `npm ci` the user runs, and only a user stop ends it (`npm run dev:stop`,
+  // `runtime.shutdown`, `SIGINT`/`SIGTERM`, all of them through the one stop path below).
+  //
+  // What the guard does with a change:
+  //   - identical rewrite (npm moved the inode, the bytes are the same) - re-baseline the stamp, log
+  //     it once, stay silent to the UI: the installed set did not change, so this runtime is current.
+  //   - a real change - mark the host, so `/health` and `/status` say `degraded` and name the tree,
+  //     and keep serving. The reads and the writes this process can do from the tree it booted from
+  //     keep working, which is exactly why a page mid-conversation must not lose its runtime here.
+  //   - a receipt that stays gone past the install's own window - the same kind of notice, phrased as
+  //     "no install tree here", and still no stop.
+  //
+  // The old behaviour - retire on the second sighting - is what the user's `npm ci` habit exposed:
+  // it killed a daemon that was serving six agents over a rewrite that changed nothing, and it made
+  // "keep the runtime" (`--keep-runtime`) a flag that could not work.
+  const guard = guardSettings();
+  releaseInstallGuard = startInstallGuard({
+    cwd,
+    stamp: installStamp,
+    ...guard,
+    onAdopt: (found) => {
+      log(`install tree rewritten with identical content: staying. ${formatInstallStamp(found.from)} → ${formatInstallStamp(found.to)}.`);
+    },
+    onDrift: (found, strikes) => {
+      host.setInstallDrift(found.reason);
+      log(`install drift confirmed ${String(strikes)} of ${String(guard.confirmations ?? INSTALL_GUARD_CONFIRMATIONS)} times: ${found.reason} `
+        + `(booted from ${formatInstallStamp(found.from)}; on disk ${formatInstallStamp(found.to)}).`);
+    },
+  });
+  log(`install fingerprint: ${formatInstallStamp(installStamp)}.`);
 
   process.on("uncaughtException", (error: Error) => {
     // A crash ends the runs this process owns; the state record is left open so the next runtime

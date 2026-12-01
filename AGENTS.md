@@ -51,7 +51,7 @@ Keep execution proportional to task size.
 
 - Create the requested branch from the exact requested base ref; record and verify the starting SHA before editing.
 - Never reset, clean, overwrite, or stage unrelated user changes. Stage only files this task changed; never use `git add -A` unless the entire working tree is known to be authored by this task.
-- Treat each Git worktree as an independent checkout: it needs its own `npm ci`, and the launchers say so in one line when `node_modules` is missing (never a `Cannot find module` loader stack). Dev servers in every checkout try port 30141 first and walk up to the first free port; set `PI_WEB_PORT` or pass `-p` / `-port` / `--port` (with a space: npm swallows the glued `-p30141`) to request a specific port, which is then used as asked and fails loudly when occupied.
+- Treat each Git worktree as an independent checkout: it needs its own install (`npm run ci:safe`, which builds the new tree in a staging copy and lands it by renames and leaves its Pi SDK runtime running; plain `npm ci` does neither), and the launchers say so in one line when `node_modules` is missing (never a `Cannot find module` loader stack). Dev servers in every checkout try port 30141 first and walk up to the first free port; set `PI_WEB_PORT` or pass `-p` / `-port` / `--port` (with a space: npm swallows the glued `-p30141`) to request a specific port, which is then used as asked and fails loudly when occupied.
 - Do not rebase or rewrite a shared branch. Never force-push a branch you did not create, and never push `main` / `master` directly.
 
 ### 6. Commit and push verified work
@@ -107,6 +107,16 @@ Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
   runtime, while a dev server started from a terminal uses another install. Use the port
   printed by `npm run dev` / `npm run web` (concurrent checkouts automatically move to the next free port), then check
   with `ps -o command= -p $(lsof -nP -iTCP:<port> -sTCP:LISTEN -t)`.
+- **The Pi desktop app's shell exports the runtime's coordinates for the checkout it launched from**
+  (`PI_RUNTIME_CWD`, `PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG`, `PI_RUNTIME_ENDPOINT_FILE`), and
+  `scripts/dev-server.mjs` honours them (`const cwd = process.env.PI_RUNTIME_CWD ?? pkgDir`). So
+  `npm run dev` from this shell in a **worktree** starts Next in the worktree and hands the app the
+  **main checkout's** runtime. Measured: a worktree dev server printed `Pi SDK runtime: adopted the runtime
+  already running for this checkout (pid 46736, unix) · log …/runtime-502048e39f862bd0.log` — the main
+  checkout's record — and its routes answered that checkout's state. This is a documented override working,
+  not a keying bug: unset those four variables (or use a normal terminal) before measuring a checkout's own
+  runtime, and read the adopted pid and the log path the launcher prints — they name the runtime the app is
+  actually talking to.
 - `npm run test:e2e` refuses to start while a dev server holds `.next/dev/lock`, and
   `E2E_SERVER_MODE=start` (the mode CI uses) needs a production build. Both can be
   satisfied without touching the dev state by building into the isolated desktop dir and
@@ -121,9 +131,26 @@ Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
   bugs. The approvals are pinned per version in `package.json`'s `allowScripts`
   (`npm install-scripts approve <pkg>` writes them; `npm install-scripts ls` lists the
   gaps). Keep that field in the tree, review it when dependencies move, and never blanket
-  `approve --all`. Run `npm ci` only with the dev server stopped: it removes
-  `node_modules` under the running server, and a first `npm run dev` from this shell hits
-  the `__NEXT_PRIVATE_*` trap above.
+  `approve --all`. **Reinstall with `npm run ci:safe`, not plain `npm ci`**: it takes a per-checkout
+  install lock, **leaves this checkout's Pi SDK runtime running** (it is the user's daemon; `--stop-runtime`
+  is the opt-in, and `--keep-runtime` is an accepted no-op), refuses to install under a dev server serving
+  this checkout (or stops it with `--stop-server`), and builds the new tree in a staging copy
+  (`node_modules.staging-*`) and lands it with two renames, so the path a live process resolves lazy
+  `import()`s through is never empty; `--in-place` runs the old park-then-install shape. **Flags go after `--`** (`npm run ci:safe -- --stop-runtime`): npm 11
+  parses a bare `--flag` as its own config — the user's transcript shows `npm warn Unknown cli config
+  "--keep-runtime"` above a banner with no arguments — so the flag silently vanished and produced the
+  opposite action. The script also reads npm's record of a swallowed flag (`npm_config_*`) and prints the
+  resolved options first. Plain `npm ci` does none of that. Two measured failures are the reason: it fails
+  with `ENOTEMPTY: directory not empty, rmdir node_modules/<pkg>` when anything re-creates an entry in a
+  directory its parallel teardown just emptied (a live server, a second npm, an MCP `npm exec` — which is
+  why repeating it seconds later succeeds), and it deletes the dependencies under a live runtime, which
+  then keeps answering `/health` from memory while every lazy `import()` fails — measured with the real
+  thing: `npm run dev`, one prompt, five subagents, `npm run ci:safe` twice, and four subagent runs died on
+  `Cannot find module …/pi-ai/dist/api/openai-completions.js`. Parking the old tree first did **not** fix
+  that: a live Node process holds no fd on a module it has already compiled and resolves its next
+  `import()` against `node_modules/<pkg>` by path, and the park removes that path for the length of the
+  install. The staged install plus the install fingerprint is the answer: the runtime keeps running on the
+  tree it booted from, keeps resolving it, and reports that the tree moved. A first `npm run dev` from this shell also hits the `__NEXT_PRIVATE_*` trap above.
 - A worktree's `node_modules` can lag the lockfile (created before an SDK bump), which
   fails tests that pin newer SDK behaviour. `npm run check:deps` (the `pretest` step)
   names the mismatched packages; `npm ci` fixes it.
@@ -422,6 +449,28 @@ Each one undid a real regression; the linked note has the reasoning.
 - AI Merge refuses the states it must not enter **before** `git merge` runs, by name (`AgentMergeFailureReason`): a merge, rebase or cherry-pick already in progress, a detached HEAD, the same branch, a source ref that is gone, uncommitted tracked changes. Inferring them from `MERGE_HEAD` *after* git ran is what opened a session prompted to finish "the merge the app just started" inside a merge it never started. A clean merge is verified as a merge commit (`rev-list --parents`) and pushed only when an upstream exists. A conflicted merge is left mid-merge and handed to a session created by id (`lib/ai-merge-session.ts`) — never through the composer's `pendingAutoPrompt`, which could leave no session, no error and a mid-merge tree. The app never runs `git merge --abort`, `reset --hard`, a discard, or a force-push.
 - A project's identity is its canonical path (`projectKey`), never its display name, and the folders the user opened are persisted in `pi-web:added-projects`: the sidebar's list is derived from sessions on disk and `Open Folder` creates none, so an adopted folder that was not written down disappeared at the next restart. A project row validates through `/api/cwd/validate` before switching and is pruned when the folder is gone.
 - **The runtime socket is keyed by the state directory and the project root together, and a socket a live listener answers is never unlinked** (`lib/runtime-endpoint.ts`: `socketNameFor`, `socketHasLiveListener`, `socketOccupantReason`; `bin/runtime.mjs` refuses to spawn over a live listener). Keyed by the root alone, two checkouts with different `PI_CODING_AGENT_DIR` shared one socket, each read "no endpoint record" in its own directory, and the second bind stole the first one's address: two `pi-desk-runtime` processes, every web call answered `unauthorized`, the sidebar reporting no conversations, the task card and the composer reporting bare 500s. A runtime never binds over a live listener, and `unauthorized` closes the transport and re-reads the record — a client left `connected` to a socket it cannot open wedges every route, because `connectRuntime` short-circuits on that state. Runtime outages answer through `lib/runtime-http.ts` (503 and the runtime's sentence; `useAgentSession` reads the body, not the status), and `/api/sessions` serves the disk list with `runtimeAvailable: false` rather than failing the sidebar. Pinned by `runtime/runtime-ownership.test.mjs`, `lib/runtime-endpoint.test.mjs`, `lib/runtime-http.test.mjs`, `app/api/agent/tasks/route.test.mjs`. ([runtime](docs/agents/runtime.md))
+- **The Pi SDK runtime is the user's daemon: no install, no web restart and no guard stops it.** It is
+  ended by the user (`npm run dev:stop`, `node bin/runtime.mjs stop`, `runtime.shutdown`, SIGINT/SIGTERM)
+  and by its own crash. The measured hazard is real — a live Node process holds no fd on a module source
+  it already compiled, so after `npm ci` the runtime keeps answering `/health` from memory, `lsof` shows
+  nothing deleted, and the damage appears only at a lazy `import()` (measured: `Cannot find module
+  …/@earendil-works/pi-ai/dist/api/openai-completions.js` from `openai-completions.lazy.js`) — but the
+  first fix for it (retire the runtime on the second drift sighting) was the worse outage: the user runs
+  `npm ci` many times a day, and their log shows the runtime stopping with **six agent runs active** over
+  rewrites that changed nothing (npm's receipt `434098 bytes` at every boot, a new inode each time).
+  So the fingerprint (`node_modules/.package-lock.json` inode **plus its sha256 bytes**, size, app
+  version; the `node_modules` directory's inode and the receipt's mtime move for reasons that change
+  nothing, so neither is compared) **classifies** the rewrite instead of killing anything: identical bytes
+  → `severity: "none"`, the guard re-baselines and stays quiet (this is the common case); moved bytes or
+  a moved app version → `degraded` on `/health`/`/status` with the sentence naming `npm run dev:stop`,
+  while **every call the process can serve from the tree it booted from keeps being served** — drift is a
+  report, never a gate, and `runtime_shutting_down` belongs to a shutdown. `ensureRuntime` adopts a live
+  runtime, drifted included (`{ adopted: true, installDrift }` + a log line + `runtimeLaunchLine`), and
+  never replaces one; a runtime with **no** stamp is *unknown*, never stale. Moving the daemon to a new
+  tree is a user command, and `npm run ci:safe -- --stop-runtime` is the only install that asks. Never a
+  signal, never an unlink, never a bind over a live listener. `lib/runtime-install-stamp.mjs` is the one
+  implementation. Pinned by `lib/runtime-install-stamp.test.mjs`, `runtime/runtime-install-guard.test.mjs`,
+  `runtime/runtime-ownership.test.mjs`, `scripts/reinstall-deps.test.mjs`. ([runtime](docs/agents/runtime.md#the-install-tree-npm-ci-under-a-live-runtime))
 
 - The right panel belongs to no conversation. It is never closed by anything but its own
   controls (the topbar toggle, the strip's `×`, the backdrop, `⌘\`) — not a session pick,

@@ -32,6 +32,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { formatInstallStamp, installStampDrift, isInstallDriftActionable, readInstallStamp } from "../lib/runtime-install-stamp.mjs";
+
 export const RUNTIME_SUBDIR = "pi-desk";
 export const RUNTIME_DIR_NAME = "runtime";
 const SUPERVISOR_FILE = "supervisor.json";
@@ -140,6 +142,32 @@ export async function probeEndpoint(record, timeoutMs = 1500) {
 }
 
 /**
+ * Why this live runtime is not built from the install tree that is on disk now, or null.
+ *
+ * `/health` is an in-memory answer: a runtime whose `node_modules` was replaced answers it perfectly,
+ * because a live Node process holds no fd on a module source it has already compiled. The install
+ * fingerprint is the fact `/health` cannot fake, so the supervisor can state it - in `status`, on the
+ * launcher's adopted line, and in the runtime's own log.
+ *
+ * This is a **report**, and it has always been a report on this side of the wire: a live runtime is
+ * never replaced by the supervisor. An identical rewrite (`npm ci` from an unchanged lockfile) is not
+ * even news, because the installed set did not move; a real change is news, phrased as what the user
+ * can do about it.
+ *
+ * A runtime that reports no fingerprint (one started by an older build) is *unknown*, and unknown is
+ * never a reason to distrust a working runtime.
+ */
+export function installDriftReason(record, health, cwd) {
+  if (!record) return null;
+  const claimed = health?.installStamp ?? record.installStamp ?? null;
+  if (!claimed) return null;
+  const treeRoot = record.cwd || cwd;
+  const found = installStampDrift(claimed, readInstallStamp(treeRoot, { readFile: (path) => readFileSync(path, "utf8") }));
+  if (!isInstallDriftActionable(found)) return null;
+  return found ? `${found.reason} (runtime pid ${String(record.pid)} booted from ${formatInstallStamp(found.from)}; this checkout's tree is ${formatInstallStamp(found.to)})` : null;
+}
+
+/**
  * Is a live process listening on this Unix socket path?
  *
  * A connect to a listener succeeds; a leftover socket file answers `ECONNREFUSED`. This asks the
@@ -226,26 +254,75 @@ const START_ARGS = [
 /**
  * Ensure a runtime is running for `cwd`, starting one detached when none answers.
  *
- * The readiness probe is a real `/health` over the socket, not the existence of a file: a record
- * is only adopted when a runtime answers it. A runtime that answers is never replaced.
+ * The readiness probe is a real `/health` over the socket, not the existence of a file: a record is
+ * adopted when a runtime answers it, and **a runtime that answers is never replaced.** It is the
+ * user's daemon: it owns the agent sessions that are running, and it outlives a web restart, a
+ * Ctrl-C, and every `npm ci` the user runs. Nothing here ends it. The only ways a runtime stops are
+ * the user's own (`npm run dev:stop`, `node bin/runtime.mjs stop`, `restart`, the runtime's
+ * `runtime.shutdown`) and the process's own crash.
+ *
+ * An install that moved the tree is reported, not acted on: the launchers print it on the adopted
+ * line, `npm run runtime:status` carries it, and the runtime's log gets the sentence. Moving the
+ * daemon to the new tree is a user decision - `npm run dev:stop`, or `npm run ci:safe --
+ * --stop-runtime` when the install itself should do it.
  */
 export async function ensureRuntime(options = {}) {
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
   const timeoutMs = options.timeoutMs ?? 45_000;
+  const logPath = options.logPath ?? runtimeLogPath(cwd, env);
+  mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
   const record = readEndpointRecord(cwd, env);
   const probe = await probeEndpoint(record);
   if (probe.live) {
-    return { started: false, adopted: true, record, info: probe.info };
+    const installDrift = installDriftReason(record, probe.info, cwd);
+    if (installDrift) {
+      appendFileSync(logPath, `\n--- runtime adopted with a moved install tree ${new Date().toISOString()} `
+        + `(pid ${String(record?.pid)}, ${String(record?.runtimeId)}): ${installDrift} ---\n`, "utf8");
+    }
+    return { started: false, adopted: true, record, info: probe.info, ...(installDrift ? { installDrift } : {}) };
   }
-  const logPath = options.logPath ?? runtimeLogPath(cwd, env);
-  mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+  return startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detached: options.detached !== false });
+}
+
+/**
+ * The launcher's one line about the runtime it just made sure exists, shared by every launcher
+ * (`dev`, `web`, `start`, `lan`) so the sentence - and the install-drift notice - is never left out
+ * of one launcher by omission.
+ *
+ * The drift sentence says what the runtime does about it (nothing: it keeps serving the tree it
+ * booted from) and the user's own command for moving it (`npm run runtime:stop`). A runtime is never
+ * restarted, replaced or stopped by a launcher, an install, or the runtime's own install guard.
+ *
+ * @param {{ adopted?: boolean, record?: { pid?: number, transport?: string, cwd?: string }, installDrift?: string }} runtime
+ * @param {{ cwd?: string, scope?: string, tail?: string }} [options] `scope` extends the parenthetical
+ *   ("; local only"), `tail` appends a launcher's own sentence.
+ */
+export function runtimeLaunchLine(runtime, options = {}) {
+  const verb = runtime?.adopted ? "adopted the runtime already running for this checkout" : "started";
+  const cwd = options.cwd ?? runtime?.record?.cwd ?? process.cwd();
+  const scope = options.scope ? `; ${options.scope.replace(/^;\s*/, "")}` : "";
+  const tail = options.tail ?? "";
+  const line = `[pi-web] Pi SDK runtime: ${verb} (pid ${String(runtime?.record?.pid)}, ${String(runtime?.record?.transport)}${scope})`
+    + ` · log ${runtimeLogPath(cwd)}${tail}`;
+  if (!runtime?.installDrift) return line;
+  return `${line}\n[pi-web] Pi SDK runtime: an install changed this checkout's tree under the running runtime.`
+    + ` It keeps serving the tree it booted from - restart it when you want the new tree: \`npm run runtime:stop\`.`;
+}
+
+/**
+ * The spawn half of `ensureRuntime`: start one detached runtime and wait for it to answer.
+ *
+ * Reached when nothing answers on this checkout's endpoint, and it ends in the readiness probe, the
+ * refusal to bind over a live listener, and the supervisor record.
+ */
+async function startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detached = true }) {
+  const socketPath = runtimeSocketPath(cwd, env);
   // A live listener on this checkout's socket path, with no record of ours to explain it, is a
   // runtime from another state directory. Spawning over it is how one runtime steals another's
   // socket: the older process keeps running with its clients connected to an inode that is no
   // longer bound, every one of their calls is answered `unauthorized`, and nothing can say why.
   // Refuse, and name both state directories.
-  const socketPath = runtimeSocketPath(cwd, env);
   if (await socketIsLive(socketPath)) {
     const reason = `a live runtime is listening on ${socketPath} and this checkout's record (${runtimeEndpointPath(cwd, env)}) does not name it. That runtime belongs to another state directory; this one is ${runtimeStateDir(env)}. Give this checkout its own PI_RUNTIME_STATE_DIR / PI_RUNTIME_SOCKET_DIR, or stop that runtime from the checkout that owns it.`;
     appendFileSync(logPath, `\n--- runtime start refused ${new Date().toISOString()} (${reason}) ---\n`, "utf8");
@@ -266,8 +343,8 @@ export async function ensureRuntime(options = {}) {
     },
     // Detached: no terminal, no process group shared with the web process. stdio goes to the log
     // file, because a detached process whose pipe closes dies on its next write.
-    detached: options.detached !== false,
-    stdio: options.detached === false ? "inherit" : ["ignore", openSync(logPath, "a"), openSync(logPath, "a")],
+    detached,
+    stdio: detached ? ["ignore", openSync(logPath, "a"), openSync(logPath, "a")] : "inherit",
   });
   child.unref();
 
@@ -399,8 +476,14 @@ export async function runtimeStatus(options = {}) {
     };
   }
   const status = await requestRuntime(record, "GET", "/info", null, 3000).catch(() => null);
+  // The one thing a live runtime can hide: `/health` is answered from memory, so a runtime whose
+  // dependencies were replaced answers `ok`. The install fingerprint is what turns "running" into
+  // "running on the tree it booted from, and the tree on disk moved under it" - reported, never
+  // acted on. An install that rewrote the same content reports nothing at all.
+  const drift = installDriftReason(record, status?.installStamp ? { installStamp: status.installStamp } : probe.info, cwd);
   return {
     running: true,
+    ...(drift ? { installDrift: drift } : {}),
     record,
     info: status,
     supervisor: entry,
@@ -497,6 +580,10 @@ function report(args, value) {
       `  log          ${value.logPath}`,
       `  sessions     ${String(info.sessions ?? 0)} running, ${String(info.agentSessions ?? 0)} loaded`,
       `  mcp children ${String(info.mcpProcesses ?? 0)}, tool calls ${String(info.activeToolCalls ?? 0)}`,
+      ...(value.installDrift
+        ? [`  INSTALL TREE ${value.installDrift}`,
+           `  fix          npm run ci:safe   (it stops this checkout's dev server and runtime, then installs from the lockfile)`]
+        : []),
     ].join("\n") + "\n");
     return;
   }

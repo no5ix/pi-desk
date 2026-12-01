@@ -84,6 +84,7 @@ import {
   type RuntimeErrorInfo,
   type RuntimeEventFrame,
   type RuntimeInterruptedSession,
+  type RuntimeInstallStamp,
   type RuntimeLeafEntry,
   type RuntimeMethod,
   type RuntimeStatus,
@@ -100,6 +101,12 @@ export interface RuntimeHostOptions {
   log(line: string): void;
   /** Where `runtime-state.json` (the crash-recovery record) lives. */
   stateDir: string;
+  /**
+   * The install tree this process booted from. The entry point reads it before anything runs, the
+   * guard watches it, and `/health`, `/info` and the endpoint record carry it so a supervisor can
+   * prove a live runtime is still built from the tree that is on disk now.
+   */
+  installStamp?: RuntimeInstallStamp;
 }
 
 /** A command the runtime refuses, with the code the web route needs to answer with. */
@@ -154,6 +161,15 @@ export class RuntimeHost {
   private openRpc = 0;
   private shuttingDown = false;
   private shutdownReason: string | null = null;
+  /**
+   * Set when the install tree under this process was replaced (`npm ci`). The process is not broken
+   * yet - what it has already loaded keeps working, because Node compiled it - so reads are still
+   * answered and pages can still be read. What it must not do is start anything: a session, a tool
+   * call, an MCP child is loaded lazily, and a lazy `import()` of a path whose file was deleted
+   * throws in the middle of a run. So mutating calls are refused by name, and the guard ends the
+   * process a moment later.
+   */
+  private installDrift: string | null = null;
   private lastHeartbeatAt = Date.now();
   private statePath: string;
   private stateRecord: RuntimeStateRecord;
@@ -260,6 +276,28 @@ export class RuntimeHost {
   }
 
   /**
+   * The install tree under this process is not the one it booted from.
+   *
+   * Reporting it is what lets `/health`, `/status`, the debug panel and the supervisor say "this
+   * runtime's dependencies moved; it is serving the tree it booted from, restart it to move" - the
+   * silent version was the measured outage, where `/health` answered `ok` from memory while a lazy
+   * `import()` of a moved path was already doomed.
+   *
+   * It is a **report, not a gate.** The runtime is the user's daemon and an install never ends it, so
+   * every call this process can serve from the tree it loaded stays served - including prompts and
+   * tool calls, which is what keeps a user's agents running through the `npm ci` they run all the
+   * time. Only `shuttingDown` refuses calls, and only because the process is on its way out.
+   */
+  setInstallDrift(reason: string): void {
+    if (this.installDrift) return;
+    this.installDrift = reason;
+  }
+
+  get installDriftReason(): string | null {
+    return this.installDrift;
+  }
+
+  /**
    * Who ends the process. The manager owns the sessions and the event log; the entry owns the
    * listener, the endpoint record and the exit. A `runtime.shutdown` call therefore asks the
    * process to stop, and the process performs the whole stop - so the state record, the endpoint
@@ -355,6 +393,8 @@ export class RuntimeHost {
       seq: this.events.sequence,
       sessions: listRpcSessionWrappers().filter((w) => w.isAlive()).length,
       running: getRunningRpcSessionIds().length,
+      ...(this.options.installStamp ? { installStamp: this.options.installStamp } : {}),
+      ...(this.installDrift ? { installDrift: this.installDrift } : {}),
     };
   }
 
@@ -373,6 +413,12 @@ export class RuntimeHost {
       platform: process.platform,
       methods: RUNTIME_METHOD_LIST,
       shuttingDown: this.shuttingDown,
+      // Which install tree this process runs from, and the drift it has seen. `/info` is the identity
+      // answer the supervisor's `status` reads, so the tree belongs in it: an install moved the tree,
+      // this runtime keeps serving the old one, and the report says so. A drift is never a shutdown -
+      // `shuttingDown` above is the field that means going away.
+      ...(this.options.installStamp ? { installStamp: this.options.installStamp } : {}),
+      ...(this.installDrift ? { installDrift: this.installDrift } : {}),
     };
   }
 
@@ -397,7 +443,9 @@ export class RuntimeHost {
       nodeVersion: process.version,
       cwd: this.options.cwd,
       agentDir: this.options.agentDir,
-      health: this.shuttingDown ? "shutting-down" : "ok",
+      health: this.shuttingDown ? "shutting-down" : this.installDrift ? "degraded" : "ok",
+      ...(this.options.installStamp ? { installStamp: this.options.installStamp } : {}),
+      ...(this.installDrift ? { installDrift: this.installDrift } : {}),
       sessions: {
         total: sessions.length,
         alive: listRpcSessionWrappers().filter((w) => w.isAlive()).length,
@@ -535,6 +583,12 @@ export class RuntimeHost {
     if (this.shuttingDown && method !== "health" && method !== "info" && method !== "status") {
       throw new RuntimeCallError("the runtime is shutting down", runtimeError("runtime_shutting_down", "the runtime is shutting down"));
     }
+    // Install drift is deliberately **not** gated here. An install moved the tree under this process:
+    // every module it already compiled works, a dependency it loads lazily resolves to the version
+    // that is on disk now, and the agents the user is running keep running - which is the whole reason
+    // the daemon outlives `npm ci`. The news is carried on `/health` and `/status` (and in the
+    // supervisor's report) as `degraded` plus the sentence naming `npm run dev:stop`; the user chooses
+    // when to move the daemon to the new tree.
     const key = typeof context.key === "string" && context.key.length > 0 ? context.key : null;
     if (key && isMutatingMethod(method)) {
       const cached = this.idempotency.get(key);
