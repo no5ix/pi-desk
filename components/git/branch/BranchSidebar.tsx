@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { buildBranchTree, defaultCollapsedGroups, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
+import { buildBranchTree, ancestorGroupPrefixes, defaultCollapsedGroups, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
 import { AI_MERGE_LEVELS, AI_MERGE_LEVEL_KEYS, type AiMergeRiskLevel } from "@/lib/ai-merge";
 import type { AgentMergeOutcome } from "@/lib/git/types";
 import { filterBranchRows } from "../../ProjectContextMenu";
+import { branchPanelRowKey, type BranchPanelSection, type GitBranchRevealRequest } from "../log/branch-panel-targets";
 import { branchRemoteName } from "./branch-remote";
 import { localBranchRows } from "./local-rows";
 import { remoteBranchRows } from "./remote-rows";
@@ -76,6 +77,20 @@ interface Props {
    * needs no second read.
    */
   onLocate?: (ref: GitRefIdentity, tipHash: string | null) => void;
+  /**
+   * A commit row's `Locate … on Branches Panel` — the reverse of this tree's `Locate`.
+   *
+   * The press opens the folders down to that ref's row (and the section it lives in),
+   * centres the row in the tree, and the row wears the `Locate` mark. The tree owns its
+   * folds, its sections, its search and its scroll, so the log hands over the ref and
+   * nothing else.
+   */
+  revealRequest?: GitBranchRevealRequest | null;
+  /**
+   * The tree has taken the reveal, so the panel drops it — one jump per press, exactly as
+   * the log hands a `Locate` back (see `log/locate-request-once.test.mjs`).
+   */
+  onRevealHandled?: (stamp: number) => void;
   onBusy: (label: string | null) => void;
   onChanged: () => void;
   onCompare?: (ref: GitRefIdentity) => void;
@@ -96,6 +111,23 @@ interface BranchDashboardState {
   preferences: { showTags: boolean; singleClickAction: "filter" | "navigate" };
   favorites: Record<string, string[]>;
 }
+
+/**
+ * How many tree renders a reveal waits for its row before it says the row is not there.
+ *
+ * A press taken while the branch reads are in flight has no row to centre yet; the row
+ * exists the moment the answer lands, and every landing is one run of the reveal effect.
+ * Past these tries the ref has no row in this tree — a remote whose group was never
+ * fetched, a tag the dashboard hides — and the notice is the answer.
+ */
+const REVEAL_MAX_TRIES = 8;
+
+/** The section key the reveal state is folded under (`sectionCollapsed`'s keys). */
+const SECTION_STATE_KEY: Record<BranchPanelSection, string> = {
+  local: "local",
+  remote: "remote",
+  tag: "tags",
+};
 
 /**
  * The tree's sections as they start: LOCAL open, REMOTE folded.
@@ -125,6 +157,8 @@ export function BranchSidebar({
   onSelect,
   located = null,
   onLocate,
+  revealRequest = null,
+  onRevealHandled,
   onBusy,
   onChanged,
   onCompare,
@@ -185,6 +219,11 @@ export function BranchSidebar({
     setCollapsed(new Set());
     setSectionCollapsed({ ...DEFAULT_SECTION_COLLAPSED });
     treeSeedStampRef.current = null;
+    // A pending reveal belongs to the last repository's names: this tree has none of
+    // them, so the press is dropped rather than spending its tries looking for a row
+    // that will never mount here.
+    revealPendingRef.current = null;
+    setRevealNotice(null);
   }, [target.cwd, target.repoId]);
 
   /**
@@ -234,6 +273,104 @@ export function BranchSidebar({
     if (!query) return list;
     return list.filter((tag) => tag.name.toLowerCase().includes(query.toLowerCase()));
   }, [tags, query]);
+
+  /**
+   * The reveal a commit row asked for, and the row it is looking for.
+   *
+   * The press lands in one render and the row exists in a later one: the tree's folds,
+   * its sections and its search are state, the branch lists are reads, and the row cannot
+   * be measured before the commit that paints it. So the press records the row it wants
+   * (`revealPendingRef`) and the effect that watches the painted lists centres it as soon
+   * as it is on screen. No timer, no polling: every state change and every landed read is
+   * one run of that effect, and the tries are that effect's runs.
+   */
+  const treeScrollRef = useRef<HTMLDivElement | null>(null);
+  const revealStampRef = useRef(0);
+  const revealPendingRef = useRef<{ key: string; label: string; tries: number } | null>(null);
+  const [revealNotice, setRevealNotice] = useState<string | null>(null);
+  /**
+   * The press as a render signal.
+   *
+   * The centre effect watches the painted lists, and a press that needs nothing — the row
+   * is already visible, no folder is folded, no search excludes it — changes none of them.
+   * Without this the row would never be centred, so the press says *look at the tree* and
+   * the effect runs. It is a counter, not the row's identity (that lives in
+   * `revealPendingRef`), and pressing the same branch twice is two looks.
+   */
+  const [revealTick, setRevealTick] = useState(0);
+
+  // Take the press: open the chain down to the row, open the section it lives in, and
+  // take the search off when it excludes the row. A search the reader typed is a narrowing
+  // the reveal cannot answer through — the same call the log's `Locate` makes when the ref
+  // its filter excludes is the one asked for (the chip is the news that explains the list
+  // that moved; here the box simply empties, which is what the tree does with no query).
+  useEffect(() => {
+    const request = revealRequest;
+    if (!request) return;
+    if (request.stamp === revealStampRef.current) return;
+    revealStampRef.current = request.stamp;
+    setRevealNotice(null);
+    const folded = ancestorGroupPrefixes(request.name).filter((prefix) => collapsed.has(prefix));
+    if (folded.length) {
+      setCollapsed((current) => {
+        const next = new Set(current);
+        for (const prefix of folded) next.delete(prefix);
+        return next;
+      });
+    }
+    const sectionKey = SECTION_STATE_KEY[request.section];
+    if (sectionCollapsed[sectionKey]) {
+      setSectionCollapsed((current) => (current[sectionKey] ? { ...current, [sectionKey]: false } : current));
+    }
+    const query = filter.trim().toLowerCase();
+    if (query && !request.name.toLowerCase().includes(query)) setFilter("");
+    revealPendingRef.current = {
+      key: branchPanelRowKey(request.section, request.name),
+      label: request.label,
+      tries: 0,
+    };
+    setRevealTick((value) => value + 1);
+    // The press is spent the moment this tree takes it: the panel drops the request, so a
+    // tab switch away and back is a look at the tree, not the old jump again.
+    onRevealHandled?.(request.stamp);
+  }, [collapsed, filter, onRevealHandled, revealRequest, sectionCollapsed]);
+
+  // Centre the row once it is on screen. The rows are plain DOM (the tree is not
+  // windowed), so the centre is a measurement of the row against the box it scrolls in,
+  // and the same arithmetic the log uses: put the row's middle at the viewport's middle.
+  useEffect(() => {
+    const pending = revealPendingRef.current;
+    if (!pending) return;
+    const scroller = treeScrollRef.current;
+    if (!scroller) return;
+    let row: HTMLElement | null = null;
+    for (const element of scroller.querySelectorAll<HTMLElement>("[data-branch-row-key]")) {
+      if (element.getAttribute("data-branch-row-key") === pending.key) {
+        row = element;
+        break;
+      }
+    }
+    if (row) {
+      revealPendingRef.current = null;
+      const box = scroller.getBoundingClientRect();
+      const rowBox = row.getBoundingClientRect();
+      const top = Math.max(0, scroller.scrollTop + (rowBox.top - box.top) - (box.height - rowBox.height) / 2);
+      scroller.scrollTo({ top, behavior: "smooth" });
+      return;
+    }
+    pending.tries += 1;
+    if (pending.tries >= REVEAL_MAX_TRIES) {
+      revealPendingRef.current = null;
+      setRevealNotice(t("git.locateRefNotFound", { ref: pending.label }));
+    }
+  }, [filteredTags, localItems, remoteItems, revealTick, sectionCollapsed, t]);
+
+  // The notice is a sentence about one press, not a banner to dismiss — the log's rule.
+  useEffect(() => {
+    if (!revealNotice) return;
+    const timer = setTimeout(() => setRevealNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [revealNotice]);
 
   const refreshAll = () => {
     branches.reload();
@@ -568,8 +705,11 @@ export function BranchSidebar({
       ) : null}
       {isEmpty ? <GitState kind="empty" text={t("git.branchesEmpty")} /> : null}
       {error ? <GitState kind="error" text={error.message} onRetry={clearError} /> : null}
+      {/* A reveal that found no row says which ref it looked for, in the same voice the
+          log's `Locate` uses: a menu row that answered nothing reads as one not wired up. */}
+      {revealNotice ? <div className="git-locate-notice" role="status" aria-live="polite">{revealNotice}</div> : null}
 
-      <div className="git-tree-scroll" role="tree" aria-label={t("git.branchesTitle")}>
+      <div className="git-tree-scroll" ref={treeScrollRef} role="tree" aria-label={t("git.branchesTitle")}>
         <TreeSection
           title={t("git.sectionLocal")}
           count={localRows.length}
@@ -589,6 +729,7 @@ export function BranchSidebar({
                 row={item.row as GitBranchRow}
                 depth={item.depth}
                 label={item.label}
+                rowKey={branchPanelRowKey("local", item.row.name)}
                 selected={selected?.type === "local" && selected.name === item.row.name}
                 located={isLocated("local", item.row.name)}
                 favorite={isFavorite("local", item.row.name)}
@@ -621,6 +762,7 @@ export function BranchSidebar({
                 row={item.row as GitBranchRow}
                 depth={item.depth}
                 label={item.label}
+                rowKey={branchPanelRowKey("remote", item.row.name)}
                 selected={selected?.type === "remote" && selected.name === item.row.name}
                 located={isLocated("remote", item.row.name)}
                 favorite={isFavorite("remote", item.row.name)}
@@ -644,6 +786,7 @@ export function BranchSidebar({
             {filteredTags.map((tag) => (
               <div
                 key={tag.fullRef}
+                data-branch-row-key={branchPanelRowKey("tag", tag.name)}
                 className={`git-branch-row is-tag${selected?.type === "tag" && selected.name === tag.name ? " is-selected" : ""}${located?.type === "tag" && located.name === tag.name ? " is-located" : ""}`}
                 role="treeitem"
                 tabIndex={0}
@@ -768,6 +911,7 @@ function BranchRowView({
   row,
   depth,
   label,
+  rowKey,
   selected,
   located,
   favorite,
@@ -780,6 +924,10 @@ function BranchRowView({
   row: GitBranchRow;
   depth: number;
   label: string;
+  /** The reveal identity (`local|remote:<name>`): the row a commit row's `Locate … on
+   *  Branches Panel` centres. The name is the tree's, so a remote row answers under its
+   *  short name and not under `origin/…`. */
+  rowKey: string;
   selected: boolean;
   /** The ref the commits panel is sitting on (the `Locate` mark). */
   located: boolean;
@@ -796,6 +944,7 @@ function BranchRowView({
   return (
     <div
       className={`git-branch-row sidebar-project-context-menu-branch${selected ? " is-selected" : ""}${located ? " is-located" : ""}${info.isCurrent ? " is-current" : ""}`}
+      data-branch-row-key={rowKey}
       role="treeitem"
       aria-selected={selected}
       tabIndex={0}

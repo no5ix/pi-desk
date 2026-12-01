@@ -19,6 +19,7 @@ import {
   type GitMenuState,
 } from "../git-ui";
 import { GitMenu } from "../git-ui";
+import { branchPanelTargets, type BranchPanelTarget } from "./branch-panel-targets";
 
 /**
  * The commit graph and the commit list — Branchshift's Log surface.
@@ -258,6 +259,13 @@ interface Props {
    * its list where the reader left it and never jumps again for a press already answered.
    */
   onLocateHandled?: (stamp: number) => void;
+  /**
+   * A commit row's `Locate … on Branches Panel` — the reverse of the branch row's
+   * `Locate`. The reader is on a commit and asks which branches this checkpoint is the
+   * tip of; the press hands the branches tree that ref. The tree owns its folds, its
+   * sections and its scroll, so the log names the ref and nothing else.
+   */
+  onLocateBranchRef?: (target: BranchPanelTarget) => void;
   onBusy: (label: string | null) => void;
   onChanged: () => void;
   onOpenFileDiff: (options: { from: string; to: string; file: string; label: string }) => void;
@@ -285,6 +293,7 @@ export function LogPanel({
   selectedRef,
   locateRequest,
   onLocateHandled,
+  onLocateBranchRef,
   currentBranch,
   onBusy,
   onChanged,
@@ -698,6 +707,31 @@ export function LogPanel({
     onChanged();
   };
 
+  /**
+   * One row per branch (and tag) this commit carries, each asking the branches panel to
+   * reveal that ref.
+   *
+   * A checkpoint on `main`, `origin/main` and `release/1.4` is on three of them, and the
+   * log has no way to show the reader where to look: the chips say *what* is here, the
+   * tree is where a branch is *read*. One row per ref, named as the chip names it, is the
+   * list the user asked for — `Locate A on Branches Panel`, `Locate B on Branches Panel`,
+   * `Locate C on Branches Panel` — and a commit with no ref on it adds nothing.
+   */
+  const locateOnBranchesItems = (commit: CommitNode): GitMenuItem[] => {
+    if (!onLocateBranchRef) return [];
+    const targets = branchPanelTargets(commit.refs);
+    if (!targets.length) return [];
+    return [
+      { id: "sep-locate-ref", label: "", separator: true },
+      ...targets.map((target) => ({
+        id: `locate-ref-${target.section}-${target.name}`,
+        label: t("git.locateOnBranches", { name: target.label }),
+        title: t("git.locateOnBranchesTitle", { name: target.label }),
+        onSelect: () => onLocateBranchRef(target),
+      })),
+    ];
+  };
+
   const commitMenu = (commit: CommitNode): GitMenuItem[] => [
     {
       id: "copy-hash",
@@ -762,6 +796,7 @@ export function LogPanel({
       label: t("git.branchFromCommit"),
       onSelect: () => void navigator.clipboard?.writeText(commit.shortHash).catch(() => {}),
     },
+    ...locateOnBranchesItems(commit),
   ];
 
   const selectRow = (commit: CommitNode, event: React.MouseEvent) => {
