@@ -326,6 +326,59 @@ async function panel(label, { width, height, touch, theme = "light" }) {
     for (const box of filterGap.boxes) {
       assert.equal(box, filterGap.branchBox, `${label}: every field of the row is the branch search box's height (${box} vs ${filterGap.branchBox})`);
     }
+
+    // ─── the split's two heads are one band ───
+    // The repository row (the side column's head) and the `Commits` header (the main
+    // column's head) sit side by side, so they are read against each other. Both are the
+    // panel header's height with their own 1px rule drawn under it, in `--separator`, so
+    // the two boxes open together and their rules are one line. The repository row used
+    // to be `min-height` plus `padding: 3px` — a 24px control made it 31px, and its
+    // `--border` line sat three pixels under the Commits header's and painted heavier
+    // than the line beside it. The Commits header used to have no rule of its own: the
+    // filter row below it carried the only line, and that line went away with the filter
+    // row, leaving the commits list without the separation every other panel header has.
+    const heads = await page.evaluate(() => {
+      const toolbar = document.querySelector("#git-panel .git-panel-toolbar");
+      const header = document.querySelector("#git-panel .git-log-panel > .git-panel-section-header");
+      const picker = toolbar?.querySelector(".git-repo-button");
+      if (!toolbar || !header || !picker) return null;
+      const rowH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel-header-h"));
+      const tb = toolbar.getBoundingClientRect();
+      const hb = header.getBoundingClientRect();
+      const ts = getComputedStyle(toolbar);
+      const hs = getComputedStyle(header);
+      return {
+        rowH,
+        toolbarHeight: tb.height,
+        headerHeight: hb.height,
+        toolbarTop: tb.top,
+        headerTop: hb.top,
+        pickerHeight: picker.getBoundingClientRect().height,
+        controlH: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel-header-control-h")),
+        toolbarRule: { width: ts.borderBottomWidth, color: ts.borderBottomColor, top: tb.bottom - parseFloat(ts.borderBottomWidth) },
+        commitsRule: { width: hs.borderBottomWidth, color: hs.borderBottomColor, top: hb.bottom - parseFloat(hs.borderBottomWidth) },
+      };
+    });
+    assert.ok(heads, `${label}: the repository row and the Commits header are measurable`);
+    assert.equal(Math.round(heads.toolbarHeight), Math.round(heads.rowH) + 1,
+      `${label}: the repository row is the panel header's height over its rule (${heads.toolbarHeight}px vs ${heads.rowH}px + rule)`);
+    assert.equal(Math.round(heads.headerHeight), Math.round(heads.rowH) + 1,
+      `${label}: the Commits header is the panel header's height over its own rule (${heads.headerHeight}px vs ${heads.rowH}px + rule)`);
+    assert.ok(heads.pickerHeight <= heads.toolbarHeight - 1,
+      `${label}: the repository picker fits the row it leads (${heads.pickerHeight} of ${heads.toolbarHeight})`);
+    assert.ok(heads.pickerHeight >= heads.controlH - 1,
+      `${label}: and keeps its control height (${heads.pickerHeight} vs ${heads.controlH})`);
+    assert.equal(heads.toolbarRule.color, heads.commitsRule.color,
+      `${label}: the row's rule is the Commits header's ink (${heads.toolbarRule.color} vs ${heads.commitsRule.color})`);
+    assert.equal(heads.toolbarRule.width, heads.commitsRule.width,
+      `${label}: and its width (${heads.toolbarRule.width} vs ${heads.commitsRule.width})`);
+    if (!touch) {
+      // Side by side, the two rules are one line and the two boxes start together.
+      assert.ok(Math.abs(heads.toolbarTop - heads.headerTop) <= 0.5,
+        `${label}: the two heads start at the same line (toolbar ${heads.toolbarTop}, Commits ${heads.headerTop})`);
+      assert.ok(Math.abs(heads.toolbarRule.top - heads.commitsRule.top) <= 0.5,
+        `${label}: and their rules are the same line (toolbar ${heads.toolbarRule.top}, Commits ${heads.commitsRule.top})`);
+    }
     // The column says when, not “14h”: a commit list is read across a week.
     const dateText = (await page.locator("#git-panel .git-log-date").first().innerText()).trim();
     assert.match(dateText, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, `${label}: the row states the date and the time (${dateText})`);

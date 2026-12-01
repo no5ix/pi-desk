@@ -16897,16 +16897,25 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: flex;
   align-items: center;
   /* Every control of this row — the repository picker, the tabs, the fetch — is
-     `--panel-header-control-h`, and the row's 1px `border-bottom` is inside its own
-     height (border-box), so the controls are centred in the line. */
+     `--panel-header-control-h`, and the row's box is the panel header's height with its
+     1px rule drawn *under* that height (border-box), which is how the `Commits` header
+     across the split is built: its box is `--panel-header-h` and the rule below it
+     belongs to the filter row's `border-top`. The row used to carry `min-height` and
+     `padding: 3px`, so a 24px control made it 31px and its rule sat three pixels under
+     the Commits header's — the two heads of one split opened at two heights. */
   box-sizing: border-box;
   /* The row's neighbours are separate decisions — this checkout, then what to do with
      it — and at 6px the chip's border and the first tab's plate met each other. */
   gap: 6px;
   flex: 0 0 auto;
+  height: calc(var(--panel-header-h) + 1px);
   min-height: var(--panel-header-h);
-  padding: 3px 8px;
-  border-bottom: 1px solid var(--border);
+  padding: 0 8px;
+  /* The Commits header's own rule: the panel's `--separator` ink (a division *inside*
+     one surface, not the outline of one). This row and that header are read against each
+     other across the split, and `--border` (0.12) painted this line heavier than the
+     line beside it (0.08). */
+  border-bottom: 1px solid var(--separator, var(--border));
   /* Nothing of the row paints outside the column: the row's flexible part is the
      repository picker, and a control past the column's edge would sit on the split
      handle above it (the section headers carry the same rule). */
@@ -17560,25 +17569,22 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   gap: 4px;
   flex: 0 0 auto;
   /* The filter row is the header's second line, and the branch tree's search row is
-     the same line of the other column: 5px above its fields (this row carries a 1px
-     rule of its own, so 4px here), 5px below, and the same 20px field. The two rows
-     then read as one band, and the lists under them start at one height. */
-  padding: 4px 8px 5px;
+     the same line of the other column: 5px above its fields (the header's own 1px rule
+     sits above the row's box, so 5px here) and 5px below, and the same 20px field. The
+     two rows then read as one band, and the lists under them start at one height. */
+  padding: 5px 8px;
 }
 
-/* No rule of its own under the Commits header. The section header's bottom border is
-   the separation from a list; under this header sits the filter row, and that row
-   carries its own top rule. Two 1px lines touching made a heavy double seam between the
-   title and its fields, so the header keeps no border and the filter row's rule is the
-   one line. */
+/* The Commits header closes with the panel's own rule, the way the repository row beside
+   it does. Its box is `--panel-header-h` and the 1px rule is drawn *under* that height,
+   so the two heads across the split open on one line and end on one line. The ink is the
+   panel's `--separator` (a division inside one surface, not the outline of one), which is
+   what the repository row uses. The filter row below carries no rule of its own, or the
+   two 1px lines would touch into a heavy double seam between the title and its fields. */
 .git-log-panel > .git-panel-section-header {
-  border-bottom: none;
-}
-
-/* The filter row is the header's second line: a rule above it keeps the two
-   rows from merging into one strip of controls. */
-.git-log-panel .git-filter-row {
-  border-top: 1px solid var(--separator, var(--border));
+  flex: 0 0 calc(var(--panel-header-h) + 1px);
+  height: calc(var(--panel-header-h) + 1px);
+  border-bottom: 1px solid var(--separator, var(--border));
 }
 
 .git-date-input {

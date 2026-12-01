@@ -149,11 +149,14 @@ await test("7. a branch row's name reaches git, with a slash in it or without on
 });
 
 await test("8. the filter row keeps its own band of space, and one box for every field", () => {
-  assert.match(css, /\.git-filter-row \{[\s\S]*?padding: 4px 8px 5px;/,
-    "4px above the fields, so the row's 1px rule plus its padding puts the fields at the "
-    + "same height as the branch tree's search row (5px), and the two lists start level");
-  assert.match(css, /\.git-log-panel \.git-filter-row \{\s*\n\s*border-top: 1px solid var\(--separator, var\(--border\)\);/,
-    "and a rule, so it does not merge into the row above");
+  assert.match(css, /\.git-filter-row \{[\s\S]*?padding: 5px 8px;/,
+    "5px above the fields under the header's own rule and 5px below, so the fields sit at the "
+    + "same height as the branch tree's search row and the two lists start level");
+  assert.match(css, /\.git-log-panel > \.git-panel-section-header \{[\s\S]*?border-bottom: 1px solid var\(--separator, var\(--border\)\);/,
+    "the Commits header carries the rule that closes it, in the repository row's ink, so the "
+    + "two heads across the split are one band");
+  assert.doesNotMatch(css, /\.git-log-panel \.git-filter-row \{[^}]*border-top:/,
+    "and the filter row keeps none, or the two 1px lines touch into a double seam");
   assert.match(css, /\.git-panel-section-header\.is-search-row \{\s*\n\s*gap: 4px;/,
     "the branch tree's search rides its header row (the field and the `+` are one pair, "
     + "so they sit at the pair's gap, not the row's air between separate presses)");

@@ -364,17 +364,29 @@ void THEME_INIT_SCRIPT;
 
 const strip = document.createElement("div");
 strip.className = "right-panel-tab-strip";
+// The app's own strip: the file list's toggle, then the Git view's button (29cd84c7
+// moved the way in from a tab of the bar to this button), then the documents' tab bar.
+// The fixture had kept the old `file-tab--git` tab, so the harness waited for a
+// `.git-panel-toggle` that nothing rendered and every pass died on the first measurement.
 strip.innerHTML = `
-  <button type="button" class="file-workbench-icon-button file-tree-toggle" aria-label="Files"></button>
+  <button type="button" class="file-workbench-icon-button file-tree-toggle" aria-label="Show the file list" aria-pressed="false">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="4.25" cy="5.25" r="1.35" fill="currentColor" stroke="none" /><path d="M7.75 5.25H21" />
+      <circle cx="4.25" cy="12" r="1.35" fill="currentColor" stroke="none" /><path d="M7.75 12H21" />
+      <circle cx="4.25" cy="18.75" r="1.35" fill="currentColor" stroke="none" /><path d="M7.75 18.75H21" />
+    </svg>
+  </button>
+  <button type="button" class="file-workbench-icon-button git-panel-toggle is-active" aria-label="Git" aria-pressed="true" aria-controls="git-panel">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="6" cy="5" r="2.25" />
+      <circle cx="6" cy="19" r="2.25" />
+      <circle cx="18" cy="9" r="2.25" />
+      <path d="M6 7.25v9.5" />
+      <path d="M18 11.25c0 3.5-3 4.75-6 5.25" />
+    </svg>
+  </button>
   <div class="file-tab-bar-slot">
-    <div class="file-tab-bar" role="tablist">
-      <div class="file-tab file-tab--git is-active" role="tab" aria-selected="true" data-tab-id="git:panel" aria-controls="git-panel">
-        <span class="file-tab-icon"></span>
-        <span class="file-tab-label">Git</span>
-        <span class="file-tab-badge" data-count="3">3</span>
-        <button class="file-tab-close" aria-label="Hide the Git view"></button>
-      </div>
-    </div>
+    <div class="file-tab-bar" role="tablist"></div>
   </div>
   <div class="right-panel-actions"><button type="button" class="icon-button">Close</button></div>`;
 
