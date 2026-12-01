@@ -10350,12 +10350,31 @@ span.linenumber,
   border-bottom: var(--hairline) solid var(--separator) !important;
 }
 
-/* On a touch device the header keeps its 44px height: the mode buttons are 44px there
-   (the app's finger target), and a 23px row around a 44px control is a header that
-   clips its own buttons. The short header is for a pointer; the thumb keeps the target.
-   The --panel-header-h / --panel-header-control-h pair lifts to 44/36px for a thumb
-   (see the :root override above), so every right-panel header follows this row on both
-   tiers. */
+/* A thumb: the file's row and the file list's row take **the Git view's row** (2026-12, by
+   request). The short header is for a pointer; on a finger the pair lifts to 44/36 at
+   `:root`, and the Git view — the one surface that stacks three head rows, where 132px of
+   chrome is a fifth of the card before a branch is read — drops its heads to 36/32 (see
+   "A finger, not a cursor" below). A phone shows **one** panel surface at a time, so those
+   two numbers were the same header read twice: 44px of file path and file-list head, and
+   one tab press away a 36px Git head, each with its own rule and its own plate. The panel
+   has one head height on a thumb now, the Git view's. Re-declaring the pair on these two
+   rows moves every control inside them with the row — the icon chips, the segmented strip,
+   the action slots, the list's presses — and both rows keep naming the tokens, so the height
+   pin in `app/native-theme-panel-headers.test.mjs` reads the same box it always read. */
+@media (pointer: coarse) {
+  .file-viewer-toolbar,
+  .context-panel-files-toolbar {
+    --panel-header-h: 36px;
+    --panel-header-control-h: 32px;
+  }
+
+  /* The state row inside the header (a file that moved on disk, a save that failed) floors
+     its presses at the thumb's 36px plate, which is the whole row: here it takes the row's
+     control cap, so a header never carries a control taller than its own box. */
+  .file-viewer-toolbar .file-editor-status .file-viewer-mode-button {
+    min-height: var(--panel-header-control-h);
+  }
+}
 
 
 .file-viewer-path {
@@ -19446,11 +19465,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      rows did not even agree among themselves: a strip stretched to 44 beside a field of 36
      beside seven 36px plates read as three bands of three measures. The panel therefore
      re-declares the pair one notch under the thumb's: 36px of row around a 32px target,
-     every one of its heads, because every one of its heads is token-sized. The panel's other
-     heads — the file header on its own page, a shell, the file list, the outline — keep 44/36
-     (a diff's header is inside the panel and takes 36 with the rest of its rows), and
-     the head rows keep `height: var(--panel-header-h)` verbatim, so the height pin in
-     `app/native-theme-panel-headers.test.mjs` reads the same token and the box it names. */
+     every one of its heads, because every one of its heads is token-sized. The file header
+     and the file list's row take the same 36/32 (see the block on `.file-viewer-toolbar`),
+     so a phone's panel has one head height across the surface it shows; a shell and the
+     outline keep 44/36 (a diff's header is inside the panel and takes 36 with the rest of
+     its rows), and the head rows keep `height: var(--panel-header-h)` verbatim, so the
+     height pin in `app/native-theme-panel-headers.test.mjs` reads the same token and the box
+     it names. */
   .git-panel {
     --panel-header-h: 36px;
     --panel-header-control-h: 32px;
