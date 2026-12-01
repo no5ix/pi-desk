@@ -76,15 +76,26 @@ console.log(
 // directory; the resolved port is passed once, here.
 const nextArgs = ["dev", "-H", "127.0.0.1", ...stripPortArguments(scriptArgs), "-p", port];
 
-const child = spawn(
-  process.execPath,
-  getNextNodeArgs(nextBin, nextArgs),
-  {
-    cwd: pkgDir,
-    // Inherited, not piped: `next dev` writes its ready line, its progress and
-    // its notices to a terminal, and nothing here has to read them.
-    stdio: "inherit",
-    env,
-  },
-);
-wireChildProcessLifecycle(child);
+// A function, not a one-shot spawn: a Next server that asks to restart (exit 77,
+// `NEXT_RESTART_EXIT_CODE`) gets a fresh child from this same launcher, so the
+// terminal, the allocated port and the supervision survive the server. A dev
+// restart no longer ends the app: `next.config.ts` turns Next's own
+// heap-threshold restart off (the change that stops agents being killed), and
+// `bin/process-lifecycle.js` names the three kinds of exit and bounds a restart
+// storm. What a restart does to running agents is recorded by
+// `lib/agent-runtime-state.ts`, so it is visible in the app instead of being a
+// missing session in the sidebar.
+function startNext() {
+  return spawn(
+    process.execPath,
+    getNextNodeArgs(nextBin, nextArgs),
+    {
+      cwd: pkgDir,
+      // Inherited, not piped: `next dev` writes its ready line, its progress and
+      // its notices to a terminal, and nothing here has to read them.
+      stdio: "inherit",
+      env,
+    },
+  );
+}
+wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });

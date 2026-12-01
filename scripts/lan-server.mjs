@@ -68,9 +68,13 @@ if (mode === "dev") {
   applyDevEnvDefaults(env);
   applyDevDistDir(env, port);
 }
-const child = spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, ...stripPortArguments(scriptArgs), ...keepAlive, "-p", port], {
-  cwd: root,
-  stdio: "inherit",
-  env,
-});
-wireChildProcessLifecycle(child);
+function startNext() {
+  return spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, ...stripPortArguments(scriptArgs), ...keepAlive, "-p", port], {
+    cwd: root,
+    stdio: "inherit",
+    env,
+  });
+}
+// A server that asks to restart gets a new process on the same port, up to the
+// restart budget (bin/process-lifecycle.js).
+wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
