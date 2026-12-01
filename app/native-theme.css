@@ -878,8 +878,8 @@
      the toolbar one colour and the folders under it the workbench's — the column read as a
      row floating over the chat's page. The body takes the row's colour: one deeper plate,
      and in the sidebar (which paints `--bg-panel`, the same number in this palette) the
-     column stays seamless with it. The colour is the list's own token, so the light page
-     can sink the plate a step below the panel and the dark page keeps the panel number. */
+     column stays seamless with it. The colour is the list's own token, and that token is
+     the sidebar's number (`--bg-panel`) in both themes, so the two lists never drift. */
   background: var(--file-list-bg);
 }
 
@@ -1424,14 +1424,14 @@
      they stay readable on selected rows and the tinted sidebar. */
   --bg: #f0f0f1;
   --bg-panel: #f0f0f1;
-  /* The file list's plate, as one token (read by `.file-tree-panel`). The column used to
-     take the panel's number, which on paper is the very gray the sidebar is and a hair
-     under the chat's white — so the tree read as the page showing through, not as a
-     column of its own. One clear step deeper here: the list sits in a shallow well beside
-     the conversation, its white search field and its rows of ink stay the same, and the
-     search strip's segments (which are films of ink over this plate) stay deeper than it
-     in the same order: field, panel, segment. The dark theme keeps the panel's number. */
-  --file-list-bg: #e9e9eb;
+  /* The file list's plate, as one token (read by `.file-tree-panel`). The list is the left
+     sidebar's twin: two lists of the same shell, so they take the same number, by name —
+     `--bg-panel`, the value `.app-sidebar` paints. A step deeper here turned the column
+     into a well of its own and made the search strip's segments, which are films of ink
+     over this plate, sit darker than the search field beside them; the ask (2026-12, twice)
+     is one plate for the two lists. Naming the token after the sidebar's role — not
+     repeating a hex — is what keeps the pair from drifting when the palette moves. */
+  --file-list-bg: var(--bg-panel);
   --bg-hover: rgba(0, 0, 0, 0.04);
   --bg-selected: rgba(0, 0, 0, 0.07);
   --sidebar-selected: rgba(0, 0, 0, 0.08);
@@ -1658,9 +1658,9 @@ html.dark {
   color-scheme: dark;
   --bg: #19191a;
   --bg-panel: #19191a;
-  /* A dark page already reads the file list as a column: its rows are lit films over a
-     near-black plate, and deepening the plate would only mute the rows. Unchanged. */
-  --file-list-bg: var(--bg);
+  /* The file list is the sidebar's twin here too: the same number the left column paints,
+     which in this palette is the page's own near-black. */
+  --file-list-bg: var(--bg-panel);
   --bg-hover: rgba(255, 255, 255, 0.05);
   --bg-selected: rgba(255, 255, 255, 0.10);
   --sidebar-selected: rgba(255, 255, 255, 0.10);
