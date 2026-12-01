@@ -16918,7 +16918,15 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 0 0 auto;
   height: calc(var(--panel-header-h) + 1px);
   min-height: var(--panel-header-h);
-  padding: 0 8px;
+  /* 4px of lead, 8px of trailing air. The row's plate is a filled box, so the 8px it
+     used to carry on the left was counted twice over: the plate started 8px in and its
+     own 7px of face padding put the folder glyph at 15px, seven pixels deeper than the
+     tree rows below (whose glyph sits at 8px) — the picker read as indented and the
+     first pixels of the repository name, the row's only give, went to that indent. The
+     lead is 4px so the glyph lands at ~9px, level with the list, and the name keeps the
+     width. The trailing side stays 8px: the fetch button at the row's right edge needs
+     the split handle's 6px reach clear of its plate. */
+  padding: 0 8px 0 4px;
   /* The Commits header's own rule: the panel's `--separator` ink (a division *inside*
      one surface, not the outline of one). This row and that header are read against each
      other across the split, and `--border` (0.12) painted this line heavier than the
@@ -16989,7 +16997,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-width: 0;
   max-width: min(180px, 40vw);
   height: var(--panel-header-control-h);
-  padding: 0 6px 0 7px;
+  /* 5px of face padding on the leading side, 6px on the trailing: the row's 4px lead
+     plus this lands the folder glyph at the tree rows' ~9px, and the 2px it gives back
+     goes to the name, the box's only flexible part. */
+  padding: 0 6px 0 5px;
   border: none;
   border-radius: var(--radius-sm);
   background: var(--surface-muted);
@@ -17456,6 +17467,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    box, and nothing overlaps. */
 .git-panel-section-header.is-search-row {
   gap: 4px;
+  /* The same 4px lead as the repository row directly above, so the two filled boxes at
+     the head of this column open on one edge. At 8px the field's box started 8px in and
+     its 7px of face padding clipped the placeholder ("Searc") — the indent bought the
+     row nothing and cost the field its leading text. */
+  padding-left: 4px;
 }
 
 .git-panel-section-header.is-search-row .git-search-input {
