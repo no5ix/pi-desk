@@ -10550,6 +10550,19 @@ span.linenumber,
   padding: 0;
 }
 
+/* The outline's toggle is the one control in this cluster that wears the **text tab's** class
+   and carries a glyph. `.file-viewer-mode-button` declares no `display`, so at rest the button
+   is an inline-block box and its 14px mark rides the box's **left edge** inside the 24px square;
+   the strip's tabs are centred only by `.file-viewer-mode-switch > .file-viewer-mode-button`, and
+   this button is not a child of the strip, so it inherited none of that. The mark goes to the
+   square's centre on both axes, like every other icon chip in the row. */
+.file-viewer-toolbar .file-viewer-toc-toggle,
+.artifact-panel-toolbar .file-viewer-toc-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .file-viewer-toolbar .file-viewer-markdown-menu > svg:last-child,
 .artifact-panel-toolbar .file-viewer-markdown-menu > svg:last-child {
   display: none;
