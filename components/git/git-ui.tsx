@@ -543,6 +543,7 @@ export function GitIconButton({
   onClick,
   disabled,
   active,
+  plain,
   children,
   title,
 }: {
@@ -550,13 +551,15 @@ export function GitIconButton({
   onClick: () => void;
   disabled?: boolean;
   active?: boolean;
+  /** Ink, never a plate: no background at rest, under the pointer, or on the press. */
+  plain?: boolean;
   children: ReactNode;
   title?: string;
 }) {
   return (
     <button
       type="button"
-      className={`git-icon-button${active ? " is-active" : ""}`}
+      className={`git-icon-button${active ? " is-active" : ""}${plain ? " is-plain" : ""}`}
       title={title ?? label}
       aria-label={label}
       aria-pressed={active}

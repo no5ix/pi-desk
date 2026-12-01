@@ -17403,6 +17403,26 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   cursor: default;
 }
 
+/* Ink, never a plate: the panel's one fetch button sits beside a repository picker that
+   wears no box, so its square plate — at rest, under the pointer, on the press — was the
+   only filled thing in the head of the row. No plate in any state; the affordance is the
+   ink, which lifts on the hover and dims while the fetch has the button disabled.
+
+   The `.is-plain` hover is `:hover:not(:disabled)` on a two-class selector (0,4,0), so it
+   outspecifies the shared `.git-icon-button:hover:not(:disabled)` (0,3,0) above it. The
+   `:active` state is named on purpose: nothing paints a plate on the press today, and
+   this says a future press rule must not. */
+.git-icon-button.is-plain,
+.git-icon-button.is-plain.is-active,
+.git-icon-button.is-plain:active:not(:disabled) {
+  background: none;
+}
+
+.git-icon-button.is-plain:hover:not(:disabled) {
+  background: none;
+  color: var(--text);
+}
+
 .git-operation-banner {
   display: flex;
   align-items: center;

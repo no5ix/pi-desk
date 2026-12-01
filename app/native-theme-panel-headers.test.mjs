@@ -18,6 +18,7 @@ import test from "node:test";
 
 const css = (await readFile(new URL("./native-theme.css", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const appShell = (await readFile(new URL("../components/AppShell.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+const gitPanel = (await readFile(new URL("../components/GitPanel.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
 /** The body of the base rule for `selector` (a rule whose selector is exactly this). */
 function ruleBody(selector) {
@@ -288,6 +289,29 @@ test("the Git strips swap the resting plate and the lit plate", () => {
     "the resting segments answer the pointer; `.git-tab.is-active` follows in source order");
   assert.ok(!css.includes(".git-panel-toolbar .git-tab {") && !css.includes(".git-panel-toolbar .git-tab.is-active {"),
     "one ordering for every Git strip, not a scoped inversion of one of them");
+});
+
+test("the panel's fetch button is ink in every state", () => {
+  // The head of the Git row is a repository picker that wears no box, a band of tabs, and
+  // this one glyph. Its square plate — at rest, under the pointer, on the press — was the
+  // only filled thing there, so the button is `plain`: no background in any state, and the
+  // ink (which lifts on the hover) is the whole affordance.
+  const press = /<GitIconButton\b[\s\S]*?<\/GitIconButton>/.exec(gitPanel);
+  const presses = [...gitPanel.matchAll(/<GitIconButton\b[\s\S]*?<\/GitIconButton>/g)].map((m) => m[0]);
+  const fetch = presses.find((block) => /gitPanel\.reloadFetchTitle/.test(block));
+  assert.ok(fetch, "the panel draws its one fetch button");
+  assert.match(fetch, /\n\s*plain\b/, "and it is `plain`");
+  assert.ok(press.length > 0, "the panel's glyph buttons are measurable");
+
+  const at = css.indexOf(".git-icon-button.is-plain,");
+  assert.notEqual(at, -1, "the sheet carries the plain rule");
+  const rest = css.slice(at, css.indexOf("}", at));
+  assert.match(rest, /background: none;/, "no plate at rest, lit, or pressed");
+  const hoverAt = css.indexOf(".git-icon-button.is-plain:hover:not(:disabled) {");
+  assert.notEqual(hoverAt, -1, "and the hover is named, so the shared hover plate cannot win");
+  const hover = css.slice(hoverAt, css.indexOf("}", hoverAt));
+  assert.match(hover, /background: none;/, "no plate under the pointer");
+  assert.match(hover, /color: var\(--text\);/, "the ink is what answers the pointer");
 });
 
 test("a file's header rows ride the file's page, in both themes", () => {

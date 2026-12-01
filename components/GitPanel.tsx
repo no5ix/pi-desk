@@ -708,6 +708,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           title={t("gitPanel.reloadFetchTitle")}
           onClick={() => void fetchAndReload()}
           disabled={fetching}
+          plain
         >
           {/* The button's own glyph turns while the fetch runs: the press, the
               disabled control and the status row below all say the same thing
