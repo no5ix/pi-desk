@@ -18944,8 +18944,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   cursor: pointer;
 }
 
+/* Hover is the ink, never a plate: a 24px glyph in a header row of the same plate took
+   a filled chip under the pointer, in a row that does not press. The control brightens;
+   the pinned state keeps its own plate (`.is-active`), so a switch that is on is still
+   told apart from one the pointer only crosses. */
 .context-panel-files-action:hover {
-  background: var(--bg-hover);
   color: var(--text);
 }
 
