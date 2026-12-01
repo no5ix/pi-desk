@@ -13,7 +13,7 @@ import {
   getRpcSessionInfos,
   getRunningRpcSessionIds,
   withSubagentDisplayStatus,
-} from "@/lib/rpc-manager";
+} from "@/lib/runtime-client";
 import { startServerPerf } from "@/lib/perf";
 import { attachScheduledRelations } from "@/lib/scheduled-tasks/run-index";
 import { ensureChatWorkspace, pruneEmptyChatFolders } from "@/lib/chat-workspace";
@@ -42,7 +42,10 @@ export async function GET(req: Request) {
     const sessionListVersion = getSessionListVersion();
     const [persistedSessions, runtimeSessions, chatWorkspaceCwd] = await Promise.all([
       persistedSessionsPromise,
-      attachSessionProjectInfo(getRpcSessionInfos()),
+      // The runtime's live sessions first (they are the ones with state the disk file does not
+      // have), merged with the disk scan by the caller. `getSessionListVersion` is captured above
+      // so a mutation during the scan still asks for a refresh.
+      getRpcSessionInfos().then(attachSessionProjectInfo),
       ensureChatWorkspace(),
     ]);
     allowFileRoot(chatWorkspaceCwd);

@@ -213,9 +213,32 @@ export interface DebugSessionSummary {
 export interface DebugServerGlobal {
   /** Process start, so a server restart reads apart from a reaped wrapper. */
   startedAt: number;
+  /**
+   * The session limits that are in force — the runtime's, because the runtime is the process that
+   * holds the sessions and applies the idle rule. Zero means no runtime answered, which is itself
+   * the news, and `runtime.state` says what the connection is doing.
+   */
   idleTimeoutMs: number;
   /** The warm-session byte budget (lib/idle-session-cap.ts): session-file bytes of unwatched wrappers. */
   idleCapBytes: number;
+  /**
+   * The Pi SDK runtime process, as this process knows it: the connection state, the runtime's own
+   * pid and counters, and the replay window. The panel's answer to "is my agent running, and in
+   * which process" — the web process no longer holds any of it.
+   */
+  runtime?: {
+    state: string;
+    runtimeId: string | null;
+    pid: number | null;
+    protocol: number | null;
+    uptimeMs: number;
+    seq: number;
+    toolCalls: number;
+    mcpProcesses: number;
+    connections: { streams: number; rpc: number };
+    replay: { oldestSeq: number; events: number; bytes: number };
+    interrupted: string[];
+  };
   heartbeatMs: number;
   /**
    * `starting`: `startRpcSession()` calls under way with no alive wrapper yet, a fresh composer's

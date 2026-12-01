@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRpcSession } from "@/lib/rpc-manager";
+import { getRpcSession } from "@/lib/runtime-client";
 
 // POST /api/agent/[id]/release — the page reported that it left this session
 // (a switch to another session, a closed tab, a closed side chat). While a page

@@ -15,7 +15,7 @@ import {
   readSessionHeader,
 } from "@/lib/session-reader";
 import { sessionPathKey } from "@/lib/session-path";
-import { abortSubagent, getLiveRpcSession, getRpcSession, getRpcSessionInfos } from "@/lib/rpc-manager";
+import { abortSubagent, evictSessionWrapperIfDiskAhead, getLiveRpcSession, getLiveSessionView, getRpcSession, getRpcSessionInfos, renameRpcSession, shutdownRuntimeSession } from "@/lib/runtime-client";
 import { projectTreeForResponse, toSummaryTree } from "@/lib/project-tree";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
 import { computeSessionStats } from "@/lib/session-stats";
@@ -50,7 +50,7 @@ export async function GET(
     // scan disk. Eviction is idle-only; mid-run the wrapper owns the write path.
     let liveWrapper = getLiveRpcSession(id);
     let wrapperRebuilt = false;
-    if (force && liveWrapper?.evictIfDiskAhead()) {
+    if (force && liveWrapper && await evictSessionWrapperIfDiskAhead(id)) {
       wrapperRebuilt = true;
       liveWrapper = undefined;
     }
@@ -60,15 +60,22 @@ export async function GET(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    const sm = liveRpc?.inner.sessionManager ?? openSessionManager(resolvedPath!);
+    // The runtime's live manager when it holds the session (it knows what the session appended
+    // since its last flush); the file when it does not. A live read that comes back empty means the
+    // session went away under us - saying so is better than reading a file that is missing its tail.
+    const liveView = liveRpc ? await getLiveSessionView(id) : null;
+    if (liveRpc && !liveView) {
+      return NextResponse.json({ error: "Session not found" }, { status: 404 });
+    }
+    const sm = liveView ?? openSessionManager(resolvedPath!);
     perf?.span("open");
     const filePath = liveRpc?.sessionFile || sm.getSessionFile() || resolvedPath || "";
-    const entries = sm.getEntries();
+    const entries = sm.getEntries() as SessionEntry[];
     const leafId = sm.getLeafId();
     const summaryTree = searchParams.get("tree") === "summary";
     const tree = summaryTree
-      ? toSummaryTree(projectTreeForResponse(sm.getTree()))
-      : projectTreeForResponse(sm.getTree());
+      ? toSummaryTree(projectTreeForResponse(sm.getTree() as Parameters<typeof projectTreeForResponse>[0]))
+      : projectTreeForResponse(sm.getTree() as Parameters<typeof projectTreeForResponse>[0]);
     perf?.span("tree");
     const deferThinking = searchParams.has("deferThinking");
     const deferToolResultImages = searchParams.has("deferMedia");
@@ -96,7 +103,7 @@ export async function GET(
     const latestEntry = entries[entries.length - 1] as { id?: string } | undefined;
     const snapshotRevision = computeSessionRevision({
       filePath,
-      sourceId: liveRpc ? `runtime:${String(liveRpc.inner.sessionId)}` : "disk",
+      sourceId: liveRpc ? `runtime:${String(liveRpc.sessionId)}` : "disk",
       entryCount: entries.length,
       latestEntryId: typeof latestEntry?.id === "string" ? latestEntry.id : null,
       leafId: leafId ?? null,
@@ -120,7 +127,7 @@ export async function GET(
       path: filePath,
       id: header.id,
       cwd: header.cwd ?? "",
-      name: sessionName,
+      name: sessionName ?? undefined,
       created: header.timestamp,
       modified,
       messageCount: stats.totalMessages,
@@ -201,7 +208,8 @@ export async function PATCH(
     // set_session_name command this accepts "", which clears the title.
     const live = getRpcSession(id);
     if (live?.isAlive()) {
-      live.inner.setSessionName(name.trim());
+      // The live session owns its name; the runtime is the process that holds it.
+      await renameRpcSession(id, name.trim());
       invalidateSessionListCache();
       return NextResponse.json({ ok: true });
     }
@@ -261,7 +269,7 @@ export async function DELETE(
     // Deleting a session also deletes every persisted or live subagent below it.
     const sessions = mergeSessionLists(
       await listAllSessions({ force: true }),
-      getRpcSessionInfos({ includeTransient: true }),
+      await getRpcSessionInfos({ includeTransient: true }),
     );
     const childrenByParent = new Map<string, string[]>();
     for (const session of sessions) {
@@ -372,10 +380,12 @@ export async function DELETE(
     for (const deletedId of [...deletedSessionIds].reverse()) {
       if (deletedId === id) continue;
       try { await abortSubagent(deletedId); } catch { /* idle or completed */ }
-      await getRpcSession(deletedId)?.shutdown();
+      // The runtime stops the session it owns (flush, MCP, extensions). A session it does not
+      // have is already nothing to stop.
+      try { await shutdownRuntimeSession(deletedId); } catch { /* not loaded in the runtime */ }
     }
     try { await abortSubagent(id); } catch { /* ordinary session */ }
-    await getRpcSession(id)?.shutdown();
+    try { await shutdownRuntimeSession(id); } catch { /* not loaded in the runtime */ }
     for (const [deletedId, deletedPath] of deletedPaths) {
       try {
         unlinkSync(deletedPath);

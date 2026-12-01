@@ -9,6 +9,7 @@ import { capEventPayloadJson, resolveMaxEventPayloadBytes } from "./event-payloa
 import { deferLiveMessageContent } from "./deferred-message-content";
 import type { AgentMessage } from "./types";
 import { isRecord } from "./is-record.ts";
+import { RUNTIME_REPLAY_GAP_EVENT } from "./runtime-protocol.ts";
 import type { DebugEventStream } from "./debug-types";
 import { errorMessage } from "./errors.ts";
 
@@ -457,6 +458,14 @@ export function createAgentEventStream(
           let snapshotPublished = false;
           const handleEvent = (event: AgentEventLike) => {
             if (event.type === "session_shutdown") {
+              cleanup(true);
+              return;
+            }
+            if (event.type === RUNTIME_REPLAY_GAP_EVENT) {
+              // The runtime's replay window no longer reaches this connection: some of this
+              // session's events were dropped. A stream that keeps going would show a timeline with
+              // a hole in it. Closing is the repair - the browser reconnects, and a reconnect
+              // re-snapshots from the routes, which is the honest read.
               cleanup(true);
               return;
             }

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRpcSession } from "@/lib/rpc-manager";
+import { getLiveSessionView, getRpcSession } from "@/lib/runtime-client";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { sideChatNameFromText } from "@/lib/session-family";
 import { createSideSession, forkSessionBranch, readForkSourceTitle, SessionForkError } from "@/lib/session-fork";
@@ -55,18 +55,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     // starts with (null: the source has none, the copy stays unnamed). Read
     // first: the copy below allows no await.
     const sourceTitle = side ? null : await readForkSourceTitle(sourcePath);
+    // The live leaf, taken here. The open session's manager lives in the runtime process, so this
+    // is a round trip and cannot sit inside the no-await window below; the snapshot answers the
+    // leaf and the entry lookup synchronously after that window opens.
+    const liveView = opened?.isAlive() ? await getLiveSessionView(id) : null;
 
     // No await from here until the copy exists: pi appends finished entries
     // synchronously in this process, so the leaf read here and the file read
     // by forkSessionBranch() see the same entries. The leaf is the one
     // GET /api/sessions/[id] shows: the open wrapper's, else the file's.
-    const wrapper = getRpcSession(id);
-    let liveLeafId = wrapper?.isAlive() ? wrapper.inner.sessionManager.getLeafId() : undefined;
-    if (wrapper && liveLeafId !== undefined && !wrapper.isRunning()) {
+    const wrapper = opened;
+    let liveLeafId = liveView?.getLeafId() ?? undefined;
+    if (wrapper && liveView && liveLeafId !== undefined && !wrapper.isRunning()) {
       // Another pi process appended to the file of an idle wrapper: a page
       // load (GET ?force=1) would drop the wrapper and show the file instead.
       const diskLatest = readLatestSessionEntryId(wrapper.sessionFile);
-      if (diskLatest && !wrapper.inner.sessionManager.getEntry(diskLatest)) liveLeafId = undefined;
+      if (diskLatest && !liveView.getEntry(diskLatest)) liveLeafId = undefined;
     }
     const fork = side ? createSideSession(sourcePath, liveLeafId, sideName) : forkSessionBranch(sourcePath, liveLeafId, sourceTitle);
     cacheSessionPath(fork.sessionId, fork.path);

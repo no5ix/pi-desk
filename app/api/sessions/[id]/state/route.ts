@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRpcSession } from "@/lib/rpc-manager";
+import { getRpcSession } from "@/lib/runtime-client";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { getComposerQueueVersion, getPendingComposerMessages } from "@/lib/composer-queue";
 

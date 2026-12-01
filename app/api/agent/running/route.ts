@@ -4,7 +4,7 @@ import {
   getAwaitingInputRpcSessionIds,
   getCompletionNotificationSuppressedRpcSessionIds,
   getRunningRpcSessionIds,
-} from "@/lib/rpc-manager";
+} from "@/lib/runtime-client";
 import { getSessionUiStateRevision } from "@/lib/session-ui-state";
 import { getSessionIdsWithUnsettledSubagentRuns } from "@/lib/subagent-runtime";
 

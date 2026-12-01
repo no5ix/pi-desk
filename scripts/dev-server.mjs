@@ -19,6 +19,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { ensureRuntime, runtimeLogPath } from "../bin/runtime.mjs";
+
 const require = createRequire(import.meta.url);
 const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
 const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir } = require("../bin/worktree-port.js");
@@ -53,10 +55,37 @@ try {
   fail(error instanceof Error ? error.message : String(error));
 }
 
-// Every port spelling npm can hand a lifecycle script (`-p 30166`, `-port 30166`,
-// `--port 30143`, `--port=30166`, `-- -p 30166`, PI_WEB_PORT) resolves here: with nothing
-// asked for, the scan starts at 30141 and walks up to the first free port.
+// The Pi SDK runtime starts before Next, and is not part of this process tree.
+//
+// `next dev` is disposable: a config change, a heap-threshold restart, a crash, Ctrl-C. The
+// sessions, the tool calls that are running, the MCP children and the extensions are not, so they
+// live in the runtime the supervisor starts here - detached, one per checkout, adopted when one is
+// already running. From here on, this launcher owns Next and nothing else.
 const scriptArgs = process.argv.slice(2);
+const noRuntime = scriptArgs.includes("--no-runtime");
+const runtimeOnly = scriptArgs.includes("--runtime-only");
+if (!noRuntime) {
+  const cwd = process.env.PI_RUNTIME_CWD ?? pkgDir;
+  try {
+    const runtime = await ensureRuntime({ cwd });
+    console.log(
+      `[pi-web] Pi SDK runtime: ${runtime.adopted ? "adopted the runtime already running for this checkout" : "started"}`
+      + ` (pid ${String(runtime.record.pid)}, ${runtime.record.transport})`
+      + ` · log ${runtimeLogPath(cwd)}`
+      + " · Next restarts do not stop it",
+    );
+  } catch (error) {
+    console.error(`[pi-web] the Pi SDK runtime did not start: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`[pi-web] web routes that create sessions will report \"The Pi SDK runtime is not running\" until it does.\n           retry with: npm run dev:runtime`);
+    if (runtimeOnly) process.exit(1);
+  }
+}
+if (runtimeOnly) {
+  // The terminal's view of "start the runtime, print how to talk to it". No Next, no port, and no
+  // process left attached to the terminal: the runtime is detached by design.
+  process.exit(0);
+}
+
 const requestedPort = readPortArgument(scriptArgs, process.env);
 let port;
 try {
@@ -72,8 +101,9 @@ console.log(
   + " · -p / --port / PI_WEB_PORT override",
 );
 
-// The port spellings are consumed above, so Next never reads the value as a project
-// directory; the resolved port is passed once, here.
+// Every port spelling npm can hand a lifecycle script (`-p 30166`, `-port 30166`,
+// `--port 30143`, `--port=30166`, `-- -p 30166`, PI_WEB_PORT) resolves here: with nothing
+// asked for, the scan starts at 30141 and walks up to the first free port.
 const nextArgs = ["dev", "-H", "127.0.0.1", ...stripPortArguments(scriptArgs), "-p", port];
 
 // A function, not a one-shot spawn: a Next server that asks to restart (exit 77,

@@ -63,6 +63,7 @@ import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { TopbarElapsed } from "./TopbarElapsed";
 import { TopbarSubagents, countSubagents, countSideChats } from "./TopbarSubagents";
 import { TopbarBackgroundTasksButton } from "./TopbarBackgroundTasksButton";
+import { TopbarRuntimeStatus } from "./TopbarRuntimeStatus";
 import { BackgroundTasksRunningProvider } from "./BackgroundTasksRunningContext";
 import { useBackgroundTasksRunning } from "../hooks/useBackgroundTasksRunning";
 import { BackgroundTasksPanel } from "./BackgroundTasksPanel";
@@ -4682,6 +4683,12 @@ export function AppShell() {
                 )}
               </span>
             )}
+            {/* The runtime connection, app-wide. The sessions, the running tool calls and the MCP
+                children live in the Pi SDK runtime process, so a page must be able to say what a
+                failed request means: "reconnecting - your agent is still running" is not
+                "the agent failed", and "the runtime is not running" names the command that fixes
+                it. Silent while the connection is good. */}
+            <TopbarRuntimeStatus />
           </div>
           {showChat && !pageOpen && projectTrust?.requiresTrust && !projectTrust.trusted && (
             <button

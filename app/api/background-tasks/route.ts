@@ -4,7 +4,7 @@ import {
   readBackgroundTasksSnapshot,
   runBackgroundTasksAction,
   type BackgroundTasksActionPayload,
-} from "@/lib/background-tasks/service";
+} from "@/lib/background-tasks/client";
 
 export const dynamic = "force-dynamic";
 

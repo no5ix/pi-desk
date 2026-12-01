@@ -1,4 +1,4 @@
-import { subscribeBackgroundTasksChanges } from "@/lib/background-tasks/service";
+import { subscribeBackgroundTasksChanges } from "@/lib/background-tasks/client";
 
 export const dynamic = "force-dynamic";
 

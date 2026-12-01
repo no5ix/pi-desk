@@ -5,7 +5,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { isChatFolderPath, isChatWorkspacePath } from "@/lib/chat-workspace";
 import { allowFileRoot } from "@/lib/file-access";
 import { replaceFileAtomicSync } from "@/lib/atomic-file";
-import { getRpcSession } from "@/lib/rpc-manager";
+import { getRpcSession } from "@/lib/runtime-client";
 import {
   invalidateSessionListCache,
   readSessionHeader,

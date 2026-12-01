@@ -5,7 +5,7 @@ import { isNetworkExposedServer } from "@/lib/chat-file-access";
 import { isFileManagerSupported, launchFileManager } from "@/lib/open-in-file-manager";
 import { isLocalRequest } from "@/lib/remote-access";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
-import { getRpcSession } from "@/lib/rpc-manager";
+import { getRpcSession } from "@/lib/runtime-client";
 import { readSessionHeader, resolveSessionPath } from "@/lib/session-reader";
 import { errorMessage } from "@/lib/errors";
 

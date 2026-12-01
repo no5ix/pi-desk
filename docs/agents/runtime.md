@@ -1,0 +1,154 @@
+# The Pi SDK runtime process
+
+The app is two operating-system processes.
+
+```
+browser  ──HTTP/SSE──  Next.js (disposable)  ──UDS, token──  Pi SDK runtime (the owner)
+                                                    │
+                                                    ├─ AgentSession per conversation
+                                                    ├─ MCP stdio children
+                                                    ├─ extensions (activated here)
+                                                    ├─ active tool calls
+                                                    ├─ the session file, flushed by the SDK
+                                                    └─ the numbering of session news
+```
+
+Next.js is a client. It renders, it validates, it streams, and it can be restarted at any moment —
+a config change, an HMR restart, a crash — and none of that touches a running agent. The runtime
+holds the `AgentSession` instances and everything hanging off them.
+
+Files: `lib/runtime-protocol.ts` (the contract), `lib/runtime-endpoint.ts` (discovery),
+`lib/runtime-ipc.ts` (the transport, both sides), `runtime/host.ts` + `runtime/main.ts` +
+`runtime/events.ts` (the process), `lib/runtime-client.ts` (the web side), `bin/runtime.mjs`
+(the supervisor), `lib/session-manager-access.ts` and `lib/background-tasks/client.ts` (the seams
+routes use).
+
+## Running it
+
+```bash
+npm run runtime          # start one for this checkout, detached
+npm run runtime:status   # state, pid, uptime, sessions, tool calls, MCP children
+npm run runtime:stop     # graceful: the runtime records what it was running, then stops
+npm run dev:runtime      # foreground, for reading its output while developing
+```
+
+Every launcher (`npm run dev`, `web`, `start`, `lan`) starts the runtime first and prints its
+status. `--no-runtime` starts the web process alone — the UI then says the runtime is not running,
+in words, and nothing runs. One runtime per checkout: the endpoint record is keyed by the resolved
+project root, so a worktree has its own sessions, its own MCP children, and its own project trust.
+
+The runtime is spawned `detached`. It is not in the web process's process group, so Ctrl-C on the
+dev server, an HMR restart, and `next dev` exiting send it no signal. It writes its log to
+`<stateDir>/runtime-<key>.log` (a detached process has no terminal; the log is how an operator
+reads it, and it rotates at 2 MiB).
+
+## Discovery, and what "not running" means
+
+`lib/runtime-endpoint.ts` owns the layout: `<agentDir>/pi-desk/runtime` (or
+`PI_RUNTIME_STATE_DIR`) holds `endpoint-<key>.json` and the logs; sockets live in the shortest
+available tmp directory because `sun_path` is 104 bytes and a path that does not fit means no
+runtime at all. The record carries the token, the pid, the protocol, the runtime id, and one
+transport: a Unix socket, or loopback TCP when a Unix path is impossible (Windows).
+
+The token is required on every request, and the protocol header is checked: a web build that
+speaks a protocol the runtime does not is refused with a message naming the pair, not served a
+shape it cannot read. Nothing binds a non-loopback address; a LAN-exposed web server does not make
+the runtime reachable, and the runtime's own HTTP surface is `/health`, `/info`, `/status`,
+`/rpc`, `/stream`, `/shutdown`.
+
+A record is trusted only while its process is alive, its heartbeat is recent, and its socket exists.
+A stale record is removed and named; the app never connects to a leftover socket file, because a
+socket path is an inode that can be owned by whatever process created it next.
+
+## Ownership, stated in one test
+
+`lib/runtime-architecture.test.mjs` asserts that the web process cannot reach `lib/rpc-manager.ts`
+— walking the real import graph from the app's routes, components, hooks and server hooks. That is
+the architecture: if a web module loads that file, the Next.js process holds sessions, restarting
+it kills running agents, and two processes own the same session file. Routes that need a session
+ask `lib/runtime-client.ts`; a live `SessionManager` read goes through `getLiveSessionView()`
+(`session.manager`), an extension's tool list and a chat's policy through `session.chatAccess`, a
+title through `session.autoName`, background tasks through `lib/background-tasks/client.ts`.
+
+The same test asserts the runtime *does* reach it — a refactor that deleted the runtime would turn
+the first assertion green. And it asserts one registry: `globalThis.__piSessions` exists in exactly
+one file.
+
+## Events, sequences, and the replay gap
+
+The runtime numbers every frame it publishes. A browser's SSE stream is fed from that numbering,
+and the runtime keeps a bounded replay window (`RUNTIME_REPLAY_MAX_EVENTS` / `_MAX_BYTES`).
+
+- A client reconnects asking for the sequence it last applied and gets the frames after it.
+- A client asking from before the window gets a `replay_gap` frame naming what it missed.
+- The web client raises `RUNTIME_REPLAY_GAP_EVENT` to its session listeners, and
+  `lib/agent-event-stream.ts` **closes the browser's stream** so the page re-snapshots from the
+  authoritative routes.
+
+A page is never handed a timeline with holes in it and no notice of the holes. A page that
+reconnects to a runtime that kept its events sees no interruption at all.
+
+## Connection states, in the UI
+
+`lib/runtime-client.ts` models one connection: `connecting`, `connected`, `reconnecting`,
+`disconnected`, `unavailable`, `incompatible`. It keeps one global `/stream` per web process,
+mirrors the session list, the running ids, the awaiting-input ids, the completion-suppression marks,
+the subagent marks and the background-task counts, and re-snapshots them after every reconnect.
+`hooks/useRuntimeStatus.ts` and `components/TopbarRuntimeStatus.tsx` put the state in the title row,
+over the app's one shared `app-events` stream (`lib/app-events/topics.ts` — a runtime chip opens no
+connection of its own; the browser's pool is the scarce resource).
+
+The states mean different things, and the words say so:
+
+- **Connecting / Reconnecting** — the app is coming back to a runtime that is *still working*. The
+  agent, its tool calls and its MCP children are alive in the other process.
+- **Disconnected** — the connection dropped and has not come back; the run is unaffected.
+- **Not running** — nothing is running, and the message names the command that starts it.
+- **Incompatible** — a runtime speaking a protocol this web build does not, with the restart
+  command.
+
+A browser disconnect never aborts an agent. The event stream's cancel path releases the session's
+idle timer (`session.release`) and counts the stream out; the run continues.
+
+## Idempotency
+
+A mutating call (`RUNTIME_MUTATING_METHODS`: a prompt, a steer, an abort, a start, a shutdown, a
+task action) carries a client-generated key. The runtime caches an answered key's result for
+`RUNTIME_IDEMPOTENCY_RETENTION_MS`, so a prompt the web process sent, lost its reply to a dropped
+connection, and is retrying does not run twice. `bin/runtime.mjs` locks a start with the same
+rule: a start whose child died without publishing an endpoint leaves a record that says so, and a
+second start refuses to spawn a parallel runtime over it.
+
+## What a restart does and does not survive
+
+- Web restart: sessions, running tool calls, MCP children, extensions, event sequences survive.
+- Runtime restart: sessions are flushed and closed, MCP children stop. The runtime writes
+  `runtime-state.json` naming why it stopped and which runs were active; `interrupted` in
+  `status` carries them, and the UI names them. A run in flight at a hard kill cannot be resumed
+  and is reported as interrupted, not silently dropped.
+- A runtime that dies is *not* auto-restarted by the web process, on purpose: restarting it would
+  destroy the sessions of everyone using the app, so the app says the runtime stopped and gives the
+  command. The supervisor adopts a live runtime instead of starting a second one.
+
+## Development switches
+
+`PI_RUNTIME_STATE_DIR`, `PI_RUNTIME_SOCKET_DIR`, `PI_RUNTIME_INSTANCE_KEY`, `PI_RUNTIME_TRANSPORT`
+(`unix`/`tcp`), `PI_RUNTIME_PORT_MIN`/`PI_RUNTIME_PORT_MAX`, `PI_RUNTIME_CWD`,
+`PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG`, `PI_RUNTIME_NO_REEXEC`.
+
+## Tests
+
+`lib/runtime-endpoint.test.mjs` (discovery, staleness, the layout the supervisor and the client
+must compute identically, the launcher rules), `lib/runtime-architecture.test.mjs` (ownership, the
+one registry, local-only, no abort on disconnect, the UI states), `runtime/events.test.mjs`
+(the numbering, the window, the gap), `runtime/process.test.mjs` (a real runtime process: health,
+info, RPC, auth, protocol refusal, replay, and the shutdown record). The modules the web process
+loads are strip-types-safe, and the architecture test says so — a type form `node
+--experimental-strip-types` cannot erase breaks the suite in a way that reads as a test bug.
+
+## Known gaps, stated plainly
+
+The app's integration tests that drive sessions in process (`jiti.import(".../lib/rpc-manager.ts")`
+— 57 files) predate the split. They need a runtime in the harness; `runtime/process.test.mjs`'s
+`withRuntime()` is that harness and is factored for reuse. Until they are moved, those suites
+describe the in-process core (which the runtime still uses unchanged) and not the routes.

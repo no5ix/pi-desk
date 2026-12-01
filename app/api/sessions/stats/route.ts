@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRpcSession } from "@/lib/rpc-manager";
+import { getLiveSessionView, getRpcSession } from "@/lib/runtime-client";
 import { getSessionSettings, openSessionManager, resolveSessionPath } from "@/lib/session-reader";
 import { computeSessionStats, MAX_SESSION_STATS_IDS, type SessionUsageSummary } from "@/lib/session-stats";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
@@ -30,7 +30,9 @@ async function readSummary(id: string): Promise<SessionUsageSummary | null> {
   const rpc = getRpcSession(id);
   let sm: SessionManagerLike;
   if (rpc?.isAlive()) {
-    sm = rpc.inner.sessionManager as SessionManagerLike;
+    // The runtime's live manager: the entries the session has appended since its last flush are
+    // only in it, and the stats must not be computed from a file that is behind.
+    sm = (await getLiveSessionView(id)) as unknown as SessionManagerLike;
   } else {
     const path = await resolveSessionPath(id);
     if (!path) return null;

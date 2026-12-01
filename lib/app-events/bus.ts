@@ -21,7 +21,7 @@ import { openSharedEventStreamHandle, type SharedStreamHandle } from "@/lib/sche
  * the bus for that topic; the connection carries the whole app-wide set for the browser.
  */
 
-export type AppEventTopic = "running" | "scheduled" | "backgroundTasks";
+export type AppEventTopic = "runtime" | "running" | "scheduled" | "backgroundTasks";
 
 export interface AppEventFrame {
   topic: AppEventTopic;
@@ -42,7 +42,7 @@ export interface AppEventHandlers {
 export const APP_EVENTS_STREAM_NAME = "pi-web:app-events";
 
 /** The topics the route publishes, in a fixed order so every tab asks for the same URL. */
-export const APP_EVENTS_URL = "/api/app-events?topics=backgroundTasks,scheduled,running";
+export const APP_EVENTS_URL = "/api/app-events?topics=runtime,backgroundTasks,scheduled,running";
 
 export interface AppEventBusEnv {
   openStream?: typeof openSharedEventStreamHandle;

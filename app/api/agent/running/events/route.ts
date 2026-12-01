@@ -1,4 +1,4 @@
-import { getRunningRpcSessionIds, subscribeRunningSessions } from "@/lib/rpc-manager";
+import { getRunningRpcSessionIds, subscribeRunningSessions } from "@/lib/runtime-client";
 import { getSessionListVersion } from "@/lib/session-reader";
 import { getSessionUiStateRevision, subscribeSessionUiStateChange } from "@/lib/session-ui-state";
 

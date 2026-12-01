@@ -4,7 +4,7 @@ import { isChatFolderPath, isChatWorkspacePath } from "@/lib/chat-workspace";
 import { readChatUnlocked } from "@/lib/chat-unlock";
 import { isNetworkExposedServer } from "@/lib/chat-file-access";
 import { isLocalRequest } from "@/lib/remote-access";
-import { getRpcSession, setRpcChatUnlock } from "@/lib/rpc-manager";
+import { getRuntimeChatAccess, getRpcSession, setRpcChatUnlock } from "@/lib/runtime-client";
 import { openSessionManager, readSessionHeader, resolveSessionPath } from "@/lib/session-reader";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import type { SessionEntry } from "@/lib/types";
@@ -32,10 +32,13 @@ interface ChatAccess {
 
 async function describeChat(id: string, local = true): Promise<{ access: ChatAccess; filePath: string | undefined } | null> {
   const live = getRpcSession(id);
-  const filePath = (live?.isAlive() ? live.sessionFile : undefined) || await resolveSessionPath(id) || undefined;
-  const cwd = live?.isAlive()
-    ? live.cwd
-    : filePath && existsSync(filePath) ? readSessionHeader(filePath)?.cwd : undefined;
+  // The chat's policy is the runtime's answer when the session is loaded there: it built the
+  // session's tools and loaded its extensions, so it is the only one that can say which tools a
+  // locked chat is withholding. A chat that is not loaded is answered from its file.
+  const runtimeAccess = live?.isAlive() ? await getRuntimeChatAccess(id) : null;
+  const filePath = (runtimeAccess?.sessionFile || (live?.isAlive() ? live.sessionFile : undefined)) || await resolveSessionPath(id) || undefined;
+  const cwd = runtimeAccess?.cwd || (live?.isAlive() ? live.cwd : undefined)
+    || (filePath && existsSync(filePath) ? readSessionHeader(filePath)?.cwd : undefined);
   if (!live?.isAlive() && !filePath) return null;
   if (!cwd || !isChatWorkspacePath(cwd)) {
     return {
@@ -45,7 +48,7 @@ async function describeChat(id: string, local = true): Promise<{ access: ChatAcc
   }
   const folder = isChatFolderPath(cwd) ? cwd : null;
   let unlocked = false;
-  if (live?.isAlive()) unlocked = live.isChatUnlocked();
+  if (runtimeAccess) unlocked = runtimeAccess.chatUnlocked;
   else if (filePath && existsSync(filePath)) {
     unlocked = readChatUnlocked(openSessionManager(filePath).getEntries() as unknown as SessionEntry[]);
   }
@@ -57,7 +60,7 @@ async function describeChat(id: string, local = true): Promise<{ access: ChatAcc
       available: Boolean(folder) && !isNetworkExposedServer() && local,
       // Only a running chat can answer which of its extensions' tools it withholds; a chat that
       // is not running has asked for nothing.
-      unavailableTools: live?.isAlive() && !unlocked ? live.chatWithheldToolNames() : [],
+      unavailableTools: runtimeAccess && !unlocked ? runtimeAccess.withheldToolNames : [],
     },
     filePath,
   };

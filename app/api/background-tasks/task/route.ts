@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import {
   readBackgroundTaskDetail,
   readBackgroundTaskLogs,
-} from "@/lib/background-tasks/service";
+} from "@/lib/background-tasks/client";
 import { backgroundTaskLogWindowBytes } from "@/lib/background-tasks/session-view";
 
 export const dynamic = "force-dynamic";

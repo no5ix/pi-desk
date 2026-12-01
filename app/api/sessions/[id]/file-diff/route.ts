@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { buildSessionContext, openSessionManager, resolveSessionPath } from "@/lib/session-reader";
-import { getRpcSession } from "@/lib/rpc-manager";
+import { getLiveSessionView, getRpcSession } from "@/lib/runtime-client";
 import { buildSessionFileDiff } from "@/lib/session-file-diff";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { isWindowsAbsolutePath } from "@/lib/file-access";
@@ -42,7 +42,7 @@ export async function GET(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    const sm = liveRpc?.inner.sessionManager ?? openSessionManager(sessionPath!);
+    const sm = (liveRpc ? await getLiveSessionView(id) : null) ?? openSessionManager(sessionPath!);
     const entries = sm.getEntries();
     const cwd = sm.getHeader()?.cwd ?? "";
     const context = buildSessionContext(entries as never, sm.getLeafId(), { deferThinking: true });

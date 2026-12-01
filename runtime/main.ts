@@ -1,0 +1,299 @@
+// The Pi SDK runtime process.
+//
+// This is the process that owns every `AgentSession`, every running tool call, every MCP child
+// and the session event stream. It is a plain Node process (started by `runtime/start.mjs`,
+// supervised by the launchers) and it never imports Next.js: Next is a client of it, and Next
+// starting, restarting, hot-reloading, crashing or being killed changes nothing here.
+//
+// What it does, in order:
+//
+//   1. Refuse to duplicate. If an endpoint record for this project answers, this process exits
+//      (code 3) and says so; the supervisor adopts the runtime that is already running. Stale
+//      records, dead pids and orphaned sockets are cleaned first, and only when the process that
+//      wrote them is gone.
+//   2. Boot the manager (`runtime/host.ts`): the state record from the previous boot is read
+//      before anything runs, so a runtime that died with runs in it is reported as interrupted
+//      and never resumed silently.
+//   3. Bind the listener (a Unix socket, 0600; a loopback port with a token where a socket path
+//      cannot fit) and write the endpoint record, atomically, mode 0600.
+//   4. Say it is ready, on one line, with its pid and runtimeId: the supervisor starts Next only
+//      after this line and a `/health` answer.
+//   5. Serve, heartbeat, and stop only when it is asked to.
+//
+// A web-client disconnect is not a shutdown: there is no path from a closed socket to a stopped
+// session here. The only ways this process ends are a signal, the `runtime.shutdown` method, and
+// a crash - and a crash leaves the state record un-closed, which is the evidence the next boot
+// reports.
+
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+import { RUNTIME_PROTOCOL_VERSION, type RuntimeEndpointRecord } from "../lib/runtime-protocol.ts";
+import {
+  cleanStaleSocket,
+  endpointPathFor,
+  generateRuntimeId,
+  generateRuntimeToken,
+  readRuntimeEndpoint,
+  removeRuntimeEndpointForRecord,
+  removeStaleRuntimeEndpoint,
+  runtimeInstanceKey,
+  runtimePaths,
+  socketPathFor,
+  staleRuntimeEndpointReason,
+  writeRuntimeEndpoint,
+} from "../lib/runtime-endpoint.ts";
+import { startRuntimeServer, type RuntimeEndpointTarget } from "../lib/runtime-ipc.ts";
+import { RuntimeHost, type RuntimeCallError } from "./host.ts";
+
+const require = createRequire(import.meta.url);
+const { version: APP_VERSION } = require("../package.json") as { version: string };
+
+/** Another runtime for this project is already answering: the supervisor adopts it. */
+export const EXIT_ALREADY_RUNNING = 3;
+
+const HEARTBEAT_INTERVAL_MS = 20_000;
+
+function log(line: string): void {
+  // The prefix names the process, so a supervisor's log (web and runtime interleaved) can be
+  // read: `[runtime] …` was not written by Next, and `[web] …` was not written by the runtime.
+  console.log(`[runtime] ${line}`);
+  appendToRuntimeLog(line);
+}
+
+const LOG_MAX_BYTES = 2 * 1024 * 1024;
+const LOG_KEEP_BYTES = 1024 * 1024;
+
+/**
+ * The runtime's own log file.
+ *
+ * A detached runtime has no terminal: the supervisor starts it with the log as its channel, and
+ * "why did my agent die" must be answerable from a file. The path is the supervisor's choice
+ * (`PI_RUNTIME_LOG`); a runtime started in a terminal keeps everything on stdout.
+ */
+function appendToRuntimeLog(line: string): void {
+  const logPath = process.env.PI_RUNTIME_LOG;
+  if (!logPath) return;
+  try {
+    appendFileSync(logPath, `${new Date().toISOString()} [runtime] ${line}\n`, "utf8");
+    rotateRuntimeLog(logPath);
+  } catch {
+    // A log that cannot be written never justifies stopping the session layer.
+  }
+}
+
+/** Keep the runtime log bounded: the last 1 MB of it, rewritten in place. */
+function rotateRuntimeLog(logPath: string): void {
+  let size = 0;
+  try {
+    size = statSync(logPath).size;
+  } catch {
+    return;
+  }
+  if (size <= LOG_MAX_BYTES) return;
+  try {
+    const tail = readFileSync(logPath, "utf8").slice(-LOG_KEEP_BYTES);
+    writeFileSync(logPath, `… rotated …\n${tail}`, "utf8");
+  } catch {
+    // leave an oversized log alone rather than lose it
+  }
+}
+
+function readAppVersion(): string {
+  return APP_VERSION;
+}
+
+/** `--session` is the debug form: one named session id, so a test can pin one runtime's logs. */
+function readFlag(name: string): string | null {
+  const index = process.argv.indexOf(`--${name}`);
+  if (index >= 0 && index + 1 < process.argv.length) return process.argv[index + 1];
+  const inline = process.argv.find((arg) => arg.startsWith(`--${name}=`));
+  return inline ? inline.slice(name.length + 3) : null;
+}
+
+export async function main(): Promise<void> {
+  const cwd = realpathSync(process.env.PI_RUNTIME_CWD ?? process.cwd());
+  const agentDir = process.env.PI_CODING_AGENT_DIR ?? "";
+  const key = runtimeInstanceKey(cwd);
+  const { stateDir } = runtimePaths();
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const runtimeId = generateRuntimeId();
+  const startedAt = Date.now();
+  const appVersion = readAppVersion();
+
+  const existing = readRuntimeEndpoint(key);
+  if (existing) {
+    const reason = staleRuntimeEndpointReason(existing);
+    if (reason === null) {
+      log(`a runtime for ${cwd} is already running (pid ${existing.pid}, ${existing.transport}); this process is not needed.`);
+      process.exit(EXIT_ALREADY_RUNNING);
+    }
+    log(`the endpoint record is stale (${reason}); removing it${existing.transport === "unix" ? " and its socket" : ""}.`);
+    removeStaleRuntimeEndpoint(key, existing);
+    cleanStaleSocket(existing.socketPath ?? null);
+  }
+
+  const token = generateRuntimeToken();
+  const socketPath = socketPathFor(key);
+  const transport = socketPath ? "unix" : "tcp";
+  const requestedPort = Number(process.env.PI_RUNTIME_PORT);
+  if (transport === "unix") cleanStaleSocket(socketPath);
+  // A fixed port is a deliberate choice (a test, a container); the default is an ephemeral port,
+  // because nothing in the app is supposed to reach a runtime by number.
+  const port = Number.isFinite(requestedPort) && requestedPort > 0 ? requestedPort : 0;
+
+  const host = new RuntimeHost({
+    runtimeId,
+    cwd,
+    agentDir,
+    appVersion,
+    startedAt,
+    stateDir,
+    log,
+  });
+  host.boot();
+
+  const server = await startRuntimeServer({
+    token,
+    transport,
+    socketPath: socketPath ?? undefined,
+    host: "127.0.0.1",
+    port,
+    sequence: () => host.events.sequence,
+    handlers: {
+      log,
+      async onHealth() {
+        host.heartbeat();
+        return host.health();
+      },
+      async onInfo() {
+        return host.info();
+      },
+      async onRpc(request, context) {
+        const params = (request.params ?? {}) as Record<string, unknown>;
+        const value = await host.call(request.method, params, { key: request.key, signal: context.signal });
+        host.heartbeat();
+        return value;
+      },
+      async onShutdown() {
+        // Answer first, stop second: the caller has to see that its request was heard.
+        setTimeout(() => { void stop("runtime.shutdown request", 0); }, 0).unref?.();
+        return { ok: true, runtimeId, pid: process.pid };
+      },
+      onStream(subscription) {
+        return host.openStream(subscription);
+      },
+    },
+  });
+
+  const target: RuntimeEndpointTarget = server.target;
+  const record: RuntimeEndpointRecord = {
+    version: 1,
+    protocol: RUNTIME_PROTOCOL_VERSION,
+    runtimeId,
+    pid: process.pid,
+    key,
+    cwd,
+    transport,
+    // Both families of address are declared on every record, so a reader never has to know which
+    // transport was chosen to parse the file. `socketPathFor` answers null for a too-long path and
+    // the TCP branch answers null for a socket it does not have.
+    socketPath: transport === "unix" ? target.socketPath ?? null : null,
+    host: transport === "tcp" ? "127.0.0.1" : null,
+    port: transport === "tcp" ? target.port : null,
+    token,
+    startedAt,
+    heartbeatAt: Date.now(),
+    appVersion,
+    nodeVersion: process.version,
+    logPath: process.env.PI_RUNTIME_LOG ?? "",
+  };
+  writeRuntimeEndpoint(record);
+  process.env.PI_RUNTIME_ENDPOINT_FILE = endpointPathFor(key);
+
+  const heartbeat = setInterval(() => {
+    host.heartbeat();
+    host.refreshState();
+    try {
+      writeRuntimeEndpoint({ ...record, heartbeatAt: Date.now() });
+    } catch (error) {
+      log(`the endpoint record could not be refreshed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+  heartbeat.unref?.();
+
+  // The one line the supervisor waits for, and the one line that proves a web restart did not
+  // move this process: it names the pid, the id, the transport, and the sequence it is starting at.
+  log(
+    `Ready pid=${process.pid} runtimeId=${runtimeId} protocol=${RUNTIME_PROTOCOL_VERSION} `
+    + `transport=${transport}${transport === "unix" ? ` socket=${target.socketPath}` : ` port=${target.port}`} `
+    + `sessions=${host.health().sessions} seq=${host.events.sequence}`,
+  );
+
+  let stopping = false;
+  const stop = async (reason: string, code: number): Promise<void> => {
+    if (stopping) return;
+    stopping = true;
+    clearInterval(heartbeat);
+    const deadline = setTimeout(() => {
+      log(`the graceful stop (${reason}) passed its deadline; exiting.`);
+      process.exit(code);
+    }, 20_000);
+    deadline.unref?.();
+    try {
+      await host.shutdown(reason);
+    } catch (error) {
+      log(`shutdown reported: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    removeRuntimeEndpointForRecord(key, record);
+    await server.close();
+    clearTimeout(deadline);
+    log(`stopped (${reason}).`);
+    process.exit(code);
+  };
+
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+      log(`received ${signal}.`);
+      void stop(`signal ${signal}`, 0);
+    });
+  }
+  // The `/shutdown` method and the `runtime.shutdown` RPC both end the process through here, so
+  // there is one stop path: record what is running, shut the sessions down, close the listener.
+  host.onRequestStop(() => { void stop("runtime.shutdown request", 0); });
+
+  process.on("uncaughtException", (error: Error) => {
+    // A crash ends the runs this process owns; the state record is left open so the next runtime
+    // reports them as interrupted. Exiting is the only honest continuation, and the supervisor
+    // restarts a crashed runtime under a bounded policy.
+    log(`FATAL ${error.stack ?? error.message}`);
+    const crashPath = `${stateDir}/crash-${runtimeId}.log`;
+    try {
+      writeFileSync(crashPath, `${new Date().toISOString()} uncaughtException\n${error.stack ?? error.message}\n`, { mode: 0o600 });
+    } catch {
+      // The log line is enough; a crash report is a convenience.
+    }
+    process.exit(1);
+  });
+  process.on("unhandledRejection", (reason) => {
+    // pi's SDK, the MCP clients and the extensions all have promises that can reject late. A
+    // rejection is news, not a reason to end the agents that are running.
+    log(`unhandled rejection: ${reason instanceof Error ? reason.stack ?? reason.message : String(reason)}`);
+  });
+  process.on("exit", () => {
+    // A kill that skipped the signal handlers still leaves the socket behind; removing it is a
+    // best effort, and a stale record is cleaned by the next start.
+    try {
+      removeRuntimeEndpointForRecord(key, record);
+    } catch {
+      // The next start cleans it.
+    }
+  });
+}
+
+/** The message a launcher prints when the runtime refused to start because one is running. */
+export function alreadyRunningMessage(): string {
+  return "a Pi SDK runtime is already running for this project";
+}
+
+export type { RuntimeCallError };

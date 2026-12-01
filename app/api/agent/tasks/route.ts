@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRpcTaskSnapshots } from "@/lib/rpc-manager";
+import { getRpcTaskSnapshots } from "@/lib/runtime-client";
 
 export const dynamic = "force-dynamic";
 

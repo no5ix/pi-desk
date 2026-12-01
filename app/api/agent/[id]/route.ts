@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveSessionPath } from "@/lib/session-reader";
-import { startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
+import { startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/runtime-client";
 import { getComposerQueueVersion, getPendingComposerMessages } from "@/lib/composer-queue";
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
 import { errorMessage } from "@/lib/errors";

@@ -1,8 +1,8 @@
-import { getRunningRpcSessionIds, subscribeRunningSessions } from "@/lib/rpc-manager";
+import { getRunningRpcSessionIds, getRuntimeStatus, subscribeRuntimeStatus, subscribeRunningSessions } from "@/lib/runtime-client";
 import { getSessionListVersion } from "@/lib/session-reader";
 import { getSessionUiStateRevision, subscribeSessionUiStateChange } from "@/lib/session-ui-state";
 import { getScheduler, subscribeScheduledTaskEvents } from "@/lib/scheduled-tasks";
-import { listBackgroundTasksRunning, subscribeBackgroundTasksRunning } from "@/lib/background-tasks/running-index";
+import { listBackgroundTasksRunning, subscribeBackgroundTasksRunning } from "@/lib/background-tasks/client";
 
 /**
  * The browser's connection budget is the reason this file exists.
@@ -26,7 +26,7 @@ import { listBackgroundTasksRunning, subscribeBackgroundTasksRunning } from "@/l
  * (e2e/relay.mjs, the phone's shell) and for the shape tests that pin them.
  */
 
-export const APP_EVENT_TOPICS = ["running", "scheduled", "backgroundTasks"] as const;
+export const APP_EVENT_TOPICS = ["runtime", "running", "scheduled", "backgroundTasks"] as const;
 
 export type AppEventTopic = (typeof APP_EVENT_TOPICS)[number];
 
@@ -49,6 +49,19 @@ export interface AppEventSource {
 }
 
 export const appEventSources: Record<AppEventTopic, AppEventSource> = {
+  // The runtime connection - the process the sessions, the tool calls and the MCP children live
+  // in. A page must be able to say "reconnecting to the runtime" (the agent is still running)
+  // from "the runtime is not running" (nothing is), and the two look the same to a fetch that
+  // fails. One frame per state change, and the current state at open.
+  runtime: {
+    topic: "runtime",
+    open(send) {
+      const unsubscribe = subscribeRuntimeStatus((status) => send({ type: "runtime", ...status }));
+      send({ type: "runtime", ...getRuntimeStatus() });
+      return unsubscribe;
+    },
+  },
+
   // The sidebar's marks: which conversations are working, and the revision of the
   // sidebar's own shared state (a pin, an archive, a rename made in another window).
   running: {

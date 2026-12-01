@@ -1,0 +1,437 @@
+// The contract between the web process and the Pi SDK runtime process.
+//
+// Pi Desk runs as two operating-system processes. Next.js renders, serves, authorises and
+// proxies; the runtime owns every `AgentSession`, every running tool call, every MCP child
+// and the session event stream. This file is the whole vocabulary between them: the protocol
+// version, the method names, the frames, the error codes and the tuning numbers.
+//
+// It deliberately imports nothing - no SDK, no Next, no Node builtins - because it is loaded
+// by the web bundle, by the runtime process and by the supervisor's plain-Node scripts. A
+// dependency here is a dependency of all three.
+//
+// `RUNTIME_PROTOCOL_VERSION` is the compatibility boundary. A web process that connects to a
+// runtime built on another version refuses to run it (the UI says "protocol incompatible")
+// rather than discovering a renamed method in a broken conversation.
+
+/** The request/response protocol this web process and this runtime speak. */
+export const RUNTIME_PROTOCOL_VERSION = 1;
+
+/** Bumped with the app: a runtime built from a different build is reported, never assumed. */
+export const RUNTIME_API_SURFACE = "pi-desk-runtime/1";
+
+// ---------------------------------------------------------------------------
+// Tuning
+// ---------------------------------------------------------------------------
+
+/** The runtime answers `/health` this often with a comment, so proxies cannot idle the socket. */
+export const RUNTIME_STREAM_HEARTBEAT_MS = 15_000;
+
+/** One `/rpc` request. Long operations (a prompt's admission, MCP connect) are their own calls. */
+export const RUNTIME_REQUEST_TIMEOUT_MS = 120_000;
+
+/** `/rpc` bodies carry prompt images: 64 MB bounds a request, not a session. */
+export const RUNTIME_MAX_REQUEST_BYTES = 64 * 1024 * 1024;
+
+/** A response bigger than this is a bug (a whole transcript in an event), not a feature. */
+export const RUNTIME_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
+
+/** The web process retries a connect this often, capped, so a stopped runtime costs nothing. */
+export const RUNTIME_RECONNECT_MIN_DELAY_MS = 250;
+export const RUNTIME_RECONNECT_MAX_DELAY_MS = 5_000;
+
+/** A socket that has not answered a request in this window is treated as dead. */
+export const RUNTIME_SOCKET_IDLE_MS = 90_000;
+
+/**
+ * The replay buffer. Events are kept in memory by the runtime so a web restart, a browser
+ * reload, or a phone backgrounding its tab can be caught up on. It is bounded by both numbers,
+ * whichever comes first; past the window a `replay_gap` says so and the client re-snapshots.
+ */
+export const RUNTIME_REPLAY_MAX_EVENTS = 4_000;
+export const RUNTIME_REPLAY_MAX_BYTES = 24 * 1024 * 1024;
+
+/** Idempotency: a retried mutating request inside this window gets the first answer back. */
+export const RUNTIME_IDEMPOTENCY_RETENTION_MS = 10 * 60_000;
+export const RUNTIME_IDEMPOTENCY_MAX_KEYS = 500;
+
+/** A runtime that has not written its heartbeat file in this window is not alive. */
+export const RUNTIME_ENDPOINT_STALE_MS = 60_000;
+
+// ---------------------------------------------------------------------------
+// Methods
+// ---------------------------------------------------------------------------
+
+/**
+ * Every operation the runtime answers. The names map the app's existing behaviour - these are
+ * the calls the `/api/agent/*` routes already made in-process, not a new product API.
+ */
+export const RUNTIME_METHODS = [
+  "health",
+  "info",
+  "status",
+  "sessions.list",
+  "sessions.running",
+  "sessions.hasBusyForCwd",
+  "sessions.destroyForCwd",
+  "sessions.enforceIdleCap",
+  "tasks.snapshots",
+  "session.start",
+  "session.exists",
+  "session.chatAccess",
+  "session.state",
+  "session.command",
+  "session.setTools",
+  "session.setChatUnlock",
+  "session.rename",
+  "session.setName",
+  "session.lease",
+  "session.release",
+  "session.shutdown",
+  "session.queuedMessages",
+  "session.subscribe",
+  "session.liveRead",
+  "session.entries",
+  "session.entry",
+  "session.manager",
+  "session.autoName",
+  "session.hasEntry",
+  "session.evict",
+  "events.replay",
+  "subagent.get",
+  "subagent.steer",
+  "subagent.abort",
+  "subagent.unsettled",
+  "subagent.hasUnsettled",
+  "backgroundTasks.snapshot",
+  "backgroundTasks.detail",
+  "backgroundTasks.logs",
+  "backgroundTasks.stop",
+  "backgroundTasks.stopAll",
+  "backgroundTasks.rerun",
+  "backgroundTasks.markSeen",
+  "backgroundTasks.running",
+  "debug.sessions",
+  "debug.starting",
+  "debug.lifecycle",
+  "runtime.shutdown",
+] as const;
+
+export type RuntimeMethod = (typeof RUNTIME_METHODS)[number];
+
+/**
+ * Methods that change state, so they need an idempotency key. `session.command` is the big one:
+ * a prompt whose response is lost in a disconnect must not be sent twice.
+ */
+export const RUNTIME_MUTATING_METHODS: readonly RuntimeMethod[] = [
+  "session.start",
+  "session.command",
+  "session.setTools",
+  "session.setChatUnlock",
+  "session.rename",
+  "session.setName",
+  "session.shutdown",
+  "session.evict",
+  "subagent.steer",
+  "subagent.abort",
+  "backgroundTasks.stop",
+  "backgroundTasks.stopAll",
+  "backgroundTasks.rerun",
+  "sessions.destroyForCwd",
+  "runtime.shutdown",
+];
+
+export function isRuntimeMethod(value: unknown): value is RuntimeMethod {
+  return typeof value === "string" && (RUNTIME_METHODS as readonly string[]).includes(value);
+}
+
+export function isMutatingMethod(method: RuntimeMethod): boolean {
+  return RUNTIME_MUTATING_METHODS.includes(method);
+}
+
+// ---------------------------------------------------------------------------
+// Frames
+// ---------------------------------------------------------------------------
+
+/** One request. `key` is the idempotency key; only mutating methods use it. */
+export interface RuntimeRequest {
+  method: RuntimeMethod;
+  params?: unknown;
+  /** Client-generated, stable across retries of the same logical operation. */
+  key?: string;
+  /** The client's protocol version: the runtime refuses a client it cannot serve. */
+  protocol: number;
+}
+
+export type RuntimeErrorCode =
+  /** The runtime refused the frame itself. */
+  | "bad_request"
+  | "unknown_method"
+  | "protocol_mismatch"
+  | "unauthorized"
+  | "payload_too_large"
+  /** The session the call names is not one the runtime holds. */
+  | "session_not_found"
+  /** The web process is not connected, is reconnecting, or the runtime went away mid-call. */
+  | "runtime_unavailable"
+  | "runtime_disconnecting"
+  | "runtime_shutting_down"
+  /** The call was cancelled by the caller (a browser navigated away). */
+  | "cancelled"
+  | "timeout"
+  | "internal";
+
+export interface RuntimeErrorInfo {
+  code: RuntimeErrorCode;
+  message: string;
+  /** Carried through so a route can answer the way it always did (a missing cwd, a rejected prompt). */
+  data?: Record<string, unknown>;
+}
+
+export interface RuntimeResponse<T = unknown> {
+  ok: boolean;
+  value?: T;
+  error?: RuntimeErrorInfo;
+  protocol: number;
+  runtimeId: string;
+  /** The server's sequence position when it answered: a client that replays starts here. */
+  seq: number;
+}
+
+/** The leaf entry the runtime's session ended on, so the web stream can name a finished message. */
+export interface RuntimeLeafEntry {
+  id: string;
+  type: string;
+  role?: string;
+}
+
+/**
+ * One runtime event. `seq` is monotonic across the runtime's whole life (every session, every
+ * kind of event), which is what makes replay after a disconnect a single ordered stream.
+ */
+export interface RuntimeEventFrame {
+  seq: number;
+  runtimeId: string;
+  sessionId: string;
+  type: RuntimeEventType;
+  at: number;
+  payload: unknown;
+}
+
+/**
+ * The kinds of news the runtime publishes. One list, because the web mirror is an exhaustive
+ * switch over it: a kind the runtime sends that the client does not know is a page that never
+ * hears about something, and a kind the client handles that the runtime never sends is dead code
+ * that reads as a working feature.
+ */
+export const RUNTIME_EVENT_TYPES = [
+  /** An SDK session event, forwarded whole (its own `type` is inside `payload`). */
+  "session_event",
+  /** The set of running session ids changed. */
+  "running_changed",
+  /** The session list changed (create, rename, delete, a run's first message). */
+  "sessions_changed",
+  /** A session was created, destroyed, or its identity changed. */
+  "session_lifecycle",
+  /** Background-task counts changed. */
+  "background_tasks_changed",
+  /**
+   * The extension's registry changed (one coalesced frame per 100 ms: counts and a revision, an
+   * invalidation and not data), or a bridge joined and left. The task card re-reads its snapshot on
+   * this; the payload is the extension's own change frame.
+   */
+  "background_tasks_registry",
+  /** The replay window no longer reaches the sequence the client asked for. */
+  "replay_gap",
+  /** The runtime is shutting down; the client should stop and say so. */
+  "runtime_shutdown",
+] as const;
+
+export type RuntimeEventType = (typeof RUNTIME_EVENT_TYPES)[number];
+
+/**
+ * The event a web session proxy delivers when the runtime's replay window no longer reaches it.
+ *
+ * A browser stream that closes on this is the repair: the page re-snapshots from the routes, which
+ * is honest, instead of appending a timeline with a hole in it. It is an event and not an exception
+ * because the stream's contract is events, and its cleanup path is the one that releases the
+ * session's listener and idle lease.
+ */
+export const RUNTIME_REPLAY_GAP_EVENT = "pi_web_runtime_replay_gap";
+
+export interface RuntimeSessionSnapshot {
+  sessionId: string;
+  sessionFile: string | null;
+  cwd: string;
+  alive: boolean;
+  running: boolean;
+  awaitingInput: boolean;
+  isStreaming: boolean;
+  /** The streaming message at subscribe time: the snapshot the live stream continues from. */
+  streamingMessage?: unknown;
+  leaf?: RuntimeLeafEntry | null;
+  /** Extension dialogs the session still holds, so a reconnecting page restores its dialog. */
+  pendingExtensionUiIds?: string[];
+}
+
+export interface RuntimeStatus {
+  runtimeId: string;
+  pid: number;
+  /** The runtime's own executable start, so a supervisor can prove it did not restart. */
+  startedAt: number;
+  uptimeMs: number;
+  protocol: number;
+  version: string;
+  apiSurface: string;
+  nodeVersion: string;
+  cwd: string;
+  agentDir: string;
+  health: "ok" | "degraded" | "shutting-down";
+  sessions: { total: number; alive: number; running: number; awaitingInput: number };
+  toolCalls: number;
+  mcpProcesses: number;
+  connections: { streams: number; rpc: number };
+  /**
+   * The session lifecycle limits the runtime applies. The memory valve and the debug panel read
+   * these here rather than importing the constants from the session module: the process that holds
+   * the sessions is the process whose limits mean anything, and the web process must not load that
+   * module at all.
+   */
+  limits: { sessionIdleTimeoutMs: number; idleCapBytes: number };
+  lastHeartbeatAt: number;
+  reconnects: number;
+  seq: number;
+  replay: { oldestSeq: number; events: number; bytes: number };
+  memory: { rss: number; heapUsed: number; heapTotal: number; external: number; arrayBuffers: number };
+  interrupted: RuntimeInterruptedSession[];
+}
+
+/**
+ * A run the runtime knows was interrupted (its process ended, its session was destroyed while
+ * running). Reported, never repaired: an interrupted tool call is never shown as completed.
+ */
+export interface RuntimeInterruptedSession {
+  sessionId: string;
+  sessionFile: string | null;
+  cwd: string;
+  reason: "runtime_shutdown" | "runtime_gone" | "session_destroyed";
+  at: number;
+  /** The last phase the runtime saw, verbatim. */
+  phase: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Endpoint discovery
+// ---------------------------------------------------------------------------
+
+/** How a client reaches a runtime. A Unix socket is the default: it is local by construction. */
+export type RuntimeTransportKind = "unix" | "tcp";
+
+/**
+ * The record written to `runtime/endpoint-<key>.json` (mode 0600) and read by the web process.
+ * It names a specific running process: `runtimeId` and `pid` are how a client proves it reconnected
+ * to the same runtime it knew, and how a stale file left by a dead process is recognised.
+ */
+export interface RuntimeEndpointRecord {
+  version: 1;
+  protocol: number;
+  runtimeId: string;
+  pid: number;
+  /** The instance key: the project root this runtime belongs to. */
+  key: string;
+  cwd: string;
+  transport: RuntimeTransportKind;
+  /**
+   * Both address families are written on every record, so a reader never has to know which
+   * transport was chosen to parse the file. The one that does not apply is written as null.
+   */
+  socketPath?: string | null;
+  host?: string | null;
+  port?: number | null;
+  /** The shared secret every request must carry. The file is 0600; the socket is 0600. */
+  token: string;
+  startedAt: number;
+  /** Refreshed on every heartbeat, so a stale file is detectable without a connect. */
+  heartbeatAt: number;
+  appVersion: string;
+  nodeVersion: string;
+  logPath: string;
+}
+
+export interface RuntimeHealth {
+  ok: boolean;
+  runtimeId: string;
+  protocol: number;
+  pid: number;
+  uptimeMs: number;
+  version: string;
+  seq: number;
+  sessions: number;
+  running: number;
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers shared by both sides
+// ---------------------------------------------------------------------------
+
+export function runtimeError(code: RuntimeErrorCode, message: string, data?: Record<string, unknown>): RuntimeErrorInfo {
+  return data ? { code, message, data } : { code, message };
+}
+
+/** Turn an arbitrary value into JSON the wire can carry: no functions, no cycles, no undefined. */
+export function wireSafe<T>(value: T, maxDepth = 12): T {
+  const seen = new WeakSet<object>();
+  const clean = (input: unknown, depth: number): unknown => {
+    if (input === null) return null;
+    if (typeof input === "function") return undefined;
+    if (typeof input !== "object") {
+      if (typeof input === "bigint") return input.toString();
+      if (typeof input === "number" && !Number.isFinite(input)) return null;
+      return input;
+    }
+    if (depth > maxDepth) return "[max depth]";
+    if (seen.has(input as object)) return "[circular]";
+    seen.add(input as object);
+    if (Array.isArray(input)) return input.map((item) => clean(item, depth + 1) ?? null);
+    if (input instanceof Date) return input.toISOString();
+    if (input instanceof Error) {
+      const plain: Record<string, unknown> = { name: input.name, message: input.message };
+      for (const [key, value] of Object.entries(input)) {
+        const cleaned = clean(value, depth + 1);
+        if (cleaned !== undefined) plain[key] = cleaned;
+      }
+      return plain;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+      const cleaned = clean(value, depth + 1);
+      if (cleaned !== undefined) out[key] = cleaned;
+    }
+    return out;
+  };
+  return clean(value, 0) as T;
+}
+
+export function isRuntimeEventFrame(value: unknown): value is RuntimeEventFrame {
+  if (typeof value !== "object" || value === null) return false;
+  const frame = value as Partial<RuntimeEventFrame>;
+  return typeof frame.seq === "number"
+    && typeof frame.runtimeId === "string"
+    && typeof frame.sessionId === "string"
+    && typeof frame.type === "string";
+}
+
+/** Parse one SSE frame body into an event frame, tolerating the comment and heartbeat lines. */
+export function parseRuntimeEventFrame(data: string): RuntimeEventFrame | null {
+  if (!data || data.startsWith(":")) return null;
+  try {
+    const parsed = JSON.parse(data) as unknown;
+    return isRuntimeEventFrame(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The SSE text of one frame: `id:` carries the sequence, so a browser's `Last-Event-ID` works. */
+export function encodeRuntimeEventFrame(frame: RuntimeEventFrame): string {
+  return `id: ${frame.seq}\ndata: ${JSON.stringify(frame)}\n\n`;
+}

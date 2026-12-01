@@ -1,4 +1,4 @@
-import { listBackgroundTasksRunning, subscribeBackgroundTasksRunning } from "@/lib/background-tasks/running-index";
+import { listBackgroundTasksRunning, subscribeBackgroundTasksRunning } from "@/lib/background-tasks/client";
 
 export const dynamic = "force-dynamic";
 

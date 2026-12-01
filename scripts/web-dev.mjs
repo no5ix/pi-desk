@@ -3,6 +3,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { ensureRuntime, runtimeLogPath } from "../bin/runtime.mjs";
+
 const require = createRequire(import.meta.url);
 const { getHelpText, parseLaunchOptions } = require("../bin/pi-web-options.js");
 const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
@@ -71,6 +73,24 @@ console.log(
   + ` · Next output: ${env.PI_WEB_DEV_DIST_DIR}`
   + " · -p / --port / PI_WEB_PORT override",
 );
+
+// The Pi SDK runtime is started here and lives outside this process tree: `npm run web` is the
+// web UI, and the runtime is the agent. A runtime already running for this checkout is adopted, so
+// `npm run web` after `npm run dev:runtime` shares it, and stopping this terminal never stops it.
+if (!scriptArgs.includes("--no-runtime")) {
+  const cwd = process.env.PI_RUNTIME_CWD ?? pkgDir;
+  try {
+    const runtime = await ensureRuntime({ cwd });
+    console.log(
+      `[pi-web] Pi SDK runtime: ${runtime.adopted ? "adopted" : "started"}`
+      + ` (pid ${String(runtime.record.pid)}, ${runtime.record.transport})`
+      + ` · log ${runtimeLogPath(cwd)}`,
+    );
+  } catch (error) {
+    console.error(`[pi-web] the Pi SDK runtime did not start: ${error instanceof Error ? error.message : String(error)}`);
+    console.error("[pi-web] sessions cannot be created until it does · retry with: npm run dev:runtime");
+  }
+}
 
 function startNext() {
   return spawn(

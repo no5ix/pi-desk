@@ -1983,6 +1983,21 @@ export class AgentSessionWrapper {
   }
 
   /**
+   * The ids of the extension dialogs this session still holds open (select / confirm / input /
+   * editor / custom). The Pi SDK runtime process publishes them to a client that opens an event
+   * stream, because `onEvent()` replays exactly these events to a new listener for the same
+   * reason: a page that reconnects has to be able to answer the dialog it was answering.
+   */
+  pendingExtensionUiRequestIds(): string[] {
+    const ids: string[] = [];
+    for (const event of this.pendingUiRequests.values()) {
+      const id = (event as { id?: unknown }).id;
+      if (typeof id === "string") ids.push(id);
+    }
+    return ids;
+  }
+
+  /**
    * This wrapper as a candidate for the idle-session cap (lib/idle-session-cap.ts),
    * or null while anything still needs it loaded: a run (isRunning()), an SSE
    * listener, a pending extension dialog, queued composer messages, an extension
@@ -3636,6 +3651,17 @@ function registerRpcWrapper(wrapper: AgentSessionWrapper): void {
   }
   recordSessionStart(sessionId);
   registry.set(sessionId, wrapper);
+  // The Pi SDK runtime process owns the registry and watches every wrapper's events (its event
+  // sequence and replay buffer, the running feed, the streams it serves). It cannot poll for a
+  // session that a start created, and must not poll for one that closed, so registration is the
+  // hook: subscribe on register, release on destroy.
+  for (const listener of [...registeredSessionListeners()]) {
+    try {
+      listener(wrapper);
+    } catch {
+      // A watcher is a forwarder; a broken one must not stop a session from starting.
+    }
+  }
   wrapper.onUnwatched(scheduleIdleSessionCap);
   wrapper.start();
   if (!wrapper.isChatOnly()) wrapper.beginExtensionBinding();
@@ -4103,6 +4129,49 @@ declare global {
 function getRunningListeners(): Set<(ids: string[]) => void> {
   if (!globalThis.__piRunningListeners) globalThis.__piRunningListeners = new Set();
   return globalThis.__piRunningListeners;
+}
+
+/**
+ * Watch the registry's lifetime, for the process that owns it (the Pi SDK runtime).
+ *
+ * The runtime process cannot infer a session from a request, because the web process's requests
+ * are not what creates one: a scheduled task, a subagent, a background task and an extension
+ * command all start sessions with no browser in the loop. Registration is the only moment that
+ * sees all of them, so the runtime's event log, running feed and per-session stream subscription
+ * are attached here and released when the wrapper destroys itself.
+ */
+const SESSION_REGISTERED_LISTENERS_KEY = Symbol.for("pi-web:session-registered-listeners");
+
+function registeredSessionListeners(): Set<(wrapper: AgentSessionWrapper) => void> {
+  const store = globalThis as unknown as Record<symbol, Set<(wrapper: AgentSessionWrapper) => void> | undefined>;
+  return store[SESSION_REGISTERED_LISTENERS_KEY] ??= new Set();
+}
+
+export function onRpcSessionRegistered(listener: (wrapper: AgentSessionWrapper) => void): () => void {
+  registeredSessionListeners().add(listener);
+  return () => { registeredSessionListeners().delete(listener); };
+}
+
+/** Every wrapper the registry currently holds, including one that is closing. */
+export function listRpcSessionWrappers(): AgentSessionWrapper[] {
+  return [...getRegistry().values()];
+}
+
+/**
+ * Graceful runtime shutdown: ask every wrapper to shut down and report which of them were
+ * running. The callers report those as interrupted - never as completed - and the answer is the
+ * same list a client sees after a restart, so an interrupted tool call is never replayed.
+ */
+export async function shutdownAllRpcSessions(deadlineMs = 15_000): Promise<{ running: string[]; closed: string[] }> {
+  const wrappers = [...getRegistry().values()];
+  const running = wrappers.filter((wrapper) => wrapper.isRunning()).map((wrapper) => wrapper.sessionId);
+  const shutting = Promise.allSettled(wrappers.map((wrapper) => wrapper.shutdown()));
+  const deadline = new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, deadlineMs);
+    timer.unref?.();
+  });
+  await Promise.race([shutting, deadline]);
+  return { running, closed: wrappers.map((wrapper) => wrapper.sessionId) };
 }
 
 export function subscribeRunningSessions(listener: (ids: string[]) => void): () => void {

@@ -1,0 +1,1040 @@
+// The Pi SDK runtime process's manager: the only owner of `AgentSession` instances.
+//
+// Everything that used to run inside the Next.js server runs here: `lib/rpc-manager.ts` builds
+// the sessions, the SDK services, the extensions, the MCP hosts and their child processes; the
+// composer queue, the subagent runtime, the background-task bridges and the run-completion
+// announcements all live in this process now. The web process is a client: it asks for an
+// operation, receives JSON, and subscribes to events.
+//
+// Three ownership rules make the process boundary mean something:
+//
+//   1. **The registry is here and nowhere else.** No session, no tool call, no MCP child is
+//      reachable from the web process. The web bundle does not import `lib/rpc-manager.ts` at
+//      all, so there is no second registry to drift out of sync.
+//   2. **A web-client disconnect is not a cancellation.** Streams and requests are connections;
+//      an agent is stopped only by the explicit `abort` command. A disconnect ends a subscription
+//      and the events keep being recorded (runtime/events.ts) for the client to catch up on.
+//   3. **A run's outcome is recorded, never inferred.** What was running when this process ends
+//      is written to `runtime-state.json` and reported as `interrupted` to the next process. The
+//      app never shows an interrupted tool call as completed and never replays one.
+//
+// The methods are the app's existing operations, named by what the routes already did; this is
+// a process boundary, not a new product API.
+
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { memoryUsage, hrtime } from "node:process";
+
+import {
+  IDLE_SESSION_CAP_BYTES,
+  SESSION_IDLE_TIMEOUT_MS,
+  abortSubagent,
+  destroyRpcSessionsForCwd,
+  enforceIdleSessionCap,
+  getAwaitingInputRpcSessionIds,
+  getCompletionNotificationSuppressedRpcSessionIds,
+  getLiveRpcSession,
+  getRpcSession,
+  getRpcSessionDebugSnapshots,
+  getRpcSessionInfos,
+  getRpcSessionLifecycle,
+  getRpcStartingSessionIds,
+  getRpcTaskSnapshots,
+  getRunningRpcSessionIds,
+  getSubagentRun,
+  hasBusyRpcSessionForCwd,
+  listRpcSessionWrappers,
+  onRpcSessionRegistered,
+  renameRpcSession,
+  setRpcChatUnlock,
+  setRpcSessionTools,
+  shutdownAllRpcSessions,
+  startRpcSession,
+  steerSubagent,
+  subscribeRunningSessions,
+  withSubagentDisplayStatus,
+  type AgentSessionWrapper,
+  type RpcSessionStartOptions,
+} from "../lib/rpc-manager.ts";
+import { getComposerQueueVersion, getPendingComposerMessages } from "../lib/composer-queue.ts";
+import { generateSessionTitle } from "../lib/session-title.ts";
+import { getSessionIdsWithUnsettledSubagentRuns, hasUnsettledSubagentRun } from "../lib/subagent-runtime.ts";
+import {
+  readBackgroundTasksSnapshot,
+  readBackgroundTaskDetail,
+  readBackgroundTaskLogs,
+  runBackgroundTasksAction,
+  subscribeBackgroundTasksChanges,
+  type BackgroundTasksChange,
+} from "../lib/background-tasks/service.ts";
+import {
+  listBackgroundTasksRunning,
+  subscribeBackgroundTasksRunning,
+} from "../lib/background-tasks/running-index.ts";
+import { resolveSessionPath } from "../lib/session-reader.ts";
+import { appendSessionInfoToPath } from "../lib/session-rename.ts";
+import { isChatFolderPath, isChatWorkspacePath } from "../lib/chat-workspace.ts";
+import {
+  RUNTIME_API_SURFACE,
+  RUNTIME_IDEMPOTENCY_MAX_KEYS,
+  RUNTIME_IDEMPOTENCY_RETENTION_MS,
+  RUNTIME_PROTOCOL_VERSION,
+  isMutatingMethod,
+  runtimeError,
+  wireSafe,
+  type RuntimeErrorInfo,
+  type RuntimeEventFrame,
+  type RuntimeInterruptedSession,
+  type RuntimeLeafEntry,
+  type RuntimeMethod,
+  type RuntimeStatus,
+} from "../lib/runtime-protocol.ts";
+import { RuntimeEventLog } from "./events.ts";
+
+export interface RuntimeHostOptions {
+  runtimeId: string;
+  /** The project root this runtime belongs to (one runtime per checkout). */
+  cwd: string;
+  agentDir: string;
+  appVersion: string;
+  startedAt: number;
+  log(line: string): void;
+  /** Where `runtime-state.json` (the crash-recovery record) lives. */
+  stateDir: string;
+}
+
+/** A command the runtime refuses, with the code the web route needs to answer with. */
+export class RuntimeCallError extends Error {
+  constructor(
+    message: string,
+    readonly info: RuntimeErrorInfo,
+  ) {
+    super(message);
+    this.name = "RuntimeCallError";
+  }
+}
+
+/**
+ * The durable record of what this runtime was doing when it last stopped.
+ *
+ * It is not a session store and not a journal of events: sessions are pi's JSONL files and the
+ * events are the runtime's replay buffer. This file answers one narrow question - *was a run
+ * interrupted?* - and answers it after the process that could ask is gone. It is written at
+ * boot, refreshed when a run starts or ends, and marked closed only by a graceful shutdown; a
+ * file with no `closedAt` is the evidence that the runtime died, and the sessions listed in it
+ * are reported as interrupted by the runtime that starts next.
+ */
+interface RuntimeStateRecord {
+  version: 1;
+  runtimeId: string;
+  pid: number;
+  startedAt: number;
+  closedAt: number | null;
+  shutdownReason: string | null;
+  updatedAt: number;
+  running: RuntimeInterruptedSession[];
+}
+
+export interface StreamSubscription {
+  sessionIds: string[];
+  since: number | null;
+  lastEventId: number | null;
+  signal: AbortSignal;
+  send(frame: RuntimeEventFrame): void;
+  close(reason?: string): void;
+}
+
+export class RuntimeHost {
+  readonly events: RuntimeEventLog;
+  private readonly options: RuntimeHostOptions;
+  /** sessionId -> release, for the wrapper subscriptions this host keeps for the event log. */
+  private watched = new Map<string, () => void>();
+  /** Idempotency: one key per mutating request, one answer per key. */
+  private idempotency = new Map<string, { at: number; value: unknown; method: RuntimeMethod }>();
+  private openStreams = 0;
+  private openRpc = 0;
+  private shuttingDown = false;
+  private shutdownReason: string | null = null;
+  private lastHeartbeatAt = Date.now();
+  private statePath: string;
+  private stateRecord: RuntimeStateRecord;
+  /** Sessions the *previous* runtime process left behind, for the UI to name. */
+  private interruptedFromPreviousRun: RuntimeInterruptedSession[] = [];
+  private unregisterWatcher: (() => void) | null = null;
+  private runningFeedRelease: (() => void) | null = null;
+  /** Set by the process entry: end the process, through the one stop path. */
+  private stopRequest: (() => void) | null = null;
+
+  constructor(options: RuntimeHostOptions) {
+    this.options = options;
+    this.events = new RuntimeEventLog(options.runtimeId);
+    this.statePath = join(options.stateDir, "runtime-state.json");
+    this.stateRecord = {
+      version: 1,
+      runtimeId: options.runtimeId,
+      pid: process.pid,
+      startedAt: options.startedAt,
+      closedAt: null,
+      shutdownReason: null,
+      updatedAt: Date.now(),
+      running: [],
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Lifecycle
+  // -------------------------------------------------------------------------
+
+  /**
+   * Read the previous boot's record before anything runs: a file with no `closedAt` is the proof
+   * that the last runtime process died with runs in it. Writing the fresh record happens here,
+   * not later, so a crash two seconds after boot still leaves an honest record.
+   */
+  boot(): void {
+    mkdirSync(this.options.stateDir, { recursive: true, mode: 0o700 });
+    const previous = this.readStateRecord();
+    if (previous && previous.runtimeId !== this.options.runtimeId && previous.closedAt === null) {
+      this.interruptedFromPreviousRun = previous.running.map((session) => ({
+        ...session,
+        reason: "runtime_gone" as const,
+        at: previous.updatedAt,
+      }));
+      if (this.interruptedFromPreviousRun.length > 0) {
+        this.options.log(
+          `the previous runtime (${previous.runtimeId}, pid ${previous.pid}) did not shut down: `
+          + `${this.interruptedFromPreviousRun.length} run(s) are reported as interrupted `
+          + `(${this.interruptedFromPreviousRun.map((s) => s.sessionId).join(", ")}).`,
+        );
+      }
+    }
+    this.writeState();
+    // Watch every wrapper the registry creates, from now on, and any that a previous boot left
+    // in the registry (impossible in a fresh process, normal after a hot reload of this file).
+    this.unregisterWatcher = onRpcSessionRegistered((wrapper) => this.watch(wrapper));
+    for (const wrapper of listRpcSessionWrappers()) this.watch(wrapper);
+    // The running set is the sidebar's spinner and the composer's stop control: it is a runtime
+    // fact, so the runtime is the one that says when it changed.
+    this.runningFeedRelease = subscribeRunningSessions(() => {
+      this.events.publish("*", "running_changed", {
+        runningSessionIds: getRunningRpcSessionIds(),
+        awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
+        completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
+      });
+    });
+    subscribeBackgroundTasksRunning((map) => {
+      this.events.publish("*", "background_tasks_changed", { sessions: map });
+    });
+  }
+
+  /** Graceful shutdown: record what is running, shut the sessions down, end the streams. */
+  async shutdown(reason: string): Promise<void> {
+    if (this.shuttingDown) return;
+    this.shuttingDown = true;
+    this.shutdownReason = reason;
+    const running = this.runningSessions();
+    this.stateRecord.running = running;
+    this.stateRecord.updatedAt = Date.now();
+    const summary = running.length
+      ? `${running.length} run(s) were active: ${running.map((s) => s.sessionId).join(", ")}`
+      : "no run was active";
+    this.options.log(`shutting down (${reason}); ${summary}`);
+    this.events.publish("*", "runtime_shutdown", { reason, interrupted: running.map((s) => s.sessionId) });
+    const { running: ended } = await shutdownAllRpcSessions(15_000);
+    this.stateRecord.closedAt = Date.now();
+    this.stateRecord.shutdownReason = reason;
+    this.stateRecord.running = ended.map((sessionId) => ({
+      sessionId,
+      sessionFile: null,
+      cwd: this.options.cwd,
+      reason: "runtime_shutdown",
+      at: Date.now(),
+      phase: null,
+    }));
+    this.stateRecord.updatedAt = Date.now();
+    this.writeState();
+    this.releaseWatchers();
+    this.options.log("every session is shut down; the event log is closed.");
+  }
+
+  get isShuttingDown(): boolean {
+    return this.shuttingDown;
+  }
+
+  /**
+   * Who ends the process. The manager owns the sessions and the event log; the entry owns the
+   * listener, the endpoint record and the exit. A `runtime.shutdown` call therefore asks the
+   * process to stop, and the process performs the whole stop - so the state record, the endpoint
+   * removal and the socket close happen on every path, not only on a signal.
+   */
+  onRequestStop(stop: () => void): void {
+    this.stopRequest = stop;
+  }
+
+  private releaseWatchers(): void {
+    for (const release of this.watched.values()) {
+      try { release(); } catch { /* the wrapper is gone */ }
+    }
+    this.watched.clear();
+    this.unregisterWatcher?.();
+    this.unregisterWatcher = null;
+    this.runningFeedRelease?.();
+    this.runningFeedRelease = null;
+  }
+
+  private watch(wrapper: AgentSessionWrapper): void {
+    const sessionId = wrapper.sessionId;
+    if (this.watched.has(sessionId)) return;
+    const gated: { event: unknown; leafBefore: RuntimeLeafEntry | null; role: string | null }[] = [];
+    let gateQueued = false;
+    const toLeaf = (leaf: { id: string; type: string; role?: string } | null): RuntimeLeafEntry | null =>
+      (leaf ? { id: leaf.id, type: leaf.type, role: leaf.role } : null);
+    const flush = () => {
+      gateQueued = false;
+      if (this.watched.get(sessionId) === undefined) {
+        gated.length = 0;
+        return;
+      }
+      // One microtask late is when the SDK has appended the finished message, so this is the
+      // moment its entry id is knowable. The web process needs that id with the event: it builds
+      // the deferred thinking/media projection from it, and a page that has to ask for the entry
+      // it was just handed is the regression the in-process code was written against.
+      const leafNow = toLeaf(wrapper.leafEntry?.() ?? null);
+      for (const item of gated.splice(0)) {
+        const entry = leafNow
+          && leafNow.id !== item.leafBefore?.id
+          && leafNow.type === "message"
+          && leafNow.role === item.role
+          ? leafNow
+          : null;
+        this.events.publish(sessionId, "session_event", {
+          event: item.event,
+          leaf: item.leafBefore,
+          ...(entry ? { leafAfter: entry } : {}),
+          isStreaming: wrapper.isStreaming === true,
+        });
+      }
+    };
+    const unsubscribe = wrapper.onEvent((event) => {
+      const leafBefore = toLeaf(wrapper.leafEntry?.() ?? null);
+      const message = (event as { message?: { role?: unknown } })?.message;
+      const role = typeof message?.role === "string" && message.role !== "system" ? message.role : null;
+      gated.push({ event, leafBefore, role: event.type === "message_end" ? role : null });
+      if (!gateQueued) {
+        gateQueued = true;
+        queueMicrotask(flush);
+      }
+    });
+    this.watched.set(sessionId, unsubscribe);
+    this.events.publish(sessionId, "session_lifecycle", {
+      kind: "registered",
+      sessionId,
+      sessionFile: wrapper.sessionFile ?? null,
+      cwd: wrapper.cwd,
+    });
+    const release = () => {
+      if (!this.watched.delete(sessionId)) return;
+      try { unsubscribe(); } catch { /* already released */ }
+      this.events.publish(sessionId, "session_lifecycle", { kind: "destroyed", sessionId });
+    };
+    wrapper.onDestroy(release);
+    // A wrapper that is already closing has no destroy left to fire.
+    if (!wrapper.isAlive()) release();
+  }
+
+  // -------------------------------------------------------------------------
+  // Health, identity, status
+  // -------------------------------------------------------------------------
+
+  health() {
+    return {
+      ok: !this.shuttingDown,
+      runtimeId: this.options.runtimeId,
+      protocol: RUNTIME_PROTOCOL_VERSION,
+      pid: process.pid,
+      uptimeMs: Date.now() - this.options.startedAt,
+      version: this.options.appVersion,
+      seq: this.events.sequence,
+      sessions: listRpcSessionWrappers().filter((w) => w.isAlive()).length,
+      running: getRunningRpcSessionIds().length,
+    };
+  }
+
+  info() {
+    return {
+      runtimeId: this.options.runtimeId,
+      protocol: RUNTIME_PROTOCOL_VERSION,
+      apiSurface: RUNTIME_API_SURFACE,
+      version: this.options.appVersion,
+      pid: process.pid,
+      ppid: process.ppid,
+      startedAt: this.options.startedAt,
+      cwd: this.options.cwd,
+      agentDir: this.options.agentDir,
+      nodeVersion: process.version,
+      platform: process.platform,
+      methods: RUNTIME_METHOD_LIST,
+      shuttingDown: this.shuttingDown,
+    };
+  }
+
+  status(): RuntimeStatus {
+    const debug = getRpcSessionDebugSnapshots();
+    const sessions = getRpcSessionInfos();
+    const toolCalls = debug.reduce((total, entry) => total + (entry.snapshot?.run?.runningTools ?? 0), 0);
+    const mcpServers = listRpcSessionWrappers()
+      .flatMap((wrapper) => wrapper.getMcpDebugSnapshot?.()?.servers ?? []);
+    const mcpProcesses = mcpServers.filter((server) => !server.released
+      && (server.state === "connected" || server.state === "connecting" || server.state === "starting")).length;
+    const usage = memoryUsage();
+    const window = this.events.window;
+    return {
+      runtimeId: this.options.runtimeId,
+      pid: process.pid,
+      startedAt: this.options.startedAt,
+      uptimeMs: Date.now() - this.options.startedAt,
+      protocol: RUNTIME_PROTOCOL_VERSION,
+      version: this.options.appVersion,
+      apiSurface: RUNTIME_API_SURFACE,
+      nodeVersion: process.version,
+      cwd: this.options.cwd,
+      agentDir: this.options.agentDir,
+      health: this.shuttingDown ? "shutting-down" : "ok",
+      sessions: {
+        total: sessions.length,
+        alive: listRpcSessionWrappers().filter((w) => w.isAlive()).length,
+        running: getRunningRpcSessionIds().length,
+        awaitingInput: getAwaitingInputRpcSessionIds().length,
+      },
+      toolCalls,
+      mcpProcesses,
+      connections: { streams: this.openStreams, rpc: this.openRpc },
+      // The limits the panel and the memory valve read: this process applies them, so this process reports them.
+      limits: { sessionIdleTimeoutMs: SESSION_IDLE_TIMEOUT_MS, idleCapBytes: IDLE_SESSION_CAP_BYTES },
+      lastHeartbeatAt: this.lastHeartbeatAt,
+      reconnects: 0,
+      seq: this.events.sequence,
+      replay: { oldestSeq: window.oldestSeq, events: window.events, bytes: window.bytes },
+      memory: {
+        rss: process.memoryUsage.rss(),
+        heapUsed: usage.heapUsed,
+        heapTotal: usage.heapTotal,
+        external: usage.external,
+        arrayBuffers: usage.arrayBuffers ?? 0,
+      },
+      interrupted: [...this.interruptedFromPreviousRun, ...this.interruptedNow()],
+    } satisfies RuntimeStatus;
+  }
+
+  /**
+   * The runs this runtime is supervising right now, for its own report.
+   *
+   * Not in the shared status shape, and read by the integration test: naming the runs that were
+   * active is how "a web restart did not take them down" is checked, not asserted.
+   */
+  interruptedRunRecord(): { count: number; sessionIds: string[] } {
+    return { count: this.stateRecord.running.length, sessionIds: this.stateRecord.running.map((run) => run.sessionId) };
+  }
+
+  heartbeat(): void {
+    this.lastHeartbeatAt = Date.now();
+  }
+
+  // -------------------------------------------------------------------------
+  // Events
+  // -------------------------------------------------------------------------
+
+  /**
+   * Serve one `/stream`. The client's sequence is honoured from either query parameter, replay
+   * comes first (in order), and live frames follow. The subscription is released when the client
+   * disconnects; the runtime keeps running and keeps recording.
+   */
+  openStream(subscription: StreamSubscription): () => void {
+    this.openStreams += 1;
+    const since = subscription.lastEventId ?? subscription.since;
+    let liveOnly = false;
+    const queue: RuntimeEventFrame[] = [];
+    const flush = () => {
+      for (const frame of queue.splice(0)) subscription.send(frame);
+    };
+    const sendFrame = (frame: RuntimeEventFrame) => {
+      if (subscription.signal.aborted) return;
+      if (frame.seq <= (since ?? 0)) return;
+      subscription.send(frame);
+    };
+    // A per-conversation background-task feed exists only while a stream is asking for that
+    // conversation: the extension's change listener is attached to its activation, and an
+    // unwatched conversation should not have a listener of ours on it.
+    for (const sessionId of subscription.sessionIds) this.addBackgroundTaskFeed(sessionId);
+    const releaseLive = this.events.subscribe((frame) => {
+      if (liveOnly) {
+        sendFrame(frame);
+        return;
+      }
+      // Replaying: a live event that arrives mid-replay is queued, so the order on the wire is
+      // the order the runtime produced, and the replay's last sequence is the live start.
+      queue.push(frame);
+    }, subscription.sessionIds.length ? { sessionIds: subscription.sessionIds } : undefined);
+
+    const replayed = typeof since === "number" && Number.isFinite(since) ? this.events.replay(since, subscription.sessionIds) : [];
+    for (const frame of replayed) subscription.send(frame);
+    liveOnly = true;
+    flush();
+
+    const release = () => {
+      releaseLive();
+      for (const sessionId of subscription.sessionIds) this.removeBackgroundTaskFeed(sessionId);
+      this.openStreams = Math.max(0, this.openStreams - 1);
+    };
+    subscription.signal.addEventListener("abort", release, { once: true });
+    return release;
+  }
+
+
+  /** One host-client lease per conversation, with the reference count of the streams that asked. */
+  private backgroundTaskFeeds = new Map<string, { release: () => void; refs: number }>();
+
+  private addBackgroundTaskFeed(sessionId: string): void {
+    const existing = this.backgroundTaskFeeds.get(sessionId);
+    if (existing) {
+      existing.refs += 1;
+      return;
+    }
+    const release = subscribeBackgroundTasksChanges(sessionId, (change) => {
+      this.events.publish(change.sessionId, "background_tasks_changed", change);
+    });
+    this.backgroundTaskFeeds.set(sessionId, { release, refs: 1 });
+  }
+
+  private removeBackgroundTaskFeed(sessionId: string): void {
+    const entry = this.backgroundTaskFeeds.get(sessionId);
+    if (!entry) return;
+    entry.refs -= 1;
+    if (entry.refs > 0) return;
+    this.backgroundTaskFeeds.delete(sessionId);
+    try { entry.release(); } catch { /* already released */ }
+  }
+
+  replay(since: number, sessionId: string | null) {
+    const sessionIds = sessionId ? [sessionId] : [];
+    return { frames: this.events.replay(since, sessionIds), window: this.events.window };
+  }
+
+  // -------------------------------------------------------------------------
+  // The methods
+  // -------------------------------------------------------------------------
+
+  /**
+   * One call. Mutating methods honour the idempotency key: a request the web process sent,
+   * lost in a disconnect, and retried on the new connection is answered with the *first* answer,
+   * so a prompt is never sent twice and a session is never started twice.
+   */
+  async call(method: RuntimeMethod, params: Record<string, unknown>, context: { key?: string; signal?: AbortSignal }): Promise<unknown> {
+    if (this.shuttingDown && method !== "health" && method !== "info" && method !== "status") {
+      throw new RuntimeCallError("the runtime is shutting down", runtimeError("runtime_shutting_down", "the runtime is shutting down"));
+    }
+    const key = typeof context.key === "string" && context.key.length > 0 ? context.key : null;
+    if (key && isMutatingMethod(method)) {
+      const cached = this.idempotency.get(key);
+      if (cached && Date.now() - cached.at < RUNTIME_IDEMPOTENCY_RETENTION_MS) {
+        this.options.log(`duplicate ${method} for key ${key}: the first answer is returned again.`);
+        return cached.value;
+      }
+    }
+    this.openRpc += 1;
+    try {
+      const value = wireSafe(await this.dispatch(method, params, context));
+      if (key && isMutatingMethod(method)) {
+        this.rememberIdempotency(key, method, value);
+      }
+      return value;
+    } finally {
+      this.openRpc = Math.max(0, this.openRpc - 1);
+    }
+  }
+
+  private rememberIdempotency(key: string, method: RuntimeMethod, value: unknown): void {
+    this.idempotency.set(key, { at: Date.now(), value, method });
+    if (this.idempotency.size <= RUNTIME_IDEMPOTENCY_MAX_KEYS) return;
+    // Oldest first; the window is a time bound, the count a memory bound.
+    const oldest = [...this.idempotency.entries()].sort((a, b) => a[1].at - b[1].at);
+    for (const [entryKey] of oldest.slice(0, this.idempotency.size - RUNTIME_IDEMPOTENCY_MAX_KEYS)) {
+      this.idempotency.delete(entryKey);
+    }
+  }
+
+  private async dispatch(method: RuntimeMethod, params: Record<string, unknown>, context: { key?: string; signal?: AbortSignal }): Promise<unknown> {
+    switch (method) {
+      case "health": return this.health();
+      case "info": return this.info();
+      case "status": return this.status();
+      case "events.replay": return this.replay(number(params.since, 0), params.session == null ? null : String(params.session));
+      case "runtime.shutdown": {
+        // Answer first, stop second: the caller has to see that it was heard. The process's own
+        // stop path performs the shutdown, so the record and the endpoint are handled once.
+        const reason = stringOr(params.reason, "operator request");
+        if (this.stopRequest) {
+          setTimeout(() => this.stopRequest?.(), 0).unref?.();
+        } else {
+          setTimeout(() => { void this.shutdown(reason).catch(() => undefined); }, 0).unref?.();
+        }
+        return { ok: true, reason };
+      }
+
+      case "sessions.list": {
+        const includeTransient = params.includeTransient === true;
+        return withSubagentDisplayStatus(getRpcSessionInfos({ includeTransient }));
+      }
+      case "sessions.running":
+        return {
+          runningSessionIds: getRunningRpcSessionIds(),
+          awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
+          completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
+          subagentsActiveSessionIds: getSessionIdsWithUnsettledSubagentRuns(),
+        };
+      case "sessions.hasBusyForCwd": return hasBusyRpcSessionForCwd(required(params.cwd, "cwd"));
+      case "sessions.destroyForCwd": return destroyRpcSessionsForCwd(required(params.cwd, "cwd"));
+      case "sessions.enforceIdleCap": {
+        // The memory valve for the process that owns the sessions. The web process cannot release
+        // what it does not hold, so it asks; the runtime's own sampler also runs it on its clock.
+        const limits = params.maxBytes === undefined && params.graceMs === undefined
+          ? undefined
+          : { maxBytes: number(params.maxBytes, IDLE_SESSION_CAP_BYTES), graceMs: number(params.graceMs, 0) };
+        return { released: enforceIdleSessionCap(Date.now(), limits), idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS, capBytes: IDLE_SESSION_CAP_BYTES };
+      }
+      case "tasks.snapshots": return getRpcTaskSnapshots();
+
+      case "session.start": {
+        const sessionId = required(params.sessionId, "sessionId");
+        const sessionFile = stringOr(params.sessionFile, "") ?? "";
+        const cwd = stringOrUndefined(params.cwd);
+        const options = (params.options ?? {}) as RpcSessionStartOptions;
+        const started = await startRpcSession(sessionId, sessionFile, cwd, options);
+        return {
+          ...this.snapshotOf(started.session),
+          sessionId: started.realSessionId,
+          requestedSessionId: sessionId,
+        };
+      }
+      case "session.exists": {
+        const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
+        if (!wrapper || !wrapper.isAlive()) return { alive: false, running: false, sessionFile: null, cwd: "" };
+        return {
+          alive: true,
+          running: wrapper.isRunning(),
+          awaitingInput: wrapper.isAwaitingInput(),
+          sessionFile: wrapper.sessionFile ?? null,
+          cwd: wrapper.cwd,
+        };
+      }
+      case "session.chatAccess": {
+        // The chat policy is the runtime's: it built the session's tools and loaded its
+        // extensions, so it is the only process that can say which tools a locked chat withholds.
+        // The web process asks; it does not recompute.
+        const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
+        if (!wrapper || !wrapper.isAlive()) return null;
+        const cwd = wrapper.cwd ?? "";
+        return {
+          live: true,
+          chatOnly: wrapper.isChatOnly?.() === true,
+          chatWorkspace: isChatWorkspacePath(cwd),
+          chatFolder: isChatFolderPath(cwd),
+          chatUnlocked: wrapper.isChatUnlocked?.() === true,
+          withheldToolNames: wrapper.chatWithheldToolNames?.() ?? [],
+          cwd,
+          sessionFile: wrapper.sessionFile ?? null,
+        };
+      }
+      case "session.manager": {
+        // A read-only view of the live SessionManager: the entries, the tree, the header, the
+        // leaf, the name and the model runtime, as JSON. Several routes ask for this shape, and a
+        // live manager is the only thing that can answer "what has this session appended since
+        // its last flush" - the disk file lags, and a web-side read of it loses the tail.
+        const wrapper = await this.liveSession(required(params.sessionId, "sessionId"));
+        const manager = wrapper.inner.sessionManager as unknown as {
+          getEntries(): unknown[];
+          getLeafId(): string | null;
+          getTree(): unknown;
+          getHeader(): Record<string, unknown> | null;
+          getSessionName(): string | null;
+        };
+        const entries = manager.getEntries();
+        const sessionFile = (wrapper.inner.sessionManager as unknown as { getSessionPath?(): string | null }).getSessionPath?.()
+          ?? wrapper.sessionFile
+          ?? null;
+        return {
+          entries,
+          sessionFile,
+          leafId: manager.getLeafId(),
+          tree: manager.getTree(),
+          header: manager.getHeader(),
+          sessionName: manager.getSessionName(),
+          modelRuntime: wireSafeModelRuntime(wrapper.inner.modelRuntime as Record<string, unknown> | undefined),
+          entryCount: entries.length,
+        };
+      }
+      case "session.autoName": {
+        // The title generator talks to the SDK's model runtime, so it runs where the session does.
+        // The route asks for a title and the ordinary rename path puts it on the session.
+        const wrapper = await this.liveSession(required(params.sessionId, "sessionId"));
+        if (wrapper.isRunning()) return { title: null, reason: "running" };
+        const generated = await generateSessionTitle(wrapper.inner as never);
+        if (!generated?.title) return { title: null, reason: "no_title" };
+        const filePath = wrapper.sessionFile ?? await resolveSessionPath(wrapper.sessionId);
+        const appended = filePath ? await appendSessionInfoToPath(filePath, generated.title) : false;
+        const named = await renameRpcSession(wrapper.sessionId, generated.title, () => appended);
+        return {
+          title: generated.title,
+          usage: generated.usage ?? null,
+          named,
+        };
+      }
+      case "session.state": {
+        const wrapper = await this.liveSession(required(params.sessionId, "sessionId"));
+        const state = await wrapper.send({ type: "get_state" }) as Record<string, unknown>;
+        if (params.omitSystemPrompt === true) delete state.systemPrompt;
+        return state;
+      }
+      case "session.command": {
+        const sessionId = required(params.sessionId, "sessionId");
+        const command = params.command;
+        if (typeof command !== "object" || command === null || typeof (command as { type?: unknown }).type !== "string") {
+          throw new RuntimeCallError("command.type is required", runtimeError("bad_request", "command.type is required"));
+        }
+        const wrapper = await this.liveSession(sessionId);
+        return await wrapper.send(command as Record<string, unknown>);
+      }
+      case "session.setTools": {
+        const sessionId = required(params.sessionId, "sessionId");
+        const toolNames = Array.isArray(params.toolNames) ? params.toolNames.filter((n): n is string => typeof n === "string") : undefined;
+        const filePath = stringOrUndefined(params.sessionFile) ?? (await resolveSessionPath(sessionId)) ?? undefined;
+        const changed = await setRpcSessionTools(sessionId, filePath, toolNames);
+        return { sessionId: changed.sessionId, recreated: changed.recreated };
+      }
+      case "session.setChatUnlock": {
+        const sessionId = required(params.sessionId, "sessionId");
+        const filePath = stringOrUndefined(params.sessionFile) ?? (await resolveSessionPath(sessionId)) ?? undefined;
+        const changed = await setRpcChatUnlock(sessionId, filePath, params.unlocked === true);
+        return { sessionId: changed.sessionId, recreated: changed.recreated };
+      }
+      case "session.rename": {
+        const sessionId = required(params.sessionId, "sessionId");
+        const name = stringOr(params.name, "");
+        // The live wrapper owns the name; when the session is not loaded, the runtime writes the
+        // entry to the file it resolves for that id. A name write that lands on an id-shaped path
+        // would create a file next to the sessions, so the path is resolved first.
+        const filePath = getRpcSession(sessionId)?.sessionFile ?? (await resolveSessionPath(sessionId));
+        if (!filePath) return false;
+        const appended = await appendSessionInfoToPath(filePath, name);
+        return await renameRpcSession(sessionId, name, () => appended);
+      }
+      case "session.setName": {
+        const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
+        if (!wrapper?.isAlive()) return false;
+        wrapper.inner.setSessionName(String(params.name ?? "").trim());
+        return true;
+      }
+      case "session.lease": {
+        const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
+        if (!wrapper?.isAlive()) return { alive: false, running: false, awaitingInput: false };
+        wrapper.renewIdleTimer();
+        return { alive: true, running: wrapper.isRunning(), awaitingInput: wrapper.isAwaitingInput() };
+      }
+      case "session.release": {
+        const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
+        if (!wrapper?.isAlive()) return { alive: false, released: false, running: false };
+        const released = !wrapper.hasEventListeners();
+        if (released) wrapper.releaseIdleTimer();
+        return { alive: true, released, running: wrapper.isRunning() };
+      }
+      case "session.shutdown": {
+        const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
+        if (!wrapper) return { closed: false };
+        await wrapper.shutdown();
+        return { closed: true };
+      }
+      case "session.queuedMessages": {
+        // The queue belongs to the session's wrapper, in this process.
+        const sessionId = required(params.sessionId, "sessionId");
+        return {
+          pending: getPendingComposerMessages(sessionId),
+          pendingVersion: getComposerQueueVersion(sessionId),
+        };
+      }
+      case "session.subscribe": {
+        const wrapper = await this.liveSession(required(params.sessionId, "sessionId"));
+        const leaf = wrapper.leafEntry?.() ?? null;
+        return {
+          ...this.snapshotOf(wrapper),
+          leaf: leaf ? { id: leaf.id, type: leaf.type, role: leaf.role } : null,
+          pendingExtensionUiIds: wrapper.pendingExtensionUiRequestIds(),
+          seq: this.events.sequence,
+        };
+      }
+      case "session.liveRead": {
+        const wrapper = await this.liveSession(required(params.sessionId, "sessionId"));
+        if (params.evictIfDiskAhead === true && wrapper.evictIfDiskAhead()) {
+          return { evicted: true };
+        }
+        const manager = wrapper.inner.sessionManager as unknown as {
+          getEntries(): unknown[];
+          getLeafId(): string | null;
+          getTree(): unknown;
+          getHeader(): Record<string, unknown> | null;
+          getSessionName(): string | null;
+          getSessionFile(): string | null;
+        };
+        return {
+          evicted: false,
+          source: "runtime",
+          sessionId: wrapper.inner.sessionId,
+          sessionFile: wrapper.sessionFile ?? null,
+          cwd: wrapper.cwd,
+          leafId: manager.getLeafId(),
+          sessionName: manager.getSessionName(),
+          header: manager.getHeader(),
+          tree: manager.getTree(),
+          entries: manager.getEntries(),
+        };
+      }
+      case "session.entries": {
+        const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
+        if (!wrapper?.isAlive()) return null;
+        const manager = wrapper.inner.sessionManager as unknown as { getEntries(): unknown[]; getLeafId(): string | null };
+        return { entries: manager.getEntries(), leafId: manager.getLeafId(), sessionFile: wrapper.sessionFile ?? null };
+      }
+      case "session.entry": {
+        const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
+        if (!wrapper?.isAlive()) return null;
+        const manager = wrapper.inner.sessionManager as unknown as { getEntry(id: string): unknown };
+        return { entry: manager.getEntry(required(params.entryId, "entryId")) ?? undefined };
+      }
+      case "session.hasEntry": {
+        const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
+        if (!wrapper?.isAlive()) return null;
+        const manager = wrapper.inner.sessionManager as unknown as { getEntry(id: string): unknown };
+        return { exists: Boolean(manager.getEntry(required(params.entryId, "entryId"))) };
+      }
+      case "session.evict": {
+        const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
+        if (!wrapper?.isAlive()) return false;
+        return wrapper.evictIfDiskAhead();
+      }
+
+      case "subagent.get": return getSubagentRun(required(params.sessionId, "sessionId"));
+      case "subagent.steer": return steerSubagent(required(params.sessionId, "sessionId"), string(params.message, "message"));
+      case "subagent.abort": return abortSubagent(required(params.sessionId, "sessionId"));
+      case "subagent.unsettled": return getSessionIdsWithUnsettledSubagentRuns();
+      case "subagent.hasUnsettled": return hasUnsettledSubagentRun(required(params.sessionId, "sessionId"));
+
+      case "backgroundTasks.snapshot":
+        return readBackgroundTasksSnapshot(required(params.sessionId, "sessionId"), {
+          limit: typeof params.limit === "number" ? params.limit : undefined,
+          cursors: (params.cursors ?? undefined) as Record<string, string> | undefined,
+        });
+      case "backgroundTasks.detail":
+        return readBackgroundTaskDetail(required(params.sessionId, "sessionId"), required(params.taskId, "taskId"));
+      case "backgroundTasks.logs":
+        return readBackgroundTaskLogs(required(params.sessionId, "sessionId"), required(params.taskId, "taskId"), {
+          maxBytes: typeof params.maxBytes === "number" ? params.maxBytes : undefined,
+          tail: params.tail === true,
+        });
+      case "backgroundTasks.stop":
+      case "backgroundTasks.stopAll":
+      case "backgroundTasks.rerun":
+      case "backgroundTasks.markSeen":
+        return runBackgroundTasksAction(required(params.sessionId, "sessionId"), params.payload as never);
+      case "backgroundTasks.running": return listBackgroundTasksRunning();
+
+      case "debug.sessions":
+        // The debug panel shows the sessions this process owns. `readMcp()` is a function in
+        // process; across a socket it is its answer, taken now: the panel is a snapshot of state,
+        // not a live hook, and a function that crossed a socket would be code execution.
+        return getRpcSessionDebugSnapshots().map((entry) => {
+          let mcp: unknown = null;
+          try {
+            mcp = entry.readMcp();
+          } catch {
+            mcp = null;
+          }
+          return {
+            sessionId: entry.snapshot.sessionId,
+            sessionFile: entry.sessionFile ?? null,
+            snapshot: entry.snapshot,
+            mcp,
+          };
+        });
+      case "debug.starting": return getRpcStartingSessionIds();
+      case "debug.lifecycle": return getRpcSessionLifecycle(required(params.sessionId, "sessionId"));
+      default:
+        throw new RuntimeCallError(
+          `the runtime does not answer ${String(method)}`,
+          runtimeError("unknown_method", `the runtime does not answer ${String(method)}`),
+        );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Internals
+  // -------------------------------------------------------------------------
+
+  /**
+   * The wrapper a session call needs, starting it when the session exists on disk.
+   *
+   * This is the in-process behaviour, kept exactly: the routes always started a wrapper for a
+   * session they found a file for, so a cold session answers and the runtime decides - which is
+   * the point of the boundary. `session_not_found` is typed, because the routes answer a prompt
+   * to a missing session with `prompt_rejected` and that shape is the composer's.
+   */
+  private async liveSession(sessionId: string): Promise<AgentSessionWrapper> {
+    const existing = getRpcSession(sessionId);
+    if (existing?.isAlive()) {
+      await existing.waitUntilReady().catch(() => undefined);
+      return existing;
+    }
+    const filePath = await resolveSessionPath(sessionId);
+    if (!filePath) {
+      throw new RuntimeCallError("Session not found", runtimeError("session_not_found", "Session not found", { sessionId }));
+    }
+    const started = await startRpcSession(sessionId, filePath, undefined);
+    return started.session;
+  }
+
+  private snapshotOf(wrapper: AgentSessionWrapper) {
+    return {
+      sessionId: wrapper.sessionId,
+      sessionFile: wrapper.sessionFile ?? null,
+      cwd: wrapper.cwd,
+      alive: wrapper.isAlive(),
+      running: wrapper.isRunning(),
+      awaitingInput: wrapper.isAwaitingInput(),
+      isStreaming: wrapper.isStreaming === true,
+      streamingMessage: wrapper.streamingMessage ?? undefined,
+    };
+  }
+
+  /** Every session that is working right now, as the state record and the UI name them. */
+  private runningSessions(): RuntimeInterruptedSession[] {
+    const sessions: RuntimeInterruptedSession[] = [];
+    for (const wrapper of listRpcSessionWrappers()) {
+      if (!wrapper.isRunning()) continue;
+      sessions.push({
+        sessionId: wrapper.sessionId,
+        sessionFile: wrapper.sessionFile ?? null,
+        cwd: wrapper.cwd,
+        reason: this.shuttingDown ? "runtime_shutdown" : "runtime_gone",
+        at: Date.now(),
+        phase: wrapper.getRunLiveness?.()?.phase ?? null,
+      });
+    }
+    return sessions;
+  }
+
+  /**
+   * Sessions the app must not present as finished. The previous boot's (this process read them
+   * from the state record) plus any the web process is told about while this runtime runs.
+   */
+  private interruptedNow(): RuntimeInterruptedSession[] {
+    if (!this.shuttingDown) return [];
+    return this.runningSessions();
+  }
+
+  private writeState(): void {
+    try {
+      const temp = `${this.statePath}.${process.pid}.tmp`;
+      writeFileSync(temp, `${JSON.stringify(this.stateRecord, null, 1)}\n`, { encoding: "utf8", mode: 0o600 });
+      renameSync(temp, this.statePath);
+    } catch (error) {
+      // The record is a safety net, not the server: a filesystem that refuses it costs the
+      // crash-time answer, not the process.
+      this.options.log(`could not write ${this.statePath}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private readStateRecord(): RuntimeStateRecord | null {
+    try {
+      const parsed = JSON.parse(readFileSync(this.statePath, "utf8")) as RuntimeStateRecord;
+      if (parsed?.version !== 1 || typeof parsed.runtimeId !== "string") return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Called on every request, to refresh the record's `running` list cheaply. */
+  refreshState(): void {
+    if (this.shuttingDown) return;
+    const running = this.runningSessions();
+    if (running.length === 0 && this.stateRecord.running.length === 0) return;
+    this.stateRecord.running = running;
+    this.stateRecord.updatedAt = Date.now();
+    this.writeState();
+  }
+}
+
+const RUNTIME_METHOD_LIST = [
+  "health", "info", "status", "events.replay",
+  "sessions.list", "sessions.running", "sessions.hasBusyForCwd", "sessions.destroyForCwd", "sessions.enforceIdleCap",
+  "tasks.snapshots", "session.start", "session.exists", "session.chatAccess", "session.state", "session.command", "session.setTools",
+  "session.setChatUnlock", "session.rename", "session.setName", "session.lease", "session.release", "session.shutdown",
+  "session.queuedMessages", "session.subscribe", "session.liveRead", "session.entries", "session.entry",
+  "session.manager", "session.autoName",
+  "session.hasEntry", "session.evict", "subagent.get", "subagent.steer", "subagent.abort", "subagent.unsettled",
+  "subagent.hasUnsettled", "backgroundTasks.snapshot", "backgroundTasks.detail", "backgroundTasks.logs",
+  "backgroundTasks.stop", "backgroundTasks.stopAll", "backgroundTasks.rerun", "backgroundTasks.markSeen",
+  "backgroundTasks.running", "debug.sessions", "debug.starting", "debug.lifecycle", "runtime.shutdown",
+] as const;
+
+function required(value: unknown, name: string): string {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new RuntimeCallError(`${name} is required`, runtimeError("bad_request", `${name} is required`));
+  }
+  return value;
+}
+
+function string(value: unknown, name: string): string {
+  return required(value, name);
+}
+
+function stringOr(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * The model runtime, as JSON.
+ *
+ * A page reads a session's model and thinking level with its context, and the runtime owns the
+ * model registry, whose instances carry functions (the API-key resolver, the stream factory).
+ * Copying those across a socket is what turns a read into code execution, so this names the plain
+ * fields a page shows and drops the rest - the same rule `lib/rpc-manager.ts` applies in process.
+ */
+function wireSafeModelRuntime(modelRuntime: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!modelRuntime) return undefined;
+  const model = modelRuntime.model as Record<string, unknown> | undefined;
+  const out: Record<string, unknown> = {};
+  if (model) {
+    out.model = {
+      provider: model.provider,
+      id: model.id,
+      name: model.name,
+      ...(typeof model.contextWindow === "number" ? { contextWindow: model.contextWindow } : {}),
+      ...(typeof model.maxTokens === "number" ? { maxTokens: model.maxTokens } : {}),
+      ...(Array.isArray(model.reasoningLevels) ? { reasoningLevels: model.reasoningLevels } : {}),
+    };
+  }
+  if (typeof modelRuntime.thinkingLevel === "string") out.thinkingLevel = modelRuntime.thinkingLevel;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function number(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+/** A monotonic clock reading, for measuring the runtime's own work. */
+export function monotonicMs(): number {
+  const [seconds, nanos] = hrtime();
+  return seconds * 1000 + nanos / 1e6;
+}

@@ -10,7 +10,7 @@ import { isMcpEntryRefusal, mcpEntryRefusalResponse, mcpRefusalResponse, validat
 import { invalidateModelsCache } from "@/lib/models-cache";
 import { getProjectTrustStatus, trustProject } from "@/lib/project-trust";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
-import { destroyRpcSessionsForCwd, hasBusyRpcSessionForCwd } from "@/lib/rpc-manager";
+import { destroyRpcSessionsForCwd, hasBusyRpcSessionForCwd } from "@/lib/runtime-client";
 import { errorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
@@ -77,7 +77,9 @@ export async function POST(req: Request) {
     if (!current.requiresTrust) {
       return mcpRefusalResponse(409, "trust-not-required", "This project has no resources that require trust");
     }
-    if (hasBusyRpcSessionForCwd(result.cwd)) {
+    // The runtime answers whether a session of this project is busy: it is the process that knows
+    // what is executing. Trusting a project rebuilds its MCP surface, so a busy project waits.
+    if (await hasBusyRpcSessionForCwd(result.cwd)) {
       return mcpRefusalResponse(409, "session-busy", "Wait for the active session to finish before trusting this project");
     }
 

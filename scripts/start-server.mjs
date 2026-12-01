@@ -5,6 +5,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { ensureRuntime, runtimeLogPath } from "../bin/runtime.mjs";
+
 const require = createRequire(import.meta.url);
 const { readPortArgument, stripPortArguments, resolveServerPort } = require("../bin/worktree-port.js");
 const { resolveNextBin } = require("../bin/next-launch.js");
@@ -42,6 +44,24 @@ console.log(
   + (requestedPort ? "as requested" : "first free port from 30141")
   + " · -p / --port / PI_WEB_PORT override",
 );
+
+// The Pi SDK runtime first, then Next. In production this matters the same way it does in dev:
+// a server restart (a deploy, an explicit restart, a crash under the supervisor) is not a reason
+// to stop a session that is mid-tool-call, and the runtime is the process that owns it.
+if (!args.includes("--no-runtime")) {
+  const cwd = process.env.PI_RUNTIME_CWD ?? pkgDir;
+  try {
+    const runtime = await ensureRuntime({ cwd });
+    console.log(
+      `[pi-web] Pi SDK runtime: ${runtime.adopted ? "adopted" : "started"}`
+      + ` (pid ${String(runtime.record.pid)}, ${runtime.record.transport})`
+      + ` · log ${runtimeLogPath(cwd)}`,
+    );
+  } catch (error) {
+    console.error(`[pi-web] the Pi SDK runtime did not start: ${error instanceof Error ? error.message : String(error)}`);
+    console.error("[pi-web] sessions cannot be created until it does · retry with: npm run runtime");
+  }
+}
 
 // Next's production server retires an idle keep-alive connection after five seconds, and a
 // browser happily reuses a socket the server closed at the same moment: the request is

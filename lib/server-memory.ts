@@ -20,6 +20,7 @@
 
 import { statSync } from "node:fs";
 import { getHeapStatistics } from "node:v8";
+import { getRuntimeDiagnostics, getRuntimeStatus, requestIdleSessionCapSweep } from "./runtime-client";
 import { listAgentEventStreams } from "./agent-event-stream";
 
 export interface DebugMemoryBucket {
@@ -148,20 +149,17 @@ function sumStringLengths(values: Iterable<unknown>): number {
  * session-manager.js's `fileEntries`).
  */
 function liveSessionBucket(): DebugMemoryBucket {
-  const registry = asMap((globalThis as Record<PropertyKey, unknown>).__piSessions);
-  if (!registry) return { name: "sessions.live", count: 0, bytes: 0 };
-  let bytes = 0;
-  for (const wrapper of registry.values()) {
-    const sessionFile = (wrapper as { sessionFile?: unknown })?.sessionFile;
-    if (typeof sessionFile !== "string") continue;
-    try {
-      bytes += statSync(sessionFile).size;
-    } catch {
-      // A not-yet-flushed session has no file: its entries are in the heap, and
-      // the byte figure simply counts what is on disk.
-    }
-  }
-  return { name: "sessions.live", count: registry.size, bytes };
+  // The loaded transcripts are not in this process. They live in the Pi SDK runtime, and the only
+  // honest figure the web process can show is what the runtime reports: how many sessions it holds
+  // and its own resident size, which is where those transcripts actually sit (`runtimeBucket`).
+  // Reading a registry off `globalThis` here would report zero and read as "nothing loaded" while
+  // the runtime held a dozen sessions with tool calls running.
+  const diagnostics = getRuntimeStatus().runtime;
+  return {
+    name: "sessions.live (runtime)",
+    count: diagnostics?.sessions?.total ?? 0,
+    bytes: diagnostics?.memory.rss ?? 0,
+  };
 }
 
 /** The read-only SessionManager cache: it already knows each entry's on-disk size. */
@@ -280,22 +278,15 @@ function streamBucket(): DebugMemoryBucket {
 }
 
 function mcpBucket(): DebugMemoryBucket {
-  // A registered stdio server is a child process of this one, so the count is
-  // the memory figure: it is charged outside the heap, and it is what a phone
-  // and four browser-automation servers leave running behind idle sessions.
-  const hosts = asMap((globalThis as Record<PropertyKey, unknown>).__piSessions);
-  if (!hosts) return { name: "mcp.servers", count: 0, bytes: 0 };
-  let servers = 0;
-  let hostsCount = 0;
-  for (const wrapper of hosts.values()) {
-    const getSnapshot = (wrapper as { getMcpDebugSnapshot?: () => { servers?: unknown[] } | null })?.getMcpDebugSnapshot;
-    if (typeof getSnapshot !== "function") continue;
-    const snapshot = getSnapshot.call(wrapper);
-    if (!snapshot) continue;
-    hostsCount += 1;
-    if (Array.isArray(snapshot.servers)) servers += snapshot.servers.length;
-  }
-  return { name: "mcp.servers", count: servers, bytes: 0, note: `${hostsCount} hosts, one per live session` };
+  // A connected stdio MCP server is a child of the runtime process, not of this one: it is the
+  // runtime that owns the MCP host, and a web restart leaves those children running. The count the
+  // page can show is the runtime's.
+  const diagnostics = getRuntimeStatus().runtime;
+  return {
+    name: "mcp.servers (runtime)",
+    count: diagnostics?.mcpProcesses ?? 0,
+    bytes: 0,
+  };
 }
 
 /** Every bucket, in the order that answers "where is it". */
@@ -465,15 +456,19 @@ async function runValve(reason: string, now: number): Promise<DebugPressureState
   const actions: DebugPressureAction[] = [];
   let freedBytes = 0;
 
-  // 1. Loaded transcripts the person is not looking at.
+  // 1. Loaded transcripts the person is not looking at. They live in the Pi SDK runtime, so the
+  // valve asks that process to run its own cap and reads the memory it reports. The web process
+  // cannot release what it does not hold, and importing the session module here to try would put a
+  // second session registry in this process - the exact thing the split exists to prevent.
   try {
-    const rpc = await import("./rpc-manager");
-    const cap = rpc.IDLE_SESSION_CAP_BYTES;
-    const before = liveSessionBucket().bytes;
-    const evicted = rpc.enforceIdleSessionCap(now, { maxBytes: halve(cap), graceMs: 0 });
-    const freed = Math.max(0, before - liveSessionBucket().bytes);
-    if (evicted.length > 0 || freed > 0) {
-      actions.push({ name: `sessions (${evicted.length} released)`, bytesFreed: freed });
+    const before = await getRuntimeDiagnostics();
+    const cap = before?.limits?.idleCapBytes ?? 0;
+    const sweep = await requestIdleSessionCapSweep(cap > 0 ? { maxBytes: halve(cap), graceMs: 0 } : {});
+    const after = await getRuntimeDiagnostics();
+    const released = sweep?.released?.length ?? 0;
+    const freed = before && after && before.memory.rss > after.memory.rss ? before.memory.rss - after.memory.rss : 0;
+    if (released > 0 || freed > 0) {
+      actions.push({ name: `sessions (runtime released ${released})`, bytesFreed: freed });
       freedBytes += freed;
     }
   } catch (error) {

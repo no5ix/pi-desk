@@ -19917,6 +19917,60 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font-weight: 600;
 }
 
+/* The runtime connection chip (components/TopbarRuntimeStatus.tsx): the title row's own pill, the
+   same shape as the task chip, and its signal is a dot plus one word. It is silent while the
+   connection is good, so the header never carries a control whose only news is "fine".
+
+   Green and breathing is the web process coming back to a runtime that is still working — the
+   agent, its tool calls and its MCP children are alive in the other process, and the page is
+   re-reading them. Warning is a connection that dropped and has not come back. Red is a runtime
+   that is not there at all (not running, or a protocol this web build does not speak), which is the
+   one state where nothing is running. */
+.runtime-chip {
+  justify-content: flex-start;
+  gap: 6px;
+  cursor: default;
+}
+.runtime-chip-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.runtime-chip-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--warning);
+}
+.runtime-chip.is-connecting .runtime-chip-mark,
+.runtime-chip.is-reconnecting .runtime-chip-mark {
+  background: var(--success);
+  /* The app's one running-motion idiom (`agent-run-pulse`), shared with the task chip and the
+     sidebar's running rows: the movement is the state, and a name that does not exist is no
+     animation at all. */
+  animation: agent-run-pulse 1.6s var(--ease-native) infinite;
+}
+.runtime-chip.is-disconnected .runtime-chip-mark {
+  background: var(--warning);
+}
+.runtime-chip.is-unavailable .runtime-chip-mark,
+.runtime-chip.is-incompatible .runtime-chip-mark {
+  background: var(--danger);
+}
+/* Narrow changes the space and never which states exist: on a phone the dot carries the news and
+   the word goes away, exactly as the other chips' labels do. */
+.app-topbar[data-compact="true"] .runtime-chip-label {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .runtime-chip .runtime-chip-mark {
+    animation: none;
+  }
+}
+
 /* A conversation with shell work going in the background, marked in its sidebar row: the task
    list glyph in the running green, where a live run wears its spinner. It breathes with the
    header's chip — a row that is quietly green reads as a row that finished, and the whole point

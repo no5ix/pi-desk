@@ -1,6 +1,6 @@
-import { createAgentEventStream } from "@/lib/agent-event-stream";
+import { createAgentEventStream, type AgentEventStreamSession } from "@/lib/agent-event-stream";
 import { resolveSessionPath } from "@/lib/session-reader";
-import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
+import { getRpcSession, startRpcSession, type RuntimeSessionProxy } from "@/lib/runtime-client";
 import { isValidLivenessHolder } from "@/lib/session-liveness";
 import { describeStreamClient } from "@/lib/stream-client";
 
@@ -22,18 +22,30 @@ export async function GET(
   // Fast path: already-running session
   const session = getRpcSession(id);
   let sessionPromise;
+  // The subscribe round trip is part of opening the stream. The runtime starts publishing this
+  // session and answers with the state the live feed continues from - whether a reply is
+  // in flight, the partial message, the leaf, the extension dialogs waiting on the page. The
+  // browser's `connected` frame is built from that answer, and the idle-release rule below counts
+  // this stream as a listener, exactly as the in-process listener count did.
+  const subscribe = (proxy: RuntimeSessionProxy) =>
+    proxy.subscribe().then(() => proxy, () => undefined);
   if (session?.isAlive()) {
-    sessionPromise = Promise.resolve(session);
+    sessionPromise = subscribe(session);
   } else {
     const filePath = await resolveSessionPath(id);
     if (!filePath) {
       return new Response("Session not found", { status: 404 });
     }
     if (req.signal.aborted) return new Response(null, { status: 204 });
-    sessionPromise = startRpcSession(id, filePath, undefined).then((result) => result.session);
+    sessionPromise = startRpcSession(id, filePath, undefined).then((result) => subscribe(result.session));
   }
 
-  const stream = createAgentEventStream(req, id, sessionPromise, { holder, ...describeStreamClient(req.headers) }, {
+  // The proxy is the stream's session: `isStreaming`, the in-flight message, `onEvent` and
+  // `leafEntry` are answered from the mirror the subscribe call made true, and closing the
+  // browser's stream releases this process's listener (the idle-release rule, counted the way the
+  // in-process listener count counted it).
+  const streamSession = sessionPromise as Promise<AgentEventStreamSession>;
+  const stream = createAgentEventStream(req, id, streamSession, { holder, ...describeStreamClient(req.headers) }, {
     // Phase 7: the page asks for tool updates as deltas; a client that did not
     // ask keeps the whole-partial-result events it already understands.
     deltaToolUpdates: query.get("toolUpdates") === "delta",

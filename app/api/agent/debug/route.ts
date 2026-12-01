@@ -39,7 +39,7 @@ function parseAgentDebugParams(url: string): AgentDebugParams {
 export async function GET(req: Request) {
   const { sessionId, memory, pressure, gc } = parseAgentDebugParams(req.url);
   if (memory && pressure) await applyMemoryPressure("requested");
-  const snapshot = buildDebugSnapshot(sessionId, Date.now(), { memory });
+  const snapshot = await buildDebugSnapshot(sessionId, Date.now(), { memory });
   if (memory && gc && snapshot.server.memory) snapshot.server.memory.gcRequested = collectGarbage();
   return NextResponse.json(snapshot, { headers: { "Cache-Control": "no-store" } });
 }

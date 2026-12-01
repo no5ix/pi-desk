@@ -2,28 +2,43 @@ import { AGENT_EVENT_HEARTBEAT_MS } from "./agent-event-wire";
 import { countAgentEventStreams, listAgentEventStreams } from "./agent-event-stream";
 import type {
   DebugEventStream,
+  DebugMcpHost,
   DebugParentNotification,
   DebugServerGlobal,
   DebugServerPage,
   DebugSessionDetail,
+  DebugSessionLifecycle,
   DebugSessionSummary,
   DebugSnapshotResponse,
   DebugSubagentRun,
+  DebugWrapperSnapshot,
 } from "./debug-types";
 import { countFileWatches } from "./file-watch-registry";
 import { listPageStreams } from "./page-stream-registry";
 import {
+  getRuntimeDiagnostics,
   getRpcSessionDebugSnapshots,
   getRpcSessionLifecycle,
   getRpcStartingSessionIds,
-  IDLE_SESSION_CAP_BYTES,
-  SESSION_IDLE_TIMEOUT_MS,
-  type RpcSessionDebugEntry,
-} from "./rpc-manager";
+  getRuntimeStatus,
+} from "./runtime-client";
 import { listRegisteredSessionLivenessProviders, listSessionLivenessProviders } from "./session-liveness";
 import { sampleServerMemory } from "./server-memory";
 import { hasUnsettledSubagentRun, subagentDebugSnapshot } from "./subagent-runtime";
 import { getTerminalStats } from "./terminal-manager";
+
+/**
+ * One session's debug entry, as the runtime answers it.
+ *
+ * In process this was an object with a `readMcp()` function. Across a socket it is the answer:
+ * the panel is a snapshot of state, and a function that crossed a socket would be code execution.
+ */
+interface DebugSessionEntry {
+  sessionId: string;
+  sessionFile: string | null;
+  snapshot: DebugWrapperSnapshot;
+  mcp: DebugMcpHost | null;
+}
 
 // Each source on its own: one that throws reads as empty, so the panel always gets a well-formed
 // answer. Not logged: the panel polls every two seconds.
@@ -33,6 +48,20 @@ function read<T>(source: () => T, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+/** The same rule across a socket: a source that cannot answer reads as its fallback. */
+async function readAsync<T>(source: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await source();
+  } catch {
+    return fallback;
+  }
+}
+
+/** This process's view of the runtime connection, for the panel's own line. */
+function readRuntimeStateName(): string {
+  return getRuntimeStatus().state;
 }
 
 const NO_TERMINALS: DebugServerGlobal["terminals"] = { count: 0, listeners: 0, detached: 0, exited: 0, nextCleanupAt: null };
@@ -55,12 +84,12 @@ function countBy<T>(rows: readonly T[], key: (row: T) => string): Map<string, nu
   return counts;
 }
 
-function buildDetail(
+async function buildDetail(
   sessionId: string,
-  entry: RpcSessionDebugEntry | undefined,
+  entry: DebugSessionEntry | undefined,
   starting: readonly string[],
   streams: readonly (DebugEventStream & { sessionId: string })[],
-): DebugSessionDetail {
+): Promise<DebugSessionDetail> {
   const subagents = read<{ runs: DebugSubagentRun[]; notifications: DebugParentNotification[] }>(
     () => subagentDebugSnapshot(sessionId),
     { runs: [], notifications: [] },
@@ -68,9 +97,11 @@ function buildDetail(
   return {
     sessionId,
     wrapper: entry?.snapshot ?? null,
-    lifecycle: read(() => getRpcSessionLifecycle(sessionId), null),
+    lifecycle: (await readAsync(() => getRpcSessionLifecycle(sessionId), null)) as DebugSessionLifecycle | null,
     starting: starting.includes(sessionId),
-    // The only place extension code runs: each of this session's providers says whether it is active.
+    // The only place extension code runs: each of this session's providers says whether it is
+    // active. Extensions are activated in the runtime, so this list is the web process's own
+    // registrations - empty when the runtime holds them, and the panel says so by being empty.
     providers: read(
       () => listSessionLivenessProviders({ sessionId, ...(entry?.sessionFile ? { sessionFile: entry.sessionFile } : {}) })
         ?.map(({ name, active, byFile }) => ({ name, active, byFile })) ?? null,
@@ -82,7 +113,7 @@ function buildDetail(
       runs: subagents.runs,
       notifications: subagents.notifications,
     },
-    mcp: entry ? read(() => entry.readMcp(), null) : null,
+    mcp: entry ? read(() => entry.mcp, null) : null,
   };
 }
 
@@ -92,19 +123,26 @@ function buildDetail(
  * opens no stream, moves no idle timer and never calls `send()`.
  * `sessions` holds every id with a wrapper or an event stream.
  */
-export function buildDebugSnapshot(
+export async function buildDebugSnapshot(
   sessionId: string | null,
   now = Date.now(),
   options: { memory?: boolean } = {},
-): DebugSnapshotResponse {
-  const wrappers = read(() => getRpcSessionDebugSnapshots(), []);
-  const starting = read(() => getRpcStartingSessionIds(), []);
+): Promise<DebugSnapshotResponse> {
+  // The sessions are the runtime's; the streams, terminals and file watches are this process's.
+  // Both are read here so the panel answers one snapshot of the whole app, and each source is read
+  // on its own: a runtime that is not answering reads as an empty session list plus a named
+  // connection state, not as a failed request.
+  const [wrappers, starting, diagnostics] = await Promise.all([
+    readAsync(() => getRpcSessionDebugSnapshots() as Promise<DebugSessionEntry[]>, [] as DebugSessionEntry[]),
+    readAsync(() => getRpcStartingSessionIds(), [] as string[]),
+    readAsync(() => getRuntimeDiagnostics(), null),
+  ]);
   // Registered, not asked: a summary runs no extension code.
   const providers = read(() => listRegisteredSessionLivenessProviders(), null) ?? [];
   const streams = read(() => listAgentEventStreams(), []);
   const subagentIds = read(subagentRunIds, new Set<string>());
 
-  const wrapperById = new Map<string, RpcSessionDebugEntry>();
+  const wrapperById = new Map<string, DebugSessionEntry>();
   for (const entry of wrappers) {
     if (!wrapperById.has(entry.snapshot.sessionId)) wrapperById.set(entry.snapshot.sessionId, entry);
   }
@@ -114,7 +152,7 @@ export function buildDebugSnapshot(
     ...wrapperById.keys(),
     ...streams.map((stream) => stream.sessionId),
   ]);
-  const sessions: DebugSessionSummary[] = [...ids].map((id) => {
+  const sessions: DebugSessionSummary[] = await Promise.all([...ids].map(async (id) => {
     const entry = wrapperById.get(id);
     const snapshot = entry?.snapshot;
     const sessionFile = entry?.sessionFile ?? null;
@@ -129,9 +167,9 @@ export function buildDebugSnapshot(
         || (sessionFile !== null && provider.sessionFile === sessionFile)).length,
       nextIdleCheckAt: snapshot?.idle.nextCheckAt ?? null,
       forcedByStop: snapshot?.idle.forcedByStop ?? false,
-      starts: read(() => getRpcSessionLifecycle(id)?.starts ?? 0, 0),
+      starts: await readAsync(async () => (await getRpcSessionLifecycle(id) as { starts?: number } | null)?.starts ?? 0, 0),
     };
-  });
+  }));
 
   // Each page with its streams of every kind, labelled by the first one's request.
   const pages = new Map<string | null, DebugServerPage>();
@@ -159,8 +197,26 @@ export function buildDebugSnapshot(
 
   const server: DebugServerGlobal = {
     startedAt: Math.round(now - process.uptime() * 1000),
-    idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS,
-    idleCapBytes: IDLE_SESSION_CAP_BYTES,
+    // The limits that matter are the runtime's: it is the process that holds the sessions and
+    // applies the idle rule. A runtime that is not answering reports none, and the panel shows 0
+    // rather than this process's numbers, which would describe nothing.
+    idleTimeoutMs: diagnostics?.limits.sessionIdleTimeoutMs ?? 0,
+    idleCapBytes: diagnostics?.limits.idleCapBytes ?? 0,
+    runtime: diagnostics
+      ? {
+        state: readRuntimeStateName(),
+        runtimeId: diagnostics.runtimeId,
+        pid: diagnostics.pid,
+        protocol: diagnostics.protocol,
+        uptimeMs: diagnostics.uptimeMs,
+        seq: diagnostics.seq,
+        toolCalls: diagnostics.toolCalls,
+        mcpProcesses: diagnostics.mcpProcesses,
+        connections: diagnostics.connections,
+        replay: diagnostics.replay,
+        interrupted: diagnostics.interrupted.map((run) => run.sessionId),
+      }
+      : { state: "unavailable", runtimeId: null, pid: null, protocol: null, uptimeMs: 0, seq: 0, toolCalls: 0, mcpProcesses: 0, connections: { streams: 0, rpc: 0 }, replay: { oldestSeq: 0, events: 0, bytes: 0 }, interrupted: [] },
     heartbeatMs: AGENT_EVENT_HEARTBEAT_MS,
     wrappers: {
       alive: wrappers.filter((entry) => entry.snapshot.state === "alive").length,
@@ -195,6 +251,6 @@ export function buildDebugSnapshot(
     sessions,
     session: sessionId === null
       ? null
-      : buildDetail(sessionId, wrapperById.get(sessionId), starting, streams),
+      : (await buildDetail(sessionId, wrapperById.get(sessionId), starting, streams)),
   };
 }

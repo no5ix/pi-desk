@@ -16,7 +16,7 @@
 import { readdirSync, readFileSync, unlinkSync } from "fs";
 import { dirname, join } from "path";
 import { writeSessionFileAtomicSync } from "./atomic-file";
-import { abortSubagent, getRpcSession, getRpcSessionInfos, getRunningRpcSessionIds } from "./rpc-manager";
+import { abortSubagent, getRpcSession, getRpcSessionInfos, getRunningRpcSessionIds, shutdownRuntimeSession } from "./runtime-client";
 import {
   invalidateSessionListCache,
   invalidateSessionManagerCache,
@@ -87,7 +87,9 @@ export async function deleteSessions(
   // Deleting a session also deletes every persisted or live subagent below it.
   const sessions = mergeSessionLists(
     await listAllSessions({ force: true }),
-    getRpcSessionInfos({ includeTransient: true }),
+    // The runtime's live sessions are part of the family being deleted: a subagent run that only
+    // exists in the runtime has no file yet, and deleting the parent without it leaves an orphan.
+    await getRpcSessionInfos({ includeTransient: true }),
   );
   const childrenByParent = new Map<string, string[]>();
   for (const session of sessions) {
@@ -240,7 +242,9 @@ export async function deleteSessions(
 
   for (const deletedId of deletedSessionIds) {
     try { await abortSubagent(deletedId); } catch { /* ordinary session, idle or completed */ }
-    await getRpcSession(deletedId)?.shutdown();
+    // Stop the session in the process that owns it (flush, MCP, extensions) before its file goes.
+    // A session the runtime does not have is already nothing to stop.
+    try { await shutdownRuntimeSession(deletedId); } catch { /* not loaded in the runtime */ }
   }
   for (const [deletedId, deletedPath] of deletedPaths) {
     try {

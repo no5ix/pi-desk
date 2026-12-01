@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRpcSession } from "@/lib/rpc-manager";
+import { getRpcSession } from "@/lib/runtime-client";
 import { recordPageMemory, type DebugPageMemory } from "@/lib/server-memory";
 import { hasUnsettledSubagentRun } from "@/lib/subagent-runtime";
 

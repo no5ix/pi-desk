@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { listBackgroundTasksRunning } from "@/lib/background-tasks/running-index";
+import { listBackgroundTasksRunning } from "@/lib/background-tasks/client";
 
 export const dynamic = "force-dynamic";
 
