@@ -5,6 +5,7 @@ import { randomUUID } from "crypto";
 import { allowFileRoot } from "@/lib/file-access";
 import { invalidateSessionListCache } from "@/lib/session-reader";
 import { startRpcSession } from "@/lib/runtime-client";
+import { runtimeHttpFailure } from "@/lib/runtime-http";
 import { ensureChatWorkspace, isChatWorkspacePath } from "@/lib/chat-workspace";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { isThinkingLevel } from "@/lib/thinking-levels";
@@ -103,9 +104,21 @@ export async function POST(req: Request) {
       thinkingLevel: state.thinkingLevel,
     });
   } catch (error) {
+    // A runtime that is not answering is not a broken request. The status says "the server side is
+    // not ready" and the body carries the runtime's own sentence, which is what the composer shows;
+    // a bare 500 left the reader with `HTTP 500` and no idea that the session process was down. A
+    // prompt that never reached a session stays a `prompt_rejected`, so its text goes back to the box.
+    const rejected = commandType === "prompt" && !promptAccepted;
+    const failure = runtimeHttpFailure(error, "the Pi SDK runtime did not answer the new session");
+    if (failure) {
+      return NextResponse.json(
+        { ...failure.body, ...(rejected ? { code: "prompt_rejected", accepted: false } : {}) },
+        { status: failure.status, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     return NextResponse.json({
       error: errorMessage(error),
-      ...(commandType === "prompt" && !promptAccepted
+      ...(rejected
         ? { code: "prompt_rejected", accepted: false }
         : {}),
     }, { status: 500 });

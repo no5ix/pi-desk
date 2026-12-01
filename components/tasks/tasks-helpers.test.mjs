@@ -36,6 +36,23 @@ test("recent is capped", () => {
   assert.equal(groupTasks(many, [], new Set()).recent.length, 20);
 });
 
+test("a payload that is not a list is a failed read, not a render that throws", () => {
+  // The Tasks page crashed on this shape: one route answered `{ tasks: getRpcTaskSnapshots() }` with
+  // the promise unawaited, `JSON.stringify` of a promise is `{}`, and `groupTasks` called
+  // `snapshots.map` on it. The page's job is to show that the read failed; the helper's job is to
+  // survive the payload it was handed.
+  const sessions = [session("a", "2026-10-31T00:00:00Z")];
+  for (const broken of [{}, null, undefined, "tasks", 0]) {
+    const groups = groupTasks(sessions, broken, new Set());
+    assert.deepEqual(groups.waiting, []);
+    assert.deepEqual(groups.running, []);
+    assert.deepEqual(groups.recent.map((row) => row.session.id), ["a"], "the session list still paints");
+  }
+  for (const broken of [{}, null]) {
+    assert.deepEqual(groupTasks(broken, [], new Set()).recent, []);
+  }
+});
+
 test("labels: title, project folder or chats, and the current step", () => {
   const t = (key, values) => values ? `${key}(${Object.values(values).join(",")})` : key;
   assert.equal(sessionTitle(session("a", "2026-10-01T00:00:00Z", { name: "  Fix  login\n" })), "Fix login");

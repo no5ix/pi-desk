@@ -11,6 +11,14 @@
 //     second checkout (a git worktree, a second `npm run dev`) never adopts the first
 //     checkout's runtime; and every connect is verified against `runtimeId` and
 //     `protocol` before a session call is made.
+//
+//     The socket is keyed the same way, and by the state directory too. The endpoint record sits
+//     in the state directory, so two checkouts with different `PI_CODING_AGENT_DIR` / `PI_RUNTIME_STATE_DIR`
+//     cannot see each other's record: keyed by the project root alone they both conclude "nothing
+//     is running" and bind the same socket, and the second one steals the first one's address
+//     (measured: two `pi-desk-runtime` processes, one socket, every web call answered
+//     `unauthorized`). `socketNameFor` puts a tag for the state directory in the file name, so the
+//     socket namespace is exactly as wide as the record namespace.
 //   - **Stale files.** A machine reboot, a `kill -9`, or a crash leaves an endpoint naming a
 //     process that is gone. `staleRuntimeEndpointReason()` says why a record cannot be used,
 //     and `removeStaleRuntimeEndpoint()` deletes the record and the socket *it* owned, and
@@ -25,6 +33,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -113,6 +122,21 @@ export function lockPathFor(key: string, env: NodeJS.ProcessEnv = process.env): 
   return join(runtimePaths(env).stateDir, `start-${sanitizeKey(key)}.lock`);
 }
 
+/**
+ * A short tag for the state directory, so a socket is only ever shared by the processes that share
+ * the endpoint record. The tag is of the directory's resolved path: moving the agent directory
+ * gives a checkout a new socket, which is the same thing that happens to its record.
+ */
+export function socketNamespaceTag(stateDir: string): string {
+  return createHash("sha256").update(resolve(stateDir)).digest("hex").slice(0, 8);
+}
+
+/** The socket's file name: the checkout's key, and the state directory that owns the record. */
+export function socketNameFor(key: string, env: NodeJS.ProcessEnv = process.env): string {
+  const { stateDir } = runtimePaths(env);
+  return `r${sanitizeKey(key).slice(0, 16)}-${socketNamespaceTag(stateDir)}.sock`;
+}
+
 /** A socket path that fits the `sun_path` limit; null when the environment forces TCP. */
 export function socketPathFor(key: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const transport = env.PI_RUNTIME_TRANSPORT;
@@ -120,11 +144,12 @@ export function socketPathFor(key: string, env: NodeJS.ProcessEnv = process.env)
   if (process.platform === "win32" && transport !== "unix") return null;
   const { socketDir } = runtimePaths(env);
   mkdirSync(socketDir, { recursive: true, mode: 0o700 });
-  const candidate = join(socketDir, `r${sanitizeKey(key).slice(0, 16)}.sock`);
+  const name = socketNameFor(key, env);
+  const candidate = join(socketDir, name);
   // The bound path is what matters on macOS (`/tmp` is a link to `/private/tmp`), so the
   // directory is resolved and the file name measured against it.
   const realDir = realpathIfExists(socketDir) ?? socketDir;
-  if (join(realDir, `r${sanitizeKey(key).slice(0, 16)}.sock`).length > MAX_SOCKET_PATH_LENGTH) return null;
+  if (join(realDir, name).length > MAX_SOCKET_PATH_LENGTH) return null;
   return candidate;
 }
 
@@ -283,14 +308,66 @@ export function removeStaleRuntimeEndpoint(
 }
 
 /**
- * Delete a socket file left by a runtime that is not running, so a fresh runtime can bind.
- * A socket whose process is alive is never touched.
+ * Is something listening on this socket path right now? A connect to a live listener succeeds; a
+ * leftover socket file (its process gone) answers `ECONNREFUSED`. This asks the operating system,
+ * so it works for a socket this process has no record of - which is exactly the case a stale-file
+ * rule gets wrong.
  */
-export function cleanStaleSocket(socketPath: string | null, env: NodeJS.ProcessEnv = process.env): string[] {
-  if (!socketPath || !existsSync(socketPath)) return [];
+export function socketHasLiveListener(socketPath: string, timeoutMs = 500): Promise<boolean> {
+  return new Promise((resolvePromise) => {
+    let settled = false;
+    const socket = createConnection({ path: socketPath });
+    const finish = (live: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolvePromise(live);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
+}
+
+/**
+ * Why a socket path cannot be bound, or null when it is free.
+ *
+ * A live listener is never "stale", even when this state directory holds no record that explains
+ * it: the record of a runtime started from another `PI_CODING_AGENT_DIR` lives in that other
+ * directory, and a process that answers is a working runtime whose clients are already connected
+ * to it. Naming that case is the point - it is what a per-state-dir rule alone cannot see.
+ */
+export async function socketOccupantReason(
+  socketPath: string | null,
+  env: NodeJS.ProcessEnv = process.env,
+  options: { timeoutMs?: number } = {},
+): Promise<string | null> {
+  if (!socketPath || process.platform === "win32") return null;
+  if (!existsSync(socketPath)) return null;
   const key = keyFromSocketPath(socketPath, env);
   const record = key ? readRuntimeEndpoint(key, env) : null;
-  if (record?.socketPath === socketPath && isProcessAlive(record.pid)) return [];
+  if (record?.socketPath === socketPath && isProcessAlive(record.pid) && key) {
+    return `pid ${record.pid} (runtimeId ${record.runtimeId}) owns it; its record is ${endpointPathFor(key, env)}`;
+  }
+  if (await socketHasLiveListener(socketPath, options.timeoutMs ?? 500)) {
+    return record && key
+      ? `a live listener answers it, and this state dir's record for key ${key} names pid ${record.pid} (runtimeId ${record.runtimeId}) - the socket and the record do not agree`
+      : "a live listener answers it and no record in this state dir names it: it belongs to a runtime started from another state directory";
+  }
+  return null;
+}
+
+/**
+ * Delete a socket file left by a runtime that is not running, so a fresh runtime can bind.
+ * A socket a live listener answers is never touched, whoever owns it.
+ */
+export async function cleanStaleSocket(
+  socketPath: string | null,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string[]> {
+  if (!socketPath || !existsSync(socketPath)) return [];
+  if (await socketOccupantReason(socketPath, env)) return [];
   try {
     unlinkSync(socketPath);
     return [socketPath];
@@ -303,7 +380,11 @@ function keyFromSocketPath(socketPath: string, env: NodeJS.ProcessEnv): string |
   const { socketDir } = runtimePaths(env);
   if (!socketPath.startsWith(`${socketDir}/`)) return null;
   const base = socketPath.slice(socketDir.length + 1);
-  if (!base.startsWith("r")) return null;
-  const suffix = base.slice(1).replace(/\.sock$/, "");
-  return suffix || null;
+  if (!base.startsWith("r") || !base.endsWith(".sock")) return null;
+  // `r<key>-<state dir tag>.sock`. A key of its own may contain a dash (`PI_RUNTIME_INSTANCE_KEY`),
+  // so the tag is the last dash-separated field and the key is everything before it.
+  const stem = base.slice(1, -".sock".length);
+  const dash = stem.lastIndexOf("-");
+  const key = dash > 0 ? stem.slice(0, dash) : stem;
+  return key || null;
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { BG_HOST_MAX_PAGE_SIZE } from "@/lib/background-tasks/protocol";
+import { runtimeFailureResponse } from "@/lib/runtime-http";
 import {
   readBackgroundTasksSnapshot,
   runBackgroundTasksAction,
@@ -43,11 +44,24 @@ export async function GET(request: Request) {
   if (!sessionId) {
     return NextResponse.json({ error: "session is required" }, { status: 400 });
   }
-  const snapshot = await readBackgroundTasksSnapshot(sessionId, {
-    limit: parseLimit(url.searchParams.get("limit")),
-    cursors: parseCursors(url.searchParams.get("cursors")),
-  });
-  return NextResponse.json(snapshot);
+  // The snapshot is the runtime's, over the wire, so a runtime that is not reachable is the card's
+  // "the host has not answered" news and belongs in the answer. A throw that reaches Next is a bare
+  // 500 plus an `unhandledRejection`, and the card sat on "Request failed (500)" for a runtime whose
+  // token had simply stopped matching the socket it was connecting to.
+  try {
+    const snapshot = await readBackgroundTasksSnapshot(sessionId, {
+      limit: parseLimit(url.searchParams.get("limit")),
+      cursors: parseCursors(url.searchParams.get("cursors")),
+    });
+    return NextResponse.json(snapshot);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return runtimeFailureResponse(error, "the background-task host did not answer")
+      ?? NextResponse.json(
+        { error: message, reason: message },
+        { status: 500, headers: { "Cache-Control": "no-store" } },
+      );
+  }
 }
 
 /**
@@ -82,6 +96,15 @@ export async function POST(request: Request) {
       : {}),
     ...(body.allRunning === true && kind === "stop-all" ? { allRunning: true } : {}),
   };
-  const outcome = await runBackgroundTasksAction(sessionId, payload);
-  return NextResponse.json(outcome, { status: outcome.ok ? 200 : 409 });
+  try {
+    const outcome = await runBackgroundTasksAction(sessionId, payload);
+    return NextResponse.json(outcome, { status: outcome.ok ? 200 : 409 });
+  } catch (error) {
+    // An outage is an outcome the card can read: `body.message` is where its action error comes from.
+    return runtimeFailureResponse(error, "the action did not reach the runtime", { ok: false })
+      ?? NextResponse.json(
+        { ok: false, message: error instanceof Error ? error.message : String(error) },
+        { status: 500, headers: { "Cache-Control": "no-store" } },
+      );
+  }
 }
