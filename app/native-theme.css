@@ -7914,6 +7914,11 @@ html.dark {
 .markdown-body th, .markdown-body td {
   border: 0;
   border-bottom: var(--hairline) solid var(--md-table-border);
+  /* Column seams: the grid had only row rules, so in a wide table one cell's text
+     drifted from its column and a row of short cells read as one paragraph. Same
+     token as the table's own border, so the grid is one colour. The wrapper owns the
+     outer edge, so the last column keeps none. */
+  border-right: var(--hairline) solid var(--md-table-border);
   padding: 6px 10px;
   text-align: left;
   vertical-align: top;
@@ -7924,6 +7929,7 @@ html.dark {
   overflow-wrap: anywhere;
 }
 .markdown-body tr:last-child td { border-bottom: 0; }
+.markdown-body th:last-child, .markdown-body td:last-child { border-right: 0; }
 .markdown-body th {
   background: var(--md-table-head-bg);
   color: var(--md-heading);
