@@ -151,37 +151,33 @@ host, the browser does it here.
   stays untouched.
 - Menus use the shared `.app-menu` surface (see AGENTS.md's UI rule); a context
   menu on a branch, commit, shelf row or file row is a DOM menu, not a native one.
-- **The panel's tab strip is the file header's strip, in glyphs** (`.git-tabs` /
-  `.git-tab`): the same plate at rest, the same `--tab-plate-hover` under the pointer,
-  the same `--tab-plate-active` plate on the one that is on, no shadow, the resting
-  weight in both states, square corners, and segments as tall as the row that carries
-  them. The toolbar's row and the commit page's row stretch the strip and the tab fills
-  it, so the plate stops on the row's own rule instead of riding as a chip inset from
-  it; a strip centred in a dialog form keeps the base `--panel-header-control-h` cap.
+- **The panel's tab strip is the file header's strip, in glyphs — with the plate ordering
+  swapped** (`.git-tabs` / `.git-tab`): the same two plates and the same
+  `--tab-plate-hover`, no shadow, the resting weight in both states, square corners, and
+  segments as tall as the row that carries them (the strip stretches in the row and the tab
+  fills it, so the plate stops on the row's own rule; a strip centred in a dialog form
+  keeps the base `--panel-header-control-h` cap). Deliberately **not** the file header's:
+  every Git strip's segments at rest wear `--tab-plate-active` and the one that is on wears
+  `--tab-plate` (by request) — the file header's page is the light surface, so its lit tab
+  is the lightest plate, while the Git row's emphasis is the filled tab. The ink is the
+  swap's anchor (`--text-muted` at rest, `--text` lit), because in the dark theme the lit
+  plate is the subtler of the two; `.git-tab.is-active` follows `.git-tab:hover` in source
+  order, so the lit tab keeps its plate under the pointer. One ordering in the shared
+  rules, pinned with the file header's own ordering by
+  `app/native-theme-panel-headers.test.mjs`.
   The commit page's strip is its row's **only content**, so it takes the row and closes it
-  on both edges: that header's `padding-inline: 0`, plus a 0,4,0 reset of the side
-  column's `padding-right: 14px` (the split handle's reach) so nothing is left after the
-  last tab, the strip at `flex: 1 1 auto`, and three segments at `flex: 1 1 0` split it
-  evenly — with the app's `--border` divider drawn full-height between the presses, since
-  the strip's own groove ink (`--git-tab-seam`) is sized for glyph boxes on the page, not
-  for a flush band of full-height tabs. The handle's 6px band now lies over the last tab's
-  trailing edge: the glyph sits a third of the column away, and a strip that closes a row
-  ends on the row, by request. The toolbar's strip closes its row the same way — `flex:
-  1 1 auto` with `min-width: fit-content`, its tabs at `flex: 1 1 0` over a
-  `--panel-header-control-h` floor — so no empty band sits after the `Commit` glyph. The
-  row clips, so the strip's floor is its own tabs' squares and the picker (`min-width:
-  0`, an ellipsizing name) is the part that gives first.
-  **Every Git strip swaps the resting plate and the lit plate** (by request, `Log` /
-  `Commit` and `Commit` / `Shelf` / `Idea Shelf` alike): the segments at rest wear
-  `--tab-plate-active` and the one that is on wears `--tab-plate`, which is the deliberate
-  inverse of the file header's strip (its page is the light surface, so its lit tab is the
-  lightest plate). The ink is the swap's anchor — `--text-muted` at rest, `--text` lit —
-  because in the dark theme the lit plate is the subtler of the two, so the glyph carries
-  the state. One ordering in the shared `.git-tab` rules (no scoped inversion of one
-  strip), with `.git-tab.is-active` after `.git-tab:hover` in source order so the lit tab
-  keeps its plate under the pointer, and pinned by
-  `app/native-theme-panel-headers.test.mjs` — the file header's own ordering is pinned
-  there too, so a merge cannot quietly un-invert the Git view.
+  on both edges: `padding-inline: 0`, plus a 0,4,0 reset of the side column's
+  `padding-right: 14px` (whose 6px handle band now lies over the last tab's trailing edge —
+  the glyph sits a third of the column away), and three segments at `flex: 1 1 0` with the
+  app's `--border` divider drawn full-height between the presses (the strip's own groove
+  ink `--git-tab-seam` is sized for glyph boxes on the page, not a flush band of
+  full-height tabs). The toolbar's strip is **exactly one of those segments wide**, so the
+  two rows line up down the column: `flex: 0 0 calc((100% + var(--git-toolbar-pad-inline-end)) / 3)`
+  (the row's content box is the column less its trailing padding, hence the token), tabs at
+  `flex: 1 1 0`, floor `min-width: fit-content` — the tabs' own squares, since the row
+  clips and a clipped tab is a tab that is gone. The picker (`min-width: 0`, an
+  ellipsizing name) gives at the split's minimum, and `.git-toolbar-spacer` absorbs the
+  row's leftover when the repository's name is short.
 - Every string goes through `useI18n`/`translate` with `en`, `zh-CN`, `zh-TW`.
 
 ## What the history page walks, and what the status row says while git runs

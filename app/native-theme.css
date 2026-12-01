@@ -16920,9 +16920,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   height: calc(var(--panel-header-h) + 1px);
   min-height: var(--panel-header-h);
   /* No lead on the left: the row's head starts on the row's own edge, the way the strip
-     does when it closes a row. 8px of trailing air stays — the strip's last tab at the
-     row's right edge needs the split handle's 6px reach clear. */
-  padding: 0 8px 0 0;
+     does when it closes a row. The trailing air is the split handle's reach, and it is a
+     token because the strip's width is read off the row's box: the row's content box is
+     the column less this number, and the strip's third is `(100% + it) / 3` to land on
+     the commit page's own segment. */
+  --git-toolbar-pad-inline-end: 8px;
+  padding: 0 var(--git-toolbar-pad-inline-end) 0 0;
   /* The Commits header's own rule: the panel's `--separator` ink (a division *inside*
      one surface, not the outline of one). This row and that header are read against each
      other across the split, and `--border` (0.12) painted this line heavier than the
@@ -16934,24 +16937,27 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   overflow: hidden;
 }
 
-/* The tab strip and the icon buttons are the row's fixed part: they never shrink. The
-   strip fills the row's height (the file header's strip does), the glyph buttons stay
-   chips centred on its line. */
-/* The tab strip closes the row it heads: it fills the space left by the repository and
-   its fetch, so nothing sits empty after its last tab. The glyph buttons are the row's
-   fixed part and never shrink. Its floor is its own content (`fit-content`, the tabs'
-   squares): shrinking past that would push the strip's box under its tabs, and the row
-   clips, so a clipped tab is a tab that is gone. The picker — `min-width: 0`, its name
-   ellipsizes — is the part that gives. */
-.git-panel-toolbar > .git-tabs {
-  align-self: stretch;
-  flex: 1 1 auto;
-  min-width: fit-content;
-}
-
+/* The glyph buttons are the row's fixed part and never shrink; they ride its centre line. */
 .git-panel-toolbar > .git-icon-button {
   align-self: center;
   flex-shrink: 0;
+}
+
+/* The strip is exactly **one segment of the commit page's strip wide** — the two rows are
+   read against each other down the column, and the strip's right edge now falls on the
+   line between the commit strip's first and second segments, so `Log` + `Commit` is one
+   third of the column and the seams above and below line up on one rhythm. The row's
+   content box is the column less its trailing padding, hence `(100% + the token) / 3`.
+
+   Its floor is its own content (`fit-content`, the tabs' squares): shrinking past that
+   pushes the strip's box under its tabs, and the row clips, so a clipped tab is a tab
+   that is gone. The picker — `min-width: 0`, its name ellipsizes — is what gives at the
+   split's minimum, and `.git-toolbar-spacer` absorbs the row's leftover when the
+   repository's name is short. */
+.git-panel-toolbar > .git-tabs {
+  align-self: stretch;
+  flex: 0 0 calc((100% + var(--git-toolbar-pad-inline-end)) / 3);
+  min-width: fit-content;
 }
 
 /* The repository picker is the row's flexible part. The column's width is the reader's
@@ -17308,10 +17314,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-height: 0;
 }
 
-/* The toolbar's tabs split what the row has left, so the strip ends on the row's edge
-   instead of stopping after the last glyph. Their floor is the square a glyph needs —
-   the picker is the row's flexible part and ellipsizes first, and a tab that squeezed
-   below its glyph is a control the reader cannot press. */
+/* The toolbar's tabs split the strip's third of the row evenly, so the pair reads as one
+   control cut by one seam. Their floor is the square a glyph needs — the picker is the
+   row's flexible part and ellipsizes first, and a tab that squeezed below its glyph is a
+   control the reader cannot press. */
 .git-panel-toolbar > .git-tabs > .git-tab {
   flex: 1 1 0;
   min-width: var(--panel-header-control-h);

@@ -192,13 +192,18 @@ test("the file list's row and a file's row are one height, and their buttons rid
   );
   assert.match(
     ruleBody(".git-panel-toolbar > .git-tabs"),
-    /flex: 1 1 auto;[\s\S]*min-width: fit-content;/,
-    "the toolbar's strip closes its row, and its floor is its own tabs (the row clips)",
+    /flex: 0 0 calc\(\(100% \+ var\(--git-toolbar-pad-inline-end\)\) \/ 3\);[\s\S]*min-width: fit-content;/,
+    "the toolbar strip is exactly one commit-strip segment wide, floored at its own tabs",
+  );
+  assert.match(
+    ruleBody(".git-commit-panel .git-panel-section-header .git-tab"),
+    /flex: 1 1 0;/,
+    "the commit strip's segments are thirds of the same column — the measure the row above matches",
   );
   assert.match(
     ruleBody(".git-panel-toolbar > .git-tabs > .git-tab"),
     /flex: 1 1 0;[\s\S]*min-width: var\(--panel-header-control-h\);/,
-    "its tabs split what the row has left, each floored at the square a glyph needs",
+    "its tabs split the strip's third evenly, each floored at the square a glyph needs",
   );
   assert.match(
     ruleBody(".git-panel-toolbar > .git-icon-button"),
@@ -207,8 +212,8 @@ test("the file list's row and a file's row are one height, and their buttons rid
   );
   assert.match(
     ruleBody(".git-panel-toolbar"),
-    /padding: 0 8px 0 0;/,
-    "and the row carries no lead: the picker starts on the row's own edge",
+    /--git-toolbar-pad-inline-end: 8px;[\s\S]*padding: 0 var\(--git-toolbar-pad-inline-end\) 0 0;/,
+    "the row carries no lead (the picker starts on its edge) and its trailing air is a token, read by the strip's width",
   );
 });
 test("every control in the file header fits the row it lives in", () => {
