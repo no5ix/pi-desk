@@ -1422,13 +1422,7 @@
      Palette attribution and license: public/THIRD_PARTY_NOTICES.txt.
      Small labels use a darker shade of the same gray so
      they stay readable on selected rows and the tinted sidebar. */
-  /* The canvas is warm paper, not the cool gray the palette shipped: #f6f3ed. The roles
-     under it are unchanged — `--bg-panel` (the sidebar and the file list) stays the
-     palette's #f0f0f1 plate and `--workbench-bg` the chat's white — and the films over
-     this canvas are films of ink (`--bg-hover`, `--bg-selected`, `--separator`), so they
-     read on a warm page exactly as they did on a cool one. The dark theme's `--bg` is
-     untouched. */
-  --bg: #f6f3ed;
+  --bg: #f0f0f1;
   --bg-panel: #f0f0f1;
   /* The file list's plate, as one token (read by `.file-tree-panel`). The list is the left
      sidebar's twin: two lists of the same shell, so they take the same number, by name —
@@ -1447,8 +1441,12 @@
   --border: rgba(0, 0, 0, 0.12);
   --separator: rgba(0, 0, 0, 0.08);
   --surface: #ffffff;
-  /* Card colors form Pi's continuous reading surface. */
-  --workbench-bg: #ffffff;
+  /* Card colors form Pi's continuous reading surface. The title bar, the transcript
+     and the right panel are this one surface, and on paper it is warm paper (#f5f3ed),
+     not the palette's white: a long read on a white page is glare. The white `--surface`
+     (fields, cards, previews) and the `--bg-panel` plate of the sidebar and the file list
+     sit above it unchanged, so the hierarchy is the same, one step warmer. */
+  --workbench-bg: #f5f3ed;
   --surface-muted: rgba(255, 255, 255, 0.64);
   --surface-elevated: #ffffff;
   /* The composer's card, in a role of its own. On paper it is the card's surface
@@ -1546,15 +1544,18 @@
   --diff-deleted-bg: rgba(192, 69, 63, 0.12);
   /* The editor surface, in the palette's own words. A light page has no Ayu
      Monokai equivalent — the theme is a dark theme — so these are the same
-     roles on paper: the card as the page, the current line one step down, the
-     selection and the caret in the app's blue. */
-  --editor-bg: #ffffff;
+     roles on paper: the page as the card, the current line one step down, the
+     selection and the caret in the app's blue. The page is the conversation's warm
+     paper (#f5f3ed) — `scripts/build-ayu-monokai.mjs` reads these numbers out of this
+     block, so the Edit panel, its completion menu, the read view and the Markdown
+     preview are painted from it and cannot drift off the chat's page. */
+  --editor-bg: #f5f3ed;
   --editor-fg: #1d1d1f;
   /* The code surface and the code ink, in the role names the components ask by:
      a fence, a code chip and the read view ask for `--code-*`, and get the
      palette's page and ink. */
   --code-fg: var(--editor-fg);
-  --editor-current-line: #f5f5f6;
+  --editor-current-line: #efece3;
   --editor-selection: rgba(59, 108, 246, 0.22);
   --editor-selection-inactive: rgba(59, 108, 246, 0.1);
   --editor-cursor: #1d1d1f;

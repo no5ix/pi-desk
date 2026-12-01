@@ -492,7 +492,7 @@ export const ayuMonokaiMonacoRules: EditorTokenRule[] = [
  * page. Built by the generator, never hand-written.
  */
 export const ayuMonokaiLightMonacoColors = {
-  "editor.background": "#ffffff",
+  "editor.background": "#f5f3ed",
   "editor.foreground": "#1d1d1f",
   "editorLineNumber.foreground": "rgba(110, 110, 110, 0.75)",
   "editorLineNumber.activeForeground": "rgba(60, 60, 64, 0.9)",
@@ -501,11 +501,11 @@ export const ayuMonokaiLightMonacoColors = {
   "editor.inactiveSelectionBackground": "rgba(59, 108, 246, 0.1)",
   "editor.selectionHighlightBackground": "rgba(59, 108, 246, 0.1)",
   "editor.wordHighlightBackground": "rgba(59, 108, 246, 0.1)",
-  "editor.lineHighlightBackground": "#f5f5f6",
+  "editor.lineHighlightBackground": "#efece3",
   "editorWhitespace.foreground": "rgba(110, 110, 110, 0.45)",
   "editorIndentGuide.background1": "rgba(0, 0, 0, 0.08),rgba(0, 0, 0, 0.08),rgba(0, 0, 0, 0.2)",
   "editorIndentGuide.activeBackground1": "rgba(0, 0, 0, 0.2)",
-  "editorGutter.background": "#ffffff",
+  "editorGutter.background": "#f5f3ed",
   "editorGutter.foreground": "rgba(110, 110, 110, 0.75)",
   "editorGutter.foregroundIsActive": "rgba(60, 60, 64, 0.9)",
   "editorGutter.addedBackground": "#4a8a2b",
