@@ -1420,16 +1420,24 @@
 /* Settings › General › Markdown. The choices are the app's own picker, the hint
    sits under the label, and the switches are the section's rows: no new surface. */
 .settings-markdown-choice {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(260px, 60%));
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
   min-height: var(--control-h-md);
+}
+/* The picker carries the shared trigger's `width: 100%` and the row forbade
+   shrinking, so its base size was the whole row: label + gap + box summed wider
+   than the card and every Markdown choice ran past its right edge. Two grid
+   tracks, each with a 0 floor, bound the box to its own column, and the 60% cap
+   keeps the label's column readable at a phone's width. */
+.settings-markdown-choice > span {
+  min-width: 0;
 }
 
 .settings-markdown-choice .app-select-trigger {
-  flex-shrink: 0;
-  min-width: 150px;
+  width: 100%;
+  min-width: 0;
 }
 
 .settings-markdown-hint {
