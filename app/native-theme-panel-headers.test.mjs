@@ -55,7 +55,7 @@ function rulesNaming(selector) {
 const HEADERS = [
   ".context-panel-files-toolbar", // the file list
   ".file-viewer-toolbar", // a file — the row whose height the rest take
-  ".git-panel-header", // the Git view
+  ".git-panel-toolbar", // the Git view's row (renamed from `.git-panel-header` in e22c8c26)
   ".git-panel-section-header", // its Log / Branches sections
   ".git-commit-toolbar", // its commit and shelf toolbars
   ".git-commit-files-header", // and the list of a commit's files
@@ -151,8 +151,10 @@ test("the file list's row and a file's row are one height, and their buttons rid
     "no absolutely placed rule is drawn under the file list's row",
   );
   // The Git view's header controls are asked to stay centred and never stretch.
+  // The row was renamed `.git-panel-toolbar` (e22c8c26); the assertion had kept the old
+  // selector and sliced an empty string out of the sheet, so it asserted nothing.
   assert.match(
-    css.slice(css.indexOf(".git-panel-header > .git-repo-switcher,"), css.indexOf("}", css.indexOf(".git-panel-header > .git-repo-switcher,"))),
+    ruleBody(".git-panel-toolbar > .git-repo-switcher"),
     /align-self: center;/,
     "the Git header's controls ride its centre line",
   );

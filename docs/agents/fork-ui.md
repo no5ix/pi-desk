@@ -89,6 +89,15 @@ and keeps `margin-left: auto` — the card's bottom-right arc. The 2026-12 ask w
 buttons except the `+` and Send* leave the row and live behind the `+`, whose menu is the
 composer's hub (the 2026-12 ask, and the phone's rule for years).
 
+The card's **surface is its own role**, `--composer-bg`: `.chat-composer` wears it and so does
+the queued `.composer-outbox` whose square edge runs into the card's top — `e2e/composer-outbox.mjs`
+requires the two boxes to answer one computed colour, so the tray can never drift onto a different
+surface. On paper it is `--surface`, unchanged; the dark theme mixes it 78% toward `--bg` — measured
+#212122 against the #19191a page — because a
+#242424 plate on a #19191a page, with its shadow, read as a strip floating over the conversation and
+the 2026-12 ask was for the prompt's row to sit deeper. The card's editor is transparent, so this is
+the row's colour.
+
 The prompt's **second line** turns the same box into its two-row shape (`data-stacked`,
 `stacked = !compact && (expanded || textLines > 1)`): the text first (`order: -1`) at the
 **card's whole width**, the `+` and Send in the row under it. The 2026-12 ask is the pair of

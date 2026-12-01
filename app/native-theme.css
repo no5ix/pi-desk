@@ -1435,6 +1435,10 @@
   --workbench-bg: #ffffff;
   --surface-muted: rgba(255, 255, 255, 0.64);
   --surface-elevated: #ffffff;
+  /* The composer's card, in a role of its own. On paper it is the card's surface
+     unchanged; the dark theme sinks it a step toward the page, so the prompt's row
+     reads as a well the text goes into and not a plate floating on the page. */
+  --composer-bg: var(--surface);
   --text: #1d1d1f;
   --text-muted: #5f5f63;
   --text-dim: #6e6e73;
@@ -1646,6 +1650,11 @@ html.dark {
   --workbench-bg: #242424;
   --surface-muted: rgba(36, 36, 36, 0.72);
   --surface-elevated: #262626;
+  /* The composer's card is one step deeper than a card here. On a #19191a page a
+     #242424 plate with its shadow read as a strip floating over the conversation,
+     and the ask was for the row to sit deeper; the mix is between the two surfaces
+     the theme already names, so it never goes under the page. */
+  --composer-bg: color-mix(in srgb, var(--surface) 78%, var(--bg));
   --text: var(--editor-fg);
   --text-muted: #a8a8ad;
   --text-dim: #8a8a8e;
@@ -1725,7 +1734,13 @@ html.dark {
   --md-task-checked: #AAD94C;
   --md-task-border: rgba(108, 115, 128, 0.6);
   --md-code-bg: var(--surface);
-  --md-code-header-bg: rgba(191, 189, 182, 0.05);
+  /* The fence's header sits *deeper* than its body in the dark theme. The body is the
+     recessed panel tone (`--code-surface`), and a light wash on top of it read as a lit
+     strip above the code — the reader asked for the step the other way round. Mixed
+     toward the palette's page, so the depth is the palette's own and no new ink; in the
+     file panel the same mix follows that scope's `--code-surface`, which is the
+     editor's page. */
+  --md-code-header-bg: color-mix(in srgb, var(--code-surface) 68%, var(--editor-bg));
   --md-indent-guide: #6c738033;
   /* The file panel's Git marks: the theme's gutter added/modified/deleted. */
   --diff-added: #7FD962;
@@ -6783,7 +6798,9 @@ html.dark {
   --composer-text-row-width: calc(100% - (2 * var(--composer-send-size)) - 12px);
   overflow: visible;
   padding: var(--composer-inset);
-  background: var(--surface) !important;
+  /* The card's own surface role: deeper than a card in the dark theme, the card's own
+     surface on paper. The editor inside is transparent, so this is the row's colour. */
+  background: var(--composer-bg) !important;
   border: var(--composer-border-width) solid var(--border) !important;
   /* The outer bottom-right arc and the send circle share their center. */
   border-radius: calc(var(--composer-send-size) / 2 + var(--composer-inset) + var(--composer-border-width)) !important;
@@ -12946,7 +12963,10 @@ html.native-desktop :is(
   border: var(--hairline) solid var(--border);
   border-bottom: 0;
   border-radius: 18px 18px 0 0;
-  background: var(--surface);
+  /* The queued row is the top of the composer's own card, and its square edge runs
+     into the card's: one surface role for both, or the dark theme's deeper card and a
+     lighter tray read as two boxes meeting. */
+  background: var(--composer-bg);
 }
 .composer-outbox + .chat-composer { position: relative; }
 .composer-outbox-row {
