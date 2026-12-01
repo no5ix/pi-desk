@@ -10595,37 +10595,24 @@ span.linenumber,
   border-radius: 0;
   /* The tab's ink is the same at rest and lit: the shared segmented control lifts the
      selected row to semibold, which suited a settings row, and here the strip's tab
-     already says which one is the view — the plate and the base line meet the header's
-     rule. Bolding the label on top of that moved the label's width, so picking Source
+     already says which one is the view — the plate alone carries it. Bolding the label
+     on top of that moved the label's width, so picking Source
      or Edit shook every tab after it. Pinned at the resting weight in both states. */
   font-weight: var(--fw-regular);
 }
 
-/* The strip's edges and the lit tab's base are the header's own rule.
+/* The strip closes with the header's own rule, and nothing else on the tabs.
 
-   The row closes with a hairline (`border-bottom: var(--hairline) solid var(--separator)`),
-   and the strip is the row's tabs: with no line at its left edge (before "Source"), none
-   at its right (after "Edit") and nothing under the active tab, the strip read as plates
-   floating in the header — the tab that names the view never met the rule the header is
-   closed by. Three lines, one ink, and that ink is the header's `--separator` (theme
-   scoped, so light and dark are done by the token):
+   The row already ends in a hairline (`border-bottom: var(--hairline) solid var(--separator)`),
+   so the strip needs only the one line that separates it from the controls after it: the
+   last tab's right edge, drawn as the same 1px pseudo-element the inner seams use, in the
+   header's quieter `--separator` (theme scoped, so light and dark are done by the token).
 
-   the first tab's left edge and the last tab's right edge are the same 1px pseudo-element
-   the inner seams use — the seam between two tabs keeps its own `--segment-seam`, a
-   stronger ink, and the strip's edges are the header's quieter one — and the active tab's
-   base is an inset shadow, because a pseudo-element cannot carry both the base line and
-   its own leading seam, and a real border would push a label off the segment's centre
-   line and widen a fixed box. */
-.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:first-child::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: var(--hairline);
-  background: var(--separator);
-  pointer-events: none;
-}
+   Nothing at the leading edge (before "Source") and nothing under the active tab (2026-12,
+   by request). A line before the first tab painted a seam where the strip meets the controls
+   beside it, and the inset base line under the lit tab drew a second rule right on top of the
+   header's own — a bottom edge deeper than every resting tab, which read as the tab pressing
+   into the row instead of the tab the row is closed by. The plate alone says which tab is lit. */
 
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:last-child::after {
   content: "";
@@ -10644,7 +10631,10 @@ span.linenumber,
      shallower than the tabs at rest (`--tab-plate-active`), never the white `--surface` hole a
      strip opens for the view it names. */
   background: var(--tab-plate-active);
-  box-shadow: var(--shadow-control), inset 0 calc(var(--hairline) * -1) 0 var(--separator);
+  /* Only the raised plate: no inset base line. The header's `border-bottom` is the row's
+     rule already and a second one on the lit tab made its bottom edge deeper than the
+     tabs at rest. */
+  box-shadow: var(--shadow-control);
   /* The shared segmented control's selected state is semibold; the file header's tab
      keeps the resting weight, so the label never changes ink when its tab is picked. */
   font-weight: var(--fw-regular);
