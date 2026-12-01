@@ -18851,6 +18851,34 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-height: 0;
 }
 
+/* The Edit panel's scrollbar is the app's scrollbar, not Monaco's. The ink is already
+   one token — `scripts/build-ayu-monokai.mjs` paints the light slider with
+   `--scroll-thumb` — but Monaco draws it 10px wide, square and behind a shadow, so on
+   paper it read as a heavy bar beside the Source view's thin rounded thumb. The slider
+   takes the app's thumb: the same ink, the 2px transparent border that thins it, the pill
+   radius, no shadow. Three-class selectors outrank the two-class rules the theme
+   generates for `.slider`; the shadow needs `!important` because Monaco injects its theme
+   stylesheet after this one, at equal specificity. */
+.code-editor-monaco .monaco-editor .scrollbar > .slider {
+  background: var(--scroll-thumb);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+}
+
+.code-editor-monaco .monaco-editor .scrollbar > .slider:hover {
+  background: color-mix(in srgb, var(--scroll-thumb) 78%, var(--text-muted));
+}
+
+.code-editor-monaco .monaco-editor .scrollbar > .slider.active {
+  background: color-mix(in srgb, var(--scroll-thumb) 62%, var(--text-muted));
+}
+
+.code-editor-monaco .monaco-editor .scrollbar > .shadow,
+.code-editor-monaco .monaco-editor .scrollbar.shadow {
+  box-shadow: none !important;
+}
+
 /* The open file's Find and Replace is Monaco's own widget, so the app gives it the
    floating surface every other popover wears — the radius and the popover shadow.
    The ink and the hairline stay Monaco's (the theme's `editorWidget.background` and
