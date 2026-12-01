@@ -17160,11 +17160,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 /* The panel's tab rows are the file header's `Source / Preview / Diff / Edit` strip, in
-   glyphs: the same plate at rest, the same hover plate, the same `--tab-plate-active`
-   plate on the one that is on, no shadow, the resting weight in both states, square
-   corners, and segments as tall as the row that carries them (the strip stretches and
-   its segments stretch inside it, so a tab stops on the row's own rule and never floats
-   as a chip inset from it). `Log` / `Commit` and the file list's `Names` / `Content`
+   glyphs: the same two plates and the same hover plate, no shadow, the resting weight in
+   both states, square corners, and segments as tall as the row that carries them (the
+   strip stretches and its segments stretch inside it, so a tab stops on the row's own
+   rule and never floats as a chip inset from it). One thing is deliberately **not** the
+   file header's: the plate ordering is swapped — the Git row fills the tab that is on
+   (`--tab-plate`) and leaves the tabs at rest shallow (`--tab-plate-active`); see
+   `.git-tab`, pinned by `app/native-theme-panel-headers.test.mjs`.
+   `Log` / `Commit` and the file list's `Names` / `Content`
    switch the same kind of thing (which of two panes the column shows), so they are cut
    from one sheet. The plate tokens are declared here as well as in the file header's
    strip, so a row of words and a row of glyphs carry the same plate without one rule
@@ -17205,11 +17208,15 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   padding: 0 6px;
   border: 0;
   border-radius: 0;
-  /* The plate at rest is the strip's own tint, the same film the file header's
-     unlit tabs wear; the lit tab is `--tab-plate-active` below. No shadow on the
-     resting plate: the segments share an edge, so a raised plate on each draws its own
-     shadow across the seam and the strip's one line becomes two. */
-  background: var(--tab-plate);
+  /* By request, the Git strips' plate ordering is **swapped** against the file header's:
+     the segments at rest wear `--tab-plate-active` (the shallow plate the file header's
+     selection wears, because that header's page is the light surface) and the segment
+     that is on wears `--tab-plate`. The Git row's own emphasis: the tab the reader is on
+     is the filled one, and the tabs they may press are the light ones. The ink is the
+     swap's anchor — `--text-muted` at rest, `--text` lit — because in the dark theme the
+     lit plate is the subtler of the two, so the glyph carries the state. Pinned by
+     `app/native-theme-panel-headers.test.mjs`. */
+  background: var(--tab-plate-active);
   color: var(--text-muted);
   font-size: var(--fs-small);
   cursor: pointer;
@@ -17258,43 +17265,21 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text);
 }
 
-/* The lit tab is the file header strip's lit tab: the `--tab-plate-active` plate, and
-   nothing else. No raised shadow (the file header dropped its own for the same reason —
-   its 1px blur fell on the row's rule under the lit segment and made that stretch of the
-   line deeper than the segments at rest), and the resting weight: a Git tab is a glyph in
-   a fixed square, so the weight changes nothing the plate has not already said. The ink
-   lifts to `--text`, because this strip's tabs are glyphs and a muted glyph on a resting
-   plate is the strip's *unlit* voice. */
+/* The lit tab wears the resting plate: the swap's other half (see `.git-tab`). No raised
+   shadow — the file header dropped its own for the same reason, its 1px blur fell on the
+   row's rule under the lit segment and made that stretch of the line deeper than the
+   segments at rest — and the resting weight: a Git tab is a glyph in a fixed square, so
+   the weight says nothing the plate has not already said. The ink lifts to `--text`,
+   because these tabs are glyphs and a muted glyph is the strip's *unlit* voice.
+
+   `.git-tab:hover` is the shallower rule and this one follows it in source order, so the
+   lit segment keeps its plate under the pointer and the resting ones answer the hover —
+   one ordering, no scoping needed. */
 .git-tab.is-active {
-  background: var(--tab-plate-active);
+  background: var(--tab-plate);
   box-shadow: none;
   color: var(--text);
   font-weight: var(--fw-regular);
-}
-
-/* The toolbar's `Log` / `Commit` pair, by request: its resting plate and its lit plate
-   are **swapped**. The segments at rest take the shallow plate the selection wears, and
-   the segment that is on takes the deeper tint — so the tab the reader is on is the
-   filled one and the two they may press are the light ones. Deliberate, and the one
-   place the app inverts the file header's strip (the commit page's Commit / Shelf / Idea
-   Shelf strip beside it keeps the file header's ordering, as asked for there): the ink
-   stays the swap's anchor — `--text-muted` at rest, `--text` when lit — because in the
-   dark theme the lit plate is the subtler of the two and the glyph carries the state.
-
-   Scoped after the shared rules on purpose: `.git-tab:hover` (0,2,0) sits before
-   `.git-tab.is-active` (0,2,0) and is beaten by source order, so the swap carries its own
-   unlit hover (0,3,1) and the lit tab keeps its plate under the pointer. */
-.git-panel-toolbar .git-tab {
-  background: var(--tab-plate-active);
-}
-
-.git-panel-toolbar .git-tab:not(.is-active):hover {
-  background: var(--tab-plate-hover);
-  color: var(--text);
-}
-
-.git-panel-toolbar .git-tab.is-active {
-  background: var(--tab-plate);
 }
 
 /* A tab row of glyphs: the Git panel's tab rows carry no words, so each tab is the

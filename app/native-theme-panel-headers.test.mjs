@@ -271,21 +271,23 @@ test("the two segmented strips share the seam's geometry and not its ink", () =>
   assert.match(css, /^\s*--git-tab-seam: rgba\(0, 0, 0, 0\.55\);$/m, "the dark theme keeps the deep groove");
 });
 
-test("the toolbar's Log / Commit pair swaps the resting plate and the lit plate", () => {
-  // By request: in the Git row's head, the segment the reader is on is the **filled** one
-  // and the segments they may press are the shallow ones. The commit page's strip one row
-  // below keeps the file header's ordering (its own request), so the swap is scoped to the
-  // toolbar and pinned here: an upstream merge, or a reader tidying the shared strip rules,
-  // leaves one strip inverted and nothing says which one was meant.
-  assert.match(ruleBody(".git-panel-toolbar .git-tab"), /background: var\(--tab-plate-active\);/,
-    "the toolbar strip's segments rest on the plate the selection wears elsewhere");
-  assert.match(ruleBody(".git-panel-toolbar .git-tab.is-active"), /background: var\(--tab-plate\);/,
-    "and the segment that is on wears the resting plate");
-  assert.match(ruleBody(".git-panel-toolbar .git-tab:not(.is-active):hover"),
-    /background: var\(--tab-plate-hover\);/,
-    "the swap carries its own unlit hover, so a resting segment still answers the pointer");
-  assert.match(ruleBody(".git-tab.is-active"), /background: var\(--tab-plate-active\);/,
-    "the shared strip keeps the file header's ordering, unswapped");
+test("the Git strips swap the resting plate and the lit plate", () => {
+  // By request, in both Git strips: the tab the reader is on is the **filled** one
+  // (`--tab-plate`) and the tabs they may press are the shallow ones (`--tab-plate-active`,
+  // which is the file header's *lit* plate, because that header's page is the light
+  // surface). One ordering for every `.git-tab` — the toolbar's Log / Commit and the commit
+  // page's Commit / Shelf / Idea Shelf — as the deliberate inverse of the file header's
+  // strip, which keeps its own ordering (pinned by "the lit tab sits between the panel's
+  // topbar and the tabs at rest"). Pinned here because a merge that "restores" the shared
+  // ordering inverts the Git view and nothing else would say so.
+  assert.match(ruleBody(".git-tab"), /background: var\(--tab-plate-active\);/,
+    "the Git strip's segments rest on the plate the file header's selection wears");
+  assert.match(ruleBody(".git-tab.is-active"), /background: var\(--tab-plate\);/,
+    "and the segment that is on wears the resting fill");
+  assert.match(ruleBody(".git-tab:hover"), /background: var\(--tab-plate-hover\);/,
+    "the resting segments answer the pointer; `.git-tab.is-active` follows in source order");
+  assert.ok(!css.includes(".git-panel-toolbar .git-tab {") && !css.includes(".git-panel-toolbar .git-tab.is-active {"),
+    "one ordering for every Git strip, not a scoped inversion of one of them");
 });
 
 test("a file's header rows ride the file's page, in both themes", () => {

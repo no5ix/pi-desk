@@ -171,13 +171,17 @@ host, the browser does it here.
   `--panel-header-control-h` floor — so no empty band sits after the `Commit` glyph. The
   row clips, so the strip's floor is its own tabs' squares and the picker (`min-width:
   0`, an ellipsizing name) is the part that gives first.
-  **The toolbar's `Log` / `Commit` pair swaps the resting plate and the lit plate** (by
-  request): its segments at rest wear `--tab-plate-active` and the one that is on wears
-  `--tab-plate`, while the commit page's strip one row below keeps the file header's
-  ordering. The ink is the swap's anchor — `--text-muted` at rest, `--text` lit — because
-  in the dark theme the lit plate is the subtler of the two. Scoped to `.git-panel-toolbar
-  .git-tab` after the shared rules, with its own unlit hover, and pinned by
-  `app/native-theme-panel-headers.test.mjs` so a merge cannot quietly un-invert one strip.
+  **Every Git strip swaps the resting plate and the lit plate** (by request, `Log` /
+  `Commit` and `Commit` / `Shelf` / `Idea Shelf` alike): the segments at rest wear
+  `--tab-plate-active` and the one that is on wears `--tab-plate`, which is the deliberate
+  inverse of the file header's strip (its page is the light surface, so its lit tab is the
+  lightest plate). The ink is the swap's anchor — `--text-muted` at rest, `--text` lit —
+  because in the dark theme the lit plate is the subtler of the two, so the glyph carries
+  the state. One ordering in the shared `.git-tab` rules (no scoped inversion of one
+  strip), with `.git-tab.is-active` after `.git-tab:hover` in source order so the lit tab
+  keeps its plate under the pointer, and pinned by
+  `app/native-theme-panel-headers.test.mjs` — the file header's own ordering is pinned
+  there too, so a merge cannot quietly un-invert the Git view.
 - Every string goes through `useI18n`/`translate` with `en`, `zh-CN`, `zh-TW`.
 
 ## What the history page walks, and what the status row says while git runs
