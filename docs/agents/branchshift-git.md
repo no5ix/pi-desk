@@ -151,6 +151,18 @@ host, the browser does it here.
   stays untouched.
 - Menus use the shared `.app-menu` surface (see AGENTS.md's UI rule); a context
   menu on a branch, commit, shelf row or file row is a DOM menu, not a native one.
+- **The panel's tab strip is the file header's strip, in glyphs** (`.git-tabs` /
+  `.git-tab`): the same plate at rest, the same `--tab-plate-hover` under the pointer,
+  the same `--tab-plate-active` plate on the one that is on, no shadow, the resting
+  weight in both states, square corners, and segments as tall as the row that carries
+  them. The toolbar's row and the commit page's row stretch the strip and the tab fills
+  it, so the plate stops on the row's own rule instead of riding as a chip inset from
+  it; a strip centred in a dialog form keeps the base `--panel-header-control-h` cap.
+  The commit page's strip is its row's **only content**, so it takes the row: that
+  header's `padding-inline: 0`, the strip at `flex: 1 1 auto`, and three segments at
+  `flex: 1 1 0` split it edge to edge (the side column's `padding-right: 14px` rule
+  outspecifies the reset, and that is what keeps the last tab clear of the split
+  handle's reach). Only the seam ink stays the Git strip's own (`--git-tab-seam`).
 - Every string goes through `useI18n`/`translate` with `en`, `zh-CN`, `zh-TW`.
 
 ## What the history page walks, and what the status row says while git runs

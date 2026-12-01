@@ -16938,9 +16938,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   overflow: hidden;
 }
 
-/* The tab strip and the icon buttons are the row's fixed part: they never shrink, and
-   they sit on its centre line. */
-.git-panel-toolbar > .git-tabs,
+/* The tab strip and the icon buttons are the row's fixed part: they never shrink. The
+   strip fills the row's height (the file header's strip does), the glyph buttons stay
+   chips centred on its line. */
+.git-panel-toolbar > .git-tabs {
+  align-self: stretch;
+  flex-shrink: 0;
+}
+
 .git-panel-toolbar > .git-icon-button {
   align-self: center;
   flex-shrink: 0;
@@ -17143,18 +17148,25 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text-dim);
 }
 
-/* The panel's tab rows are the file header's segmented strip — the same plate at rest,
-   the same raised surface on the one that is on, the strip's outside corners round and
-   the seam between the segments square. `Log` / `Commit` and the file list's
-   `Names` / `Content` switch the same kind of thing (which of two panes the column
-   shows), so they are cut from one sheet. The plate tokens are declared here as well as
-   in the file header's strip, so a row of words and a row of glyphs carry the same plate
-   without one rule owing its geometry to the other. */
+/* The panel's tab rows are the file header's `Source / Preview / Diff / Edit` strip, in
+   glyphs: the same plate at rest, the same hover plate, the same `--tab-plate-active`
+   plate on the one that is on, no shadow, the resting weight in both states, square
+   corners, and segments as tall as the row that carries them (the strip stretches and
+   its segments stretch inside it, so a tab stops on the row's own rule and never floats
+   as a chip inset from it). `Log` / `Commit` and the file list's `Names` / `Content`
+   switch the same kind of thing (which of two panes the column shows), so they are cut
+   from one sheet. The plate tokens are declared here as well as in the file header's
+   strip, so a row of words and a row of glyphs carry the same plate without one rule
+   owing its geometry to the other. Only the seam ink stays the Git strip's own
+   (`--git-tab-seam`). */
 .git-tabs {
   --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
   --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
   display: flex;
-  align-items: center;
+  /* The segments fill the strip's height, as the file header's four labels fill its
+     header: the plate reaches the row's rule top and bottom, so the strip reads as one
+     band of tabs and not as a row of plates centred in the row. */
+  align-items: stretch;
   align-self: center;
   /* One control, not a row of presses: the segments share an edge, so the pair reads as
      one strip with a seam in it. */
@@ -17174,7 +17186,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  align-self: center;
+  align-self: stretch;
   position: relative;
   flex: 0 0 auto;
   gap: 4px;
@@ -17182,32 +17194,23 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   padding: 0 6px;
   border: 0;
   border-radius: 0;
-  /* The Git strip's *unlit* segments wear the plate the selection used to wear, and the
-     selection wears the grey tint the unlit segments used to wear: the two are swapped.
-     The strip then reads as a light surface with one segment filled in, and a segment
-     that is not the current one stops looking pressed. This is the deliberate inverse of
-     the file header's and the file list's strips, which keep the raised-plate selection;
-     `--segment-selected` and `--tab-plate` are shared with them, so only these rules of
-     `.git-tab` move. No shadow on the unlit plate: the two segments share an edge, so a
-     raised plate on each draws its own shadow across the seam and the strip's one line
-     becomes two. */
-  background: var(--segment-selected);
-  color: var(--text);
+  /* The plate at rest is the strip's own tint, the same film the file header's
+     unlit tabs wear; the lit tab is `--tab-plate-active` below. No shadow on the
+     resting plate: the segments share an edge, so a raised plate on each draws its own
+     shadow across the seam and the strip's one line becomes two. */
+  background: var(--tab-plate);
+  color: var(--text-muted);
   font-size: var(--fs-small);
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
 }
 
-/* The strip's two outside corners round and the seam between the segments stays square —
-   as in the file list's switch, so the pair reads as one control with a shared edge. */
-.git-tab:first-child {
-  border-top-left-radius: var(--radius-sm);
-  border-bottom-left-radius: var(--radius-sm);
-}
-
+/* No corners at all, on any segment: the file header's strip is square, flush, and as
+   tall as its row, and a rounded plate at either end of a full-height strip read as two
+   chips with a strip between them. The strip is one band cut by seams. */
+.git-tab:first-child,
 .git-tab:last-child {
-  border-top-right-radius: var(--radius-sm);
-  border-bottom-right-radius: var(--radius-sm);
+  border-radius: 0;
 }
 
 /* The border between two segments of a segmented strip: a full-height 1px line in the
@@ -17218,9 +17221,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    tall as the row), so the line needs no inset and meets nothing that is rounded.
 
    A pseudo-element, not a real border: the glyph tabs are a fixed square (their width is
-   the control height) so a border would widen them, the lit segment already spends its
-   box-shadow on the raised plate, and a border would push a segment's label half a pixel
-   off its centre line.
+   the control height) so a border would widen them and take the glyph off its centre
+   line, and a border would push a labelled segment's text half a pixel off its centre.
 
    The two strips share the geometry and not the ink: the file header's tabs take the
    row's hairline (`--segment-seam`), the Git strip takes its own gray (`--git-tab-seam`). */
@@ -17245,23 +17247,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text);
 }
 
-/* The lit tab is the filled segment, never an outline: the grey tint the strip's
-   segments used to carry as their resting face. The ink stays `--text` and does not
-   swap with the plate — a muted glyph on a filled plate is the one combination the
-   eye cannot read, and the fill plus the weight already name the selection. */
+/* The lit tab is the file header strip's lit tab: the `--tab-plate-active` plate, and
+   nothing else. No raised shadow (the file header dropped its own for the same reason —
+   its 1px blur fell on the row's rule under the lit segment and made that stretch of the
+   line deeper than the segments at rest), and the resting weight: a Git tab is a glyph in
+   a fixed square, so the weight changes nothing the plate has not already said. The ink
+   lifts to `--text`, because this strip's tabs are glyphs and a muted glyph on a resting
+   plate is the strip's *unlit* voice. */
 .git-tab.is-active {
-  background: var(--tab-plate);
+  background: var(--tab-plate-active);
   box-shadow: none;
   color: var(--text);
-  font-weight: var(--fw-semibold);
-}
-
-/* The fill answers the pointer. `.git-tab:hover` is the shallower rule and
-   `.git-tab.is-active` follows it in source order, so a hover on the filled segment
-   would paint nothing; the deeper tint is what the resting plate deepens to, exactly
-   as it does on the unlit segments. */
-.git-tab.is-active:hover {
-  background: var(--tab-plate-hover);
+  font-weight: var(--fw-regular);
 }
 
 /* A tab row of glyphs: the Git panel's tab rows carry no words, so each tab is the
@@ -17276,6 +17273,41 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 .git-tab.is-icon > svg {
   display: block;
+}
+
+/* In the panel's head rows the segment's height is the row's, not a control cap: the
+   strip stretches and the tab fills it, so the plate reaches the row's own rule top and
+   bottom, the way `Source` and `Edit` reach the file header's. Scoped to the two rows
+   that stretch the strip: a strip centred in a dialog form has no row height to fill,
+   and there the base rule's `--panel-header-control-h` is its size. */
+.git-panel-toolbar > .git-tabs > .git-tab,
+.git-commit-panel .git-panel-section-header > .git-tabs > .git-tab {
+  align-self: stretch;
+  height: 100%;
+  min-height: 0;
+}
+
+/* The commit page's strip is its row's only content, so it takes the row: the strip
+   fills the row's height and width and the three segments split it evenly, edge to edge,
+   as the file header's four labels close their row. The row's 8px of inline padding is
+   given back — a strip that closes a row ends on the row, and 8px of bare header in
+   front of the first tab made the strip look like it stopped short of the panel. The
+   side column's own rule (0,3,0) keeps 14px on the trailing edge, which is the split
+   handle's reach: the last tab stops short of the divider on purpose. */
+.git-commit-panel .git-panel-section-header {
+  padding-inline: 0;
+}
+
+.git-commit-panel .git-panel-section-header > .git-tabs {
+  align-self: stretch;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.git-commit-panel .git-panel-section-header .git-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
 }
 
 .git-tab-badge {
