@@ -161,6 +161,30 @@ export function clampHtmlPreviewHeight(height: number): number {
   return Math.min(HTML_PREVIEW_MAX_HEIGHT, Math.max(HTML_PREVIEW_MIN_HEIGHT, Math.ceil(height)));
 }
 
+/** The box a preview shows while its document is being built: a strip, not a frame. */
+export const HTML_PREVIEW_LOADING_HEIGHT = 120;
+
+/**
+ * Whether the running preview frame belongs in the DOM.
+ *
+ * A preview frame is a document of its own in an opaque origin (sandboxed, never with
+ * `allow-same-origin`), and a browser gives an opaque origin a process of its own; a
+ * React preview parses the 670 KB bundled runtime inside that document. A transcript
+ * of a dozen ```html fences is therefore a dozen live documents the moment a reader
+ * scrolls through it, and every one of them stayed reachable through its mounted
+ * message row afterwards — a cost the page's own heap cannot see.
+ *
+ * So a frame is built for the band around the viewport and given back when the reader
+ * is many screens away, and only for a preview the reader asked for. While the reply
+ * streams, no running frame is mounted at all: the growing page is drawn by the
+ * streaming frame, a separate element, and re-mounting a running frame on every chunk
+ * re-runs the page's scripts.
+ */
+export function shouldMountPreviewFrame(input: { showPreview: boolean; streaming: boolean; near: boolean }): boolean {
+  if (input.streaming) return false;
+  return input.showPreview && input.near;
+}
+
 // Runs first inside the frame:
 // - Opaque-origin documents throw on any localStorage/sessionStorage access,
 //   which breaks most generated apps, so an in-memory stand-in replaces them.

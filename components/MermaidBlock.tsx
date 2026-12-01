@@ -7,6 +7,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useI18n } from "@/hooks/useI18n";
 import { copyText } from "@/lib/clipboard";
 import { isImeComposing } from "@/lib/ime";
+import { chatScrollRoot, useNearViewport } from "@/hooks/useNearViewport";
 
 interface MermaidBlockProps {
   code: string;
@@ -87,6 +88,20 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = 
   const [previewZoom, setPreviewZoom] = useState(1);
   const currentKey = `${isDark ? "dark" : "light"}\n${code}`;
   const previewVisible = showPreview && !isStreaming;
+  // The diagram is rendered for the band around the reader's viewport, and given back
+  // when the reader is many screens away. A diagram costs three things at once: the
+  // render is CPU (mermaid is the largest library the page can load, and it renders
+  // through a temporary document inside `document.body`), the SVG is DOM (labels are
+  // foreignObjects, so a 15-node graph is hundreds of nodes), and the SVG string is
+  // kept in this component's state for as long as the message row is mounted.
+  // Measured: 16 diagrams in one transcript held 49,793 DOM nodes (~2,560 per diagram,
+  // most of them detached and reachable) against 8,832 for the same page with the
+  // diagrams given back.
+  //
+  // The zoom dialog keeps its diagram: a diagram the reader has opened is in front of
+  // them by definition, and releasing it under the dialog would empty the dialog.
+  const { ref: blockRef, near } = useNearViewport({ root: chatScrollRoot });
+  const diagramWanted = previewVisible && (near || zoomOpen);
 
   const updatePreviewZoom = useCallback((delta: number) => {
     setPreviewZoom((zoom) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom + delta)));
@@ -114,7 +129,7 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = 
   }, [previewMounted, updatePreviewZoom]);
 
   useEffect(() => {
-    if (!previewVisible) return;
+    if (!diagramWanted) return;
 
     let cancelled = false;
     setRenderState({ key: currentKey, status: "loading" });
@@ -128,7 +143,13 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = 
     return () => {
       cancelled = true;
     };
-  }, [code, currentKey, isDark, previewVisible]);
+  }, [code, currentKey, isDark, diagramWanted]);
+
+  // Off the band: give the diagram back. The string goes, the SVG goes with it, and the
+  // render is redone when the reader comes back — by then they are 1200 px away.
+  useEffect(() => {
+    if (!diagramWanted) setRenderState(null);
+  }, [diagramWanted]);
 
   const previewButton = useMemo(() => (
     <button
@@ -191,7 +212,7 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = 
     );
 
   return (
-    <div className="markdown-code-block">
+    <div className="markdown-code-block" ref={blockRef}>
       <div className="markdown-code-header">
         <span className="markdown-code-lang">mermaid</span>
         <div className="markdown-code-actions">
