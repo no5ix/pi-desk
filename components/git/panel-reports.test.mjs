@@ -178,6 +178,23 @@ test("hovering a branch row adds a background and nothing else", () => {
   assert.match(css, /\.git-tree-scroll,[^{]*\{[^}]*scrollbar-gutter: stable;/,
     "the list keeps its scrollbar's gutter, so a row never re-flows");
 
+  // `scrollbar-gutter` is not universal. WebKit before 26 — the engine every Tauri window
+  // on an older macOS runs, and the desktop app is one — ignores it, and there a styled
+  // `::-webkit-scrollbar` bar is a *legacy* bar: it takes layout space and paints when the
+  // pointer enters the box. The right edge of the branches tree moved 8px the moment the
+  // mouse came in, so the section's count and the current branch's dot stepped left under
+  // the finger. The engine without the property gets the gutter as padding and a bar with
+  // no footprint, which is the inset the gutter reserves in the engines that have it
+  // (measured with the panel's own fixture: Chromium classic, Chromium overlay, WebKit 26
+  // and this forced shape all land at row width 332 / count right edge 324, 0px on hover).
+  const supportsStart = css.indexOf("@supports not (scrollbar-gutter: stable)");
+  assert.ok(supportsStart > 0, "the list answers the engine without `scrollbar-gutter` too");
+  const supportsBlock = css.slice(supportsStart, css.indexOf("\n}\n", supportsStart));
+  assert.match(supportsBlock, /\.git-tree-scroll,[\s\S]*?padding-right: 8px;[\s\S]*?scrollbar-width: none;/,
+    "that engine reserves the gutter as padding and takes the bar's own footprint away");
+  assert.match(supportsBlock, /\.git-tree-scroll::-webkit-scrollbar,[\s\S]*?width: 0;[\s\S]*?height: 0;/,
+    "the legacy WebKit bar occupies nothing, so the rows never re-flow when it paints");
+
   // Hover stays ink: the row's hover rule paints a plate and reveals the row's own
   // buttons by opacity. Nothing in it may add a box the name has to share.
   const hoverStart = css.indexOf(".git-branch-row:hover,");

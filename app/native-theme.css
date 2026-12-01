@@ -17791,6 +17791,41 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   scrollbar-gutter: stable;
 }
 
+/* The same rule, for the engine that does not have `scrollbar-gutter`. WebKit before 26
+   (every Tauri window on an older macOS, and the Pi Desk desktop app is one) ignores it,
+   and there a styled `::-webkit-scrollbar` bar is a *legacy* bar: it takes layout space
+   and it paints when the pointer enters the box. So the row's right edge — the section
+   count `103`, the current branch's dot, a branch's `↑1↓2` — sat 8px further right while
+   the pointer was outside the tree and stepped left the moment it came in: the number
+   slid under the finger. The bar's footprint is removed there and the gutter it would
+   take is reserved as padding, so every row is the same width with a bar and without
+   one, at the same inset the Chromium rows have. The thumb is not drawn in that engine;
+   the wheel and the trackpad scroll the list, and the list stops moving under the
+   reader. Engines that honour `scrollbar-gutter` keep the thumb and the reserved gutter
+   (measured: Chromium classic, Chromium overlay and WebKit 26 all shift 0px on hover). */
+@supports not (scrollbar-gutter: stable) {
+  .git-tree-scroll,
+  .git-change-list,
+  .git-shelf-list,
+  .git-commit-files-list,
+  .git-panel-list,
+  .git-panel-file-list {
+    padding-right: 8px;
+    scrollbar-width: none;
+  }
+
+  .git-tree-scroll::-webkit-scrollbar,
+  .git-change-list::-webkit-scrollbar,
+  .git-shelf-list::-webkit-scrollbar,
+  .git-commit-files-list::-webkit-scrollbar,
+  .git-panel-list::-webkit-scrollbar,
+  .git-panel-file-list::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    background: transparent;
+  }
+}
+
 .git-tree-section {
   padding: 2px 0 4px;
 }
