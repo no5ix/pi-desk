@@ -10511,13 +10511,53 @@ span.linenumber,
   border-radius: var(--radius-xs);
 }
 
-/* The Markdown menu beside the outline's toggle: the header's control height and the
-   header's tight corner, so the two glyphs read as the row's own pair. Its width stays
-   the two glyphs' own (the mark and its chevron), never the square an icon chip takes. */
+/* The Markdown menu beside the outline's toggle: the header's tight corner, so the two
+   glyphs read as the row's own pair. Its box is the row's square, like every other icon
+   control in it (below). */
 .file-viewer-toolbar .markdown-menu-button {
-  height: var(--panel-header-control-h);
-  flex: 0 0 auto;
   border-radius: var(--radius-xs);
+}
+
+/* Every icon control in a header row is **one square and one gutter** (2026-12, by request).
+   The row's trailing cluster had grown to five widths: the word wrap's chip is the header's
+   control height, the language globe and the indent menu took `--control-h-md` (28px), the
+   outline's toggle the mode tab's 30px floor, and the Markdown menu the width of its mark
+   plus a chevron — five sizes in one row, so the cluster read as five loose things, and the
+   gutter between them moved too (the controls' 5px against the actions group's 4px).
+
+   One token sets both. The square is the word wrap's box (`--panel-header-control-h`, so the
+   thumb's 36px tier is included and every square stays a square at both scales), and the
+   gutter is the 4px the actions group already paid. The mode strip is not in this family: its
+   tabs are a segmented control, flush and label-width, and the outline column's floor is
+   measured off that strip — so none of this touches it.
+
+   The Markdown menu's chevron is the one thing that does not fit the square. It carried the
+   promise of a card, and the row's two document menus promise the same card with no mark at
+   all: in a header row the mark alone is the button, and `aria-haspopup="menu"`, the tooltip
+   and the right-click carry the promise. Anywhere else the chevron stays. */
+.file-viewer-toolbar {
+  --file-header-icon-w: var(--panel-header-control-h);
+  --file-header-icon-gap: 4px;
+}
+
+.file-viewer-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button),
+.artifact-panel-toolbar :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button) {
+  width: var(--file-header-icon-w);
+  min-width: var(--file-header-icon-w);
+  height: var(--file-header-icon-w);
+  flex: 0 0 var(--file-header-icon-w);
+  flex-basis: var(--file-header-icon-w);
+  padding: 0;
+}
+
+.file-viewer-toolbar .file-viewer-markdown-menu > svg:last-child,
+.artifact-panel-toolbar .file-viewer-markdown-menu > svg:last-child {
+  display: none;
+}
+
+.file-viewer-toolbar :is(.file-viewer-controls, .file-viewer-actions),
+.artifact-panel-toolbar :is(.file-viewer-controls, .file-viewer-actions) {
+  gap: var(--file-header-icon-gap);
 }
 
 /* The file's own name is the row's title, and the row grew around it: at the panel's
