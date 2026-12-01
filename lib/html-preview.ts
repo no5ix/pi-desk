@@ -233,7 +233,13 @@ const CSS_COLOR_RE = /^[#a-z0-9(),.%\s-]+$/i;
 
 function themeStyle(theme: HtmlPreviewOptions["theme"]): string {
   if (!theme || !CSS_COLOR_RE.test(theme.background) || !CSS_COLOR_RE.test(theme.text)) return "";
-  return `<style id="pi-theme-canvas">:root{color-scheme:${theme.scheme};background:${theme.background};color:${theme.text}}</style>`;
+  // The selection and `<mark>` inside a sandboxed document are the machine's own colours
+  // (`Highlight`, `Mark`, `AccentColor`) unless the document names them: on a red-accent
+  // Mac, selecting text in a preview painted a red plate. The rules carry no value of
+  // their own — they derive from the canvas ink (`currentColor`) — so a theme change sent
+  // through the runtime message moves them with the text, and nothing is interpolated.
+  // They are separate rules: the canvas `:root{…}` declaration is the pinned contract.
+  return `<style id="pi-theme-canvas">:root{color-scheme:${theme.scheme};background:${theme.background};color:${theme.text}}html{accent-color:currentColor}::selection,mark{background:color-mix(in srgb,currentColor 22%,transparent);color:inherit}</style>`;
 }
 
 const INLINE_SCRIPT_RE = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;

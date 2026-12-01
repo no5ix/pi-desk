@@ -1462,6 +1462,12 @@
   --accent-soft: rgba(29, 29, 31, 0.08);
   --accent-border: rgba(29, 29, 31, 0.22);
   --menu-selection-color: #3b6cf6;
+  /* The browser's own highlights follow the app, not the machine: a Mac whose accent
+     colour is red paints a red plate behind selected text and behind every `<mark>`
+     wherever a page leaves the system colour in charge (`Highlight`, `Mark`,
+     `AccentColor`). `accent-color` is the property that retargets those system colours,
+     so the app names its own selection blue here. */
+  accent-color: var(--menu-selection-color);
   --focus-ring: rgba(59, 108, 246, 0.55);
   --selection: rgba(59, 108, 246, 0.22);
   --danger: #d93a35;
@@ -1691,6 +1697,8 @@ html.dark {
   --accent-soft: rgba(245, 245, 247, 0.14);
   --accent-border: rgba(245, 245, 247, 0.3);
   --menu-selection-color: #6b93ff;
+  /* The browser's highlights follow the app's blue, never the machine's accent colour. */
+  accent-color: var(--menu-selection-color);
   --focus-ring: rgba(107, 147, 255, 0.65);
   --selection: rgba(107, 147, 255, 0.3);
   --danger: #ff6961;
@@ -2532,6 +2540,17 @@ a:focus-visible {
 
 ::selection {
   background: var(--selection, var(--accent-soft));
+  /* The ink stays the page's: the system's `HighlightText` is the machine's own (white,
+     black, anything), and light ink over the app's 22% tint is unreadable. */
+  color: inherit;
+}
+
+/* A `<mark>` — a search hit the app paints, and raw HTML inside a Markdown file — takes
+   the app's selection tint. The UA's `Mark` colour is the machine's accent colour, so on
+   a red-accent Mac every search hit rendered as a red plate. */
+mark {
+  background: var(--selection, var(--accent-soft));
+  color: inherit;
 }
 
 ::-webkit-scrollbar {
@@ -18849,6 +18868,15 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   width: 100%;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* The Edit panel's selection is the app's tint in both themes, whatever the theme sheet
+   computes: Monaco paints the selection rectangle from its own colour table, and a
+   system-derived value there is the red plate in the tab that draws the most ink. The
+   theme's rule is `.monaco-editor .selection`, injected after this sheet, so the override
+   needs `!important`. */
+.code-editor-monaco .monaco-editor .selection {
+  background-color: var(--editor-selection) !important;
 }
 
 /* The Edit panel's scrollbar is the app's scrollbar, not Monaco's. The ink is already
