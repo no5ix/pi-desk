@@ -69,7 +69,7 @@ import { ComposerBranchChip } from "./ComposerBranchMenu";
 import { ComposerOutbox, type ComposerQueueAction } from "./ComposerOutbox";
 import { ComposerDeviceCopies } from "./ComposerDeviceCopies";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
-import { growComposerTextarea, measureComposerTextLines, prefersReducedMotion } from "@/lib/composer-textarea-height";
+import { applyComposerTextareaHeight, growComposerTextarea, measureComposerTextLines, prefersReducedMotion } from "@/lib/composer-textarea-height";
 import { TOOL_PRESET_MAP, type ThinkingLevelChoice } from "@/lib/composer-option-data";
 import { ComposerExpandIcon } from "./ComposerExpandIcon";
 import { AgentRunningIcon } from "./TopbarSubagents";
@@ -926,7 +926,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // The corner's fold needs the box's own autosize to run again. The composer sizes the
   // textarea when its text changes; the tall editor is a class, and a class change that
   // removes the editor's bounds leaves the inline height behind — the collapsed card kept
-  // the 340px box it had grown for the expanded one.
+  // the 340px box it had grown for the expanded one. Both writes go through
+  // `applyComposerTextareaHeight`, the module that owns the box (lib/composer-textarea-height.ts):
+  // a grow queued before the corner was pressed measured the OLD shape, and landing in the
+  // next frame would replace the pair this animation runs between with a stale number.
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
@@ -934,16 +937,15 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       ta.style.height = "auto";
       return;
     }
-    // Read the text's height with the box released: measured inside the tall editor the
-    // box's own height is what `scrollHeight` reports, and the collapsed card kept it.
-    // Pinned at the height the reader is looking at, flushed, then sent to the text's —
-    // that is the pair the composer's own height transition animates between.
+    // Read the text's height with the box released: inside the tall editor `scrollHeight`
+    // reports the editor's height, and the collapsed card kept it. Pinned at the height
+    // the reader is looking at, flushed, then sent to the text's — the pair the transition runs.
     const from = ta.offsetHeight;
     ta.style.height = "auto";
     const target = Math.min(ta.scrollHeight, 200);
-    ta.style.height = `${from}px`;
+    applyComposerTextareaHeight(ta, from);
     void ta.offsetHeight;
-    ta.style.height = `${target}px`;
+    applyComposerTextareaHeight(ta, target);
   }, [expanded]);
   // How many lines the prompt takes, and the card's two shapes that follow it. While the
   // text fits on a line the card is one row — the `+`, the prompt, Send (pic: `+ test`). With
@@ -1054,7 +1056,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const lines = measureComposerTextLines(ta);
     setTextLines((current) => (current === lines ? current : lines));
   }, []);
-  useEffect(() => {
+  // The count is taken in the layout phase, in the commit that carries the new prompt: a
+  // passive effect runs after the paint, so a paste showed the wrapped text clipped in the
+  // one-row card for a frame and folded on the next — the composer jumped once. Measured
+  // before the paint, the card's fold starts from the height the reader is standing on and
+  // the paste and the fold are one motion.
+  useLayoutEffect(() => {
     measureTextLines();
   }, [value, expanded, stacked, composerTier, measureTextLines]);
   useEffect(() => {
@@ -2307,6 +2314,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     requestAnimationFrame(() => {
       ta.focus();
       ta.setSelectionRange(start + markdown.length, start + markdown.length);
+      // The insertion is ours, so no `input` event comes with it: without this the card
+      // keeps the height of the text that is no longer in it, and the composer snaps to
+      // the prompt's real height on the NEXT keystroke — the paste lands, then jumps.
+      growComposerTextarea(ta);
     });
   }, [compact, processImageFiles, updateAtQuery, draftKey, t, setHashMenuOpen]);
 
