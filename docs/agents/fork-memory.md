@@ -286,12 +286,16 @@ mermaid's temporary document inside `document.body`, an SVG whose labels are
 Measured on a conversation of 30 ```html fences (`node e2e/workspace-memory.mjs
 --fixture=30`, a synthetic session of exactly N fences so the frame count is a fact
 and not one transcript's accident): **25 frames mounted at once**, and all 25 **still
-mounted** after the reader walked to the far end of the transcript and back. Each page
-is 400 bytes of source. The browser's process tree grew from 663 MB to 770 MB over the
-same page with no frames — ~4 MB per frame there — and the rule below moved that same
-step to 682 MB, i.e. ~1.65 MB per frame saved in headless Chromium, where every frame
-shares the page's process: the floor of the cost, not the ceiling. `lib/client-memory.ts`
-reports none of it, because those bytes are not in the page's heap.
+mounted** after the reader walked to the far end of the transcript and back. Chromium
+says it best as its `Documents` metric: **26 live documents** for that page, and 26 of
+them retained when the reader came back. Each page is 400 bytes of source. The browser's
+process tree grew from 663 MB to 770 MB over the same page with no frames — ~4 MB per
+frame there — and the rule below moved that same step to 682 MB, i.e. ~1.65 MB per frame
+saved in headless Chromium, where every frame shares the page's process: the floor of the
+cost, not the ceiling. On the same fixture after the rule, with the band measured against
+the scroller: **6 frames in the band, 7 documents retained** after the walk, and the
+browser tree at that step 719.6 → 661.3 MB. `lib/client-memory.ts` reports none of it,
+because those bytes are not in the page's heap.
 `components/artifacts/ArtifactThumbnail.tsx` had already drawn the conclusion for the
 Artifacts page — "a frame per row is a whole document to parse, lay out and paint" —
 and shipped images instead. In the transcript the frame *is* the feature, so the answer
@@ -317,15 +321,17 @@ is where the reader is standing.
   state is set to `null`, which drops the SVG string and the SVG's DOM with it.
   Measured with `node e2e/workspace-memory.mjs --fixture=16 --mermaid=all --sessions=1
   --cycles=0 --pages=0 --scroll=0`, the same command on both trees: in-document elements
-  **7,187 → 3,832**, the peak of Chromium's node count during the walk **49,793 →
-  24,879**, and the collected count when the reader is back at the newest end **8,832 →
-  5,268**. That is ~2,560 nodes per diagram, most of them detached and reachable — the
-  render leaves its temporary document's nodes behind — and the band bounds both the
-  drawn diagrams and the render count. The zoom dialog keeps its diagram: a diagram the
-  reader opened is in front of them, and releasing it under the dialog would empty the
-  dialog. Drawing a diagram on the way back changes the column's height by design, and
-  the chat's own anchoring absorbs that — unlike a frame, whose box is held exactly
-  (below). `components/MermaidBlock.test.mjs` pins the wiring.
+  **7,187 → 4,137** on the open page and **7,187 → 3,832** when the reader is back at the
+  newest end; Chromium's node count at the peak of the walk **49,793 → 24,879** and
+  **8,832 → 5,268** collected; and its `Documents` metric — the number of live DOM
+  documents the page holds — **707 → 212** on the open page. That is ~2,560 nodes per
+  diagram, most of them detached and reachable, and the render's documents are left
+  behind the same way; the band bounds the drawn diagrams, the render count, and the
+  documents the render leaves. The zoom dialog keeps its diagram: a diagram the reader
+  opened is in front of them, and releasing it under the dialog would empty the dialog.
+  Drawing a diagram on the way back changes the column's height by design, and the chat's
+  own anchoring absorbs that — unlike a frame, whose box is held exactly (below).
+  `components/MermaidBlock.test.mjs` pins the wiring.
 - `shouldMountPreviewFrame` (lib/html-preview.ts) is the rule: a preview the reader
   asked for, and never while the reply streams. The growing page is drawn by
   `StreamingPreviewFrame`, a separate element; re-mounting a running frame on every
@@ -355,7 +361,9 @@ is where the reader is standing.
 `node e2e/workspace-memory.mjs` drives the browsing workflow — open four of the
 largest sessions on disk, load earlier pages, switch between them in cycles, walk a
 preview-heavy transcript, open the Artifacts page, idle, repeat — and samples
-Chromium's own `Performance.getMetrics` (heap, DOM nodes, live listeners), the
+Chromium's own `Performance.getMetrics` (heap, DOM nodes, live listeners, **`Documents`
+— live DOM documents, which is the metric that makes a preview-heavy transcript legible:
+a ```html fence is a document, and a diagram's render leaves them behind**), the
 in-page counts (mounted rows, frames, editors, terminals) and the browser's process
 tree RSS. `--json` writes a file for a before/after diff. Read the *per repeated
 cycle* line and the number after `HeapProfiler.collectGarbage`: a heap that grows and
