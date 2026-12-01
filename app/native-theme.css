@@ -17171,8 +17171,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    strip stretches and its segments stretch inside it, so a tab stops on the row's own
    rule and never floats as a chip inset from it). One thing is deliberately **not** the
    file header's: the plate ordering is swapped — the Git row fills the tab that is on
-   (`--tab-plate`) and leaves the tabs at rest shallow (`--tab-plate-active`); see
-   `.git-tab`, pinned by `app/native-theme-panel-headers.test.mjs`.
+   (`--git-tab-plate-active`: the `--tab-plate` fill in the light theme, the raised
+   `--segment-selected` in the dark one) and leaves the tabs at rest shallow
+   (`--tab-plate-active`); see `.git-tab`, pinned by
+   `app/native-theme-panel-headers.test.mjs`.
    `Log` / `Commit` and the file list's `Names` / `Content`
    switch the same kind of thing (which of two panes the column shows), so they are cut
    from one sheet. The plate tokens are declared here as well as in the file header's
@@ -17182,6 +17184,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-tabs {
   --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
   --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
+  /* The Git strip's **lit** plate, one token so each theme answers in its own surface.
+     The light theme's is the fill: the row is a light page, so the tab in use is the
+     darker, deliberate one — the swap the Git view asked for. The dark theme's is the
+     raised surface (see `html.dark .git-tabs` below): the resting plate there is
+     `--tab-plate-active` = `--surface` (#242424), and a 7% wash of light ink over the
+     panel's page (#19191a) lands within a couple of steps of it, so the tab in use receded
+     into the row instead of standing out of it. */
+  --git-tab-plate-active: var(--tab-plate);
   display: flex;
   /* The segments fill the strip's height, as the file header's four labels fill its
      header: the plate reaches the row's rule top and bottom, so the strip reads as one
@@ -17192,6 +17202,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
      one strip with a seam in it. */
   gap: 0;
   flex: 0 0 auto;
+}
+
+/* Over a near-black page the lit Git tab is the **lightest** plate of the strip: the
+   raised surface, a step above the resting `--surface` plate. The light theme's swap
+   (the filled tab) is a rule of a light page, and the dark theme has no such page — there
+   the fill is a film, and the strip inverts. */
+html.dark .git-tabs {
+  --git-tab-plate-active: var(--segment-selected);
 }
 
 /* The toolbar's tab row needs air on its left: the repository and its fetch sit before
@@ -17282,7 +17300,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    lit segment keeps its plate under the pointer and the resting ones answer the hover —
    one ordering, no scoping needed. */
 .git-tab.is-active {
-  background: var(--tab-plate);
+  background: var(--git-tab-plate-active);
   box-shadow: none;
   color: var(--text);
   font-weight: var(--fw-regular);

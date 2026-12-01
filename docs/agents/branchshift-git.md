@@ -158,11 +158,15 @@ host, the browser does it here.
   fills it, so the plate stops on the row's own rule; a strip centred in a dialog form
   keeps the base `--panel-header-control-h` cap). Deliberately **not** the file header's:
   every Git strip's segments at rest wear `--tab-plate-active` and the one that is on wears
-  `--tab-plate` (by request) — the file header's page is the light surface, so its lit tab
-  is the lightest plate, while the Git row's emphasis is the filled tab. The ink is the
-  swap's anchor (`--text-muted` at rest, `--text` lit), because in the dark theme the lit
-  plate is the subtler of the two; `.git-tab.is-active` follows `.git-tab:hover` in source
-  order, so the lit tab keeps its plate under the pointer. One ordering in the shared
+  `--git-tab-plate-active` (by request) — the file header's page is the light surface, so
+  its lit tab is the lightest plate, while the Git row's emphasis is the filled tab. That
+  lit plate is a token, answered per theme: `--tab-plate` (the fill) in the light theme,
+  the raised `--segment-selected` in the dark one — over a near-black page the fill is a 7%
+  wash of light ink and landed within a couple of steps of the resting `--surface` plate
+  (#242424), so the tab in use receded into the row instead of standing out of it. The ink
+  carries the state on top of the plate (`--text-muted` at rest, `--text` lit);
+  `.git-tab.is-active` follows `.git-tab:hover` in source order, so the lit tab keeps its
+  plate under the pointer. One ordering in the shared
   rules, pinned with the file header's own ordering by
   `app/native-theme-panel-headers.test.mjs`.
   The commit page's strip is its row's **only content**, so it takes the row and closes it

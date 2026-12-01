@@ -288,8 +288,12 @@ test("the Git strips swap the resting plate and the lit plate", () => {
   // ordering inverts the Git view and nothing else would say so.
   assert.match(ruleBody(".git-tab"), /background: var\(--tab-plate-active\);/,
     "the Git strip's segments rest on the plate the file header's selection wears");
-  assert.match(ruleBody(".git-tab.is-active"), /background: var\(--tab-plate\);/,
-    "and the segment that is on wears the resting fill");
+  assert.match(ruleBody(".git-tab.is-active"), /background: var\(--git-tab-plate-active\);/,
+    "the segment that is on wears the strip's own lit-plate token, not a literal");
+  assert.match(ruleBody(".git-tabs"), /--git-tab-plate-active: var\(--tab-plate\);/,
+    "the light theme's lit tab is the fill — the swap, on a light page");
+  assert.match(ruleBody("html.dark .git-tabs"), /--git-tab-plate-active: var\(--segment-selected\);/,
+    "the dark theme's lit tab is the raised surface: over a near-black page the fill is a film and the tab in use recedes");
   assert.match(ruleBody(".git-tab:hover"), /background: var\(--tab-plate-hover\);/,
     "the resting segments answer the pointer; `.git-tab.is-active` follows in source order");
   assert.ok(!css.includes(".git-panel-toolbar .git-tab {") && !css.includes(".git-panel-toolbar .git-tab.is-active {"),
