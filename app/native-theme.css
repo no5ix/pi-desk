@@ -17288,13 +17288,20 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 /* The commit page's strip is its row's only content, so it takes the row: the strip
    fills the row's height and width and the three segments split it evenly, edge to edge,
-   as the file header's four labels close their row. The row's 8px of inline padding is
-   given back — a strip that closes a row ends on the row, and 8px of bare header in
-   front of the first tab made the strip look like it stopped short of the panel. The
-   side column's own rule (0,3,0) keeps 14px on the trailing edge, which is the split
-   handle's reach: the last tab stops short of the divider on purpose. */
+   as the file header's four labels close their row. The row's inline padding is given
+   back on both edges — a strip that closes a row ends on the row, and the gap after the
+   last tab read as a button missing from the strip. The trailing edge is the side
+   column's own rule (0,3,0, `padding-right: 14px` for the split handle's reach), so the
+   reset has to outspecify it. The handle's 6px band now lies over the last tab's
+   trailing edge: its glyph sits at the segment's centre, a third of the column away, and
+   the strip is one band the reader presses anywhere along it — this is the row's last
+   thing, the file header's own shape, by request. */
 .git-commit-panel .git-panel-section-header {
   padding-inline: 0;
+}
+
+.git-log-split .git-side-column .git-commit-panel .git-panel-section-header {
+  padding-right: 0;
 }
 
 .git-commit-panel .git-panel-section-header > .git-tabs {
@@ -17307,6 +17314,15 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 1 1 0;
   min-width: 0;
   width: auto;
+}
+
+/* A divider between the three presses. The strip's seam ink is the palette's groove
+   (`--git-tab-seam`), sized for glyph boxes standing on the panel's page; this strip is
+   now a flush, edge-to-edge band of full-height tabs, and the line between two presses
+   is the app's divider: `--border`, text ink at its separator alpha, so it reads as a
+   dark line on a light plate and a light line on a dark one, in both themes. */
+.git-commit-panel .git-panel-section-header .git-tabs > .git-tab + .git-tab::before {
+  background: var(--border);
 }
 
 .git-tab-badge {

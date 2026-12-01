@@ -158,11 +158,15 @@ host, the browser does it here.
   them. The toolbar's row and the commit page's row stretch the strip and the tab fills
   it, so the plate stops on the row's own rule instead of riding as a chip inset from
   it; a strip centred in a dialog form keeps the base `--panel-header-control-h` cap.
-  The commit page's strip is its row's **only content**, so it takes the row: that
-  header's `padding-inline: 0`, the strip at `flex: 1 1 auto`, and three segments at
-  `flex: 1 1 0` split it edge to edge (the side column's `padding-right: 14px` rule
-  outspecifies the reset, and that is what keeps the last tab clear of the split
-  handle's reach). Only the seam ink stays the Git strip's own (`--git-tab-seam`).
+  The commit page's strip is its row's **only content**, so it takes the row and closes it
+  on both edges: that header's `padding-inline: 0`, plus a 0,4,0 reset of the side
+  column's `padding-right: 14px` (the split handle's reach) so nothing is left after the
+  last tab, the strip at `flex: 1 1 auto`, and three segments at `flex: 1 1 0` split it
+  evenly — with the app's `--border` divider drawn full-height between the presses, since
+  the strip's own groove ink (`--git-tab-seam`) is sized for glyph boxes on the page, not
+  for a flush band of full-height tabs. The handle's 6px band now lies over the last tab's
+  trailing edge: the glyph sits a third of the column away, and a strip that closes a row
+  ends on the row, by request.
 - Every string goes through `useI18n`/`translate` with `en`, `zh-CN`, `zh-TW`.
 
 ## What the history page walks, and what the status row says while git runs
