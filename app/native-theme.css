@@ -9521,9 +9521,12 @@ html.dark {
   font-size: var(--fs-micro);
 }
 
-/* A Markdown outline beside the file is part of the same page. */
+/* A Markdown outline beside the file is a column of the shell, not of the document: it
+   wears the file list's plate (`--file-list-bg`), so the two side columns of the panel read
+   as one furniture and the document's page (`--editor-bg`) is the surface between them. Its
+   hairlines stay the editor's, because they are drawn against the document. */
 .file-toc {
-  --bg-panel: var(--editor-current-line);
+  --bg-panel: var(--file-list-bg);
   --border: var(--editor-border);
   --separator: var(--editor-border);
 }
