@@ -168,13 +168,36 @@ test("the file list's row and a file's row are one height, and their buttons rid
     !css.includes(".context-panel-files-toolbar::after"),
     "the rule is the row's own border, not a placed element drawn under its controls",
   );
-  // The Git view's header controls are asked to stay centred and never stretch.
-  // The row was renamed `.git-panel-toolbar` (e22c8c26); the assertion had kept the old
-  // selector and sliced an empty string out of the sheet, so it asserted nothing.
+  // The Git row's head fills the row; its glyph buttons ride its centre line. The row
+  // was renamed `.git-panel-toolbar` (e22c8c26); the assertion had kept the old selector
+  // and sliced an empty string out of the sheet, so it asserted nothing. It used to pin
+  // `align-self: center` on the repository switcher — the 2026-12 shape asked the picker
+  // and the strip to be as tall as the row they head, so the pin moved with them and
+  // keeps the centred rule for the buttons that are still chips.
   assert.match(
     ruleBody(".git-panel-toolbar > .git-repo-switcher"),
+    /align-self: stretch;/,
+    "the repository picker fills the row it heads",
+  );
+  assert.match(
+    ruleBody(".git-repo-switcher > .git-repo-button"),
+    /height: 100%;/,
+    "and its box is the row's height, not the control cap",
+  );
+  assert.match(
+    ruleBody(".git-panel-toolbar > .git-tabs"),
+    /align-self: stretch;/,
+    "the tab strip fills the row too, so the row's head is one band",
+  );
+  assert.match(
+    ruleBody(".git-panel-toolbar > .git-icon-button"),
     /align-self: center;/,
-    "the Git header's controls ride its centre line",
+    "while the glyph buttons stay chips on its centre line",
+  );
+  assert.match(
+    ruleBody(".git-panel-toolbar"),
+    /padding: 0 8px 0 0;/,
+    "and the row carries no lead: the picker starts on the row's own edge",
   );
 });
 test("every control in the file header fits the row it lives in", () => {

@@ -378,6 +378,15 @@ worktrees — a worktree is its own checkout, so each is a row with its branch a
 its `worktree` tag), and below them the **Projects** group, which is the app's own
 project list.
 
+- **The picker wears no box and fills the row it heads.** No plate, no corners, no
+  border: the folder, the name and the chevron are the control, and the plate is only the
+  pointer's and the open list's answer (`:hover`, `.is-open`), so a box-less control in a
+  header of glyphs is not read as the row's label. Its box is the row's height (the tab
+  strip fills the row the same way; the glyph buttons stay at the control cap on the
+  centre line) and it starts on the row's left edge — the toolbar carries no left padding.
+  The row's 8px of trailing air is the split handle's reach. Files: `.git-panel-toolbar`,
+  `.git-repo-button` in `app/native-theme.css`.
+
 - **What it switches is the Git view, and nothing else.** The panel keeps two folders:
   `panelCwd` (gated as `panelFolder`) is the file list's and a new shell's, `gitCwd`
   (gated as `gitFolder`) is the Git view's. The switcher writes `gitCwd` — the view

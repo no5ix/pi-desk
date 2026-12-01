@@ -16904,13 +16904,14 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-panel-toolbar {
   display: flex;
   align-items: center;
-  /* Every control of this row — the repository picker, the tabs, the fetch — is
-     `--panel-header-control-h`, and the row's box is the panel header's height with its
-     1px rule drawn *under* that height (border-box), which is how the `Commits` header
-     across the split is built: its box is `--panel-header-h` and the rule below it
-     belongs to the filter row's `border-top`. The row used to carry `min-height` and
-     `padding: 3px`, so a 24px control made it 31px and its rule sat three pixels under
-     the Commits header's — the two heads of one split opened at two heights. */
+  /* The row's box is the panel header's height with its 1px rule drawn *under* that
+     height (border-box), which is how the `Commits` header across the split is built:
+     its box is `--panel-header-h` and the rule below it belongs to the filter row's
+     `border-top`. The row used to carry `min-height` and `padding: 3px`, so a 24px
+     control made it 31px and its rule sat three pixels under the Commits header's — the
+     two heads of one split opened at two heights. The row's head — the repository picker
+     and the tab strip — fills that height; the glyph buttons ride its centre line at the
+     control cap. */
   box-sizing: border-box;
   /* The row's neighbours are separate decisions — this checkout, then what to do with
      it — and at 6px the chip's border and the first tab's plate met each other. */
@@ -16918,12 +16919,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 0 0 auto;
   height: calc(var(--panel-header-h) + 1px);
   min-height: var(--panel-header-h);
-  /* 4px of lead, 8px of trailing air. The row's head is a bare picker, a glyph button
-     and a band of tabs, and the tree rows below start their glyphs at 8px: the lead is
-     4px plus the picker's 5px of face padding so the folder lands at ~9px, level with
-     the list, and the name keeps the width. The trailing side stays 8px: the strip's
-     last tab at the row's right edge needs the split handle's 6px reach clear. */
-  padding: 0 8px 0 4px;
+  /* No lead on the left: the row's head starts on the row's own edge, the way the strip
+     does when it closes a row. 8px of trailing air stays — the strip's last tab at the
+     row's right edge needs the split handle's 6px reach clear. */
+  padding: 0 8px 0 0;
   /* The Commits header's own rule: the panel's `--separator` ink (a division *inside*
      one surface, not the outline of one). This row and that header are read against each
      other across the split, and `--border` (0.12) painted this line heavier than the
@@ -16950,9 +16949,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 /* The repository picker is the row's flexible part. The column's width is the reader's
    drag, not a fact about the repository, so a long folder name costs an ellipsis here
-   and the full path stays in the tooltip. */
+   and the full path stays in the tooltip. It fills the row's height, as the tab strip
+   beside it does: the picker is the row's head, so its box is the row's box. */
 .git-panel-toolbar > .git-repo-switcher {
-  align-self: center;
+  align-self: stretch;
   flex: 0 1 auto;
   min-width: 0;
 }
@@ -16976,6 +16976,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-repo-switcher > .git-repo-button {
   flex: 0 1 auto;
   min-width: 0;
+  /* The row's height, not the control cap: the base rule's `--panel-header-control-h`
+     is a 20px box in a 23px row, so the picker sat three pixels shy of the row it heads
+     while the strip next to it reached that row's rule. The name and the glyphs ride the
+     taller box's centre line, and the hover/open plate is now the row's own band. */
+  height: 100%;
 }
 
 /* The picker is a drop-list button with no box of its own: no plate, no corners, no
@@ -16998,9 +17003,9 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-width: 0;
   max-width: min(180px, 40vw);
   height: var(--panel-header-control-h);
-  /* 5px of face padding on the leading side, 6px on the trailing: the row's 4px lead
-     plus this lands the folder glyph at the tree rows' ~9px, and the 2px it gives back
-     goes to the name, the box's only flexible part. */
+  /* 5px of face padding on the leading side, 6px on the trailing. The row carries no
+     left padding, so the folder glyph lands at 5px: the control is flush at the row's
+     edge and the glyph keeps a little air inside the box. */
   padding: 0 6px 0 5px;
   border: none;
   border-radius: 0;
