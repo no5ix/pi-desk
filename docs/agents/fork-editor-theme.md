@@ -42,11 +42,11 @@ and rules, never six heading hues.
 
 A **fenced block** is one panel with a header strip: the body is `--code-surface` (the
 recessed panel tone, re-pointed to the editor's page inside the file panel's scope) and the
-header is `--md-code-header-bg`. In the dark theme that header is one step **deeper** than
-its body — `color-mix` from `--code-surface` 68% toward `--editor-bg`, measured a #151518
-strip over the #19191a body — because the light wash the header used to carry read as a lit
-strip above the code, and the 2026-12 ask was for the step the other way round (the old wash
-moved lightness by about the same size, upward). On paper it stays the faint dark wash it
+header is `--md-code-header-bg`. In the dark theme that header is a **neutral grey plate**,
+`#2b2b2d` over the #19191a body — the same grey the composer's card wears, so the boxes the
+reader calls "the app's surfaces" agree. The two directions it tried before are the record:
+a light wash above the body read as a lit strip, and a mix toward the palette's near-black
+page read as black; the 2026-12 ask named the grey. On paper it stays the faint dark wash it
 always was.
 
 Source view (`markdownCodeTheme` in `lib/code-theme.ts`, chosen in `CodeReadView`

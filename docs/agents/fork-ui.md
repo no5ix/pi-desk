@@ -92,11 +92,12 @@ composer's hub (the 2026-12 ask, and the phone's rule for years).
 The card's **surface is its own role**, `--composer-bg`: `.chat-composer` wears it and so does
 the queued `.composer-outbox` whose square edge runs into the card's top — `e2e/composer-outbox.mjs`
 requires the two boxes to answer one computed colour, so the tray can never drift onto a different
-surface. On paper it is `--surface`, unchanged; the dark theme mixes it 78% toward `--bg` — measured
-#212122 against the #19191a page — because a
-#242424 plate on a #19191a page, with its shadow, read as a strip floating over the conversation and
-the 2026-12 ask was for the prompt's row to sit deeper. The card's editor is transparent, so this is
-the row's colour.
+surface. On paper it is `--surface`, unchanged. In the dark theme it is the palette's **neutral
+grey plate**, `#2b2b2d` against the #19191a page — the same grey the fenced block's header wears, so
+the boxes the reader calls "the app's surfaces" are one grey. The history is the record: the plain
+`--surface` (#242424) with its shadow read as a strip floating over the conversation, so the 2026-12
+ask was for the row to sit deeper, and the near-black mix that produced read as black — the same
+ask, a second time, named grey. The card's editor is transparent, so this is the row's colour.
 
 The prompt's **second line** turns the same box into its two-row shape (`data-stacked`,
 `stacked = !compact && (expanded || textLines > 1)`): the text first (`order: -1`) at the
