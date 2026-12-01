@@ -399,6 +399,23 @@ export function AppShell() {
   pageOpenRef.current = pageOpen;
   const [explorerUploadBusy, setExplorerUploadBusy] = useState(false);
   const fileExplorerRef = useRef<FileExplorerHandle>(null);
+  // Overlay-style scrollbar, the rule the session list, the project tree and the Artifacts
+  // list already keep: the file list's thumb is painted only while the tree is moving, so
+  // the column at rest carries no bar. `is-scrolling` is the state; the sheet in
+  // app/native-theme.css paints the thumb and hides it 800ms after the last scroll event.
+  const fileTreeScrollRef = useRef<HTMLDivElement>(null);
+  const fileTreeScrollHideRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleFileTreeScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
+    event.currentTarget.classList.add("is-scrolling");
+    if (fileTreeScrollHideRef.current) clearTimeout(fileTreeScrollHideRef.current);
+    fileTreeScrollHideRef.current = setTimeout(() => {
+      fileTreeScrollRef.current?.classList.remove("is-scrolling");
+      fileTreeScrollHideRef.current = null;
+    }, 800);
+  }, []);
+  useEffect(() => () => {
+    if (fileTreeScrollHideRef.current) clearTimeout(fileTreeScrollHideRef.current);
+  }, []);
   // The panel is a preview surface; keep the file index hidden until asked for.
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
   // Measured width of the panel body; drives the narrow-panel auto-collapse.
@@ -5986,7 +6003,11 @@ export function AppShell() {
                   </svg>
                 </button>
               </div>
-              <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden" }}>
+              <div
+                ref={fileTreeScrollRef}
+                onScroll={handleFileTreeScroll}
+                className="file-tree-scroll"
+              >
                 <FileExplorer
                   ref={fileExplorerRef}
                   cwd={panelFolder}

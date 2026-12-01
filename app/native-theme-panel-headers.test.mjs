@@ -193,7 +193,7 @@ test("the terminal's grid row is the header, not a number above it", () => {
 test("the file list's row carries classed buttons, not per-button style", () => {
   const at = appShell.indexOf('<div className="context-panel-files-toolbar">');
   assert.notEqual(at, -1, "the row is in the shell");
-  const row = appShell.slice(at, appShell.indexOf('style={{ flex: 1, overflowY:', at));
+  const row = appShell.slice(at, appShell.indexOf('className="file-tree-scroll"', at));
   assert.doesNotMatch(row, /style=\{/, "the sheet sizes every button in the row");
   const actions = [...row.matchAll(/className=\{?[`"]([^`"\n]*context-panel-files-action[^`"\n]*)/g)].length;
   // Four controls: search, the project/folder menu, refresh, upload. The row used to

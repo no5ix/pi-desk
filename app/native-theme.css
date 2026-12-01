@@ -173,6 +173,29 @@
   background-clip: padding-box;
 }
 
+/* The file list scrolls the same way (`is-scrolling` is toggled by the shell's scroll
+   handler). The column is a plate of the shell, so a permanent bar was a second strip of
+   ink beside the tree's own rows; the thumb answers only while the list moves. The row's
+   layout is here too — the container used to carry it as an inline style. */
+.file-tree-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.file-tree-scroll.is-scrolling {
+  scrollbar-color: var(--border) transparent;
+}
+.file-tree-scroll::-webkit-scrollbar { width: 7px; }
+.file-tree-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: var(--radius-md);
+}
+.file-tree-scroll.is-scrolling::-webkit-scrollbar-thumb { background: var(--border); }
+.file-tree-scroll.is-scrolling::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+
 /* Project tree in the sidebar. The project row keeps its navigation target
    separate from the project actions so the + and … buttons have independent
    hit areas. */
