@@ -10560,6 +10560,11 @@ span.linenumber,
      inside it — the plate met the header's rule and the label sat low. */
   height: var(--panel-header-h);
   min-height: 0;
+  /* The strip's box is the whole of its tabs. As a flex item its default is to shrink,
+     and a header under pressure then answered the outline's floor with a box narrower
+     than the four buttons it draws (the floor is the sum below, so the column keeps the
+     buttons' width either way; this is what keeps the strip's own box honest). */
+  flex: 0 0 auto;
   align-items: center;
   border: 0;
   border-radius: 0;

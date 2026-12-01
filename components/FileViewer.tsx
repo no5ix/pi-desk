@@ -2159,7 +2159,14 @@ function TextFileViewer({
   const [tocMinWidth, setTocMinWidth] = useState(TOC_MIN_WIDTH);
   const measureTocFloor = useCallback(() => {
     const strip = modeStripRef.current;
-    const measured = strip ? Math.round(strip.getBoundingClientRect().width) : 0;
+    // The floor is the **whole strip**: every tab's drawn width added up, not the switch's
+    // own box. A box measured through the header's pressure answered less than the four
+    // buttons it draws, and rounding down left the outline a fraction under the row it may
+    // not be narrower than. The sum is exactly the buttons' width, and `ceil` keeps the
+    // floor at or above it.
+    const measured = strip
+      ? Math.ceil([...strip.children].reduce((sum, tab) => sum + tab.getBoundingClientRect().width, 0))
+      : 0;
     const floor = measured > 0 ? measured : TOC_MIN_WIDTH;
     // The updater answers the same number when nothing moved, so the observer's first
     // frame (it fires on `observe`) never re-renders, and a drag cannot loop on it.
