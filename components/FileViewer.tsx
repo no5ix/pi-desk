@@ -52,7 +52,7 @@ import { parseFrontmatter } from "@/lib/frontmatter";
 import { markdownImageAddress, markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
 import { FrontmatterCard } from "./FrontmatterCard";
-import { DiffView, DiffLayoutSwitch } from "./DiffView";
+import { DiffView } from "./DiffView";
 import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
@@ -2647,6 +2647,29 @@ function TextFileViewer({
         )}
 
         <div className="file-viewer-controls">
+          {/* The display mode leads the row: Source / Preview / Diff / Edit is the choice
+              every other control in this header belongs to — the language and the indent
+              menus are the editor's, the outline is the document's, the wrap is the
+              view's — so the row asks the question first and the rest answer it. */}
+          {displayModes.length > 1 && (
+            <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
+              {displayModes.map((mode) => {
+                const active = effectiveDisplayMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => updateDisplayMode(mode)}
+                    title={mode === "diff" ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead") : undefined}
+                    aria-pressed={active}
+                    className="file-viewer-mode-button"
+                  >
+                    {DISPLAY_MODE_LABELS[mode]}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {/* The Markdown commands, in one icon-only button, left of the outline's
               toggle, for as long as this header belongs to a Markdown buffer the editor
               owns. It used to be a strip of fifteen buttons above the editor (it cost
@@ -2744,29 +2767,11 @@ function TextFileViewer({
               ) : null}
             </span>
           ) : null}
-          {displayModes.length > 1 && (
-            <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
-              {displayModes.map((mode) => {
-                const active = effectiveDisplayMode === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => updateDisplayMode(mode)}
-                    title={mode === "diff" ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead") : undefined}
-                    aria-pressed={active}
-                    className="file-viewer-mode-button"
-                  >
-                    {DISPLAY_MODE_LABELS[mode]}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {/* The diff's layout is the app's one diff display mode, and this is the
-              same control the Settings row is: switching it here repaints every
-              diff in the app, open tabs included. */}
-          {effectiveDisplayMode === "diff" && <DiffLayoutSwitch />}
+          {/* The diff's layout (Split / Unified) is not this row's news: it is the app's
+              one display mode for every diff, and the control that owns it is Settings —
+              a row of this file's header changing every other diff in the app was a
+              control whose reach the row never showed. The strip's four tabs are the row's
+              own choice, so they are the row's controls. */}
           {/* A file the agent changed and the working tree also changed: both
               records exist, so the diff view says which one it shows and swaps. */}
           {effectiveDisplayMode === "diff" && hasSessionDiff && hasGitDiff && (
@@ -2822,7 +2827,10 @@ function TextFileViewer({
                 <MentionIcon size={14} />
               </button>
             )}
-            {effectiveDisplayMode === "source" && !isBinary && (
+            {/* Word wrap is the view's switch for any text the tab shows, not the read
+                view's: the editor honours it too (`CodeEditor`'s `wordWrap`), and a long
+                line in a narrow panel is the same problem while typing as while reading. */}
+            {(effectiveDisplayMode === "source" || effectiveDisplayMode === "edit") && !isBinary && (
               <>
                 <button
                   type="button"

@@ -13,10 +13,14 @@ external store, so **every open diff changes when the switch moves** — a tab t
 remembers its own layout is the disagreement this rule prevents.
 
 - `hooks/useDiffViewMode.ts` → `useEffectiveDiffViewMode()` is the only reader.
-- `components/DiffView.tsx` is the only diff renderer (`DiffView` + `DiffLayoutSwitch`,
-  the unified/split layouts). `components/FileViewer.tsx`,
+- `components/DiffView.tsx` is the only diff renderer (`DiffView`, the unified/split
+  layouts). `components/FileViewer.tsx`,
   `components/git/log/CommitDetail.tsx` and `components/git/dialogs/GitDialogs.tsx`
   render through it. A new diff surface renders through it too.
+- **Settings › General owns the layout's control** (its row writes
+  `writeDiffViewMode()`). A diff pane carries no Split/Unified switch: a row of one file's
+  header repainting every diff in the app read as a per-tab control, which is the
+  disagreement the store above exists to prevent.
 - The split layout's CSS is `.diff-split-*` in `app/native-theme.css`.
 
 Tests: `lib/diff-view-mode.test.mjs`, `components/patch-layout.test.mjs`.

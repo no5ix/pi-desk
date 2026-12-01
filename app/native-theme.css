@@ -10341,6 +10341,50 @@ span.linenumber,
   border-radius: 0;
 }
 
+/* The strip's own edges and the lit tab's base are the strip's one line colour.
+
+   The line between two tabs is `--segment-seam`, drawn as the leading-edge
+   pseudo-element of every tab after the first (see the seam rule with `.git-tabs`). The
+   strip used to stop at its first and last label: no line closed the strip at its left
+   edge (before "Source"), none closed it at its right (after "Edit"), and the active tab —
+   the raised plate — met the row's bottom edge with nothing, so the tab that names the
+   view read as a plate, not as a tab of this strip.
+
+   Three lines, one ink: the first tab's left edge and the last tab's right edge are the
+   same leading-edge pseudo-element the inner seams use (so the strip is closed at both
+   ends and every line is 1px of the same colour), and the active tab's base is an inset
+   shadow — a pseudo-element cannot carry both the base line and its own leading seam, and
+   a real border would push a label off the segment's centre line and widen a fixed box.
+   The token is theme-scoped, so both themes are done by the token. */
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:first-child::before,
+.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:first-child::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--segment-seam);
+  pointer-events: none;
+}
+
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:last-child::after,
+.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:last-child::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 1px;
+  background: var(--segment-seam);
+  pointer-events: none;
+}
+
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"],
+.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"] {
+  box-shadow: var(--shadow-control), inset 0 -1px 0 var(--segment-seam);
+}
+
 /* The row of the header's plain controls (the download, the copy, the document
    menus): the same cap as a control in it, so the row the header carries is never
    taller than the header. */
@@ -15119,13 +15163,6 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-
-/* The diff's layout switch rides in the pane's toolbar beside the Source / Diff /
-   Edit switch, and is the Settings row's control in another place. */
-.diff-layout-switch {
-  flex-shrink: 0;
-}
-
 
 @media (max-width: 640px) {
   .chat-live-files {

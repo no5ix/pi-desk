@@ -8,7 +8,7 @@ import {
   type SplitDiffFile,
 } from "@/lib/patch";
 import { useI18n } from "@/hooks/useI18n";
-import { useDiffViewMode, useEffectiveDiffViewMode, type DiffViewMode } from "@/hooks/useDiffViewMode";
+import { useEffectiveDiffViewMode, type DiffViewMode } from "@/hooks/useDiffViewMode";
 
 /**
  * The app's one diff view: a unified patch in, painted lines out — in the
@@ -255,36 +255,3 @@ function collapseContext(
   return segments;
 }
 
-/**
- * The `Split` / `Unified` control a diff view carries in its own toolbar.
- *
- * It writes the app's one setting, and that is the point: the switch in the file
- * panel's Diff toolbar is the same control as the row in Settings, so switching
- * it here repaints the chat's patch cards and the Git view's diffs too. A
- * per-tab layout would be a second source of truth, and the reader would find
- * two tabs of the same patch disagreeing.
- */
-export function DiffLayoutSwitch() {
-  const { t } = useI18n();
-  const { setMode } = useDiffViewMode();
-  // A phone reads one column, so the switch shows that state rather than the
-  // stored one: a control that reads `Split` while the pane shows one column
-  // looks broken.
-  const mode = useEffectiveDiffViewMode();
-  return (
-    <div className="file-viewer-mode-switch diff-layout-switch" role="group" aria-label={t("appSettings.diffViewMode")}>
-      {(["split", "unified"] as const).map((option) => (
-        <button
-          key={option}
-          type="button"
-          className="file-viewer-mode-button"
-          aria-pressed={mode === option}
-          title={t(option === "split" ? "files.diffLayoutSplitHint" : "files.diffLayoutUnifiedHint")}
-          onClick={() => setMode(option)}
-        >
-          {t(option === "split" ? "appSettings.diffViewModeSplit" : "appSettings.diffViewModeUnified")}
-        </button>
-      ))}
-    </div>
-  );
-}

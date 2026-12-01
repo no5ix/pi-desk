@@ -450,10 +450,12 @@ if (compare.empty) note("compare mode: the pane says “no changes” for a pair
 await check("compare added plate", ".file-diff-split-cell.is-added", { "background-color": SPLIT_ADDED });
 await check("compare removed plate", ".file-diff-split-cell.is-removed", { "background-color": SPLIT_REMOVED });
 
-// The other layout, from the pane's own control: rows, with the palette's added
-// and removed ink on the `+` and `-` of each row.
-await page.locator(".diff-layout-switch .file-viewer-mode-button").nth(1).click();
-await page.waitForSelector(".file-diff-line.is-added");
+// The other layout: rows, with the palette's added and removed ink on the `+` and
+// `-` of each row. The layout is the app's one setting and Settings owns its control —
+// a file header's row used to change every diff in the app, and the row never said so —
+// so the test asks for the layout the way the app keeps it, then opens the pair again.
+await page.evaluate(() => window.localStorage.setItem("pi-diff-view-mode", "unified"));
+await visit("theme.json", "diff", "dark", ".file-diff-line.is-added", "&compare=theme-alt.json");
 await page.screenshot({ path: `${shots}/compare-unified-dark.png`, fullPage: true });
 await check("compare unified added line", ".file-diff-line.is-added .file-diff-line-prefix", { color: ADDED });
 await check("compare unified removed line", ".file-diff-line.is-removed .file-diff-line-prefix", { color: REMOVED });
