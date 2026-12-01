@@ -63,6 +63,12 @@ export interface PersistedPanelFileTab {
   wrapLines?: boolean;
   scrollTop?: number;
   scrollLeft?: number;
+  /**
+   * The Markdown outline, left open on this tab. The column is the reader's
+   * switch: the tab bar, the conversation and a reload all remount the viewer, and
+   * a record that did not carry the choice closed a column the reader had opened.
+   */
+  tocOpen?: boolean;
   /** A PDF page the link that opened the tab asked for. */
   page?: number;
 }
@@ -211,6 +217,7 @@ function readFileTabs(value: unknown): PersistedPanelFileTab[] {
       tab.page = Math.floor(record.page);
     }
     if (typeof record.wrapLines === "boolean") tab.wrapLines = record.wrapLines;
+    if (typeof record.tocOpen === "boolean") tab.tocOpen = record.tocOpen;
     if (typeof record.scrollTop === "number" && Number.isFinite(record.scrollTop) && record.scrollTop > 0) {
       tab.scrollTop = Math.floor(record.scrollTop);
     }

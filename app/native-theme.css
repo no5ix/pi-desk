@@ -4956,14 +4956,16 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   --segment-gap: var(--choice-row-gap);
   --segment-radius: calc(var(--choice-row-radius) + var(--segment-inset));
   --segment-selected: var(--surface-elevated);
-  /* The border between two segments of a flush strip. It sits a tier below the panel's
-     `--border` in purpose and a tier above it in strength: the strip's plates are 7% ink,
-     so an edge the colour of `--border` (8–12%) vanished into them and the segments read
-     as one plate. Mixed from black, so the line is darker than every plate it separates —
-     the direction a groove between two raised keys goes. The light theme's is a **shallow**
-     gray (16%): on a white page the plates are already separated by their own lit fill, and
-     a 32% black line read as a hard rule drawn over the strip, not as a seam in it. */
-  --segment-seam: rgba(0, 0, 0, 0.16);
+  /* The border between two segments of a flush strip: the seam is the row's own
+     hairline ink, `--separator` — the same line the strip meets at its top edge (the
+     tab strip's divider, the file header's bottom border). A strip of Source /
+     Preview / Diff / Edit tabs sits directly under that line, so a seam mixed stronger
+     than it read as a grid drawn over the header: the verticals were darker than the
+     horizontal they met, and the strip looked boxed in rather than continued.
+     The dark theme's is a **deep** gray instead (see `html.dark`): there the plates are
+     7% white over a near-black page, so a light hairline seam reads as a lit edge and
+     the groove between two raised keys is the dark one. */
+  --segment-seam: var(--separator);
   --menu-radius: calc(var(--choice-row-radius) + var(--choice-inset) + 1px);
   --menu-inset: var(--choice-inset);
   --menu-row-radius: var(--choice-row-radius);
@@ -16849,7 +16851,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 
 /* The border between two segments of a segmented strip: a full-height 1px line in the
-   strip's seam ink (`--segment-seam`, a deep gray in both themes) on the leading edge of
+   strip's seam ink — the row's hairline (`--separator`) in the light theme, a deep gray
+   in the dark one — on the leading edge of
    every segment after the first, so the line runs the whole height of the button and
    meets its top and bottom edges. Both strips are flush rows (gap 0, every segment as
    tall as the row), so the line needs no inset and meets nothing that is rounded.

@@ -1362,8 +1362,13 @@ function TextFileViewer({
   const initialWrapLines = resolveInitialWrapLines(initialState, filePath);
   const initialScrollTop = initialState?.scrollTop ?? 0;
   const initialScrollLeft = initialState?.scrollLeft ?? 0;
+  // The outline's column is the reader's switch as much as word wrap is: the tab's
+  // record carries it, so switching to another tab and back — and a reload — reopen
+  // the contents the reader left open. No record, no column: it starts closed.
+  const initialTocOpen = initialState?.tocOpen === true;
   const [displayMode, setDisplayMode] = useState<DisplayMode>(requestedInitialDisplayMode);
   const [wrapLines, setWrapLines] = useState(initialWrapLines);
+  const [tocOpen, setTocOpen] = useState(initialTocOpen);
   const [watching, setWatching] = useState(false);
   // HTML preview: the file is served from the app origin so its relative CSS,
   // images and fonts load, which is only safe with scripts off (sandbox without
@@ -1419,6 +1424,7 @@ function TextFileViewer({
     wrapLines: initialWrapLines,
     scrollTop: initialScrollTop,
     scrollLeft: initialScrollLeft,
+    tocOpen: initialTocOpen,
   });
   const onStateChangeRef = useRef(onStateChange);
   // The shell hands the dirty report as a fresh arrow on every render, so the report
@@ -1566,6 +1572,7 @@ function TextFileViewer({
       wrapLines: initialWrapLines,
       scrollTop: initialScrollTop,
       scrollLeft: initialScrollLeft,
+      tocOpen: initialTocOpen,
     };
 
     viewerStateRef.current = nextState;
@@ -1574,6 +1581,7 @@ function TextFileViewer({
     displayModeRef.current = requestedInitialDisplayMode;
     setDisplayMode(requestedInitialDisplayMode);
     setWrapLines(initialWrapLines);
+    setTocOpen(initialTocOpen);
 
     return () => {
       if (stateReportTimerRef.current !== null) {
@@ -1587,6 +1595,7 @@ function TextFileViewer({
     sourceSessionId,
     requestedInitialDisplayMode,
     initialWrapLines,
+    initialTocOpen,
     initialScrollTop,
     initialScrollLeft,
   ]);
@@ -2102,11 +2111,21 @@ function TextFileViewer({
 
   const viewerContent = data?.content ?? "";
   const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
-  // The outline. It is a column of the panel, and it starts **closed**: the headings
-  // of a Markdown file are the shape of it, and a reader who opened the file to read
-  // wants the text, not a second column of contents taking half the width. The toolbar
-  // row opens it, and the state is the reader's from then on.
-  const [tocOpen, setTocOpen] = useState(false);
+  // The outline. It is a column of the panel, and with no record behind it it
+  // starts **closed**: the headings of a Markdown file are the shape of it, and a
+  // reader who opened the file to read wants the text, not a second column of
+  // contents taking half the width. The toolbar row opens it, and from then on the
+  // state is the reader's: it rides the tab's viewer record, so switching to
+  // another tab and back (and a reload) finds the column where they left it. The
+  // column unmounting is not a request to close it.
+  const toggleTocOpen = useCallback(() => {
+    // The ref is the state's mirror, as word wrap's is: the next value is read
+    // from it, because a side effect must not sit inside a state updater.
+    const next = !viewerStateRef.current.tocOpen;
+    viewerStateRef.current.tocOpen = next;
+    setTocOpen(next);
+    reportViewerState();
+  }, [reportViewerState]);
   const tocHeadings = useMemo(() => parseMarkdownHeadings(draft ?? viewerContent), [draft, viewerContent]);
   /**
    * The outline's own folding. A heading's line is its key, and a line in the set
@@ -2647,7 +2666,7 @@ function TextFileViewer({
             <button
               type="button"
               className={`file-viewer-mode-button file-viewer-toc-toggle${tocOpen ? " is-active" : ""}`}
-              onClick={() => setTocOpen((open) => !open)}
+              onClick={toggleTocOpen}
               aria-pressed={tocOpen}
               aria-controls="file-toc"
               title={t("files.tocToggle")}
