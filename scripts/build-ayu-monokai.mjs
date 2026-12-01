@@ -514,6 +514,226 @@ const monacoColors = {
   ...EDITOR_SURFACE_OVERRIDES,
 };
 
+/**
+ * The light theme: the `Source` panel's palette, in Monaco's words.
+ *
+ * Ayu Monokai is a dark theme, so the vendored file answers only the dark page.
+ * The app's light palette is spelled the same way in `app/native-theme.css`: the
+ * same roles (`--code-keyword`, `--code-string`, …) darkened for paper, and the
+ * same editor surface (`--editor-bg`, `--editor-current-line`, …). The `Source`
+ * panel, the Markdown preview and a fenced block all paint `var(--code-…)`, so in
+ * light mode they are light — and the `Edit` panel, painted from this generated
+ * dark theme alone, stayed the dark card on a light page: one file, one reader,
+ * two moods, and the panel that costs the most attention is the one that does not
+ * follow the theme.
+ *
+ * So the light theme is not a second palette: every hue is a token of the light
+ * block, read out of the stylesheet at generation time, and the token a dark rule
+ * falls to is named by the dark hue it carries. A hue with no light token stops
+ * the generator, so a role cannot arrive in the editor alone.
+ */
+const CSS_FILE = path.join(ROOT, "app/native-theme.css");
+/** One palette block's custom properties, and `var(--x)` followed to its value. */
+function readPaletteBlock(selectorText) {
+  const css = readFileSync(CSS_FILE, "utf8");
+  const blocks = [...css.matchAll(/(^|\n)([^\n{}]+)\{([^}]*)\}/g)]
+    .map((match) => ({ selector: match[2].trim(), body: match[3] }))
+    .filter((block) => block.selector === selectorText && block.body.includes("--code-keyword:"));
+  if (blocks.length !== 1) {
+    throw new Error(
+      `app/native-theme.css: expected exactly one \`${selectorText}\` palette block with the `
+      + `--code-keyword role, found ${blocks.length}. The light editor theme is built from it.`,
+    );
+  }
+  const tokens = new Map();
+  for (const match of blocks[0].body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    tokens.set(match[1], match[2].trim());
+  }
+  return {
+    /** The token's value, with `var(--other)` followed inside the same block. */
+    value(name) {
+      const seen = new Set();
+      let value = tokens.get(name);
+      while (typeof value === "string") {
+        const reference = /^var\((--[a-z0-9-]+)\)$/.exec(value.trim());
+        if (!reference || seen.has(reference[1])) break;
+        seen.add(reference[1]);
+        value = tokens.get(reference[1]);
+      }
+      if (!value) {
+        throw new Error(`app/native-theme.css: the \`${selectorText}\` block has no \`${name}\` token.`);
+      }
+      return value;
+    },
+  };
+}
+const lightPalette = readPaletteBlock(":root");
+
+/** The dark hue a rule carries → the light block's token for the same role. The
+ *  list is closed on purpose: a rule in a hue not named here stops the generator,
+ *  so the light editor cannot quietly paint a role the paper palette has no ink
+ *  for (and the `Source` panel, which paints by role, has no second opinion). */
+const LIGHT_ROLE_BY_DARK_HEX = {
+  "#646f73": "--code-comment",     // the comment tone, blended opaque
+  "#acb6bf": "--code-comment",     // …and the same tone unblended
+  "#aad94c": "--code-string",
+  "#d2a6ff": "--code-constant",
+  "#bfbdb6": "--code-fg",          // the document ink: variables, delimiters, emphasis
+  "#f07178": "--code-property",    // a member, a JSON key, a markup tag
+  "#ff8f40": "--code-keyword",     // keywords, storage, `this`, bold
+  "#b3ae9c": "--code-operator",
+  "#ffb454": "--code-function",    // a declaration name, an attribute, a decorator
+  "#59c2ff": "--code-type",        // types, classes, a link
+  "#95e6cb": "--code-regexp",      // the teal bracket pair, the regexp hue
+  "#98e6c2": "--code-inserted",
+  "#7fd962": "--code-inserted",
+  "#f04747": "--code-deleted",
+  "#f26d78": "--code-deleted",
+  "#72a0e0": "--code-changed",
+  "#73b8ff": "--code-changed",
+};
+
+/** The light ink for one token rule, from the dark hue the rule carries. */
+function lightForegroundOf(rule) {
+  const dark = String(rule.foreground).toLowerCase();
+  const token = LIGHT_ROLE_BY_DARK_HEX[dark];
+  if (!token) {
+    throw new Error(
+      `the light palette has no ink for the rule \`${rule.token}\` (dark ${rule.foreground}). `
+      + "Name the role in LIGHT_ROLE_BY_DARK_HEX and the token in app/native-theme.css, so the "
+      + "`Edit` panel and the `Source` panel keep painting one palette.",
+    );
+  }
+  const value = lightPalette.value(token).trim();
+  // A token may name an `rgba(...)` plate (the paper palette is generous with
+  // alpha). A token *rule* is a flat colour — Monaco writes it into a class — so a
+  // translucent ink is blended onto the paper it will be read on, the same way the
+  // comment tone is handed to the dark theme opaque.
+  return opaqueOnPaper(value, lightPalette.value("--editor-bg"));
+}
+
+/** `#hex[aa]` / `rgba(…)` over a base colour, as one opaque `#rrggbb`. */
+function opaqueOnPaper(value, base) {
+  const parse = (input) => {
+    const hex = /^#([0-9a-f]{6})(?:([0-9a-f]{2}))?$/i.exec(input.trim());
+    if (hex) {
+      return {
+        rgb: [0, 2, 4].map((i) => Number.parseInt(hex[1].slice(i, i + 2), 16)),
+        alpha: hex[2] ? Number.parseInt(hex[2], 16) / 255 : 1,
+      };
+    }
+    const rgb = /rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*(?:[,/]\s*([0-9.]+)\s*)?\)/i.exec(input.trim());
+    if (rgb) {
+      return {
+        rgb: [1, 2, 3].map((i) => Number.parseInt(rgb[i], 10)),
+        alpha: rgb[4] === undefined ? 1 : Number.parseFloat(rgb[4]),
+      };
+    }
+    throw new Error(`the light palette's \`${value}\` is not a colour Monaco can be handed`);
+  };
+  const source = parse(value);
+  if (source.alpha >= 1) {
+    return `#${source.rgb.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+  }
+  const paper = parse(base);
+  const mixed = source.rgb.map((c, i) => Math.round(c * source.alpha + paper.rgb[i] * (1 - source.alpha)));
+  return `#${mixed.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+
+const lightMonacoRules = [...syntaxRules.values()].map((rule) => ({
+  token: rule.token,
+  foreground: lightForegroundOf(rule),
+  ...(rule.fontStyle ? { fontStyle: rule.fontStyle } : {}),
+}));
+
+/** The editor surface on paper. The keys are Monaco's, the values are the light
+ *  block's tokens — the same page, current line, selection, caret, guides and
+ *  gutter the file panel and the `Source` view already paint. Where the light
+ *  block names no role (a find match, a widget plate), the value is the paper's
+ *  own step and is said so here, because the editor must not be the one place
+ *  that keeps a dark plate on a light page. */
+const light = (token) => lightPalette.value(token).trim();
+const lightMonacoColors = {
+  "editor.background": light("--editor-bg"),
+  "editor.foreground": light("--editor-fg"),
+  "editorLineNumber.foreground": light("--editor-line-number"),
+  "editorLineNumber.activeForeground": light("--editor-line-number-active"),
+  "editorCursor.foreground": light("--editor-cursor"),
+  "editor.selectionBackground": light("--editor-selection"),
+  "editor.inactiveSelectionBackground": light("--editor-selection-inactive"),
+  "editor.selectionHighlightBackground": light("--editor-selection-inactive"),
+  "editor.wordHighlightBackground": light("--editor-selection-inactive"),
+  "editor.lineHighlightBackground": light("--editor-current-line"),
+  "editorWhitespace.foreground": light("--editor-whitespace"),
+  "editorIndentGuide.background1": `${light("--editor-indent-guide")},${light("--editor-indent-guide")},${light("--editor-indent-active-guide")}`,
+  "editorIndentGuide.activeBackground1": light("--editor-indent-active-guide"),
+  "editorGutter.background": light("--editor-bg"),
+  "editorGutter.foreground": light("--editor-line-number"),
+  "editorGutter.foregroundIsActive": light("--editor-line-number-active"),
+  "editorGutter.addedBackground": light("--diff-added"),
+  "editorGutter.modifiedBackground": light("--code-changed"),
+  "editorGutter.deletedBackground": light("--diff-deleted"),
+  "editorBracketMatch.background": light("--editor-selection-inactive"),
+  "editorBracketMatch.border": light("--code-function"),
+  // Find and replace: the keyword's own plate, and the selection blue one step
+  // lighter than the selection — the paper has no token for a search hit.
+  "editor.findMatchBackground": "rgba(164, 98, 42, 0.22)",
+  "editor.findMatchBorder": light("--code-keyword"),
+  "editor.findMatchHighlightBackground": "rgba(59, 108, 246, 0.16)",
+  // The widgets are the page's own card: the surface, the page's hairline, a row
+  // pressed one step, the function hue on the matched letters.
+  "editorWidget.background": light("--surface"),
+  "editorWidget.border": light("--editor-border"),
+  "editorSuggestWidget.background": light("--surface"),
+  "editorSuggestWidget.border": light("--editor-border"),
+  "editorSuggestWidget.foreground": light("--editor-fg"),
+  "editorSuggestWidget.highlightForeground": light("--code-function"),
+  "editorSuggestWidget.selectedBackground": light("--bg-selected"),
+  "editorHoverWidget.background": light("--surface"),
+  "editorHoverWidget.border": light("--editor-border"),
+  // The completion list's rows, in the app's own selection tones: the list is a
+  // popover of the app, and a row that highlights in a Monaco-only gray is the
+  // widget that reads least like everything else in the window.
+  "list.activeSelectionBackground": light("--bg-selected"),
+  "list.inactiveSelectionBackground": light("--bg-selected"),
+  "list.hoverBackground": light("--bg-hover"),
+  "list.highlightForeground": light("--code-function"),
+  "list.foreground": light("--editor-fg"),
+  "editorScrollbarSlider.background": light("--scroll-thumb"),
+  "editorScrollbarSlider.hoverBackground": light("--scroll-thumb"),
+  "editorScrollbarSlider.activeBackground": light("--scroll-thumb"),
+  "scrollbarSlider.background": light("--scroll-thumb"),
+  "scrollbarSlider.hoverBackground": "rgba(110, 110, 110, 0.45)",
+  "scrollbarSlider.activeBackground": "rgba(110, 110, 110, 0.58)",
+  // Bracket pairs walk the paper palette's roles, in the order the dark theme walks
+  // the Ayu ones: function, constant, type, string, property, regexp.
+  "editorBracketHighlight.foreground1": light("--code-function"),
+  "editorBracketHighlight.foreground2": light("--code-constant"),
+  "editorBracketHighlight.foreground3": light("--code-type"),
+  "editorBracketHighlight.foreground4": light("--code-string"),
+  "editorBracketHighlight.foreground5": light("--code-property"),
+  "editorBracketHighlight.foreground6": light("--code-regexp"),
+  "editorBracketHighlight.unexpectedBracket.foreground": light("--code-deleted"),
+  // Guides, in the paper's own rail and its active step — the tone the Markdown
+  // preview gives a nested list.
+  "editorGuides.indentation": light("--editor-indent-guide"),
+  "editorGuides.highlightedIndentation": light("--editor-indent-active-guide"),
+  "editorGuides.bracketPairs": light("--editor-indent-guide"),
+  "editorGuides.highlightedBracketPairs": light("--editor-indent-active-guide"),
+  "editorGuides.indentationAndBracketPairs": light("--editor-indent-guide"),
+  "editorGuides.highlightedIndentationAndBracketPairs": light("--editor-indent-active-guide"),
+  "editorGuideType.indent": light("--editor-indent-guide"),
+  "editorGuideType.activeIndent": light("--editor-indent-active-guide"),
+  "editorGuideType.bracketPair": light("--editor-indent-guide"),
+  "editorGuideType.activeBracketPair": light("--editor-indent-active-guide"),
+  // The patch's gutter and text, in the file panel's own diff inks.
+  "diffEditor.insertedTextBackground": light("--diff-added-bg"),
+  "diffEditor.removedTextBackground": light("--diff-deleted-bg"),
+  "diffEditor.insertedLineBackground": light("--diff-added-bg"),
+  "diffEditor.removedLineBackground": light("--diff-deleted-bg"),
+  "textLink.foreground": light("--md-link"),
+};
+
 const cssVariables = {
   ...CSS_VARS,
   ...Object.fromEntries(
@@ -535,6 +755,9 @@ const out = [
   "",
   `export const AYU_MONOKAI_NAME = ${JSON.stringify(theme.name)};`,
   "",
+  `/** The light theme's display name: the paper palette, in the app's own words. */`,
+  `export const AYU_MONOKAI_LIGHT_NAME = ${JSON.stringify("Pi Desk Light")};`,
+  "",
   `export const ayuMonokaiColors = ${JSON.stringify(CSS_VARS, null, 2)} as const;`,
   "",
   `export const ayuMonokaiSyntax = ${JSON.stringify(SYNTAX, null, 2)} as const;`,
@@ -546,6 +769,16 @@ const out = [
   "export interface EditorTokenRule { token: string; foreground: string; fontStyle?: string }",
   "",
   `export const ayuMonokaiMonacoRules: EditorTokenRule[] = ${JSON.stringify([...syntaxRules.values()], null, 2)};`,
+  "",
+  "/**",
+  " * The same rules on the paper palette: every hue is a `--code-*` / `--editor-*`",
+  " * token of `app/native-theme.css`'s light block, so the `Edit` panel in a light",
+  " * theme paints exactly what the `Source` panel's Prism sheet paints on the same",
+  " * page. Built by the generator, never hand-written.",
+  " */",
+  `export const ayuMonokaiLightMonacoColors = ${JSON.stringify(lightMonacoColors, null, 2)} as const;`,
+  "",
+  `export const ayuMonokaiLightMonacoRules: EditorTokenRule[] = ${JSON.stringify(lightMonacoRules, null, 2)};`,
   "",
   "/** CSS custom properties for the file panel scope, ready to paste into CSS. */",
   "export const ayuMonokaiCssBlock = `",

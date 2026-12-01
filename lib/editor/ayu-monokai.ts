@@ -5,6 +5,9 @@
 
 export const AYU_MONOKAI_NAME = "Ayu Monokai";
 
+/** The light theme's display name: the paper palette, in the app's own words. */
+export const AYU_MONOKAI_LIGHT_NAME = "Pi Desk Light";
+
 export const ayuMonokaiColors = {
   "editor-background": "#0b0e14",
   "editor-foreground": "#bfbdb6",
@@ -478,6 +481,433 @@ export const ayuMonokaiMonacoRules: EditorTokenRule[] = [
   {
     "token": "type.vim",
     "foreground": "#59C2FF",
+    "fontStyle": "normal"
+  }
+];
+
+/**
+ * The same rules on the paper palette: every hue is a `--code-*` / `--editor-*`
+ * token of `app/native-theme.css`'s light block, so the `Edit` panel in a light
+ * theme paints exactly what the `Source` panel's Prism sheet paints on the same
+ * page. Built by the generator, never hand-written.
+ */
+export const ayuMonokaiLightMonacoColors = {
+  "editor.background": "#ffffff",
+  "editor.foreground": "#1d1d1f",
+  "editorLineNumber.foreground": "rgba(110, 110, 110, 0.75)",
+  "editorLineNumber.activeForeground": "rgba(60, 60, 64, 0.9)",
+  "editorCursor.foreground": "#1d1d1f",
+  "editor.selectionBackground": "rgba(59, 108, 246, 0.22)",
+  "editor.inactiveSelectionBackground": "rgba(59, 108, 246, 0.1)",
+  "editor.selectionHighlightBackground": "rgba(59, 108, 246, 0.1)",
+  "editor.wordHighlightBackground": "rgba(59, 108, 246, 0.1)",
+  "editor.lineHighlightBackground": "#f5f5f6",
+  "editorWhitespace.foreground": "rgba(110, 110, 110, 0.45)",
+  "editorIndentGuide.background1": "rgba(0, 0, 0, 0.08),rgba(0, 0, 0, 0.08),rgba(0, 0, 0, 0.2)",
+  "editorIndentGuide.activeBackground1": "rgba(0, 0, 0, 0.2)",
+  "editorGutter.background": "#ffffff",
+  "editorGutter.foreground": "rgba(110, 110, 110, 0.75)",
+  "editorGutter.foregroundIsActive": "rgba(60, 60, 64, 0.9)",
+  "editorGutter.addedBackground": "#4a8a2b",
+  "editorGutter.modifiedBackground": "#2a72ad",
+  "editorGutter.deletedBackground": "#c0453f",
+  "editorBracketMatch.background": "rgba(59, 108, 246, 0.1)",
+  "editorBracketMatch.border": "#9a6700",
+  "editor.findMatchBackground": "rgba(164, 98, 42, 0.22)",
+  "editor.findMatchBorder": "#a4622a",
+  "editor.findMatchHighlightBackground": "rgba(59, 108, 246, 0.16)",
+  "editorWidget.background": "#ffffff",
+  "editorWidget.border": "rgba(0, 0, 0, 0.12)",
+  "editorSuggestWidget.background": "#ffffff",
+  "editorSuggestWidget.border": "rgba(0, 0, 0, 0.12)",
+  "editorSuggestWidget.foreground": "#1d1d1f",
+  "editorSuggestWidget.highlightForeground": "#9a6700",
+  "editorSuggestWidget.selectedBackground": "rgba(0, 0, 0, 0.07)",
+  "editorHoverWidget.background": "#ffffff",
+  "editorHoverWidget.border": "rgba(0, 0, 0, 0.12)",
+  "list.activeSelectionBackground": "rgba(0, 0, 0, 0.07)",
+  "list.inactiveSelectionBackground": "rgba(0, 0, 0, 0.07)",
+  "list.hoverBackground": "rgba(0, 0, 0, 0.04)",
+  "list.highlightForeground": "#9a6700",
+  "list.foreground": "#1d1d1f",
+  "editorScrollbarSlider.background": "rgba(110, 110, 110, 0.3)",
+  "editorScrollbarSlider.hoverBackground": "rgba(110, 110, 110, 0.3)",
+  "editorScrollbarSlider.activeBackground": "rgba(110, 110, 110, 0.3)",
+  "scrollbarSlider.background": "rgba(110, 110, 110, 0.3)",
+  "scrollbarSlider.hoverBackground": "rgba(110, 110, 110, 0.45)",
+  "scrollbarSlider.activeBackground": "rgba(110, 110, 110, 0.58)",
+  "editorBracketHighlight.foreground1": "#9a6700",
+  "editorBracketHighlight.foreground2": "#7d4bc4",
+  "editorBracketHighlight.foreground3": "#1f7ead",
+  "editorBracketHighlight.foreground4": "#6b8b23",
+  "editorBracketHighlight.foreground5": "#b23c63",
+  "editorBracketHighlight.foreground6": "#16725f",
+  "editorBracketHighlight.unexpectedBracket.foreground": "#c0453f",
+  "editorGuides.indentation": "rgba(0, 0, 0, 0.08)",
+  "editorGuides.highlightedIndentation": "rgba(0, 0, 0, 0.2)",
+  "editorGuides.bracketPairs": "rgba(0, 0, 0, 0.08)",
+  "editorGuides.highlightedBracketPairs": "rgba(0, 0, 0, 0.2)",
+  "editorGuides.indentationAndBracketPairs": "rgba(0, 0, 0, 0.08)",
+  "editorGuides.highlightedIndentationAndBracketPairs": "rgba(0, 0, 0, 0.2)",
+  "editorGuideType.indent": "rgba(0, 0, 0, 0.08)",
+  "editorGuideType.activeIndent": "rgba(0, 0, 0, 0.2)",
+  "editorGuideType.bracketPair": "rgba(0, 0, 0, 0.08)",
+  "editorGuideType.activeBracketPair": "rgba(0, 0, 0, 0.2)",
+  "diffEditor.insertedTextBackground": "rgba(74, 138, 43, 0.12)",
+  "diffEditor.removedTextBackground": "rgba(192, 69, 63, 0.12)",
+  "diffEditor.insertedLineBackground": "rgba(74, 138, 43, 0.12)",
+  "diffEditor.removedLineBackground": "rgba(192, 69, 63, 0.12)",
+  "textLink.foreground": "#1f7ead"
+} as const;
+
+export const ayuMonokaiLightMonacoRules: EditorTokenRule[] = [
+  {
+    "token": "comment",
+    "foreground": "#7c848c",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "string",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "number",
+    "foreground": "#7d4bc4"
+  },
+  {
+    "token": "constant.language",
+    "foreground": "#7d4bc4"
+  },
+  {
+    "token": "variable",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "property",
+    "foreground": "#b23c63"
+  },
+  {
+    "token": "variable.language",
+    "foreground": "#a4622a",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "storage",
+    "foreground": "#a4622a"
+  },
+  {
+    "token": "keyword",
+    "foreground": "#a4622a",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "keyword.operator",
+    "foreground": "#b06a3a"
+  },
+  {
+    "token": "delimiter",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "storage.type",
+    "foreground": "#a4622a"
+  },
+  {
+    "token": "identifier",
+    "foreground": "#9a6700"
+  },
+  {
+    "token": "parameter",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "entity.name",
+    "foreground": "#6b8b23",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "tag",
+    "foreground": "#b23c63"
+  },
+  {
+    "token": "metatag",
+    "foreground": "#9a6700"
+  },
+  {
+    "token": "attribute.name",
+    "foreground": "#9a6700"
+  },
+  {
+    "token": "type",
+    "foreground": "#1f7ead",
+    "fontStyle": "normal"
+  },
+  {
+    "token": "class",
+    "foreground": "#1f7ead"
+  },
+  {
+    "token": "invalid",
+    "foreground": "#c0453f"
+  },
+  {
+    "token": "string.link",
+    "foreground": "#1f7ead"
+  },
+  {
+    "token": "emphasis",
+    "foreground": "#1d1d1f",
+    "fontStyle": "bold italic"
+  },
+  {
+    "token": "strong",
+    "foreground": "#a4622a",
+    "fontStyle": "bold italic"
+  },
+  {
+    "token": "quote",
+    "foreground": "#7c848c",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "string.inserted",
+    "foreground": "#4a8a2b"
+  },
+  {
+    "token": "string.changed",
+    "foreground": "#2a72ad"
+  },
+  {
+    "token": "string.deleted",
+    "foreground": "#c0453f"
+  },
+  {
+    "token": "variable.md",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "string.target.md",
+    "foreground": "#1f7ead"
+  },
+  {
+    "token": "comment.json",
+    "foreground": "#7c848c",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "constant.language.json",
+    "foreground": "#7d4bc4"
+  },
+  {
+    "token": "delimiter.bracket.json",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "delimiter.json",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "number.json",
+    "foreground": "#7d4bc4"
+  },
+  {
+    "token": "property.json",
+    "foreground": "#b23c63"
+  },
+  {
+    "token": "string.escape.json",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "string.json",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "string.quote.json",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "changed.diff",
+    "foreground": "#2a72ad"
+  },
+  {
+    "token": "deleted.diff",
+    "foreground": "#c0453f"
+  },
+  {
+    "token": "inserted.diff",
+    "foreground": "#4a8a2b"
+  },
+  {
+    "token": "keyword.diff",
+    "foreground": "#a4622a",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "comment.makefile",
+    "foreground": "#7c848c",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "delimiter.makefile",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "identifier.makefile",
+    "foreground": "#9a6700"
+  },
+  {
+    "token": "keyword.makefile",
+    "foreground": "#a4622a",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "keyword.operator.makefile",
+    "foreground": "#b06a3a"
+  },
+  {
+    "token": "string.makefile",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "string.quote.makefile",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "type.makefile",
+    "foreground": "#1f7ead",
+    "fontStyle": "normal"
+  },
+  {
+    "token": "variable.makefile",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "comment.erlang",
+    "foreground": "#7c848c",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "constant.language.erlang",
+    "foreground": "#7d4bc4"
+  },
+  {
+    "token": "delimiter.erlang",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "identifier.erlang",
+    "foreground": "#9a6700"
+  },
+  {
+    "token": "keyword.erlang",
+    "foreground": "#a4622a",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "keyword.operator.erlang",
+    "foreground": "#b06a3a"
+  },
+  {
+    "token": "number.erlang",
+    "foreground": "#7d4bc4"
+  },
+  {
+    "token": "string.erlang",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "variable.erlang",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "annotation.groovy",
+    "foreground": "#9a6700"
+  },
+  {
+    "token": "comment.groovy",
+    "foreground": "#7c848c",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "constant.language.groovy",
+    "foreground": "#7d4bc4"
+  },
+  {
+    "token": "delimiter.groovy",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "identifier.groovy",
+    "foreground": "#9a6700"
+  },
+  {
+    "token": "keyword.groovy",
+    "foreground": "#a4622a",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "keyword.operator.groovy",
+    "foreground": "#b06a3a"
+  },
+  {
+    "token": "number.groovy",
+    "foreground": "#7d4bc4"
+  },
+  {
+    "token": "string.groovy",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "string.quote.groovy",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "type.groovy",
+    "foreground": "#1f7ead",
+    "fontStyle": "normal"
+  },
+  {
+    "token": "variable.groovy",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "comment.vim",
+    "foreground": "#7c848c",
+    "fontStyle": "italic"
+  },
+  {
+    "token": "constant.language.vim",
+    "foreground": "#7d4bc4"
+  },
+  {
+    "token": "delimiter.vim",
+    "foreground": "#1d1d1f"
+  },
+  {
+    "token": "identifier.vim",
+    "foreground": "#9a6700"
+  },
+  {
+    "token": "keyword.operator.vim",
+    "foreground": "#b06a3a"
+  },
+  {
+    "token": "keyword.vim",
+    "foreground": "#a4622a",
+    "fontStyle": "bold"
+  },
+  {
+    "token": "number.vim",
+    "foreground": "#7d4bc4"
+  },
+  {
+    "token": "string.vim",
+    "foreground": "#6b8b23"
+  },
+  {
+    "token": "type.vim",
+    "foreground": "#1f7ead",
     "fontStyle": "normal"
   }
 ];

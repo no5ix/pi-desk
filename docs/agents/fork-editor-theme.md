@@ -1,9 +1,12 @@
-# Editor theme: one Ayu Monokai palette across the file surfaces
+# Editor theme: one palette system across the file surfaces
 
 The file panel and the chat show the same document in five ways — the Markdown
 preview, the Markdown source, a fenced code block, a source read view and the
 Monaco editor. They are themed by one palette in one place, and the point of the
-arrangement is that a re-tokening pass moves all five together.
+arrangement is that a re-tokening pass moves all five together. The palette has
+two surfaces, the dark page and the paper page, and every surface picks between
+them the way the rest of the app does: by the app's theme. The editor is not the
+exception — `Edit` in a light theme paints what `Source` paints.
 
 ## Where each surface gets its colour
 
@@ -63,8 +66,16 @@ Two `react-syntax-highlighter` facts the sheets depend on:
 output. It translates the theme's own scope table into Monaco's flat token
 rules, re-points the syntax roles at the app's palette (`ROLE_OVERRIDES`), names
 the editor surface (`EDITOR_SURFACE_OVERRIDES`) and sets the bracket-pair and
-guide colours. Two things the generator handles that a hand-written theme
-misses:
+guide colours. The same run emits the **light** theme
+(`ayuMonokaiLightMonacoRules`, `ayuMonokaiLightMonacoColors`): the vendored file
+is a dark theme and answers only the dark page, so the light rules and the light
+surface are read out of `app/native-theme.css`'s light block
+(`readPaletteBlock(":root")`), and every dark rule is routed to the light token
+for its role by the hue it carries (`LIGHT_ROLE_BY_DARK_HEX`). A dark hue with no
+light token **stops the generator**, and a translucent paper ink is blended
+opaque for a token rule, because Monaco writes a token rule into a class where
+alpha would be a second, unmixed colour. Two things the generator handles that a
+hand-written theme misses:
 
 - Monaco's theme colours lose alpha, so the comment tone (`#ACB6BF8C` over the
   editor page) is handed over as the blended opaque `#646F73`;
@@ -180,6 +191,23 @@ Ayu Monokai is a dark theme; the light palette is derived on the same roles
 (paper, ink, and the accents darkened for the light surface). Roles that have no
 light equivalent keep their names, so nothing in the app branches on the theme.
 
+The `Edit` panel is the one surface painted from a generated theme file instead
+of `var(--…)`, and it was the last surface that stayed dark on a light page: one
+file, one reader, and the panel that costs the most attention in a different mood
+from the page around it — while its `Source` tab was already paper. So the light
+theme is generated (see **Monaco**), and `components/CodeEditor.tsx` registers
+**both** ids: `EDITOR_THEME` (`ayu-monokai`, base `vs-dark`) and
+`EDITOR_THEME_LIGHT` (`ayu-monokai-light`, base `vs`, so the keys the palette
+does not name are Monaco's light defaults and never its dark ones).
+`editorThemeIdFor(appTheme)` answers from `hooks/useTheme`; a new editor is
+created in that palette and a theme switch is `monaco.editor.setTheme` — the
+theme service is global, so every open editor repaints, and it is never a
+rebuild, which would drop the cursor, the selection, the scroll and the undo
+stack. Every light token rule's ink is a value the light block declares, so
+`Edit` and `Source` paint one palette on the same paper;
+`lib/ayu-palette.test.mjs` holds it to that, down to "no dark hue survives the
+move".
+
 ## Markdown in the `Edit` panel
 
 The `Edit` panel shows the same document as `Source` and `Preview`, so the reading
@@ -214,7 +242,11 @@ token class that moves between builds.
   in both themes and painted, no literals in the Prism stylesheet, the requested
   palette present verbatim, the Monaco theme generated and drawn from the
   vendored theme, the editor surface Monaco paints equal to the surface CSS
-  paints.
+  paints, **the light theme equal to the light block** (the same token set, the
+  surface pairs equal to `--editor-bg` / `--editor-fg` / `--editor-current-line`,
+  every rule's ink a value the paper palette declares, no dark hue in the light
+  section), and that the `Edit` panel wears the app's theme and repaints in place
+  on a switch.
 - `node e2e/ayu-theme.mjs` (in `npm run test:e2e`) — the picture. It bundles
   `e2e/ayu-theme.fixture.jsx` (esbuild) with the real app stylesheets, mounts the
   real `FileViewer` in preview / source / Monaco modes for Markdown, TypeScript,

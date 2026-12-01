@@ -474,6 +474,45 @@ await page.screenshot({ path: `${shots}/typescript-source-light.png`, fullPage: 
 await checkWord("light ts keyword", SOURCE, "import", { color: LIGHT_KEYWORD });
 await checkWord("light ts string", SOURCE, '"node:fs/promises"', { color: LIGHT_STRING });
 
+// The `Edit` panel on the same paper. Monaco is painted from a generated theme, not
+// from `var(--…)`, so it is the one surface that can keep a dark card on a light
+// page — and it did: the file read dark beside its own light `Source` tab. The
+// light theme is generated from the light block, so the page is paper, the gutter
+// is the palette's paper gutter, and the canvas ink is the same seven roles the
+// `Source` view paints one tab over.
+const LIGHT_FG = "rgb(29, 29, 31)";              // --editor-fg
+const LIGHT_CONSTANT = "rgb(125, 75, 196)";      // --code-constant
+const LIGHT_FUNCTION = "rgb(154, 103, 0)";       // --code-function
+const LIGHT_TYPE = "rgb(31, 126, 173)";          // --code-type
+const LIGHT_PROPERTY = "rgb(178, 60, 99)";       // --code-property
+const LIGHT_COMMENT = "rgb(124, 132, 140)";      // --code-comment
+const LIGHT_OPERATOR = "rgb(176, 106, 58)";      // --code-operator
+const LIGHT_GUTTER = "rgba(110, 110, 110, 0.75)"; // --editor-line-number
+await visit("theme.ts", "edit", "light", ".monaco-editor .view-lines .view-line");
+await page.waitForTimeout(1500);
+await page.screenshot({ path: `${shots}/monaco-edit-light.png`, fullPage: true });
+await check("light monaco page", ".file-editor-host", { backgroundColor: LIGHT_PAGE });
+await check("light monaco gutter", ".monaco-editor .line-numbers:not(.active-line-number)", { color: LIGHT_GUTTER });
+const paintedTypeScriptLight = await monacoInk();
+for (const want of [LIGHT_FG, LIGHT_KEYWORD, LIGHT_STRING, LIGHT_CONSTANT, LIGHT_TYPE, LIGHT_FUNCTION]) {
+  if (!paintedTypeScriptLight.includes(want)) {
+    note(`light monaco ink: nothing painted in ${want}; canvas ink was ${paintedTypeScriptLight.join(", ") || "nothing"}`);
+  }
+}
+const LIGHT_PALETTE_INK = new Set([
+  LIGHT_FG, LIGHT_KEYWORD, LIGHT_STRING, LIGHT_CONSTANT, LIGHT_TYPE, LIGHT_FUNCTION,
+  LIGHT_PROPERTY, LIGHT_COMMENT, LIGHT_OPERATOR, "rgb(22, 114, 95)", "rgb(74, 138, 43)",
+  "rgb(192, 69, 63)", "rgb(42, 114, 173)",
+]);
+for (const painted of paintedTypeScriptLight) {
+  if (!LIGHT_PALETTE_INK.has(painted)) note(`light monaco ink outside the paper palette: ${painted}`);
+}
+// The dark palette must be gone, not layered under the light one.
+for (const dark of [PAGE, FG, KEYWORD, STRING, FUNCTION, TYPE, CONSTANT]) {
+  if (paintedTypeScriptLight.includes(dark)) note(`light monaco paints the dark palette's ${dark}`);
+}
+if (paintedTypeScript.includes(LIGHT_KEYWORD)) note("the dark `Edit` panel paints the paper palette's keyword");
+
 await browser.close();
 server.close();
 
