@@ -1,11 +1,13 @@
 import { execFile } from "child_process";
 import { existsSync, mkdirSync, readFileSync, realpath, realpathSync } from "fs";
-import { access } from "fs/promises";
-import { basename, dirname, join, resolve } from "path";
+import { access, lstat } from "fs/promises";
+import { basename, dirname, join, resolve, sep } from "path";
 import { promisify } from "util";
 import { allowFileRoot } from "./allowed-roots";
 import { samePath, toNativePath } from "./paths";
 import { errorMessage } from "./errors.ts";
+import { userHome } from "./user-home";
+import { moveFolderToTrash } from "./trash.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -642,6 +644,81 @@ export async function removeWorktree(cwd: string, worktreePath: string, force = 
     throw new Error(extractGitError(error));
   }
   invalidateProjectCache();
+}
+
+/**
+ * `git worktree prune` — drop git's records of checkouts whose folders are gone.
+ *
+ * Every reader of the app asks git which checkouts exist (`worktree list`), and a
+ * checkout whose folder was removed by hand — or removed by the app and then moved
+ * to the Trash — keeps its record in `.git/worktrees/` until git prunes it. So the
+ * prune is the last half of a removal: it is what makes the branch picker's rows,
+ * the Worktrees list, and the sidebar's project groups agree with the disk about
+ * which checkouts exist, on the very next read. It is cheap, and it never touches
+ * a checkout that is standing.
+ */
+export async function pruneWorktrees(cwd: string): Promise<void> {
+  await git(cwd, ["worktree", "prune"]);
+  invalidateProjectCache();
+}
+
+/**
+ * Take a removed worktree's folder away: the system Trash, never an erase.
+ *
+ * `git worktree remove` deletes the folder it removes — measured, a clean
+ * checkout and one carrying an ignored `node_modules` both leave nothing on
+ * disk. What it does not do is guarantee that when the folder is bulk a running
+ * dev server has open: git deregisters the worktree first and then dies with
+ * "failed to delete ...: Directory not empty", so the news the user gets is a
+ * worktree gone from `git worktree list` and a 5 GB folder still in the file
+ * manager (the shape of this repository's `pi-desk-worktrees` pile). So every
+ * successful removal is followed by this, and what is left goes to the Trash
+ * through `lib/trash.ts` — the rule every removed folder in the app follows, so
+ * the folder is still retrievable.
+ *
+ * Callers: only a path `removeWorktree` has just accepted as a non-main worktree
+ * of this repository and deregistered. A failure here is reported, never retried
+ * and never escalated into a git call: the checkout is already gone from git, and
+ * nothing here deletes a folder outright.
+ */
+export async function trashRemovedWorktreeFolder(
+  worktreePath: string,
+  options: Parameters<typeof moveFolderToTrash>[1] = {},
+): Promise<{ moved: boolean; target: string | null; error: string | null }> {
+  try {
+    await lstat(worktreePath);
+  } catch (error) {
+    // git deleted the folder: the common case, and the removal is finished.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { moved: false, target: null, error: null };
+    return { moved: false, target: null, error: `The worktree is removed; its folder could not be read to move it to the Trash: ${errorMessage(error)}` };
+  }
+  if (!trashableFolder(worktreePath)) {
+    return { moved: false, target: null, error: "The worktree is removed; its folder is a root, so it was left where it is" };
+  }
+  try {
+    const target = await moveFolderToTrash(worktreePath, options);
+    return { moved: true, target, error: null };
+  } catch (error) {
+    return {
+      moved: false,
+      target: null,
+      error: `The worktree is removed, but its folder could not be moved to the Trash (it is still at ${worktreePath}): ${errorMessage(error)}`,
+    };
+  }
+}
+
+/** The folders this is ever allowed to move: a named folder, not a root and not
+ *  the user's home. A worktree path is neither, and this is the guard that keeps a
+ *  wrong path from ever reaching a rename. */
+export function trashableFolder(path: string): boolean {
+  const absolute = resolve(path);
+  const parent = dirname(absolute);
+  // `dirname` of a root is itself ("/", "C:\", "\\host\share"), and of "/" is "/".
+  if (parent === absolute || absolute === sep) return false;
+  if (basename(absolute) === "") return false;
+  const home = userHome();
+  if (home && samePath(absolute, resolve(home))) return false;
+  return true;
 }
 
 /**

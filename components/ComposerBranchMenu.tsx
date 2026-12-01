@@ -340,7 +340,6 @@ export function ComposerBranchChip({
           }}
           onRequestRemove={actions.requestRemove}
           onConfirmRemove={(removal) => void actions.remove(cwd, removal)}
-          onCancelRemove={actions.cancelRemove}
           onNewBranchChange={actions.setNewBranch}
           onCreateWorktree={() => void actions.create(cwd, baseBranch ?? undefined)}
           onClose={close}

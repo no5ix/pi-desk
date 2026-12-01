@@ -102,7 +102,7 @@ export function useProjectWorktreeActions({
     setError(null);
     try {
       const result = await removeProjectWorktree(projectRoot, removal.path, removal.force);
-      if (result === "needs-force") {
+      if (result.outcome === "needs-force") {
         // Dirty or has submodules: ask again, this time for a forced removal.
         setConfirmRemove({ path: removal.path, force: true });
         return;
@@ -110,6 +110,11 @@ export function useProjectWorktreeActions({
       setConfirmRemove(null);
       invalidateProjectBranch(removal.path);
       onWorktreeRemoved(projectRoot, removal.path);
+      // The checkout is gone from git, its folder is in the Trash, and git's record of it
+      // is pruned. What the server could not do — a folder the system Trash would not
+      // take, a prune that failed — is said in the panel, and never retried against git.
+      const left = [result.trashError, result.pruneError].filter((note): note is string => Boolean(note));
+      if (left.length) setError(left.join(" "));
     } catch (e) {
       setError(message(e));
     } finally {

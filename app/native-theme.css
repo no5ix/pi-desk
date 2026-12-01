@@ -674,12 +674,41 @@
   opacity: 0.45;
   cursor: default;
 }
-/* The removal is the one trailing icon that takes something away, so it takes the danger ink
-   the confirm strip is painted with. A branch with no checkout of its own keeps the greyed icon
-   above: the row is not disabled, only this gesture is. */
-.sidebar-project-context-menu .sidebar-project-context-menu-branch-action--remove:hover:not(:disabled) {
+/* The removal is the one trailing icon that takes something away, so it wears the danger ink.
+   A branch with no checkout of its own keeps the greyed icon above: the row is not disabled,
+   only this gesture is. The Worktrees page's slot is the same control in its own measure. */
+.sidebar-project-context-menu .sidebar-project-context-menu-branch-action--remove:hover:not(:disabled),
+.sidebar-project-context-menu .worktree-remove-button:hover:not(:disabled) {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+/* One slot, four states: the tick that answers the trash wears the accent — pressing it is the
+   app's go-ahead — and the question mark that answers git's refusal (changes, submodules) goes
+   solid on the danger ink, because this press discards uncommitted files. All four are the
+   same box, so no name in the list moves while a removal is asked, armed, refused and run. */
+.sidebar-project-context-menu .sidebar-project-context-menu-branch-action--remove--confirm:hover:not(:disabled),
+.sidebar-project-context-menu .worktree-remove-button--confirm:hover:not(:disabled) {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.sidebar-project-context-menu .sidebar-project-context-menu-branch-action--remove--force,
+.sidebar-project-context-menu .worktree-remove-button--force {
+  color: var(--danger);
+}
+.sidebar-project-context-menu .sidebar-project-context-menu-branch-action--remove--force:hover:not(:disabled),
+.sidebar-project-context-menu .worktree-remove-button--force:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+/* The disc is the whole button in the running state, so it is centred in the slot and not
+   pushed to a row's trailing edge the way the list's own spinner is. */
+.sidebar-project-context-menu .sidebar-project-context-menu-branch-action .sidebar-project-context-menu-branch-spinner,
+.sidebar-project-context-menu .worktree-remove-button .sidebar-project-context-menu-branch-spinner {
+  margin-left: 0;
+}
+.sidebar-project-context-menu .worktree-remove-button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 /* The fetch is a corner action in the title row: the glyph alone, in a menu row's
    box. While the fetch runs the glyph turns and the button is disabled, so the panel

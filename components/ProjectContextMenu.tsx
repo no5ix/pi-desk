@@ -67,6 +67,29 @@ function WorktreeRemoveIcon() {
   );
 }
 
+/** The tick that confirms the trash's question in the same slot, so a removal is two
+ *  presses on one icon and the row never grows a dialog of its own. */
+function CheckIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="4 12.5 9.5 18 20 6.5" />
+    </svg>
+  );
+}
+
+/** The question mark a checkout with changes or submodules answers with, in the same slot:
+ *  git refused the first press, and this press is the force. One slot, so the list never
+ *  grows a dialog and no row's geometry moves. */
+function QuestionIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.4 9.2a2.7 2.7 0 1 1 3.6 2.6c-.8.3-1.1.8-1.1 1.6v.4" />
+      <circle cx="12" cy="17" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 /**
  * The checkout a branch row can have taken away: the linked worktree holding this
  * row's branch, or `null` when there is nothing to remove.
@@ -264,15 +287,34 @@ export async function createProjectWorktree(projectRoot: string, branch: string,
  * when git refuses because the checkout is dirty or has submodules, so the
  * caller can ask again before forcing.
  */
-export async function removeProjectWorktree(projectRoot: string, path: string, force: boolean): Promise<"removed" | "needs-force"> {
+/** What a removal call answered.
+ *  - `"needs-force"` is git's dirty refusal (changes, submodules): the caller asks the row
+ *    to confirm the force — the row's icon becomes the question mark — and nothing goes.
+ *  - `trashError` is the checkout gone from git with its folder still on disk, and
+ *    `pruneError` that git's own record of the checkout outlived it. Both are said in the
+ *    panel; the removal is not undone and git is never asked again for a worktree it has
+ *    already deregistered. */
+export interface WorktreeRemovalResult {
+  outcome: "removed" | "needs-force";
+  trashError: string | null;
+  pruneError: string | null;
+}
+
+export async function removeProjectWorktree(projectRoot: string, path: string, force: boolean): Promise<WorktreeRemovalResult> {
   const res = await fetch("/api/worktrees", {
     method: "DELETE",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd: projectRoot, path, force }),
   });
-  if (res.ok) return "removed";
   const data = await readError(res);
-  if (data.dirty && !force) return "needs-force";
+  if (res.ok) {
+    return {
+      outcome: "removed",
+      trashError: typeof data.trashError === "string" ? data.trashError : null,
+      pruneError: typeof data.pruneError === "string" ? data.pruneError : null,
+    };
+  }
+  if (data.dirty && !force) return { outcome: "needs-force", trashError: null, pruneError: null };
   throw new Error(data.error ?? `HTTP ${res.status}`);
 }
 
@@ -436,7 +478,6 @@ interface ProjectContextMenuProps {
   onSelectWorktree?: (path: string) => void;
   onRequestRemove?: (path: string) => void;
   onConfirmRemove?: (removal: WorktreeRemoval) => void;
-  onCancelRemove?: () => void;
   onNewBranchChange?: (value: string) => void;
   onCreateWorktree?: () => void;
   onClose?: () => void;
@@ -453,7 +494,7 @@ export function ProjectContextMenuPanel({
   canReveal, revealLabel, projectRevealError, t,
   onShowNewWorktree = () => {}, onOpenTerminal, onReveal, archived = false, onArchive, onRestore,
   pinned = false, onTogglePin, deleteSessionsCount = 0, onDeleteSessions,
-  onSwitchBranch = () => {}, onFetch = () => {}, onSelectWorktree = () => {}, onRequestRemove = () => {}, onConfirmRemove = () => {}, onCancelRemove = () => {},
+  onSwitchBranch = () => {}, onFetch = () => {}, onSelectWorktree = () => {}, onRequestRemove = () => {}, onConfirmRemove = () => {},
   onNewBranchChange = () => {}, onCreateWorktree = () => {}, onCreateWorktreeFromBranch, worktreeBaseBranch = null,
   onClose = () => {},
   closing = false,
@@ -678,26 +719,87 @@ export function ProjectContextMenuPanel({
     </span>
   );
 
-  /** The strip a removal asks for, in the row that asked for it. The row owns the
-   *  path: it is the row's button that put the request in `confirmRemove`. */
-  const removalStrip = () => (
-    <div className="sidebar-project-context-menu-confirm" role="group">
-      <span>{confirmRemove?.force ? t("sidebar.forceRemoveCheckout") : t("sidebar.confirmRemoveWorktree")}</span>
-      <div className="sidebar-project-context-menu-confirm-actions">
+  /** The removal is one slot in four states, on the icon that asked — nothing ever pops
+   *  out of the row, and no state changes a row's measure:
+   *  1. the trash asks;
+   *  2. the tick answers the ask (the same slot, `confirmRemove` names the path);
+   *  3. a checkout with changes or submodules is what git's refusal answers with, and the
+   *     slot becomes a question mark: this press is the force, and a force discards
+   *     uncommitted files, so it is never reached in one press;
+   *  4. the disc works, switched off, while git removes the checkout, its folder goes to
+   *     the system Trash and git prunes the record — then the lists are re-read.
+   *
+   *  `baseClass` / `prefix` are the slot's own classes: the branch rows and the Worktrees
+   *  page size their icons separately, and both get the same states. */
+  const removalSlot = (slot: {
+    path: string | null;
+    baseClass: string;
+    prefix: string;
+    idleTitle: string;
+    armedTitle: string;
+    forceTitle: string;
+    removingTitle: string;
+  }) => {
+    const asking = slot.path !== null && confirmRemove?.path === slot.path;
+    if (asking && worktreeBusy) {
+      return (
         <button
           type="button"
-          className="sidebar-project-context-menu-danger"
-          disabled={worktreeBusy}
-          onClick={() => confirmRemove && onConfirmRemove(confirmRemove)}
+          className={`${slot.baseClass} is-removing`}
+          disabled
+          aria-busy="true"
+          title={slot.removingTitle}
+          aria-label={slot.removingTitle}
         >
-          {confirmRemove?.force ? t("sidebar.force") : t("i18n.remove")}
+          <span className="sidebar-project-context-menu-branch-spinner" aria-hidden="true">↻</span>
         </button>
-        <button type="button" onClick={onCancelRemove}>
-          {t("sidebar.cancel")}
+      );
+    }
+    if (asking && confirmRemove?.force) {
+      return (
+        <button
+          type="button"
+          className={`${slot.baseClass} ${slot.prefix}--force`}
+          title={slot.forceTitle}
+          aria-label={slot.forceTitle}
+          onClick={() => {
+            if (slot.path) onConfirmRemove({ path: slot.path, force: true });
+          }}
+        >
+          <QuestionIcon />
         </button>
-      </div>
-    </div>
-  );
+      );
+    }
+    if (asking) {
+      return (
+        <button
+          type="button"
+          className={`${slot.baseClass} ${slot.prefix}--confirm`}
+          title={slot.armedTitle}
+          aria-label={slot.armedTitle}
+          onClick={() => {
+            if (slot.path) onConfirmRemove({ path: slot.path, force: false });
+          }}
+        >
+          <CheckIcon />
+        </button>
+      );
+    }
+    return (
+      <button
+        type="button"
+        className={slot.baseClass}
+        disabled={slot.path === null || worktreeBusy}
+        title={slot.idleTitle}
+        aria-label={slot.idleTitle}
+        onClick={() => {
+          if (slot.path) onRequestRemove(slot.path);
+        }}
+      >
+        <WorktreeRemoveIcon />
+      </button>
+    );
+  };
 
   /**
    * One branch of the list.
@@ -716,21 +818,15 @@ export function ProjectContextMenuPanel({
    * it opens types a *new* branch and names this row's branch as its base, so
    * nothing collides with the checkout this branch already lives in.
    *
-   * The removal is asked in the row it belongs to: pressing it puts the request in
-   * `confirmRemove`, and the strip takes the row's own place, so the sentence is
-   * read where the icon was. A dirty checkout answers with `409 { dirty: true }` and
-   * the strip re-asks for a force — the data is never discarded on the first press.
-   * The Worktrees page (`view === "worktrees"`) and the desktop shell's native
-   * Worktrees… popup keep the same strip for a row that is a folder. A row's name is
-   * still the way into the folder that already holds the branch.
+   * The removal is one slot in four states on the icon that asked — the trash, the tick,
+   * the question mark, the disc — and never a dialog: see `removalSlot`. A row whose branch
+   * has no checkout of its own has nothing to remove, so its slot is the greyed trash.
+   * The Worktrees page (`view === "worktrees"`) carries the same four states on its own
+   * slot. A row's name is still the way into the folder that already holds the branch.
    */
   const branchLine = (row: BranchRow, label: string, depth: number) => {
     const key = `${row.remote ? "remote:" : "local:"}${row.name}`;
     const removable = removableWorktreeForBranch(row);
-    // The row that asked stops being a row: the strip is its answer, in its place.
-    if (removable && confirmRemove?.path === removable) {
-      return <div key={key}>{removalStrip()}</div>;
-    }
     const button = (
       <button
         type="button"
@@ -754,24 +850,17 @@ export function ProjectContextMenuPanel({
       <span className="sidebar-project-context-menu-branch-actions">
         {/* The removal rides the same gate as the worktree button: the row's icons are the
             composer's chip, and the sidebar's plain branch list stays a list of names. */}
-        {onCreateWorktreeFromBranch && (
-          <button
-            type="button"
-            className="sidebar-project-context-menu-branch-action sidebar-project-context-menu-branch-action--remove"
-            disabled={!removable || worktreeBusy}
-            title={removable
-              ? t("sidebar.removeBranchWorktreeTitle", { branch: row.name })
-              : t("sidebar.noBranchWorktreeTitle")}
-            aria-label={removable
-              ? t("sidebar.removeBranchWorktreeTitle", { branch: row.name })
-              : t("sidebar.noBranchWorktreeTitle")}
-            onClick={() => {
-              if (removable) onRequestRemove(removable);
-            }}
-          >
-            <WorktreeRemoveIcon />
-          </button>
-        )}
+        {onCreateWorktreeFromBranch && removalSlot({
+          path: removable,
+          baseClass: "sidebar-project-context-menu-branch-action sidebar-project-context-menu-branch-action--remove",
+          prefix: "sidebar-project-context-menu-branch-action--remove",
+          idleTitle: removable
+            ? t("sidebar.removeBranchWorktreeTitle", { branch: row.name })
+            : t("sidebar.noBranchWorktreeTitle"),
+          armedTitle: t("sidebar.confirmRemoveBranchWorktreeTitle", { branch: row.name }),
+          forceTitle: t("sidebar.forceRemoveBranchWorktreeTitle", { branch: row.name }),
+          removingTitle: t("sidebar.removingBranchWorktreeTitle", { branch: row.name }),
+        })}
         {onCreateWorktreeFromBranch && (
           <button
             type="button"
@@ -996,9 +1085,6 @@ export function ProjectContextMenuPanel({
         {loaded && data?.isGit && (
           <>
             {data.worktrees.map((worktree) => {
-              if (confirmRemove?.path === worktree.path) {
-                return <div key={worktree.path}>{removalStrip()}</div>;
-              }
               return (
                 <div key={worktree.path} className="sidebar-project-context-menu-row">
                   <button
@@ -1011,18 +1097,20 @@ export function ProjectContextMenuPanel({
                     <span className="sidebar-project-context-menu-label">{worktreeLabel(worktree)}</span>
                     {worktree.isMain && <span className="sidebar-project-context-menu-branch-tag">{t("sidebar.main")}</span>}
                   </button>
-                  {!worktree.isMain && (
-                    <button
-                      type="button"
-                      className="worktree-remove-button"
-                      disabled={worktreeBusy}
-                      title={t("sidebar.removeWorktreeTitle", { path: worktree.path })}
-                      aria-label={t("sidebar.removeWorktreeTitle", { path: worktree.path })}
-                      onClick={() => onRequestRemove(worktree.path)}
-                    >
-                      <WorktreeRemoveIcon />
-                    </button>
-                  )}
+                  {/* The same four states as a branch row: the repository's own folder is the
+                      greyed trash — it is never a checkout to take away — and the rest run
+                      the trash, the tick, the question mark, the disc in one slot. */}
+                  {removalSlot({
+                    path: worktree.isMain ? null : worktree.path,
+                    baseClass: "worktree-remove-button",
+                    prefix: "worktree-remove-button",
+                    idleTitle: worktree.isMain
+                      ? t("sidebar.noBranchWorktreeTitle")
+                      : t("sidebar.removeWorktreeTitle", { path: worktree.path }),
+                    armedTitle: t("sidebar.confirmRemoveWorktreeRowTitle", { path: worktree.path }),
+                    forceTitle: t("sidebar.forceRemoveWorktreeRowTitle"),
+                    removingTitle: t("sidebar.removingWorktreeRowTitle", { path: worktree.path }),
+                  })}
                 </div>
               );
             })}
