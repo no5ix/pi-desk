@@ -1629,12 +1629,19 @@
      of them read this one pair. */
   --panel-header-h: 28px;
   --panel-header-control-h: 24px;
+  /* The conversation's header and the right panel's tab strip are one band: the two rows
+     sit side by side at the top of the window, so they are read against each other. The
+     strip's 38px is the number — its tabs and its `+` are sized inside it — and the
+     header takes it. A thumb lifts the pair to 48px, which is where the strip's own
+     coarse rule already puts it, so the two rows stay equal on a phone as well. */
+  --app-topbar-h: 38px;
 }
 
 @media (pointer: coarse) {
   :root {
     --panel-header-h: 44px;
     --panel-header-control-h: 36px;
+    --app-topbar-h: 48px;
   }
 }
 
@@ -2407,6 +2414,14 @@ html.dark .conversation-navigator-preview {
    with no way to open the workspace. */
 
 @media (max-width: 640px) {
+  /* A narrow window gives the strip the tall band, so the band token goes with it: the
+     conversation's header is the same row the strip is, on a phone and in a window this
+     narrow, and one number carries both (`--app-topbar-h` is read by the bar's height and
+     by the installed app's safe-area calc). */
+  :root {
+    --app-topbar-h: 48px;
+  }
+
   .right-panel-tab-strip {
     height: 48px !important;
     min-height: 48px !important;
@@ -4187,8 +4202,13 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 .app-topbar {
   position: relative;
   z-index: var(--z-chrome);
-  min-height: 48px;
-  height: 48px !important;
+  /* `--app-topbar-h` is the right panel's tab strip's height, declared with the panel
+     header pair above. The bar used to be 48px beside the strip's 38px: a taller shelf
+     over a shorter one, and the two rows never read as the window's one header band. The
+     title gives the room (see `.app-topbar-title > span`); every control in the row keeps
+     its size — the actions' row is 34px and its chips 28px, and a thumb's tier is 48px. */
+  min-height: var(--app-topbar-h);
+  height: var(--app-topbar-h) !important;
   padding: 0 9px;
   gap: 4px;
   background: color-mix(in srgb, var(--bg) 88%, var(--surface)) !important;
@@ -4239,7 +4259,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   overflow: hidden;
   color: var(--text);
   font-family: var(--font-display);
-  font-size: var(--fs-body);
+  /* The header's label is the part that gives when the band shortens: one step down
+     (`--fs-small`, from `--fs-body`) so the two lines — the session name over the project
+     row — fit the strip's 38px. The name stays the heavier line by its weight and its
+     display face, and nothing else in the row moves: the project row, the chips and every
+     control keep their sizes. */
+  font-size: var(--fs-small);
   font-weight: var(--fw-semibold);
   letter-spacing: 0;
   text-overflow: ellipsis;
@@ -15322,7 +15347,7 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
    inset story, and they work — which is why the same build looks right in
    mobile Safari. In the home-screen app WebKit draws the status bar over the
    page and reports the top inset as 0, and the fork's own
-   `.app-topbar { height: 48px !important }` overrides the inline
+   `.app-topbar { height: var(--app-topbar-h) !important }` overrides the inline
    `calc(36px + env(safe-area-inset-top))`, so the bar becomes one 48px row at
    the window's top edge with the notch on its title and the file tabs behind
    it. `hooks/useStandaloneSafeArea.ts` marks that one machine, so the floor
@@ -15337,11 +15362,12 @@ html[data-standalone-safe-area] {
 
 html[data-standalone-safe-area] .app-topbar {
   /* box-sizing is border-box app-wide, so the bar grows by the inset instead of
-     spending its 48px on padding and spilling its title into the chat. The
-     !important beats AppShell.tsx's inline height and padding, as every other
-     fork rule here does. */
-  height: calc(48px + var(--app-safe-area-top)) !important;
-  min-height: calc(48px + var(--app-safe-area-top)) !important;
+     spending its own height on padding and spilling its title into the chat. The number is
+     the token, so a home-screen phone keeps the thumb's 48px tier (and stays level with the
+     panel's 48px strip) while a pointer's window keeps 38px. The !important beats
+     AppShell.tsx's inline height and padding, as every other fork rule here does. */
+  height: calc(var(--app-topbar-h) + var(--app-safe-area-top)) !important;
+  min-height: calc(var(--app-topbar-h) + var(--app-safe-area-top)) !important;
   padding-top: var(--app-safe-area-top) !important;
 }
 

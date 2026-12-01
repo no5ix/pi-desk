@@ -687,6 +687,22 @@ phone sees the project, the branch and the elapsed time. The clock never wraps
 Pinned by `components/AppShell.topbar-elapsed.test.mjs`, and the row's shape and the
 branch's contract by `components/AppShell.topbar-branch.test.mjs`.
 
+The header is **one band with the right panel's tab strip**. `--app-topbar-h` (declared
+next to `--panel-header-h`) carries the strip's **38px**, and the bar takes the token: the
+two rows meet at the window's top and are read against each other, and the bar's 48px
+beside the strip's 38px read as a taller shelf over a shorter one. The token lifts to
+**48px** for a thumb (`pointer: coarse`) and at `max-width: 640px`, where the strip's own
+rules already go to 48px, so the pair stays equal on a phone and in a narrow window; the
+installed app's bar is `calc(var(--app-topbar-h) + var(--app-safe-area-top))`, so a
+home-screen phone keeps the 48px tier with the notch added on top. The session title is the
+label that gives to the shorter band (`--fs-small`, one step under `--fs-body`); the
+actions' 34px row, its 28px chips, the project row and every glyph keep their sizes —
+measured in a live page: 38/38 with a 12px title, 34px actions row, 28px chips, no
+`scrollHeight` overflow. Pinned by `components/AppShell.topbar-branch.test.mjs`. The
+sidebar's own `.sidebar-controls-row` stays 48px (it hosts the traffic lights), so the
+sidebar's chrome buttons ride a taller row than the two bands beside it — untouched on
+purpose, and the first thing to raise if the three top rows are ever asked to line up.
+
 The row's room is `.app-topbar-title`, and the bar's actions push with
 `margin-left: auto` — an auto margin takes the free space before `flex-grow` does, so
 the column is sized by its **own content** and every cap on it truncated the row: 420px

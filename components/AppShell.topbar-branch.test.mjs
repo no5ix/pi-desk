@@ -345,7 +345,30 @@ test("a full row wraps the counts to a second line, and the bar grows with them"
   assert.match(appShell, /flexShrink: 0, minHeight: "calc\(36px \+ env\(safe-area-inset-top\)\)"/);
   assert.doesNotMatch(appShell, /flexShrink: 0, height: "calc\(36px \+ env\(safe-area-inset-top\)\)"/);
   assert.match(css, /html\[data-standalone-safe-area\] \.app-topbar:has\(\.app-topbar-subtitle-row > :nth-child\(4\)\) \{[\s\S]*?height: auto !important;/,
-    "the phone's bar, which is pinned to 48px, is released when the row wraps");
+    "the phone's bar, which is pinned to the band's 48px, is released when the row wraps");
+});
+
+test("the header is the right panel's band, and the title is the label that gives", () => {
+  // The conversation's header and the right panel's tab strip sit side by side at the top
+  // of the window, so they are read against each other: one token carries the strip's
+  // number (38px for a pointer, 48px for a thumb, which is where the strip's own coarse
+  // rule already lives). Two numbers drifting apart is the regression this pins.
+  assert.match(css, /--app-topbar-h: 38px;/, "the pointer's band is the strip's 38px");
+  assert.match(css, /@media \(pointer: coarse\) \{\n  :root \{[\s\S]*?--app-topbar-h: 48px;/,
+    "a thumb lifts both rows to 48px together");
+  assert.match(css, /@media \(max-width: 640px\) \{[\s\S]*?:root \{\n    --app-topbar-h: 48px;/,
+    "a window this narrow lifts the band with the strip, which already goes to 48px there");
+  assert.match(css, /\.right-panel-tab-strip \{[\s\S]*?height: 38px;/, "the strip stays the number the token copies");
+  assert.match(css, /\.app-topbar \{[\s\S]*?min-height: var\(--app-topbar-h\);\n  height: var\(--app-topbar-h\) !important;/,
+    "the bar takes the token, never a number of its own");
+  // The band carries two lines — the session name over the project row — so the name is
+  // what shrinks into it. Everything else in the row keeps its size.
+  assert.match(css, /\.app-topbar-title > span \{[\s\S]*?font-size: var\(--fs-small\);/,
+    "the title is one step smaller than the page's body ink");
+  assert.match(css, /\.app-topbar-actions \{\n  display: flex !important;\n  height: 34px !important;/,
+    "the actions' row keeps its height");
+  assert.match(css, /\.app-topbar-actions \.native-toolbar-button,\n\.app-topbar-actions > button,\n\.app-topbar-actions > div > button \{\n  height: var\(--control-h-md\) !important;/,
+    "and its chips keep their 28px box");
 });
 
 test("the header's branch is polled, so a checkout outside pi shows up", () => {

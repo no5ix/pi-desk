@@ -85,7 +85,7 @@ test("keeps modal dialogs clear of the iOS status bar in standalone mode", () =>
 test("keeps the installed web app's chrome clear of the notch", () => {
   // In a browser tab the inline env() padding is the whole inset story. In the
   // home-screen app WebKit draws the status bar over the page and reports the
-  // top inset as 0, and the fork's `.app-topbar { height: 48px !important }`
+  // top inset as 0, and the fork's `.app-topbar { height: var(--app-topbar-h) !important }`
   // overrides AppShell's inline `calc(36px + env(safe-area-inset-top))`, so the
   // bar lands under the notch. Only the installed touch app gets the floor.
   assert.match(appShellSource, /useStandaloneSafeArea\(\)/);
@@ -94,9 +94,12 @@ test("keeps the installed web app's chrome clear of the notch", () => {
   assert.match(standaloneHookSource, /\(navigator as Navigator & \{ standalone\?: boolean \}\)\.standalone === true/);
   assert.match(standaloneHookSource, /navigator\.maxTouchPoints > 0/);
   assert.match(standaloneHookSource, /addEventListener\("change", update\)/);
-  // A bar that grows by the inset, so its own padding never spends its 48px.
+  // A bar that grows by the inset, so its own padding never spends its own height. The
+  // height is the band token, and the token is 48px for a thumb (the touch tier), so the
+  // installed app's bar stays level with the panel's 48px strip and the inset is added on
+  // top of it.
   assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] \{[\s\S]*?--app-safe-area-top: max\(59px, env\(safe-area-inset-top, 0px\)\);[\s\S]*?--app-safe-area-bottom: max\(20px, env\(safe-area-inset-bottom, 0px\)\);/);
-  assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] \.app-topbar \{[\s\S]*?height: calc\(48px \+ var\(--app-safe-area-top\)\) !important;[\s\S]*?padding-top: var\(--app-safe-area-top\) !important;/);
+  assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] \.app-topbar \{[\s\S]*?height: calc\(var\(--app-topbar-h\) \+ var\(--app-safe-area-top\)\) !important;[\s\S]*?padding-top: var\(--app-safe-area-top\) !important;/);
   // The sidebar and the right panel are fixed overlays on a phone: the shell's
   // padding never reaches them, and the app's bottom inset must not be 0.
   assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] :is\(\.sidebar-container, \.right-panel-container\) \{[\s\S]*?padding-top: var\(--app-safe-area-top\);/);
