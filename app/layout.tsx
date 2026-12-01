@@ -3,6 +3,7 @@ import { Noto_Sans_Mono } from "next/font/google";
 import { PwaRegistration } from "@/components/PwaRegistration";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { FONT_INIT_SCRIPT } from "@/lib/font-preferences";
+import { CANCELLATION_GATE_SCRIPT } from "@/lib/cancellation-gate";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 import "./settings.css";
@@ -82,6 +83,12 @@ export default function RootLayout({
         <link rel="stylesheet" href="/api/custom-css" media="print" data-custom-css="" suppressHydrationWarning />
         <script dangerouslySetInnerHTML={{ __html: CUSTOM_CSS_ACTIVATE_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: FONT_INIT_SCRIPT }} />
+        {/* Monaco's cancellations are taken out of the rejection chain before the dev
+            overlay's own listener runs: the overlay forwards every rejection it is
+            handed, so marking the event handled is not enough — and a module cannot be
+            first, because Next registers its listener from a deferred script. The rule,
+            what it accepts, and why the chain is cut: lib/cancellation-gate.ts. */}
+        <script dangerouslySetInnerHTML={{ __html: CANCELLATION_GATE_SCRIPT }} />
         <script
           dangerouslySetInnerHTML={{
             __html: THEME_INIT_SCRIPT,

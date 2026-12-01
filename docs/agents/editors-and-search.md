@@ -307,11 +307,44 @@ viewport, so a state captured there names a scroll the reader never had, three l
 on a document with wrapped rows. The store is bounded (64 entries; the least recently
 shown document is the one that forgets).
 
-Files: `components/CodeEditor.tsx`, `lib/editor/view-state.ts`,
-`components/file-tab-state.ts`, `lib/untitled-tab.ts`, `components/AppShell.tsx`.
+Restoring that state asks Monaco for a cancellation the app cannot own. The saved state
+carries the word highlights the reader had on screen, so `restoreViewState` hands them to
+the word-highlight contribution; its `restore()` cancels its own 50 ms delayer — on the
+promise that contribution's cursor listener created and **discarded** when this very
+restore moved the caret. The `CancellationError` has no handler, so it reaches `window`
+and the dev overlay prints `⨯ unhandledRejection: Canceled: Canceled` under a stack whose
+last application frame is the restore. Upstream fixed it inside its own file
+(monaco-editor #4702 and #4904, vscode#285887 — suppress the `runDelayer` triggers), which
+leaves a consumer no seam. `lib/cancellation-gate.ts` is the app's answer, on the
+cancellation's **own shape** — `name` and `message` both `Canceled`, the shape of Monaco's
+`CancellationError` and of WebKit's cancelled-operation `DOMException`:
+`preventDefault()` (the browser's own `Uncaught (in promise)` report) **and**
+`stopImmediatePropagation()`, because the event is dispatched to every listener on
+`window` and the dev overlay forwards whatever its listener is handed, without asking
+whether the page handled it — measured: with only `preventDefault`, the terminal keeps
+printing `⨯ unhandledRejection: Canceled: Canceled`. Everything else flows on: a rejected
+`Error`, a `RequestTimeoutError`, an `AbortError`, a string reason. The stated cost of
+cutting the chain: a page listener registered after the gate (an error reporter, an
+analytics sink) does not see cancellations. The gate must be **first**, hence the document
+head (a classic script runs during parsing, before the dev overlay's deferred module
+script); it is also installed from the editor's Monaco load for a page without the root
+layout, and both share one install flag, so the listener is added once. A module-side
+gate alone can silence the browser and never the overlay. **Never widen the rule:** the
+shape is a cancellation, and a gate that swallows more is how a real failure goes
+unreported (`lib/fetch-timeout.ts` solved its sibling case by handling the app's own
+promise, which is what to prefer wherever the promise is the app's). The structural cure
+is a Monaco built with that upstream change in it — the installed 0.52.2 has the leak, and
+`e2e/editor-view-state-cancel.mjs` fails the day a bump fixes it.
 
-Tests: `lib/editor/view-state.test.mjs`, `components/AppShell.untitled-save.test.mjs`,
-the store leg of `e2e/editor-document.mjs`.
+Files: `components/CodeEditor.tsx`, `lib/editor/view-state.ts`,
+`components/file-tab-state.ts`, `lib/untitled-tab.ts`, `components/AppShell.tsx`,
+`lib/cancellation-gate.ts`, `app/layout.tsx` (the head script).
+
+Tests: `lib/editor/view-state.test.mjs`, `lib/cancellation-gate.test.mjs`,
+`components/AppShell.untitled-save.test.mjs`,
+the store leg of `e2e/editor-document.mjs`, and `e2e/editor-view-state-cancel.mjs` for
+the restore in a live Monaco: the cancellation is seen by the page, marked handled, not
+reported by the browser, and the caret and scroll come back to the line the reader left.
 
 ## 6. The save's base is a version string, not a timestamp
 
@@ -447,7 +480,9 @@ external update, undo/redo and two-document isolation that must keep working).
 - No browser run happened in that session, so no pixel of the split editors, the
   floating widget, the split diff or the results panel was looked at there.
   (Since then: `e2e/editor-document.mjs` runs the header's menus, the wrapped-text
-  indentation and the view-state store in Chromium. The automatic DOM-level restore of a
-  document's place is the open item — see `BLOCKERS.md`.)
+  indentation and the view-state store in Chromium, and
+  `e2e/editor-view-state-cancel.mjs` measures the caret and the scroll coming back after
+  a tab switch in a live Monaco. A DOM-level restore through the real panel — a file row
+  clicked, not a prop moved — is the open item; see `BLOCKERS.md`.)
 - Large-workspace behaviour (the caps, the truncation notices, the bounded walk)
   is unit-tested, not measured on a real repository.

@@ -25,6 +25,7 @@ import {
   type IndentSetting,
 } from "@/lib/editor/document-settings";
 import { recallEditorViewState, saveEditorViewState } from "@/lib/editor/view-state";
+import { installCancellationGate } from "@/lib/cancellation-gate";
 import { documentValueNeedsApply, documentValueSyncOf } from "@/lib/editor/document-sync";
 import { perf } from "@/lib/perf-marks";
 import {
@@ -434,6 +435,12 @@ function loadMonaco(language: string): Promise<MonacoModule> {
     ]);
     if (!configured) {
       configured = true;
+      // Monaco's cancellations, marked handled before they reach the page's report. The
+      // view-state restore below is one of the paths that makes one: Monaco cancels its
+      // own word-highlight delayer there, on a promise its cursor listener discarded.
+      // `lib/cancellation-gate.ts` is the rule, the narrow shape it accepts, and why the
+      // document's head carries the same script.
+      installCancellationGate();
       monaco.editor.defineTheme(EDITOR_THEME, {
         base: "vs-dark",
         inherit: true,
@@ -1036,6 +1043,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       // frame that was queued — the position must not be lost with it.
       const stored = recallEditorViewState(documentId);
       if (stored) {
+        // Monaco restores the cursor through its own contributions, and the word-highlight
+        // one cancels the 50 ms delayer that this very cursor move armed, on a promise it
+        // never observed. The `CancellationError` that leaves is Monaco's, not the app's;
+        // `lib/cancellation-gate.ts` reports it as the cancellation it is.
         const apply = () => {
           editor.layout();
           editor.restoreViewState(stored as never);
