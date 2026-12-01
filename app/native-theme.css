@@ -1712,7 +1712,15 @@
      has real air on both sides, so every header's buttons sit on the row's centre
      line, and every right-panel header — the file list, a file, the Git view's
      sections and toolbars, a shell, the outline — moves with the token, because all
-     of them read this one pair. */
+     of them read this one pair.
+
+     The pair is the **box, the rule inside it** (2026-12, by request): a head row is
+     `--panel-header-h` tall *with* its `--hairline` `--separator` line drawn inside that
+     box, exactly as the file header has always drawn its own. The file list's row and the
+     Git view's heads used to put the rule *under* the token, making them 29px, so the rows
+     that sit side by side at the top of the panel opened on one line and ended one pixel
+     apart — and a head with no rule of its own (the branch tree's) was a third measure.
+     One box, one rule, everywhere: `--panel-header-h` over `--hairline` in `--separator`. */
   --panel-header-h: 28px;
   --panel-header-control-h: 24px;
   /* The conversation's header and the right panel's tab strip are one band: the two rows
@@ -10267,26 +10275,30 @@ span.linenumber,
      cluster at the row's right edge spread wider than the glyphs it carried, so the row
      read as a list of separate islands. */
   gap: 4px;
-  flex: 0 0 calc(var(--panel-header-h) + 1px);
-  height: calc(var(--panel-header-h) + 1px);
-  min-height: calc(var(--panel-header-h) + 1px);
-  /* The row's bottom rule is its own, not the column's, and it is the Commits header's
-     own pair: the box is `--panel-header-h` and the 1px rule is drawn *under* that
-     height, in the palette's `--separator` — the width and the ink the Git view's
-     `Commits` header across the column wears. The two heads open and end on one line.
-     With no rule of its own the row, the search row that opens under it and the folders
-     below ran into one block of the same plate; the rule and the height are why the
-     file list's header no longer sits 1px off the header beside it. */
-  /* The row's padding is the free space split evenly, so a control sits on the row's
-     middle; the numbers come off the row's own pair, so the thumb's 44/36 tier centres
-     the same way. */
+  flex: 0 0 var(--panel-header-h);
+  height: var(--panel-header-h);
+  min-height: var(--panel-header-h);
+  /* The row's box and its rule are the **file header's** pair exactly (2026-12, by
+     request): the box is `--panel-header-h` and the `--hairline` rule in `--separator` is
+     drawn *inside* that box, the way `.file-viewer-toolbar` draws its own. The row used to
+     be the token **plus** 1px with the rule under it, so the file list's head and the open
+     file's head — one above the other at the top of the panel — opened on one line and
+     ended 1px apart, and the Git view's heads across the panel were measured against both.
+     The rule itself stays: with none the row, the search row that opens under it and the
+     folders below ran into one block of the same plate. Only its box moved. */
+  /* The row's padding is the free space around a control, split so the control sits on the
+     middle of the **whole box**: the box carries the rule inside it, so the bottom half of
+     the free space is that rule's width short. The numbers come off the row's own pair, so
+     the thumb's 44/36 tier centres the same way. */
   padding:
     calc((var(--panel-header-h) - var(--panel-header-control-h)) / 2)
+    8px
+    calc((var(--panel-header-h) - var(--panel-header-control-h)) / 2 - var(--hairline))
     8px;
   box-sizing: border-box;
   background: var(--file-list-bg) !important;
   position: relative;
-  border-bottom: 1px solid var(--separator);
+  border-bottom: var(--hairline) solid var(--separator);
 }
 
 /* The File List's own name, at the head of the row of controls. The row used to
@@ -10549,6 +10561,28 @@ span.linenumber,
      directly under the file header, whose fold button is the same kind of control. */
   --file-header-chip-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
   --file-header-chip-plate-press: var(--bg-selected);
+  /* The plate of a control in this row that is **on** — the mode strip's lit tab and the
+     outline's toggle, which opens the column beside the file. It is the **deep** strength of
+     the row's ink, deliberately one step under the tabs at rest, because the ask (2026-12) is
+     that the button naming the open view sits deeper than the plate of the column it opened:
+     the outline column and the file list paint `--file-list-bg` (light `#e8e8ea`, 232), the
+     strip stands on `--file-header-bg` (`--editor-bg` #f4f4f7, 244) and `--text` is `#1d1d1f`
+     (29), so 17% lands the plate on **207** — 25 levels under the outline's plate, where the
+     old 7% lit tab landed on 229, three levels under it: the same gray, and the open button
+     read as part of the column rather than as the thing holding it open. `html.dark` below
+     takes the raised surface back, where every film of light ink is a lift. */
+  --file-header-plate-on: color-mix(in srgb, var(--text) var(--tab-plate-strength-deep), transparent);
+}
+
+/* The dark theme's on-plate is the **raised** surface, as the mode strip's lit tab always
+   was there: its resting plate is 7% of light ink over the editor's near-black, so a deep
+   plate of dark ink is invisible and the button naming the open view has to be the lighter
+   step — the same inversion `--tab-plate-active` and `--git-tab-plate-active` make in
+   `html.dark`. */
+html.dark .file-viewer-toolbar,
+html.dark .artifact-panel-toolbar,
+html.dark .file-toc-header {
+  --file-header-plate-on: var(--surface);
 }
 
 /* **One family, six chips** (2026-12, by request): the Markdown mark, the language menu, the
@@ -10567,6 +10601,13 @@ span.linenumber,
    press, and a switch that is on marked by accent **ink** alone. That is the row's own language
    elsewhere (`.context-panel-files-action`: "the open state is the ink, not a plate"), so a
    control that is open cannot be mistaken for a control the pointer is resting on.
+
+   The **outline's toggle** is the family's one exception (2026-12, by request): it opens the
+   column that stands under this row, and ink alone left its box the file's page — shallower than
+   the plate of the column it holds open. Its on state wears the row's deep plate
+   (`--file-header-plate-on`, above and below) under the same accent ink; the mention, the wrap,
+   the two document menus and the Markdown mark stay ink, and the outline's **fold** button two
+   rows down stays plate-free in every state.
 
    `!important` carries the plate declarations: the components set these buttons' backgrounds
    inline (the word wrap's `aria-pressed` pair was one, the chat's quote-bar chips are others)
@@ -10607,7 +10648,8 @@ span.linenumber,
 /* A switch that is **on** is ink, not a plate: accent glyph, no fill, no shadow (the mode tab's
    `--surface` plate and its raised shadow belong to a segmented strip, not to a row of
    independent switches). This rule names no `:hover` and carries no `!important` on the colour,
-   so the hover rule above keeps painting the plate while the pointer is on it. */
+   so the hover rule above keeps painting the plate while the pointer is on it. The outline's
+   toggle is overridden below — it owns the open column, so it pays a plate. */
 :is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):is([aria-pressed="true"], .is-active) {
   background: transparent !important;
   color: var(--accent);
@@ -10632,6 +10674,29 @@ span.linenumber,
 :is(.file-viewer-toolbar, .artifact-panel-toolbar, .file-toc-header) :is(.file-viewer-icon-button, .file-viewer-toc-toggle, .file-viewer-document-menu, .markdown-menu-button):disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+/* The outline's toggle is the family's one **panel-opening** switch, and it answers with a
+   plate, not with ink alone (2026-12, by request). The rest of the family is a set of
+   independent switches whose open state is accent ink; this one opens the column that stands
+   under it, and a mark in the file's header whose ground is the file's page (`#f4f4f7`) left
+   the reader tracing a line from a transparent box to a column of `#e8e8ea` — the button that
+   owns the outline read as the shallowest thing in the row that contains it. The deep plate
+   (`--file-header-plate-on`, 207 on the light page) is deeper than the column's own plate and
+   than every tab at rest, so the button and the column read as one open state while the accent
+   ink stays the mark. `!important` because the family rule above zeroes this state's background
+   at the same weight; source order is the tie. The strip's tabs already answer in the same
+   plate, so the row's four switches — `<>`, the eye, the outline, the
+   pencil — say "on" in one fill (the `[aria-pressed="true"]` rule below). A press keeps the
+   plate: the fill of a press (`--bg-selected`) is shallower than the fill of a switch that is
+   on, and a press that lightened the button the reader is closing said the opposite of the
+   squeeze. */
+:is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-toc-toggle:is([aria-pressed="true"], .is-active) {
+  background: var(--file-header-plate-on) !important;
+}
+
+:is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-toc-toggle:is([aria-pressed="true"], .is-active):active:not(:disabled) {
+  background: var(--file-header-plate-on) !important;
 }
 
 /* The outline column's **fold** button answers in ink alone, at rest, under the pointer and
@@ -10766,10 +10831,12 @@ span.linenumber,
 
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"],
 .artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"] {
-  /* The lit tab is its own plate: in the light theme it is deeper than the panel's topbar and
-     shallower than the tabs at rest (`--tab-plate-active`), never the white `--surface` hole a
-     strip opens for the view it names. */
-  background: var(--tab-plate-active);
+  /* The lit tab is its own plate: in the light theme it is the row's **deep** plate
+     (`--file-header-plate-on`) — deeper than the outline column's plate (`--file-list-bg`),
+     deeper than the tabs at rest, and shallower than the panel's topbar — never the white
+     `--surface` hole a strip opens for the view it names, and never the 7% film that landed
+     three levels under the outline's plate and read as the column's own colour. */
+  background: var(--file-header-plate-on);
   /* The plate alone says which tab is lit — no raised shadow, because its 1px blur fell on
      the header's `border-bottom` under the lit tab and made that stretch of the row's rule
      deeper than the three tabs at rest (2026-12, by request). */
@@ -17084,20 +17151,20 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-panel-toolbar {
   display: flex;
   align-items: center;
-  /* The row's box is the panel header's height with its 1px rule drawn *under* that
-     height (border-box), which is how the `Commits` header across the split is built:
-     its box is `--panel-header-h` and the rule below it belongs to the filter row's
-     `border-top`. The row used to carry `min-height` and `padding: 3px`, so a 24px
-     control made it 31px and its rule sat three pixels under the Commits header's — the
-     two heads of one split opened at two heights. The row's head — the repository picker
-     and the tab strip — fills that height; the glyph buttons ride its centre line at the
-     control cap. */
+  /* The row's box is the panel header's height with its rule drawn *inside* that height
+     (border-box) — the file header's own pair, and the `Commits` header across the split
+     takes the same pair, so the two heads of one split open on one line, close on one
+     line, and are as tall as the file's head above them. The row used to carry `min-height`
+     and `padding: 3px`, so a 24px control made it 31px, and it then grew a 1px rule under
+     the token on top: 29px beside the file header's 28px, its line one pixel below the
+     line beside it. The row's head — the repository picker and the tab strip — fills the
+     box; the glyph buttons ride its centre line at the control cap. */
   box-sizing: border-box;
   /* The row's neighbours are separate decisions — this checkout, then what to do with
      it — and at 6px the chip's border and the first tab's plate met each other. */
   gap: 6px;
   flex: 0 0 auto;
-  height: calc(var(--panel-header-h) + 1px);
+  height: var(--panel-header-h);
   min-height: var(--panel-header-h);
   /* No lead on the left and none on the right: the row's head starts on its own edge and
      the tab strip closes it, so the strip's last tab ends on the column's border. The
@@ -17111,8 +17178,9 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   /* The Commits header's own rule: the panel's `--separator` ink (a division *inside*
      one surface, not the outline of one). This row and that header are read against each
      other across the split, and `--border` (0.12) painted this line heavier than the
-     line beside it (0.08). */
-  border-bottom: 1px solid var(--separator, var(--border));
+     line beside it (0.08). The width is the file header's `--hairline`, not a literal 1px,
+     so on a display that draws a half-pixel rule every head in the panel draws that one. */
+  border-bottom: var(--hairline) solid var(--separator, var(--border));
   /* Nothing of the row paints outside the column: the row's flexible part is the
      repository picker, and a control past the column's edge would sit on the split
      handle above it (the section headers carry the same rule). */
@@ -17787,7 +17855,12 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   min-height: var(--panel-header-h);
   min-width: 0;
   padding: 0 8px;
-  border-bottom: 1px solid var(--border);
+  /* The row closes with the file header's rule: `--hairline` in `--separator`, drawn inside
+     the row's own `--panel-header-h` box. These section heads used to paint `--border`
+     (0.12) while the file list's head and the Git view's head beside them drew
+     `--separator` (0.08), so the panel's rows opened on one line and closed with rules of
+     two weights. */
+  border-bottom: var(--hairline) solid var(--separator, var(--border));
   /* Nothing of the row paints outside the column. Dragged to the split's minimum, the
      branch header's buttons ran past the sidebar's own `border-right` and sat on the
      divider — and the split handle is 12px wide, centred on that line, at `z-index: 220`
@@ -17809,36 +17882,58 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      its 7px of face padding clipped the placeholder ("Searc") — the indent bought the
      row nothing and cost the field its leading text. */
   padding-left: 4px;
+  /* How far the row's controls ride below its centre line. Centred, the field's top edge
+     met the row's top and the text sat under the header's own height, while the plates
+     beside it read as centred; the row is centred, so the field and its buttons go down.
+     The number is the row's spare height less the rule the box now carries inside it, so
+     the field's own box ends on that rule's top edge and the row's `overflow: hidden`
+     clips nothing — in both the pointer's 28/24 and the thumb's 44/36 tier. */
+  --git-search-row-ride: calc((var(--panel-header-h) - var(--panel-header-control-h)) / 2 - var(--hairline));
 }
 
 .git-panel-section-header.is-search-row .git-search-input {
   flex: 1 1 auto;
   min-width: 0;
-  /* The field rides 2px below the row's centre line. Centred, its top edge met the row's
-     top and the text sat under the header's own height, while the buttons beside it —
-     plates of the same height — read as centred. A relative shift moves the paint only:
-     the row's box and the buttons' positions are untouched, and at 2px the field's own
-     box still ends on the row's edge, so nothing is clipped. */
+  /* A relative shift moves the paint only: the row's box and the buttons' positions are
+     untouched, and the ride is the row's own measure (`--git-search-row-ride`), so the
+     field ends on the header's rule instead of past it. */
   position: relative;
-  top: 2px;
+  top: var(--git-search-row-ride);
 }
 
 /* The buttons after the field follow it down. The `+` belongs to the field — it opens a
    branch from the tree the field is filtering — and the expand/collapse pair sits on the
-   same line at the column's edge, so a field riding 2px low with every plate centred
-   beside it split the row into two heights. All of the row's controls ride together. */
+   same line at the column's edge, so a field riding low with every plate centred beside it
+   split the row into two heights. All of the row's controls ride together, on the row's own
+   measure. */
 .git-panel-section-header.is-search-row .git-icon-button {
   position: relative;
-  top: 2px;
+  top: var(--git-search-row-ride);
 }
 
-/* No rule under the branches header. The section header carries a bottom border as the
-   separation between a panel's header and its list, and the Log's header keeps it. In
-   the branch column the row is the search field itself — the field's filled plate, the
-   buttons and the tree's own LOCAL / REMOTE rows already say where the header ends — so
-   the line drew a second boundary straight under a row that was already a box. */
+/* The branches header closes with the same rule as every other head in the panel (2026-12,
+   by request): the file header's `--hairline` in `--separator`, inside the row's
+   `--panel-header-h` box. It used to paint no rule at all, on the theory that the field's
+   filled plate and the tree's LOCAL / REMOTE rows already said where the header ended — and
+   that left the column's head the only one of the panel's heads with no bottom line, a
+   shorter box than the file list's and the Commits head beside it, measured 1px off. The
+   base rule carries the pair now, so this row only has to not take it away. */
 .git-branch-sidebar .git-panel-section-header {
-  border-bottom: none;
+  border-bottom: var(--hairline) solid var(--separator, var(--border));
+}
+
+/* The air under the branch search row, equal to the air above it. The field rides
+   `--git-search-row-ride` below the row's centre line, so its top edge has that ride plus
+   the half of the row's spare height above it (3px for a pointer, 3px for a thumb) of panel
+   under the column's top border, while its bottom edge lands on the row's own rule: LOCAL
+   started directly under the box and the head of the column read as one dense block. The
+   row's bottom air is that same measured ride, so the field is centred in the head it owns
+   and the first section row opens on the inset the field opens on. The number is read off
+   the row's own token, never typed: the pair moves for a thumb, the rule lives inside the
+   box now, and the gap has to move with both. */
+.git-branch-sidebar .git-panel-section-header.is-search-row {
+  --git-search-row-air: var(--git-search-row-ride);
+  margin-bottom: var(--git-search-row-air);
 }
 
 /* The title is the row's flexible part. The count and the buttons are controls of the
@@ -17936,16 +18031,17 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   padding: 5px 8px;
 }
 
-/* The Commits header closes with the panel's own rule, the way the repository row beside
-   it does. Its box is `--panel-header-h` and the 1px rule is drawn *under* that height,
-   so the two heads across the split open on one line and end on one line. The ink is the
-   panel's `--separator` (a division inside one surface, not the outline of one), which is
-   what the repository row uses. The filter row below carries no rule of its own, or the
-   two 1px lines would touch into a heavy double seam between the title and its fields. */
+/* The Commits header closes with the file header's rule, the way the repository row beside
+   it does: its box is `--panel-header-h` and the `--hairline` rule is drawn *inside* that
+   height, so the two heads across the split open on one line, end on one line, and are as
+   tall as the file's head above them. The ink is the panel's `--separator` (a division
+   inside one surface, not the outline of one), which is what the repository row uses. The
+   header used to be the token plus 1px with the rule under it, which put its line a pixel
+   under the file list's and the repository row's. The filter row below carries no rule of
+   its own, or the two lines would touch into a heavy double seam between the title and its
+   fields. */
 .git-log-panel > .git-panel-section-header {
-  flex: 0 0 calc(var(--panel-header-h) + 1px);
-  height: calc(var(--panel-header-h) + 1px);
-  border-bottom: 1px solid var(--separator, var(--border));
+  border-bottom: var(--hairline) solid var(--separator, var(--border));
 }
 
 .git-date-input {
@@ -18041,8 +18137,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      has somewhere to land. It sits a step deeper than a row's hover — the row is a list
      item, this is the row that owns the list — and stops short of `--bg-selected`, the
      plate a selected branch wears, so a selected row directly under LOCAL never reads as
-     part of the header. */
-  background: color-mix(in srgb, var(--bg-hover) 45%, var(--bg-selected));
+     part of the header. The mix leans to the row's own surface (75% hover, 25%
+     selected): at 45/55 the strip sat three quarters of the way from a row's surface to
+     the selected plate, so the fold rows painted heavier than the branch selected
+     directly under them and the three headers dominated the tree they head. A shallow
+     strip keeps the same ladder — deeper than a row's hover, short of a selection —
+     without outshouting the rows. */
+  background: color-mix(in srgb, var(--bg-hover) 75%, var(--bg-selected));
   color: var(--text-muted);
   text-align: left;
   cursor: pointer;
@@ -18810,7 +18911,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
   padding: 0 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--hairline) solid var(--separator, var(--border));
 }
 
 .git-change-group-header {
@@ -18823,6 +18924,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   position: sticky;
   top: 0;
   z-index: 2;
+}
+
+/* STAGED, CHANGES and UNVERSIONED are labels over their own file lists, not heads of a panel:
+   the rule under the sticky label drew a line between the label and the files it names. Only a
+   CONFLICTED group keeps one, separating the red rows from the work below them. */
+.git-change-group-header:not([data-group="conflicted"]) {
+  border-bottom: 0;
 }
 
 .git-change-group-title {

@@ -375,7 +375,7 @@ function CommitTab({
           const isCollapsed = collapsed.has(key);
           return (
             <div key={key} className={`git-change-group${isCollapsed ? " is-collapsed" : ""}`}>
-              <div className="git-change-group-header">
+              <div className="git-change-group-header" data-group={key}>
                 <GitCheckbox
                   label={`${label}: ${t("git.selectAll", { count: list.length })}`}
                   checked={groupChecked(list)}
