@@ -473,13 +473,33 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * message whose id is unknown keeps its content inline (what it did before).
    */
   const pendingEntryIdsRef = useRef<string[]>([]);
-  const queueLiveEntryId = useCallback((entryId: string, replaceLast = false) => {
+  const queueLiveEntryId = useCallback((entryId: string) => {
     const queue = pendingEntryIdsRef.current;
     // Bound the queue: a run whose messages are appended by another path (a
     // reconcile, a session reload) must not leave ids to be handed to strangers.
     if (queue.length > 200) queue.length = 0;
-    if (replaceLast && queue.length > 0) queue[queue.length - 1] = entryId;
-    else queue.push(entryId);
+    queue.push(entryId);
+  }, []);
+  /**
+   * Name the entry of the row that is already the list's last row.
+   *
+   * A queued id fills the slot the *next* render opens. A row that replaced the row
+   * already on screen — the delivered copy of the prompt the composer appended
+   * optimistically — has its slot in `entryIds` already, so its id goes into that
+   * slot. Pushing it into the queue leaves an id with no row of its own, and the next
+   * live append takes it: from there every live row is addressed by its neighbour's
+   * entry, the thinking card's read names a user entry, the route answers 404 down
+   * the retry ladder, and the card calls a complete reply's reasoning
+   * "unavailable" while the run is still going.
+   */
+  const replaceTrailingEntryId = useCallback((entryId: string) => {
+    const queue = pendingEntryIdsRef.current;
+    // A row whose slot has not been handed over yet is the newest queued id: same row.
+    if (queue.length > 0) {
+      queue[queue.length - 1] = entryId;
+      return;
+    }
+    setEntryIds((prev) => (prev.length === 0 ? prev : [...prev.slice(0, -1), entryId]));
   }, []);
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
@@ -2090,10 +2110,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             }
             return [...prev, delivered];
           });
-          // One slot for one message: the id replaces the empty slot the
-          // optimistic bubble queued, joins the end, or is skipped when the
-          // delivered message is the bubble the page already shows.
-          if (consumesOptimistic) queueLiveEntryId(liveEntryId, optimisticKey === deliveredKey);
+          // One slot for one message. A delivery that *replaced* the last row is
+          // addressed by the array's tail slot, because that slot exists; a delivery
+          // the page appended as a new row takes the next slot the render opens.
+          if (consumesOptimistic) replaceTrailingEntryId(liveEntryId);
           else queueLiveEntryId(liveEntryId);
         } else if (completedWithMarker) {
           setMessages((prev) => [...prev, withMarker(normalizeToolCalls(completedWithMarker))]);
@@ -2235,7 +2255,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         handleForkAgentEvent(event);
         break;
     }
-  }, [addNotice, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId]);
+  }, [addNotice, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {

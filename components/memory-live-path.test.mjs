@@ -63,8 +63,12 @@ test("collapsing a card releases the heavyweight content it was showing", () => 
   assert.match(messageView, /shouldReleaseOnCollapse/,
     "the release rule is imported; a collapse of a big card drops its content");
   const thinking = block(messageView, "export function ThinkingBlock", "ThinkingBlock");
-  assert.match(thinking, /shouldReleaseOnCollapse\(content\)/, "a collapsed thinking card drops the reasoning it fetched");
-  assert.match(thinking, /setContent\(null\)/, "the fetched text goes back to the fetchable state, not a copy");
+  assert.match(thinking, /\brelease\(\)/, "the thinking card hands its fetched text back when it collapses");
+  // The release rule itself is owned by the fetch hook, and it reads the fetched text
+  // through a ref so `release` stays a stable callback.
+  const deferred = block(messageView, "function useDeferredThinking", "useDeferredThinking");
+  assert.match(deferred, /shouldReleaseOnCollapse\(contentRef\.current\)/, "a collapsed thinking card drops the reasoning it fetched");
+  assert.match(deferred, /setContent\(null\)/, "the fetched text goes back to the fetchable state, not a copy");
   const bash = block(messageView, "function BashExecutionView", "BashExecutionView");
   assert.match(bash, /shouldReleaseOnCollapse\(fullOutput\)/, "a collapsed bash card drops the full output it loaded");
   const card = block(messageView, "function ToolCallBlock", "ToolCallBlock");

@@ -209,6 +209,33 @@ forever) and pins the ladder, the preview, the words, and the absence of any cod
 The same shape lives beside it — `…/tool-result-image` and `…/tool-result-content` are
 read the same way and still surface their status; the thinking card is the one measured.
 
+### A live row's entry id is its address, and one surplus id shifts the whole run
+
+The address above is only as good as the pairing: `entryIds[i]` is the entry row `i`
+became, and the same id carries the row's Fork, its "Branch in new chat", its tool
+result's full text and its deferred reasoning. The stream names an id per appended
+message (`flushAppends` in `lib/agent-event-stream.ts`, which can only learn the leaf
+one microtask after the SDK appends — the runtime computes `leafAfter` for the same
+reason), and the page hands those ids to rows in queue order.
+
+The pairing breaks in its one non-append case: the delivered copy of the prompt the
+composer put on screen optimistically **replaces** the last row, so that row's slot in
+`entryIds` already exists (the alignment effect gave one over when the bubble
+rendered). Sending the id into the queue there left an id with no row of its own, and
+the next live append took it — every live row from there is addressed by its
+neighbour's entry. A thinking card asking for a **user** entry is a 404 the route
+answers correctly, so the reader saw the preview plus "Thinking content unavailable"
+under a complete reply of a session that was still running, and Fork/Branch on those
+rows branched at the wrong entry.
+
+The rule is therefore: **an id for a row that is already the list's last row goes into
+the tail slot (`replaceTrailingEntryId`); only an id for a row the page is about to
+append is queued.** `hooks/useAgentSession.live-entry-ids.test.mjs` drives the real
+handler, the real queue, the real tail-slot rule and the real alignment effect through
+a whole run (optimistic bubble, delivery that replaces it, the answer, a tool result,
+a steering message, an evicted row) and pins that no row inherits its neighbour's id.
+
+
 ## A tool update is the growth, not the snapshot (Phase 7)
 
 A long shell command is the same string, re-sent, growing: at 20 updates a second

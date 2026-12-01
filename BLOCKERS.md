@@ -371,6 +371,31 @@ no code); its old "a 500 keeps its status" assertion is the behaviour the user
 photographed, so it is retired, not re-pinned. The route's side of the boundary is
 unchanged and still unproven.
 
+**2026-12-02 — resolved: the cause is the row's entry id, not the entry.** The console
+line the previous pass added is what found it — a card that failed asked for a **user**
+entry. `entryIds` was shifted by one from `messages`, and the shift starts at the
+composer's own prompt: the delivered copy of the optimistic prompt **replaces** the last
+row, so that row's slot in `entryIds` already exists (the alignment effect handed one
+over when the bubble rendered). The id went to `queueLiveEntryId(id, replaceLast)`, the
+queue was empty, so it was pushed — and the next live append took the prompt's id for
+the answer's row. Every live row after that is addressed by its neighbour: a deferred
+thinking card asks the route for a user entry, the route answers 404 (correctly, for the
+id it was given), the ladder runs out, and the card calls a complete reply's reasoning
+unavailable while the session is still running. The 2026-11-28 measurement missed it
+because it asked the route for ids the **file** named, and those are aligned; only the
+live pairing shifted.
+
+The fix is in the client (`hooks/useAgentSession.ts`): the id of a row that replaced the
+list's last row goes into the array's tail slot (`replaceTrailingEntryId`), and only the
+id of a row the page is about to append is queued.
+`hooks/useAgentSession.live-entry-ids.test.mjs` drives the real handler, the real queue,
+the real tail-slot rule and the real alignment effect through a run (optimistic bubble,
+delivery that replaces it, the answer, a tool result, a steering message, an evicted
+row); on the old code it fails at the first delivery with the shift printed —
+`["", "e-user", "e-asst", "e-steer"]`. Fork and "Branch in new chat" read the same
+shifted id, so those two actions silently branched at the wrong entry on live rows; the
+same rule fixes them. The route side is unchanged — it was never wrong.
+
 ## 2026-11-28 — six e2e checks fail at the base commit (not this batch)
 
 `git worktree add --detach /tmp/pi-wt-base bd7202b1`, this tree's `node_modules`
@@ -675,6 +700,10 @@ shapes. The code the user photographed is gone from that card; the cause is not 
 The next step, if it comes back: a machine where it happens, with the card's
 `sessionId`/`entryId` (the DevTools request line names both) and the session file open
 beside it.
+
+**2026-12-02 — this copy is superseded by the section above, and the blocker is closed:**
+the cause is the live row's entry id (a queue/tail-slot rule in `hooks/useAgentSession.ts`),
+pinned by `hooks/useAgentSession.live-entry-ids.test.mjs`.
 
 ## 2026-11-28 — six e2e checks fail at the base commit (not this batch)
 
