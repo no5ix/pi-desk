@@ -377,38 +377,97 @@ export function runtimeError(code: RuntimeErrorCode, message: string, data?: Rec
   return data ? { code, message, data } : { code, message };
 }
 
-/** Turn an arbitrary value into JSON the wire can carry: no functions, no cycles, no undefined. */
-export function wireSafe<T>(value: T, maxDepth = 12): T {
-  const seen = new WeakSet<object>();
-  const clean = (input: unknown, depth: number): unknown => {
-    if (input === null) return null;
-    if (typeof input === "function") return undefined;
+/**
+ * Turn an arbitrary value into JSON the wire can carry: no functions, no cycles, no undefined.
+ *
+ * The walk is iterative, and the cycle test is the current path, not a set of everything seen.
+ * Both are load-bearing for the answers the runtime actually gives:
+ *
+ *  - A session tree is a chain as long as the session - `SessionManager.getTree()` nests one node
+ *    per entry - so a depth cap is not a safety margin, it is a slow truncation of every real
+ *    session. `session.manager` answers the tree, and a capped walk had replaced a deep node's
+ *    `children` with the string `"[max depth]"`; the route then read `"s".length` as a node, and
+ *    opening a live session died with "Cannot read properties of undefined (reading 'length')".
+ *    The payload is already bounded where it is real: the transport answers a too-large response
+ *    as `payload_too_large` (RUNTIME_MAX_RESPONSE_BYTES), so a cap here protects nothing the
+ *    transport does not protect better, and it protects legitimate data instead.
+ *  - `getEntries()` and `getTree()` return the *same* entry objects: a value reached twice is a
+ *    shared reference, not a cycle. A set of everything seen turned the second arrival - every
+ *    tree node's entry, in every session - into the text `"[circular]"`. Only a node that is its
+ *    own ancestor is a cycle, so only that one is replaced.
+ *
+ * A cycle still stops the walk: the marker names it where the value would otherwise be infinite.
+ */
+export function wireSafe<T>(value: T): T {
+  type Task =
+    | { kind: "clean"; value: unknown; put: (cleaned: unknown) => void }
+    | { kind: "leave"; node: object };
+  // Counts, not a set: the same object can be a parent, leave, and be entered again as a sibling.
+  const onPath = new Map<object, number>();
+  let result: unknown = undefined;
+  const stack: Task[] = [{ kind: "clean", value, put: (cleaned) => { result = cleaned; } }];
+
+  while (stack.length > 0) {
+    const task = stack.pop()!;
+    if (task.kind === "leave") {
+      const depth = (onPath.get(task.node) ?? 1) - 1;
+      if (depth > 0) onPath.set(task.node, depth);
+      else onPath.delete(task.node);
+      continue;
+    }
+
+    const input = task.value;
+    if (input === null) {
+      task.put(null);
+      continue;
+    }
+    if (typeof input === "function") {
+      task.put(undefined);
+      continue;
+    }
     if (typeof input !== "object") {
-      if (typeof input === "bigint") return input.toString();
-      if (typeof input === "number" && !Number.isFinite(input)) return null;
-      return input;
+      if (typeof input === "bigint") task.put(input.toString());
+      else if (typeof input === "number" && !Number.isFinite(input)) task.put(null);
+      else task.put(input);
+      continue;
     }
-    if (depth > maxDepth) return "[max depth]";
-    if (seen.has(input as object)) return "[circular]";
-    seen.add(input as object);
-    if (Array.isArray(input)) return input.map((item) => clean(item, depth + 1) ?? null);
-    if (input instanceof Date) return input.toISOString();
-    if (input instanceof Error) {
-      const plain: Record<string, unknown> = { name: input.name, message: input.message };
-      for (const [key, value] of Object.entries(input)) {
-        const cleaned = clean(value, depth + 1);
-        if (cleaned !== undefined) plain[key] = cleaned;
+    if (onPath.has(input)) {
+      task.put("[circular]");
+      continue;
+    }
+    if (input instanceof Date) {
+      task.put(input.toISOString());
+      continue;
+    }
+
+    onPath.set(input, (onPath.get(input) ?? 0) + 1);
+    stack.push({ kind: "leave", node: input });
+
+    if (Array.isArray(input)) {
+      const out: unknown[] = new Array(input.length);
+      task.put(out);
+      for (let i = input.length - 1; i >= 0; i--) {
+        const index = i;
+        stack.push({ kind: "clean", value: input[index], put: (cleaned) => { out[index] = cleaned ?? null; } });
       }
-      return plain;
+      continue;
     }
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
-      const cleaned = clean(value, depth + 1);
-      if (cleaned !== undefined) out[key] = cleaned;
+
+    // An Error keeps its name and message as fields: a bare `{}` would answer "the call failed"
+    // and say nothing about why.
+    const out: Record<string, unknown> = input instanceof Error
+      ? { name: input.name, message: input.message }
+      : {};
+    task.put(out);
+    const pairs = Object.entries(input as Record<string, unknown>);
+    // Reverse, so the keys land in the order the source has them.
+    for (let i = pairs.length - 1; i >= 0; i--) {
+      const [key, entryValue] = pairs[i];
+      stack.push({ kind: "clean", value: entryValue, put: (cleaned) => { if (cleaned !== undefined) out[key] = cleaned; } });
     }
-    return out;
-  };
-  return clean(value, 0) as T;
+  }
+
+  return result as T;
 }
 
 export function isRuntimeEventFrame(value: unknown): value is RuntimeEventFrame {

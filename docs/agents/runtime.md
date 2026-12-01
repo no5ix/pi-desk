@@ -74,6 +74,44 @@ The same test asserts the runtime *does* reach it — a refactor that deleted th
 the first assertion green. And it asserts one registry: `globalThis.__piSessions` exists in exactly
 one file.
 
+## The shape of an answer: JSON, and flat where depth is the data
+
+Every runtime answer passes through `wireSafe()` (`lib/runtime-protocol.ts`) before the transport
+serializes it: functions become absent, `bigint` becomes its text, a `Date` its ISO string, an
+`Error` a plain `{ name, message, … }`, `undefined` drops out of objects. That is all it is for. It
+**has no depth cap and never had a reason for one**, and its cycle test is the current path, not a
+set of everything it has seen. Both rules came out of the same outage, in which opening any live
+session answered HTTP 500 with "Cannot read properties of undefined (reading 'length')":
+
+- A session tree is a chain as long as the session — `SessionManager.getTree()` nests one node per
+  entry. A depth cap of 12 replaced a deep node's `children` with the string `"[max depth]"`, and
+  `projectTreeForResponse` iterated that string's characters and read `"s".length` as a node.
+- `getEntries()` and `getTree()` hand out the **same** entry objects. A value reached twice is a
+  shared reference; a global visited set marked the second arrival, so every tree node's `entry`
+  became the text `"[circular]"`.
+
+Depth that is the data is flattened, not sanitized away: `session.manager` answers `tree` as a flat
+list of `{ id, parentId, children: <ids>, label? }`, and the client rebuilds the nested nodes the
+routes already read. `lib/session-tree-wire.ts` owns both halves (flatten, rebuild, pre-order, and
+the SDK's own root rule: a first entry, a self-parented entry, an orphan), because the two directions
+of one format must not drift. Pre-order is load-bearing: `getTree()` has sorted each node's children
+by timestamp, and the rebuild attaches them in list order.
+
+Why flat rather than a bigger cap: `JSON.stringify` recurses, and a 5000-level chain overflows the
+stack while the runtime serializes the answer — measured. Flat, the payload is shallow at any session
+length, and each entry is serialized once (a nested tree sent every entry twice: once in `entries`,
+once inside its node). `session.liveRead` carries no tree at all; its callers read entries, leaf and
+path, and the tree has its own method and its own format.
+
+Size is the transport's problem and it names itself: a response over `RUNTIME_MAX_RESPONSE_BYTES` is
+answered `payload_too_large`, which is news, not a mangled session.
+
+Files: `lib/runtime-protocol.ts` (`wireSafe`), `lib/session-tree-wire.ts`, `runtime/host.ts`
+(`session.manager`, `session.liveRead`), `lib/runtime-client.ts` (`getLiveSessionView`).
+Tests: `lib/runtime-endpoint.test.mjs` (the sanitizer: a deep chain intact, a shared reference twice,
+a real cycle marked), `lib/session-tree-wire.test.mjs` (flatten/rebuild, and the host's answer through
+the JSON round trip into `projectTreeForResponse`).
+
 ## Events, sequences, and the replay gap
 
 The runtime numbers every frame it publishes. A browser's SSE stream is fed from that numbering,
@@ -216,3 +254,10 @@ The app's integration tests that drive sessions in process (`jiti.import(".../li
 — 57 files) predate the split. They need a runtime in the harness; `runtime/process.test.mjs`'s
 `withRuntime()` is that harness and is factored for reuse. Until they are moved, those suites
 describe the in-process core (which the runtime still uses unchanged) and not the routes.
+
+A live session read answers the session's **whole entries array** (`session.manager`,
+`session.entries`), so a session's size is the payload's bulk on every page load of a live session.
+Measured on this machine: opening a 4646-entry / 48 MB session took the web process down. The flat
+tree removed the tree's duplicate of every entry; what is left is the entries themselves. A live read
+wants the windowed, paginated shape the file path already has, and the transport's cap wants to be a
+page's size, not a session's.

@@ -70,6 +70,7 @@ import {
   subscribeBackgroundTasksRunning,
 } from "../lib/background-tasks/running-index.ts";
 import { resolveSessionPath } from "../lib/session-reader.ts";
+import { flattenSessionTree, type SessionTreeWireNode } from "../lib/session-tree-wire.ts";
 import { appendSessionInfoToPath } from "../lib/session-rename.ts";
 import { isChatFolderPath, isChatWorkspacePath } from "../lib/chat-workspace.ts";
 import {
@@ -692,7 +693,10 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
           entries,
           sessionFile,
           leafId: manager.getLeafId(),
-          tree: manager.getTree(),
+          // Flat, not nested: a session's tree is a chain as long as the session, and the nested
+          // form killed the answer twice over - JSON.stringify recurses, and any depth-bounded
+          // sanitizer replaced a deep node's children with a string. The client rebuilds the nodes.
+          tree: flattenSessionTree(manager.getTree() as SessionTreeWireNode[]),
           header: manager.getHeader(),
           sessionName: manager.getSessionName(),
           modelRuntime: wireSafeModelRuntime(wrapper.inner.modelRuntime as Record<string, unknown> | undefined),
@@ -805,7 +809,6 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
         const manager = wrapper.inner.sessionManager as unknown as {
           getEntries(): unknown[];
           getLeafId(): string | null;
-          getTree(): unknown;
           getHeader(): Record<string, unknown> | null;
           getSessionName(): string | null;
           getSessionFile(): string | null;
@@ -819,7 +822,8 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
           leafId: manager.getLeafId(),
           sessionName: manager.getSessionName(),
           header: manager.getHeader(),
-          tree: manager.getTree(),
+          // No tree here: this read answers entries, leaf and file, and that is all any caller of
+          // it reads. The tree has its own method (`session.manager`) and its own wire format.
           entries: manager.getEntries(),
         };
       }

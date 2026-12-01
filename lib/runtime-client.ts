@@ -51,6 +51,7 @@ import {
 } from "./runtime-ipc.ts";
 import type { AgentTaskSnapshot, SessionInfo } from "./types.ts";
 import type { AgentEventLike } from "./agent-event-wire.ts";
+import { rebuildSessionTree, type FlatSessionTreeNode, type SessionTreeWireNode } from "./session-tree-wire.ts";
 import type { NoticeModelLookup } from "./transcript-notices-server.ts";
 
 /** How the web process's connection to the runtime is doing, in the words the UI uses. */
@@ -1237,9 +1238,8 @@ export async function readLiveSession(sessionId: string, options: { evictIfDiskA
   leafId: string | null;
   sessionName: string | null;
   header: Record<string, unknown> | null;
-  tree: unknown;
   entries: unknown[];
-} | null> {
+}> {
   return requestRuntime("session.liveRead", { sessionId, ...(options.evictIfDiskAhead ? { evictIfDiskAhead: true } : {}) }, {
     timeoutMs: 60_000,
   });
@@ -1278,7 +1278,14 @@ export interface LiveSessionHeader {
 export interface LiveSessionManagerView {
   getEntries(): unknown[];
   getLeafId(): string | null;
-  getTree(): unknown;
+  /**
+   * The session tree, in the shape `SessionManager.getTree()` gives.
+   *
+   * The wire carries it flat - one node per entry, children by id - because a session's tree is a
+   * chain as long as the session, and nesting that over a socket is what broke every live session
+   * read. `lib/session-tree-wire.ts` owns both halves; this is the side that puts the nodes back.
+   */
+  getTree(): SessionTreeWireNode[];
   getHeader(): LiveSessionHeader | null;
   getSessionName(): string | null;
   getSessionFile(): string | undefined;
@@ -1300,10 +1307,11 @@ export async function getLiveSessionView(sessionId: string): Promise<LiveSession
     entries: unknown[];
     sessionFile?: string | null;
     leafId: string | null;
-    tree: unknown;
+    tree: FlatSessionTreeNode[];
     header: Record<string, unknown> | null;
     sessionName: string | null;
-    modelRuntime: { model?: unknown; thinkingLevel?: string } | null;    entryCount: number;
+    modelRuntime: { model?: unknown; thinkingLevel?: string } | null;
+    entryCount: number;
   }>("session.manager", { sessionId }, { timeoutMs: 60_000 }).catch((error) => {
     if (error instanceof RuntimeClientError && error.code === "session_not_found") return null;
     throw error;
@@ -1315,10 +1323,13 @@ export async function getLiveSessionView(sessionId: string): Promise<LiveSession
     const id = (entry as { id?: unknown }).id;
     if (typeof id === "string") byId.set(id, entry);
   }
+  // The tree is rebuilt from the flat nodes and the entries of the same answer, once, at the
+  // snapshot's instant - the same instant every method of this view answers from.
+  const tree = rebuildSessionTree(Array.isArray(snapshot.tree) ? snapshot.tree : [], entries);
   return {
     getEntries: () => entries,
     getLeafId: () => snapshot.leafId ?? null,
-    getTree: () => snapshot.tree,
+    getTree: () => tree,
     getHeader: () => (snapshot.header as LiveSessionHeader | null) ?? null,
     getSessionName: () => snapshot.sessionName ?? null,
     getSessionFile: () => snapshot.sessionFile ?? undefined,
