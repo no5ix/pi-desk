@@ -135,20 +135,21 @@ test("the file list's row and a file's row are one height, and their buttons rid
       `${selector} centres the controls of its row`,
     );
   }
-  // The file list paints no rule under its row: the panel's columns carry the
-  // separation (the tree's own edge, the Git split's rule), and a full-width rule across
-  // the top of the columns cut the panel into a band. So the row's padding is the free
-  // space split evenly, and its controls sit on the row's middle — nothing is reserved
-  // for a separator that is not there.
+  // The file list's row closes with a rule of its own (2026-12, by request). It used to
+  // paint none, on the theory that the panel's columns carry the separation; in practice
+  // the row, the search row that opens under it and the folders below ran into one block
+  // of the same plate, with nothing marking the header's bottom edge. The width and the
+  // ink are the panel's own pair — `--hairline` in `--separator`, what the workbench
+  // toolbar and the desktop tier's colour already name.
   const filesBody = ruleBody(".context-panel-files-toolbar");
-  assert.match(filesBody, /border-bottom: none;/, "the file list's row carries no rule of its own");
-  assert.ok(
-    !filesBody.includes("var(--hairline)"),
-    "and reserves no separator pixel under its controls",
+  assert.match(
+    filesBody,
+    /border-bottom: var\(--hairline\) solid var\(--separator\);/,
+    "the file list's row carries the panel's hairline under its controls",
   );
   assert.ok(
     !css.includes(".context-panel-files-toolbar::after"),
-    "no absolutely placed rule is drawn under the file list's row",
+    "the rule is the row's own border, not a placed element drawn under its controls",
   );
   // The Git view's header controls are asked to stay centred and never stretch.
   // The row was renamed `.git-panel-toolbar` (e22c8c26); the assertion had kept the old
