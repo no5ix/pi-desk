@@ -479,6 +479,28 @@ before the debounce, across it, a write response mid-typing, a read mid-typing, 
 render between keystrokes, the settle in two passes, the `tset` sequence, and the reload,
 external update, undo/redo and two-document isolation that must keep working).
 
+## The header's word wrap, in both text views
+
+The row's wrap button is the view's switch for any text the tab shows, and the two views
+answer it in different languages: the read view wraps in CSS (`.file-source-view`,
+`white-space: pre-wrap`), the `Edit` tab wraps through Monaco's `wordWrap`. Monaco is the
+harder half, because the tab's toggle is a layer **over** the Settings › Editor record:
+the editor registry applies the record to a live editor on registration and on every
+change, so a toggle written only at creation is reset to the record's `off` before the
+first paint, and the button appears to do nothing in `Edit` while `Source` keeps wrapping.
+`registerMonacoEditor`'s `overrides` argument is that layer, read on every apply, and a
+live editor has exactly one registration (see
+[editor settings](fork-editor-settings.md)).
+
+Files: `components/FileViewer.tsx` (the button and the tab's `wrapLines`),
+`components/CodeEditor.tsx`, `lib/editor/settings/apply.ts`.
+
+Tests: `e2e/editor-word-wrap.mjs` with `e2e/editor-word-wrap.fixture.jsx` (the real
+`FileViewer` in the `Edit` tab, over a served Markdown file: a long paragraph is one row
+overflowing the editor's box with wrapping off, several rows inside it with wrapping on,
+and the button's `aria-pressed` moves with the text); `lib/editor/settings/apply.test.mjs`
+pins the override layer and the one-registration rule.
+
 ## What is not verified
 
 - `e2e/editor-find.mjs` needs a Chromium download and an esbuild bundle of the

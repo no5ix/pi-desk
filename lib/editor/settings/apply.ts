@@ -208,6 +208,19 @@ export function registerMonacoEditor(
   entry.dispose = () => {
     for (const disposable of disposables) disposable.dispose();
   };
+  // One registration per live editor. The registry lives on `globalThis` and outlives
+  // this module, so a hot reload re-registers the editor that is still on screen: the
+  // older entry stays in the set and its `applyToRegistration` — the closure of the
+  // module that made it, with no view overrides — keeps writing the record over the
+  // tab's toggle for the life of that editor. Its listeners go (the new registration
+  // adds its own); the editor is never disposed here.
+  for (const existing of [...registry()]) {
+    if (existing.editor !== editor) continue;
+    registry().delete(existing);
+    existing.modelSubscription?.dispose();
+    existing.modelSubscription = null;
+    existing.dispose?.();
+  }
   registry().add(entry);
   applyToRegistration(entry, readEditorSettings());
   function remove(): void {

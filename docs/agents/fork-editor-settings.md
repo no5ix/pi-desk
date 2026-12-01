@@ -252,6 +252,12 @@ would find nothing.
 - `onDidUpdateEditorModel` re-wires the model the registration owns, so a viewer that
   swaps the buffer in the same editor re-reads the layers and starts owning the new
   model's indentation.
+- Registration is **one per live editor**: a second `registerMonacoEditor` for the same
+  editor replaces the older entry (its listeners are disposed, the editor is never
+  disposed). The registry lives on `globalThis` and outlives the module, so a hot
+  reload registers the editor that is still on screen — and an entry left behind applies
+  with the *old* module's closure, which knows nothing about the view's layer and writes
+  the record over the tab's toggle for the life of that editor.
 - `syncMonacoWithEditorSettings(monaco)` runs **once per Monaco module**: the keybinding
   service and the option registry are global to the page, so a second editor
   mounting must not add a second subscription that registers the same rules again.
