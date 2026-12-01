@@ -11,7 +11,9 @@ import { FileViewer } from "../components/FileViewer";
  * default, so the button starts pressed and the gestures measured are the ones the
  * reader makes on a file they are editing — off, and back on.
  *
- * `?mode=` picks the tab the viewer opens in (the harness opens `edit`).
+ * `?mode=` picks the tab the viewer opens in (the harness opens `edit`), and
+ * `?record=on` seeds a Settings › Editor record of `editor.wordWrap: "on"` so the
+ * gestures are measured over a record that wants the text wrapped.
  */
 const LINES = [];
 for (let i = 0; i < 40; i++) {
@@ -25,6 +27,24 @@ const theme = "dark";
 try { localStorage.setItem("pi-theme", theme); } catch { /* private mode */ }
 document.documentElement.dataset.theme = theme;
 document.documentElement.classList.toggle("dark", true);
+
+/**
+ * `?record=on` writes the reader's own Settings › Editor record before the viewer
+ * mounts: a global `editor.wordWrap: "on"`, the setting that made the header's wrap
+ * button look dead. The view's `off` used to say *nothing* and hand the record its
+ * value back, so with the record saying "on" the text stayed wrapped through every
+ * gesture, on and off alike.
+ */
+if (new URLSearchParams(location.search).get("record") === "on") {
+  try {
+    localStorage.setItem("pi-web:editor-settings", JSON.stringify({
+      version: 1,
+      global: { "editor.wordWrap": "on" },
+      language: {},
+      files: {},
+    }));
+  } catch { /* private mode */ }
+}
 
 const realFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input, init) => {

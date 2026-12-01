@@ -492,14 +492,26 @@ first paint, and the button appears to do nothing in `Edit` while `Source` keeps
 live editor has exactly one registration (see
 [editor settings](fork-editor-settings.md)).
 
+**The layer answers in both directions.** `CodeEditor`'s `wordWrap` prop is three-state:
+`true` writes `wordWrap: "on"`, `false` writes `wordWrap: "off"`, and only `undefined` (a
+caller with no wrap switch of its own) says nothing and leaves the record in charge.
+`FileViewer` hands over a definite boolean, so the header owns this tab's wrap exactly as
+its `Source` half does. The `off` that used to "say nothing and hand the record its value
+back" is the bug: a reader whose record sets `editor.wordWrap: "on"` (the global layer, or
+a `*.md` layer) saw the button's light move while the prose stayed wrapped, in every
+direction, on every click — and `Source` kept wrapping the whole time, because CSS never
+asked the record. An `off` is an answer, not a shrug.
+
 Files: `components/FileViewer.tsx` (the button and the tab's `wrapLines`),
 `components/CodeEditor.tsx`, `lib/editor/settings/apply.ts`.
 
 Tests: `e2e/editor-word-wrap.mjs` with `e2e/editor-word-wrap.fixture.jsx` (the real
 `FileViewer` in the `Edit` tab, over a served Markdown file: a long paragraph is one row
 overflowing the editor's box with wrapping off, several rows inside it with wrapping on,
-and the button's `aria-pressed` moves with the text); `lib/editor/settings/apply.test.mjs`
-pins the override layer and the one-registration rule.
+and the button's `aria-pressed` moves with the text; the second pass runs the same
+gestures with `?record=on`, a record of `editor.wordWrap: "on"`, where the `off` gesture
+has to win); `lib/editor/settings/apply.test.mjs` pins the override layer and the
+one-registration rule.
 
 ## What is not verified
 

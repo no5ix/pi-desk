@@ -248,7 +248,12 @@ would find nothing.
   the moment the editor is created, so a `wordWrap: "on"` written only in
   `monaco.editor.create` was reset to the record's `off` before the first paint, and
   the toolbar's wrap button did nothing in `Edit` while it worked in `Source`. An
-  override that returns `{}` says nothing and leaves the record in charge.
+  override that returns `{}` says nothing and leaves the record in charge — which is
+  right for the registry and **wrong for a toggle**: `CodeEditor`'s `wordWrap` prop is
+  three-state, `true` → `"on"`, `false` → `"off"`, `undefined` → say nothing. A viewer
+  with a wrap button always passes a definite boolean, so its `off` outranks a record
+  of `editor.wordWrap: "on"`; the `off` that handed the record its value back left such
+  a reader clicking a button that moved its light and never moved the text.
 - `onDidUpdateEditorModel` re-wires the model the registration owns, so a viewer that
   swaps the buffer in the same editor re-reads the layers and starts owning the new
   model's indentation.
@@ -270,7 +275,8 @@ would find nothing.
 `value`/`language`/`theme`/`readOnly`/`wordWrap`/`ariaLabel`. The `wordWrap` override is
 registered as the registry's `overrides` layer (`wordWrapRef`) as well as written at
 creation, because the registry applies the record after the create and on every change
-after that. There is no second
+after that; the layer names `"on"` **or** `"off"` for a viewer that passed a boolean, and
+stays silent only for a caller that passed nothing. There is no second
 path: the old hard-coded option block and the two `editor.addCommand(...)` calls are
 gone, and `components/EditorSettings.section.test.mjs` fails if they come back.
 

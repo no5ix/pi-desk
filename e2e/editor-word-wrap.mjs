@@ -24,7 +24,10 @@ import { chromium } from "playwright";
  *
  * The fixture (e2e/editor-word-wrap.fixture.jsx) mounts the app's own FileViewer,
  * in a 520px panel, over a served Markdown file: the prose the viewer wraps by
- * default, and the header's real labels.
+ * default, and the header's real labels. The second pass loads the same fixture with
+ * `?record=on` — a Settings › Editor record of `editor.wordWrap: "on"` — because a
+ * toggle that outranks the record in only one direction is a button whose other half
+ * does nothing.
  *
  * Standalone, like the other editor harnesses: `node e2e/editor-word-wrap.mjs`.
  */
@@ -168,6 +171,38 @@ assert.equal(on.pressed, "true", "and back on");
 assert.ok(wrapped(on), `wrapping is back on within ${on.settledMs}ms (${on.widestRow} vs ${on.editorWidth})`);
 assert.ok((on.paragraphRows ?? 0) > 1, `the long paragraph is ${on.paragraphRows} rows again`);
 
+// --------------------------------------- the record that insists on wrapping
+/**
+ * The same gestures over a Settings › Editor record of `editor.wordWrap: "on"`.
+ *
+ * The record is a layer *under* the tab's toggle, and the toggle has to outrank it in
+ * both directions. The `off` gesture used to write nothing and hand the record its value
+ * back, so with the record asking for wrap the text stayed wrapped on every click: the
+ * button's light moved and the prose did not, which is the reader's "the wrap button
+ * didn't work" in the `Edit` tab. The `Source` tab wrapped the whole time, because its
+ * wrap is CSS and never asked the record.
+ */
+await page.goto(`${base}/?mode=edit&record=on`, { waitUntil: "domcontentloaded" });
+await page.waitForSelector(".monaco-editor", { timeout: 30_000 });
+
+const forced = await settle("true");
+assert.equal(forced.mode, "Edit", "the viewer is in the Edit tab over the wrapping record");
+assert.equal(forced.pressed, "true", "the button opens pressed on prose");
+assert.ok(wrapped(forced), `the record's wrap is applied at the opening (${forced.widestRow} vs ${forced.editorWidth})`);
+assert.ok((forced.paragraphRows ?? 0) > 1, `the long paragraph opens as ${forced.paragraphRows} rows`);
+
+await wrapButton.click();
+const untoggled = await settle("false");
+assert.equal(untoggled.pressed, "false", "the button moved to off");
+assert.ok(!wrapped(untoggled), `the tab's off outranks a record of "on" within ${untoggled.settledMs}ms: a long line is one row overflowing the box (${untoggled.widestRow} vs ${untoggled.editorWidth})`);
+assert.equal(untoggled.paragraphRows, 1, "the long paragraph is one row again, over a record that wants it wrapped");
+
+await wrapButton.click();
+const retoggled = await settle("true");
+assert.equal(retoggled.pressed, "true", "and back on");
+assert.ok(wrapped(retoggled), `wrapping returns within ${retoggled.settledMs}ms (${retoggled.widestRow} vs ${retoggled.editorWidth})`);
+assert.ok((retoggled.paragraphRows ?? 0) > 1, `the long paragraph is ${retoggled.paragraphRows} rows again`);
+
 await browser.close();
 server.close();
-console.log("Editor: the header's word-wrap button wraps the Edit tab's Monaco text off and on, and the button's state matches the text.");
+console.log("Editor: the header's word-wrap button wraps the Edit tab's Monaco text off and on — over the record's default and over a record that sets editor.wordWrap: on — and the button's state matches the text.");

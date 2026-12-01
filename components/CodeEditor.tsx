@@ -632,6 +632,22 @@ interface Props {
   onChange?: (value: string) => void;
   onSave?: () => void;
   readOnly?: boolean;
+  /**
+   * The view's own word wrap for this editor, as the file header's toggle says it.
+   *
+   * Three states, and the third is the one that used to be missing:
+   *
+   *  - `true` — wrap. Monaco's `wordWrap: "on"`.
+   *  - `false` — **do not wrap**: Monaco's `wordWrap: "off"`, written to the editor.
+   *    Not "no opinion". A caller that hands over a definite boolean owns the switch
+   *    for this tab, in both directions, so a record that sets `editor.wordWrap: "on"`
+   *    can be turned off from the header. Handing the record its value back on `false`
+   *    is what made the button look dead: with the record saying "on", every gesture
+   *    — on and off alike — left the text wrapped.
+   *  - `undefined` — this caller has no wrap switch, so the Settings › Editor record
+   *    decides, exactly as before. A viewer with no toggle (a fixture, a side chat)
+   *    passes nothing and keeps the record's value.
+   */
   wordWrap?: boolean;
   /** True while the file's first read is in flight, so its text is not known yet. The
    * viewer's placeholder is an empty string in that window; copying it over a buffer
@@ -690,7 +706,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   onChange,
   onSave,
   readOnly = false,
-  wordWrap = false,
+  wordWrap,
   loading = false,
   revealLine,
   revealToken,
@@ -773,6 +789,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
    * it worked in the read view. The ref is the registry's override layer (it is read
    * on every apply, long after the create effect's closure) and the value the update
    * effect below writes.
+   *
+   * The layer speaks in both directions: a definite boolean writes `wordWrap: "on"`
+   * **or** `"off"` over the record, and only `undefined` (a caller with no toggle)
+   * says nothing and leaves the record in charge. See the prop's doc.
    */
   const wordWrapRef = useRef(wordWrap);
   wordWrapRef.current = wordWrap;
@@ -866,7 +886,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         // toggle is the reader's gesture for the open file: both sit above the
         // record, which sets the baseline every editor starts from.
         readOnly: readOnly || settingsFile.global["editor.readOnly"] === true,
-        wordWrap: wordWrap ? "on" : (options["wordWrap"] as "on" | "off" | "wordWrapColumn" | "bounded"),
+        wordWrap: wordWrap === undefined
+          ? (options["wordWrap"] as "on" | "off" | "wordWrapColumn" | "bounded")
+          : wordWrap ? "on" : "off",
         ariaLabel: `Editing ${filePath}`,
       });
       editorRef.current = editor;
@@ -925,9 +947,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       }, () =>
         // The wrap toggle sits over the record for this editor alone. Read on every
         // apply — registration, a settings change, a model switch — so an apply of the
-        // record never erases the tab's own choice; "off" says nothing and leaves the
-        // record's `editor.wordWrap` in charge, exactly as at creation.
-        (wordWrapRef.current ? { wordWrap: "on" } : {}));
+        // record never erases the tab's own choice. A definite boolean names the value,
+        // `off` included: an off that said nothing left a record of `wordWrap: "on"`
+        // wrapping the text through every gesture. Only `undefined` — a caller with no
+        // wrap switch — says nothing and leaves the record in charge.
+        (wordWrapRef.current === undefined
+          ? {}
+          : { wordWrap: wordWrapRef.current ? "on" : "off" }));
       const stopSync = syncMonacoWithEditorSettings(monaco);
       // The page's subscription is deliberately not in the teardown list: the sync is
       // one per Monaco module, and every editor mounting gets the *same* stop back.
@@ -1218,7 +1244,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     editor.updateOptions({
       ...options,
       readOnly: readOnly || file.global["editor.readOnly"] === true,
-      wordWrap: wordWrap ? "on" : (options["wordWrap"] as string),
+      // The toggle is authoritative in both directions for a viewer that passes one;
+      // only `undefined` hands the record's `editor.wordWrap` back.
+      wordWrap: wordWrap === undefined ? (options["wordWrap"] as string) : (wordWrap ? "on" : "off"),
     } as never);
   }, [readOnly, wordWrap, filePath, language]);
 

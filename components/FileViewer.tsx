@@ -2983,6 +2983,11 @@ function TextFileViewer({
               // first read of a route pays the on-demand compile — and the blank buffer
               // typed over is the file's content lost on save.
               loading={loading && draft === null}
+              // The header's wrap switch, in both directions. The read view wraps this
+              // tab in CSS and the `Edit` tab wraps it through Monaco, so the boolean is
+              // handed over as an answer, not as an opinion: Monaco gets "on" or "off"
+              // and the record's `editor.wordWrap` cannot keep the text wrapped behind
+              // a button that says it is off.
               wordWrap={wrapLines}
               onChange={(value) => {
                 if (value === (draftRef.current ?? content)) return;
