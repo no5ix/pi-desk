@@ -1683,6 +1683,7 @@ export const zhTWLocale: LocalePlugin = {
     "i18n.source": "原始碼",
     "i18n.preview": "預覽",
     "i18n.diff": "Diff",
+    "i18n.edit": "編輯",
     "i18n.downloadFile": "下載檔案",
     "i18n.liveSync": "即時同步已啟用",
     "i18n.notWatching": "未監看",

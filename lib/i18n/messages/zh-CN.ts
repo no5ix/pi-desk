@@ -1683,6 +1683,7 @@ export const zhCNLocale: LocalePlugin = {
     "i18n.source": "源代码",
     "i18n.preview": "预览",
     "i18n.diff": "Diff",
+    "i18n.edit": "编辑",
     "i18n.downloadFile": "下载文件",
     "i18n.liveSync": "实时同步已启用",
     "i18n.notWatching": "未监视",

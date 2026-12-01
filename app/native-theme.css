@@ -10678,6 +10678,45 @@ span.linenumber,
   }
 }
 
+/* The strip's tabs are **glyphs, not words** (2026-12, by request). Four labels — `Source`,
+   `Preview`, `Diff`, `Edit` — cost the header ~200px, and a narrow panel paid for them by
+   dropping the controls in front of the strip. One glyph says the same view in 30px, so the
+   row keeps its mention, its wrap and its outline.
+
+   The words are not gone, only unpainted: each tab carries its label in
+   `.file-viewer-mode-label` (the accessible name, and the text a tab is measured and matched
+   by) and repeats it as the tooltip, except on the diff tab, whose tooltip names what is
+   compared. The glyph is `aria-hidden`, so the tab is read as one word, never as a shape and
+   a word. */
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,
+.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
+  /* 30px is the glyph's box (14px) with the tab's 6px of plate on each side — the width a
+     30px target needs on a thumb, and the width the strip's floor is built from. */
+  min-width: 30px;
+}
+
+.file-viewer-mode-switch > .file-viewer-mode-button > svg {
+  /* The row's one glyph scale: the same 14px box as the mention, the wrap and the outline
+     standing in front of the strip. */
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.file-viewer-mode-label {
+  /* The tab's word, kept and never drawn. The tab is `position: relative` (the segmented
+     rule above), so the box collapses inside it and moves nothing. */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* The desktop topbar's panel toggle shares the sidebar chrome-button language:
    the same 28x28 quiet chip at rest, the same --bg-hover highlight for hover and
    open state. The size lives here, not in an inline style, so this button cannot

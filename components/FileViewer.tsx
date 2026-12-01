@@ -56,6 +56,7 @@ import { DiffView } from "./DiffView";
 import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
+import { FileViewModeIcon, type FileViewModeGlyph } from "./FileViewModeIcons";
 import { useI18n } from "@/hooks/useI18n";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { getDesktopPlatform } from "@/lib/desktop-window";
@@ -325,11 +326,23 @@ const TOC_DEFAULT_WIDTH = 268;
 const TOC_MIN_WIDTH = 160;
 const TOC_MAX_WIDTH = 520;
 const TOC_MAX_ROW_SHARE = 0.45;
-const DISPLAY_MODE_LABELS: Record<DisplayMode, string> = {
-  source: "Source",
-  preview: "Preview",
-  diff: "Diff",
-  edit: "Edit",
+/** The strip's tabs speak as glyphs (`./FileViewModeIcons`), and these are the words behind
+ *  them: the tab's tooltip, its accessible name, and the text `.file-viewer-mode-label`
+ *  keeps in the tab for the screen reader and for the tab's own text measurement. The tab
+ *  paints none of them. */
+const DISPLAY_MODE_LABEL_KEYS: Record<DisplayMode, string> = {
+  source: "i18n.source",
+  preview: "i18n.preview",
+  diff: "i18n.diff",
+  edit: "i18n.edit",
+};
+
+/** The glyph a tab draws for its mode. The keys are the modes, so the map is the type. */
+const DISPLAY_MODE_GLYPHS: Record<DisplayMode, FileViewModeGlyph> = {
+  source: "source",
+  preview: "preview",
+  diff: "diff",
+  edit: "edit",
 };
 
 /** The route's reason, in the pack's words. Four refusals, four sentences. */
@@ -2965,16 +2978,19 @@ function TextFileViewer({
             <div ref={modeStripRef} className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
               {displayModes.map((mode) => {
                 const active = effectiveDisplayMode === mode;
+                const label = t(DISPLAY_MODE_LABEL_KEYS[mode]);
                 return (
                   <button
                     key={mode}
                     type="button"
                     onClick={() => updateDisplayMode(mode)}
-                    title={mode === "diff" ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead") : undefined}
+                    title={mode === "diff" ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead") : label}
+                    aria-label={label}
                     aria-pressed={active}
                     className="file-viewer-mode-button"
                   >
-                    {DISPLAY_MODE_LABELS[mode]}
+                    <FileViewModeIcon mode={DISPLAY_MODE_GLYPHS[mode]} />
+                    <span className="file-viewer-mode-label">{label}</span>
                   </button>
                 );
               })}

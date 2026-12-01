@@ -14,6 +14,7 @@ import { ArtifactTypeIcon, ARTIFACT_TYPE_LABEL } from "./ArtifactCard";
 import { HtmlPreviewErrorBar, formatPreviewErrors } from "./HtmlPreviewErrorBar";
 import { MarkdownBody } from "./MarkdownBody";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
+import { FileViewModeIcon } from "./FileViewModeIcons";
 
 export interface ArtifactViewProps {
   identifier: string;
@@ -190,17 +191,20 @@ export function ArtifactView({ identifier, title, versions, versionRequest, onFi
             <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
               {([false, true] as const).map((source) => {
                 const active = (sourceVisible && !streaming) === source;
+                const label = source ? t("i18n.source") : t("i18n.preview");
                 return (
                   <button
                     key={String(source)}
                     type="button"
                     className="file-viewer-mode-button"
                     aria-pressed={active}
+                    aria-label={label}
                     disabled={generating && !source && !streamKind}
-                    title={generating && !source ? t("i18n.previewAfterStreaming") : undefined}
+                    title={generating && !source ? t("i18n.previewAfterStreaming") : label}
                     onClick={() => setShowSource(source)}
                   >
-                    {source ? t("i18n.source") : t("i18n.preview")}
+                    <FileViewModeIcon mode={source ? "source" : "preview"} />
+                    <span className="file-viewer-mode-label">{label}</span>
                   </button>
                 );
               })}

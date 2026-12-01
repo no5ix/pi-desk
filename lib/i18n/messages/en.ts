@@ -1683,6 +1683,7 @@ export const enLocale: LocalePlugin = {
     "i18n.source": "Source",
     "i18n.preview": "Preview",
     "i18n.diff": "Diff",
+    "i18n.edit": "Edit",
     "i18n.downloadFile": "Download file",
     "i18n.liveSync": "Live sync active",
     "i18n.notWatching": "Not watching",
