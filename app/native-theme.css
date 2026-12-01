@@ -16918,14 +16918,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 0 0 auto;
   height: calc(var(--panel-header-h) + 1px);
   min-height: var(--panel-header-h);
-  /* 4px of lead, 8px of trailing air. The row's plate is a filled box, so the 8px it
-     used to carry on the left was counted twice over: the plate started 8px in and its
-     own 7px of face padding put the folder glyph at 15px, seven pixels deeper than the
-     tree rows below (whose glyph sits at 8px) — the picker read as indented and the
-     first pixels of the repository name, the row's only give, went to that indent. The
-     lead is 4px so the glyph lands at ~9px, level with the list, and the name keeps the
-     width. The trailing side stays 8px: the fetch button at the row's right edge needs
-     the split handle's 6px reach clear of its plate. */
+  /* 4px of lead, 8px of trailing air. The row's head is a bare picker, a glyph button
+     and a band of tabs, and the tree rows below start their glyphs at 8px: the lead is
+     4px plus the picker's 5px of face padding so the folder lands at ~9px, level with
+     the list, and the name keeps the width. The trailing side stays 8px: the strip's
+     last tab at the row's right edge needs the split handle's 6px reach clear. */
   padding: 0 8px 0 4px;
   /* The Commits header's own rule: the panel's `--separator` ink (a division *inside*
      one surface, not the outline of one). This row and that header are read against each
@@ -16981,19 +16978,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-width: 0;
 }
 
-/* The picker is a drop-list button, the app's shape (`--surface-muted` plate, a chevron
-   at the trailing edge — the same kit `.app-select-trigger` wears), sized to this row's
-   control height so it sits on the header's centre line with the tabs and the icon
-   buttons. Its corners are `--radius-sm`, the Log and Commit strip's own radius: the
-   picker and the tab row beside it are two controls of one row, and two radii made them
-   read as two unrelated kits. No border: like every field of the Git view, the filled
-   plate is the whole affordance, and a hairline around it in a header of glyph buttons
-   drew a box where the fill already says "control". Its face carries the current
-   project's name: the panel reads one checkout, and a bare glyph made the reader open the
-   menu to learn which one. The cap is the row's mercy — an uncapped name pushed the
-   phone's header past its actions (that pill of project-plus-branch text is why this
-   control was a glyph for so long), so the name ellipsizes and the tooltip keeps the full
-   path and the branch. */
+/* The picker is a drop-list button with no box of its own: no plate, no corners, no
+   border. The row's head is the strip (a band of tabs cut by seams, as tall as the row)
+   and a bare glyph button, and a filled, rounded chip in front of them read as a control
+   from another sheet, drawn a step deeper than the row it heads. The name and the glyphs
+   are the whole control — folder, name, chevron — and the row's ink carries it. It keeps
+   this row's control height, so it sits on the header's centre line with the strip and
+   the glyph buttons beside it, and the menu's anchor is unchanged.
+
+   Its face carries the current project's name: the panel reads one checkout, and a bare
+   glyph made the reader open the menu to learn which one. The cap is the row's mercy — an
+   uncapped name pushed the phone's header past its actions — so the name ellipsizes and
+   the tooltip keeps the full path and the branch. */
 .git-repo-button {
   display: inline-flex;
   align-items: center;
@@ -17007,8 +17003,8 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
      goes to the name, the box's only flexible part. */
   padding: 0 6px 0 5px;
   border: none;
-  border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  border-radius: 0;
+  background: none;
   color: var(--text);
   font: inherit;
   font-size: var(--fs-caption);
@@ -17031,6 +17027,9 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   white-space: nowrap;
 }
 
+/* The resting face is bare, so the plate is the pointer's answer and the open list's:
+   a control with no box of its own that never painted anything would read as the row's
+   label, not as the thing that opens a menu. */
 .git-repo-button:hover {
   background: var(--bg-hover);
 }
@@ -17174,10 +17173,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   flex: 0 0 auto;
 }
 
-/* The toolbar's tab row needs air from the repository chip on its left: the chip is the
-   view's repository and the strip is what to do with it, so they stay two boxes. 4px is
-   the most the row can pay at the split's minimum, where the tab labels are the widest
-   fixed part of the line. */
+/* The toolbar's tab row needs air on its left: the repository and its fetch sit before
+   the strip, and the row's 6px gap is a shared edge, not the air two separate boxes
+   want. 4px more is the most the row can pay at the split's minimum, where the tab
+   labels are the widest fixed part of the line. */
 .git-panel-toolbar > .git-tabs {
   margin-left: 4px;
 }

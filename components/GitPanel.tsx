@@ -699,6 +699,24 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           ) : null}
         </div>
 
+        {/* The one "read again" goes directly after the repository it fetches: the press
+            and its target are one gesture, and at the row's far end — across the strip and
+            a spacer that grows with the column — it answered a repository the eye had
+            already left. */}
+        <GitIconButton
+          label={t("gitPanel.reloadFetchTitle")}
+          title={t("gitPanel.reloadFetchTitle")}
+          onClick={() => void fetchAndReload()}
+          disabled={fetching}
+        >
+          {/* The button's own glyph turns while the fetch runs: the press, the
+              disabled control and the status row below all say the same thing
+              at the same time. */}
+          <span className={fetching ? "git-panel-spin" : undefined} aria-hidden="true">
+            <GitRefreshIcon />
+          </span>
+        </GitIconButton>
+
         {/* The strip is the phone's only page switch, so it carries the branch tree as
             its own row between Log and Commit. On the split the tree is always beside
             the log, so that row is not offered and a phone's `branches` tab — the panel
@@ -717,19 +735,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         />
 
         <span className="git-toolbar-spacer" />
-        <GitIconButton
-          label={t("gitPanel.reloadFetchTitle")}
-          title={t("gitPanel.reloadFetchTitle")}
-          onClick={() => void fetchAndReload()}
-          disabled={fetching}
-        >
-          {/* The button's own glyph turns while the fetch runs: the press, the
-              disabled control and the status row below all say the same thing
-              at the same time. */}
-          <span className={fetching ? "git-panel-spin" : undefined} aria-hidden="true">
-            <GitRefreshIcon />
-          </span>
-        </GitIconButton>
     </div>
   );
 
