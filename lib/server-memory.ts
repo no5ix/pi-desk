@@ -18,7 +18,6 @@
 // that stopped at a walk bound says so with `partial: true`, so a floor never
 // reads as an exact figure.
 
-import { statSync } from "node:fs";
 import { getHeapStatistics } from "node:v8";
 import { getRuntimeDiagnostics, getRuntimeStatus, requestIdleSessionCapSweep } from "./runtime-client";
 import { listAgentEventStreams } from "./agent-event-stream";
@@ -342,7 +341,9 @@ let lastValve: DebugPressureState | null = null;
 const VALVE_INTERVAL_MS = 60_000;
 
 /**
- * One sample. Synchronous and cheap: a few `statSync` calls (one per loaded
+ * One sample. The byte counts and the file stats belong to the process that holds the
+ * sessions: this asks the runtime (`getRuntimeDiagnostics`) and reads the web process's own
+ * heap. A few (one per loaded
  * session), a heap statistics read, and bounded walks of the long-lived stores.
  * The debug route calls it, and the sampler calls it on a timer, so it must stay
  * well under a millisecond for a normal load.

@@ -142,9 +142,73 @@ second start refuses to spawn a parallel runtime over it.
 must compute identically, the launcher rules), `lib/runtime-architecture.test.mjs` (ownership, the
 one registry, local-only, no abort on disconnect, the UI states), `runtime/events.test.mjs`
 (the numbering, the window, the gap), `runtime/process.test.mjs` (a real runtime process: health,
-info, RPC, auth, protocol refusal, replay, and the shutdown record). The modules the web process
-loads are strip-types-safe, and the architecture test says so — a type form `node
+info, RPC, auth, protocol refusal, idempotency, replay, and the shutdown record). The modules the
+web process loads are strip-types-safe, and the architecture test says so — a type form `node
 --experimental-strip-types` cannot erase breaks the suite in a way that reads as a test bug.
+
+The live process test earned its keep. Seven defects survived the type-checker and the static
+architecture test, and each one made the runtime unusable — every one is a shape a mock cannot
+catch, because a mock answers:
+
+- `runtime/start.mjs` imported `main.ts` without calling `main()`. The runtime exited cleanly in
+  half a second, wrote no endpoint record, and every launcher reported "not running" for a process
+  that had never done anything.
+- `RuntimeTransport.postRaw` set `Content-Length` and never called `req.end(body)`: every POST hung
+  until the client's own timeout, so a running runtime looked dead.
+- `getRaw` never ended its GET, so `/info` hung the same way.
+- `health()` asked `POST /health`; the runtime answers `GET /health`.
+- The one-shot request timeout was applied to `/stream`, so a working event stream was destroyed by
+  its own client.
+- `events.replay` spread the frame **array** into an object, so a replay answered `{ window }` with
+  no `frames` key at all — an empty replay had no list to read.
+- The event log called an empty window a gap and never counted evictions, so a genuine gap went
+  unreported while a fresh runtime reported one.
+
+`runtime/events.test.mjs` pins the last of those at the log itself: sequence, filtering, the bounded
+window, and `replay_gap` only when frames were **dropped**.
+
+## Testing the split without a process per suite
+
+`runtime/host-harness.mjs` runs the runtime's **host in the test process** and installs it as the
+answer to the web client's requests:
+
+```js
+const runtime = await withRuntimeHost(t, { agentDir });   // t.after() stops it
+```
+
+The seam it installs is `setRuntimeRequestHandlerForTests` in `lib/runtime-client.ts`, and the
+handler lives on `globalThis` under a named key because the suites load modules through their own
+loader: a module-level variable would belong to one copy of the file while the code under test holds
+another. (The session registry is a global for the same reason.) Nothing in the app sets it; the
+transport is production's only path.
+
+Why this shape: after the split, a suite that seeds `globalThis.__piSessions` and expects the web
+process to report those sessions is asserting a behaviour that no longer exists. The host harness
+keeps the assertions about the **contract** - what the web process asks and what it does with the
+answer - and runs the runtime's real dispatch to answer, in one process, at suite speed.
+`runtime/process.test.mjs` remains the proof that the same code runs as a separate process.
+
+The suites that drove sessions in process now install the harness: `lib/debug-snapshot.test.mjs`,
+`lib/server-memory.test.mjs`, `lib/session-entry-read.test.mjs`. `withRuntime()` in
+`runtime/process.test.mjs` is the same idea with a real child process, for suites that need one.
+
+Three behaviours the migration made explicit, because the tests were the place they showed up:
+
+- **A session that cannot answer one question is answered "no", not as an error.** `status`,
+  `health`, `session.exists` and the session-info poll ask each session's state separately
+  (`sessionStateFlag` in `lib/rpc-manager.ts`, `alive`/`flag` in `runtime/host.ts`), and
+  `getRpcSessionInfos()` reports the sessions it could not describe (`getLastSessionInfoSkips()`)
+  instead of throwing. These polls back the runtime's status, the running feed, the memory valve and
+  the debug panel at once: one session whose SDK object throws - a version skew, a broken extension,
+  a session mid-teardown - must not blackhole all of them.
+- **The memory buckets name the process their numbers come from**: `sessions.live (runtime)` and
+  `mcp.servers (runtime)`. The web process does not hold the transcripts or the MCP children, so a
+  figure taken from its own registry is a number invented for sessions it does not have.
+  `lib/server-memory.test.mjs` asserts a registry seeded in the web process moves nothing.
+- **An entry read is asked, not inferred.** `readSessionEntryById` asks the runtime for its live
+  entry (`session.entry`), takes the session's path from the runtime (`session.exists`) and falls
+  back to the file. The live read is the only source for an entry the file has not flushed (#1812),
+  and "the runtime holds this session" is a question to the runtime, not a guess from a cache.
 
 ## Known gaps, stated plainly
 

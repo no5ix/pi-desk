@@ -168,7 +168,7 @@ const START_ARGS = [
   "--import",
   join(REPO_ROOT, "runtime", "register-hook.mjs"),
   "--expose-gc",
-  join(REPO_ROOT, "runtime", "main.ts"),
+  join(REPO_ROOT, "runtime", "start.mjs"),
 ];
 
 /**

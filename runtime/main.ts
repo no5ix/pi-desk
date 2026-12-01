@@ -27,6 +27,8 @@
 
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { RUNTIME_PROTOCOL_VERSION, type RuntimeEndpointRecord } from "../lib/runtime-protocol.ts";
 import {
@@ -104,12 +106,6 @@ function readAppVersion(): string {
 }
 
 /** `--session` is the debug form: one named session id, so a test can pin one runtime's logs. */
-function readFlag(name: string): string | null {
-  const index = process.argv.indexOf(`--${name}`);
-  if (index >= 0 && index + 1 < process.argv.length) return process.argv[index + 1];
-  const inline = process.argv.find((arg) => arg.startsWith(`--${name}=`));
-  return inline ? inline.slice(name.length + 3) : null;
-}
 
 export async function main(): Promise<void> {
   const cwd = realpathSync(process.env.PI_RUNTIME_CWD ?? process.cwd());
@@ -294,6 +290,14 @@ export async function main(): Promise<void> {
 /** The message a launcher prints when the runtime refused to start because one is running. */
 export function alreadyRunningMessage(): string {
   return "a Pi SDK runtime is already running for this project";
+}
+
+// The entry. `node runtime/main.ts` runs this file directly, and `runtime/start.mjs` imports it
+// and calls `main()` after registering the resolver. Both paths have to start the process: a
+// runtime that loads its own definition and runs nothing exits cleanly in half a second, leaves no
+// endpoint record, and the web process reports "not running" for a process that never did anything.
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  await main();
 }
 
 export type { RuntimeCallError };

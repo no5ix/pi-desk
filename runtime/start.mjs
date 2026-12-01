@@ -12,6 +12,10 @@
 //     the first import that needs it, and a `main.ts` cannot register the resolver that
 //     resolves its own imports.
 //
+// It is the entry every launcher and the supervisor spawn, and it calls `main()` itself:
+// importing a module that only defines a function starts nothing, which is how a runtime can
+// exit cleanly in half a second and leave no endpoint record behind.
+//
 // It is started with `node --experimental-transform-types runtime/start.mjs`: type stripping
 // alone refuses the app's TypeScript (`constructor(public readonly inner: …)` is a parameter
 // property, and `strip-only` mode does not transform it). `bin/runtime-launch.js` keeps the flag
@@ -23,4 +27,5 @@ register(new URL("./resolve-hook.mjs", import.meta.url).href);
 // The runtime is a service, not a script: `ps` and the supervisor's logs should say what it is.
 process.title = "pi-desk-runtime";
 
-await import(new URL("./main.ts", import.meta.url).href);
+const { main } = await import(new URL("./main.ts", import.meta.url).href);
+await main();

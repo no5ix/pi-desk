@@ -400,11 +400,39 @@ function newIdempotencyKey(method: RuntimeMethod): string {
  * under it: the runtime answers a duplicate key with the first result, so the retry is what makes
  * "the web process restarted while a prompt was in flight" safe instead of duplicated.
  */
+/**
+ * A suite that used to drive the in-process core can answer runtime methods in-process with this.
+ * It is a seam for tests only: production reaches the runtime over the transport and nothing else.
+ * The point is that the assertions stay about the *contract* - what the web process asks the
+ * runtime and what it does with the answer - rather than about a registry the web process no longer
+ * holds.
+ */
+export type RuntimeRequestHandler = (method: RuntimeMethod, params: Record<string, unknown>) => unknown | Promise<unknown>;
+
+// The handler lives on `globalThis` under a named key, for one reason: the suites load this module
+// through their own module loader, and a module-level variable would belong to one copy of the file
+// while the code under test holds another. The registry the sessions live in is `globalThis` for the
+// same reason. Production sets nothing.
+const RUNTIME_REQUEST_HANDLER_KEY = "__piRuntimeRequestHandler";
+
+export function setRuntimeRequestHandlerForTests(handler: RuntimeRequestHandler | null): void {
+  const scope = globalThis as Record<string, unknown>;
+  if (handler) scope[RUNTIME_REQUEST_HANDLER_KEY] = handler;
+  else delete scope[RUNTIME_REQUEST_HANDLER_KEY];
+}
+
+function testRequestHandler(): RuntimeRequestHandler | null {
+  const handler = (globalThis as Record<string, unknown>)[RUNTIME_REQUEST_HANDLER_KEY];
+  return typeof handler === "function" ? (handler as RuntimeRequestHandler) : null;
+}
+
 export async function requestRuntime<T = unknown>(
   method: RuntimeMethod,
   params: Record<string, unknown> = {},
   options: { key?: string; timeoutMs?: number; signal?: AbortSignal; retries?: number } = {},
 ): Promise<T> {
+  const seam = testRequestHandler();
+  if (seam) return await (seam(method, params) as Promise<T>);
   const current = state();
   const mutating = isMutating(method);
   const key = mutating ? (options.key ?? newIdempotencyKey(method)) : undefined;
@@ -1069,7 +1097,9 @@ export async function getRpcSessionLifecycle(sessionId: string): Promise<unknown
 export async function getRuntimeDiagnostics(): Promise<RuntimeStatus | null> {
   try {
     const status = await requestRuntime<RuntimeStatus>("status", {}, { timeoutMs: 5_000 });
-    setState({ runtime: status, seq: status.seq });
+    // An answer is a connection: the status is the proof, so the state is recorded with it. A panel
+    // that reads the runtime's numbers must not report "idle" while naming its pid.
+    setState({ state: "connected", runtime: status, seq: status.seq, lastError: null });
     return status;
   } catch {
     return state().status.runtime;
@@ -1150,7 +1180,6 @@ export function subscribeGlobalEvents(
   listener: (frame: RuntimeEventFrame) => void,
   sessionIds: string[] = [],
 ): () => void {
-  const current = state();
   const wanted = new Set(types);
   const scoped = sessionIds.length > 0 ? new Set(sessionIds) : null;
   const wrapped = (frame: RuntimeEventFrame) => {

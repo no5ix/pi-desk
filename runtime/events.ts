@@ -44,6 +44,7 @@ export class RuntimeEventLog {
   private seq = 0;
   private frames: RuntimeEventFrame[] = [];
   private bytes = 0;
+  private evicted = 0;
   private listeners = new Map<EventListener, SubscribeOptions | null>();
   private published = 0;
   private dropped = 0;
@@ -140,18 +141,27 @@ export class RuntimeEventLog {
    * reaches `since`. The caller sends the gap first and then the frames: a client that asked for
    * more than is kept is told exactly what it missed and how far back it can still be caught up.
    */
+  /**
+   * Replay the frames after `since`, and say honestly when the window cannot answer.
+   *
+   * A gap is reported as a `replay_gap` frame at the front of the answer, because that is the
+   * contract the web client reads: it closes the affected browser streams and re-snapshots the
+   * session, rather than rendering a partial timeline as a conversation. The frame is emitted only
+   * when this log **dropped** the frames being asked for: a runtime that has published nothing has
+   * no history to be missing, and calling that a gap makes every fresh runtime look broken.
+   */
   replay(since: number, sessionIds: string[] = []): RuntimeEventFrame[] {
     const matches = (frame: RuntimeEventFrame) => sessionIds.length === 0 || sessionIds.includes(frame.sessionId);
     const frames = this.frames.filter((frame) => frame.seq > since && matches(frame));
-    const oldest = this.frames[0]?.seq ?? this.seq;
-    if (since + 1 < oldest) {
+    const oldest = this.frames[0]?.seq ?? null;
+    if (this.evicted > 0 && oldest !== null && since + 1 < oldest) {
       const gap: RuntimeEventFrame = {
         seq: oldest - 1,
         runtimeId: this.runtimeId,
         sessionId: "*",
         type: "replay_gap",
         at: Date.now(),
-        payload: { from: since + 1, to: oldest - 1, oldestSeq: oldest, newestSeq: this.seq },
+        payload: { from: since + 1, to: oldest - 1, oldestSeq: oldest, newestSeq: this.seq, evicted: this.evicted },
       };
       return [gap, ...frames];
     }
@@ -162,6 +172,7 @@ export class RuntimeEventLog {
     let removed = 0;
     while (this.frames.length > this.maxEvents || (this.bytes > this.maxBytes && this.frames.length > 1)) {
       const dropped = this.frames.shift();
+      if (dropped) this.evicted += 1;
       if (!dropped) break;
       this.bytes -= estimateFrameBytes(dropped);
       removed += 1;

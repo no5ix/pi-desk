@@ -1,4 +1,4 @@
-import { getLiveRpcSession, readLiveSessionEntry } from "./runtime-client";
+import { readLiveSessionEntry, requestRuntime } from "./runtime-client";
 import { readSessionEntry, resolveSessionPath } from "./session-reader";
 import type { SessionEntry } from "./types";
 
@@ -14,13 +14,19 @@ export async function readSessionEntryById(
   sessionId: string,
   entryId: string,
 ): Promise<{ entry: SessionEntry | undefined } | null> {
-  const live = getLiveRpcSession(sessionId);
-  if (live) {
-    const fromRuntime = await readLiveSessionEntry(sessionId, entryId);
-    if (fromRuntime?.entry) return { entry: fromRuntime.entry as unknown as SessionEntry };
-  }
+  // Ask the runtime for its live entry. It owns the wrappers, and a session the runtime has loaded
+  // is the only place an entry the file has not flushed exists (#1812) - so the live read comes
+  // first, and it is asked, not inferred from a cache the web process keeps.
+  const fromRuntime = await readLiveSessionEntry(sessionId, entryId).catch(() => null);
+  if (fromRuntime && fromRuntime.entry !== undefined) return { entry: fromRuntime.entry as unknown as SessionEntry };
 
-  const filePath = live?.sessionFile || await resolveSessionPath(sessionId);
-  if (!filePath) return live ? { entry: undefined } : null;
+  // The runtime holds nothing: another pi process appended the entry, the session was released, or
+  // there is no runtime at all. The file is the source, and a session the runtime *is* holding
+  // answers "no such entry" rather than "no such session".
+  // The runtime's own path for the session it holds: a not-yet-flushed session has a file the
+  // session-dir scan does not list yet, and a wrapper's path is the only way to find it.
+  const held = await requestRuntime<{ sessionFile: string | null }>("session.exists", { sessionId }, { timeoutMs: 3_000 }).catch(() => null);
+  const filePath = held?.sessionFile || await resolveSessionPath(sessionId);
+  if (!filePath) return fromRuntime ? { entry: undefined } : null;
   return { entry: await readSessionEntry(filePath, entryId) };
 }

@@ -122,7 +122,7 @@ export interface StartRuntimeServerOptions {
 
 /** Start the runtime's listener. Resolves once the socket is bound and accepting. */
 export async function startRuntimeServer(options: StartRuntimeServerOptions): Promise<RunningRuntimeServer> {
-  const { token, handlers, transport } = options;
+  const { token, transport } = options;
   const streams = new Set<() => void>();
   let connections = 0;
   let closing = false;
@@ -472,7 +472,9 @@ export class RuntimeTransport {
   }
 
   health(timeoutMs = 3_000): Promise<unknown> {
-    return this.postRaw("/health", "", timeoutMs, false);
+    // `/health` is a GET on the runtime's own surface (the supervisor's probe asks it that way),
+    // and it needs no token: the answer is only that a runtime is there.
+    return this.getRaw("/health", timeoutMs);
   }
 
   info(timeoutMs = 5_000): Promise<unknown> {
@@ -578,7 +580,10 @@ export class RuntimeTransport {
   }
 
   private getRaw(path: string, timeoutMs: number): Promise<unknown> {
-    return this.readResponse(this.request(path, { method: "GET" }), timeoutMs).then((text) => JSON.parse(text));
+    // A request is not sent until it is ended, and a GET has no body to end it.
+    const req = this.request(path, { method: "GET" });
+    req.end();
+    return this.readResponse(req, timeoutMs).then((text) => JSON.parse(text));
   }
 
   private postRaw(path: string, body: string, timeoutMs: number, authorized: boolean, signal?: AbortSignal): Promise<string> {
@@ -597,6 +602,10 @@ export class RuntimeTransport {
         signal.addEventListener("abort", () => req.destroy(new Error("cancelled")), { once: true });
       }
     }
+    // The request is not sent until it is ended. A POST that sets Content-Length and never ends is
+    // a request the server sits waiting for, and the client's own timeout is what answers: every
+    // RPC would time out at the runtime that is running perfectly well.
+    req.end(body);
     return this.readResponse(req, timeoutMs).then((text) => {
       if (!text) throw new RuntimeTransportError("the runtime answered with an empty body");
       return text;
@@ -608,7 +617,12 @@ export class RuntimeTransport {
       ? { socketPath: this.target.socketPath, path, method: init.method, agent: this.agent, headers: { ...init.headers, [RUNTIME_TOKEN_HEADER]: this.target.token } }
       : { host: this.target.host ?? "127.0.0.1", port: this.target.port, path, method: init.method, agent: this.agent, headers: { ...init.headers, [RUNTIME_TOKEN_HEADER]: this.target.token } };
     const req = httpRequest(args);
-    req.setTimeout(RUNTIME_REQUEST_TIMEOUT_MS, () => req.destroy(new Error("the runtime request timed out")));
+    // A one-shot request is bounded by the request timeout. An event stream is not: it is open for
+    // as long as the page is, and liveness there is the server's heartbeat, not a socket idle
+    // timer. Applying the timeout to a stream is how a working connection is killed mid-conversation.
+    if (!path.startsWith("/stream")) {
+      req.setTimeout(RUNTIME_REQUEST_TIMEOUT_MS, () => req.destroy(new Error("the runtime request timed out")));
+    }
     return req;
   }
 

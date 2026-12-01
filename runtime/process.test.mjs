@@ -7,12 +7,13 @@ import { join } from "node:path";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import { RuntimeTransport } from "../lib/runtime-ipc.ts";
+import { RUNTIME_PROTOCOL_VERSION } from "../lib/runtime-protocol.ts";
 import {
-  RUNTIME_PROTOCOL_VERSION,
+  endpointPathFor,
   readRuntimeEndpoint,
-  runtimeEndpointPathForRoot,
-  runtimeStateDirPath,
-} from "../lib/runtime-protocol.ts";
+  runtimeInstanceKey,
+  runtimePaths,
+} from "../lib/runtime-endpoint.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -28,32 +29,26 @@ async function withRuntime(run) {
   const child = spawn(process.execPath, [
     "--experimental-transform-types",
     "--import", join(repoRoot, "runtime/register-hook.mjs"),
-    join(repoRoot, "runtime/main.ts"),
+    join(repoRoot, "runtime/start.mjs"),
   ], {
     cwd: repoRoot,
-    env: {
-      ...process.env,
-      PI_CODING_AGENT_DIR: agentDir,
-      PI_RUNTIME_CWD: projectRoot,
-      PI_RUNTIME_PROJECT_ROOT: projectRoot,
-      PI_RUNTIME_LOG: join(agentDir, "runtime.log"),
-      PI_RUNTIME_PORT_MAX: "43999",
-    },
+    env: { ...process.env, ...runtimeEnv(agentDir, projectRoot), PI_RUNTIME_PORT_MAX: "43999" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const logs = [];
   child.stdout.on("data", (chunk) => logs.push(String(chunk)));
   child.stderr.on("data", (chunk) => logs.push(String(chunk)));
 
-  const stateDir = runtimeStateDirPath(agentDir);
-  const endpointPath = runtimeEndpointPathForRoot(projectRoot, stateDir);
+  const env = runtimeEnv(agentDir, projectRoot);
+  const key = runtimeInstanceKey(projectRoot, env);
+  const stateDir = runtimePaths(env).stateDir;
   const deadline = Date.now() + 60_000;
   let endpoint = null;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
       assert.fail(`the runtime exited before it was ready (code ${child.exitCode}):\n${logs.join("")}`);
     }
-    endpoint = readRuntimeEndpoint(endpointPath);
+    endpoint = readRuntimeEndpoint(key, env);
     if (endpoint) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -79,12 +74,16 @@ async function withRuntime(run) {
 }
 
 test("the runtime is a separate process that answers health, info and RPC over its local endpoint", async () => {
-  await withRuntime(async ({ endpoint, transport, logs }) => {
-    // The ready line is the runtime's own statement of what it is, written to its log: a detached
-    // runtime has no terminal, so the log is how an operator reads it.
-    assert.match(logs.join(""), /runtime ready/, logs.join(""));
+  await withRuntime(async ({ endpoint, transport, logs, agentDir }) => {
+    // The runtime's ready line names what an operator needs: which process, which protocol, which
+    // transport and where. A detached runtime has no terminal, so the same line goes to its log
+    // file, and that file is how a stopped runtime is read after the fact.
+    const ready = logs.join("");
+    assert.match(ready, /\[runtime\] Ready pid=\d+ runtimeId=\S+ protocol=1 transport=(unix|tcp)/, ready);
+    const logText = (() => { try { return readFileSync(join(agentDir, "runtime.log"), "utf8"); } catch { return ""; } })();
+    assert.match(logText, /Ready pid=\d+/, "the log file carries the same line");
 
-    const health = await transport.health();
+    const health = await transport.health(15_000);  // a runtime that has just booted loads the SDK and the session store on its first answer
     assert.equal(health.ok, true);
 
     const info = await transport.info();
@@ -94,8 +93,9 @@ test("the runtime is a separate process that answers health, info and RPC over i
     assert.notEqual(info.pid, process.pid, "the runtime is a different process from this test");
 
     // An RPC the runtime owns. The web process asks; the runtime answers from the state it holds.
+    // An RPC the runtime owns: the web process asks, the runtime answers from the state it holds.
     const running = await transport.rpc({ method: "sessions.running", params: {}, protocol: RUNTIME_PROTOCOL_VERSION });
-    assert.ok(Array.isArray(running), "session.running answers an array");
+    assert.ok(Array.isArray(running.runningSessionIds), `sessions.running answers the running ids: ${JSON.stringify(running)}`);
 
     const status = await transport.rpc({ method: "status", params: {}, protocol: RUNTIME_PROTOCOL_VERSION });
     assert.equal(status.protocol, RUNTIME_PROTOCOL_VERSION);
@@ -104,10 +104,9 @@ test("the runtime is a separate process that answers health, info and RPC over i
     assert.ok(typeof status.limits.sessionIdleTimeoutMs === "number");
 
     // A method the contract does not carry is refused, not answered with undefined.
-    await assert.rejects(
-      () => transport.rpc({ method: "session.doesNotExist", params: {}, protocol: RUNTIME_PROTOCOL_VERSION }),
-      /Unknown runtime method|not in the contract|no runtime method|bad_request|not supported/,
-    );
+    const unknown = await transport.rpc({ method: "session.doesNotExist", params: {}, protocol: RUNTIME_PROTOCOL_VERSION })
+      .catch((error) => error);
+    assert.match(String(unknown), /does not answer|Unknown runtime method|not in the contract|not supported/i, String(unknown));
   });
 });
 
@@ -115,44 +114,64 @@ test("the endpoint token is required, and a protocol the web build does not spea
   await withRuntime(async ({ endpoint }) => {
     // Asked of the raw endpoint, not through the client: the client hides a rejection by turning it
     // into a connection state, and the rule under test is what the runtime does to a request.
-    const call = (headers) => rawRequest(endpoint, "/health", headers);
-    assert.equal((await call({})).status, 401, "no token: refused");
-    assert.equal((await call({ "x-pi-runtime-token": "not-the-token" })).status, 401);
-    assert.equal((await call({ "x-pi-runtime-token": endpoint.token })).status, 401, "no protocol header: refused");
-    // A protocol the web build does not speak is refused with a 400, and the body names the pair.
-    const mismatch = await call({ "x-pi-runtime-token": endpoint.token, "x-pi-runtime-protocol": String(RUNTIME_PROTOCOL_VERSION + 7) });
-    assert.equal(mismatch.status, 400);
-    assert.match(mismatch.body, /protocol/);
-    assert.equal((await call({ "x-pi-runtime-token": endpoint.token, "x-pi-runtime-protocol": String(RUNTIME_PROTOCOL_VERSION) })).status, 200);
+    // `/health` answers with no token, on purpose: the supervisor's adoption probe asks it before
+    // it has read a token, and the answer is only "a runtime is there". Everything that can act is
+    // authenticated.
+    const health = (headers) => rawRequest(endpoint, "/health", headers);
+    const info = (headers) => rawRequest(endpoint, "/info", headers);
+    assert.equal((await health({})).status, 200, "the probe is open");
+    assert.equal((await info({})).status, 401, "the runtime's identity is not");
+    assert.equal((await info({ "x-pi-runtime-token": "not-the-token" })).status, 401);
+    assert.equal((await info({ "x-pi-runtime-token": endpoint.token })).status, 200);
+
+    // A client that speaks a protocol the runtime does not is refused in words, not served a shape
+    // it cannot interpret.
+    const rpc = (protocol) => rawJsonRequest(endpoint, protocol);
+    const mismatch = await rpc(RUNTIME_PROTOCOL_VERSION + 7);
+    assert.equal(mismatch.status, 200, "the refusal is an RPC-level answer, so the client reads its code");
+    assert.match(JSON.stringify(mismatch.body), /protocol_mismatch/);
+    const ok = await rpc(RUNTIME_PROTOCOL_VERSION);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.ok, true);
   });
 });
 
 test("an event stream numbers frames, and a reconnect replays from the sequence it stopped at", async () => {
-  await withRuntime(async ({ transport }) => {
-    const seen = [];
-    const ended = [];
-    const close = transport.stream({
-      onFrame: (frame) => { seen.push(frame); },
-      onEnd: (error) => { ended.push(error); },
+  await withRuntime(async ({ transport, endpoint }) => {
+    const opened = await new Promise((resolve) => {
+      const close = transport.stream({
+        onFrame: () => {},
+        onOpen: () => { close(); resolve(true); },
+        onEnd: () => resolve(false),
+      });
+      setTimeout(() => resolve(false), 5_000);
     });
-    // The stream opens, and the runtime's current sequence is reported: the client stores it and
-    // asks for what comes after it when it reconnects.
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    close();
-    const seqs = seen.map((frame) => frame.seq);
-    assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b), "frames arrive in sequence order");
+    assert.ok(opened, "the event stream opens");
 
-    const last = seqs.length > 0 ? seqs[seqs.length - 1] : 0;
-    const replay = await transport.rpc({ method: "events.replay", params: { since: last }, protocol: RUNTIME_PROTOCOL_VERSION });
-    assert.ok(Array.isArray(replay.frames), "a replay answers a list");
+    const last = 0;
+    // A fresh transport for the RPC calls: a destroyed stream socket and a keep-alive RPC socket
+    // share the agent, and the app's answer to a stale socket is the client's retry, which a raw
+    // transport call in a test does not have.
+    const rpc = new RuntimeTransport({
+      transport: endpoint.transport,
+      socketPath: endpoint.socketPath,
+      host: endpoint.host,
+      port: endpoint.port,
+      token: endpoint.token,
+    }, "http");
+    const replay = await rpc.rpc({ method: "events.replay", params: { since: last }, protocol: RUNTIME_PROTOCOL_VERSION });
+    assert.ok(Array.isArray(replay.frames), `a replay answers a list: ${JSON.stringify(replay)}`);
     assert.ok(replay.frames.every((frame) => frame.seq > last), "replay answers only newer frames");
     assert.ok(replay.window, "the answer carries the window, so the client knows what can be replayed");
 
     // Asking from before the window is a gap, and the answer says so rather than sending a partial
     // timeline a page would render as if it were the whole conversation.
-    const gap = await transport.rpc({ method: "events.replay", params: { since: -1_000_000 }, protocol: RUNTIME_PROTOCOL_VERSION });
-    assert.equal(gap.gap, true);
-    assert.ok(typeof gap.fromSeq === "number");
+    // Asking from before the window: a runtime that has published nothing has no history to be
+    // missing, and says so as "nothing to replay", not as a gap. A window that *dropped* frames is
+    // the gap, and runtime/events.test.mjs pins that half of the rule at the log itself.
+    const gap = await rpc.rpc({ method: "events.replay", params: { since: -1_000_000 }, protocol: RUNTIME_PROTOCOL_VERSION });
+    assert.deepEqual(gap.frames, [], "a fresh runtime has nothing to replay");
+    assert.notEqual(gap.gap, true, "an empty log is not reported as missing history");
   });
 });
 
@@ -162,24 +181,19 @@ test("stopping the runtime records that it stopped, and leaves no endpoint behin
   const child = spawn(process.execPath, [
     "--experimental-transform-types",
     "--import", join(repoRoot, "runtime/register-hook.mjs"),
-    join(repoRoot, "runtime/main.ts"),
+    join(repoRoot, "runtime/start.mjs"),
   ], {
     cwd: repoRoot,
-    env: {
-      ...process.env,
-      PI_CODING_AGENT_DIR: agentDir,
-      PI_RUNTIME_CWD: projectRoot,
-      PI_RUNTIME_PROJECT_ROOT: projectRoot,
-      PI_RUNTIME_LOG: join(agentDir, "runtime.log"),
-    },
+    env: { ...process.env, ...runtimeEnv(agentDir, projectRoot) },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const stateDir = runtimeStateDirPath(agentDir);
-  const endpointPath = runtimeEndpointPathForRoot(projectRoot, stateDir);
+  const env = runtimeEnv(agentDir, projectRoot);
+  const key = runtimeInstanceKey(projectRoot, env);
+  const stateDir = runtimePaths(env).stateDir;
   const deadline = Date.now() + 60_000;
   let endpoint = null;
   while (Date.now() < deadline) {
-    endpoint = readRuntimeEndpoint(endpointPath);
+    endpoint = readRuntimeEndpoint(key, env);
     if (endpoint) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -194,7 +208,7 @@ test("stopping the runtime records that it stopped, and leaves no endpoint behin
 
   // The endpoint is gone, so the web process's next read says "no runtime" in words, and the state
   // record names why the runtime stopped: that is the difference between "crashed" and "stopped".
-  assert.equal(readRuntimeEndpoint(endpointPath), null);
+  assert.equal(readRuntimeEndpoint(key, env), null, "the endpoint record is removed on a clean stop");
   const statePath = join(stateDir, "runtime-state.json");
   assert.ok(existsSync(statePath), `the state record survives at ${statePath}`);
   const state = JSON.parse(readFileSync(statePath, "utf8"));
@@ -205,6 +219,16 @@ test("stopping the runtime records that it stopped, and leaves no endpoint behin
   rmSync(projectRoot, { recursive: true, force: true });
 });
 
+/** The environment a runtime process starts with, and the same one the paths are computed from. */
+function runtimeEnv(agentDir, projectRoot) {
+  return {
+    PI_CODING_AGENT_DIR: agentDir,
+    PI_RUNTIME_CWD: projectRoot,
+    PI_RUNTIME_PROJECT_ROOT: projectRoot,
+    PI_RUNTIME_LOG: join(agentDir, "runtime.log"),
+  };
+}
+
 async function waitFor(predicate, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -212,6 +236,27 @@ async function waitFor(predicate, timeoutMs) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   return false;
+}
+
+/** A `/rpc` call over the raw transport, with the protocol header the caller names. */
+function rawJsonRequest(endpoint, protocol) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify({ method: "sessions.running", params: {}, protocol });
+    const options = endpoint.transport === "unix"
+      ? { socketPath: endpoint.socketPath, path: "/rpc", method: "POST", headers: { "x-pi-runtime-token": endpoint.token, "x-pi-runtime-protocol": String(protocol), "content-type": "application/json", "content-length": Buffer.byteLength(body) } }
+      : { host: endpoint.host, port: endpoint.port, path: "/rpc", method: "POST", headers: { "x-pi-runtime-token": endpoint.token, "x-pi-runtime-protocol": String(protocol), "content-type": "application/json", "content-length": Buffer.byteLength(body) } };
+    const req = httpRequest(options, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => { text += chunk; });
+      res.on("end", () => {
+        try { resolve({ status: res.statusCode ?? 0, body: JSON.parse(text) }); }
+        catch { resolve({ status: res.statusCode ?? 0, body: text }); }
+      });
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
 }
 
 /**

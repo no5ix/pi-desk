@@ -237,6 +237,17 @@ export interface DebugServerGlobal {
     mcpProcesses: number;
     connections: { streams: number; rpc: number };
     replay: { oldestSeq: number; events: number; bytes: number };
+    /**
+     * The runtime's own count of the sessions it holds. The panel's session list is built from the
+     * same answer; this is the number the runtime states about itself, which is the number the
+     * memory valve and the running feed work from.
+     */
+    sessions: { total: number; alive: number; running: number; awaitingInput: number } | null;
+    /**
+     * The sessions whose last run the runtime reports as interrupted: the state record said they
+     * were running and the process that owned them is gone. Reported, never replayed — an
+     * interrupted tool call is never shown as completed.
+     */
     interrupted: string[];
   };
   heartbeatMs: number;

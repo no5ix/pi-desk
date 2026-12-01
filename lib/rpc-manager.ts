@@ -4042,13 +4042,40 @@ export function withSubagentDisplayStatus(sessions: SessionInfo[]): SessionInfo[
  * the first JSONL flush until an assistant message exists, so an accepted new
  * prompt must temporarily be described from its in-memory SessionManager.
  */
+/** Sessions the last `getRpcSessionInfos()` could not describe, with why. A poll that cannot read
+ * one session says so rather than answering nothing: the list the sidebar shows, the runtime's
+ * `status`, and the running feed all come from this loop, and one session whose SDK object throws
+ * (a version skew, a broken extension, a session mid-teardown, a fixture that models less than the
+ * interface) must not take all three down. */
+let lastSessionInfoSkips: { sessionId: string; reason: string }[] = [];
+
+export function getLastSessionInfoSkips(): { sessionId: string; reason: string }[] {
+  return lastSessionInfoSkips;
+}
+
 export function getRpcSessionInfos(options: { includeTransient?: boolean } = {}): SessionInfo[] {
   const sessions: SessionInfo[] = [];
+  const skips: { sessionId: string; reason: string }[] = [];
   for (const session of getRegistry().values()) {
-    if (typeof session.isAlive !== "function" || !session.isAlive()) continue;
+    try {
+      const info = describeSessionInfo(session, options);
+      if (info) sessions.push(info);
+    } catch (error) {
+      skips.push({
+        sessionId: session.sessionId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  lastSessionInfoSkips = skips;
+  return sessions;
+}
+
+function describeSessionInfo(session: AgentSessionWrapper, options: { includeTransient?: boolean }): SessionInfo | null {
+    if (typeof session.isAlive !== "function" || !session.isAlive()) return null;
 
     const manager = session.inner?.sessionManager;
-    if (!manager) continue;
+    if (!manager) return null;
     const header = manager.getHeader();
     const entries = manager.getEntries() as unknown as Array<
       { type: string; timestamp: string } | SessionMessageEntry
@@ -4063,7 +4090,7 @@ export function getRpcSessionInfos(options: { includeTransient?: boolean } = {})
 
     // An ensure_session call creates an idle, empty runtime while the composer
     // loads commands. Show submitted prompts even before the SDK records them.
-    if (!persisted && !options.includeTransient && (!session.isRunning() || (!firstUserMessage && !pendingPrompt))) continue;
+    if (!persisted && !options.includeTransient && (!session.isRunning() || (!firstUserMessage && !pendingPrompt))) return null;
 
     const created = header?.timestamp
       ?? entries[0]?.timestamp
@@ -4075,7 +4102,7 @@ export function getRpcSessionInfos(options: { includeTransient?: boolean } = {})
       if (activityMs !== undefined) lastActivityMs = Math.max(lastActivityMs, activityMs);
     }
 
-    sessions.push({
+    return {
       path: sessionFile ?? "",
       id: header?.id ?? session.sessionId,
       cwd: header?.cwd ?? session.cwd,
@@ -4100,9 +4127,7 @@ export function getRpcSessionInfos(options: { includeTransient?: boolean } = {})
         relation: { kind: "side" as const, ...side },
       } : {}),
       transient: !persisted,
-    });
-  }
-  return sessions;
+    };
 }
 
 export function hasBusyRpcSessionForCwd(cwd: string): boolean {
@@ -4231,6 +4256,21 @@ export function getRpcTaskSnapshots(): AgentTaskSnapshot[] {
 }
 
 /**
+ * One session's state, asked defensively. A wrapper whose SDK object throws - a version skew, a
+ * broken extension, a session mid-teardown, a test fixture that models less than the interface - is
+ * skipped by the poll rather than making the poll throw. These polls feed the runtime's `status`,
+ * `health` and the running feed: a status that cannot answer costs the app its memory valve, its
+ * running sessions list and its debug panel at once, for the sake of one session that cannot speak.
+ */
+function sessionStateFlag(session: AgentSessionWrapper, read: () => boolean): boolean {
+  try {
+    return read();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The running sessions parked on an extension's dialog, a subset of
  * getRunningRpcSessionIds(): same poll, so the sidebar can tell a run that needs
  * a person from one that is still working.
@@ -4238,7 +4278,7 @@ export function getRpcTaskSnapshots(): AgentTaskSnapshot[] {
 export function getAwaitingInputRpcSessionIds(): string[] {
   const ids = new Set<string>();
   for (const [sessionId, session] of getRegistry()) {
-    if (session.isAwaitingInput()) ids.add(session.sessionId || sessionId);
+    if (sessionStateFlag(session, () => session.isAwaitingInput())) ids.add(session.sessionId || sessionId);
   }
   return [...ids];
 }

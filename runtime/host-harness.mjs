@@ -1,0 +1,81 @@
+// The runtime's host, in the test process, wired to the web process's client as the answer.
+//
+// The split makes the runtime a separate process, and a suite that drives sessions in process
+// cannot have one per test file at a sane cost. The seam that matters is the one the split
+// introduced: the web process reaches the core only through `requestRuntime`. So a suite installs
+// a handler that hands those calls to a real `RuntimeHost` running in the same process. The host is
+// not a mock: it is the runtime's own dispatch, with the real session registry, the real
+// serialization, and the real contract. A test that passes here exercises the path the product
+// takes, one process shorter.
+//
+// `setRuntimeRequestHandlerForTests` is production-inert: nothing in the app sets it.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createJiti } from "jiti";
+// The same jiti settings the app's own suites use: interop for the SDK's default exports.
+const jiti = createJiti(import.meta.url, { interopDefault: true });
+
+let counter = 0;
+
+/**
+ * Start the runtime's host in this process and answer the web client's requests with it.
+ *
+ * @param {{ agentDir?: string, cwd?: string, runtimeId?: string, log?: (line: string) => void }} options
+ * @returns {Promise<{ host: unknown, call: (method: string, params?: Record<string, unknown>) => Promise<unknown>, stop: () => Promise<void> }>}
+ */
+export async function startRuntimeHost(options = {}) {
+  const { RuntimeHost } = await jiti.import("./host.ts");
+  const { setRuntimeRequestHandlerForTests } = await jiti.import("../lib/runtime-client.ts");
+  const { SESSION_IDLE_TIMEOUT_MS, IDLE_SESSION_CAP_BYTES } = await jiti.import("../lib/rpc-manager.ts");
+
+  const ownsAgentDir = options.agentDir === undefined;
+  const agentDir = options.agentDir ?? mkdtempSync(join(tmpdir(), "pi-runtime-host-agent-"));
+  const stateDir = join(agentDir, "runtime");
+  const logs = [];
+  const host = new RuntimeHost({
+    runtimeId: options.runtimeId ?? `rt-test-${(counter += 1)}-${Date.now().toString(36)}`,
+    cwd: options.cwd ?? process.cwd(),
+    agentDir,
+    appVersion: "test",
+    startedAt: Date.now(),
+    stateDir,
+    log: (line) => {
+      logs.push(line);
+      if (options.log) options.log(line);
+    },
+  });
+  host.boot();
+  setRuntimeRequestHandlerForTests((method, params) => host.call(method, params, {}));
+
+  let stopped = false;
+  return {
+    host,
+    runtimeId: host.options?.runtimeId ?? options.runtimeId,
+    agentDir,
+    logs,
+    limits: { sessionIdleTimeoutMs: SESSION_IDLE_TIMEOUT_MS, idleCapBytes: IDLE_SESSION_CAP_BYTES },
+    call: (method, params = {}) => host.call(method, params, {}),
+    async stop() {
+      if (stopped) return;
+      stopped = true;
+      setRuntimeRequestHandlerForTests(null);
+      // The session registry is process-wide (the one global the core keys itself by): release what
+      // the host opened, so the next file in the same process starts from an empty runtime.
+      await host.call("sessions.enforceIdleCap", { maxBytes: 0, graceMs: 0 }).catch(() => undefined);
+      if (ownsAgentDir) rmSync(agentDir, { recursive: true, force: true });
+    },
+  };
+}
+
+/**
+ * `startRuntimeHost` with the teardown registered on the test context, so a suite that forgets to
+ * clean up after itself does not leave the next file talking to a host from a previous one.
+ */
+export async function withRuntimeHost(t, options = {}) {
+  const runtime = await startRuntimeHost(options);
+  t.after(async () => {
+    await runtime.stop();
+  });
+  return runtime;
+}

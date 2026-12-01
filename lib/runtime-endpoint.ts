@@ -191,9 +191,8 @@ export function isEndpointRecord(value: unknown): value is RuntimeEndpointRecord
  */
 export function staleRuntimeEndpointReason(
   record: RuntimeEndpointRecord,
-  options: { now?: number; env?: NodeJS.ProcessEnv } = {},
+  options: { now?: number } = {},
 ): string | null {
-  const env = options.env ?? process.env;
   const now = options.now ?? Date.now();
   if (record.version !== RUNTIME_ENDPOINT_FILE_VERSION) return `endpoint version ${String(record.version)}`;
   if (record.protocol > RUNTIME_PROTOCOL_VERSION) return `protocol ${record.protocol} is newer than this app's ${RUNTIME_PROTOCOL_VERSION}`;

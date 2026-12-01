@@ -59,9 +59,19 @@ test("a window that has dropped events says so, and the client is never handed a
   for (let i = 1; i <= 10; i += 1) log.publish("session-a", "session_event", { i });
 
   const kept = log.replay(7);
-  assert.equal(kept.length, 3, "the window is bounded: memory is not an unbounded cache");
+  assert.equal(kept.length, 3, "the frames the window still holds");
+  assert.notEqual(kept[0].type, "replay_gap", "from seq 7 the window can answer: 8 is the oldest it holds");
   assert.equal(log.oldestSeq, 8, "the oldest event still in the window");
   assert.deepEqual(kept.map((frame) => frame.seq), [8, 9, 10]);
+
+  // A client at seq 4 asked for 5,6,7: they are gone, and the answer says so with a notice in
+  // front, so a client that stops at the notice cannot render a partial timeline as a chat.
+  const behind = log.replay(4);
+  assert.equal(behind[0].type, "replay_gap", "the notice comes first");
+  assert.equal(behind[0].payload.evicted, 7, "the notice says how much this log has dropped in all");
+  assert.deepEqual(behind[0].payload.from, 5);
+  assert.deepEqual(behind[0].payload.to, 7, "the sequences the caller is missing");
+  assert.deepEqual(behind.filter((f) => f.type !== "replay_gap").map((f) => f.seq), [8, 9, 10]);
 
   // A client asking from seq 4 cannot be served: frames 5-7 are gone. The host turns this into
   // `gap: true`, and the web process closes its streams and re-snapshots. A page that rendered
@@ -85,7 +95,7 @@ test("clearing the log keeps the sequence where it was", () => {
   const log = new RuntimeEventLog("rt-1");
   log.publish("session-a", "session_event", { n: 1 });
   log.clear();
-  assert.deepEqual(log.replay(0), []);
+  assert.deepEqual(log.replay(0), [], "a log that dropped nothing has no gap to report");
   const next = log.publish("session-a", "session_event", { n: 2 });
   assert.equal(next.seq, 2, "sequence numbers are never reused: a client that saw seq 2 must not see it twice");
 });

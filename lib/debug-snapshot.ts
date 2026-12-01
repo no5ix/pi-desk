@@ -135,6 +135,9 @@ export async function buildDebugSnapshot(
   const [wrappers, starting, diagnostics] = await Promise.all([
     readAsync(() => getRpcSessionDebugSnapshots() as Promise<DebugSessionEntry[]>, [] as DebugSessionEntry[]),
     readAsync(() => getRpcStartingSessionIds(), [] as string[]),
+    // The runtime's own status: live limits, pid, sequence. It answers `status` over the transport
+    // and falls back to the last status the client saw, so a runtime that is not answering still
+    // leaves a readable panel.
     readAsync(() => getRuntimeDiagnostics(), null),
   ]);
   // Registered, not asked: a summary runs no extension code.
@@ -214,9 +217,10 @@ export async function buildDebugSnapshot(
         mcpProcesses: diagnostics.mcpProcesses,
         connections: diagnostics.connections,
         replay: diagnostics.replay,
+        sessions: diagnostics.sessions ?? null,
         interrupted: diagnostics.interrupted.map((run) => run.sessionId),
       }
-      : { state: "unavailable", runtimeId: null, pid: null, protocol: null, uptimeMs: 0, seq: 0, toolCalls: 0, mcpProcesses: 0, connections: { streams: 0, rpc: 0 }, replay: { oldestSeq: 0, events: 0, bytes: 0 }, interrupted: [] },
+      : { state: "unavailable", runtimeId: null, pid: null, protocol: null, uptimeMs: 0, seq: 0, toolCalls: 0, mcpProcesses: 0, connections: { streams: 0, rpc: 0 }, replay: { oldestSeq: 0, events: 0, bytes: 0 }, sessions: null, interrupted: [] },
     heartbeatMs: AGENT_EVENT_HEARTBEAT_MS,
     wrappers: {
       alive: wrappers.filter((entry) => entry.snapshot.state === "alive").length,

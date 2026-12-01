@@ -33,7 +33,6 @@ import {
   enforceIdleSessionCap,
   getAwaitingInputRpcSessionIds,
   getCompletionNotificationSuppressedRpcSessionIds,
-  getLiveRpcSession,
   getRpcSession,
   getRpcSessionDebugSnapshots,
   getRpcSessionInfos,
@@ -65,7 +64,6 @@ import {
   readBackgroundTaskLogs,
   runBackgroundTasksAction,
   subscribeBackgroundTasksChanges,
-  type BackgroundTasksChange,
 } from "../lib/background-tasks/service.ts";
 import {
   listBackgroundTasksRunning,
@@ -475,7 +473,9 @@ export class RuntimeHost {
       queue.push(frame);
     }, subscription.sessionIds.length ? { sessionIds: subscription.sessionIds } : undefined);
 
-    const replayed = typeof since === "number" && Number.isFinite(since) ? this.events.replay(since, subscription.sessionIds) : [];
+    const replayed = typeof since === "number" && Number.isFinite(since)
+      ? this.events.replay(since, subscription.sessionIds)
+      : [];
     for (const frame of replayed) subscription.send(frame);
     liveOnly = true;
     flush();
@@ -516,6 +516,8 @@ export class RuntimeHost {
 
   replay(since: number, sessionId: string | null) {
     const sessionIds = sessionId ? [sessionId] : [];
+    // The log's answer is the wire's answer: frames, the window, and the honest gap flag. A client
+    // that reads `gap` is a client that reloads the transcript instead of rendering a partial one.
     return { frames: this.events.replay(since, sessionIds), window: this.events.window };
   }
 
@@ -542,7 +544,7 @@ export class RuntimeHost {
     }
     this.openRpc += 1;
     try {
-      const value = wireSafe(await this.dispatch(method, params, context));
+      const value = wireSafe(await this.dispatch(method, params));
       if (key && isMutatingMethod(method)) {
         this.rememberIdempotency(key, method, value);
       }
@@ -562,7 +564,7 @@ export class RuntimeHost {
     }
   }
 
-  private async dispatch(method: RuntimeMethod, params: Record<string, unknown>, context: { key?: string; signal?: AbortSignal }): Promise<unknown> {
+  private async dispatch(method: RuntimeMethod, params: Record<string, unknown>): Promise<unknown> {
     switch (method) {
       case "health": return this.health();
       case "info": return this.info();
@@ -617,15 +619,40 @@ export class RuntimeHost {
       }
       case "session.exists": {
         const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
-        if (!wrapper || !wrapper.isAlive()) return { alive: false, running: false, sessionFile: null, cwd: "" };
+        if (!wrapper || !alive(wrapper)) return { alive: false, running: false, sessionFile: null, cwd: "" };
         return {
           alive: true,
-          running: wrapper.isRunning(),
-          awaitingInput: wrapper.isAwaitingInput(),
+          // The state reads are asked one at a time: a wrapper whose SDK object throws on one of
+          // them (a version skew, a session mid-teardown, a fixture that models less than the
+          // interface) is still alive, and its file path is the fact the caller needs. Losing the
+          // whole answer here costs the caller the live read and the file fallback at once.
+          running: flag(wrapper, () => wrapper.isRunning()),
+          awaitingInput: flag(wrapper, () => wrapper.isAwaitingInput()),
           sessionFile: wrapper.sessionFile ?? null,
-          cwd: wrapper.cwd,
+          cwd: wrapper.cwd ?? "",
         };
       }
+/**
+ * One session fact, asked defensively. A session that cannot answer one question is reported as
+ * "no" for that question, not as an error: these reads back the web process's liveness, running
+ * feed, entry reads and debug panel, and one unreadable session must not blackhole any of them.
+ */
+function alive(wrapper: { isAlive(): boolean }): boolean {
+  try {
+    return wrapper.isAlive() === true;
+  } catch {
+    return false;
+  }
+}
+
+function flag(wrapper: unknown, read: () => boolean): boolean {
+  try {
+    return read() === true;
+  } catch {
+    return false;
+  }
+}
+
       case "session.chatAccess": {
         // The chat policy is the runtime's: it built the session's tools and loaded its
         // extensions, so it is the only process that can say which tools a locked chat withholds.

@@ -54,21 +54,30 @@ change, a crash, or a deploy, and running agents are untouched.
 
 ## Verification
 
-- `node_modules/.bin/tsc --noEmit -p tsconfig.json` — **0 errors**.
-- New runtime suite, passing: `lib/runtime-endpoint.test.mjs` (12 tests: layout, keys, socket-path
-  limit, staleness, the contract, the supervisor/client path agreement, the launcher rules),
-  `lib/runtime-architecture.test.mjs` (the web process cannot reach `lib/rpc-manager.ts` — a real
-  import-graph walk from app/components/hooks/instrumentation; one registry; the runtime does reach
-  it; local-only + token + protocol; no abort on browser disconnect; the UI states; strip-safety),
-  `runtime/events.test.mjs` (numbering, filters, bounded window, gap), `runtime/process.test.mjs`
-  (a real runtime process over its endpoint).
-- Targeted suites passing after the migration: `lib/agent-event-stream.test.mjs`,
-  `lib/agent-event-stream-phases.test.mjs`, `lib/agent-event-connection.test.mjs`,
-  `lib/app-events/bus.test.mjs` (updated: the `runtime` topic is on the shared stream),
-  `lib/session-reader`, `session-entry-read`, `session-file-diff`, `session-rename`,
-  `session-transcript-notices`, `session-auto-name`, `chat-access`, `subagent-runtime`,
-  `subagent-completion`, `subagent-report-runs`, `task-completion`, `debug-snapshot`,
-  `server-memory`, `memory-forced-stop`, `worktree`, `cwd-validate` — 16 files, 0 failures.
+Run against the final tree of this pass (Node 24.22.1, `--experimental-strip-types` for the suites,
+the launcher's own flags for the runtime process):
+
+- Runtime suite — **35/35 pass**: `runtime/process.test.mjs` (a real runtime process over its
+  endpoint: health, info, RPC, token and protocol rules, idempotency, event stream, replay, the stop
+  record), `runtime/events.test.mjs`, `lib/runtime-endpoint.test.mjs`,
+  `lib/runtime-architecture.test.mjs`, `lib/runtime-protocol.test.mjs`, `lib/app-events/bus.test.mjs`.
+- The 19 targeted suites that drive sessions and routes — **175/175 pass**: `agent-event-stream`,
+  `agent-event-stream-phases`, `agent-event-connection`, `session-reader`, `session-entry-read`,
+  `session-file-diff`, `session-rename`, `session-transcript-notices`, `session-auto-name`,
+  `chat-access`, `subagent-runtime`, `subagent-completion`, `subagent-report-runs`,
+  `task-completion`, `debug-snapshot`, `server-memory`, `memory-forced-stop`, `worktree`,
+  `cwd-validate`. The three that used to seed the in-process registry
+  (`debug-snapshot`, `server-memory`, `session-entry-read`) now run the runtime's host in-process
+  through `runtime/host-harness.mjs` and assert the contract; see
+  [docs/agents/runtime.md](docs/agents/runtime.md).
+- `tsc --noEmit -p tsconfig.json` — 0 errors. ESLint over the touched files — 0 warnings.
+- A runtime started with the launcher's exact command line binds its Unix socket, answers
+  `/health`, and on `SIGTERM` removes the endpoint record and leaves `runtime-state.json` with the
+  reason.
+
+The live process test is what found the seven startup and wire defects listed in
+[docs/agents/runtime.md](docs/agents/runtime.md); the type-checker and the static architecture test
+passed with every one of them in place.
 
 ## Not done in this pass
 
