@@ -402,6 +402,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     isNew,
     editEntryId,
     showScrollToBottom,
+    historySessionId,
     sessionIdRef, scrollContainerRef,
     lastUserMsgRef, promptAnchorActive,
     branchSummaryPending, handleAbortBranchSummary, routedModel,
@@ -1989,7 +1990,14 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                     turnDurationMs={turnDurationByIndex.get(idx)}
                     expandLatestThinking={!streamState.isStreaming && idx === lastAssistantIndex}
                     prevTimestamp={idx > 0 ? (messages[idx - 1] as AgentMessage & { timestamp?: number }).timestamp : undefined}
-                    sessionId={session?.id ?? sessionIdRef.current ?? undefined}
+                    // The session that OWNS this row's entry, not the one the shell is
+                    // pointed at. A deferred thinking block is read by (session, entry) and
+                    // the pair only resolves in the file its window was read from; during a
+                    // session switch the prop id is the next session while the rows on screen
+                    // are still the previous ones, and the newest reply's thinking card opens
+                    // by rule — that mixed pair was a card that called complete reasoning
+                    // unavailable for an entry the next session's file never carried.
+                    sessionId={historySessionId ?? undefined}
                     writtenFiles={options.writtenFiles}
                     onCompact={options.recoverTruncation ? handleCompact : undefined}
                     isCompacting={options.recoverTruncation ? isCompacting : undefined}
@@ -2213,7 +2221,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                   output: pendingBash.output,
                   excludeFromContext: pendingBash.excludeFromContext,
                 } as BashExecutionMessage}
-                sessionId={session?.id ?? sessionIdRef.current ?? undefined}
+                sessionId={historySessionId ?? undefined}
                 onOpenSession={onOpenSession}
               />
             )}
@@ -2385,7 +2393,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
               <TurnWrittenFiles
                 files={liveWrittenFiles}
                 defaultExpanded={false}
-                sessionId={session?.id ?? sessionIdRef.current ?? undefined}
+                // The conversation that wrote these files is the one whose rows are on
+                // screen, not the id the shell has moved to: the live card is built from the
+                // same window, so it reads and opens its diffs from that window's owner.
+                sessionId={historySessionId ?? undefined}
                 onOpenFile={onOpenFileDiff
                   ? (filePath: string, writtenIn?: string) => { onOpenFileDiff(filePath, writtenIn ?? session?.id ?? sessionIdRef.current ?? undefined); }
                   : undefined}

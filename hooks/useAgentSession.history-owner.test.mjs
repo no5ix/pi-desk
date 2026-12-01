@@ -1,0 +1,73 @@
+// A row's deferred content is read by (session, entry), and the pair resolves only in the
+// file the row's window was read from.
+//
+// `entryIds` is parallel to `messages`, and the two are installed together — one window,
+// one address. The session id the rows read from used to be the shell's (`session?.id ??
+// sessionIdRef.current`), which is a **third** thing, updated on its own schedule: the
+// shell keeps ChatWindow mounted across a session switch (the composer must not flash), so
+// for a render the prop names the session being opened while the list on screen is still
+// the one being left. The newest reply's thinking card opens by rule, so it asked the file
+// it does not live in for its reasoning — four 404s down the retry ladder, a console
+// warning, and a card calling complete reasoning unavailable for an entry that exists
+// (measured: a request for a session's entry that only the session beside it carries).
+// The window therefore names its own owner, and the rows read from that.
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const hook = (await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+const chat = (await readFile(new URL("../components/ChatWindow.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+
+test("the hook publishes the session its history window belongs to", () => {
+  assert.match(
+    hook,
+    /const \[historySessionId, setHistorySessionId\] = useState<string \| null>\(null\);/,
+    "the owner is state, so a row reads the window that is on screen",
+  );
+  assert.match(
+    hook,
+    /return \{[\s\S]{0,400}?\bmessages\b[^{]*?\bentryIds\b[^}]*?\bhistorySessionId\b/,
+    "it travels out beside the lists it describes",
+  );
+});
+
+test("every path that installs a history window names its owner", () => {
+  const sites = [
+    // The session-load answer, and the page-of-history answer: both replace the window.
+    { label: "the reads that install a window", re: /setHistorySessionId\(sid\);/g, min: 3 },
+    // The cached snapshot restores a window read for this session's id.
+    { label: "the view-cache fast path", re: /setHistorySessionId\(session\.id\);/g, min: 1 },
+    // A brand-new conversation learns its real id on the first send; the rows this tab
+    // appended live in that file.
+    { label: "the new session's real id", re: /setHistorySessionId\(realId\);/g, min: 1 },
+    // A wrapper recreated under a new id owns the rows already on screen.
+    { label: "a recreated wrapper", re: /setHistorySessionId\(activeSessionId\);/g, min: 1 },
+    // The identity change clears the rows, so their owner leaves with them.
+    { label: "the identity reset", re: /setHistorySessionId\(isNew \? null : existingSessionId \?\? null\);/g, min: 1 },
+  ];
+  for (const site of sites) {
+    const count = (hook.match(site.re) ?? []).length;
+    assert.ok(count >= site.min, `${site.label} sets the owner (${count} < ${site.min})`);
+  }
+});
+
+test("ChatWindow reads deferred content from the window's owner, not the shell's id", () => {
+  assert.match(
+    chat,
+    /const \{[\s\S]*?historySessionId,[\s\S]*?\} = useAgentSession\(/,
+    "the shell takes the owner out of the hook",
+  );
+
+  const ownerAddressed = (chat.match(/sessionId=\{historySessionId \?\? undefined\}/g) ?? []).length;
+  assert.ok(ownerAddressed >= 2, `the message rows and the shell's command bubble take the owner (${ownerAddressed})`);
+
+  // The forbidden marker: the shell's id is a third thing, updated on its own schedule,
+  // and a row keyed on it can be addressed to a file its entry is not in.
+  const propAddressed = chat.match(/sessionId=\{[^}]*session\?\.id[^}]*\}/g) ?? [];
+  assert.deepEqual(
+    propAddressed,
+    [],
+    `a MessageView is addressed by the shell's session id: ${JSON.stringify(propAddressed)}`,
+  );
+});

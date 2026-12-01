@@ -207,7 +207,9 @@ const USER_BUBBLE_MAX_HEIGHT = 900;
  * it is not retried. */
 const THINKING_RETRY_DELAYS_MS = [400, 1600, 4000];
 
-class ThinkingEntryMissingError extends Error {
+/** The entry the row names is not in that session's file (the route's 404). Exported so
+ *  the reason line and the retry ladder are read by the same words, and testable. */
+export class ThinkingEntryMissingError extends Error {
   constructor() {
     super("thinking entry not found");
   }
@@ -215,13 +217,34 @@ class ThinkingEntryMissingError extends Error {
 
 /** A read that failed for a reason that carries a status. The number stays here and in
  *  the console: the card says what it means in words. */
-class ThinkingLoadError extends Error {
+export class ThinkingLoadError extends Error {
   readonly status: number;
 
   constructor(status: number) {
     super(`HTTP ${status}`);
     this.status = status;
   }
+}
+
+/**
+ * Why a deferred reasoning read failed, in words the console keeps.
+ *
+ * The card never wears a status code, and the console line is where the address and the
+ * reason live. It has to be words: the desktop webview serialises an Error object as
+ * `[object Error]`, so the report that arrived said `error: '[object Error]'` and named
+ * nothing — the two facts that separate "this entry is not in that file" (a wrong address,
+ * or a file that has not flushed) from "the server is down" were both hidden. Exported for
+ * the test that reads the three outcomes without a browser.
+ */
+export function describeThinkingReadError(error: unknown): string {
+  if (error instanceof ThinkingEntryMissingError) return "the session file has no such entry (404, after the retry ladder)";
+  if (error instanceof ThinkingLoadError) {
+    return error.status >= 500
+      ? `the server failed (HTTP ${error.status})`
+      : `the request was refused (HTTP ${error.status})`;
+  }
+  if (error instanceof Error && error.message) return `${error.name}: ${error.message}`;
+  return String(error);
 }
 
 function requestThinkingContent(sessionId: string, entryId: string, blockIndex: number): Promise<string> {
@@ -328,7 +351,15 @@ function useDeferredThinking(options: {
         if (cancelled) return;
         // The address of the failed read belongs in the console, where it is the one
         // thing that can be chased down; on the card it is a number nobody can use.
-        console.warn("[thinking] deferred content unavailable", { sessionId, entryId, blockIndex, error });
+        // The reason and the attempt count go with it: this line is the only witness a
+        // report has, and `[object Error]` is not a reason.
+        console.warn("[thinking] deferred content unavailable", {
+          sessionId,
+          entryId,
+          blockIndex,
+          attempts: THINKING_RETRY_DELAYS_MS.length + 1,
+          reason: describeThinkingReadError(error),
+        });
         setFailed(true);
         setLoading(false);
       });

@@ -450,6 +450,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [activeToolResults, setActiveToolResults] = useState<Map<string, ToolResultMessage>>(new Map());
   const [entryIds, setEntryIds] = useState<string[]>([]);
   /**
+   * The session whose history `messages` and `entryIds` are — the half of an address
+   * that is not in the rows.
+   *
+   * A deferred thinking block is read from `/api/sessions/<session>/entries/<entry>/thinking`,
+   * and that pair resolves only in the file the window was read from. The shell's session
+   * id is not it: on a session switch this hook keeps the previous conversation's rows on
+   * screen (the shell keeps ChatWindow mounted so the composer does not flash) while the
+   * prop already names the next session, and the newest reply's thinking card opens by
+   * rule. In that window the card asked the **next** session's file for an entry that
+   * lives in the **previous** one: four 404s down the retry ladder, a console warning, and
+   * a card calling complete reasoning unavailable for an entry that exists. The owner
+   * travels with the window — every place that installs a window names the session it was
+   * read for — and the rows read from that, never from the id the shell is pointed at.
+   */
+  const [historySessionId, setHistorySessionId] = useState<string | null>(null);
+  /**
    * Entry ids the event stream named for messages this tab appended (Phase 5),
    * waiting for the render that puts the message in the list. `entryIds` is
    * parallel to `messages`, so the ids are handed over in queue order by the
@@ -798,6 +814,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setMessages([]);
     setActiveToolResults(new Map());
     setEntryIds([]);
+    // The rows are gone with the identity, so their owner is gone too: an owner kept
+    // from the last conversation would outlive the rows it described.
+    setHistorySessionId(isNew ? null : existingSessionId ?? null);
     setHistoryCursor(null);
     setHasEarlierMessages(false);
     dispatch({ type: "end" });
@@ -964,6 +983,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setActiveLeafId(null);
           setMessages([]);
           setEntryIds([]);
+          setHistorySessionId(sid);
           setHistoryCursor(null);
           setHasEarlierMessages(false);
           setError(null);
@@ -998,6 +1018,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }
         : d);
       setActiveLeafId(d.leafId);
+      // The window on screen — the kept one or the fresh one — is this session's, so
+      // this session is what its rows read deferred content from.
+      setHistorySessionId(sid);
       if (revisionUnchanged) {
         // Refresh the cached snapshot with the newest leaf/tree/stats while
         // preserving the wider loaded window.
@@ -1153,6 +1176,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setMessages(d.context.messages);
         setEntryIds(d.context.entryIds ?? []);
       }
+      // The page came from this session's file, and it joined this session's rows: the
+      // window's owner is unchanged, and naming it here keeps that a fact rather than an
+      // assumption (the same value is a React no-op).
+      setHistorySessionId(sid);
       return d.context;
     } catch (e) {
       if (isCurrent()) console.error("Failed to load context:", e);
@@ -1245,6 +1272,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       };
       const realId = result.sessionId;
       sessionIdRef.current = realId;
+      // The rows this tab appended live in the file the server just named: from here
+      // their thinking cards have an address to ask.
+      setHistorySessionId(realId);
       if (result.model && newSessionModelOverrideRef.current === selectedModel) {
         setPendingModel(result.model);
         if (!selectedModel) setNewSessionDefaultModel(result.model);
@@ -3087,6 +3117,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setExtensionDialogs([]);
         setExtensionCustomUis([]);
         sessionIdRef.current = activeSessionId;
+        setHistorySessionId(activeSessionId);
         if (result?.recreated && sessionPropIdRef.current === activeSessionId) {
           maintainEventsConnected(activeSessionId);
         }
@@ -3236,6 +3267,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setActiveLeafId(cached.leafId);
         setMessages(cached.messages);
         setEntryIds(cached.entryIds);
+        setHistorySessionId(session.id);
         setHistoryCursor(cached.oldestEntryId);
         setHasEarlierMessages(cached.hasMore);
         setError(null);
@@ -3487,7 +3519,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   return {
     // State
-    data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, streamState,
+    data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, streamState,
     agentRunning, modelNames, modelList, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
     isCompacting, compactError, compactNotice, compactResult, currentModel, displayModel, modelSwitching, sessionStats,

@@ -164,6 +164,18 @@ The entry id is the whole problem, and the reason the mechanism is where it is:
   the stream names (`pendingEntryIdsRef`) and one effect keeps the two arrays the
   same length, filling a slot with `""` when no id is known — an empty slot is
   the card's signal to show the inline content it was given.
+- The route takes a session **and** an entry, so the session id is the other half of
+  the address and must come from the same window as the entry: `historySessionId` in
+  `hooks/useAgentSession.ts` is set wherever a history window is installed (the load, a
+  page of older history, the view-cache fast path, a new session's real id, a recreated
+  wrapper, the identity reset) and `components/ChatWindow.tsx` hands it to the rows.
+  The shell's own id is a third thing, moved on its own schedule: the shell keeps
+  ChatWindow mounted across a session switch so the composer does not flash, so for a
+  render the prop names the session being opened while the rows on screen are the ones
+  being left — and the newest reply's thinking card opens by rule. Asked of the wrong
+  file, the entry the row names does not exist: four 404s down the ladder, a console
+  warning, and a card calling complete reasoning unavailable for an entry that exists.
+  `hooks/useAgentSession.history-owner.test.mjs` pins the pairing.
 
 Retrieval is the routes the collapsed cards already call:
 `/api/sessions/[id]/entries/[entryId]/thinking?blockIndex=N`,
@@ -184,8 +196,11 @@ written is not one fixed 400 ms), and a card that never gets its text keeps the
 (`i18n.thinkingUnavailable`, in the three languages). No card ever wears a status code,
 for a 404 or a 500: a number from the plumbing is what the reader sees where an answer
 should be, and an empty box under "unavailable" is a dead end they can only re-click.
-The address of the failed read (`sessionId`, `entryId`, `blockIndex`, the status) goes to
-the console, where it is the one thing that can be chased down. The same rule covers a
+The address of the failed read (`sessionId`, `entryId`, `blockIndex`) goes to
+the console with the attempt count and the reason as a sentence
+(`describeThinkingReadError`): the desktop webview serialises an Error object as
+`[object Error]`, and a report that says `error: '[object Error]'` separates "this entry
+is not in that file" from "the server is down" by nothing. The same rule covers a
 reasoning-only reply: its reasoning **is** the answer, so `ReasoningAnswerBlock` asks for
 the deferred text the moment the row is on screen — a report cut to its first 240
 characters used to read as a complete one. `e2e/thinking-deferred-404.mjs` drives the
@@ -429,7 +444,9 @@ Tests: `scripts/server-flags.test.mjs`, `scripts/prod-server-flags.test.mjs`,
 `lib/event-payload-limit.test.mjs`, `lib/agent-event-stream-phases.test.mjs`
 (the wire: deferral, order, deltas, the budget), `lib/chat-lazy-load.test.mjs`
 (the sliding window, the cursor, the protected row),
-`components/memory-live-path.test.mjs` (the client half no unit test can reach).
+`components/memory-live-path.test.mjs` (the client half no unit test can reach),
+`hooks/useAgentSession.history-owner.test.mjs` (the window names the session its rows
+read from), `components/thinking-read-failure.test.mjs` (a failed read says why, in words).
 
 The page side has its own harnesses: `e2e/workspace-memory.mjs` (the browsing
 workflow, the browser's own metrics, `--fixture=N` for a controlled count of preview
