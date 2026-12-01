@@ -1446,6 +1446,10 @@
      read is not a glare and the white `--surface` of fields, cards and previews still
      separates from the page it lies on. */
   --workbench-bg: #fcfcfd;
+  /* The file panel's own header rows (the path row, the mode strip, the breadcrumb) sit on
+     the file's plate, not the conversation's page: `--editor-bg` in the light theme, and
+     the panel's page in the dark theme, where they always rode the panel. */
+  --file-header-bg: var(--editor-bg);
   --surface-muted: rgba(255, 255, 255, 0.64);
   --surface-elevated: #ffffff;
   /* The composer's card, in a role of its own. On paper it is the card's surface
@@ -1549,18 +1553,20 @@
   --diff-deleted-bg: rgba(192, 69, 63, 0.12);
   /* The editor surface, in the palette's own words. A light page has no Ayu
      Monokai equivalent — the theme is a dark theme — so these are the same
-     roles on paper: the conversation's page as the card, the current line one step
-     down, the selection and the caret in the app's blue. `scripts/build-ayu-monokai.mjs`
-     reads these numbers out of this block, so the Edit panel, its completion menu, the
-     read view, the Markdown preview and the panel terminals are painted from it and
-     cannot drift off the chat's page. */
-  --editor-bg: #fcfcfd;
+     roles on paper: the current line one step under the page, the selection and the
+     caret in the app's blue. The page is a step under the conversation's `--workbench-bg`:
+     a file opened in the panel is a plate lying on the chat's page, and the four tabs —
+     `Source`, `Preview`, `Diff`, `Edit` — with the header above them are that plate, so the
+     two surfaces never read as one flat field. `scripts/build-ayu-monokai.mjs` reads these
+     numbers out of this block, so the Edit panel, its completion menu, the read view, the
+     Markdown preview and the panel terminals are painted from it and cannot drift. */
+  --editor-bg: #f4f4f7;
   --editor-fg: #1d1d1f;
   /* The code surface and the code ink, in the role names the components ask by:
      a fence, a code chip and the read view ask for `--code-*`, and get the
      palette's page and ink. */
   --code-fg: var(--editor-fg);
-  --editor-current-line: #f3f3f6;
+  --editor-current-line: #eceef3;
   --editor-selection: rgba(59, 108, 246, 0.22);
   --editor-selection-inactive: rgba(59, 108, 246, 0.1);
   --editor-cursor: #1d1d1f;
@@ -1680,6 +1686,8 @@ html.dark {
   --separator: rgba(255, 255, 255, 0.09);
   --surface: #242424;
   --workbench-bg: #242424;
+  /* A dark page keeps its header rows on the panel's page, as they have always ridden it. */
+  --file-header-bg: var(--workbench-bg);
   --surface-muted: rgba(36, 36, 36, 0.72);
   --surface-elevated: #262626;
   /* The composer's card is a **grey plate** in the dark theme, not a black-blue one.
@@ -10147,7 +10155,8 @@ span.linenumber,
   min-height: 56px;
   flex-basis: 56px;
   padding: 0 14px 0 18px;
-  background: var(--surface) !important;
+  /* The breadcrumb row is the file's plate, like the header under it. */
+  background: var(--file-header-bg) !important;
   border-bottom: var(--hairline) solid var(--separator) !important;
 }
 
@@ -10247,7 +10256,10 @@ span.linenumber,
   --file-header-pad-inline-start: 14px;
   --file-header-pad-inline-end: 12px;
   padding: 0 var(--file-header-pad-inline-end) 0 var(--file-header-pad-inline-start);
-  background: var(--bg) !important;
+  /* The header is the file's plate, the colour of the page it heads, not the
+     conversation's: a file open in the panel reads as one surface from its path row to the
+     last line of text. The dark theme names the panel's page, where this row always rode. */
+  background: var(--file-header-bg) !important;
   border-bottom: var(--hairline) solid var(--separator) !important;
 }
 
@@ -12440,10 +12452,18 @@ html.native-desktop :is(
   .right-panel-container:not(.right-panel-full-width) .right-panel-tab-strip::after {
     background: var(--separator);
   }
-  .right-panel-container:not(.right-panel-full-width) .context-panel-files-toolbar,
+  /* Each column keeps its own plate at this tier: the file's header rows are the file's
+     plate (`--file-header-bg`, the colour of the Source / Preview / Diff / Edit page under
+     them), and the file list's row is the sidebar's plate. They used to go transparent and
+     show the conversation's page, so the header sat in one colour and the text under it in
+     another. The `--separator` rule each row carries stays. */
+  .right-panel-container:not(.right-panel-full-width) .context-panel-files-toolbar {
+    background: var(--file-list-bg) !important;
+    border-bottom-color: var(--separator) !important;
+  }
   .right-panel-container:not(.right-panel-full-width) .file-viewer-toolbar,
   .right-panel-container:not(.right-panel-full-width) .file-workbench-toolbar {
-    background: transparent !important;
+    background: var(--file-header-bg) !important;
     border-bottom-color: var(--separator) !important;
   }
 }
