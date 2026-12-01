@@ -156,5 +156,8 @@ test("the document's own settings are controls in this row", () => {
   const block = toolbarBlock();
   assert.match(block, /<LanguageMenuButton/, "the syntax menu is in the header");
   assert.match(block, /<IndentMenuButton/, "and so is the indentation menu");
-  assert.match(block, /DownloadLink/, "beside the file's own ways out");
+  // The row answers for the view, not for the file's life outside the app. The Download
+  // button used to sit at the end of the cluster; the tree's row menu, the binary view's
+  // own button and the preview views' buttons are the ways out (2026-12).
+  assert.doesNotMatch(block, /<DownloadLink/, "the header row carries no download control");
 });

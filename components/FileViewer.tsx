@@ -2864,15 +2864,16 @@ function TextFileViewer({
               </svg>
             </button>
           ) : null}
-          {!isDeletedDiff && <DownloadLink filePath={filePath} sourceSessionId={sourceSessionId} />}
           {/* The display mode is the row's last thing, and the cluster it picks between
               sits directly in front of it: the watcher's dot, the mention, the wrap, the
-              outline, the file's Download — every control that answers for the text on
-              screen, read left to right in the order the strip's tabs are asked about.
-              The document's own menus (the Markdown commands, the language, the indent)
-              stay ahead of that cluster, because they change the file and not the view.
-              The strip closes the row, and its lit tab's base line meets the header's
-              rule. */}
+              outline — every control that answers for the text on screen, read left to
+              right in the order the strip's tabs are asked about. Taking the file out of
+              the app is not one of those: the tree's row menu carries Download, a binary
+              file's own view carries its button, and the preview views carry theirs, so the
+              header row asks about the view and nothing else. The document's own menus (the
+              Markdown commands, the language, the indent) stay ahead of the cluster, because
+              they change the file and not the view. The strip closes the row, and its lit
+              tab's base line meets the header's rule. */}
           {displayModes.length > 1 && (
             <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
               {displayModes.map((mode) => {
