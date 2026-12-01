@@ -2160,12 +2160,13 @@ function TextFileViewer({
   const measureTocFloor = useCallback(() => {
     const strip = modeStripRef.current;
     // The floor is the **whole strip**: every tab's drawn width added up, not the switch's
-    // own box. A box measured through the header's pressure answered less than the four
-    // buttons it draws, and rounding down left the outline a fraction under the row it may
-    // not be narrower than. The sum is exactly the buttons' width, and `ceil` keeps the
-    // floor at or above it.
+    // own box, and one pixel under that sum (2026-12, by request). A box measured through
+    // the header's pressure answered less than the four buttons it draws, and rounding down
+    // left the outline a fraction under the row it may not be narrower than. The sum is
+    // exactly the buttons' width; `ceil` keeps the floor from landing under it, and the
+    // pixel comes off so the column rests a hair inside the strip rather than a hair past it.
     const measured = strip
-      ? Math.ceil([...strip.children].reduce((sum, tab) => sum + tab.getBoundingClientRect().width, 0))
+      ? Math.max(0, Math.ceil([...strip.children].reduce((sum, tab) => sum + tab.getBoundingClientRect().width, 0)) - 1)
       : 0;
     const floor = measured > 0 ? measured : TOC_MIN_WIDTH;
     // The updater answers the same number when nothing moved, so the observer's first

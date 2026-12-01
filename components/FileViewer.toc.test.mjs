@@ -160,8 +160,8 @@ await test("the outline's width is dragged, and capped to the row's share", () =
   // strip, measured, so the outline narrows to exactly the narrowest row the file's header can
   // be (2026-12, by request). A file with one view has no strip, and the fallback is the sheet's.
   assert.match(viewer, /ref=\{modeStripRef\} className="file-viewer-mode-switch"/, "the strip is the element that is measured");
-  assert.match(viewer, /Math\.ceil\(\[\.\.\.strip\.children\]\.reduce\(\(sum, tab\) => sum \+ tab\.getBoundingClientRect\(\)\.width, 0\)\)/,
-    "its tabs' drawn widths added up, so the floor is the whole of the four buttons");
+  assert.match(viewer, /Math\.max\(0, Math\.ceil\(\[\.\.\.strip\.children\]\.reduce\(\(sum, tab\) => sum \+ tab\.getBoundingClientRect\(\)\.width, 0\)\) - 1\)/,
+    "its tabs' drawn widths added up, less the one pixel the reader asked off, so the floor is the four buttons' width without overrunning it");
   assert.match(viewer, /minWidth: tocMinWidth,/, "the drag's floor is the measured strip");
   assert.match(viewer, /const \[tocMinWidth, setTocMinWidth\] = useState\(TOC_MIN_WIDTH\);/, "and a file with no strip starts at the fallback");
   assert.match(viewer, /new ResizeObserver\(\(\) => \{\s*measureTocFloor\(\);\s*reclampTocWidth\(\);/, "one observer measures the floor and reclamps the cap");

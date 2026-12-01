@@ -185,7 +185,7 @@ test("every control in the file header fits the row it lives in", () => {
     css.indexOf(".file-viewer-toolbar .file-viewer-mode-switch,"),
     css.indexOf("}", css.indexOf(".file-viewer-toolbar .file-viewer-mode-switch,")),
   );
-  assert.match(strip, /height: var\(--panel-header-h\);/, "the segmented strip is the row");
+  assert.match(strip, /height: calc\(var\(--panel-header-h\) - var\(--hairline\)\);/, "the segmented strip is the row less its own rule, so no tab paints over the header's line");
   assert.match(strip, /overflow: visible;/, "and clips nothing");
   const stripButtons = css.slice(
     css.indexOf(".file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,"),

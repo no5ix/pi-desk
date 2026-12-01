@@ -10380,7 +10380,9 @@ span.linenumber,
   filter: none;
 }
 @media (pointer: coarse) {
-  .file-viewer-mode-switch > .file-viewer-mode-button { min-height: 44px; }
+  /* The thumb's target is the row less the hairline too, so the strip never paints over
+     the header's rule on a touch screen either. */
+  .file-viewer-mode-switch > .file-viewer-mode-button { min-height: calc(var(--panel-header-h) - var(--hairline)); }
 }
 
 /* Tool definitions use the same separated rows as the settings sidebars.
@@ -10554,11 +10556,16 @@ span.linenumber,
   --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
   --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
   gap: 0;
-  /* The strip is the row: as tall as the header, no box of its own, nothing clipped.
-     upstream sized this switch as a 24px box with its own border, radius and
-     `overflow: hidden`, and a segment the height of the header was cut top and bottom
-     inside it — the plate met the header's rule and the label sat low. */
-  height: var(--panel-header-h);
+  /* The strip is the row, less the row's own rule: as tall as the header's content box
+     (`--panel-header-h` including its `border-bottom`), so its tabs stop on the line and
+     never paint over it. At full height the strip overflowed the content box by half the
+     hairline top and bottom, and each tab's plate tinted the part of the header's rule it
+     covered — the active tab's opaque plate made the line under it shallower than the
+     translucent plates made it under the other three (2026-12, by request). upstream sized
+     this switch as a 24px box with its own border, radius and `overflow: hidden`, and a
+     segment the height of the header was cut top and bottom inside it — the plate met the
+     header's rule and the label sat low. */
+  height: calc(var(--panel-header-h) - var(--hairline));
   min-height: 0;
   /* The strip's box is the whole of its tabs. As a flex item its default is to shrink,
      and a header under pressure then answered the outline's floor with a box narrower
@@ -10595,7 +10602,7 @@ span.linenumber,
 
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,
 .artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
-  height: var(--panel-header-h);
+  height: calc(var(--panel-header-h) - var(--hairline));
   min-height: 0;
   flex: 0 0 auto;
   padding: 0 6px;
@@ -10622,10 +10629,10 @@ span.linenumber,
      shallower than the tabs at rest (`--tab-plate-active`), never the white `--surface` hole a
      strip opens for the view it names. */
   background: var(--tab-plate-active);
-  /* Only the raised plate: no inset base line. The header's `border-bottom` is the row's
-     rule already and a second one on the lit tab made its bottom edge deeper than the
-     tabs at rest. */
-  box-shadow: var(--shadow-control);
+  /* The plate alone says which tab is lit — no raised shadow, because its 1px blur fell on
+     the header's `border-bottom` under the lit tab and made that stretch of the row's rule
+     deeper than the three tabs at rest (2026-12, by request). */
+  box-shadow: none;
   /* The shared segmented control's selected state is semibold; the file header's tab
      keeps the resting weight, so the label never changes ink when its tab is picked. */
   font-weight: var(--fw-regular);
@@ -10663,11 +10670,11 @@ span.linenumber,
 }
 
 @media (pointer: coarse) {
-  /* The thumb's 44px header keeps its 44px mode buttons (the segmented control is the
-     app's finger target); the icon buttons take the 36px header target. */
+  /* The thumb's 44px header keeps the mode buttons at the header's content height (44px
+     less the hairline), the app's finger target, rather than 44px of plate over the rule. */
   .file-viewer-toolbar .file-viewer-mode-button,
   .artifact-panel-toolbar .file-viewer-mode-button {
-    height: 44px;
+    height: calc(var(--panel-header-h) - var(--hairline));
   }
 }
 
