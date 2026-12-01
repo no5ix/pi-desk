@@ -18944,16 +18944,18 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   cursor: pointer;
 }
 
-/* Hover is the ink, never a plate: a 24px glyph in a header row of the same plate took
-   a filled chip under the pointer, in a row that does not press. The control brightens;
-   the pinned state keeps its own plate (`.is-active`), so a switch that is on is still
-   told apart from one the pointer only crosses. */
+/* Hover is the ink, never a plate: a 24px glyph in a header row of the same plate took a
+   filled chip under the pointer, in a row that does not press. The control only brightens.
+   The open state below is the same rule. */
 .context-panel-files-action:hover {
   color: var(--text);
 }
 
+/* The open state is the ink, not a plate: these controls carry no fill at rest, under
+   the pointer, or under a press, so a filter that is open or a folder menu that is up is
+   marked by the accent ink alone. The row stays a flat strip with nothing pressed into
+   it, and the state is still the one the pointer can read. */
 .context-panel-files-action.is-active {
-  background: var(--bg-selected);
   color: var(--accent);
 }
 /* A control in this row that cannot act says so: the upload button while a batch is
