@@ -17284,6 +17284,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  /* The sheet styles the scrollbar (`::-webkit-scrollbar`, 8px), so the gutter is part
+     of the box: a list that starts overflowing — which is what pointing into it and
+     scrolling does — took the 8px out of every row, and the row re-flowed under the
+     pointer. The gutter is reserved from the first render, so a row's box is the same
+     width with a thumb and without one. */
+  scrollbar-gutter: stable;
 }
 
 .git-tree-section {
@@ -17373,6 +17379,22 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 .git-branch-row.is-current .sidebar-project-context-menu-branch-name {
   font-weight: 600;
+}
+
+/* A branch name in the Git view is **one line**. The shared class comes from the
+   branch *menu*, where a long prefixed name shares its box with a `remote` tag and
+   `overflow-wrap: anywhere` is the right give (see the token's note above). In the
+   panel the name is the row's own flexible part with a star, a track and a menu
+   button behind it, and there the same rule broke a name inside a word the moment the
+   row's box gave way — the reader pointed at a branch, its name jumped from one line
+   to three, and a hover that should add a background repainted the list. Clipped and
+   ellipsized, the name keeps its line and the row keeps its height; the full name is
+   in the row's tooltip and in the row's menu. The 4em floor the menu sets stays. */
+.git-branch-row .sidebar-project-context-menu-branch-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
 }
 
 .git-branch-mark,
