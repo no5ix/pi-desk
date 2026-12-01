@@ -18829,7 +18829,11 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   flex: 0 1 45%;
   min-height: 0;
-  border-top: 1px solid var(--border);
+  /* The seam under the commit log is the `Commits` head's own rule: `--separator` ink at the
+     file header's `--hairline`. It used to be `1px solid --border`, so the line closing the log
+     read heavier than the head row opening it a few rows above — one panel, two weights of the
+     same division (2026-12, by request). */
+  border-top: var(--hairline) solid var(--separator, var(--border));
 }
 
 .git-commit-detail-header {
@@ -19060,13 +19064,18 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   font-size: var(--fs-micro);
 }
 
+/* The band opens on the same rule the `Commits` head closes with: `--separator` ink at the
+   file header's `--hairline`, drawn inside the band's own box. It used to be `1px solid
+   --border` (0.12 / 0.14) — the same heavier line the side column's vertical division used
+   to wear — so the seam under the commit log read darker than the head row running into it
+   from the panel beside the split. One division, one ink, in both themes (2026-12, by request). */
 .git-message-area {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
   gap: 4px;
   padding: 6px 8px;
-  border-top: 1px solid var(--border);
+  border-top: var(--hairline) solid var(--separator, var(--border));
 }
 
 .git-message-head {
@@ -19088,6 +19097,16 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+/* In the commit band the box is a writing surface, not a control: the band's own rule above
+   and the actions row below frame it, so the plate's 0.12 border drew a second box inside
+   the band (2026-12, by request). `border: 0` — the UA box is a border, so `none` and a
+   kept border both leave the inset plate. Scoped to the band: the shared patch-import dialog
+   reuses this class inside a plain `.git-field` that draws nothing, and its field is a real
+   text field, so it keeps its border. */
+.git-message-area .git-message-input {
+  border: 0;
 }
 
 .git-message-input {
