@@ -280,10 +280,12 @@
   padding: 2px 10px 2px 16px;
   border-radius: var(--radius-md);
 }
-.sidebar-project-tree-row:hover,
-.sidebar-project-tree-group.is-active > .sidebar-project-tree-row {
-  background: var(--bg-hover);
-}
+/* The project row wears no plate, in any state (2026-12, by request). The sidebar is a list of
+   projects, and a box under the pointer — or around the project on screen — reads as a container
+   the name sits in. The state is ink and affordance: `--text` under the pointer, the accent
+   folder and the medium weight for the active project, the pin's yellow, and the "＋" and "…"
+   that fade in on the row's right end. Keyboard focus stays visible through the row's own
+   `outline: 2px solid var(--focus-ring)` (below), so taking the plate costs no focus signal. */
 .sidebar-project-tree-row-main {
   display: flex;
   align-items: center;
@@ -3231,17 +3233,13 @@ html.dark .sidebar-view-switcher-thumb {
 }
 
 .sidebar-project-tree-row:hover {
-  background: var(--bg-hover);
   color: var(--text);
 }
 
+/* Active: ink only — the medium weight, the accent folder, never a fill. */
 .sidebar-project-tree-group.is-active > .sidebar-project-tree-row {
   background: transparent;
   color: var(--text);
-}
-
-.sidebar-project-tree-group.is-active > .sidebar-project-tree-row:hover {
-  background: var(--bg-hover);
 }
 
 .sidebar-project-tree-group.is-active .sidebar-project-tree-row {
@@ -3320,10 +3318,9 @@ html.dark .sidebar-view-switcher-thumb {
   position: relative;
 }
 
-.sidebar-project-tree-row:has(:focus-visible),
-.sidebar-project-tree-row.is-menu-open {
-  background: var(--bg-hover);
-}
+/* The row's plate is gone in every state, so a focused row and a row with its "…" menu open are
+   marked by what the pointer and the keyboard already get: the actions, the padding that makes
+   room for them, and the inner button's focus ring. */
 
 .sidebar-project-tree-name {
   color: inherit;
@@ -7270,11 +7267,9 @@ html.dark {
      line the prompt's first character is pinned to — not on the card's edge. A chip flush
      with the card's border read as a page label outside the composer.
 
-     The chips wear a plate now (`.composer-context-row .chat-project-context` fills
-     `--bg-hover`), so the ink column is where their *text* would sit, not where a plate's
-     edge sits: at the bare ink the pair read as jammed into the card's left edge, and the
-     two plates — 4px apart — read as one control. The row steps out 6px from the ink and
-     keeps 8px between the plates, the same band the card's own row puts between its discs. */
+     The row steps out 6px from the ink and keeps 8px between the chips, the same band the
+     card's own row puts between its discs. (The chips used to wear plates, and the inset existed
+     so two fills would not read as one control; they are flat text now, and the rhythm stays.) */
   padding: 12px 2px 0 calc(var(--composer-ink-inset) + 6px);
 }
 .chat-composer-wrap:has(> .composer-context-row) {
@@ -7307,8 +7302,9 @@ html.dark {
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
 }
 
+/* Hover is ink, never a plate: the chip shows its label and a chevron, and the chevron plus the
+   brighter text say the pointer is on it. */
 .chat-project-context:hover:not(:disabled) {
-  background: var(--bg-hover);
   color: var(--text);
 }
 
@@ -7327,25 +7323,26 @@ html.dark {
   white-space: nowrap;
 }
 
-/* The two pickers in the row under the card are controls, not labels on the page: a plain
-   transparent button in a row of text never says it opens a list. Each wears the same
-   quiet plate — `--bg-subtle`, the sheet's lightest fill — so the pair reads as two
-   buttons without competing with the composer above them. Hover, focus, or an open menu
-   lights the plate the way a `.app-menu` row lifts the label it stands on. Scoped to the
-   row: the inline composer's chip stays the flat text it is. */
+/* The two pickers in the row under the card are **flat text with a chevron**, never plates
+   (2026-12, by request): the row sits under the composer card, and two fills there compete with
+   the card above and read as controls the composer already owns. The states answer in ink — the
+   label at rest, accent while its menu is open, dimmed when it cannot act — and the keyboard
+   keeps a signal of its own, the app's ring, so removing the plate costs the tab focus nothing. */
 .composer-context-row .chat-project-context {
-  background: var(--bg-hover);
+  background: transparent;
   color: var(--text);
 }
 
-.composer-context-row .chat-project-context:hover:not(:disabled),
-.composer-context-row .chat-project-context:focus-visible,
 .composer-context-row .chat-project-context[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--text) 14%, transparent);
+  color: var(--accent);
+}
+
+.composer-context-row .chat-project-context:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .composer-context-row .chat-project-context:disabled {
-  background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text-dim);
 }
 
@@ -18021,8 +18018,14 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   }
 }
 
+/* The sections stack flush. The 2px/4px of air around each section put a bare channel
+   between LOCAL, REMOTE and TAGS, and the three plates read as three separate cards
+   floating in the tree; every list row under them is flush with its neighbour, so the
+   fold rows are the only place the tree broke. The plates keep their own 3px of face
+   padding, so the strips abut on one seam and the rows under a section still start
+   under it. */
 .git-tree-section {
-  padding: 2px 0 4px;
+  padding: 0;
 }
 
 .git-tree-section-header {
@@ -18388,15 +18391,21 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 .git-panel-section-header .git-chip {
+  /* 80% of the row's control cap: 19px on the split, 29px under a thumb. The cap made the
+     chip exactly as tall as the filter glyph beside it, so the filled pill filled the
+     28px header and read as a second header row rather than as the name of the view;
+     the glyph keeps the full cap (it is the press) and the chip steps one notch under it
+     while staying a real target — never the thin label strip it was at its natural box. */
+  --git-chip-h: calc(var(--panel-header-control-h) * 0.8);
   flex: 0 1 auto;
   min-width: 0;
-  /* The chip is the row's press — the branch the log is read on — so it takes the row's
-     control cap, the same box the filter glyph beside it wears (24px on the split, 36px
-     under a thumb). Its natural box was the label's line plus 1px of padding: a strip a
-     third shorter than the control it shares the row with, so the pill read as a label
-     and, on a phone, as a target thinner than every other press in the row. The cap
-     centres the name and its × in the plate. */
-  height: var(--panel-header-control-h);
+  /* The chip is the row's press — the branch the log is read on. Its natural box was the
+     label's line plus 1px of padding: a strip a third shorter than the control it shares
+     the row with, so the pill read as a label and, on a phone, as a target thinner than
+     every other press in the row. The plate is a fixed box and the label is centred in it
+     (`line-height` is the line, so the name never rides the plate's top edge). */
+  height: var(--git-chip-h);
+  line-height: 1.2;
 }
 
 .git-chip-label {
@@ -20995,12 +21004,23 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    switches — "Names / Content" here, "Source / Preview / Diff / Edit" in a file's
    header — read as two unrelated kinds of control. */
 /* The strip is the section's first row now: the search that is on rides under it, so the
-   switch takes no top margin of its own. */
+   switch takes no top margin of its own.
+
+   It is centred, and it is shorter than a panel header's control. The strip is not a header
+   row — it is a choice floating above the field it switches, so the shared `24px` header
+   control made it taller than the search box under it and left the pair off the box's
+   centre. `--file-search-mode-h` is its own size, and the row centres the two segments in
+   the panel's width: the box below spans that width, so a left-docked strip read as a
+   label of the first segment only. A thumb takes the taller number, as every control here
+   does. */
 .file-search-mode {
   --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
   --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
+  --file-search-mode-h: 20px;
+  --file-search-mode-radius: 4px;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 0;
   margin-top: 0;
   padding: 0;
@@ -21009,17 +21029,27 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   background: transparent;
 }
 
+@media (pointer: coarse) {
+  .file-search-mode {
+    --file-search-mode-h: 28px;
+    --file-search-mode-radius: 5px;
+  }
+}
+
 /* The strip's two outside corners round — Names at the leading end, Content at the
    trailing — and the seam between the segments stays square, so the pair reads as one
    control with a shared edge, matching the field it sits over. */
+/* The corner follows the shorter box: the header's `--radius-sm` reads as a pill on a
+   20px segment, so the strip carries its own corner (the tab strip's `--strip-control-radius`
+   is the same rule at its own height). */
 .file-search-mode-button:first-child {
-  border-top-left-radius: var(--radius-sm);
-  border-bottom-left-radius: var(--radius-sm);
+  border-top-left-radius: var(--file-search-mode-radius);
+  border-bottom-left-radius: var(--file-search-mode-radius);
 }
 
 .file-search-mode-button:last-child {
-  border-top-right-radius: var(--radius-sm);
-  border-bottom-right-radius: var(--radius-sm);
+  border-top-right-radius: var(--file-search-mode-radius);
+  border-bottom-right-radius: var(--file-search-mode-radius);
 }
 
 /* The names search: its field and its results, in the row the content panel's own fields
@@ -21035,7 +21065,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: var(--panel-header-control-h);
+  height: var(--file-search-mode-h);
   padding: 0 6px;
   border: 0;
   border-radius: 0;
