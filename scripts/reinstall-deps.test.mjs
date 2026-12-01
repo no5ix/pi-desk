@@ -21,7 +21,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -30,6 +30,7 @@ import {
   findServingProcesses,
   formatOptions,
   listParked,
+  listStagingTrees,
   parseArgs,
   parkTree,
   reinstall,
@@ -37,6 +38,7 @@ import {
   stageSourceTree,
   stagedInstallSourceEntries,
   stopRuntimeForCheckout,
+  sweepStagingTrees,
   STAGING_PREFIX,
 } from "./reinstall-deps.mjs";
 
@@ -257,6 +259,130 @@ test("the staging copy carries the source the lifecycle scripts read, and none o
     assert.deepEqual(staged.copied.sort(), ["bin", "package.json"]);
     assert.equal(readFileSync(join(to, "bin/prepare-terminal.js"), "utf8").includes("postinstall"), true, "the lifecycle script is where npm will look for it");
     assert.equal(readdirSync(to).includes("node_modules"), false, "the tree is not copied");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("listStagingTrees finds the staging copies, oldest first, and never the real tree or a parked one", () => {
+  // The sweep is driven by name. A pattern that also matched `node_modules` would delete the checkout's
+  // dependencies, and one that missed the copies is why a 5.3 GB leftover sat in this repo for a day.
+  const dir = mkdtempSync(join(tmpdir(), "pi-ci-safe-staging-list-"));
+  const names = [
+    "node_modules",
+    "src",
+    "package.json",
+    `${STAGING_PREFIX}20260102T000000-11`,
+    `${STAGING_PREFIX}20260101T000000-9`,
+    "node_modules.trash-20260101T000000-9",
+  ];
+  try {
+    for (const name of names) {
+      if (name === "package.json") writeFileSync(join(dir, name), "{}");
+      else mkdirSync(join(dir, name), { recursive: true });
+    }
+    assert.deepEqual(listStagingTrees({ dir }), [
+      `${STAGING_PREFIX}20260101T000000-9`,
+      `${STAGING_PREFIX}20260102T000000-11`,
+    ], "the copies, oldest first");
+    assert.deepEqual(listParked({ dir }), ["node_modules.trash-20260101T000000-9"], "the parked tree is the other list");
+    assert.equal(listStagingTrees({ dir: join(dir, "does-not-exist") }).length, 0, "a directory that is not there answers nothing, it does not throw");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a staging copy from an interrupted run is off the disk when the next run finishes", async () => {
+  // Measured in this checkout: a `ci:safe` run that stopped after staging left
+  // `node_modules.staging-20261201T194004-77398`, 5.3 GB, a full copy of the source. It is not inert.
+  // `tsconfig.json` includes `**/*.ts`, the copy carries `demo/types/pi-sdk-stubs.d.ts`, an ambient
+  // `declare module "@earendil-works/pi-*"` is program-global, and `npm run build` died with 123
+  // "has no exported member" plus 141 implicit-`any` errors in files of its own that compile clean.
+  const dir = checkoutWithTree();
+  const stale = join(dir, `${STAGING_PREFIX}20261201T194004-77398`);
+  mkdirSync(join(stale, "demo/types"), { recursive: true });
+  writeFileSync(join(stale, "demo/types/pi-sdk-stubs.d.ts"), 'declare module "@earendil-works/pi-coding-agent" {\n  const SessionManager: any;\n}\n');
+  mkdirSync(join(stale, "node_modules/next"), { recursive: true });
+  writeFileSync(join(stale, "node_modules/next/package.json"), "{}");
+  const { calls, options, hooks } = harness(dir);
+  try {
+    const report = await reinstall(options, hooks);
+    assert.equal(report.ok, true, `the install completed: ${report.blocked ?? ""}`);
+    assert.equal(existsSync(stale), false, "the copy of the checkout is gone");
+    assert.equal(readdirSync(dir).filter((name) => name.startsWith(STAGING_PREFIX)).length, 0, "and none of this run's copy is left either");
+    assert.ok(calls.log.some((line) => /removed 1 staging copy from an earlier run/.test(line)), "the run says what it deleted");
+    assert.ok(report.staleStagingTrees?.some((entry) => entry.path === stale && entry.removed), "and it is in the report");
+    assert.ok(statSync(join(dir, "node_modules/next/package.json")), "the new tree is in place");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the stale staging copy is gone before the new one is staged, so a copy is never staged into a copy", async () => {
+  const dir = checkoutWithTree();
+  const staleName = `${STAGING_PREFIX}20260101T000000-7`;
+  mkdirSync(join(dir, staleName, "node_modules"), { recursive: true });
+  const { hooks, options } = harness(dir);
+  const staged = hooks.runNpm;
+  const seen = [];
+  hooks.runNpm = async (args) => {
+    seen.push(readdirSync(dir).filter((name) => name.startsWith(STAGING_PREFIX)));
+    return staged(args);
+  };
+  try {
+    const report = await reinstall(options, hooks);
+    assert.equal(report.ok, true, `the install completed: ${report.blocked ?? ""}`);
+    assert.equal(seen.length, 1, "npm ran once");
+    assert.equal(seen[0].includes(staleName), false, "the earlier copy was taken away first");
+    assert.equal(seen[0].length, 1, "so the only copy at install time is this run's own");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--no-sweep leaves a staging copy from an earlier run alone", async () => {
+  // The flag's promise is that the script deletes nothing of this kind. It is also the escape hatch for
+  // a user who wants to read a failed staging install, which is the one message that names the copy.
+  const dir = checkoutWithTree();
+  const stale = join(dir, `${STAGING_PREFIX}20260101T000000-7`);
+  mkdirSync(join(stale, "node_modules"), { recursive: true });
+  const { options, hooks } = harness(dir);
+  options.sweep = false;
+  try {
+    const report = await reinstall(options, hooks);
+    assert.equal(report.ok, true, `the install completed: ${report.blocked ?? ""}`);
+    assert.ok(existsSync(stale), "kept");
+    assert.equal(report.staleStagingTrees, undefined, "nothing was swept, so nothing is reported as swept");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sweepStagingTrees never touches a tree it was not given, and reports the one it cannot remove", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-ci-safe-staging-sweep-"));
+  const copy = join(dir, `${STAGING_PREFIX}20260101T000000-7`);
+  mkdirSync(join(copy, "lib"), { recursive: true });
+  writeFileSync(join(copy, "lib/rpc-manager.ts"), "// a copy\n");
+  mkdirSync(join(dir, "node_modules"), { recursive: true });
+  writeFileSync(join(dir, "node_modules/.keep"), "");
+  try {
+    const results = sweepStagingTrees({
+      dir,
+      remove: (path) => {
+        if (String(path).endsWith("7")) {
+          const error = new Error("directory not empty");
+          error.code = "ENOTEMPTY";
+          throw error;
+        }
+      },
+    });
+    assert.equal(results.length, 1);
+    assert.equal(results[0].removed, false, "a busy copy is reported, not fatal");
+    assert.match(results[0].reason, /ENOTEMPTY/);
+    assert.equal(existsSync(join(dir, "node_modules")), true, "the real tree is never a target");
+    const clean = sweepStagingTrees({ dir });
+    assert.equal(clean[0].removed, true, "the real removal succeeds on the second, unhindered call");
+    assert.equal(existsSync(copy), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -56,6 +56,10 @@ const nextConfig: NextConfig = {
   // Nothing under `.pi/` is needed at runtime (a packaged session reads the
   // user's own `~/.pi`).
   //
+  // `node_modules.staging-*` and `node_modules.trash-*` are `npm run ci:safe`'s staging copy and its
+  // parked tree: a full copy of the checkout - 5.3 GB measured, with a whole second `node_modules`
+  // inside it - sitting in the traced root, and an interrupted run leaves one behind.
+  //
   // Windows caveat: Next applies each entry as `path.join(dir, exclude)` and
   // picomatch reads the drive backslash as an escape, so on Windows every entry
   // below matches nothing. The list protects POSIX builds only; the defence that
@@ -67,6 +71,8 @@ const nextConfig: NextConfig = {
       ".next-desktop/**",
       ".next-dev-*/**",
       ".pi/**",
+      "node_modules.staging-*/**",
+      "node_modules.trash-*/**",
       "src-tauri/target/**",
       "src-tauri/resources/server/**",
       "src-tauri/resources/node/**",

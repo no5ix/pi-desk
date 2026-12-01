@@ -23,6 +23,7 @@
 //    warning, and no module in the build loses the warning.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -52,6 +53,54 @@ test("the checked-in tsconfig type checks this build's route types, not another 
   // And it is excluded, so the desktop build re-adding its globs cannot put a web build
   // back into that state.
   assert.ok(tsconfig.exclude.includes(".next-desktop"), "exclude must carry .next-desktop");
+});
+
+test("an install tree that ci:safe leaves in the checkout is not part of the build", () => {
+  // `npm run ci:safe` builds the new dependency tree in a staging copy of the source, a sibling named
+  // `node_modules.staging-<stamp>`, and parks the old tree as `node_modules.trash-<stamp>`. A run that
+  // is interrupted leaves the copy in place: this checkout carried a 5.3 GB one, a full copy of the
+  // source, and `npm run build` died in "Running TypeScript".
+  //
+  // The copy is not inert, and size is the smaller half. `tsconfig.json` includes `**/*.ts`, the copy
+  // contains `demo/types/pi-sdk-stubs.d.ts`, and that file's `declare module
+  // "@earendil-works/pi-coding-agent"` is an *ambient* declaration: it is program-global, so every real
+  // file in `app/` and `lib/` type checked against the demo's stubs. The report was 123 "has no exported
+  // member 'ModelRuntime'"-style errors and 141 implicit-`any` parameters, in a tree that type checks
+  // clean with the copy excluded. `exclude: ["node_modules"]` does not cover it: the entry names that
+  // directory, not a sibling of it.
+  const trees = [
+    "node_modules.staging-20261201T194004-77398",
+    "node_modules.trash-20261201T194004-77398",
+  ];
+  const matchesAnyExclude = (name) => tsconfig.exclude.some((entry) => {
+    if (!entry.includes("*")) return entry === name;
+    const pattern = entry.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*");
+    return new RegExp(`^${pattern}$`).test(name);
+  });
+  for (const name of trees) {
+    assert.ok(matchesAnyExclude(name), `tsconfig exclude must match ${name}: its source, and the demo's ` +
+      "ambient `declare module` stubs for the pi packages, would otherwise be type checked as this build's own code");
+    // The exclusion is a directory prefix, so everything under it is out: this is the exact file that
+    // produced the 264 errors.
+    assert.ok(matchesAnyExclude(name.split("/")[0]), `${name}'s directory itself is the excluded path`);
+  }
+  assert.ok(tsconfig.exclude.includes("node_modules"), "the real node_modules stays excluded");
+  assert.ok(tsconfig.exclude.includes("demo"), "and the mock harness that owns the stubs stays excluded");
+
+  // git: an ignored tree never enters `git status`, so it cannot be staged by accident and cannot
+  // reach a commit.
+  for (const name of trees) {
+    const probe = `${name}/lib/rpc-manager.ts`;
+    const listed = execFileSync("git", ["-C", repoDir, "check-ignore", "--verbose", "--", probe], { encoding: "utf8" });
+    assert.match(listed, /\.gitignore/, `${probe} must be git-ignored (the rule is the build's, not the user's to remember)`);
+  }
+
+  // And out of the standalone trace, so a packaging run never copies a second `node_modules` into a
+  // distributable payload. POSIX only, exactly like the rest of the list; the defence that holds
+  // everywhere is scripts/prepare-desktop.mjs.
+  for (const glob of ["node_modules.staging-*/**", "node_modules.trash-*/**"]) {
+    assert.ok(nextConfig.includes(`"${glob}"`), `outputFileTracingExcludes must carry ${glob}`);
+  }
 });
 
 test("the runtime-resolved modules silence webpack's warning for themselves only", () => {

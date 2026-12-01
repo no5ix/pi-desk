@@ -150,7 +150,16 @@ Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
   that: a live Node process holds no fd on a module it has already compiled and resolves its next
   `import()` against `node_modules/<pkg>` by path, and the park removes that path for the length of the
   install. The staged install plus the install fingerprint is the answer: the runtime keeps running on the
-  tree it booted from, keeps resolving it, and reports that the tree moved. A first `npm run dev` from this shell also hits the `__NEXT_PRIVATE_*` trap above.
+  tree it booted from, keeps resolving it, and reports that the tree moved. **The staging copy is a full copy
+  of the checkout (5.3 GB measured) and it is not inert.** `tsconfig.json` includes `**/*.ts`, the copy carries
+  `demo/types/pi-sdk-stubs.d.ts`, and an ambient `declare module "@earendil-works/pi-*"` is program-global, so
+  one left behind by an interrupted run makes `npm run build` type check every real `app/` and `lib/` file
+  against the demo's pi stubs: measured 123 "has no exported member 'ModelRuntime'"-style errors plus 141
+  implicit-`any` parameters, in a tree that type checks clean with the copy excluded. `exclude:
+  ["node_modules"]` does not cover it, because that entry names that directory, not a sibling of it. So
+  tsconfig excludes `node_modules.staging-*`/`node_modules.trash-*`, `.gitignore` ignores both, the standalone
+  trace excludes both, and `ci:safe` sweeps a stale copy at the start of the next run (`listStagingTrees`,
+  `sweepStagingTrees`, pinned by `scripts/next-build-config.test.mjs` and `scripts/reinstall-deps.test.mjs`). A first `npm run dev` from this shell also hits the `__NEXT_PRIVATE_*` trap above.
 - A worktree's `node_modules` can lag the lockfile (created before an SDK bump), which
   fails tests that pin newer SDK behaviour. `npm run check:deps` (the `pretest` step)
   names the mismatched packages; `npm ci` fixes it.

@@ -41,7 +41,15 @@
 //      into `node_modules`. The outage window is two `rename` syscalls instead of the length of the
 //      install, and a failed staging install never touches this checkout's `node_modules` at all.
 //      `--in-place` runs the old shape (park, then `npm ci` here, retried once after another park).
-//   5. **Sweep** the parked trees. Removal is the last step, is retried, and never fails the install.
+//   5. **Sweep** the parked trees and the staging copies an interrupted run left behind. Removal is
+//      the last step, is retried, and never fails the install. A staging copy is a full copy of the
+//      checkout - 5.3 GB measured in this one - and it is not inert while it sits there: the source
+//      wildcards in `tsconfig.json` read it, and its `demo/types/pi-sdk-stubs.d.ts` declares ambient
+//      `declare module "@earendil-works/pi-*"` stubs. An ambient module declaration is program-global,
+//      so `npm run build` type checked every real file in `app/` and `lib/` against the demo's stubs
+//      and died on 123 "has no exported member" errors plus 141 implicit-`any` ones. The copy is
+//      excluded from the build, the trace and git (tsconfig.json, next.config.ts, .gitignore); this
+//      step is the part that gives the disk back.
 //
 // At the end it says what the running runtime is now serving: the tree it booted from, the new tree,
 // and the one command that moves it (`npm run runtime:stop`). An install that rewrote the same
@@ -288,6 +296,39 @@ export function listParked({ dir, prefix = PARK_PREFIX, read = readdirSync }) {
   return names.filter((name) => name.startsWith(prefix)).sort();
 }
 
+/** Every staging copy this script left in `dir`, oldest first. */
+export function listStagingTrees({ dir, prefix = STAGING_PREFIX, read = readdirSync }) {
+  let names = [];
+  try {
+    names = read(dir);
+  } catch {
+    return [];
+  }
+  return names.filter((name) => name.startsWith(prefix)).sort();
+}
+
+/**
+ * Remove the staging copies in `dir`, retried, and never fatal.
+ *
+ * Only a run that holds the install lock may call this: it is the proof that no install is writing a
+ * staging copy right now. The copy a run is about to make carries that run's own stamp and is made
+ * after this step, so every copy found here belongs to an earlier run that stopped before its own
+ * removal - the shape `npm ci` in the staging tree leaves when it fails, and the shape a killed run
+ * leaves at any point.
+ */
+export function sweepStagingTrees({ dir, read, remove, onRetry = () => undefined }) {
+  const names = listStagingTrees({ dir, ...(read ? { read } : {}) });
+  const results = [];
+  for (const name of names) {
+    results.push(removeParked({
+      path: join(dir, name),
+      ...(remove ? { remove } : {}),
+      ...(onRetry ? { onRetry } : {}),
+    }));
+  }
+  return results;
+}
+
 /**
  * Which processes are serving this checkout, by asking the operating system.
  *
@@ -361,6 +402,9 @@ export async function reinstall(options = {}, hooks = {}) {
   const log = hooks.log ?? ((line) => process.stdout.write(`${line}\n`));
   const env = hooks.env ?? process.env;
   const report = { cwd, steps: [] };
+  // The injected directory reader, spread into every tree listing so a test can stage a checkout whose
+  // trees are only in its own record.
+  const readTrees = hooks.read ? { read: hooks.read } : {};
   const step = (name, value) => {
     report.steps.push({ name, ...value });
     return value;
@@ -382,6 +426,26 @@ export async function reinstall(options = {}, hooks = {}) {
     log(formatOptions(options));
     if (options.keepRuntimeFlag) {
       log(`note: --keep-runtime is the default now, so it does nothing. Pass --stop-runtime to stop the runtime.`);
+    }
+
+    // A staging copy from an earlier run is a full copy of this checkout (5.3 GB measured) sitting next
+    // to the real source, and nothing else ever takes it away: the run that made it stopped before its
+    // own removal. The lock above is the proof that no install is writing one right now, and this run's
+    // copy is made after this step under this run's own stamp, so everything found here is stale.
+    if (options.sweep) {
+      const stale = sweepStagingTrees({
+        dir: cwd,
+        ...readTrees,
+        ...(hooks.rm ? { remove: hooks.rm } : {}),
+        onRetry: (error, attempt) => log(`removing a staging copy from an earlier run, attempt ${String(attempt)}: ${String(error?.code ?? error)}`),
+      });
+      if (stale.length > 0) {
+        report.staleStagingTrees = stale;
+        const gone = stale.filter((entry) => entry.removed);
+        const stuck = stale.filter((entry) => !entry.removed);
+        if (gone.length > 0) log(`removed ${String(gone.length)} staging copy from an earlier run: ${gone.map((entry) => entry.path).join(", ")}`);
+        for (const entry of stuck) log(`left ${entry.path} in place (${String(entry.reason)}); delete it when nothing is using it.`);
+      }
     }
     const runtime = await stopRuntimeForCheckout({
       cwd,
@@ -448,7 +512,11 @@ export async function reinstall(options = {}, hooks = {}) {
         // `listParked` answers names; `parked` holds paths. `rmSync` with `force: true` shrugs at a path
         // that does not exist, so feeding it bare names "succeeds" and leaves the real tree in the
         // checkout forever - which is what a tree from an interrupted run used to do.
-        const leftovers = [...parked, ...listParked({ dir: cwd, ...(hooks.read ? { read: hooks.read } : {}) }).map((name) => join(cwd, name))];
+        const leftovers = [
+          ...parked,
+          ...listParked({ dir: cwd, ...readTrees }).map((name) => join(cwd, name)),
+          ...listStagingTrees({ dir: cwd, ...readTrees }).map((name) => join(cwd, name)),
+        ];
         const swept = [];
         for (const path of new Set(leftovers)) {
           const removed = removeParked({ path, ...(hooks.rm ? { remove: hooks.rm } : {}), onRetry: (error, attempt) => log(`removing ${path}, attempt ${String(attempt)}: ${String(error?.code ?? error)}`) });

@@ -2,6 +2,11 @@
 
 # dependencies
 /node_modules
+# `npm run ci:safe` builds the new tree in a staging copy and parks the old one here. Both are
+# siblings of node_modules on the same filesystem, so `rename` can land them, and both are a full
+# copy of the checkout: they are never source, and never in the type check (see tsconfig.json).
+/node_modules.staging-*/
+/node_modules.trash-*/
 /.pnp
 .pnp.*
 .yarn/*

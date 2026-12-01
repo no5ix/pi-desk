@@ -44,6 +44,8 @@
   ],
   "exclude": [
     "node_modules",
+    "node_modules.staging-*",
+    "node_modules.trash-*",
     "demo",
     "test-results",
     ".next-desktop"
