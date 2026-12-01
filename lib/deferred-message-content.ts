@@ -23,8 +23,23 @@ import { isRecord } from "./is-record.ts";
  * (lib/chat-lazy-load.ts), not a transcript.
  */
 
-/** A thinking block this long is not "small essential data": defer it. */
-export const LIVE_DEFER_MIN_THINKING_CHARS = 1_024;
+/**
+ * A thinking block this long is not "small essential data": defer it.
+ *
+ * The floor belongs to **both** projections. The preview is the first line of the
+ * block, capped at 240 characters (`getThinkingPreview`), so a block under this
+ * floor is carried whole by the preview already: deferring it shrinks a payload that
+ * does not shrink, takes the block's own text away from the card, and puts reasoning
+ * the reader can already see behind a request that can fail (a session file that has
+ * not flushed, a live row whose entry id the window dropped). The card's answer to
+ * that failure is a red "Thinking content unavailable" under text that is complete —
+ * the report this rule ends. Short reasoning stays inline; long reasoning, which the
+ * preview genuinely cuts, is what the entry route is for.
+ */
+export const DEFER_MIN_THINKING_CHARS = 1_024;
+
+/** The live path's name for the same floor, kept for its callers and tests. */
+export const LIVE_DEFER_MIN_THINKING_CHARS = DEFER_MIN_THINKING_CHARS;
 
 /** A base64 image this small stays inline — a fetch costs more than it saves. */
 export const LIVE_DEFER_MIN_IMAGE_BYTES = 64 * 1024;
@@ -111,16 +126,24 @@ export function deferToolResultBase64Images(
 }
 
 /**
- * The history projection of one entry's content: every non-empty thinking block
- * becomes a preview marked `deferred`. Exported for the tests that pin the two
- * paths against each other.
+ * The history projection of one entry's content: every thinking block long enough to
+ * be cut by the preview becomes a preview marked `deferred`. A block the preview
+ * cannot cut stays exactly as it is — its text is the whole text, and a card that
+ * shows it needs no read (`DEFER_MIN_THINKING_CHARS`). Exported for the tests that
+ * pin the two paths against each other.
  */
 export function deferThinkingBlocks<T extends { content: unknown }>(message: T): T {
   const content = message.content;
   if (!Array.isArray(content)) return message;
   let changed = false;
   const next = content.map((block) => {
-    if (isRecord(block) && block.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim() !== "") {
+    if (
+      isRecord(block)
+      && block.type === "thinking"
+      && typeof block.thinking === "string"
+      && block.thinking.trim() !== ""
+      && block.thinking.length >= DEFER_MIN_THINKING_CHARS
+    ) {
       changed = true;
       return { ...block, thinking: getThinkingPreview(block.thinking), deferred: true };
     }
@@ -157,7 +180,7 @@ export function deferLiveMessageContent(
   const { sessionId, entryId } = options;
   if (!sessionId || !entryId) return { message, deferred: empty };
 
-  const minThinkingChars = options.minThinkingChars ?? LIVE_DEFER_MIN_THINKING_CHARS;
+  const minThinkingChars = options.minThinkingChars ?? DEFER_MIN_THINKING_CHARS;
   const minImageBytes = options.minImageBytes ?? LIVE_DEFER_MIN_IMAGE_BYTES;
 
   let deferred: DeferredContentReport = { ...empty };

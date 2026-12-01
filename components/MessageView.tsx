@@ -305,9 +305,14 @@ function useDeferredThinking(options: {
 
   useEffect(() => {
     if (!enabled || !deferred || content !== null) return;
-    // A block with no session and no entry has nothing to ask for; the preview stands.
+    // A block with no session and no entry has nothing to ask for. Its preview stands
+    // and the card says nothing: "unavailable" is the news of a read that failed, and
+    // here there is no read to fail — the row names no entry (a live bubble the stream
+    // never named, an id the sliding window dropped). A red line under text the row
+    // already carries in full is the card lying about a request it never made.
     if (!sessionId || !entryId) {
-      setFailed(true);
+      setLoading(false);
+      setFailed(false);
       return;
     }
     let cancelled = false;
@@ -1324,7 +1329,7 @@ function ReasoningAnswerBlock({ block, isStreaming, cwd, onOpenFile, searchTarge
     <div className="message-reasoning-answer" data-message-text data-search-target={searchTarget || undefined}>
       <div className="message-reasoning-answer-notice">{t("chat.replyArrivedAsReasoning")}</div>
       <SafeMarkdownBody isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} artifacts>{text}</SafeMarkdownBody>
-      {block.deferred && content === null && (
+      {block.deferred && content === null && (loading || failed) && (
         <div className={failed ? "thinking-card-note is-failure" : "thinking-card-note"}>
           {loading ? t("i18n.loadingThinking") : t("i18n.thinkingUnavailable")}
         </div>
@@ -1448,7 +1453,7 @@ export function ThinkingBlock({ block, duration, sessionId, entryId, blockIndex,
       {expanded && (
         <div className="thinking-card-body">
           <div className="thinking-card-text">{content ?? block.thinking}</div>
-          {block.deferred && content === null && (
+          {block.deferred && content === null && (loading || failed) && (
             <div className={failed ? "thinking-card-note is-failure" : "thinking-card-note"}>
               {loading ? t("i18n.loadingThinking") : t("i18n.thinkingUnavailable")}
             </div>

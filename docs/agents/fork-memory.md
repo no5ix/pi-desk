@@ -132,6 +132,21 @@ projected to a preview plus a URL, and the card that wants the rest fetches it.
 `lib/deferred-message-content.ts` is that projection with a session id and an
 entry id attached, and both paths call it.
 
+One floor covers both paths (`DEFER_MIN_THINKING_CHARS`, and the live path's
+`LIVE_DEFER_MIN_THINKING_CHARS` is the same number): a thinking block is deferred
+only when the preview really cuts it. The preview is the block's first line capped
+at 240 characters (`getThinkingPreview`), so a block under the floor is carried
+whole by the preview already — deferring it shrank a payload that does not shrink,
+took text the reader can already see away from the card, and put it behind a request
+that can fail. The everyday symptom was a thinking card printing **"Thinking content
+unavailable"** in red under reasoning that was complete on the screen. Long
+reasoning, which the preview genuinely cuts, is what the entry route is for
+(`lib/deferred-message-content.test.mjs`, `lib/session-reader.test.mjs`).
+
+A row whose `entryIds` slot is `""` asks for nothing and says nothing, which is what
+the bullet below has always promised: the muted line is the news of a read that
+failed, and a row with no entry to name has no read to fail.
+
 The entry id is the whole problem, and the reason the mechanism is where it is:
 
 - The stream gates `message_end` for **one microtask**. That is when the SDK has
