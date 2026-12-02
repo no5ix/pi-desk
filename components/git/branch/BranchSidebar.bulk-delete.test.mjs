@@ -1,16 +1,18 @@
 // Deleting a dozen finished branches is a dozen row menus.
 //
-// Asked for: a delete plate in front of the branch search's `+`; press it and the plate
-// becomes a check mark while every branch row grows a checkbox in front of its branch icon,
-// so many branches are picked at once; press the check mark and the picked rows are deleted
-// — the plate turns into the spinning arrow and answers nothing while git has the batch, and
-// when the last call answers the plate is the bin again and the picking list is closed. And
+// Asked for: a delete plate in front of the branch search's `+`; press it and every branch
+// row grows a checkbox in front of its branch icon, so many branches are picked at once. The
+// plate stays the bin (press it again, or Escape, to leave the list); the batch's own presses
+// live in the strip under the field — the check mark deletes the picked rows, the cross
+// cancels — and the plate turns into the spinning arrow and answers nothing while git has the
+// batch. When the last call answers, the picking list is closed and the plate is the bin
+// again. And
 // the Git view's bottom status row says what is happening the whole way: which branch git is
 // deleting, how far the batch has come, and what git refused.
 //
 // Asserted on the source, the sheet, and the three locale packs, as the panel's other fixes
 // are: what is cheap to prove here is the **shape** — the order of the two presses, the
-// plate's three faces, the rows that are not in the list, and the fact that no press runs
+// plate's faces, the rows that are not in the list, and the fact that no press runs
 // without the status row naming it.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -73,16 +75,20 @@ test("the delete plate sits **in front of** the `add branch` +", () => {
   assert.match(actions, /danger=\{!bulkMode\}/, "the bin wears the destructive ink, as the task card's Stop does");
 });
 
-test("one plate, three faces: bin, check mark, spinning arrow", () => {
-  assert.match(actions, /\{bulkRunning \? <BulkDeleteSpinIcon \/> : bulkMode \? <CheckIcon \/> : <TrashIcon \/>/,
-    "the plate is the bin at rest, the check mark while picking, the turned arrow while git has the batch");
-  assert.match(actions, /active=\{bulkMode\}/, "the check mark is lit: the row's state is the list's state");
+test("one plate, two faces: the bin and the spinning arrow", () => {
+  assert.match(actions, /\{bulkRunning \? <BulkDeleteSpinIcon \/> : <TrashIcon \/>/,
+    "the plate is the bin at rest and the turned arrow while git has the batch: it never becomes the check mark");
+  assert.doesNotMatch(actions, /bulkMode \? <CheckIcon \/>/,
+    "the delete's check mark lives in the strip, not on the plate");
+  assert.match(actions, /active=\{bulkMode\}/, "the bin is lit while picking: the row's state is the list's state");
+  assert.match(actions, /onClick=\{\(\) => \{\n\s*if \(bulkMode\) \{\n\s*leaveBulkDelete\(\);\n\s*return;\n\s*\}\n\s*setBulkMode\(true\);\n\s*\}\}/,
+    "the plate's second press leaves the list, and deletes nothing");
 
-  // The press that deletes cannot answer while the batch runs, and cannot answer with
-  // nothing picked: a disabled plate that stays the check mark says "waiting for a pick",
-  // and a plate that turns says "git has it".
-  assert.match(actions, /disabled=\{bulkRunning \|\| \(bulkMode \? bulkPlan\.length === 0 : Boolean\(busy\)\)\}/,
-    "disabled while running, and while nothing is picked");
+  // The batch's strip carries the press that deletes: it cannot answer while the batch runs,
+  // and cannot answer with nothing picked. The plate is the list's opener, so it goes quiet
+  // only while git has the batch — leaving the picking list is always allowed.
+  assert.match(actions, /disabled=\{bulkRunning \|\| \(!bulkMode && Boolean\(busy\)\)\}/,
+    "the plate answers while picking, and goes quiet only while git has the batch");
 
   // After the last git call the plate is the bin again, enabled, and the picking list is
   // closed — a picked set kept past a finished delete is a set of names that no longer exist.
@@ -99,8 +105,8 @@ test("one plate, three faces: bin, check mark, spinning arrow", () => {
 });
 
 test("the plate leaves the picking list without a destructive press", () => {
-  // Escape is the only way out that is not the check mark, and a reader who opened the bin
-  // by accident must be able to leave without pressing a delete.
+  // Escape and the plate's own second press (and the strip's cross) are the ways out that are
+  // not a delete: a reader who opened the bin by accident must be able to leave.
   const root = slice(sidebar, 'className={`git-branch-sidebar', "The header *is* the search", "the tree's root");
   assert.match(root, /if \(event\.key === "Escape" && bulkMode\) \{[\s\S]*leaveBulkDelete\(\);/, "Escape leaves");
   assert.match(sidebar, /const leaveBulkDelete = \(\) => \{\n\s*setBulkMode\(false\);\n\s*setBulkChecked\(new Set\(\)\);/,
@@ -312,6 +318,7 @@ test("the words are written in all three languages, with the same holes", () => 
     "git.bulkDeleteForce",
     "git.bulkDeleteForceTitle",
     "git.bulkDeleteCancel",
+    "git.bulkDeleteExit",
     "git.branchDeleteRemote",
     "git.op.deleteRemoteBranch",
   ];

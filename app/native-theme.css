@@ -18673,7 +18673,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    tree's muted micro type, the column's 8px lead — and carries **no** rule of its own: the
    branches head deliberately paints no line under the search field, and a strip that drew one
    would stack a seam above the tree's own section plates. `flex-wrap` because a long
-   translation of "Force delete" in a dragged-narrow column must wrap under the count, never
+   translation of the switch's word in a dragged-narrow column must wrap under the count, never
    push the count out of the column. */
 .git-bulk-strip {
   display: flex;

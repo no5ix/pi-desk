@@ -991,36 +991,36 @@ export function BranchSidebar({
           onChange={(event) => setFilter(event.target.value)}
         />
         <div className="git-search-row-actions">
-          {/* The bulk delete leads the row's presses (2026-08, by request). One plate, three
-              faces: the **bin** opens the picking list, the **check mark** is the press that
-              deletes what was picked, and while git has the batch the plate carries the turned
-              arrow and answers nothing. When the last call answers the plate is the bin again
-              and the picking list is closed, so the next press is asked for, never inherited.
-              The bin wears the destructive ink (`is-danger`, the task card's Stop rule) because
-              a plate that removes things must not read like the `+` beside it. */}
+          {/* The bulk delete leads the row's presses (2026-08, by request). One plate, two
+              faces: the **bin** opens the picking list and presses again to leave it, and while
+              git has the batch the plate carries the turned arrow and answers nothing. The
+              plate is **not** the delete: a glyph that changed what it was the moment it was
+              pressed read as a different control, and 2026-08 moved the batch's own presses to
+              the strip under the field, beside the count and the force switch. The bin wears
+              the destructive ink (`is-danger`, the task card's Stop rule) while the list is
+              closed and lifts to the accent while it is open, because a plate that removes
+              things must not read like the `+` beside it. */}
           <GitIconButton
             label={
               bulkRunning
                 ? t("git.bulkDeleteRunning", { done: bulkProgress?.done ?? 0, total: bulkProgress?.total ?? 0 })
                 : bulkMode
-                  ? bulkPlan.length > 0
-                    ? t("git.bulkDeleteConfirm", { count: bulkPlan.length })
-                    : t("git.bulkDeleteNone")
+                  ? t("git.bulkDeleteExit")
                   : t("git.bulkDeleteStart")
             }
             title={bulkMode && !bulkRunning ? t("git.bulkDeleteModeTitle") : undefined}
             danger={!bulkMode}
             active={bulkMode}
-            disabled={bulkRunning || (bulkMode ? bulkPlan.length === 0 : Boolean(busy))}
+            disabled={bulkRunning || (!bulkMode && Boolean(busy))}
             onClick={() => {
               if (bulkMode) {
-                void runBulkDelete();
+                leaveBulkDelete();
                 return;
               }
               setBulkMode(true);
             }}
           >
-            {bulkRunning ? <BulkDeleteSpinIcon /> : bulkMode ? <CheckIcon /> : <TrashIcon />}
+            {bulkRunning ? <BulkDeleteSpinIcon /> : <TrashIcon />}
           </GitIconButton>
           <GitIconButton
             label={t("git.branchNew")}
@@ -1576,9 +1576,10 @@ function PlusIcon() {
   );
 }
 
-/* The bulk delete's three faces, in the row's own 13px glyph box (the `+`'s and the
-   fold's): the bin is the press that opens the picking list, the check mark is the press
-   that deletes the picked rows, and the turned arrow is the batch git has in hand. Named
+/* The bulk delete's two faces on the plate, in the row's own 13px glyph box (the `+`'s and
+   the fold's): the bin is the press that opens the picking list (and leaves it), and the
+   turned arrow is the batch git has in hand. The check mark that deletes lives in the strip
+   under the field, not on the plate. Named
    `BulkDeleteSpinIcon`, and not after the panel's shared refresh glyph: the branches
    header carries **no** read-again button of its own (`panel-reports-2.test.mjs`), and a
    glyph that spins here is the delete's progress, not a way to fetch. */
