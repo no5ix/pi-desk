@@ -253,13 +253,13 @@ export { getTopbarBoundary, getUpwardMenuMaxHeight };
 /**
  * The prompt's lines that raise the composer's corner (the way into the tall editor).
  *
- * The rule the user set: **more than three** lines. The corner is an affordance for a
- * prompt that needs a page to write in, and it takes the card's upper-right, so a
- * sentence of a line, two or three is a resting card — the corner arrives past the
- * third line and leaves with it (it stays while the card is open as the editor, because
- * the corner is the only way back).
+ * The rule the user set: **more than one** line. A prompt that has already taken a second
+ * line is a prompt that wants more room to write in, so the second line — typed or wrapped —
+ * raises the corner, and the card's upper-right stays empty only over a single line. It
+ * leaves with that line (it stays while the card is open as the editor, because the corner
+ * is the only way back).
  */
-export const COMPOSER_CORNER_MIN_LINES = 3;
+export const COMPOSER_CORNER_MIN_LINES = 1;
 
 export function cycleListIndex(index: number, length: number, delta: number): number {
   if (length <= 0) return 0;
@@ -3137,7 +3137,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           >
           {/* The corner is the way into the tall editor, and the way back. It is not part
               of the resting card: a short prompt is a one-row card and needs no affordance
-              above it. It arrives with the line past three (`COMPOSER_CORNER_MIN_LINES`) —
+              above it. It arrives with the second line (`COMPOSER_CORNER_MIN_LINES = 1`) —
               typed or wrapped, both measured (lib/composer-textarea-height.ts) — in the
               card's upper-RIGHT, on Send's vertical line and at the same distance from the
               card's top edge as from its right edge, and it leaves with the line. Only the

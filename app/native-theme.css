@@ -16995,7 +16995,7 @@ button.custom-message-header {
    A long prompt is written in an editor, not in a box that stops at 200px and scrolls
    (components/ChatInput.tsx grows the textarea to `min(scrollHeight, 200px)`). The corner
    is not part of the resting card: a one-line prompt is a one-row card, and the corner
-   arrives with the line past three (components/ChatInput.tsx measures the lines), in the
+   arrives with the second line (components/ChatInput.tsx measures the lines), in the
    card's UPPER-RIGHT, above Send that sits at the row's bottom edge. The same mark turned
    around is the way back (components/ComposerExpandIcon.tsx), and it stays while the card is
    open as the editor. The card's own geometry is untouched by this: Send keeps the

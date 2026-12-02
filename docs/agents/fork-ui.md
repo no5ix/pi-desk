@@ -176,9 +176,10 @@ back" the moment the keyboard arrived (the phone's report). `clamp` (not a bare 
 keeps the floor under the ceiling on a short shell, where CSS would apply min after max and the
 card would stand over the keyboard. The same mark turned 180°
 is the way back, and Escape in the field is the keyboard's way back — only while nothing is
-streaming, so a running agent keeps its Stop. The corner arrives with the line **past three** (`COMPOSER_CORNER_MIN_LINES = 3`, exported from
-`components/ChatInput.tsx`; the ask: the icon should only show for a prompt that needs a
-page to write in, not for a sentence of a line, two or three) — typed or wrapped — and leaves with
+streaming, so a running agent keeps its Stop. The corner arrives with the **second line** (`COMPOSER_CORNER_MIN_LINES = 1`, exported from
+`components/ChatInput.tsx`; the ask: once the prompt is more than one line the expansion button
+shows up — a prompt that has already taken a second line is a prompt that wants the taller editor,
+and only a single line is a resting card with no mark above it) — typed or wrapped — and leaves with
 it, on the same threshold that opened it (`wasCornerRef` folds a card the corner had opened).
 The count comes from `measureComposerTextLines` with the box released, and it subtracts the
 element's own computed vertical padding from the measured `scrollHeight` before dividing by the

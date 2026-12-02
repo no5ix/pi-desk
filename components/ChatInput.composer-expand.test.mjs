@@ -3,8 +3,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 
 // The composer's corner: the way into the tall editor, and the same mark turned around is
-// the way back. It is NOT part of the resting card — a short prompt is a one-row card with no
-// affordance above it — so it arrives with the line past three (`COMPOSER_CORNER_MIN_LINES`,
+// the way back. It is NOT part of the resting card — a one-line prompt is a one-row card with no
+// affordance above it — so it arrives with the second line (`COMPOSER_CORNER_MIN_LINES = 1`,
 // typed or wrapped, both measured) and leaves with it.
 //
 // The mark is a corner of the card, and the two rules that place it are pinned: it sits on
@@ -55,8 +55,8 @@ test("the corner exists, and it is drawn only when there is a second line", () =
   assert.ok(/<ComposerExpandIcon expanded=\{expanded\} \/>/.test(markup), "one glyph, turned by the state");
   // The resting card is a one-row card: a corner above a one-line prompt is a glyph for a
   // gesture that does nothing, and it pushed the text into a gutter it did not need.
-  assert.ok(/const COMPOSER_CORNER_MIN_LINES = 3;/.test(chatInput),
-    "the corner's threshold is one exported number: more than three lines, the rule the user set, not a magic value in three places");
+  assert.ok(/const COMPOSER_CORNER_MIN_LINES = 1;/.test(chatInput),
+    "the corner's threshold is one exported number: **more than one line**, the rule the user set, not a magic value in three places");
   assert.ok(/const cornerVisible = !compact && Boolean\(onExpandedChange\)\n\s*&& \(expanded \|\| textLines > COMPOSER_CORNER_MIN_LINES\);/.test(chatInput),
     "compact (the quote box) has no corner, no host means no corner, and the corner needs the editor open OR a prompt past one line");
   assert.ok(/const \[textLines, setTextLines\] = useState\(1\);/.test(chatInput),
@@ -136,8 +136,8 @@ test("a prompt that shrinks back to one line folds the card again", () => {
   assert.ok(/if \(wasCornerRef\.current && expanded && onExpandedChange\) onExpandedChange\(false\);/.test(body),
     "and a prompt that falls back to the threshold folds the editor, so opening the editor on an empty box (to write a long prompt in) is kept");
   assert.ok(/wasCornerRef\.current = false;/.test(body), "and the memory is cleared, so one fold per gesture");
-  assert.ok(!/textLines > 1\b/.test(chatInput),
-    "no one-line threshold left behind: the corner's rule is one number, so a card of two or three lines stays a resting card");
+  assert.ok(!/textLines > \d/.test(chatInput.replace(/const stacked = !compact && \(expanded \|\| textLines > 1\);/, "")),
+    "the corner's threshold is the one exported number: the composer's only literal line count is its own stacked rule, so the corner and the fold cannot drift apart");
 });
 
 test("the corner sits in the card's upper-RIGHT, on Send's line, and only the first line stops short of it", () => {

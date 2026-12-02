@@ -79,7 +79,7 @@ const FALLBACK_LINE_RATIO = 1.4;
  * measures its height.
  *
  * The card is one row while the prompt fits on a line, and the text takes its own row (and
- * the composer's expand corner arrives with the line past three) once it wraps
+ * the composer's expand corner arrives with) once it wraps
  * (components/ChatInput.tsx). Counting `\n` is not enough — a long sentence *wraps*, and a
  * wrapped sentence must raise the corner just like a typed newline. So the answer comes from
  * the box: the element is released from every height bound it carries — the inline height
