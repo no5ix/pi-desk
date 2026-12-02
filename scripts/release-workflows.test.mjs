@@ -82,11 +82,14 @@ test("no test file is left out of npm test", async () => {
     .split("\n")
     .filter(Boolean);
 
-  const covered = tracked.filter((file) => /^(app|lib|scripts|components|hooks|relay|relay-shell|public)\//.test(file));
+  // `runtime/` is in the list because the runtime process has its own tests (`runtime/*.test.mjs`,
+  // spawned as real processes) and `npm test`'s globs cover them; a directory missing here is how a
+  // new test suite silently stops running.
+  const covered = tracked.filter((file) => /^(app|lib|runtime|scripts|components|hooks|relay|relay-shell|public)\//.test(file));
   assert.deepEqual(
     tracked.filter((file) => !covered.includes(file)),
     [],
-    "a .test.mjs file lives outside app/, lib/, scripts/, components/, hooks/, relay/, relay-shell/ and public/ — extend npm test",
+    "a .test.mjs file lives outside app/, lib/, runtime/, scripts/, components/, hooks/, relay/, relay-shell/ and public/ — extend npm test",
   );
 });
 
