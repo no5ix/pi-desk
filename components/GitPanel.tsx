@@ -145,6 +145,20 @@ const SPLIT_STORAGE_KEY = "pi-git-split";
 const SPLIT_MIN = 208;
 const SPLIT_MAX = 420;
 
+/*
+ * How long the branches tree wears the `Locate` mark: **one second**, the log's own
+ * `LOCATE_MARK_MS` (`git/log/LogPanel.tsx`) — the two directions of the same gesture
+ * last the same time.
+ *
+ * The mark is the news that *this* is the row the press asked for, not a state the tree
+ * settles into. Kept, it reads as a selection the reader never made: a commit row's
+ * `Locate … on Branches Panel` leaves the branch's name bold under the reader's cursor
+ * minutes later, and the branch row's own `Locate` marks a branch the commits panel has
+ * since scrolled away from. The CSS flash (`.git-branch-row.is-located`, 1000ms) is the
+ * same second, so the row fades back to the list it was as the class comes off.
+ */
+const LOCATE_REF_MARK_MS = 1000;
+
 export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange, onRepositoryChanged }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
@@ -231,9 +245,10 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    * The reverse `Locate`: a commit row's `Locate … on Branches Panel`.
    *
    * The log names the ref, the branches tree owns its folds, its sections and its scroll,
-   * so the panel is the wire in this direction too. The row wears the same `Locate` mark,
-   * because the news is the same: this is the ref the commits list is sitting on. On the
-   * phone the pages are tabs, so the press is also the request to look at the tree.
+   * so the panel is the wire in this direction too. The row gets the same one-second
+   * `Locate` flash, because the news is the same: this is the ref the press pointed at, and
+   * the tree keeps no mark once the reader has seen it. On the phone the pages are tabs, so
+   * the press is also the request to look at the tree.
    */
   const [branchRevealRequest, setBranchRevealRequest] = useState<GitBranchRevealRequest | null>(null);
   const branchRevealStampRef = useRef(0);
@@ -247,6 +262,15 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const handleBranchRevealHandled = useCallback((stamp: number) => {
     setBranchRevealRequest((request) => (request && request.stamp <= stamp ? null : request));
   }, []);
+  // The mark is one second of news, then the tree is untouched. Both directions land here:
+  // the branch row's `Locate` and the commit row's `Locate … on Branches Panel` set the same
+  // state, so neither leaves a row marked after the press that marked it. The timer is the
+  // mark's own, so a second press restarts the second and an unmounted panel clears nothing.
+  useEffect(() => {
+    if (!locatedRef) return;
+    const timer = setTimeout(() => setLocatedRef(null), LOCATE_REF_MARK_MS);
+    return () => clearTimeout(timer);
+  }, [locatedRef]);
   const [dialog, setDialog] = useState<
     | null
     | { kind: "blame"; filePath: string }

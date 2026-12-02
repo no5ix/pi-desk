@@ -18764,13 +18764,26 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
-/* The tree's own mark for the same ref: the row the panel is reading, in ink and
- * weight only. A plate behind a branch row read as a selection the reader never
- * made — the branch tree keeps its rows flat, and `Locate` moves the commits panel,
- * not the tree's selection. */
-.git-branch-row.is-located .sidebar-project-context-menu-branch-name {
-  color: var(--text);
-  font-weight: 600;
+/* The tree's own mark for the same ref: the name gets **one flash of background** and
+ * nothing else — no ink, no weight, and no plate behind the row. A plate read as a
+ * selection the reader never made, and bold ink kept the news long after the press was
+ * spent: the branch tree keeps its rows flat, and `Locate` moves the commits panel, not
+ * the tree's selection. The flash lasts the mark's second (`LOCATE_REF_MARK_MS` in
+ * `components/GitPanel.tsx` clears the mark on the same timer), so when it ends the tree
+ * is exactly the list it was before the press.
+ *
+ * The plate is the name's own inner span, not the name's box: the box is the row's
+ * flexible part (`flex: 1 1 auto`) and fills the row, so a background on it is the
+ * row-wide plate this note starts with. The inline span hugs the glyphs, and its padding
+ * is paid back with an equal negative margin, so the flash costs the row no pixel. */
+.git-branch-locate-plate {
+  padding: 1px 3px;
+  margin: -1px -3px;
+  border-radius: 3px;
+}
+
+.git-branch-row.is-located .git-branch-locate-plate {
+  animation: git-branch-locate-flash 1000ms ease-out 1;
 }
 
 /* A jump that found no row says which ref it looked for, in the list's own voice. */
@@ -18790,9 +18803,27 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   }
 }
 
+/* The tree's flash ends where it began — transparent — so the row keeps no mark once
+ * the second is up. The log's mark keeps its plate, because its row is the one the list
+ * is sitting on; the tree owns no such position. */
+@keyframes git-branch-locate-flash {
+  from {
+    background: color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+
+  to {
+    background: transparent;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .git-log-row.is-located {
     animation: none;
+  }
+
+  .git-branch-row.is-located .git-branch-locate-plate {
+    animation: none;
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
   }
 }
 

@@ -67,9 +67,10 @@ interface Props {
   selected: GitRefIdentity | null;
   onSelect: (ref: GitRefIdentity | null) => void;
   /**
-   * The ref the commits panel jumped to (`Locate`). The row wears the mark, so the
-   * tree shows which branch the graph above is sitting on; it is not the log's
-   * filter, and picking it as one stays a separate gesture.
+   * The ref the commits panel jumped to (`Locate`). The row's name flashes its own
+   * background for the mark's one second, so the tree says which branch the graph above
+   * landed on; it is not the log's filter and never the tree's selection, and once the
+   * second is up the row is exactly what it was before the press.
    */
   located?: GitRefIdentity | null;
   /**
@@ -82,7 +83,7 @@ interface Props {
    * A commit row's `Locate … on Branches Panel` — the reverse of this tree's `Locate`.
    *
    * The press opens the folders down to that ref's row (and the section it lives in),
-   * centres the row in the tree, and the row wears the `Locate` mark. The tree owns its
+   * centres the row in the tree, and flashes its name once. The tree owns its
    * folds, its sections, its search and its scroll, so the log hands over the ref and
    * nothing else.
    */
@@ -186,7 +187,7 @@ export function BranchSidebar({
   const isFavorite = (type: string, name: string) => (favorites[type] ?? []).includes(name);
   const query = filter.trim();
 
-  /** The row the commits panel is sitting on — the `Locate` mark, not the filter. */
+  /** The row the commits panel landed on — the one-second `Locate` flash, not the filter. */
   const isLocated = (type: "local" | "remote", name: string) => located?.type === type && located.name === name;
 
   // `getBranches` answers the local branches *and* the remote-tracking ones, so the
@@ -837,7 +838,7 @@ export function BranchSidebar({
                 }}
               >
                 <span className="git-branch-mark"><TagIcon /></span>
-                <span className="sidebar-project-context-menu-branch-name">{tag.name}</span>
+                <span className="sidebar-project-context-menu-branch-name"><span className="git-branch-locate-plate">{tag.name}</span></span>
                 {isFavorite("tag", tag.name) ? <span className="git-branch-star is-on" aria-hidden="true">★</span> : null}
                 <GitRowMenuButton
                   label={t("git.rowMenu")}
@@ -963,7 +964,7 @@ function BranchRowView({
    *  short name and not under `origin/…`. */
   rowKey: string;
   selected: boolean;
-  /** The ref the commits panel is sitting on (the `Locate` mark). */
+  /** The ref the commits panel landed on (the `Locate` flash, kept for its one second). */
   located: boolean;
   favorite: boolean;
   busy: boolean;
@@ -1002,7 +1003,7 @@ function BranchRowView({
       <span className="sidebar-project-context-menu-branch-mark">
         {info.isCurrent ? <BranchIcon /> : inOtherWorktree ? <WorktreeIcon /> : <BranchIcon />}
       </span>
-      <span className="sidebar-project-context-menu-branch-name">{label}</span>
+      <span className="sidebar-project-context-menu-branch-name"><span className="git-branch-locate-plate">{label}</span></span>
       {row.remote ? <span className="git-branch-tag">{t("sidebar.remoteBranchTag")}</span> : null}
       {info.isCurrent ? <span className="git-branch-current-mark">•</span> : null}
       {info.ahead || info.behind ? (
