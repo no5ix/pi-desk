@@ -561,6 +561,32 @@ one shared model. The rules:
   history**, which is the trade the bound buys and the probe says out loud. The LRU clock is
   a monotonic counter, not `Date.now()` — a fast tab switch happens inside one millisecond
   and a clock that ties evicts the document that was just shown.
+- **the parked words have their own budget, and a duplicate is never parked at all.**
+  The count bound bounds Monaco documents, and says nothing about the text the parking lot
+  keeps for the documents whose models were given back: 24 parked copies of a 2 MB generated
+  file is 48 MB the page shows nowhere. So `MAX_PARKED_BYTES = 8 MB` bounds the words,
+  `entry.parkedBytes` and `registry.parkedBytes` account them (2 bytes per character, a
+  deliberate over-estimate against V8's one-byte Latin-1 strings), and
+  `enforceParkedBudget()` hands copies back least-recently-shown first. The rule that makes
+  that safe is `reportEditorDocumentText(key, { dirty, shellHoldsText, diskBacked })`, which
+  `AppShell` answers for every editor tab from the tab record: `tab.draft` **is** the
+  document's unsaved buffer, and a tab with a path the disk can read back owns its clean
+  words. A document whose latest text lives in the tab record or on disk is therefore parked
+  as a name and a language (`duplicateParks` counts those parks), which is the ordinary case
+  — a day of reading files costs **zero** parked text, measured by
+  `e2e/editor-model-lifecycle.mjs` — and a report that a document went clean frees its
+  parked bytes at once, so saving a file is what makes it free. Everything the shell has not
+  accounted for (a scratch buffer with no path, a document no shell reported, an entry opened
+  before the report) is an **original**: its words are kept, and the budget's overflow is
+  published as `parkedProtectedBytes` rather than paid for with the reader's work. A report
+  for a key the registry does not hold is kept in `registry.reported` (bounded,
+  `MAX_REPORTED_SOURCES`) and adopted by the entry when it is born, because a tab is reported
+  long before its editor ever mounts — dropping that report would put a copy of every
+  ordinary file back in the parking lot. Reopening a document parked **with** words takes
+  them (they are the newest the reader left); one parked **without** them takes the caller's
+  `source.value`, which is the shell's fresh answer — the newest copy, never an old snapshot.
+  `lib/editor/model-registry.test.mjs` pins all of it, including that the budget is never met
+  by emptying a document whose words are the only copy.
 - **the editor is born on its temporary model, on purpose.** Handing the registry's model
   to `monaco.editor.create({ model })` looks strictly better (no copy of the file made and
   thrown away in the first paint) and it **breaks the document's chosen indentation**:
@@ -585,6 +611,22 @@ does not cancel its read), a forced refresh still forces, and the prefetch concu
 is unchanged. `lib/file-listing-cache.test.mjs` pins the capacity, the LRU order, the
 expired sweep, the in-flight case, and that a long exploration leaves the size flat.
 
+**A directory is not a unit of memory, so the cache counts bytes beside the count.**
+`MAX_CACHED_LISTING_BYTES = 4 MB` and `estimateListingBytes(entries)` — a structural walk
+(names × 2, ~96 B per entry object, slots, a 25 000-node cap that makes the estimate a
+floor and survives a cycle), taken once per publish, never in a render. `take()` and `put()`
+are the only ways an entry moves, so the accounting is right on replacement (a forced
+refresh of a folder that grew counts the new listing, not the sum of both), invalidation,
+expiry, eviction and `clear()`. `prune()` drops the expired listings first and then the
+least recently needed **until both bounds are satisfied**, at every publish. One folder
+bigger than the whole budget is **returned to the caller and not kept** (`stats().oversized`
+counts the refusal): the reader sees their `dist/`, the cache declines to become the page's
+memory, and a second visit asks again — an oversized folder is not cached, not poisoned.
+Prefetches go through the same publish path, so a prefetch of fat folders evicts the folders
+this tab needed least, exactly like a reader walking the tree. `size()` reports
+`{cached, inflight, max, cachedBytes, maxBytes}`; the probe reads it from
+`__piFileListingCache`.
+
 **What was measured and deliberately not changed: the Git panel.** Its keep-mounted views
 were read end to end. The default panel (log list, changed files, branch tree, one commit
 diff) is **hundreds of KB**, not tens of megabytes: the commit log is virtualised and paints
@@ -595,6 +637,43 @@ branch/tag tree, a cap on retained commit records, and not rendering a hidden co
 lines while keeping its patch string — each one a feature-shaped change to a view the
 reader uses, for a few megabytes on the biggest repositories. This branch leaves them
 alone; the numbers are here so the next person does not re-measure them.
+
+The second pass over the panel (2026-07, the parked-text/cache round) confirmed the half
+that the first pass could not see, and it is the half that made lazy-mounting unnecessary:
+**a hidden Git view runs no work at all.** Every read is gated on `GitPanelActiveContext`
+(`useGitQuery` with `enabled: active`, `useGitEvents` with `enabled: active`), so a hidden
+panel fetches nothing, subscribes to nothing that a visible one does not, and keeps nothing
+warm — the 30 s auto-refresh, the events stream, the repository list and the deferred
+project list all stop. The file-history view is the **same** virtualized log list over
+`getLog({ maxCount ≤ 500, file })`, so it costs no rows while hidden either, and its scroll
+offset is remembered per target (`rememberLogScroll`) precisely so a view that unmounts
+comes back where the reader left it. The remaining cost of a hidden panel is the DOM the
+first pass measured. Lazy-mounting those bodies was therefore **not** implemented: the
+state worth keeping (filters, selected branch, selected commit, expanded folders) lives in
+the panel root and in module memory, and unmounting a body the panel can rebuild buys
+hundreds of kilobytes of DOM in exchange for the reveal/locate effects that the panel's
+comments say only work on a visible pane. `e2e/workspace-memory.mjs` steps 13a-c sample the
+panel opened, the log read, and the panel hidden, so the DOM cost of keeping it mounted is
+a row in the probe rather than a rumour.
+
+**The conversation's retention policy was verified, not redesigned.** The loaded window
+trims by count (`trimLoadedWindow`) and then by payload (`trimLoadedWindowByBytes`) in one
+effect in `hooks/useAgentSession.ts`, and the two rules use the same floors: the rendered
+window plus slack, the protected rows (an anchor the viewport is re-attaching to, a search
+target) as the eviction's stop line, and the fetch watermark, so the byte budget can neither
+empty the page the reader stands on nor make "load earlier" re-ask a page it already has.
+The payload estimator is memoized per message object (`createMessageBytesEstimator`, a
+`WeakMap`), so streaming does not re-walk a 600-row window's contents — the per-effect cost
+is 600 map lookups and a sum. Deferred content releases on collapse
+(`shouldReleaseOnCollapse`), the caches answer to the page's own pressure
+(`registerContentCache` / `announceContentPressure`), a failed thinking read deletes its key
+so the next expand asks again, and a successful one re-accounts its bytes at 2 bytes per
+character, the figure every other budget in the chat uses (counting characters claimed half
+of what the cache held). The thinking cache is deliberately global and bounded (100 entries,
+4 MB, pressure-cleared): a session switch costs a refetch, and the bound is what keeps the
+previous conversation's reasoning from growing without limit. `lib/content-retention.test.mjs`
+is the retention layer's own unit test (entries, bytes, replacement counted once, an entry
+bigger than the budget not kept, LRU on read, the pressure report's numbers).
 
 ## Measuring the page: what was ruled out, with numbers
 
