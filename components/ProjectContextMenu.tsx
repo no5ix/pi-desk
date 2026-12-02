@@ -206,10 +206,16 @@ export function filterBranchRows<T extends { name: string }>(rows: T[], query: s
   return rows.filter((row) => row.name.toLowerCase().includes(needle));
 }
 
-/** A pending worktree removal; `force` once git said it needs --force. */
+/** A pending worktree removal; `force` once git said it needs --force.
+ *
+ *  `branch` is the branch the asked-for checkout stands on, carried from the row that
+ *  asked. The composer's branch picker removes the pair (the checkout and the branch
+ *  under it) because the reader pointed at one row and one row is one thing; a caller
+ *  that only takes the checkout (the Worktrees page) asks with no branch and git keeps it. */
 export interface WorktreeRemoval {
   path: string;
   force: boolean;
+  branch?: string | null;
 }
 
 type Translate = (key: string, params?: TranslationParams) => string;
@@ -316,6 +322,36 @@ export async function removeProjectWorktree(projectRoot: string, path: string, f
   }
   if (data.dirty && !force) return { outcome: "needs-force", trashError: null, pruneError: null };
   throw new Error(data.error ?? `HTTP ${res.status}`);
+}
+
+/**
+ * Deletes one local branch (`git branch -d`, and `-D` when `force`).
+ *
+ * This is the half of a branch row's removal that `git worktree remove` cannot do: the
+ * worktree command deregisters the checkout and leaves the name it was on, so a row that
+ * was asked to go stays in the list with a plain branch glyph. The Git panel's bulk delete
+ * already treats the checkout and its branch as one thing; the branch picker does the same.
+ *
+ * `force` is git's flag, not the app's licence: the row's question-mark press is the force,
+ * so an unmerged branch is refused (`-d`), the sentence is shown, and the branch stays.
+ * The route answers `{ ok: false, error: { code, message } }`, so the message is pulled out
+ * of that object rather than stringified whole.
+ */
+export async function deleteProjectBranch(projectRoot: string, branch: string, force: boolean): Promise<void> {
+  const res = await fetch("/api/git/execute", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd: projectRoot, command: "deleteBranch", params: { branch, force } }),
+  });
+  if (res.ok) return;
+  const data = await res.json().catch(() => ({})) as { error?: unknown };
+  const failure = data.error;
+  const sentence = typeof failure === "string"
+    ? failure
+    : failure && typeof failure === "object" && typeof (failure as { message?: unknown }).message === "string"
+      ? (failure as { message: string }).message
+      : null;
+  throw new Error(sentence ?? `HTTP ${res.status}`);
 }
 
 /** The checkout a project's menu treats as current: the selected worktree, else the main one. */
@@ -476,7 +512,7 @@ interface ProjectContextMenuProps {
   worktreeBaseBranch?: string | null;
   onFetch?: () => void;
   onSelectWorktree?: (path: string) => void;
-  onRequestRemove?: (path: string) => void;
+  onRequestRemove?: (path: string, branch: string | null) => void;
   onConfirmRemove?: (removal: WorktreeRemoval) => void;
   onNewBranchChange?: (value: string) => void;
   onCreateWorktree?: () => void;
@@ -729,10 +765,19 @@ export function ProjectContextMenuPanel({
    *  4. the disc works, switched off, while git removes the checkout, its folder goes to
    *     the system Trash and git prunes the record — then the lists are re-read.
    *
+   *  A branch row carries its `branch`, so the disc's work is the pair: the checkout goes
+   *  first (git refuses `git branch -d` for a branch a standing checkout holds) and the
+   *  branch goes after it, which is what takes the row out of the list. The Worktrees page
+   *  names no branch and keeps it.
+   *
    *  `baseClass` / `prefix` are the slot's own classes: the branch rows and the Worktrees
    *  page size their icons separately, and both get the same states. */
   const removalSlot = (slot: {
     path: string | null;
+    /** The branch the row's checkout stands on, when the row names one. The composer's
+     *  branch picker hands it to the removal so the branch goes with the checkout; a page
+     *  that takes the checkout alone (the Worktrees page) passes none. */
+    branch?: string | null;
     baseClass: string;
     prefix: string;
     idleTitle: string;
@@ -763,7 +808,7 @@ export function ProjectContextMenuPanel({
           title={slot.forceTitle}
           aria-label={slot.forceTitle}
           onClick={() => {
-            if (slot.path) onConfirmRemove({ path: slot.path, force: true });
+            if (slot.path) onConfirmRemove({ path: slot.path, force: true, branch: slot.branch ?? null });
           }}
         >
           <QuestionIcon />
@@ -778,7 +823,7 @@ export function ProjectContextMenuPanel({
           title={slot.armedTitle}
           aria-label={slot.armedTitle}
           onClick={() => {
-            if (slot.path) onConfirmRemove({ path: slot.path, force: false });
+            if (slot.path) onConfirmRemove({ path: slot.path, force: false, branch: slot.branch ?? null });
           }}
         >
           <CheckIcon />
@@ -793,7 +838,7 @@ export function ProjectContextMenuPanel({
         title={slot.idleTitle}
         aria-label={slot.idleTitle}
         onClick={() => {
-          if (slot.path) onRequestRemove(slot.path);
+          if (slot.path) onRequestRemove(slot.path, slot.branch ?? null);
         }}
       >
         <WorktreeRemoveIcon />
@@ -807,7 +852,13 @@ export function ProjectContextMenuPanel({
    * The glyph says what the branch *is*, the name is the switch (check it out
    * here, or take the session to the folder that already holds it), and the row's
    * trailing icons are the two things only this row can do: take its worktree
-   * checkout away, and start a new worktree off it.
+   * checkout and the branch under it away, and start a new worktree off it.
+   *
+   * The branch list is a list of branches, and the row's trash is the one gesture that
+   * takes a worktree-made branch away: it removes the checkout and the branch under it, so
+   * the row the reader pressed leaves the list instead of staying behind as a name with no
+   * folder. A branch the reader never gave a folder of its own has a greyed trash and stays
+   * untouched.
    *
    * Both are on every row, so the trailing column is one column of fixed width and
    * every name starts at the same x. The removal is *greyed* rather than hidden
@@ -852,6 +903,9 @@ export function ProjectContextMenuPanel({
             composer's chip, and the sidebar's plain branch list stays a list of names. */}
         {onCreateWorktreeFromBranch && removalSlot({
           path: removable,
+          // The row's branch rides the removal: the trash on this row is the reader's way of
+          // taking a worktree and the branch it was made from away in one gesture.
+          branch: removable ? row.name : null,
           baseClass: "sidebar-project-context-menu-branch-action sidebar-project-context-menu-branch-action--remove",
           prefix: "sidebar-project-context-menu-branch-action--remove",
           idleTitle: removable

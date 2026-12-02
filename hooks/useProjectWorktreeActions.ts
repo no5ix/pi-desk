@@ -9,6 +9,7 @@
 import { useCallback, useState } from "react";
 import {
   createProjectWorktree,
+  deleteProjectBranch,
   fetchRemoteBranches,
   removeProjectWorktree,
   type ProjectBranchMenuState,
@@ -34,11 +35,26 @@ interface ProjectWorktreeCallbacks {
   onBranchInWorktree?: (cwd: string, branch: string, path: string) => void;
 }
 
+interface ProjectWorktreeOptions {
+  /**
+   * Take the branch with the checkout. The composer's branch picker sets it: a row the
+   * reader pressed stays in the list when only its folder is taken away, and the reader
+   * reads that as a removal that did not happen (2026-08, by request). The row carries the
+   * branch it stands on, so a row with no checkout of its own never asks for a branch.
+   *
+   * The order is git's: `git worktree remove` first, because `git branch -d` refuses a
+   * branch a standing checkout holds, and `-d` keeps its own guard — an unmerged branch is
+   * refused in git's words and kept, exactly as the Git panel's bulk delete reports it.
+   */
+  removeBranchWithCheckout?: boolean;
+}
+
 const message = (error: unknown) => errorMessage(error);
 
 export function useProjectWorktreeActions({
   onBranchesFetched, onWorktreeCreated, onWorktreeRemoved, onBranchSwitched, onBranchInWorktree,
-}: ProjectWorktreeCallbacks) {
+  removeBranchWithCheckout = false,
+}: ProjectWorktreeCallbacks & ProjectWorktreeOptions) {
   const [busy, setBusy] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,9 +75,9 @@ export function useProjectWorktreeActions({
     setError(null);
   }, []);
 
-  const requestRemove = useCallback((path: string) => {
+  const requestRemove = useCallback((path: string, branch: string | null = null) => {
     setError(null);
-    setConfirmRemove({ path, force: false });
+    setConfirmRemove({ path, force: false, branch });
   }, []);
 
   const cancelRemove = useCallback(() => setConfirmRemove(null), []);
@@ -104,23 +120,37 @@ export function useProjectWorktreeActions({
       const result = await removeProjectWorktree(projectRoot, removal.path, removal.force);
       if (result.outcome === "needs-force") {
         // Dirty or has submodules: ask again, this time for a forced removal.
-        setConfirmRemove({ path: removal.path, force: true });
+        setConfirmRemove({ ...removal, force: true });
         return;
+      }
+      // The checkout is gone, so the branch it stood on can go with it (the row asked for
+      // one thing). A name git will not delete — not fully merged, checked out elsewhere —
+      // is git's refusal, reported next to the row's other news, and the branch is kept.
+      let branchNote: string | null = null;
+      const branch = removal.branch ?? null;
+      if (removeBranchWithCheckout && branch) {
+        try {
+          await deleteProjectBranch(projectRoot, branch, removal.force);
+          invalidateProjectBranch(projectRoot);
+        } catch (e) {
+          branchNote = `${branch}: ${message(e)}`;
+        }
       }
       setConfirmRemove(null);
       invalidateProjectBranch(removal.path);
       onWorktreeRemoved(projectRoot, removal.path);
       // The checkout is gone from git, its folder is in the Trash, and git's record of it
       // is pruned. What the server could not do — a folder the system Trash would not
-      // take, a prune that failed — is said in the panel, and never retried against git.
-      const left = [result.trashError, result.pruneError].filter((note): note is string => Boolean(note));
+      // take, a prune that failed, a branch git refused — is said in the panel, and never
+      // retried against git.
+      const left = [result.trashError, result.pruneError, branchNote].filter((note): note is string => Boolean(note));
       if (left.length) setError(left.join(" "));
     } catch (e) {
       setError(message(e));
     } finally {
       setBusy(false);
     }
-  }, [busy, onWorktreeRemoved]);
+  }, [busy, onWorktreeRemoved, removeBranchWithCheckout]);
 
   /**
    * Checks `branch` out in `cwd`'s checkout. A branch that belongs to another

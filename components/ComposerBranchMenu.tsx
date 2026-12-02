@@ -10,9 +10,10 @@
 // list, the "Fetch from remote" row, the worktree list and the new-worktree
 // form are the same code the sidebar's "…" menu has always used. The chip adds
 // the row's two buttons: the trash takes the row's worktree checkout away with
-// `git worktree remove`, and the strip it raises in the row asks again for a force
+// `git worktree remove` and takes the branch under it with (`git branch -d`), and the
+// strip it raises in the row asks again for a force
 // when the checkout has uncommitted changes — nothing is discarded on the first
-// press; the worktree icon opens the new-worktree form for that
+// press, and git's own merge guard stays on the branch; the worktree icon opens the new-worktree form for that
 // branch — the branch it starts from and the folder it lands in are named in the
 // form before anything is created — and the row's name is the switch: it checks
 // that branch out in this checkout, or, when a worktree already holds it, takes
@@ -153,6 +154,10 @@ export function ComposerBranchChip({
   }, []);
 
   const actions = useProjectWorktreeActions({
+    // The row's trash is the removal of one thing: the checkout and the branch the row
+    // names. A row that keeps its branch after its folder is gone reads as a removal that
+    // never happened, which is the complaint this answers (2026-08, by request).
+    removeBranchWithCheckout: true,
     onBranchesFetched: (root, lists) => {
       setMenu((current) => (current && current.root === root
         ? { ...current, branches: lists.branches, remoteBranches: lists.remoteBranches }
@@ -339,7 +344,15 @@ export function ComposerBranchChip({
             onWorktreeSelected?.(path);
           }}
           onRequestRemove={actions.requestRemove}
-          onConfirmRemove={(removal) => void actions.remove(cwd, removal)}
+          onConfirmRemove={(removal) => {
+            // Ask git from a folder that outlives the removal: the trash can take the
+            // composer's own checkout away, and the branch half of the removal is deleted
+            // once that folder is in the Trash — asked of a deleted folder, git answers
+            // "not a git repository" and the branch stays. The repository's main checkout is
+            // never a checkout this menu can remove, so it is always a standing place to ask
+            // from (the same rule the list re-read in `onWorktreeRemoved` follows).
+            void actions.remove(menu?.projectRoot ?? cwd, removal);
+          }}
           onNewBranchChange={actions.setNewBranch}
           onCreateWorktree={() => void actions.create(cwd, baseBranch ?? undefined)}
           onClose={close}

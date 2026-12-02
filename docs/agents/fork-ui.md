@@ -937,7 +937,17 @@ place, and a checkout with uncommitted changes answers `409 { dirty: true }`, wh
 asks again **for a force**: the first press never discards. The call is
 `git worktree remove` (`lib/worktree.ts`), never a directory delete, and a refusal
 (a folder in use, a folder not empty) is printed in the panel with the strip left
-standing. The form names the base
+standing. **The row's trash takes the branch with the checkout** (2026-08, by request):
+the reader pressed one row, and a row that keeps its branch after its folder is gone
+reads as a removal that never happened, so the checkout goes first — git refuses
+`git branch -d` for a branch a standing checkout holds — and `git branch -d` (with
+`-D` on the force press, never before) follows it, the same pair the Git panel's bulk
+delete treats as one thing. git's own merge guard is kept: an unmerged branch is refused
+in git's words, printed with the row's other news, and the branch stays. The removal is
+asked of the repository's **main** checkout (`menu.projectRoot`), because the composer's
+own checkout is the folder the Trash can take, and a branch delete asked of a deleted
+folder answers "not a git repository" and leaves the branch behind. The Worktrees page
+names no branch and keeps it, saying so in its tip ("the branch is kept"). The form names the base
 branch and the folder the branch lands in, and picking an existing worktree moves the
 session there. A worktree the
 composer was sitting in, once removed, sends the composer to the project's main
