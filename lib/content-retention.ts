@@ -108,16 +108,43 @@ export class RetainedTextCache<T> {
   }
 }
 
+/** One cache that answers to the page's memory pressure, and what it reports about itself. */
+interface ContentCache {
+  clear(): void;
+  /** Entries held, when the cache can say (a plain `clear()` target cannot). */
+  size?(): number;
+  /** Bytes accounted for, when the cache keeps a byte count. */
+  bytes?(): number;
+}
+
 /** Every content cache that answers to the page's memory pressure. */
-const pressureCaches = new Set<{ clear(): void }>();
+const pressureCaches = new Set<ContentCache>();
 
 /** Register a cache so `announceContentPressure` can empty it. */
-export function registerContentCache(cache: { clear(): void }): void {
+export function registerContentCache(cache: ContentCache): void {
   pressureCaches.add(cache);
 }
 
-export function unregisterContentCache(cache: { clear(): void }): void {
+export function unregisterContentCache(cache: ContentCache): void {
   pressureCaches.delete(cache);
+}
+
+/**
+ * What the expanded-content caches hold: entries and bytes.
+ *
+ * A thinking block the reader opened, a shell log the reader opened — that text is the
+ * chat's heaviest retained payload, and it lives in a component's cache, not in the message
+ * list, so no transcript number shows it. The probe reads this beside the Monaco and
+ * directory-cache counters for the same reason: a claim about retained bytes is a number.
+ */
+export function contentCacheStats(): { caches: number; entries: number; bytes: number } {
+  let entries = 0;
+  let bytes = 0;
+  for (const cache of pressureCaches) {
+    entries += cache.size?.() ?? 0;
+    bytes += cache.bytes?.() ?? 0;
+  }
+  return { caches: pressureCaches.size, entries, bytes };
 }
 
 /** Fired when the page reports its own heap is over budget (lib/client-memory.ts). */
@@ -132,4 +159,13 @@ export function announceContentPressure(): void {
   if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
     window.dispatchEvent(new Event(CONTENT_PRESSURE_EVENT));
   }
+}
+
+/**
+ * A debug affordance, beside the model registry's and the file listing cache's: the bytes
+ * the chat's expanded-content caches hold, where a probe can read them.
+ */
+if (typeof window !== "undefined") {
+  const scope = window as unknown as { __piContentCaches?: typeof contentCacheStats };
+  scope.__piContentCaches = contentCacheStats;
 }
