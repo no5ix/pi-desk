@@ -286,16 +286,21 @@ export async function main(): Promise<void> {
     host.heartbeat();
     host.refreshState();
     try {
-      writeRuntimeEndpoint({ ...record, heartbeatAt: Date.now() });
-      // Same name-check per beat: a runtime that wakes to a record naming someone else has lost
-      // the rendezvous (the classic one is a second start racing the first), and continuing to
-      // boot the SDK behind an unaddressable address is how two live runtimes end up with one
-      // shared record and sessions the web can never reach.
+      // Same name-check per beat, and it runs **before** the write. The beat writes the record with
+      // this process's address, so a process that wrote first and checked second had already made
+      // itself the record's owner - and the retire path it then took removes "the record the record
+      // names", which is now its own: the loser unlinked the **winner's** endpoint file and the
+      // winner's live socket path. One healthy runtime, unaddressable, with clients reading "no
+      // endpoint record" until the winner's next beat re-published it. Look, then write.
       const owner = readRuntimeEndpoint(key);
       if (owner && owner.runtimeId !== runtimeId && !stopping) {
         log(`the endpoint record now names ${owner.runtimeId}, not this process: retiring this orphan.`);
-        void stop("the endpoint record was taken by another runtime", 0);
+        // `endpoint: "keep"`: this process does not own the address, so it must not remove what it
+        // does not own. The winner's record and socket stay exactly where they are.
+        void stop("the endpoint record was taken by another runtime", 0, "keep");
+        return;
       }
+      writeRuntimeEndpoint({ ...record, heartbeatAt: Date.now() });
     } catch (error) {
       log(`the endpoint record could not be refreshed: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -312,7 +317,7 @@ export async function main(): Promise<void> {
 
   let stopping = false;
   let releaseInstallGuard: () => void = () => undefined;
-  const stop = async (reason: string, code: number): Promise<void> => {
+  const stop = async (reason: string, code: number, endpoint: "own" | "keep" = "own"): Promise<void> => {
     if (stopping) return;
     stopping = true;
     clearInterval(heartbeat);
@@ -327,7 +332,9 @@ export async function main(): Promise<void> {
     } catch (error) {
       log(`shutdown reported: ${error instanceof Error ? error.message : String(error)}`);
     }
-    removeRuntimeEndpointForRecord(key, record);
+    // "keep" is the retiring-orphan path: this process lost the address, so the record and the
+    // socket belong to the runtime that won it. Removing them is the outage, not the cleanup.
+    if (endpoint === "own") removeRuntimeEndpointForRecord(key, record);
     await server.close();
     clearTimeout(deadline);
     log(`stopped (${reason}).`);

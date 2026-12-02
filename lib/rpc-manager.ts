@@ -38,7 +38,7 @@ import { errorMessage } from "./errors.ts";
 export type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { isVerboseLogging } from "../bin/pi-web-options.js";
 import { hasActiveSessionLivenessProvider } from "./session-liveness";
-import { resolveIdleSessionCapBytes, resolveIdleSessionCapGraceMs, selectIdleSessionsToEvict, type IdleSessionCandidate, type IdleSessionCapLimits } from "./idle-session-cap.ts";
+import { resolveIdleSessionCapBytes, resolveIdleSessionCapGraceMs, selectIdleSessionsToEvict, selectIdleSessionsUnderPressure, type IdleRetentionReason, type IdleSessionCandidate, type IdleSessionCapLimits } from "./idle-session-cap.ts";
 import type { AgentSession, LoadExtensionsResult, SlashCommandInfo } from "@earendil-works/pi-coding-agent";
 import { PRODUCT_NAME } from "./branding";
 import type { AgentSessionLike, ExtensionUiContextLike, NavigateTreeOptions, ToolInfo } from "./pi-types";
@@ -565,6 +565,35 @@ function isCompactionInProgressError(error: unknown): boolean {
 // Wraps AgentSession with the same interface the rest of the app expects
 // ============================================================================
 
+/** A loaded wrapper's retention facts: counters, clocks, and the file's byte proxy. */
+export interface SessionRetentionFacts {
+  sessionId: string;
+  cwd: string;
+  sessionFile: string | null;
+  createdAt: number;
+  lastUsedAt: number;
+  state: "running" | "idle" | "awaiting-input" | "destroying";
+  viewer: boolean;
+  /** Session-file bytes on disk: the idle cap's proxy for the heap a loaded transcript holds. */
+  bytes: number;
+  /**
+   * Always `null`, and never a count: counting entries means walking the transcript, and a
+   * retention report is read on a diagnostic path of a process that is already large. `bytes` is one
+   * `stat` of the session file, the same proxy the idle cap spends.
+   */
+  entries: number | null;
+  listeners: number;
+  internalListeners: number;
+  pendingExtensionRequests: number;
+  activeCustomUis: number;
+  queuedComposer: number;
+  runningTools: number;
+  hasActiveTools: boolean;
+  eligibleForIdleEviction: boolean;
+  retentionReason: IdleRetentionReason;
+  idleForMs: number;
+}
+
 export class AgentSessionWrapper {
   // A Set, not an array: an SSE stream unsubscribes from inside emit() when it
   // closes on session_shutdown, and splicing an array mid-iteration made the
@@ -688,7 +717,17 @@ export class AgentSessionWrapper {
    */
   private idleReleaseGraceMs: number | null = null;
   private onUnwatchedCallback: (() => void) | null = null;
-  private onDestroyCallback: (() => void) | null = null;
+  private onDestroyCallbacks: (() => void)[] = [];
+  /**
+   * When the SDK session behind this wrapper finished disposing, or null while it has not.
+   *
+   * The registry reaper asks for this because "closing" and "closed" are different facts. A closing
+   * wrapper still owns its session: its extensions may append to the JSONL during `session_shutdown`,
+   * and a replacement that opens the file while the closing wrapper is writing branches away from
+   * that tail. A disposed wrapper owns nothing, and a registry entry that points at one is pure
+   * retention: the parsed transcript, the extensions, the widget lines.
+   */
+  private disposeSettledAtValue: number | null = null;
   private shutdownPromise: Promise<void> | null = null;
   private sessionShutdownEmitted = false;
   private forceShutdownOnIdle = false;
@@ -2029,25 +2068,177 @@ export class AgentSessionWrapper {
    * disk yet is never a candidate: shutting it down would lose it.
    */
   idleCapCandidate(now: number = Date.now(), graceMsOverride?: number): IdleSessionCandidate | null {
-    if (!this.isAlive() || this.isRunning() || this.forceShutdownOnIdle) return null;
-    if (this.listeners.size > 0 || this.pendingUiRequests.size > 0 || this.activeCustomUis.size > 0) return null;
-    if (this.composerQueue.snapshot().length > 0) return null;
+    return this.idleRetentionInfo(now, graceMsOverride).candidate;
+  }
+
+  /**
+   * The same decision, with the reason stated as a code.
+   *
+   * A boolean made "why is this session still in memory?" a reading exercise: the valve refuses for
+   * seven different reasons and the report could not say which, so a runtime holding 30 loaded
+   * transcripts told you nothing about the one condition keeping each of them. Every exclusion here
+   * is a safety rule that stays, and each one is now a name a report, a log line and a test can
+   * count.
+   */
+  idleRetentionInfo(now: number = Date.now(), graceMsOverride?: number): {
+    candidate: IdleSessionCandidate | null;
+    reason: IdleRetentionReason;
+    idleForMs: number;
+  } {
+    const idleForMs = Math.max(0, now - this.lastUsedAt);
+    const reject = (reason: IdleRetentionReason): { candidate: null; reason: IdleRetentionReason; idleForMs: number } =>
+      ({ candidate: null, reason, idleForMs });
+    if (!this.isAlive()) return reject("not_alive");
+    if (this.isRunning()) return reject("running");
+    if (this.forceShutdownOnIdle) return reject("forced_shutdown");
+    if (this.listeners.size > 0) return reject("browser_listener");
+    if (this.pendingUiRequests.size > 0) return reject("pending_extension_request");
+    if (this.activeCustomUis.size > 0) return reject("active_custom_ui");
+    if (this.composerQueue.snapshot().length > 0) return reject("queued_composer");
     const graceMs = graceMsOverride ?? (this.everPrompted ? IDLE_SESSION_CAP_GRACE_MS : VIEWER_RELEASE_MS);
-    if (now - this.lastUsedAt < graceMs) return null;
+    if (now - this.lastUsedAt < graceMs) return reject("grace");
     const sessionFile = this.sessionFile;
-    if (!sessionFile) return null;
+    if (!sessionFile) return reject("no_session_file");
     let bytes: number;
     try {
       bytes = statSync(sessionFile).size;
     } catch {
-      return null;
+      // The wrapper names a file that is not on disk. Two cases, and the reason code keeps them
+      // apart: a session that has never flushed names a path it is about to create (releasing it
+      // would lose the conversation - `no_session_file` above is that rule), and a session whose
+      // file was deleted behind it has nothing left to lose. The second is a candidate at 0 bytes,
+      // reported under its own code: it was the one shape the valve could never release, so a
+      // deleted conversation kept its parsed transcript in the heap for the life of the process,
+      // and a report that called it plain `eligible` hid the case entirely.
+      return {
+        candidate: { id: this.sessionId, idleSince: this.lastUsedAt, bytes: 0, viewer: !this.everPrompted, reason: "session_file_gone" },
+        reason: "session_file_gone",
+        idleForMs,
+      };
     }
-    if (hasActiveSessionLivenessProvider({ sessionId: this.sessionId, sessionFile })) return null;
-    return { id: this.sessionId, idleSince: this.lastUsedAt, bytes, viewer: !this.everPrompted };
+    if (hasActiveSessionLivenessProvider({ sessionId: this.sessionId, sessionFile })) return reject("active_liveness_provider");
+    return {
+      candidate: { id: this.sessionId, idleSince: this.lastUsedAt, bytes, viewer: !this.everPrompted, reason: "eligible" },
+      reason: "eligible",
+      idleForMs,
+    };
+  }
+
+  /** How many event streams are watching this session in this process. A page is one. */
+  get listenerCount(): number {
+    return this.listeners.size;
+  }
+
+  /** The runtime's own feeds. Never a reason to stay loaded (host.watch says why). */
+  get internalListenerCount(): number {
+    return this.internalListeners.size;
+  }
+
+  /**
+   * The wrapper's retention counters, without the `stat`.
+   *
+   * The sampler takes these every beat; `retentionFacts` adds the byte proxy and answers an explicit
+   * diagnostic. Splitting them keeps the clock cheap and the two numbers never in disagreement:
+   * both read the same fields, and only one of them touches the file system.
+   */
+  retentionCounters(): {
+    listeners: number;
+    internalListeners: number;
+    pendingExtensionRequests: number;
+    activeCustomUis: number;
+    queuedComposer: number;
+    runningTools: number;
+  } {
+    return {
+      listeners: this.listeners.size,
+      internalListeners: this.internalListeners.size,
+      pendingExtensionRequests: this.pendingUiRequests.size,
+      activeCustomUis: this.activeCustomUis.size,
+      queuedComposer: this.composerQueue.snapshot().length,
+      runningTools: this.activeToolEvents.size,
+    };
+  }
+
+  /**
+   * This wrapper's retention facts, for the runtime's memory report.
+   *
+   * Counters, clock readings and one `stat` of the session file - the same evidence the idle valve
+   * already spends - and never a walk of the entries, the tree, or a serialized message. A report
+   * that has to read a transcript to say how big a session is becomes the thing it measures, and a
+   * 47 MB session asked for every minute is a self-inflicted outage.
+   */
+  retentionFacts(now: number = Date.now()): SessionRetentionFacts {
+    const info = this.idleRetentionInfo(now);
+    let bytes = info.candidate?.bytes ?? -1;
+    if (bytes < 0 && this.sessionFile) {
+      try {
+        bytes = statSync(this.sessionFile).size;
+      } catch {
+        bytes = 0;
+      }
+    }
+    const alive = this.isAlive();
+    return {
+      sessionId: this.sessionId,
+      cwd: this.cwd,
+      sessionFile: this.sessionFile ?? null,
+      createdAt: this.createdAt,
+      lastUsedAt: this.lastUsedAt,
+      state: !alive ? "destroying" : this.isRunning() ? "running" : this.isAwaitingInput() ? "awaiting-input" : "idle",
+      viewer: !this.everPrompted,
+      bytes,
+      // Deliberately `null`, and never a count: an entry count means walking the transcript, and a
+      // retention report is read on a diagnostic path of a process that is already large. `bytes`
+      // is one `stat` of the session file, which is the same proxy the idle cap spends.
+      entries: null,
+      listeners: this.listeners.size,
+      internalListeners: this.internalListeners.size,
+      pendingExtensionRequests: this.pendingUiRequests.size,
+      activeCustomUis: this.activeCustomUis.size,
+      queuedComposer: this.composerQueue.snapshot().length,
+      runningTools: this.activeToolEvents.size,
+      hasActiveTools: this.activeToolEvents.size > 0,
+      eligibleForIdleEviction: info.candidate !== null,
+      retentionReason: info.reason,
+      idleForMs: info.idleForMs,
+    };
+  }
+
+  /**
+   * A hook fired when this wrapper finishes closing.
+   *
+   * It takes **all** the callers it is given, in registration order. It used to keep one, and the
+   * second caller quietly replaced the first: the registry's entry-removal hook is registered at
+   * `registerRpcWrapper`, and the Pi SDK runtime's event feed registers its own release a moment
+   * later (from the registration listener), so in the runtime process the registry's hook was the
+   * one that got overwritten - and a destroyed session was never removed from the registry. Its
+   * whole parsed transcript, its extensions, its widget lines and its MCP host reference stayed in
+   * `__piSessions` for the life of the process, and both memory valves looked away: the byte cap
+   * refuses a wrapper that is not alive, and the idle timer is disarmed at destroy. A runtime that
+   * lives for days and is used normally therefore accumulates every session it ever opened, which
+   * is the measured 4 GB at zero running sessions. A single-slot hook is a design that allows that
+   * class of bug; a list makes it impossible.
+   */
+  /** When this wrapper's SDK session finished disposing, or null while it has not. */
+  get disposeSettledAt(): number | null {
+    return this.disposeSettledAtValue;
   }
 
   onDestroy(cb: () => void): void {
-    this.onDestroyCallback = cb;
+    this.onDestroyCallbacks.push(cb);
+  }
+
+  /** Fire every destroy hook. One observer throwing must not stop the others from releasing. */
+  private fireDestroyCallbacks(): void {
+    const callbacks = this.onDestroyCallbacks;
+    this.onDestroyCallbacks = [];
+    for (const callback of callbacks) {
+      try {
+        callback();
+      } catch (error) {
+        console.error("[pi-web] a session destroy hook failed:", error instanceof Error ? error.message : error);
+      }
+    }
   }
 
   /**
@@ -2866,9 +3057,10 @@ export class AgentSessionWrapper {
       try {
         this.inner.dispose();
       } finally {
-        this.onDestroyCallback?.();
-        // Here rather than in the registry's onDestroy callback, which a replacement swaps out.
+        this.fireDestroyCallbacks();
+        // Here as well as in the registry's destroy hook, which a replacement swaps out.
         recordSessionClosed(this);
+        this.disposeSettledAtValue = Date.now();
         this.resolveDisposed();
       }
     };
@@ -3731,6 +3923,285 @@ export function enforceIdleSessionCap(now: number = Date.now(), limits?: IdleSes
       console.error("[pi-web] failed to shut down capped idle session:", error instanceof Error ? error.message : error);
     });
   }
+  noteIdleValveSweep(now, evicted.length, candidates.length);
+  return evicted;
+}
+
+/**
+ * Drop registry entries whose wrapper has finished disposing.
+ *
+ * A wrapper's destroy hooks are the only thing that removes its registry entry, and the entry's
+ * value is the largest object in the process: the parsed transcript, the extensions, the widget
+ * lines, the MCP host reference. So the removal path has to be more than one hook, and history says
+ * it cannot be trusted to be: with destroy hooks as a **single slot**, the runtime process's own
+ * event-feed release overwrote the registry's hook, and every session the process ever opened stayed
+ * in the registry - dead, unreferenced by any page, holding its parsed transcript - for the whole
+ * life of the process. That is the shape of a 4 GB runtime after 32 hours. The hooks are a list now
+ * (that is the fix), and this is the second line: a sweep that recognises a disposed wrapper by the
+ * wrapper itself, needs no hook to have fired, and is safe to run at any time.
+ *
+ * "Disposed", not "not alive": a closing wrapper still owns its session - its extensions may append
+ * to the JSONL during `session_shutdown`, and a replacement that opens the file mid-append branches
+ * away from that tail. Only a wrapper that has finished disposing owns nothing.
+ */
+export function reapDestroyedRpcSessions(): string[] {
+  const registry = getRegistry();
+  const reaped: string[] = [];
+  for (const [id, wrapper] of [...registry.entries()]) {
+    // A replacement already owns this id: the dead wrapper's entry is gone, nothing to reap.
+    if (registry.get(id) !== wrapper) continue;
+    if (wrapper.isAlive()) continue;
+    if (typeof wrapper.disposeSettledAt !== "number") continue;
+    registry.delete(id);
+    reaped.push(id);
+  }
+  if (reaped.length > 0) notifyRunningChange();
+  return reaped;
+}
+
+// ---------------------------------------------------------------------------
+// The idle valve's own record, and the retention report built on it
+// ---------------------------------------------------------------------------
+
+
+/**
+ * What the valve has done, kept for the memory report.
+ *
+ * The valve runs on event hooks and on the runtime's clock, in a process nobody watches. Without a
+ * record, "is the byte cap doing anything" is answered by the heap chart alone, and a heap that is
+ * flat can mean "nothing to release" or "the release is failing". These are counters over the
+ * process's life, and they are the difference between those two stories.
+ */
+const idleValveStats = {
+  lastSweepAt: null as number | null,
+  lastSweepReleased: 0,
+  lastSweepCandidates: 0,
+  totalReleased: 0,
+  lastPressureAt: null as number | null,
+  lastPressureReleased: 0,
+  totalPressureReleased: 0,
+};
+
+function noteIdleValveSweep(at: number, released: number, candidates: number): void {
+  idleValveStats.lastSweepAt = at;
+  idleValveStats.lastSweepReleased = released;
+  idleValveStats.lastSweepCandidates = candidates;
+  idleValveStats.totalReleased += released;
+}
+
+export function getIdleValveStats(): typeof idleValveStats {
+  return { ...idleValveStats };
+}
+
+/**
+ * One record per loaded wrapper, for the memory report.
+ *
+ * It walks the registry and reads counters, and asks the file system for one `stat` per session -
+ * the same byte proxy the cap itself spends. It never touches `getEntries()`, the tree, the
+ * messages, or a serialized payload: the point of the record is to say where the heap is without
+ * becoming the heap. The caller (the runtime's `runtime.memory` method) is an explicit diagnostic
+ * read, never a per-event or per-render path.
+ */
+export function getSessionRetentionRecords(now: number = Date.now()): SessionRetentionFacts[] {
+  const records: SessionRetentionFacts[] = [];
+  const undetailed = (wrapper: AgentSessionWrapper): SessionRetentionFacts => {
+    // Read defensively. `wrapper.cwd` is a getter over the SDK session, and a wrapper whose inner is
+    // gone - destroyed, closing, a hot-reload relic, a test's stub - throws from it. That is exactly
+    // the population this function exists to describe, and a report that throws because a session
+    // was torn down is a report that blackholes the status poll, the sampler and the valve.
+    const identify = (value: unknown) => (typeof value === "string" ? value : "");
+    let cwd = "";
+    let sessionFile: string | null = null;
+    let alive = false;
+    try {
+      cwd = identify(wrapper.cwd);
+    } catch {
+      cwd = "";
+    }
+    try {
+      sessionFile = identify(wrapper.sessionFile) || null;
+    } catch {
+      sessionFile = null;
+    }
+    try {
+      alive = wrapper.isAlive() === true;
+    } catch {
+      alive = false;
+    }
+    return {
+      sessionId: identify(wrapper.sessionId),
+      cwd,
+      sessionFile,
+      createdAt: 0,
+      lastUsedAt: 0,
+      state: alive ? "idle" : "destroying",
+      viewer: false,
+      bytes: -1,
+      entries: null,
+      listeners: 0,
+      internalListeners: 0,
+      pendingExtensionRequests: 0,
+      activeCustomUis: 0,
+      queuedComposer: 0,
+      runningTools: 0,
+      hasActiveTools: false,
+      eligibleForIdleEviction: false,
+      retentionReason: "not_alive",
+      idleForMs: 0,
+    };
+  };
+  for (const wrapper of getRegistry().values()) {
+    // One wrapper that cannot be described is one row that says so. The status poll, the memory
+    // report and the sampler all read this list, and the rule those paths already follow is that a
+    // session which cannot answer a question is answered "no", never thrown: one broken extension,
+    // one session mid-teardown, one wrapper a hot reload left behind must not blackhole the whole
+    // report - that is how one bad session makes a runtime look dead.
+    if (typeof wrapper.retentionFacts !== "function") {
+      records.push(undetailed(wrapper));
+      continue;
+    }
+    try {
+      records.push(wrapper.retentionFacts(now));
+    } catch {
+      records.push(undetailed(wrapper));
+    }
+  }
+  return records;
+}
+
+/**
+ * The registry counted, cheaply: no `stat`, no snapshot, no transcript.
+ *
+ * The runtime's sampler runs on a clock and the sample ring is what makes a 32-hour process
+ * diagnosable, so the counters it takes must cost a registry walk and nothing else. The byte view
+ * of the same registry needs a `stat` per session and belongs to the explicit diagnostic
+ * (`getSessionRetentionRecords`), never to the beat.
+ */
+export function getRuntimeRetentionCounters(): {
+  loaded: number;
+  running: number;
+  listeners: number;
+  internalListeners: number;
+  pendingExtensionRequests: number;
+  activeCustomUis: number;
+  queuedComposer: number;
+  runningTools: number;
+} {
+  let loaded = 0;
+  let running = 0;
+  let listeners = 0;
+  let internalListeners = 0;
+  let pendingExtensionRequests = 0;
+  let activeCustomUis = 0;
+  let queuedComposer = 0;
+  let runningTools = 0;
+  for (const wrapper of getRegistry().values()) {
+    loaded += 1;
+    if (wrapper.isRunning()) running += 1;
+    const counters = typeof wrapper.retentionCounters === "function"
+      ? wrapper.retentionCounters()
+      : { listeners: 0, internalListeners: 0, pendingExtensionRequests: 0, activeCustomUis: 0, queuedComposer: 0, runningTools: 0 };
+    listeners += counters.listeners;
+    internalListeners += counters.internalListeners;
+    pendingExtensionRequests += counters.pendingExtensionRequests;
+    activeCustomUis += counters.activeCustomUis;
+    queuedComposer += counters.queuedComposer;
+    runningTools += counters.runningTools;
+  }
+  return {
+    loaded,
+    running,
+    listeners,
+    internalListeners,
+    pendingExtensionRequests,
+    activeCustomUis,
+    queuedComposer,
+    runningTools,
+  };
+}
+
+/** The registry counted by reason: the aggregate the status line and the sampler print. */
+export function getRetentionSummary(now: number = Date.now()): {
+  total: number;
+  loaded: number;
+  running: number;
+  idle: number;
+  evictable: number;
+  viewerOnly: number;
+  loadedBytes: number;
+  retainedBy: Partial<Record<IdleRetentionReason, number>>;
+} {
+  const records = getSessionRetentionRecords(now);
+  const retainedBy: Partial<Record<IdleRetentionReason, number>> = {};
+  let running = 0;
+  let idle = 0;
+  let evictable = 0;
+  let viewerOnly = 0;
+  let loadedBytes = 0;
+  for (const record of records) {
+    if (record.state === "running") running += 1;
+    else idle += 1;
+    if (record.viewer) viewerOnly += 1;
+    if (record.bytes > 0) loadedBytes += record.bytes;
+    if (record.eligibleForIdleEviction) evictable += 1;
+    retainedBy[record.retentionReason] = (retainedBy[record.retentionReason] ?? 0) + 1;
+  }
+  return {
+    total: records.length,
+    loaded: records.length,
+    running,
+    idle,
+    evictable,
+    viewerOnly,
+    loadedBytes,
+    retainedBy,
+  };
+}
+
+/**
+ * Release the oldest genuinely idle sessions while the heap is over a high-water mark.
+ *
+ * This is not a process-memory ceiling and must not be described as one: RSS includes allocator
+ * pages and native memory that no session release can hand back, so a policy keyed on RSS would
+ * destroy work while the process was fine. The pressure axis is the heap, the candidates are the
+ * same ones the byte cap uses (nothing running, nothing watching, nothing queued), the order is
+ * oldest first, one sweep is bounded, and the recovery target is below the trigger so the same
+ * session is not evicted and reloaded on the next beat.
+ */
+export function releaseIdleSessionsUnderPressure(options: {
+  targetBytes: number;
+  graceMs?: number;
+  maxEvictions?: number;
+  now?: number;
+}): string[] {
+  const now = options.now ?? Date.now();
+  if (SESSION_IDLE_TIMEOUT_MS === 0) return [];
+  const candidates: IdleSessionCandidate[] = [];
+  const wrappers = new Map<string, AgentSessionWrapper>();
+  for (const [key, wrapper] of getRegistry()) {
+    if (typeof wrapper.idleCapCandidate !== "function") continue;
+    const candidate = wrapper.idleCapCandidate(now, options.graceMs ?? 0);
+    if (!candidate) continue;
+    candidates.push({ ...candidate, id: key });
+    wrappers.set(key, wrapper);
+  }
+  const evicted: string[] = [];
+  for (const id of selectIdleSessionsUnderPressure(candidates, {
+    targetBytes: options.targetBytes,
+    maxEvictions: options.maxEvictions,
+  })) {
+    const wrapper = wrappers.get(id);
+    if (!wrapper) continue;
+    evicted.push(id);
+    void wrapper.shutdown().catch((error) => {
+      console.error("[pi-web] failed to release a session under memory pressure:", error instanceof Error ? error.message : error);
+    });
+  }
+  if (evicted.length > 0) {
+    idleValveStats.lastPressureAt = now;
+    idleValveStats.lastPressureReleased = evicted.length;
+    idleValveStats.totalPressureReleased += evicted.length;
+  }
   return evicted;
 }
 
@@ -3842,6 +4313,49 @@ function trackStartingSession(cwd: string): () => void {
 
 export function getRpcSession(sessionId: string): AgentSessionWrapper | undefined {
   return getRegistry().get(sessionId);
+}
+
+/**
+ * Drop the start bookkeeping whose start is over.
+ *
+ * `__piStartRegisteredIds` and `__piStartingSessionCwds` are maps of in-flight starts, and every
+ * path that adds an entry has a `finally` that removes it - in a process that lives for days and
+ * starts a session per page open, "the entry is removed by the same call that added it" is a claim
+ * about every future code path, not a property of today's. A long-lived process should not rest on
+ * that: this prunes the ids that name no registry entry and no lock, and the cwd counters that name
+ * no start, on the runtime's sampler clock. It answers a question the memory report asks anyway
+ * (how many starts are recorded) and repairs the answer when it has drifted.
+ */
+export function pruneStartBookkeeping(): { registeredIds: number; startingCwds: number } {
+  let removedRegisteredIds = 0;
+  let removedStartingCwds = 0;
+  const registry = getRegistry();
+  const locks = getLocks();
+  const registered = globalThis.__piStartRegisteredIds;
+  if (registered instanceof Map) {
+    for (const [startKey, realSessionId] of [...registered.entries()]) {
+      if (registry.has(startKey) || registry.has(realSessionId) || locks.has(startKey)) continue;
+      registered.delete(startKey);
+      removedRegisteredIds += 1;
+    }
+  }
+  const startingCwds = getStartingSessionCwds();
+  for (const [key, count] of [...startingCwds.entries()]) {
+    if (count > 0) continue;
+    startingCwds.delete(key);
+    removedStartingCwds += 1;
+  }
+  return { registeredIds: removedRegisteredIds, startingCwds: removedStartingCwds };
+}
+
+/** The size of the start bookkeeping, for the memory report's resource row. */
+export function getStartBookkeepingCounters(): { startLocks: number; registeredIds: number; startingCwds: number } {
+  const registered = globalThis.__piStartRegisteredIds;
+  return {
+    startLocks: getLocks().size,
+    registeredIds: registered instanceof Map ? registered.size : 0,
+    startingCwds: getStartingSessionCwds().size,
+  };
 }
 
 /**
