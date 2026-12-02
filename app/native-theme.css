@@ -18861,6 +18861,15 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   border-top: var(--hairline) solid var(--separator, var(--border));
 }
 
+/* Nothing picked: the detail box is one sentence ("Pick a commit.") and it kept 45% of the
+   panel, so the log — capped at `flex: 1 1 55%` — stopped a third of the way down the column
+   under a box that shows nothing (2026-12, by request). Empty, the detail takes no box: its
+   seam and its half of the height go away, and the log's own `flex-grow` fills the whole
+   column, on the split and on the phone's stack alike. */
+.git-commit-detail.is-empty {
+  display: none;
+}
+
 .git-commit-detail-header {
   flex: 0 0 auto;
   padding: 6px 8px;
