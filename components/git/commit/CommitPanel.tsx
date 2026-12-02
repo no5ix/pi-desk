@@ -567,7 +567,6 @@ function ShelfTab({
   const { menu, open, close } = useGitMenu();
   const { run, busy, error } = useGitMutation(target);
   const shelves = useGitQuery<ShelveEntry[]>(target, "getShelves", {}, { deps: [refreshToken] });
-  const [expanded, setExpanded] = useState<string | null>(null);
 
   const act = async (command: string, params: Record<string, unknown> = {}) => {
     const result = await run(command, params);
@@ -637,6 +636,14 @@ function ShelfTab({
   // menus, its Stage All neighbourhood), where the reader can see the changes they put
   // away. A bare re-read and a blind "shelve everything now" button, over a list of what
   // is already away, asked for a press with no context.
+  //
+  // The row is the Idea Shelf's row, the second shelf of this panel: the message leads the
+  // head, the age and the file count follow it, the two presses are glyphs — the shelf box
+  // with the work lifting out of it (pop) and the bin in the destructive ink — and the
+  // files are listed under the head and stay listed. A click that opened the file list was
+  // a hidden second state: the tab's whole content (which files went away) was one guess
+  // away, and the list the Idea Shelf shows at rest. The row's ⋮ keeps the presses the
+  // head has no room for — Apply & keep, export a patch, copy the message.
   return (
     <div className="git-shelf-tab">
       <GitErrorLine error={error} />
@@ -646,50 +653,56 @@ function ShelfTab({
       ) : null}
       <div className="git-shelf-list" role="list">
         {(shelves.data ?? []).map((entry) => (
-          <div key={entry.id} className={`git-shelf-row${expanded === entry.id ? " is-expanded" : ""}`} role="listitem">
-            <div
-              className="git-shelf-head"
-              onClick={() => setExpanded((current) => (current === entry.id ? null : entry.id))}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") setExpanded((current) => (current === entry.id ? null : entry.id));
-              }}
-              tabIndex={0}
-              role="button"
-              aria-expanded={expanded === entry.id}
-            >
+          <div key={entry.id} className="git-shelf-row" role="listitem">
+            <div className="git-shelf-head">
               <span className="git-shelf-message" title={entry.message}>{entry.message}</span>
               <span className="git-shelf-meta">
-                {entry.branch ? <span className="git-shelf-branch">{entry.branch}</span> : null}
+                {entry.branch ? (
+                  <span className="git-shelf-branch" title={entry.branch}>{entry.branch}</span>
+                ) : null}
                 <span title={formatFullTime(entry.date)}>{formatCommitTime(entry.date)}</span>
                 <span className="git-shelf-files">{t("git.fileCount", { count: entry.files.length })}</span>
               </span>
+              <GitIconButton
+                label={t("git.unshelve")}
+                disabled={Boolean(busy)}
+                onClick={() => void act("unshelveChanges", { stashId: entry.id, drop: true })}
+              >
+                <GitUnshelveIcon />
+              </GitIconButton>
+              <GitIconButton
+                label={t("git.deleteShelf")}
+                danger
+                disabled={Boolean(busy)}
+                onClick={() => void act("deleteShelve", { stashId: entry.id })}
+              >
+                <GitTrashIcon />
+              </GitIconButton>
               <GitRowMenuButton
                 label={t("git.rowMenu")}
                 items={menuFor(entry)}
                 onOpen={(anchor, _items, point) => open(anchor, menuFor(entry), point)}
               />
             </div>
-            {expanded === entry.id ? (
-              <div className="git-shelf-files-list">
-                {entry.files.map((filePath) => (
-                  <div
-                    key={filePath}
-                    className="git-file-row"
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      open(event.currentTarget, fileMenuFor(entry, filePath));
-                    }}
-                  >
-                    <span className="git-file-path">{filePath}</span>
-                    <GitRowMenuButton
-                      label={t("git.rowMenu")}
-                      items={fileMenuFor(entry, filePath)}
-                      onOpen={(anchor, _items, point) => open(anchor, fileMenuFor(entry, filePath), point)}
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : null}
+            <div className="git-shelf-files-list">
+              {entry.files.map((filePath) => (
+                <div
+                  key={filePath}
+                  className="git-file-row"
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    open(event.currentTarget, fileMenuFor(entry, filePath));
+                  }}
+                >
+                  <span className="git-file-path">{filePath}</span>
+                  <GitRowMenuButton
+                    label={t("git.rowMenu")}
+                    items={fileMenuFor(entry, filePath)}
+                    onOpen={(anchor, _items, point) => open(anchor, fileMenuFor(entry, filePath), point)}
+                  />
+                </div>
+              ))}
+            </div>
           </div>
         ))}
       </div>
