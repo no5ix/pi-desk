@@ -682,12 +682,15 @@ export function GitCheckbox({
   onChange,
   indeterminate,
   title,
+  disabled,
 }: {
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   indeterminate?: boolean;
   title?: string;
+  /** A row the operation cannot act on (the checked-out branch): the box shows and answers nothing. */
+  disabled?: boolean;
 }) {
   const ref = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
@@ -701,8 +704,10 @@ export function GitCheckbox({
       role="checkbox"
       aria-checked={indeterminate ? "mixed" : checked}
       aria-label={label}
+      aria-disabled={disabled || undefined}
       title={title ?? label}
       checked={checked}
+      disabled={disabled}
       onChange={(event) => onChange(event.target.checked)}
       onClick={(event) => event.stopPropagation()}
     />

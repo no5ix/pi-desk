@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { buildBranchTree, ancestorGroupPrefixes, defaultCollapsedGroups, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
 import { AI_MERGE_LEVELS, AI_MERGE_LEVEL_KEYS, type AiMergeRiskLevel } from "@/lib/ai-merge";
+import { describeGitOperation } from "@/lib/git/operation-labels";
 import type { AgentMergeOutcome } from "@/lib/git/types";
 import { filterBranchRows } from "../../ProjectContextMenu";
 import { branchPanelRowKey, type BranchPanelSection, type GitBranchRevealRequest } from "../log/branch-panel-targets";
@@ -28,6 +29,7 @@ import {
 import {
   gitCommand,
   useGitMutation,
+  useGitOperationHost,
   useGitQuery,
   type GitOperationHint,
   type GitTarget,
@@ -106,6 +108,17 @@ interface Props {
    * commits and pushes (`components/AppShell.tsx`).
    */
   onAiMerge?: (outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel) => void;
+  /**
+   * The Git view's bottom status row, spoken in the tree's own words for the
+   * **bulk delete** (2026-08, by request).
+   *
+   * Each branch of the batch names itself through the panel's operation host —
+   * `Deleting the branch chore/x…` — so this channel carries only what that label
+   * cannot say: how far the batch has come (`Deleting branches (2 of 5)`) and what it
+   * could not do (`Deleted 4 branches, 1 refused`). A press of one branch needs
+   * neither, which is why the tree has no notice channel for single presses.
+   */
+  onStatusNotice?: (notice: string | null) => void;
 }
 
 interface BranchDashboardState {
@@ -141,6 +154,35 @@ const SECTION_STATE_KEY: Record<BranchPanelSection, string> = {
  */
 const DEFAULT_SECTION_COLLAPSED: Readonly<Record<string, boolean>> = { remote: true };
 
+/**
+ * How long the bulk delete's own sentence stays in the panel's status row.
+ *
+ * The running label goes away with the operation, but the summary (what was
+ * deleted, what git refused) is news about the repository: the reader's eye is on
+ * the tree that just lost rows, not on the foot of the panel. The reveal mark's
+ * six seconds is the panel's measure for "a sentence about one press"; the bulk
+ * summary is the heavier news, so it stays a little longer.
+ */
+const BULK_NOTICE_MS = 8_000;
+
+/**
+ * The tree's own key for one deletable row.
+ *
+ * A branch and a tag can share a name, so the type leads the key; a name is used
+ * whole because that is what git and the reads agree on. The plan re-derives the
+ * refs from the current answers, so a key whose ref is gone is dropped, never deleted.
+ */
+const bulkBranchKey = (name: string) => `local:${name}`;
+const bulkTagKey = (name: string) => `tag:${name}`;
+
+/** One row of the bulk delete's plan: the ref, the name in the reader's words, the git call. */
+interface BulkDeleteItem {
+  key: string;
+  label: string;
+  params: Record<string, unknown>;
+  hint?: GitOperationHint;
+}
+
 function identity(row: BranchRow, fullRef: string): GitRefIdentity {
   return {
     type: row.remote ? "remote" : "local",
@@ -165,6 +207,7 @@ export function BranchSidebar({
   onOpenWorktree,
   worktreePaths = [],
   onAiMerge,
+  onStatusNotice,
 }: Props) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
@@ -172,7 +215,37 @@ export function BranchSidebar({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({ ...DEFAULT_SECTION_COLLAPSED });
   const [dialog, setDialog] = useState<null | { kind: "create"; from: string } | { kind: "rename"; name: string } | { kind: "tag"; from: string }>(null);
+
+  /* The bulk delete (2026-08, by request).
+   *
+   * Three states, one press each: the bin **opens** the picking list (every deletable row
+   * grows a checkbox in front of its branch icon, and the bin becomes a check mark), the
+   * check mark **deletes** the picked rows, and while git has the batch the plate turns and
+   * answers nothing. When the last git call answers, the plate is the bin again and the
+   * picking list is closed — a picked set kept past a finished delete is a set of names that
+   * no longer exist, and the next press would be asked to delete them again.
+   *
+   * The bin is the only way out besides the check mark, so Escape leaves too: a reader who
+   * pressed it by accident must be able to leave without pressing a destructive press.
+   */
+  const [bulkMode, setBulkMode] = useState(false);
+  /** The picked rows, by `bulkBranchKey`/`bulkTagKey`. The plan is derived from these keys. */
+  const [bulkChecked, setBulkChecked] = useState<ReadonlySet<string>>(new Set());
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
+  /** The tree's sentence in the panel's status row: progress, then the summary. */
+  const [bulkNotice, setBulkNotice] = useState<string | null>(null);
+  /**
+   * The one refusal git answered, in git's own words (`The branch 'x' is not fully merged`).
+   *
+   * The status row counts refusals; the tree names the one it has, because a count without
+   * the sentence leaves the reader guessing which pick survived and why a row is still there.
+   */
+  const [bulkRefusal, setBulkRefusal] = useState<string | null>(null);
+
   const { run, busy, error, clearError } = useGitMutation(target);
+  /** The panel's "git is running" row, for the batch: the tree runs the loop, so it reports each branch. */
+  const operations = useGitOperationHost();
   const branches = useGitQuery<import("@/lib/git/types").BranchInfo[]>(target, "getBranches", {}, { deps: [refreshToken], seed: branchesSeed });
   // The answer is per remote — `{ remote, branches }` — not a list of
   // `BranchInfo`. `remoteBranchRows` is what turns it into rows; reading the
@@ -189,6 +262,32 @@ export function BranchSidebar({
 
   /** The row the commits panel landed on — the three-second `Locate` flash, not the filter. */
   const isLocated = (type: "local" | "remote", name: string) => located?.type === type && located.name === name;
+
+  /**
+   * Whether this row's checkbox can answer, and the reason when it cannot.
+   *
+   * git refuses both of the rows that are not deletable — the branch the checkout is
+   * standing on, and a branch checked out in another worktree — and a box that answers
+   * "no" when pressed is worse than a box that shows the reason. The remote-tracking rows
+   * are not in the bulk list at all: their name in git's mouth is the **short** name
+   * (`remote-rows.ts`), so `git branch -d feature` asked of a `origin/feature` row would
+   * delete a *local* branch of that name, and the network delete is a far more destructive
+   * press to hide inside a multi-select. The row's own menu is where a remote is deleted.
+   */
+  const bulkBranchSelectable = (info: import("@/lib/git/types").BranchInfo) =>
+    !info.isCurrent && !info.checkedOutWorktreePath;
+
+  const bulkSkipTitle = (info: import("@/lib/git/types").BranchInfo) =>
+    info.isCurrent ? t("git.bulkDeleteSkipCurrent") : info.checkedOutWorktreePath ? t("git.bulkDeleteSkipWorktree") : "";
+
+  const toggleBulk = (key: string, checked: boolean) =>
+    setBulkChecked((current) => {
+      if (current.has(key) === checked) return current;
+      const next = new Set(current);
+      if (checked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
 
   // `getBranches` answers the local branches *and* the remote-tracking ones, so the
   // section's rows come from the pure filter (`local-rows.ts`): reading the answer
@@ -218,6 +317,15 @@ export function BranchSidebar({
     setFilter("");
     setCollapsed(new Set());
     setSectionCollapsed({ ...DEFAULT_SECTION_COLLAPSED });
+    // A picked set is a set of **names**, and the next repository has its own. Leaving the
+    // picks behind would let a check mark in this repository delete a branch that was picked
+    // while looking at another one. The running batch is not reset here: it is asked of the
+    // repository it started in, and it finishes there.
+    setBulkMode(false);
+    setBulkChecked(new Set());
+    setBulkProgress(null);
+    setBulkNotice(null);
+    setBulkRefusal(null);
     treeSeedStampRef.current = null;
     // A pending reveal belongs to the last repository's names: this tree has none of
     // them, so the press is dropped rather than spending its tries looking for a row
@@ -378,6 +486,126 @@ export function BranchSidebar({
     tags.reload();
     dashboard.reload();
   };
+
+  /**
+   * The batch, rebuilt from the picked keys against the **current** answers.
+   *
+   * The keys are names, and names move under the tree: a watcher's refresh, a fetch, or a
+   * delete that already happened can take the ref away. Deriving the plan from the reads —
+   * never from what was picked when — is what keeps the press deleting the refs that are
+   * there, and dropping the ones that are not. A tag is deleted with `force: true` exactly
+   * as the tag row's menu does (git has no "fully merged" test for a tag), and says so with
+   * the hint the row menu uses, so the status row names a tag as a tag.
+   */
+  const bulkPlan = useMemo(() => {
+    const items: BulkDeleteItem[] = [];
+    if (bulkChecked.size === 0) return items;
+    for (const branch of branches.data ?? []) {
+      if (!branch || typeof branch.name !== "string" || !branch.name) continue;
+      if (branch.isRemote) continue;
+      if (!bulkChecked.has(bulkBranchKey(branch.name))) continue;
+      if (!bulkBranchSelectable(branch)) continue;
+      items.push({
+        key: bulkBranchKey(branch.name),
+        label: branch.name,
+        params: { branch: branch.name, force: false },
+      });
+    }
+    for (const tag of tags.data ?? []) {
+      if (!bulkChecked.has(bulkTagKey(tag.name))) continue;
+      items.push({
+        key: bulkTagKey(tag.name),
+        label: tag.name,
+        params: { branch: tag.name, force: true },
+        hint: { key: "git.op.deleteTag", params: { tag: tag.name } },
+      });
+    }
+    return items;
+  }, [bulkChecked, branches.data, tags.data]);
+
+  /** The way out of the picking list that is not the destructive press. */
+  const leaveBulkDelete = () => {
+    setBulkMode(false);
+    setBulkChecked(new Set());
+    setBulkProgress(null);
+  };
+
+  /**
+   * The check mark's press: delete every picked ref, one git call at a time.
+   *
+   * Sequentially on purpose: `git branch -d` is checked per ref, the status row names one
+   * branch at a time, and a batch that fires in parallel would answer in an order the
+   * reader cannot follow. A refusal (the branch is not fully merged — git's own guard) does
+   * not stop the batch: the count of what git refused is the news, and a run that died on
+   * the first unmerged branch would leave the rest picked with no explanation.
+   *
+   * The words come from the operation table, as every other press's do: `describeGitOperation`
+   * is the one funnel, and the tree has no label channel of its own for a single press. The
+   * target is taken at the press, so a repository switch mid-batch cannot point the remaining
+   * deletes at a different repository. The re-read is the batch's, not one per branch: five
+   * deletes are one changed tree, and four refreshes of it are four requests in the queue.
+   */
+  const runBulkDelete = async () => {
+    const items = bulkPlan;
+    const at = target;
+    if (bulkRunning || items.length === 0 || !at) return;
+    setBulkRunning(true);
+    setBulkProgress({ done: 0, total: items.length });
+    setBulkNotice(t("git.bulkDeleteRunning", { done: 0, total: items.length }));
+    setBulkRefusal(null);
+    let deleted = 0;
+    let refused = 0;
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      const operation = operations.report(describeGitOperation(t, "deleteBranch", item.params, item.hint));
+      try {
+        await gitCommand(at, "deleteBranch", item.params);
+        deleted += 1;
+      } catch (deleteError) {
+        refused += 1;
+        // git's sentence, with the ref it is about in front: the count says how many rows
+        // are still here, this says why, and a branch name the reader has to hunt for in a
+        // toast is a name they will read as unrelated.
+        setBulkRefusal(`${item.label}: ${deleteError instanceof Error ? deleteError.message : String(deleteError)}`);
+      } finally {
+        operations.settle(operation);
+      }
+      setBulkProgress({ done: index + 1, total: items.length });
+      setBulkNotice(t("git.bulkDeleteRunning", { done: index + 1, total: items.length }));
+    }
+    await gitCommand(at, "refreshGitState").catch(() => null);
+    refreshAll();
+    onChanged();
+    setBulkRunning(false);
+    setBulkMode(false);
+    setBulkChecked(new Set());
+    setBulkProgress(null);
+    setBulkNotice(refused > 0
+      ? t("git.bulkDeletePartial", { deleted, failed: refused })
+      : t("git.bulkDeleteDone", { count: deleted }));
+  };
+
+  // The panel's status row is the panel's, so the tree hands the sentence up rather than
+  // painting its own row inside the tree: the reader watches the foot of the view for what
+  // git is doing, and a second place that reports the same work is two places to disbelieve.
+  useEffect(() => {
+    onStatusNotice?.(bulkNotice);
+  }, [bulkNotice, onStatusNotice]);
+
+  // A tree that goes away (the tab moved, the panel closed) takes its sentence with it.
+  useEffect(() => () => onStatusNotice?.(null), [onStatusNotice]);
+
+  // The summary is a sentence about one press, not a banner to dismiss — the log's rule, and
+  // the reveal notice's timer. While the batch runs the progress line is not a summary, so
+  // the timer waits for the run to answer.
+  useEffect(() => {
+    if (!bulkNotice || bulkRunning) return;
+    const timer = setTimeout(() => {
+      setBulkNotice(null);
+      setBulkRefusal(null);
+    }, BULK_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [bulkNotice, bulkRunning]);
 
   /* One press, one git command, then the re-read.
    *
@@ -683,7 +911,20 @@ export function BranchSidebar({
   const toggleAllGroups = () => setCollapsed(allFolded ? new Set() : new Set(groupPrefixes));
 
   return (
-    <div className="git-branch-sidebar" data-git-section="branches">
+    <div
+      className={`git-branch-sidebar${bulkMode ? " is-bulk" : ""}`}
+      data-git-section="branches"
+      data-bulk-running={bulkRunning ? "true" : undefined}
+      onKeyDown={(event) => {
+        // Escape is the way out of the picking list. The only other press in that list is
+        // the check mark that deletes, and a reader who opened it by accident must be able
+        // to leave without reaching for a destructive press.
+        if (event.key === "Escape" && bulkMode) {
+          event.stopPropagation();
+          leaveBulkDelete();
+        }
+      }}
+    >
       {/* The header *is* the search. The row used to carry the section's name and its
           branch count — a label for the tree already on screen below it, and a number
           the tree's own LOCAL / REMOTE rows each repeat — while the field that filters
@@ -706,6 +947,37 @@ export function BranchSidebar({
           onChange={(event) => setFilter(event.target.value)}
         />
         <div className="git-search-row-actions">
+          {/* The bulk delete leads the row's presses (2026-08, by request). One plate, three
+              faces: the **bin** opens the picking list, the **check mark** is the press that
+              deletes what was picked, and while git has the batch the plate carries the turned
+              arrow and answers nothing. When the last call answers the plate is the bin again
+              and the picking list is closed, so the next press is asked for, never inherited.
+              The bin wears the destructive ink (`is-danger`, the task card's Stop rule) because
+              a plate that removes things must not read like the `+` beside it. */}
+          <GitIconButton
+            label={
+              bulkRunning
+                ? t("git.bulkDeleteRunning", { done: bulkProgress?.done ?? 0, total: bulkProgress?.total ?? 0 })
+                : bulkMode
+                  ? bulkPlan.length > 0
+                    ? t("git.bulkDeleteConfirm", { count: bulkPlan.length })
+                    : t("git.bulkDeleteNone")
+                  : t("git.bulkDeleteStart")
+            }
+            title={bulkMode && !bulkRunning ? t("git.bulkDeleteModeTitle") : undefined}
+            danger={!bulkMode}
+            active={bulkMode}
+            disabled={bulkRunning || (bulkMode ? bulkPlan.length === 0 : Boolean(busy))}
+            onClick={() => {
+              if (bulkMode) {
+                void runBulkDelete();
+                return;
+              }
+              setBulkMode(true);
+            }}
+          >
+            {bulkRunning ? <BulkDeleteSpinIcon /> : bulkMode ? <CheckIcon /> : <TrashIcon />}
+          </GitIconButton>
           <GitIconButton
             label={t("git.branchNew")}
             onClick={() => setDialog({ kind: "create", from: (branches.data?.find((branch) => branch.isCurrent)?.name) ?? "HEAD" })}
@@ -740,6 +1012,11 @@ export function BranchSidebar({
       {/* A reveal that found no row says which ref it looked for, in the same voice the
           log's `Locate` uses: a menu row that answered nothing reads as one not wired up. */}
       {revealNotice ? <div className="git-locate-notice" role="status" aria-live="polite">{revealNotice}</div> : null}
+      {/* The batch's one refusal, in git's words, under the rows it is about. The status row
+          counts (`Deleted 4 branches, 1 refused`); this is the sentence that names it. */}
+      {bulkRefusal && !bulkRunning ? (
+        <div className="git-tree-notice" role="status" aria-live="polite">{bulkRefusal}</div>
+      ) : null}
 
       <div className="git-tree-scroll" ref={treeScrollRef} role="tree" aria-label={t("git.branchesTitle")}>
         <TreeSection
@@ -765,8 +1042,13 @@ export function BranchSidebar({
                 selected={selected?.type === "local" && selected.name === item.row.name}
                 located={isLocated("local", item.row.name)}
                 favorite={isFavorite("local", item.row.name)}
-                busy={Boolean(busy)}
+                busy={Boolean(busy) || bulkRunning}
                 worktreePaths={worktreePaths}
+                bulkMode={bulkMode}
+                bulkChecked={bulkChecked.has(bulkBranchKey(item.row.name))}
+                bulkSelectable={bulkBranchSelectable((item.row as GitBranchRow).info)}
+                bulkSkipTitle={bulkSkipTitle((item.row as GitBranchRow).info)}
+                onToggleBulk={(checked) => toggleBulk(bulkBranchKey(item.row.name), checked)}
                 onOpen={() => onSelect(identity(item.row as GitBranchRow, (item.row as GitBranchRow).info.fullRef))}
                 onFavorite={() => toggleFavorite("local", item.row.name)}
                 onMenu={(anchor, point) => open(anchor, branchMenu(item.row as GitBranchRow, anchor), point)}
@@ -798,8 +1080,15 @@ export function BranchSidebar({
                 selected={selected?.type === "remote" && selected.name === item.row.name}
                 located={isLocated("remote", item.row.name)}
                 favorite={isFavorite("remote", item.row.name)}
-                busy={Boolean(busy)}
+                busy={Boolean(busy) || bulkRunning}
                 worktreePaths={worktreePaths}
+                // Never in the picking list: the row's name in git's mouth is the short one, so a
+                // bulk `git branch -d` asked of `origin/feature` would delete a *local* branch of
+                // that name, and the network delete is too destructive to hide in a multi-select.
+                bulkMode={bulkMode}
+                bulkChecked={false}
+                bulkSelectable={false}
+                bulkSkipTitle={t("git.bulkDeleteSkipRemote")}
                 onOpen={() => onSelect(identity(item.row as GitBranchRow, (item.row as GitBranchRow).info.fullRef))}
                 onFavorite={() => toggleFavorite("remote", item.row.name)}
                 onMenu={(anchor, point) => open(anchor, branchMenu(item.row as GitBranchRow, anchor), point)}
@@ -819,12 +1108,26 @@ export function BranchSidebar({
               <div
                 key={tag.fullRef}
                 data-branch-row-key={branchPanelRowKey("tag", tag.name)}
-                className={`git-branch-row is-tag${selected?.type === "tag" && selected.name === tag.name ? " is-selected" : ""}${located?.type === "tag" && located.name === tag.name ? " is-located" : ""}`}
+                className={`git-branch-row is-tag${selected?.type === "tag" && selected.name === tag.name ? " is-selected" : ""}${located?.type === "tag" && located.name === tag.name ? " is-located" : ""}${bulkMode ? " is-bulk" : ""}${bulkMode && bulkChecked.has(bulkTagKey(tag.name)) ? " is-checked" : ""}`}
                 role="treeitem"
+                aria-selected={selected?.type === "tag" && selected.name === tag.name}
                 tabIndex={0}
-                onClick={() => onSelect({ type: "tag", name: tag.name, fullRef: tag.fullRef })}
+                onClick={() => {
+                  // In the picking list a row is a box, not the log's filter: the press picks,
+                  // and a list that also moved the log under the reader's hand is two news.
+                  if (bulkMode) {
+                    toggleBulk(bulkTagKey(tag.name), !bulkChecked.has(bulkTagKey(tag.name)));
+                    return;
+                  }
+                  onSelect({ type: "tag", name: tag.name, fullRef: tag.fullRef });
+                }}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") onSelect({ type: "tag", name: tag.name, fullRef: tag.fullRef });
+                  if (event.key !== "Enter") return;
+                  if (bulkMode) {
+                    toggleBulk(bulkTagKey(tag.name), !bulkChecked.has(bulkTagKey(tag.name)));
+                    return;
+                  }
+                  onSelect({ type: "tag", name: tag.name, fullRef: tag.fullRef });
                 }}
                       // A right-click on a row is the row's menu: the same list its ⋮ opens, built
       // by the same function, opened under the pointer. `stopPropagation` keeps the
@@ -837,6 +1140,16 @@ export function BranchSidebar({
                   open(event.currentTarget, tagMenu(tag.name, tag.targetCommitHash), pointerFrom(event));
                 }}
               >
+                {bulkMode ? (
+                  <span className="git-bulk-check">
+                    <GitCheckbox
+                      label={t("git.bulkDeletePick", { name: tag.name })}
+                      checked={bulkChecked.has(bulkTagKey(tag.name))}
+                      disabled={bulkRunning}
+                      onChange={(checked) => toggleBulk(bulkTagKey(tag.name), checked)}
+                    />
+                  </span>
+                ) : null}
                 <span className="git-branch-mark"><TagIcon /></span>
                 <span className="sidebar-project-context-menu-branch-name"><span className="git-branch-locate-plate">{tag.name}</span></span>
                 {isFavorite("tag", tag.name) ? <span className="git-branch-star is-on" aria-hidden="true">★</span> : null}
@@ -952,6 +1265,11 @@ function BranchRowView({
   favorite,
   busy,
   worktreePaths,
+  bulkMode,
+  bulkChecked,
+  bulkSelectable,
+  bulkSkipTitle,
+  onToggleBulk,
   onOpen,
   onFavorite,
   onMenu,
@@ -969,6 +1287,14 @@ function BranchRowView({
   favorite: boolean;
   busy: boolean;
   worktreePaths: string[];
+  /** The bulk delete's picking list is open, so the row carries a box in front of its icon. */
+  bulkMode: boolean;
+  bulkChecked: boolean;
+  /** Whether this row's box answers (a remote row, the current branch, a worktree's branch: no). */
+  bulkSelectable: boolean;
+  /** Why the box cannot answer, in the reader's words; empty when it can. */
+  bulkSkipTitle: string;
+  onToggleBulk?: (checked: boolean) => void;
   onOpen: () => void;
   onFavorite: () => void;
   onMenu: (anchor: Element, point?: GitMenuPoint) => void;
@@ -976,18 +1302,30 @@ function BranchRowView({
   const { t } = useI18n();
   const info = row.info;
   const inOtherWorktree = Boolean(info.checkedOutWorktreePath);
+  const pickThisRow = () => onToggleBulk?.(!bulkChecked);
   return (
     <div
-      className={`git-branch-row sidebar-project-context-menu-branch${selected ? " is-selected" : ""}${located ? " is-located" : ""}${info.isCurrent ? " is-current" : ""}`}
+      className={`git-branch-row sidebar-project-context-menu-branch${selected ? " is-selected" : ""}${located ? " is-located" : ""}${info.isCurrent ? " is-current" : ""}${bulkMode ? " is-bulk" : ""}${bulkMode && bulkChecked ? " is-checked" : ""}${bulkMode && !bulkSelectable ? " is-unselectable" : ""}`}
       data-branch-row-key={rowKey}
       role="treeitem"
       aria-selected={selected}
       tabIndex={0}
       style={{ paddingLeft: 8 + depth * 14 }}
-      title={info.upstream ? `${info.name} → ${info.upstream}` : info.name}
-      onClick={onOpen}
+      title={bulkMode && !bulkSelectable && bulkSkipTitle ? bulkSkipTitle : info.upstream ? `${info.name} → ${info.upstream}` : info.name}
+      onClick={() => {
+        if (bulkMode && bulkSelectable) {
+          pickThisRow();
+          return;
+        }
+        onOpen();
+      }}
       onKeyDown={(event) => {
-        if (event.key === "Enter") onOpen();
+        if (event.key !== "Enter") return;
+        if (bulkMode && bulkSelectable) {
+          pickThisRow();
+          return;
+        }
+        onOpen();
       }}
             // A right-click on a row is the row's menu: the same list its ⋮ opens, built
       // by the same function, opened under the pointer. `stopPropagation` keeps the
@@ -1000,6 +1338,20 @@ function BranchRowView({
         onMenu(event.currentTarget, pointerFrom(event));
       }}
     >
+      {bulkMode ? (
+        <span className="git-bulk-check">
+          <GitCheckbox
+            label={bulkSelectable ? t("git.bulkDeletePick", { name: row.name }) : bulkSkipTitle}
+            checked={bulkChecked}
+            disabled={!bulkSelectable || busy}
+            title={bulkSelectable ? t("git.bulkDeletePick", { name: row.name }) : bulkSkipTitle}
+            onChange={(checked) => {
+              if (!bulkSelectable) return;
+              onToggleBulk?.(checked);
+            }}
+          />
+        </span>
+      ) : null}
       <span className="sidebar-project-context-menu-branch-mark">
         {info.isCurrent ? <BranchIcon /> : inOtherWorktree ? <WorktreeIcon /> : <BranchIcon />}
       </span>
@@ -1122,6 +1474,45 @@ function PlusIcon() {
     <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
       <path d="M8 3.4v9.2M3.4 8h9.2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
+  );
+}
+
+/* The bulk delete's three faces, in the row's own 13px glyph box (the `+`'s and the
+   fold's): the bin is the press that opens the picking list, the check mark is the press
+   that deletes the picked rows, and the turned arrow is the batch git has in hand. Named
+   `BulkDeleteSpinIcon`, and not after the panel's shared refresh glyph: the branches
+   header carries **no** read-again button of its own (`panel-reports-2.test.mjs`), and a
+   glyph that spins here is the delete's progress, not a way to fetch. */
+function TrashIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <path
+        d="M3.2 4.5h9.6M6.3 3.1h3.4M4.6 4.5l.5 7.9c0 .5.4.9.9.9h4c.5 0 .9-.4.9-.9l.5-7.9M6.7 6.5v5.1M9.3 6.5v5.1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <path d="M3.1 8.4l3.1 3.1L12.9 4.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function BulkDeleteSpinIcon() {
+  return (
+    <span className="git-panel-spin" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+        <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6V5.4H10.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
   );
 }
 
