@@ -179,6 +179,7 @@ import {
   type BrowserPickedFile,
 } from "@/lib/browser-file-open";
 import { isEditableExtension } from "@/lib/editor/language";
+import { closeEditorDocumentsNotIn } from "@/lib/editor/model-registry";
 import type { IndentSetting } from "@/lib/editor/document-settings";
 import {
   mergeProjectRoots,
@@ -1433,6 +1434,33 @@ export function AppShell() {
     setEditorLayout,
   });
   const activeProjectKeyRef = useRef<string | null>(null);
+  /**
+   * A document with no tab is a closed document: its Monaco model goes.
+   *
+   * The editor keeps its text buffer in Monaco's page-global model registry, keyed by the
+   * tab id, because the panel renders one viewer per group — switching tabs unmounts the
+   * widget, and the words, the caret and the undo stack have to survive that. That is also
+   * why nothing disposes the model: `editor.dispose()` deliberately leaves a model it did
+   * not create alone, so every file read during a day left a live document behind, with
+   * its buffer, its tokenization, its undo stack and its view-model, unreferenced for the
+   * rest of the page's life.
+   *
+   * The tab list is the app's one list of open documents, so the rule is stated against
+   * it. Naming each close path instead — close one, close to the right, close the others,
+   * close the group, a temp tab converted over a duplicate, a workspace reset — is a list
+   * every new close affordance silently forgets to extend.
+   *
+   * This runs after the closed viewer's own teardown (React cleans up the unmounted child
+   * before the parent's effects), so the model is already unreferenced and disposal is
+   * safe; a document an editor is somehow still showing is closed but not disposed, and
+   * its teardown finishes the job. Reading it costs a set of the open ids and a walk of a
+   * registry that holds at most one entry per open document.
+   */
+  useEffect(() => {
+    if (!panelWorkspaceRestored) return;
+    closeEditorDocumentsNotIn(new Set(fileTabs.map((tab) => tab.id)));
+  }, [fileTabs, panelWorkspaceRestored]);
+
   const activeWorkspaceKind: SessionWorkspaceKind = (() => {
     if (selectedSession) {
       return selectedSession.workspaceKind

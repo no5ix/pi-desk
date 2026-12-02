@@ -54,12 +54,15 @@ import {
 import {
   CHAT_SCROLL_REATTACH_TOLERANCE,
   CHAT_SCROLL_TAIL_TOLERANCE,
+  createPayloadEstimator,
   getLiveFollowAttached,
   hasEarlierAfterPrepend,
   isScrollAtTail,
+  loadedWindowByteCap,
   loadedWindowCap,
   shouldShowScrollToLatest,
   trimLoadedWindow,
+  trimLoadedWindowByBytes,
   VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
@@ -694,6 +697,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setEntryIds((prev) => (prev.length > messages.length ? prev.slice(0, messages.length) : prev));
   }, [messages, entryIds]);
 
+  /** Payload estimates by message object, so a window of 600 stable rows is 600 lookups. */
+  const estimatePayloadBytes = useRef(createPayloadEstimator());
+
   /**
    * Phase 6: the loaded window slides. Past the cap, the rows that fall off the
    * head leave React state (and their DOM, their highlighted code, their expanded
@@ -705,19 +711,51 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * is re-attaching to, a search target being scrolled to) are protected, so a
    * navigation in flight cannot be evicted out from under the reader. The policy
    * itself is `trimLoadedWindow`, and `lib/chat-lazy-load.test.mjs` pins it.
+   *
+   * A row count bounds the rows, not their bytes, and the session files say the two
+   * are not proportional: across the sessions where the 600-row cap binds, a message is
+   * 10.7 KB to 40.9 KB, and a screenshot-bearing session of 588 messages — under the cap,
+   * so the count rule never fires — holds 23 MB of base64 in React state. The byte budget
+   * is the same sliding window measured in payload, with the same floors: the rendered
+   * window plus slack, the protected rows, and the fetch watermark. `lib/chat-lazy-load.ts`
+   * carries the measurements the budget was chosen from.
    */
   useEffect(() => {
     const visibleCount = loadedWindow?.visibleCount() ?? VISIBLE_PAGE_SIZE;
-    if (messages.length <= loadedWindowCap(visibleCount)) return;
     const keep = loadedWindow?.keepEntryIds?.();
-    const trimmed = trimLoadedWindow(messages, entryIds, {
-      visibleCount,
-      keepEntryIds: keep,
-    });
-    if (trimmed.evicted === 0) return;
-    setMessages(trimmed.messages);
-    setEntryIds(trimmed.entryIds);
-    if (trimmed.oldestEntryId) setHistoryCursor(trimmed.oldestEntryId);
+    // The page has rows pinned: an anchor the viewport is re-attaching to, a search target
+    // being scrolled to. That is the moment a navigation is in flight, and a navigation
+    // gets the wider byte budget for as long as it lasts, exactly as the row cap rises.
+    const keepIds = keep ? Array.from(keep) : [];
+    const navigated = keepIds.length > 0;
+    let nextMessages = messages;
+    let nextEntryIds = entryIds;
+    let evicted = 0;
+    if (messages.length > loadedWindowCap(visibleCount)) {
+      const trimmed = trimLoadedWindow(messages, entryIds, { visibleCount, keepEntryIds: keepIds });
+      if (trimmed.evicted > 0) {
+        evicted += trimmed.evicted;
+        nextMessages = trimmed.messages;
+        nextEntryIds = trimmed.entryIds;
+        if (trimmed.oldestEntryId) setHistoryCursor(trimmed.oldestEntryId);
+      }
+    }
+    if (nextMessages.length > 0) {
+      const byBytes = trimLoadedWindowByBytes(nextMessages, nextEntryIds, estimatePayloadBytes.current, {
+        visibleCount,
+        bytes: loadedWindowByteCap(navigated),
+        keepEntryIds: keepIds,
+      });
+      if (byBytes.evicted > 0) {
+        evicted += byBytes.evicted;
+        nextMessages = byBytes.messages;
+        nextEntryIds = byBytes.entryIds;
+        if (byBytes.oldestEntryId) setHistoryCursor(byBytes.oldestEntryId);
+      }
+    }
+    if (evicted === 0) return;
+    setMessages(nextMessages);
+    setEntryIds(nextEntryIds);
     // Older history still exists: the sentinel stays, and it fetches from the
     // cursor the window left behind.
     setHasEarlierMessages(true);
