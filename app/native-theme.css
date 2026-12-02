@@ -18739,8 +18739,10 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   font-variant-numeric: tabular-nums;
 }
 
-/* The switch's word is the flexible part: the box is the part that never shrinks. */
-.git-bulk-force {
+/* The switches' words are the flexible part: the boxes are the part that never shrinks. One
+   rule for both switches of the strip (`Force`, `Both`) — they are the same control in the
+   same line, and a second rule that does this is a rule that drifts. */
+.git-bulk-switch {
   min-width: 0;
 }
 
