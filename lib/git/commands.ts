@@ -706,7 +706,23 @@ const COMMANDS: Record<string, CommandHandler> = {
     return null;
   },
   async commitAndPush(params, context) {
-    await context.git.commitAndPush(requiredString(params, "message"), optionalBoolean(params, "amend"));
+    const message = requiredString(params, "message");
+    const amend = optionalBoolean(params, "amend");
+    const selections = commitSelections(context, params);
+    if (selections.length) {
+      // The panel picks files, and its checkbox no longer stages them, so a push that
+      // committed the index would publish files the reader never picked (and skip the ones
+      // they did). Send the selection through the same transaction "Commit" uses — it
+      // prepares the index around the commit and restores it after — then move the branch.
+      // With no selection, this is the old whole-index commit.
+      const result = await context.git.commitSelected({ message, amend, selections });
+      if (!result.ok) {
+        throw new GitCommandFailure(result.code, result.message, result.recovery);
+      }
+      await context.git.pushCurrentBranch(amend);
+      return null;
+    }
+    await context.git.commitAndPush(message, amend);
     return null;
   },
   async amendCommit(params, context) {

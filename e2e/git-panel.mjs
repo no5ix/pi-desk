@@ -463,14 +463,14 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   // the `?wide=1` pass below is where the rendered list is measured.
 
 
-  // ─── the Commit tab: the working tree split, with the checkbox as the index ───
+  // ─── the Commit tab: the working tree split, with the checkbox as the selection ───
   // The tabs are glyphs: the label is the accessible name, never the row's text.
   await page.locator('#git-panel .git-tabs .git-tab[aria-label="Commit"]').first().click();
   await page.waitForSelector("#git-panel .git-change-row");
   const groups = await page.locator("#git-panel .git-change-group-label").allInnerTexts();
   assert.ok(groups.length >= 2, `${label}: the working tree is split into its groups (${groups.join(" / ")})`);
   assert.ok(await page.locator("#git-panel .git-change-row").count() >= 3, `${label}: every change is a row`);
-  assert.ok(await page.locator("#git-panel .git-checkbox").count() >= 3, `${label}: each row carries the stage/unstage control`);
+  assert.ok(await page.locator("#git-panel .git-checkbox").count() >= 3, `${label}: each row carries its selection checkbox`);
   await expectNoSidewaysScroll(page, label, "the commit panel");
   if (touch) {
     await touchPlates(page, label, ["#git-panel .git-tabs .git-tab"], 32);

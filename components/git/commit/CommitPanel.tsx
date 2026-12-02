@@ -32,14 +32,25 @@ import {
  * and Idea Shelf (`.idea/shelf`) tabs.
  *
  * The rows are the working tree as git sees it (`getWorkingTreeChanges`), split
- * into Staged / Changes / Unversioned / Conflicted, each with a checkbox: the
- * checkbox *is* the index operation (stage, unstage), and a commit of a
- * selection commits exactly that selection — Branchshift's `IndexTransaction`
- * prepares the index around the commit and restores it after, so a partial
- * commit never leaves the index in a state the user did not ask for.
+ * into Staged / Changes / Unversioned / Conflicted, each with a checkbox.
+ *
+ * The checkbox is a **selection and nothing else** — ticking a row ticks a row. It runs
+ * no `git add` and no `git restore --staged`, so ticking five files to read their diffs,
+ * or ticking them and changing one's mind, leaves the index exactly as the reader left
+ * it. Moving the index is an explicit press: Stage All / Unstage All in the toolbar, or
+ * Stage / Unstage in a row's menu. The commit is what touches the repository: `commitChanges`
+ * and `commitAndPush` are handed the ticked selection and Branchshift's `IndexTransaction`
+ * prepares the index around the commit and restores it after, so a partial commit never
+ * leaves the index in a state the user did not ask for.
  */
 
 type PanelTab = "commit" | "shelf" | "idea";
+
+/** The directory half of a working-tree path, trailing slash kept; "" at the root. */
+function dirOf(path: string): string {
+  const index = path.lastIndexOf("/");
+  return index < 0 ? "" : path.slice(0, index + 1);
+}
 
 interface Props {
   target: GitTarget;
@@ -206,17 +217,16 @@ function CommitTab({
   };
 
   const toggle = (path: string, value: boolean) => {
+    // Picking a row for the commit. Nothing runs against git: the reader selects files to
+    // commit, and the index is theirs until they press Stage / Unstage (the toolbar, the
+    // row's menu). A checkbox that staged was a press that rewrote the repository state
+    // the reader was reading.
     setChecked((current) => {
       const next = new Set(current);
       if (value) next.add(path);
       else next.delete(path);
       return next;
     });
-    // The checkbox is the index operation, exactly as in Branchshift.
-    void act(
-      value ? "stageFile" : "unstageFile",
-      { filePath: path },
-    );
   };
 
   const groupChecked = (list: WorkingTreeFile[]) =>
@@ -224,6 +234,9 @@ function CommitTab({
   const groupSome = (list: WorkingTreeFile[]) => list.some((file) => checked.has(file.path));
 
   const toggleGroup = (list: WorkingTreeFile[], value: boolean) => {
+    // A group's checkbox selects that group, the same rule as one row: the header of
+    // "Untracked Files" picking its rows must neither stage the group ("all" staged the
+    // *whole* working tree, the other groups included) nor unstage anything.
     setChecked((current) => {
       const next = new Set(current);
       for (const file of list) {
@@ -232,10 +245,6 @@ function CommitTab({
       }
       return next;
     });
-    void act(
-      value ? "stageAll" : "unstageAll",
-      {},
-    );
   };
 
   const fileMenu = (file: WorkingTreeFile): GitMenuItem[] => {
@@ -397,6 +406,7 @@ function CommitTab({
               </div>
               {isCollapsed ? null : list.map((file) => {
                 const letter = statusLetter(file.status);
+                const dir = dirOf(file.path);
                 return (
                   <div
                     key={`${file.staged ? "s" : "w"}:${file.path}`}
@@ -428,7 +438,10 @@ function CommitTab({
                     >
                       {file.path.split("/").pop()}
                     </button>
-                    <span className="git-file-path">{file.path}</span>
+                    {/* The muted tail is the directory that puts the name somewhere. The full
+                        path repeats the name it is already printed beside — a file at the
+                        repository root read "prompts.md  prompts.md". */}
+                    {dir ? <span className="git-file-path" title={file.path}>{dir}</span> : null}
                     {file.oldPath ? <span className="git-file-old" title={file.oldPath}>← {file.oldPath.split("/").pop()}</span> : null}
                     <GitRowMenuButton
                       label={t("git.rowMenu")}
@@ -620,20 +633,12 @@ function ShelfTab({
     },
   ];
 
+  // No toolbar: a shelf is created from the Commit tab (its "Shelve" press, its rows'
+  // menus, its Stage All neighbourhood), where the reader can see the changes they put
+  // away. A bare re-read and a blind "shelve everything now" button, over a list of what
+  // is already away, asked for a press with no context.
   return (
     <div className="git-shelf-tab">
-      <div className="git-commit-toolbar">
-        <GitIconButton label={t("gitPanel.reload")} onClick={shelves.reload} disabled={shelves.loading}>
-          <GitRefreshIcon />
-        </GitIconButton>
-        <GitIconButton
-          label={t("git.shelve")}
-          onClick={() => void act("shelveChanges", { message: `${t("git.shelve")}: ${formatFullTime(new Date().toISOString())}` })}
-          disabled={Boolean(busy)}
-        >
-          <GitShelfIcon />
-        </GitIconButton>
-      </div>
       <GitErrorLine error={error} />
       {shelves.loading && !shelves.data ? <GitState kind="loading" text={t("git.shelfLoading")} /> : null}
       {!shelves.loading && (shelves.data?.length ?? 0) === 0 ? (
