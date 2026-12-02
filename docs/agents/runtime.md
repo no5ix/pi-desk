@@ -43,6 +43,40 @@ dev server, an HMR restart, and `next dev` exiting send it no signal. It writes 
 `<stateDir>/runtime-<key>.log` (a detached process has no terminal; the log is how an operator
 reads it, and it rotates at 2 MiB).
 
+### Who stops it: an agent's teardown
+
+The detachment that lets the runtime survive a web restart is also why an agent leaves one running.
+An agent runs a launcher, verifies behavior in the app, kills the dev server, and calls the task
+finished — while the runtime, detached in no process group and logging to a file, keeps holding its
+sessions, its MCP children, and this checkout's endpoint. One runtime per task, accumulating.
+
+The rule follows the launcher's own line, which is the only statement of who owns the process:
+
+- `Pi SDK runtime: started (pid …)` — the launcher created it for this command, so the author of that
+  command (the agent, the developer, the CI job) owns its teardown: `npm run runtime:stop`.
+- `Pi SDK runtime: adopted the runtime already running for this checkout (pid …)` — it is somebody's
+  daemon already: the user's, or another launcher's. It is **not** the newcomer's to stop. The
+  launchers, `npm run ci:safe`, and the install guard deliberately never stop an adopted runtime, and
+  an agent that stops one ends the agent sessions of everyone using the app.
+
+Stopping is `npm run runtime:stop` / `npm run dev:stop` / `node bin/runtime.mjs stop`, run in the
+checkout that owns the runtime: `stop` reads this checkout's endpoint record, probes it, and posts
+`/shutdown` over its socket with its token, so the runtime flushes and closes its sessions, stops its
+MCP children, writes `runtime-state.json`, and removes its own record. `npm run runtime:status` then
+prints `Pi SDK runtime: not running (…)`, and that is the verification an agent puts in its report.
+
+Nothing else is a stop. `pkill`/`killall` cannot tell this checkout's runtime from another checkout's;
+a hard kill skips the shutdown sequence and leaves a record a later probe must prove stale; removing
+an endpoint record or unlinking a socket takes the address away from a live runtime and strands every
+client connected to it. `stopRuntime` asks a runtime that answers, and `cleanStaleSocket` unlinks a
+socket only when its owner is gone *and* nothing answers it — the supervisor is the only tool with
+that authority, and it is scoped to one checkout ([Ownership, stated in one test](#ownership-stated-in-one-test),
+[the install tree](#the-install-tree-npm-ci-under-a-live-runtime)).
+
+Where this belongs in the task is `docs/agents/workflow.md`: teardown is a step of the verification
+sequence, before the final report, and it applies to blocked work exactly as it applies to finished
+work.
+
 ## Discovery, and what "not running" means
 
 `lib/runtime-endpoint.ts` owns the layout: `<agentDir>/pi-desk/runtime` (or

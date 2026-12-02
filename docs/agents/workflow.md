@@ -27,7 +27,9 @@ Use this sequence:
 5. Run focused tests, then the relevant type/lint/integration/build/E2E checks. Never run the full test suite at any level: CI is the whole-tree gate, and this project needs no local whole-tree run (`docs/merge-verification.md`).
 6. Compare failures against the baseline. Do not attribute an existing failure to the new branch, and do not hide a new regression as a baseline failure.
 7. Review the full diff and repeat relevant checks after fixes.
-8. Record commands, exact outcomes, and any unverified criteria.
+8. Stop every process this task started: the web server, then the Pi SDK runtime it started — never
+   one it adopted ([Started processes are part of the task](#started-processes-are-part-of-the-task)).
+9. Record commands, exact outcomes, and any unverified criteria.
 
 A test that could not run is not a passing test. If the environment blocks one check, try an alternative and state the remaining uncertainty. Never delete or weaken an assertion merely to obtain a green run.
 
@@ -74,6 +76,34 @@ Port precedence:
 
 Use the port printed by the launcher. Do not assume every worktree uses 30141. E2E harnesses may intentionally request an ephemeral port because they start an isolated server and should not contend with a developer's long-running server.
 
+## Started processes are part of the task
+
+**A task that started a process is not finished until that process is stopped.** An agent that verifies behavior in a running app routinely leaves three things behind, because they do not die together:
+
+```
+the agent's shell / bg_run task
+  └─ the web process (`next dev`, `next start`)        ← dies with the task's own kill
+        └─ (nothing)                                   ← the runtime is NOT in this process group
+<stateDir>/runtime-<key>.log  +  runtime process        ← detached: survives every one of them
+```
+
+Every launcher starts the web process and makes sure one runtime exists for the checkout, spawning it `detached`. A detached runtime receives no signal from Ctrl-C, a `next dev` exit, an HMR restart, a Next config restart, `next build`, a killed background task, or a closed shell. Nothing in the app stops it on purpose: the runtime owns the live `AgentSession` instances, MCP children, and extensions, and it is designed to outlive the web process. That design is what makes an agent's cleanup an explicit act rather than a side effect of stopping the server.
+
+End the task in this order:
+
+1. Stop the server this task started: `bg_kill` for a `bg_run` task, SIGTERM for a shell the task launched. Confirm the port is free with `lsof -nP -iTCP:<port> -sTCP:LISTEN`.
+2. Read the launcher's own line, because it names the runtime the task owns — the launcher prints exactly one of:
+   - `Pi SDK runtime: started (pid …)` — this task created it, so this task stops it.
+   - `Pi SDK runtime: adopted the runtime already running for this checkout (pid …)` — it belongs to the user (or to another checkout's owner). Do not stop it: it serves the conversations the user has open, and the launchers, `npm run ci:safe`, and the runtime's own install guard all deliberately leave it alive.
+3. Stop the runtime the task started: `npm run runtime:stop` (`npm run dev:stop` is the same command; `node bin/runtime.mjs stop` is the tool beneath both). It asks that checkout's runtime over its own socket with its token, so sessions are flushed and closed and MCP children stop, in the runtime's own words, and it removes its own record.
+4. Verify, and put the outcome in the report: `npm run runtime:status` prints `Pi SDK runtime: not running (…)` for a stopped checkout, and names the pid, sessions, and MCP children for one still running. The report says what was stopped and what was deliberately left running, with the reason.
+
+What is never cleanup: `pkill`/`killall` by name, `rm` of an endpoint record, `unlink` of a socket, a kill of a pid found by scanning. Only the supervisor stops a runtime, only its own checkout's, and a socket a live listener answers is never removed — deleting an address strands the clients connected to a working runtime and can put two runtimes on one machine (`docs/agents/runtime.md`).
+
+Teardown is not reserved for a finished task. Blocked work must not stop execution, and it must not leave processes running either: when a task stops early, on a blocker, on context pressure, or on a hand-off, stop the server and the runtime this task started first, then report the blocker. A stopped task that left a server bound to a port and a runtime holding sessions has cost the user machine-wide cleanup, and the next checkout's launcher starts on the next port while the leak keeps running.
+
+The E2E harness is not an exception to reading your own process list, but it is not the leak either: `node e2e/run.mjs` spawns its own isolated `next dev`/`next start` and SIGTERMs it in its own `finally`, and it starts no runtime. A long E2E run in a `bg_run` task still needs that task stopped when the harness is done.
+
 ## Fork maintenance and upstream intake
 
 This repository is a fork of `agegr/pi-web`, with fork-specific product decisions, file moves, security boundaries, and UI. Do not routinely merge or rebase upstream. The user selects the PRs/commits to backport, or explicitly requests a review of candidates.
@@ -91,5 +121,7 @@ A clean merge or passing upstream CI is not proof of a correct fork integration.
 ## Commit, push, and final report
 
 Commit only verified, task-owned changes. Never stage unrelated files or force-push a branch you did not create. Push the requested branch and verify its remote head.
+
+Before the final report, stop every process this task started — the web server, then the Pi SDK runtime it started, never one it adopted — and state the outcome in the report ([Started processes are part of the task](#started-processes-are-part-of-the-task)).
 
 The final report must distinguish verified results, implemented-but-unverified work, baseline failures, and unresolved blockers. For every commit, include the complete subject, full SHA, timestamp with timezone, and every changed file, reading those values from Git. State explicitly if anything remains uncommitted or was not pushed.

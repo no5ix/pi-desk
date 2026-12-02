@@ -62,7 +62,34 @@ Once the relevant verification passes:
 - Verify the remote ref points to the expected commit and check `git status --short`.
 - If a genuine blocker prevents a commit or push, finish all independent work and report the exact blocker. Never imply uncommitted work was pushed.
 
-### 7. Report exact commit metadata
+### 7. Leave no dev server, runtime, or background process behind
+
+**A task that started a process is not finished until that process is stopped.** Every launcher
+(`npm run dev`, `web`, `start`, `dev:lan`) starts a web process and makes sure a **separate** Pi SDK
+runtime exists for the checkout, and the runtime is spawned `detached`: it is in no server's process
+group, so Ctrl-C, a `next dev` exit, an HMR restart, a closed shell, and stopping the server's
+background task all leave it running. The task ends with:
+
+- Stop the server this task started (`bg_kill` for a `bg_run` task, SIGTERM for a shell it launched).
+- Read the launcher's own line, because it says what the task owns: `Pi SDK runtime: started (pid …)`
+  is this task's runtime; `Pi SDK runtime: adopted the runtime already running for this checkout
+  (pid …)` is the user's daemon and is **not** the task's to stop.
+- Stop the runtime this task started with `npm run runtime:stop` (`npm run dev:stop` is the same
+  command): it asks that checkout's runtime over its own socket, which flushes its sessions and
+  stops its MCP children.
+- Never stop an adopted runtime, never `pkill`/`killall` a runtime, never delete an endpoint record
+  or unlink a socket. Only the supervisor stops a runtime, only its own checkout's, over its own
+  socket with its token; a removed address strands the clients of a live runtime, and an adopted
+  runtime serves conversations the user has open. Leave it running and say so.
+- Verify and report: `npm run runtime:status` prints `Pi SDK runtime: not running (…)` once this
+  task's runtime is gone, `lsof -nP -iTCP:<port> -sTCP:LISTEN` prints nothing once the server is
+  gone, and the final report names what was stopped and what was deliberately left running.
+
+Teardown happens before the final report, and it happens for a blocked task too: a task that stopped
+early and left a server, a runtime, or a `bg_run` process running has left the user a leak, not a
+paused task. Pinned by `scripts/agent-runtime-hygiene.test.mjs`.
+
+### 8. Report exact commit metadata
 
 A task that modifies project files and creates commits MUST end with a **Git Commit Summary** section, one block per commit in chronological order, containing:
 - The complete commit subject.
@@ -77,6 +104,10 @@ Read metadata from Git, never memory: `git log --format=fuller`, `git show --sta
 ```bash
 npm run dev   # first free port from 30141; -p / --port / PI_WEB_PORT override
 ```
+
+Stop what you started (§7): the server process, then `npm run runtime:status` to see the runtime and
+`npm run runtime:stop` for a runtime the launcher printed as `started`; one it printed as `adopted`
+is the user's daemon and stays running.
 
 Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
 
@@ -480,6 +511,16 @@ Each one undid a real regression; the linked note has the reasoning.
   signal, never an unlink, never a bind over a live listener. `lib/runtime-install-stamp.mjs` is the one
   implementation. Pinned by `lib/runtime-install-stamp.test.mjs`, `runtime/runtime-install-guard.test.mjs`,
   `runtime/runtime-ownership.test.mjs`, `scripts/reinstall-deps.test.mjs`. ([runtime](docs/agents/runtime.md#the-install-tree-npm-ci-under-a-live-runtime))
+
+- **A task that started a dev server leaves nothing running.** Stop the server, then
+  `npm run runtime:stop` for a runtime the launcher line says the task **started** — the runtime is
+  `detached`, so killing the server, Ctrl-C, an HMR restart, and a closed shell never reach it: every
+  task that verified behavior in the app left another runtime holding sessions. A runtime the launcher
+  line says it **adopted** is
+  the user's daemon and is never stopped by an agent, and `pkill`/`killall`, a deleted endpoint
+  record, and an unlinked socket are never cleanup: only `bin/runtime.mjs stop` stops a runtime, and
+  only its own checkout's. Verify with `npm run runtime:status` and name the outcome in the report.
+  Pinned by `scripts/agent-runtime-hygiene.test.mjs`. ([runtime](docs/agents/runtime.md#who-stops-it-an-agents-teardown), §7)
 
 - The right panel belongs to no conversation. It is never closed by anything but its own
   controls (the topbar toggle, the strip's `×`, the backdrop, `⌘\`) — not a session pick,
