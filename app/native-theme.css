@@ -5233,12 +5233,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
      is the gray that separates them: a step deeper than every plate it stands between,
      measured on the panel's surface. */
   --git-tab-seam: #d6d6d6;
-  /* The branch row's ahead/behind ink (`↑1↓2`), one ink for both themes, by request: the
-     mustard yellow reads as "there is something to move here" without the panel's green,
-     which is the colour of a clean working tree and of `+N` additions. The light theme
-     takes the same hex as the dark one — over a light page it is a weak micro-text ink, so
-     a light-theme pass may want a deeper step here. */
-  --git-branch-track: #CDC12D;
+  /* The branch row's ahead/behind ink (`↑1↓2`), by request: the row's answer to "can I
+     push?" in an ink nothing else in the panel wears, not the muted label ink it started
+     with. The two themes answer differently: the light page takes the app's blue, the dark
+     page takes its green (below) — the panel's `--success` is legible over near-black and
+     the same green over a light page is not. */
+  --git-branch-track: #2B7DDD;
   --menu-radius: calc(var(--choice-row-radius) + var(--choice-inset) + 1px);
   --menu-inset: var(--choice-inset);
   --menu-row-radius: var(--choice-row-radius);
@@ -5268,8 +5268,9 @@ html.dark {
      #d6d6d6 line reads as a lit rule drawn between the keys, so the Git strip keeps the
      dark seam and only the light theme takes the gray. */
   --git-tab-seam: rgba(0, 0, 0, 0.55);
-  /* The branch row's ahead/behind ink, the same yellow as the light theme's (see above). */
-  --git-branch-track: #CDC12D;
+  /* The branch row's ahead/behind ink: the panel's green, which over a near-black page is
+     a strong micro-text ink (the light theme takes blue, see above). */
+  --git-branch-track: var(--success);
 }
 
 /* Config lists share menu geometry, including selected + adjacent hover.
