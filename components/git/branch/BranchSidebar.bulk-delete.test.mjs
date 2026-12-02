@@ -207,6 +207,12 @@ test("the batch states its force switch, per batch", () => {
   assert.match(strip, /t\("git\.bulkDeletePicked", \{ count: bulkPlan\.length \}\)/, "the count the check mark is about");
   assert.match(strip, /label=\{t\("git\.bulkDeleteForce"\)\}[\s\S]*checked=\{bulkForce\}/, "and the switch itself");
   assert.match(strip, /title=\{t\("git\.bulkDeleteForceTitle"\)\}/, "with the sentence naming what it costs");
+  // The strip ends with the batch's own two presses, after the switch: the check mark that
+  // runs it and the cross that leaves the list with nothing deleted.
+  assert.match(strip, /danger\n\s*disabled=\{bulkRunning \|\| bulkPlan\.length === 0\}\n\s*onClick=\{\(\) => void runBulkDelete\(\)\}\n\s*>\n\s*<CheckIcon \/>/,
+    "the check mark in the strip runs the batch");
+  assert.match(strip, /label=\{t\("git\.bulkDeleteCancel"\)\}\n\s*disabled=\{bulkRunning\}\n\s*onClick=\{leaveBulkDelete\}\n\s*>\n\s*<CrossIcon \/>/,
+    "and the cross after it cancels the deletion");
 
   for (const [label, source] of [["leaving", sidebar.slice(sidebar.indexOf("const leaveBulkDelete"), sidebar.indexOf("const leaveBulkDelete") + 400)], ["the finished batch", bulkRun]]) {
     assert.match(source, /setBulkForce\(false\);/, `the switch is stated per batch (${label})`);
@@ -305,6 +311,7 @@ test("the words are written in all three languages, with the same holes", () => 
     "git.bulkDeletePicked",
     "git.bulkDeleteForce",
     "git.bulkDeleteForceTitle",
+    "git.bulkDeleteCancel",
     "git.branchDeleteRemote",
     "git.op.deleteRemoteBranch",
   ];

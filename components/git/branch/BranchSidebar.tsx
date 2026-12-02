@@ -1060,6 +1060,32 @@ export function BranchSidebar({
             />
             <span>{t("git.bulkDeleteForce")}</span>
           </label>
+          {/* The two presses that end the picking list, after the switch (2026-08, by request).
+              The strip is where the reader's eye already is — the count they are about to
+              delete and the force switch they just set — so the answer sits beside them: the
+              check mark runs the batch, the cross leaves the list with nothing deleted. The
+              cross is Escape made visible: the keyboard's way out was the only way out, and a
+              reader who opened the bin by accident had to read a tooltip to find it. Both take
+              the header plate's own guards — the check mark cannot fire on an empty plan, and
+              while git has the batch neither press answers, because a cross mid-batch would
+              clear the progress the run is still writing. */}
+          <GitIconButton
+            label={bulkPlan.length > 0
+              ? t("git.bulkDeleteConfirm", { count: bulkPlan.length })
+              : t("git.bulkDeleteNone")}
+            danger
+            disabled={bulkRunning || bulkPlan.length === 0}
+            onClick={() => void runBulkDelete()}
+          >
+            <CheckIcon />
+          </GitIconButton>
+          <GitIconButton
+            label={t("git.bulkDeleteCancel")}
+            disabled={bulkRunning}
+            onClick={leaveBulkDelete}
+          >
+            <CrossIcon />
+          </GitIconButton>
         </div>
       ) : null}
 
@@ -1575,6 +1601,17 @@ function CheckIcon() {
   return (
     <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
       <path d="M3.1 8.4l3.1 3.1L12.9 4.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/* The picking list's way out: the cross beside the check mark that deletes. Drawn as the
+   closing glyph of a task, not the search field's clear — the press closes the list and
+   drops the picks. */
+function CrossIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+      <path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
