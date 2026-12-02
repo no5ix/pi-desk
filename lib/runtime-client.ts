@@ -34,6 +34,7 @@ import {
   RUNTIME_RECONNECT_MIN_DELAY_MS,
   RUNTIME_REPLAY_GAP_EVENT,
   RUNTIME_REQUEST_TIMEOUT_MS,
+  isMutatingMethod,
   type RuntimeEndpointRecord,
   type RuntimeEventFrame,
   type RuntimeLeafEntry,
@@ -51,8 +52,10 @@ import {
 } from "./runtime-ipc.ts";
 import type { AgentTaskSnapshot, SessionInfo } from "./types.ts";
 import type { AgentEventLike } from "./agent-event-wire.ts";
+import type { ComposerQueueSnapshot, PendingComposerMessage } from "./composer-queue-types.ts";
 import { rebuildSessionTree, type FlatSessionTreeNode, type SessionTreeWireNode } from "./session-tree-wire.ts";
 import type { NoticeModelLookup } from "./transcript-notices-server.ts";
+import type { SessionViewParams, SessionViewPayload } from "./session-view.ts";
 
 /** How the web process's connection to the runtime is doing, in the words the UI uses. */
 export type RuntimeConnectionState =
@@ -121,6 +124,17 @@ interface SessionMirror {
   seqAtSubscribe: number | null;
   /** Events kept to fill the gap between the subscribe answer and a listener attaching. */
   buffer: { seq: number; event: AgentEventLike }[];
+  /**
+   * Events this session had to drop because the buffer hit its cap.
+   *
+   * The cap exists (a backgrounded tab during a codemode run is routine), and the events past
+   * it are gone: a stream that reopens and is replayed the surviving tail over a transcript
+   * that lacks the middle gets duplicated-free *missing* content - a `tool_execution_start`
+   * dropped and its `tool_execution_end` kept is a tool card stuck "running" forever. The
+   * count is the hole signal: a reopen that sees it fires the gap path (stream closes, the
+   * page re-snapshots) instead of feeding a partial timeline.
+   */
+  bufferDropped: number;
   listeners: Set<(event: AgentEventLike) => void>;
   gapListeners: Set<() => void>;
   /** Local event streams (the browser's SSE streams), the in-process `hasEventListeners()`. */
@@ -339,6 +353,9 @@ export async function connectRuntime(options: { force?: boolean; timeoutMs?: num
         "runtime_unavailable",
       );
     }
+    // The previous connection's identity, captured before `setState` overwrites it below.
+    const knownRuntimeId = current.status.runtimeId;
+    const runtimeReplaced = knownRuntimeId !== null && knownRuntimeId !== record.runtimeId;
     current.transport?.close();
     current.transport = new RuntimeTransport(target);
     current.endpoint = record;
@@ -352,6 +369,35 @@ export async function connectRuntime(options: { force?: boolean; timeoutMs?: num
       connectedAt: Date.now(),
       lastError: null,
     });
+    if (runtimeReplaced) {
+      // A new runtime process is a new sequence space and an empty registry. The old cursor
+      // is past the new log's whole life (`seq` restarts at 1), so the stream opened with it
+      // would have every frame dropped by the server's `<= since` filter, name no gap, and
+      // the page would sit `connected` and deaf forever: no streamed text, no completion,
+      // frozen spinners. The mirrors are the old process's facts: sessions it held, running
+      // ids it reported. All of it belongs to the process that is gone.
+      //
+      // Closing the mirrors goes through `gapListeners` first: that is the channel the open
+      // browser streams registered for "your timeline is invalid, rebuild", and a page whose
+      // stream is left attached to an orphaned mirror is a page that never hears again.
+      for (const mirror of current.sessions.values()) {
+        mirror.alive = false;
+        mirror.running = false;
+        for (const listener of [...mirror.gapListeners]) {
+          try { listener(); } catch { /* the stream is closing */ }
+        }
+      }
+      current.sessions.clear();
+      current.running.clear();
+      current.awaitingInput.clear();
+      current.completionSuppressed.clear();
+      current.bgRunning = { sessions: {} };
+      current.subagentsActive = [];
+      current.sessionInfos = [];
+      current.sessionInfosAt = 0;
+      setState({ seq: 0 });
+      notifyRunningListeners();
+    }
     current.reconnectDelay = RUNTIME_RECONNECT_MIN_DELAY_MS;
     openEventStream();
     await refreshSnapshots().catch(() => undefined);
@@ -386,7 +432,13 @@ async function refreshSnapshots(): Promise<void> {
   current.completionSuppressed = new Set(running.completionNotificationSuppressedSessionIds);
   current.subagentsActive = running.subagentsActiveSessionIds ?? [];
   current.bgRunning = { sessions: bg ?? {} };
-  setState({ runtime: status, seq: status.seq });
+  // The cursor is this process's high-water mark of *applied* frames, and the stream is the
+  // only thing that moves it. `status.seq` was sampled when the runtime answered - the
+  // concurrent stream may already have applied frames past it. Writing the smaller number
+  // back moves the cursor **backwards**, the next reconnect replays frames already applied,
+  // and every listener sees the same `message_end` twice: duplicate rows in the chat. Forward
+  // is the only direction a cursor has.
+  setState({ runtime: status, seq: Math.max(current.status.seq, status.seq) });
   notifyRunningListeners();
   for (const listener of [...current.bgRunningListeners]) {
     try { listener(current.bgRunning.sessions); } catch { /* a page stream ended */ }
@@ -445,7 +497,7 @@ export async function requestRuntime<T = unknown>(
   const seam = testRequestHandler();
   if (seam) return await (seam(method, params) as Promise<T>);
   const current = state();
-  const mutating = isMutating(method);
+  const mutating = isMutatingMethod(method);
   const key = mutating ? (options.key ?? newIdempotencyKey(method)) : undefined;
   const retries = options.retries ?? (mutating ? 1 : 0);
   let lastError: unknown = null;
@@ -465,7 +517,21 @@ export async function requestRuntime<T = unknown>(
         setState({ state: "incompatible", lastError: error instanceof Error ? error.message : String(error) });
         throw new RuntimeClientError(error instanceof Error ? error.message : String(error), code);
       }
-      const transient = code === "runtime_unavailable" || code === "runtime_disconnecting" || code === "timeout" || code === "cancelled";
+      if (code === "cancelled") {
+        // The caller stopped caring. Re-issuing a mutation after the caller walked away is how
+        // a browser-side cancel becomes a duplicate prompt; an un-coded abort used to arrive
+        // here as `runtime_unavailable` and take the shared transport down with it.
+        throw new RuntimeClientError(error instanceof Error ? error.message : String(error), "cancelled");
+      }
+      if (code === "timeout") {
+        // This call is late; the connection is not proven dead. Tearing the shared transport
+        // down over one slow lease tick kills the event stream and every other in-flight call,
+        // and re-sending a mutating call the runtime is *still working on* is a duplicate run
+        // (the first is usually mid-prompt: the retry collides with "session is running").
+        // A timeout is answered as 504 with its own words, and the transport stays.
+        throw new RuntimeClientError(error instanceof Error ? error.message : String(error), "timeout");
+      }
+      const transient = code === "runtime_unavailable" || code === "runtime_disconnecting";
       if (code === "unauthorized") {
         // The record and the socket do not agree. A transport to a process this record cannot
         // authenticate to must not stay open: the state would read `connected` forever, every route
@@ -501,16 +567,10 @@ export async function requestRuntime<T = unknown>(
   throw new RuntimeClientError(lastError instanceof Error ? lastError.message : String(lastError), "runtime_unavailable");
 }
 
-const MUTATING_METHODS = new Set<RuntimeMethod>([
-  "session.start", "session.command", "session.setTools", "session.setChatUnlock", "session.rename",
-  "session.setName", "session.shutdown", "session.evict", "subagent.steer", "subagent.abort",
-  "backgroundTasks.stop", "backgroundTasks.stopAll", "backgroundTasks.rerun", "sessions.destroyForCwd",
-  "runtime.shutdown",
-]);
-
-function isMutating(method: RuntimeMethod): boolean {
-  return MUTATING_METHODS.has(method);
-}
+// `isMutatingMethod` is the protocol's own list - the exact one the runtime uses to decide
+// whether an idempotency key is honoured. Two hand-maintained copies of this list is how a
+// mutating call ends up keyed by the client and uncached by the server, silently losing the
+// "a reconnect never sends a prompt twice" property with nothing failing in CI.
 
 // ---------------------------------------------------------------------------
 // The event stream
@@ -546,6 +606,12 @@ function openEventStream(): void {
       }
     },
     onFrame: (frame) => {
+      // One floor for the whole stream: frames arrive in sequence order, so a frame at or below
+      // the applied cursor is a duplicate (a replay from a cursor a concurrent status read
+      // dragged backwards), and delivering it twice is a duplicate message row, a double tool
+      // result, a twice-applied running set. The shutdown sentinel (seq -1) is not part of the
+      // sequence and always passes.
+      if (frame.seq >= 0 && frame.seq <= current.status.seq) return;
       if (frame.seq > current.status.seq) setState({ seq: frame.seq });
       applyFrame(frame);
     },
@@ -610,7 +676,10 @@ function applyFrame(frame: RuntimeEventFrame): void {
       }
       mirror.buffer.push({ seq: frame.seq, event });
       if (payload?.leafAfter) mirror.leaf = payload.leafAfter;
-      while (mirror.buffer.length > SESSION_BUFFER_LIMIT) mirror.buffer.shift();
+      while (mirror.buffer.length > SESSION_BUFFER_LIMIT) {
+        mirror.buffer.shift();
+        mirror.bufferDropped += 1;
+      }
       return;
     }
     case "running_changed": {
@@ -677,7 +746,29 @@ function applyFrame(frame: RuntimeEventFrame): void {
       void refreshSnapshots().catch(() => undefined);
       return;
     case "runtime_shutdown":
+      // The runtime named itself ending. Its mirrors are facts about a process that is
+      // leaving: `alive` and the running sets must go now, and the browser streams attached
+      // to each mirror must hear it (a `session_shutdown` on the event channel closes the
+      // stream, exactly as a destroyed session does; `gapListeners` closes any stream that is
+      // mid-subscribe). A page whose runtime died and whose stream keeps heartbeating is a
+      // page that shows "Running…" forever for an agent that no longer exists.
       setState({ state: "unavailable", lastError: "the runtime shut down" });
+      for (const mirror of current.sessions.values()) {
+        mirror.alive = false;
+        mirror.running = false;
+        mirror.isStreaming = false;
+        for (const listener of [...mirror.listeners]) {
+          try {
+            listener({ type: "session_shutdown", sessionId: mirror.sessionId } as AgentEventLike);
+          } catch { /* closing */ }
+        }
+        for (const listener of [...mirror.gapListeners]) {
+          try { listener(); } catch { /* closing */ }
+        }
+      }
+      current.running.clear();
+      current.awaitingInput.clear();
+      notifyRunningListeners();
       return;
     default:
       return;
@@ -713,6 +804,7 @@ function ensureMirror(sessionId: string, info?: SessionInfo): SessionMirror {
     leaf: null,
     seqAtSubscribe: null,
     buffer: [],
+    bufferDropped: 0,
     listeners: new Set(),
     gapListeners: new Set(),
     streamCount: 0,
@@ -809,9 +901,23 @@ export class RuntimeSessionProxy {
     mirror.streamCount += 1;
     if (options.onGap) mirror.gapListeners.add(options.onGap);
     const from = mirror.seqAtSubscribe ?? state().status.seq;
-    for (const buffered of mirror.buffer) {
-      if (buffered.seq <= from) continue;
-      try { listener(buffered.event); } catch { /* the stream is closing */ }
+    if (mirror.bufferDropped > 0) {
+      // The buffer lost this session's events while this stream was closed (a tab backgrounded
+      // through a busy run). Replaying the surviving tail onto a transcript that lacks the
+      // middle renders the partial timeline the replay contract forbids - a dropped
+      // `tool_execution_start` with its `tool_execution_end` kept is a tool card running
+      // forever. Say so: the gap closes this stream, the page re-snapshots from the routes.
+      try {
+        listener({ type: RUNTIME_REPLAY_GAP_EVENT } as AgentEventLike);
+      } catch { /* closing */ }
+      if (options.onGap) {
+        try { options.onGap(); } catch { /* closing */ }
+      }
+    } else {
+      for (const buffered of mirror.buffer) {
+        if (buffered.seq <= from) continue;
+        try { listener(buffered.event); } catch { /* the stream is closing */ }
+      }
     }
     let released = false;
     return () => {
@@ -860,6 +966,9 @@ export class RuntimeSessionProxy {
     mirror.leaf = snapshot.leaf ?? null;
     mirror.seqAtSubscribe = snapshot.seq;
     mirror.buffer = [];
+    // The fresh `seqAtSubscribe` is a hole-free starting point; the drops are the *old* window's
+    // news and the streams that had to hear them are the ones that just re-subscribed.
+    mirror.bufferDropped = 0;
     return snapshot;
   }
 
@@ -1073,6 +1182,24 @@ export async function getRpcTaskSnapshots(): Promise<AgentTaskSnapshot[]> {
   return requestRuntime("tasks.snapshots");
 }
 
+/**
+ * The session's live state, answered by the runtime's **non-mutating** `session.state`.
+ *
+ * The state poll used to ride `session.command`, which is mutating: every 15-second reconcile and
+ * every `includeState` load carried an idempotency key and a retry, and a runtime outage answered
+ * as a bare 500 the hook swallows. Same answer, no key, no retry, and the failure arrives with
+ * the runtime's code for `runtimeFailureResponse`.
+ */
+export async function getRuntimeSessionState(
+  sessionId: string,
+  options: { omitSystemPrompt?: boolean } = {},
+): Promise<Record<string, unknown>> {
+  return requestRuntime("session.state", {
+    sessionId,
+    ...(options.omitSystemPrompt === true ? { omitSystemPrompt: true } : {}),
+  }, { timeoutMs: 15_000 });
+}
+
 export async function hasBusyRpcSessionForCwd(cwd: string): Promise<boolean> {
   return requestRuntime("sessions.hasBusyForCwd", { cwd });
 }
@@ -1081,12 +1208,10 @@ export async function destroyRpcSessionsForCwd(cwd: string): Promise<number> {
   return requestRuntime("sessions.destroyForCwd", { cwd });
 }
 
-export async function getQueuedComposerMessages(sessionId: string): Promise<{
-  pending: { id: string; text: string; timestamp: number; images?: unknown[] }[];
-  pendingVersion: number;
-}> {
+export async function getQueuedComposerMessages(sessionId: string): Promise<ComposerQueueSnapshot & { pending: PendingComposerMessage[] }> {
   try {
-    return await requestRuntime("session.queuedMessages", { sessionId }, { timeoutMs: 10_000 });
+    const answer = await requestRuntime<{ pending: PendingComposerMessage[]; pendingVersion: number }>("session.queuedMessages", { sessionId }, { timeoutMs: 10_000 });
+    return { pending: answer?.pending ?? [], pendingVersion: answer?.pendingVersion ?? 0 };
   } catch {
     return { pending: [], pendingVersion: 0 };
   }
@@ -1129,8 +1254,11 @@ export async function getRuntimeDiagnostics(): Promise<RuntimeStatus | null> {
   try {
     const status = await requestRuntime<RuntimeStatus>("status", {}, { timeoutMs: 5_000 });
     // An answer is a connection: the status is the proof, so the state is recorded with it. A panel
-    // that reads the runtime's numbers must not report "idle" while naming its pid.
-    setState({ state: "connected", runtime: status, seq: status.seq, lastError: null });
+    // that reads the runtime's numbers must not report "idle" while naming its pid. The `seq` is
+    // monotonic for the same reason `refreshSnapshots` clamps it: this sample is older than the
+    // frames the stream may have applied while the status call was in flight, and a cursor moved
+    // backwards replays applied frames as duplicates.
+    setState({ state: "connected", runtime: status, seq: Math.max(state().status.seq, status.seq), lastError: null });
     return status;
   } catch {
     return state().status.runtime;
@@ -1374,6 +1502,40 @@ export async function getLiveSessionView(sessionId: string): Promise<LiveSession
     },
     entryCount: snapshot.entryCount ?? entries.length,
   };
+}
+
+/**
+ * The bounded live-session read: one call, one projection, no transcript transfer.
+ *
+ * The host runs the routes' own pure computations over the entries in the runtime process and
+ * returns only what the response shows (a tail-windowed context, cumulative stats, the
+ * projected tree). The projected tree crosses the wire flat - the same flat wire format as
+ * `session.manager`, because a projection is still a tree - and is rebuilt nested here, so the
+ * route reads the exact node shape it always read.
+ *
+ * Returns null only when the runtime does not hold the session (`session_not_found`); any other
+ * runtime failure *throws* - a live read that fails is not answered with a file read, because
+ * the file is missing the tail the manager holds.
+ */
+export async function requestRuntimeSessionView(
+  sessionId: string,
+  view: SessionViewParams,
+): Promise<SessionViewPayload & { tree?: SessionTreeWireNode[] } | null> {
+  const payload = await requestRuntime<SessionViewPayload & { tree?: FlatSessionTreeNode[]; treeEntries?: unknown[] }>(
+    "session.view",
+    { sessionId, view },
+    { timeoutMs: 60_000 },
+  ).catch((error) => {
+    if (error instanceof RuntimeClientError && error.code === "session_not_found") return null;
+    throw error;
+  });
+  if (!payload) return null;
+  if (payload.tree) {
+    const rebuilt = rebuildSessionTree(payload.tree, payload.treeEntries ?? []);
+    delete (payload as { treeEntries?: unknown[] }).treeEntries;
+    (payload as { tree?: unknown }).tree = rebuilt;
+  }
+  return payload as SessionViewPayload & { tree?: SessionTreeWireNode[] };
 }
 
 /** Stop one session: flush, MCP, extensions. The runtime owns the sequence; a page close never calls this. */

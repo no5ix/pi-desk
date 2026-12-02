@@ -4767,3 +4767,169 @@ a staging failure that leaves `node_modules` untouched, a swap that restores the
 filter, and the `--in-place` tests that keep the old contract);
 `runtime/runtime-ownership.test.mjs` + `runtime/runtime-install-guard.test.mjs` +
 `lib/runtime-install-stamp.test.mjs` 25/25; eslint clean on the changed files.
+
+---
+
+# Follow-up: the runtime hardening pass (transport, events, payloads, lifecycle)
+
+Base: `ce2c0deedb87e269bd84392389208e6c2c50b290` on `wt/optmz2-pi-sdk-rt-independent`.
+
+## Implemented
+
+**Transport (`lib/runtime-ipc.ts`, `lib/runtime-protocol.ts`)**
+- `readResponse` caps the client's accumulation at `RUNTIME_MAX_RESPONSE_BYTES` (`payload_too_large`);
+  the cap existed in one direction only.
+- Request timeouts on the server (`requestTimeout` 130 s, `headersTimeout` 15 s); the Node defaults
+  are unbounded on a local socket.
+- Oversize request refusal answers 413 with `Connection: close` and **drains** the refused body
+  (`refuseOversizeRequest`), plus a declared-`content-length` fast path; the first shape destroyed
+  the socket from the flush callback, and a measured repro showed the RST discarding the 413 out of
+  the socket buffer - the client saw `ECONNRESET`, classified it an outage, and re-sent the body.
+- The client request timeout destroys with `code: "timeout"`; aborts carry `AbortError`;
+  `toTransportError` codes `timeout` / `cancelled` / `payload_too_large`; a torn JSON body is
+  `runtime_unavailable`, not `internal`.
+- The event stream writes through a bounded queue (`RUNTIME_STREAM_MAX_PENDING_BYTES` 16 MB) with a
+  `drain` pump; a consumer that cannot keep up is closed with a named `runtime_shutdown` frame
+  (closing is the repair; the reconnect replays). The abort listener is removed on request close.
+- The server request handler has a catch-all: an uncaught throw answers 500 now, not after the
+  client's 120 s timeout.
+
+**Request classification (`lib/runtime-client.ts`)**
+- `timeout` and `cancelled` are **not** transport failures: no shared-transport teardown, no mutating
+  replay. `timeout` answers 504 through `runtime-http`; the transport stays.
+- The mutating list is the protocol's own `isMutatingMethod` (one list, no client/server drift).
+- Idempotency keys are stable per call site across a client retry (the reconnect replays the same
+  key; the server joins/dedupes it).
+
+**Idempotency in flight (`runtime/host.ts`)**
+- `inFlight` map: a duplicate key that arrives while the first dispatch runs **joins** its promise.
+  The answer-only cache closed the loop after the operation, and the client's 120 s timeout re-sent
+  the key mid-run: the prompt ran twice.
+- A caller that hung up is refused **before** the deep `wireSafe` copy of a huge read.
+
+**Event delivery (`runtime/events.ts`, `lib/runtime-client.ts`, `lib/agent-event-stream.ts`, `hooks/useAgentSession.ts`)**
+- `"*"` frames reach session-scoped subscribers on the live path (the replay path already did); the
+  per-session stream is where the running set and the shutdown notice must land.
+- `clear()` keeps `evicted`; a cleared window still reports the old drops to a behind client.
+- `estimateFrameBytes` walks the payload allocation-free; the byte cap now tracks real sizes.
+- Client cursor is monotonic (`Math.max` in `refreshSnapshots` and `getRuntimeDiagnostics`), and
+  `onFrame` skips frames at-or-below the applied cursor: no duplicate rows from a dragged-backwards
+  cursor.
+- Runtime **replacement** (new `runtimeId` on connect): mirrors cleared, `gapListeners` fire, `seq`
+  resets. The server clamps a stale stream cursor to its own sequence; the old client-side deafness
+  (spinners forever after a runtime restart) is closed at both ends.
+- Buffer overflow is a hole, not a tail: `bufferDropped` makes a re-attaching stream fire the gap
+  path (close + page re-snapshot) instead of replaying a partial timeline.
+- `runtime_shutdown` frame: every mirror dies, its listeners hear `session_shutdown`, the browser
+  streams close, running sets clear. `agent-event-stream` closes on `runtime_shutdown` (the stream
+  was left silent-heartbeating over a dead runtime).
+- The web→browser stream emits a `stream_gap` frame before closing on a replay gap, and the hook
+  re-snapshots the session from the routes (the full read is the hole-free window **and** clears the
+  drop marker via `subscribe()`; without it, reconnect and gap chase each other in a loop).
+
+**Bounded live reads (Phase 4, `lib/session-view.ts`, `session.view` on the wire)**
+- `buildSessionViewPayload` runs the routes' own pure computations over the entries **inside the
+  runtime** and answers only the projection: detail (tail-windowed context, cumulative stats, the
+  projected tree flat + branch entries, header/name/subagent/tools/first prompt), context (window +
+  notices), stats (memoised cumulative summary).
+- `GET /api/sessions/[id]`, its `context` route and `stats` now call `requestRuntimeSessionView`;
+  the 47 MB transcripts on disk made the old `session.manager` triple-transfer (deep copy, string,
+  parse — three times per page load) die at the 64 MB cap with `payload_too_large`, and a live
+  session has no valid disk fallback (the file lacks the tail). `session.manager` stays for the two
+  routes that read every entry (fork, file-diff).
+- `hasLiveSessionEntry` uses `session.hasEntry` (it fetched the whole live view to test one id).
+
+**Composer queue (D11)**
+- `/api/agent/[id]` GET and `/api/sessions/[id]/state` read the queue through
+  `getQueuedComposerMessages` (the RPC). Both read the web process's own always-empty registry:
+  queued prompts vanished from the composer on reload. Types moved to `PendingComposerMessage`
+  (`text` vs `message` mismatch fixed by the shared type).
+
+**Lifecycle and ownership**
+- F1: the wrapper's `onEvent(listener, { internal: true })` set is delivered events but is **not** a
+  watcher: `hasEventListeners()`/`idleCapCandidate()` ignore it, so the host's per-wrapper feed no
+  longer disables the idle release and the byte-cap valve (the runtime kept every loaded transcript).
+- Crash record: state file keyed per checkout (`runtime-state-<key>.json`); boot carries forward a
+  **graceful** stop's active runs as interrupted (previously only un-closed records spoke);
+  `subscribeRunningSessions` refreshes the record on transitions (a run finished 19 s before a
+  `kill -9` is not reported as interrupted); graceful shutdown sends `abort` to running sessions
+  before disposing them, so the JSONL ends with an aborted turn, not a naked user prompt.
+- TCP double-bind (port 0, no listener to refuse): the published record is name-checked right after
+  the bind **and** every heartbeat; a process the record does not name retires instead of living as
+  an unaddressed orphan.
+- `bin/runtime.mjs stopRuntime` cleans the record set by the **requested cwd** (it used
+  `process.cwd()`'s key with another checkout's record).
+- Background-task feed: one entry per observed session, attached at `session.lease` (the app's
+  statement of "this conversation is watched"), coalesced publishes (100 ms), released on the
+  wrapper's destroy, and it deliberately outlives stream open/close (the extension's lease must not
+  flicker with a page's SSE churn).
+
+**Review wave (subagent audit of the read paths)**
+- `GET /api/agent/[id]` and `/api/sessions/[id]/state` read state through the **non-mutating**
+  `session.state` RPC. They rode `session.command`, so every 15-second reconcile poll carried a
+  mutating call's idempotency key and retry, and an outage answered a bare 500 the recovery net
+  ignores; now outages answer 503/504 with the runtime's code through `runtimeFailureResponse`.
+- `/api/sessions/[id]/context` and `/file-diff` answer runtime failures the same way (they were
+  bare 500s with the raw sentence); `/file-diff` guards the live-view null (it crashed into
+  `openSessionManager(null)` on the live branch) and refuses to diff the lagging file when the
+  runtime owns the session.
+- `agent-event-stream` passes `{ onGap }` to `onEvent`: the mirror's "timeline invalid" channel
+  (runtime replacement, destroyed mirror, dropped buffer) used to fire over an empty listener set.
+- The hook's `loadSession` no longer replaces an on-screen conversation with the full-screen error
+  takeover when a **background** refresh (`agent_end`, the settlement loops) fails: the takeover
+  belongs to a load with no rows; a hiccup is a notice, the transcript stays. (`addNotice` reaches
+  `loadSession` through a ref - the deps array is evaluated in declaration order, and naming it
+  there is a render-time TDZ crash.)
+- The recovery poll (`reconcileAgentState`) settles on a **definitive** runtime outage: the state
+  route stamps its 503 with the web connection state, and `unavailable`/`incompatible` (no runtime
+  owns the session any more) ends the run through the existing no-stream settlement. `reconnecting`
+  keeps the rows and retries. The old `if (!res.ok) return` made the net a no-op exactly when the
+  runtime died, leaving "Running" spinning forever.
+- The 413 refusal drains the refused body **before** closing, and starts the drain before its
+  first await: closing on `res.end` while the client is mid-body RSTs the socket and discards the
+  413 from the client's receive buffer (the refusal read as an outage under parallel load); and a
+  stream that had already delivered its whole body left the old read-loop awaiting a `data` event
+  that can never fire, so the refusal was never sent at all. Both races measured in the focused
+  suite.
+
+## Focused suites
+
+- New `lib/session-view.test.mjs` 8/8 (tail windowing, cumulative stats across compaction, flat
+  projected tree without the compressed run, `before` paging excluding the cursor, stats memo
+  key/move, notice price lookup).
+- New `lib/runtime-ipc-transport.test.mjs` 5/5 over a real loopback server: `timeout` keeps the
+  shared transport usable, `cancelled` on abort, oversize refused by name with the connection kept,
+  an unbounded peer answer refused at the client cap, a torn body is `runtime_unavailable`.
+- Extended `runtime/events.test.mjs` 9/9 (`*` reaches scoped subscribers, clear keeps `evicted`,
+  byte window trims on the payload-real estimate).
+- Existing focused: `runtime-architecture`, `runtime-endpoint`, `runtime-http`,
+  `rpc-manager-idle-timeout`, `idle-session-cap`, `session-tree-wire`, `runtime/process` — pass.
+- `tsc --noEmit`: clean. eslint on the changed files: see below.
+
+## Not verified
+
+- The browser-side gap loop and re-snapshot (`stream_gap` → `loadSession`) is wired and typed, but
+  only exercised end-to-end by an E2E run, which this pass did not launch.
+- The graceful-stop-abort and TCP name-check paths run inside the runtime process; the ownership
+  suite covers record keying, not a live double-bind race.
+
+## Residuals (carried, not fixed here)
+
+- End-to-end browser→runtime idempotency key (see DECISIONS): the web→runtime and client-retry hops
+  are keyed; the browser's own POST is not, and has no automatic re-sender.
+- The shared `supervisor.json` file keeps one write-per-file merge across checkouts; a concurrent
+  write can lose the other checkout's bookkeeping entry (supervisor pid, log path). Keyed inside,
+  so addressing is unaffected.
+- A background-tasks development-switch knob named by the topic docs has no implementation; the docs
+  fix was left to a docs pass (the exact knob name did not survive the handoff audit notes).
+- A live session the runtime resolves as `session_not_found` answers 404 with **no disk fallback**
+  (deliberate: the file lacks the manager's tail; the audit's blank-chat scenario needs the stale
+  path-cache case, which the same `resolveSessionPath` answers on both sides).
+- `session.view`/`session.manager` auto-start a wrapper for a read (existing host design); reads
+  can reload a session into the runtime.
+- `evictSessionWrapperIfDiskAhead` checks disk-ahead-of-memory only; a `?force=1` read can destroy
+  an idle wrapper whose memory is ahead of disk (pre-existing; the reopen shows the file).
+- A runtime **crash without a shutdown frame** leaves mirrors `alive` until the reconnect probe
+  settles (seconds); the graceful-shutdown and replacement paths clear them immediately.
+- The 404 branch of `loadSession` stays silent (existing design), and `/api/agent/[id]/lease`
+  answers no `renewed` field (the stream-reopen trigger relies on other paths).

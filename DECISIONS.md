@@ -3111,3 +3111,46 @@ pure layer already carries the direction, and `bridge.ts` must not import Monaco
   (reported, still serving) only when the bytes move. Drift stays a report and never a gate — the
   accepted trade from the first pass is unchanged: a daemon that lazily imports a package whose version
   moved loads the new version inside an old process.
+
+---
+
+## Runtime hardening pass: accepted trade-offs (branch `wt/optmz2-pi-sdk-rt-independent`, base `ce2c0de`)
+
+- **A client `timeout` never re-sends and never tears the shared transport down.** Chosen over
+  "retry a timed-out mutation once": the runtime is *still working on* the first call in the common
+  case, so a replay is a duplicate prompt (and a collision with "session is running"), and one slow
+  lease tick was killing the event stream and every sibling RPC. A timeout now answers 504 with its
+  own words. Residual: a caller that wants a mutation re-issued must ask deliberately (new key).
+- **End-to-end idempotency is closed at the client and the host, not the browser.** The client keys
+  a mutating call per call site (stable across its retries), the host joins a mid-flight duplicate
+  and caches the answer per key. The browser→web HTTP hop still mints its own request per POST; the
+  composer's single-send rule means nothing re-issues that POST automatically. Wiring a caller-supplied
+  key through `/api/agent/[id]` into `session.command` was left as defence-in-depth: it touches the
+  send hot path and its protocol surface for a duplicate that has no automatic sender today.
+- **The stream queue cap closes the stream; it does not drop frames.** A slow consumer crossing
+  `RUNTIME_STREAM_MAX_PENDING_BYTES` (16 MB, under the 24 MB replay window) is closed with a named
+  `runtime_shutdown` reason; the client's reconnect replays from the window. Dropping frames inside
+  a live stream is the partial timeline the replay contract forbids.
+- **A cleared `RuntimeEventLog` keeps `evicted`.** `evicted` is a fact about what the log lost;
+  resetting it would let a behind client be handed the post-clear frames as if they continued its
+  cursor. The sequence is monotonic across the clear, and the gap notice keeps its numbers honest.
+- **`session.view` replaces the live path of the three page reads; `session.manager` stays.** Fork
+  and file-diff read *every* entry, so they keep the whole-transcript call. The page reads get a
+  projection computed where the entries live. No disk fallback for a live session by design: the
+  file lacks the manager's tail; `session_not_found` answers 404, every other runtime failure throws.
+- **The stats projection memoises per session, keyed by (entry count, last entry id, leaf),**
+  pruned wholesale past 200 sessions. A stale-within-one-poll summary costs one recompute; the poll
+  loop (the model switcher) is the load this removes.
+- **Supervisor state stays one shared file with per-checkout keys inside.** `bin/runtime.mjs` merges
+  entries on write; the race that loses one entry loses only bookkeeping (supervisor pid, log path),
+  not addressing — the endpoint, socket, log and crash record are keyed per checkout. Re-keying the
+  file was declined; `launch.json` (dev-server's record) is a separate consumer set, untouched.
+- **The TCP double-bind guard is a name-check, not a rendezvous lock.** Port 0 gives two racing
+  runtime processes two live listeners and one shared record path; the record is checked for its
+  own `runtimeId` right after publish and on every heartbeat, and the loser retires. The window is
+  one read-back; an exclusive-create rendezvous file would need a second record format every reader
+  must learn, for a race the check already bounds to one heartbeat.
+- **The internal listener set is not a watcher.** The host's per-wrapper feed delivers events and
+  is counted for diagnostics and notice attachment, and is *not* a page: idle release, the unwatched
+  callback and the byte-cap valve ignore it. The background-task feed follows the wrapper's destroy,
+  not the stream's close — streams flicker many times a minute; the extension's lease must not.

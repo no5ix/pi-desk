@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getLiveSessionView, getRpcSession } from "@/lib/runtime-client";
+import { getRpcSession, requestRuntimeSessionView } from "@/lib/runtime-client";
 import { getSessionSettings, openSessionManager, resolveSessionPath } from "@/lib/session-reader";
 import { computeSessionStats, MAX_SESSION_STATS_IDS, type SessionUsageSummary } from "@/lib/session-stats";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
@@ -28,16 +28,17 @@ const summaries = new WeakMap<SessionManagerLike, CachedSummary>();
 
 async function readSummary(id: string): Promise<SessionUsageSummary | null> {
   const rpc = getRpcSession(id);
-  let sm: SessionManagerLike;
   if (rpc?.isAlive()) {
-    // The runtime's live manager: the entries the session has appended since its last flush are
-    // only in it, and the stats must not be computed from a file that is behind.
-    sm = (await getLiveSessionView(id)) as unknown as SessionManagerLike;
-  } else {
-    const path = await resolveSessionPath(id);
-    if (!path) return null;
-    sm = openSessionManager(path);
+    // The runtime's live manager holds the entries the session appended since its last flush,
+    // and the stats must not be computed from a file that is behind - so the computation runs
+    // there, over those entries, and only the summary crosses the wire. Polling a 50 MB
+    // transcript's *stats* by transferring the transcript is the shape this call replaces.
+    const view = await requestRuntimeSessionView(id, { mode: "stats" });
+    return (view?.summary as SessionUsageSummary | undefined) ?? null;
   }
+  const path = await resolveSessionPath(id);
+  if (!path) return null;
+  const sm = openSessionManager(path);
   const entries = sm.getEntries();
   const lastEntryId = (entries[entries.length - 1] as { id?: string } | undefined)?.id;
   const leafId = sm.getLeafId();

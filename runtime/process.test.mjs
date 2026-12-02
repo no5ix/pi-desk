@@ -209,7 +209,10 @@ test("stopping the runtime records that it stopped, and leaves no endpoint behin
   // The endpoint is gone, so the web process's next read says "no runtime" in words, and the state
   // record names why the runtime stopped: that is the difference between "crashed" and "stopped".
   assert.equal(readRuntimeEndpoint(key, env), null, "the endpoint record is removed on a clean stop");
-  const statePath = join(stateDir, "runtime-state.json");
+  // The state record is keyed per checkout, exactly like the endpoint: two worktrees sharing a
+  // state dir must not read each other's crash evidence (one boot reporting the other's runs as
+  // interrupted, the next boot erasing the real evidence).
+  const statePath = join(stateDir, `runtime-state-${key}.json`);
   assert.ok(existsSync(statePath), `the state record survives at ${statePath}`);
   const state = JSON.parse(readFileSync(statePath, "utf8"));
   assert.ok(state.shutdownReason, `the record names the reason: ${JSON.stringify(state.shutdownReason)}`);

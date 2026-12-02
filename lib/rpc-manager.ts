@@ -570,6 +570,19 @@ export class AgentSessionWrapper {
   // closes on session_shutdown, and splicing an array mid-iteration made the
   // next stream miss that same event.
   private listeners = new Set<EventListener>();
+  /**
+   * Process-internal watchers, delivered every event, counted for delivery-side work - and
+   * never a reason for the wrapper to stay loaded.
+   *
+   * The Pi SDK runtime's `runtime/host.ts` watches every registered wrapper to publish its
+   * events to the web process. That is infrastructure, not a page: a listener that counted
+   * here made `hasEventListeners()` permanently true, which silently killed both the idle
+   * release grace and the byte-cap memory valve (`idleCapCandidate` refuses any wrapper with
+   * a listener) - the runtime then kept every loaded transcript forever, the exact 10-18 GB
+   * heap the launcher flags describe. A page, a phone tab, a terminal panel is a watcher; the
+   * host's own feed is not.
+   */
+  private internalListeners = new Set<EventListener>();
   private activeToolEvents = new Map<string, AgentEvent>();
   private pendingUiResponses = new Map<string, PendingUiResponse>();
   private pendingUiRequests = new Map<string, AgentEvent>();
@@ -1159,7 +1172,7 @@ export class AgentSessionWrapper {
       awaitingInput: this.isAwaitingInput(),
       pendingUiRequests: this.pendingUiRequests.size,
       customUis: this.activeCustomUis.size,
-      eventListeners: this.listeners.size,
+      eventListeners: this.listeners.size + this.internalListeners.size,
       lastEvent: this.lastEventType !== null && this.lastEventAt !== null
         ? { type: this.lastEventType, at: this.lastEventAt }
         : null,
@@ -1295,7 +1308,7 @@ export class AgentSessionWrapper {
    */
   private withTranscriptNotices(event: AgentEvent): AgentEvent {
     const message = event.message as { role?: unknown } | undefined;
-    if (this.listeners.size === 0 || message?.role !== "assistant") return event;
+    if (this.listeners.size + this.internalListeners.size === 0 || message?.role !== "assistant") return event;
     try {
       const manager = this.inner.sessionManager;
       const settings = readNoticeSettings(manager.getCwd());
@@ -1888,6 +1901,16 @@ export class AgentSessionWrapper {
         );
       }
     }
+    for (const listener of this.internalListeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        console.error(
+          `[pi-web] failed to deliver ${event.type} event (internal):`,
+          error instanceof Error ? error.message : error,
+        );
+      }
+    }
   }
 
   private async acquirePromptAdmission(): Promise<() => void> {
@@ -1966,15 +1989,16 @@ export class AgentSessionWrapper {
     cacheSessionPath(this.inner.sessionId, sessionFile);
   }
 
-  onEvent(listener: EventListener): () => void {
-    this.listeners.add(listener);
+  onEvent(listener: EventListener, options: { internal?: boolean } = {}): () => void {
+    const set = options.internal ? this.internalListeners : this.listeners;
+    set.add(listener);
     this.lastUsedAt = Date.now();
     for (const event of this.pendingUiRequests.values()) listener(event);
     for (const event of this.activeToolEvents.values()) listener(event);
     return () => {
-      if (!this.listeners.delete(listener)) return;
+      if (!set.delete(listener)) return;
       this.lastUsedAt = Date.now();
-      if (this.listeners.size === 0) this.onUnwatchedCallback?.();
+      if (!options.internal && this.listeners.size === 0) this.onUnwatchedCallback?.();
     };
   }
 

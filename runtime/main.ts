@@ -191,6 +191,7 @@ export async function main(): Promise<void> {
     appVersion,
     startedAt,
     stateDir,
+    key,
     installStamp,
     log,
   });
@@ -267,11 +268,34 @@ export async function main(): Promise<void> {
   writeRuntimeEndpoint(record);
   process.env.PI_RUNTIME_ENDPOINT_FILE = endpointPathFor(key);
 
+  // The unix transport refuses to bind over a live listener; a tcp runtime on port 0 has no such
+  // guard. Two start-ups racing on the fallback bind *both* succeed - the kernel hands each a free
+  // port - and the last rename wins the shared record, leaving the other process fully booted with
+  // no address any client can find: an unaddressed orphan holding sessions. Name-check the record
+  // right after publishing it: the process the record does not name retires, and the runtime that
+  // owns the address keeps the sessions.
+  const published = readRuntimeEndpoint(key);
+  if (published && published.runtimeId !== runtimeId) {
+    log(`the endpoint record names ${published.runtimeId}, not this process (${runtimeId}): another runtime won the address during the bind. Retiring without touching the sessions.`);
+    await server.close().catch(() => undefined);
+    await host.shutdown("the endpoint record was taken by another runtime").catch(() => undefined);
+    process.exit(0);
+  }
+
   const heartbeat = setInterval(() => {
     host.heartbeat();
     host.refreshState();
     try {
       writeRuntimeEndpoint({ ...record, heartbeatAt: Date.now() });
+      // Same name-check per beat: a runtime that wakes to a record naming someone else has lost
+      // the rendezvous (the classic one is a second start racing the first), and continuing to
+      // boot the SDK behind an unaddressable address is how two live runtimes end up with one
+      // shared record and sessions the web can never reach.
+      const owner = readRuntimeEndpoint(key);
+      if (owner && owner.runtimeId !== runtimeId && !stopping) {
+        log(`the endpoint record now names ${owner.runtimeId}, not this process: retiring this orphan.`);
+        void stop("the endpoint record was taken by another runtime", 0);
+      }
     } catch (error) {
       log(`the endpoint record could not be refreshed: ${error instanceof Error ? error.message : String(error)}`);
     }

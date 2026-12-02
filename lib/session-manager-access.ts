@@ -14,10 +14,10 @@
  * the routes know, and only its body moved.
  */
 import {
-  evictSessionWrapperIfDiskAhead,
   getLiveRpcSession,
   getLiveSessionView,
   getLoadedRpcSessionIds,
+  liveSessionHasEntry,
   readLiveSessionEntries as fetchLiveSessionEntries,
   readLiveSessionEntry as fetchLiveSessionEntry,
 } from "./runtime-client";
@@ -51,8 +51,10 @@ export async function getLiveSessionManager(sessionId: string) {
 /** Whether the runtime holds this entry (its manager's own `getEntry` is the answer). */
 export async function hasLiveSessionEntry(sessionId: string, entryId: string): Promise<boolean> {
   if (!getLiveRpcSession(sessionId)) return false;
-  const view = await getLiveSessionView(sessionId);
-  return view?.getEntry(entryId) !== undefined;
+  // `session.hasEntry` asks the one question. This used to fetch the *whole live view* - every
+  // entry and the tree - to test one id, which on a large running session is a multi-megabyte
+  // answer per existence check.
+  return liveSessionHasEntry(sessionId, entryId);
 }
 
 /** The live manager's entries, leaf and file path, as JSON. Null when the runtime has no wrapper. */

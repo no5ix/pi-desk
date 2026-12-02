@@ -71,6 +71,7 @@ import {
 } from "../lib/background-tasks/running-index.ts";
 import { resolveSessionPath } from "../lib/session-reader.ts";
 import { flattenSessionTree, type SessionTreeWireNode } from "../lib/session-tree-wire.ts";
+import { buildSessionViewPayload, type SessionViewParams } from "../lib/session-view.ts";
 import { appendSessionInfoToPath } from "../lib/session-rename.ts";
 import { isChatFolderPath, isChatWorkspacePath } from "../lib/chat-workspace.ts";
 import {
@@ -101,6 +102,13 @@ export interface RuntimeHostOptions {
   log(line: string): void;
   /** Where `runtime-state.json` (the crash-recovery record) lives. */
   stateDir: string;
+  /**
+   * The per-checkout instance key. The state record lives under this key, per checkout, exactly
+   * like the endpoint record: one shared state dir serves many worktrees, and an un-keyed
+   * `runtime-state.json` made checkout A's boot read checkout B's live record as crash evidence
+   * (reporting B's runs as interrupted) while B's boot erased A's real evidence.
+   */
+  key: string;
   /**
    * The install tree this process booted from. The entry point reads it before anything runs, the
    * guard watches it, and `/health`, `/info` and the endpoint record carry it so a supervisor can
@@ -157,6 +165,16 @@ export class RuntimeHost {
   private watched = new Map<string, () => void>();
   /** Idempotency: one key per mutating request, one answer per key. */
   private idempotency = new Map<string, { at: number; value: unknown; method: RuntimeMethod }>();
+  /**
+   * Mutating calls in flight, keyed by their idempotency key.
+   *
+   * The answer-only cache closed the loop *after* the operation: a client that timed out at
+   * 120 s retried the same key while the first dispatch was still running, and the runtime ran
+   * the prompt a second time (and the second collided with "session is already running",
+   * surfacing as a spurious prompt_rejected). A duplicate key that arrives mid-flight joins
+   * the first execution's promise instead of starting a second one.
+   */
+  private inFlight = new Map<string, Promise<unknown>>();
   private openStreams = 0;
   private openRpc = 0;
   private shuttingDown = false;
@@ -183,7 +201,7 @@ export class RuntimeHost {
   constructor(options: RuntimeHostOptions) {
     this.options = options;
     this.events = new RuntimeEventLog(options.runtimeId);
-    this.statePath = join(options.stateDir, "runtime-state.json");
+    this.statePath = join(options.stateDir, `runtime-state-${options.key}.json`);
     this.stateRecord = {
       version: 1,
       runtimeId: options.runtimeId,
@@ -221,6 +239,27 @@ export class RuntimeHost {
           + `(${this.interruptedFromPreviousRun.map((s) => s.sessionId).join(", ")}).`,
         );
       }
+    } else if (
+      previous
+      && previous.runtimeId !== this.options.runtimeId
+      && previous.closedAt !== null
+      && previous.running.length > 0
+    ) {
+      // A **graceful** stop that ended runs is an interruption too. The old gate reported only
+      // un-closed records, so `npm run runtime:stop` with agents running left the next boot with
+      // an empty `interrupted` list: the transcript kept the user prompt with no assistant reply,
+      // the tool card sat running with no result, and nothing in the app said why. The record
+      // already names the runs that were active at the stop; they are carried forward, verbatim,
+      // with the shutdown reason the stopping process recorded.
+      this.interruptedFromPreviousRun = previous.running.map((session) => ({
+        ...session,
+        reason: session.reason === "runtime_shutdown" ? ("runtime_shutdown" as const) : ("runtime_gone" as const),
+        at: previous.closedAt ?? previous.updatedAt,
+      }));
+      this.options.log(
+        `the previous runtime (${previous.runtimeId}, pid ${previous.pid}) stopped with `
+        + `${this.interruptedFromPreviousRun.length} run(s) active; they are reported as interrupted.`,
+      );
     }
     this.writeState();
     // Watch every wrapper the registry creates, from now on, and any that a previous boot left
@@ -235,6 +274,12 @@ export class RuntimeHost {
         awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
         completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
       });
+      // The crash record tracks run starts and ends on the transition, not on the 20 s
+      // heartbeat: a run that finished and a `kill -9` 19 seconds later used to leave the
+      // completed run in `running`, and the next boot reported a finished conversation as
+      // interrupted. Transitions are rare (run start/end); the heartbeat stays as the tail
+      // coverage for phase moves inside one run.
+      this.refreshState();
     });
     subscribeBackgroundTasksRunning((map) => {
       this.events.publish("*", "background_tasks_changed", { sessions: map });
@@ -254,6 +299,21 @@ export class RuntimeHost {
       : "no run was active";
     this.options.log(`shutting down (${reason}); ${summary}`);
     this.events.publish("*", "runtime_shutdown", { reason, interrupted: running.map((s) => s.sessionId) });
+    // Ask running sessions to stop **before** tearing the sessions down. `shutdownAllRpcSessions`
+    // disposes each session; a running prompt left to that path dies with the JSONL holding the
+    // user message, no assistant reply and no aborted marker - the file reads as a turn that is
+    // still happening. The abort is best-effort with its own short grace: a run that will not
+    // settle is closed by the session shutdown that follows, exactly as before.
+    if (running.length > 0) {
+      const grace = new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 2_000);
+        timer.unref?.();
+      });
+      const aborts = Promise.allSettled(
+        running.map((session) => getRpcSession(session.sessionId)?.send({ type: "abort" }) ?? Promise.resolve()),
+      );
+      await Promise.race([aborts, grace]);
+    }
     const { running: ended } = await shutdownAllRpcSessions(15_000);
     this.stateRecord.closedAt = Date.now();
     this.stateRecord.shutdownReason = reason;
@@ -360,7 +420,12 @@ export class RuntimeHost {
         gateQueued = true;
         queueMicrotask(flush);
       }
-    });
+    // Internal: this feed publishes to the web process, and it is not a page. Counting it as a
+    // watcher made `hasEventListeners()` permanently true, `idleCapCandidate()` refuse every
+    // wrapper, and `session.release` never start the idle timer - the runtime then kept every
+    // loaded transcript for the full idle timeout and the byte-cap valve answered `released: []`
+    // forever. A page is a watcher; the host's own feed is infrastructure.
+    }, { internal: true });
     this.watched.set(sessionId, unsubscribe);
     this.events.publish(sessionId, "session_lifecycle", {
       kind: "registered",
@@ -371,6 +436,9 @@ export class RuntimeHost {
     const release = () => {
       if (!this.watched.delete(sessionId)) return;
       try { unsubscribe(); } catch { /* already released */ }
+      // The conversation's background-task feed follows the wrapper: the extension bridge it
+      // watches is gone with it, and a listener kept past the session is a leak with no subject.
+      this.dropBackgroundTaskFeed(sessionId);
       this.events.publish(sessionId, "session_lifecycle", { kind: "destroyed", sessionId });
     };
     wrapper.onDestroy(release);
@@ -497,7 +565,18 @@ export class RuntimeHost {
    */
   openStream(subscription: StreamSubscription): () => void {
     this.openStreams += 1;
-    const since = subscription.lastEventId ?? subscription.since;
+    // A client's cursor is monotonic **for one runtime**; a new runtime's sequence starts at 1.
+    // A client that kept a cursor from the previous process (a web process that outlived a
+    // runtime restart) would otherwise have its cursor used as a live filter below - every
+    // frame at-or-below the stale cursor is dropped, the fresh log has evicted nothing so it
+    // names no gap, and the stream sits open delivering nothing forever: spinners frozen, no
+    // agent_end, no running-set news, while the runtime works fine. Clamping the cursor to
+    // this log says "you are ahead of me": the client receives everything this runtime will
+    // publish from now on, which is all a new runtime can honestly offer.
+    const rawSince = subscription.lastEventId ?? subscription.since;
+    const since = typeof rawSince === "number" && Number.isFinite(rawSince)
+      ? Math.min(rawSince, this.events.sequence)
+      : null;
     let liveOnly = false;
     const queue: RuntimeEventFrame[] = [];
     const flush = () => {
@@ -531,7 +610,10 @@ export class RuntimeHost {
 
     const release = () => {
       releaseLive();
-      for (const sessionId of subscription.sessionIds) this.removeBackgroundTaskFeed(sessionId);
+      // The background-task feed deliberately outlives the stream: it belongs to the observed
+      // conversation (a page leased it, this stream named it), and the wrapper's destroy is the
+      // event that ends it. Streams open and close many times a minute; the extension's lease
+      // must not flicker with them.
       this.openStreams = Math.max(0, this.openStreams - 1);
     };
     subscription.signal.addEventListener("abort", release, { once: true });
@@ -539,27 +621,50 @@ export class RuntimeHost {
   }
 
 
-  /** One host-client lease per conversation, with the reference count of the streams that asked. */
-  private backgroundTaskFeeds = new Map<string, { release: () => void; refs: number }>();
+  /**
+   * One host-client lease per observed conversation.
+   *
+   * The extension publishes a change frame only while a lease is live, and the web process's
+   * one event stream is session-less, so a feed tied only to stream filters never attaches and
+   * the task card goes deaf. "Observed" is stated by `session.lease` (a page watching the
+   * conversation - the app's existing statement) and by a stream that names the session; the
+   * wrapper's destroy is the statement that nobody can be watching any more. The entry is
+   * created once per observed session (repeat leases and streams are no-ops on the map), so
+   * lease renewals cannot inflate anything.
+   */
+  private backgroundTaskFeeds = new Map<string, { release: () => void; timer: ReturnType<typeof setTimeout> | null; pending: unknown }>();
 
   private addBackgroundTaskFeed(sessionId: string): void {
-    const existing = this.backgroundTaskFeeds.get(sessionId);
-    if (existing) {
-      existing.refs += 1;
-      return;
-    }
+    if (this.backgroundTaskFeeds.has(sessionId)) return;
     const release = subscribeBackgroundTasksChanges(sessionId, (change) => {
-      this.events.publish(change.sessionId, "background_tasks_changed", change);
+      // The card re-reads its snapshot on an invalidation, not on every extension write: the
+      // protocol's `background_tasks_registry` frame is the coalesced invalidation (one per
+      // 100 ms) and `background_tasks_changed` stays the count news.
+      const entry = this.backgroundTaskFeeds.get(sessionId);
+      if (!entry) return;
+      entry.pending = change;
+      if (entry.timer) return;
+      entry.timer = setTimeout(() => {
+        const current = this.backgroundTaskFeeds.get(sessionId);
+        if (!current) return;
+        current.timer = null;
+        const payload = current.pending;
+        current.pending = undefined;
+        if (payload === undefined) return;
+        this.events.publish(sessionId, "background_tasks_registry", payload);
+        this.events.publish(sessionId, "background_tasks_changed", (payload as { sessions?: unknown })?.sessions ?? payload);
+      }, 100);
+      entry.timer.unref?.();
     });
-    this.backgroundTaskFeeds.set(sessionId, { release, refs: 1 });
+    this.backgroundTaskFeeds.set(sessionId, { release, timer: null, pending: undefined });
   }
 
-  private removeBackgroundTaskFeed(sessionId: string): void {
+  /** Release a feed on the wrapper's destroy: its extension bridge is gone with it. */
+  private dropBackgroundTaskFeed(sessionId: string): void {
     const entry = this.backgroundTaskFeeds.get(sessionId);
     if (!entry) return;
-    entry.refs -= 1;
-    if (entry.refs > 0) return;
     this.backgroundTaskFeeds.delete(sessionId);
+    if (entry.timer) clearTimeout(entry.timer);
     try { entry.release(); } catch { /* already released */ }
   }
 
@@ -596,14 +701,48 @@ export class RuntimeHost {
         this.options.log(`duplicate ${method} for key ${key}: the first answer is returned again.`);
         return cached.value;
       }
+      const running = this.inFlight.get(key);
+      if (running) {
+        // The first call has not answered yet - and the answer it gives is this caller's answer
+        // too. Starting a second dispatch here is what duplicated a prompt after the client's
+        // 120 s timeout retried the same key while the first run was still going.
+        this.options.log(`duplicate ${method} for key ${key}: joining the call already in flight.`);
+        return running;
+      }
+      const exec = this.execute(method, params, context, key);
+      this.inFlight.set(key, exec);
+      try {
+        return await exec;
+      } finally {
+        if (this.inFlight.get(key) === exec) this.inFlight.delete(key);
+      }
     }
+    return this.execute(method, params, context, null);
+  }
+
+  private async execute(
+    method: RuntimeMethod,
+    params: Record<string, unknown>,
+    context: { signal?: AbortSignal },
+    key: string | null,
+  ): Promise<unknown> {
     this.openRpc += 1;
     try {
-      const value = wireSafe(await this.dispatch(method, params));
-      if (key && isMutatingMethod(method)) {
-        this.rememberIdempotency(key, method, value);
+      const value = await this.dispatch(method, params, context.signal);
+      // The wire-safe copy is the deep one, and a huge read (a 50 MB transcript) spends its
+      // whole cost in it. A caller that hung up while it was serialising is not going to read
+      // the answer, and the copy is pure heap for a socket nobody is listening on.
+      if (context.signal?.aborted) {
+        throw new RuntimeCallError(
+          "the caller hung up before the answer was built",
+          runtimeError("cancelled", "the caller hung up before the answer was built"),
+        );
       }
-      return value;
+      const safe = wireSafe(value);
+      if (key) {
+        this.rememberIdempotency(key, method, safe);
+      }
+      return safe;
     } finally {
       this.openRpc = Math.max(0, this.openRpc - 1);
     }
@@ -619,7 +758,7 @@ export class RuntimeHost {
     }
   }
 
-  private async dispatch(method: RuntimeMethod, params: Record<string, unknown>): Promise<unknown> {
+  private async dispatch(method: RuntimeMethod, params: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     switch (method) {
       case "health": return this.health();
       case "info": return this.info();
@@ -728,10 +867,18 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
       }
       case "session.manager": {
         // A read-only view of the live SessionManager: the entries, the tree, the header, the
-        // leaf, the name and the model runtime, as JSON. Several routes ask for this shape, and a
-        // live manager is the only thing that can answer "what has this session appended since
-        // its last flush" - the disk file lags, and a web-side read of it loses the tail.
-        const wrapper = await this.liveSession(required(params.sessionId, "sessionId"));
+        // leaf, the name and the model runtime, as JSON. Two routes ask for this shape (fork,
+        // file-diff) because they read *every* entry, and a live manager is the only thing that
+        // can answer "what has this session appended since its last flush" - the disk file
+        // lags, and a web-side read of it loses the tail. Page reads (detail, context, stats)
+        // use `session.view`, which sends a projection, not the transcript.
+        const sessionId = required(params.sessionId, "sessionId");
+        const wrapper = await this.liveSession(sessionId);
+        // The serialisation of a tens-of-MB transcript into a socket nobody is listening on is
+        // pure waste; a caller that hung up is told so, before the deep copy.
+        if (signal?.aborted) {
+          throw new RuntimeCallError("the caller hung up", runtimeError("cancelled", "the caller hung up"));
+        }
         const manager = wrapper.inner.sessionManager as unknown as {
           getEntries(): unknown[];
           getLeafId(): string | null;
@@ -756,6 +903,43 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
           modelRuntime: wireSafeModelRuntime(wrapper.inner.modelRuntime as Record<string, unknown> | undefined),
           entryCount: entries.length,
         };
+      }
+      case "session.view": {
+        // The bounded live-session read: the projection the route shows, computed over the
+        // entries inside this process, never the entries themselves. `session.manager` keeps
+        // the two consumers that genuinely read every entry (fork, file-diff); the page reads
+        // - detail, context, stats - come here, so opening a 50 MB transcript is a window-
+        // sized response, not a three-copy full-session transfer that dies at the byte cap.
+        const sessionId = required(params.sessionId, "sessionId");
+        const wrapper = await this.liveSession(sessionId);
+        if (signal?.aborted) {
+          throw new RuntimeCallError("the caller hung up", runtimeError("cancelled", "the caller hung up"));
+        }
+        const manager = wrapper.inner.sessionManager as unknown as {
+          getEntries(): unknown[];
+          getLeafId(): string | null;
+          getTree(): unknown;
+          getHeader(): Record<string, unknown> | null;
+          getSessionName(): string | null;
+        };
+        const sessionFile = (wrapper.inner.sessionManager as unknown as { getSessionPath?(): string | null }).getSessionPath?.()
+          ?? wrapper.sessionFile
+          ?? null;
+        const paramsIn = (params.view ?? {}) as SessionViewParams;
+        return buildSessionViewPayload(manager, wireSafeModelRuntime(wrapper.inner.modelRuntime as Record<string, unknown> | undefined), {
+          mode: paramsIn.mode === "context" || paramsIn.mode === "stats" ? paramsIn.mode : "detail",
+          tail: typeof paramsIn.tail === "number" && paramsIn.tail > 0 ? Math.min(paramsIn.tail, 1000) : 50,
+          wholeTurns: paramsIn.wholeTurns === true,
+          deferThinking: paramsIn.deferThinking === true,
+          deferMedia: paramsIn.deferMedia === true,
+          summaryTree: paramsIn.summaryTree === true,
+          leafId: typeof paramsIn.leafId === "string" ? paramsIn.leafId : null,
+          before: typeof paramsIn.before === "string" ? paramsIn.before : null,
+        }, {
+          sessionId,
+          sessionFile,
+          cwd: wrapper.cwd,
+        });
       }
       case "session.autoName": {
         // The title generator talks to the SDK's model runtime, so it runs where the session does.
@@ -822,6 +1006,11 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
         const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
         if (!wrapper?.isAlive()) return { alive: false, running: false, awaitingInput: false };
         wrapper.renewIdleTimer();
+        // A page leases the conversations it is watching, and the per-conversation
+        // background-task feed is exactly that interest: the web process's single event
+        // stream names no sessions, so the feed cannot be attached from the stream. It is
+        // attached here, once per observed session, and released when the wrapper dies.
+        this.addBackgroundTaskFeed(wrapper.sessionId);
         return { alive: true, running: wrapper.isRunning(), awaitingInput: wrapper.isAwaitingInput() };
       }
       case "session.release": {
@@ -857,6 +1046,9 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
       }
       case "session.liveRead": {
         const wrapper = await this.liveSession(required(params.sessionId, "sessionId"));
+        if (signal?.aborted) {
+          throw new RuntimeCallError("the caller hung up", runtimeError("cancelled", "the caller hung up"));
+        }
         if (params.evictIfDiskAhead === true && wrapper.evictIfDiskAhead()) {
           return { evicted: true };
         }
@@ -1062,7 +1254,7 @@ const RUNTIME_METHOD_LIST = [
   "tasks.snapshots", "session.start", "session.exists", "session.chatAccess", "session.state", "session.command", "session.setTools",
   "session.setChatUnlock", "session.rename", "session.setName", "session.lease", "session.release", "session.shutdown",
   "session.queuedMessages", "session.subscribe", "session.liveRead", "session.entries", "session.entry",
-  "session.manager", "session.autoName",
+  "session.manager", "session.view", "session.autoName",
   "session.hasEntry", "session.evict", "subagent.get", "subagent.steer", "subagent.abort", "subagent.unsettled",
   "subagent.hasUnsettled", "backgroundTasks.snapshot", "backgroundTasks.detail", "backgroundTasks.logs",
   "backgroundTasks.stop", "backgroundTasks.stopAll", "backgroundTasks.rerun", "backgroundTasks.markSeen",
