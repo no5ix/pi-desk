@@ -33,6 +33,7 @@ import {
   enforceIdleSessionCap,
   getAwaitingInputRpcSessionIds,
   getCompletionNotificationSuppressedRpcSessionIds,
+  getRetentionSummary,
   getRpcSession,
   getRpcSessionDebugSnapshots,
   getRpcSessionInfos,
@@ -40,6 +41,13 @@ import {
   getRpcStartingSessionIds,
   getRpcTaskSnapshots,
   getRunningRpcSessionIds,
+  getRuntimeRetentionCounters,
+  getSessionRetentionRecords,
+  getIdleValveStats,
+  getStartBookkeepingCounters,
+  pruneStartBookkeeping,
+  reapDestroyedRpcSessions,
+  releaseIdleSessionsUnderPressure,
   getSubagentRun,
   hasBusyRpcSessionForCwd,
   listRpcSessionWrappers,
@@ -76,21 +84,35 @@ import { appendSessionInfoToPath } from "../lib/session-rename.ts";
 import { isChatFolderPath, isChatWorkspacePath } from "../lib/chat-workspace.ts";
 import {
   RUNTIME_API_SURFACE,
-  RUNTIME_IDEMPOTENCY_MAX_KEYS,
   RUNTIME_IDEMPOTENCY_RETENTION_MS,
   RUNTIME_PROTOCOL_VERSION,
+  RUNTIME_REPLAY_MAX_BYTES,
+  RUNTIME_REPLAY_MAX_EVENTS,
   isMutatingMethod,
   runtimeError,
   wireSafe,
+  type IdleRetentionReason,
   type RuntimeErrorInfo,
   type RuntimeEventFrame,
   type RuntimeInterruptedSession,
   type RuntimeInstallStamp,
   type RuntimeLeafEntry,
+  type RuntimeMemoryReport,
+  type RuntimeMemorySample,
   type RuntimeMethod,
+  type RuntimeSessionRetention,
   type RuntimeStatus,
 } from "../lib/runtime-protocol.ts";
 import { RuntimeEventLog } from "./events.ts";
+import { estimateEntryBytes } from "../lib/byte-estimate.ts";
+import { memoryEnvSummary,
+  resolveHeapPressureSettings,
+  resolveIdempotencyLimits,
+  resolveIdleSweepIntervalMs,
+  resolveMemoryMaxSamples,
+  resolveMemorySampleIntervalMs,
+  resolveReplayMaxFrameBytes,
+} from "../lib/runtime-memory-settings.mjs";
 
 export interface RuntimeHostOptions {
   runtimeId: string;
@@ -164,7 +186,18 @@ export class RuntimeHost {
   /** sessionId -> release, for the wrapper subscriptions this host keeps for the event log. */
   private watched = new Map<string, () => void>();
   /** Idempotency: one key per mutating request, one answer per key. */
-  private idempotency = new Map<string, { at: number; value: unknown; method: RuntimeMethod }>();
+  private idempotency = new Map<string, { at: number; value: unknown; method: RuntimeMethod; bytes: number }>();
+  /** Estimated bytes held by `idempotency`, kept current on every insert and eviction. */
+  private idempotencyBytes = 0;
+  private readonly idempotencyLimits = resolveIdempotencyLimits();
+  private readonly idempotencyStats = {
+    hits: 0,
+    joins: 0,
+    cached: 0,
+    oversizedSkipped: 0,
+    expired: 0,
+    evicted: 0,
+  };
   /**
    * Mutating calls in flight, keyed by their idempotency key.
    *
@@ -198,8 +231,42 @@ export class RuntimeHost {
   /** Set by the process entry: end the process, through the one stop path. */
   private stopRequest: (() => void) | null = null;
 
+  // ---------------------------------------------------------------------
+  // The memory sampler: a bounded ring of the counters this process keeps
+  // ---------------------------------------------------------------------
+
+  /**
+   * One `memoryUsage()` plus the counters the process already holds, stamped.
+   *
+   * A single snapshot cannot diagnose a 32-hour process; the question is always a trend, and the
+   * only honest way to see one is to have been recording. The ring is bounded in **count** (so a
+   * sample costs a fixed number of numbers, and the whole history is a few hundred KB), the beat
+   * is slow (a minute), and every field is a counter this process already maintains: sampling
+   * never walks a transcript, never serializes a session, and never asks for a collection.
+   */
+  private memorySamples: RuntimeMemorySample[] = [];
+  private readonly memorySampleMs = resolveMemorySampleIntervalMs();
+  private readonly memorySamplesMax = resolveMemoryMaxSamples();
+  private samplerTimer: ReturnType<typeof setInterval> | null = null;
+  /** The idle byte cap, on a clock. See `runIdleSweep` for why a clock is the point. */
+  private readonly idleSweepMs = resolveIdleSweepIntervalMs();
+  private readonly heapPressure = resolveHeapPressureSettings();
+  private lastIdleSweepAt: number | null = null;
+  private lastIdleSweepReleased = 0;
+  private idleSweepReleased = 0;
+  private pressureActive = false;
+
   constructor(options: RuntimeHostOptions) {
     this.options = options;
+    // The replay window's third bound - the ceiling on one retained event - is resolved here, not
+    // in the protocol module: the protocol is the wire contract both sides compile against, and the
+    // tuning of one process's memory belongs to that process.
+    this.events = new RuntimeEventLog(
+      options.runtimeId,
+      RUNTIME_REPLAY_MAX_EVENTS,
+      RUNTIME_REPLAY_MAX_BYTES,
+      resolveReplayMaxFrameBytes(),
+    );
     this.events = new RuntimeEventLog(options.runtimeId);
     this.statePath = join(options.stateDir, `runtime-state-${options.key}.json`);
     this.stateRecord = {
@@ -284,6 +351,166 @@ export class RuntimeHost {
     subscribeBackgroundTasksRunning((map) => {
       this.events.publish("*", "background_tasks_changed", { sessions: map });
     });
+    this.startSampler();
+  }
+
+  // -------------------------------------------------------------------------
+  // The sampler: the memory trend, the idle valve on a clock, and the sweeps
+  // -------------------------------------------------------------------------
+
+  /**
+   * Start the beat: a memory sample, and on a slower multiple the idle sweeps.
+   *
+   * The idle byte cap used to run only on events - a session registered, a session unwatched - and
+   * the periodic valve the web process used to own was left with no caller in the split, so a
+   * runtime whose sessions all went idle at once never swept: the warm transcripts stayed parsed
+   * until the next session event happened to trigger a sweep. The process that owns the sessions is
+   * the process that has to keep the clock.
+   *
+   * The timer is `unref`ed: a runtime with nothing to do must stay idle, and the supervisor's
+   * heartbeat is the thing that keeps this process alive, not a sampler.
+   */
+  private startSampler(): void {
+    const beatMs = this.memorySampleMs > 0
+      ? this.memorySampleMs
+      : (this.idleSweepMs > 0 ? this.idleSweepMs : 0);
+    if (beatMs <= 0) return;
+    // The ring starts at boot. The question this ring exists to answer is "what was this process
+    // holding eight hours ago", and a process that has been up for two minutes needs its own
+    // baseline the moment it is asked - a report that answers "no samples yet" until the first beat
+    // lands is a report that is silent exactly when a runtime is fresh and a person is looking.
+    this.noteMemorySample();
+    this.samplerTimer = setInterval(() => {
+      try {
+        this.samplerTick();
+      } catch (error) {
+        // The beat must never take the process with it: a diagnostic that throws is a diagnostic
+        // that says nothing, and the sessions it is watching are the user's work.
+        this.options.log(`the memory sampler skipped a beat: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }, beatMs);
+    this.samplerTimer.unref?.();
+  }
+
+  private stopSampler(): void {
+    if (!this.samplerTimer) return;
+    clearInterval(this.samplerTimer);
+    this.samplerTimer = null;
+  }
+
+  /** One beat: sample, and run the sweeps their own intervals allow. */
+  private samplerTick(now: number = Date.now()): void {
+    if (this.memorySampleMs > 0) this.noteMemorySample(now);
+    if (this.idleSweepMs > 0 && (this.lastIdleSweepAt === null || now - this.lastIdleSweepAt >= this.idleSweepMs)) {
+      this.runIdleSweep(now);
+    }
+    // Cheap bookkeeping, once a beat: the start maps, the disposed wrappers, the expired idempotency
+    // answers. All three are second lines of defence - the destroy hooks, the start `finally`, and
+    // the cache's own expiry are the first - and a beat is the cheapest moment to find out that one
+    // of them did not fire. A cache that pruned itself only when a *new* key arrived kept every
+    // answer of a busy hour forever in a process that went quiet.
+    this.expireIdempotency(now);
+    reapDestroyedRpcSessions();
+    pruneStartBookkeeping();
+  }
+
+  /**
+   * Run the idle-session byte cap, and say what it released.
+   *
+   * Observable on purpose: a valve that runs in silence is a valve nobody can trust, and "the heap
+   * is flat" is not evidence that it is flat because the valve worked.
+   */
+  runIdleSweep(now: number = Date.now()): { released: string[]; pressure: string[] } {
+    this.lastIdleSweepAt = now;
+    const released = enforceIdleSessionCap(now);
+    this.lastIdleSweepReleased = released.length;
+    this.idleSweepReleased += released.length;
+    const pressure = this.applyHeapPressure(now);
+    if (released.length > 0) {
+      this.options.log(`idle sweep released ${released.length} idle session(s): ${released.join(", ")}`);
+      this.events.publish("*", "session_lifecycle", { kind: "idle_sweep", released });
+    }
+    return { released, pressure };
+  }
+
+  /**
+   * The heap-pressure policy, off by default, and never keyed on RSS.
+   *
+   * RSS is the axis that lies about sessions: it carries allocator pages and native memory that no
+   * session release can hand back, so a policy that watched RSS would destroy warm work in a process
+   * that had plenty of room. This watches the heap, asks for the oldest genuinely idle sessions
+   * (the same predicate the byte cap uses: nothing running, nothing watching, nothing queued), stops
+   * at a recovery mark below the trigger, and sheds a bounded number per sweep. Off unless
+   * `PI_RUNTIME_HEAP_PRESSURE_MB` is set - the runtime cannot tell from inside whether releasing a
+   * session is worth the cold reopen it costs, and a silent default that destroys work is worse than
+   * a loud default that does not.
+   */
+  private applyHeapPressure(now: number): string[] {
+    if (!this.heapPressure.enabled) {
+      this.pressureActive = false;
+      return [];
+    }
+    const heapUsed = process.memoryUsage().heapUsed;
+    if (!this.pressureActive) {
+      if (heapUsed < this.heapPressure.highWaterBytes) return [];
+      this.pressureActive = true;
+      this.options.log(
+        `heap pressure: ${Math.round(heapUsed / 1024 / 1024)} MB used, over the `
+        + `${Math.round(this.heapPressure.highWaterBytes / 1024 / 1024)} MB mark. `
+        + `Idle sessions past a ${this.heapPressure.graceMs} ms grace go down to `
+        + `${Math.round(this.heapPressure.recoverBytes / 1024 / 1024)} MB.`,
+      );
+    }
+    if (heapUsed < this.heapPressure.recoverBytes) {
+      this.pressureActive = false;
+      this.options.log(`heap pressure cleared: ${Math.round(heapUsed / 1024 / 1024)} MB used.`);
+      return [];
+    }
+    const released = releaseIdleSessionsUnderPressure({
+      targetBytes: this.heapPressure.recoverBytes,
+      graceMs: this.heapPressure.graceMs,
+      maxEvictions: this.heapPressure.maxEvictionsPerSweep,
+      now,
+    });
+    if (released.length > 0) {
+      this.options.log(`heap pressure released ${released.length} idle session(s): ${released.join(", ")}`);
+      this.events.publish("*", "session_lifecycle", { kind: "heap_pressure", released });
+    }
+    return released;
+  }
+
+  /** One sample of the process's own counters, pushed into the bounded ring. */
+  noteMemorySample(now: number = Date.now()): RuntimeMemorySample {
+    const usage = process.memoryUsage();
+    const counters = getRuntimeRetentionCounters();
+    const window = this.events.window;
+    const sample: RuntimeMemorySample = {
+      at: now,
+      rss: usage.rss,
+      heapUsed: usage.heapUsed,
+      heapTotal: usage.heapTotal,
+      external: usage.external,
+      arrayBuffers: usage.arrayBuffers ?? 0,
+      sessions: counters.loaded,
+      loaded: counters.loaded,
+      running: counters.running,
+      listeners: counters.listeners,
+      streams: this.openStreams,
+      pendingRpc: this.openRpc,
+      replayEvents: window.events,
+      replayBytes: window.bytes,
+      idempotencyEntries: this.idempotency.size,
+      idempotencyBytes: this.idempotencyBytes,
+    };
+    this.memorySamples.push(sample);
+    while (this.memorySamples.length > this.memorySamplesMax) this.memorySamples.shift();
+    return sample;
+  }
+
+  /** The sample ring, oldest first. Cheap to answer; it is only an array of counters. */
+  memorySampleSeries(limit = 0): RuntimeMemorySample[] {
+    if (limit <= 0) return [...this.memorySamples];
+    return this.memorySamples.slice(Math.max(0, this.memorySamples.length - limit));
   }
 
   /** Graceful shutdown: record what is running, shut the sessions down, end the streams. */
@@ -327,6 +554,7 @@ export class RuntimeHost {
     }));
     this.stateRecord.updatedAt = Date.now();
     this.writeState();
+    this.stopSampler();
     this.releaseWatchers();
     this.options.log("every session is shut down; the event log is closed.");
   }
@@ -368,6 +596,8 @@ export class RuntimeHost {
   }
 
   private releaseWatchers(): void {
+    this.stopSampler();
+    this.clearLeaseClock();
     for (const release of this.watched.values()) {
       try { release(); } catch { /* the wrapper is gone */ }
     }
@@ -436,6 +666,24 @@ export class RuntimeHost {
     const release = () => {
       if (!this.watched.delete(sessionId)) return;
       try { unsubscribe(); } catch { /* already released */ }
+      this.leaseClock.delete(sessionId);
+      const watchdog = this.leaseWatchdogs.get(sessionId);
+      if (watchdog) {
+        clearTimeout(watchdog);
+        this.leaseWatchdogs.delete(sessionId);
+      }
+      // Release the gate's queue with the subscription. `gated` holds the **raw** SDK event objects
+      // between an event and the microtask that publishes it; the queue drains on every event, and a
+      // session that goes quiet between events keeps whatever the last microtask left. On a released
+      // wrapper nothing publishes them, so the only correct thing to do with them is drop them: they
+      // are the heaviest objects in this closure, and they have no destination.
+      gated.length = 0;
+      // Release the gate's queue with the subscription. `gated` holds the **raw** SDK event objects
+      // between an event and the microtask that publishes it; the queue is drained on every event,
+      // and a session that goes quiet between events keeps whatever the last microtask left. On a
+      // released wrapper nothing will publish them, so the only correct thing to do with them is
+      // drop them - they are the heaviest objects in this closure, and they have no destination.
+      gated.length = 0;
       // The conversation's background-task feed follows the wrapper: the extension bridge it
       // watches is gone with it, and a listener kept past the session is a leak with no subject.
       this.dropBackgroundTaskFeed(sessionId);
@@ -492,7 +740,6 @@ export class RuntimeHost {
 
   status(): RuntimeStatus {
     const debug = getRpcSessionDebugSnapshots();
-    const sessions = getRpcSessionInfos();
     const toolCalls = debug.reduce((total, entry) => total + (entry.snapshot?.run?.runningTools ?? 0), 0);
     const mcpServers = listRpcSessionWrappers()
       .flatMap((wrapper) => wrapper.getMcpDebugSnapshot?.()?.servers ?? []);
@@ -514,12 +761,21 @@ export class RuntimeHost {
       health: this.shuttingDown ? "shutting-down" : this.installDrift ? "degraded" : "ok",
       ...(this.options.installStamp ? { installStamp: this.options.installStamp } : {}),
       ...(this.installDrift ? { installDrift: this.installDrift } : {}),
-      sessions: {
-        total: sessions.length,
-        alive: listRpcSessionWrappers().filter((w) => w.isAlive()).length,
-        running: getRunningRpcSessionIds().length,
-        awaitingInput: getAwaitingInputRpcSessionIds().length,
-      },
+      sessions: (() => {
+        // Counted by reason, in one walk: the question a person with a growing runtime is asking is
+        // never "how many sessions" alone, it is "which condition is holding how many". The reasons
+        // are the idle valve's own clauses, so the counts cannot drift from the rule they describe.
+        const summary = getRetentionSummary();
+        return {
+          total: summary.total,
+          alive: listRpcSessionWrappers().filter((w) => w.isAlive()).length,
+          running: getRunningRpcSessionIds().length,
+          awaitingInput: getAwaitingInputRpcSessionIds().length,
+          idle: summary.idle,
+          evictable: summary.evictable,
+          retainedBy: summary.retainedBy,
+        };
+      })(),
       toolCalls,
       mcpProcesses,
       connections: { streams: this.openStreams, rpc: this.openRpc },
@@ -528,15 +784,33 @@ export class RuntimeHost {
       lastHeartbeatAt: this.lastHeartbeatAt,
       reconnects: 0,
       seq: this.events.sequence,
-      replay: { oldestSeq: window.oldestSeq, events: window.events, bytes: window.bytes },
+      replay: {
+        oldestSeq: window.oldestSeq,
+        events: window.events,
+        bytes: window.bytes,
+        unretained: window.unretained,
+        unretainedBytes: window.unretainedBytes,
+        maxBytes: RUNTIME_REPLAY_MAX_BYTES,
+        maxEvents: RUNTIME_REPLAY_MAX_EVENTS,
+        maxFrameBytes: resolveReplayMaxFrameBytes(),
+      },
       memory: {
         rss: process.memoryUsage.rss(),
         heapUsed: usage.heapUsed,
         heapTotal: usage.heapTotal,
         external: usage.external,
         arrayBuffers: usage.arrayBuffers ?? 0,
+        heapUtilization: usage.heapTotal > 0 ? Math.round((usage.heapUsed / usage.heapTotal) * 100) : 0,
       },
-      interrupted: [...this.interruptedFromPreviousRun, ...this.interruptedNow()],
+      // Bounded, newest kept: `interrupted` is read by a periodic status poll and by the debug
+      // snapshot, and a record that only ever grows is a report that gets larger with the process's
+      // age. The newest runs are the ones a person is looking at, and the count says when the list
+      // is a sample of a bigger fact.
+      interrupted: (() => {
+        const all = [...this.interruptedFromPreviousRun, ...this.interruptedNow()];
+        return all.length > INTERRUPTED_REPORT_LIMIT ? all.slice(-INTERRUPTED_REPORT_LIMIT) : all;
+      })(),
+      interruptedTruncated: Math.max(0, [...this.interruptedFromPreviousRun, ...this.interruptedNow()].length - INTERRUPTED_REPORT_LIMIT),
     } satisfies RuntimeStatus;
   }
 
@@ -552,6 +826,222 @@ export class RuntimeHost {
 
   heartbeat(): void {
     this.lastHeartbeatAt = Date.now();
+  }
+
+  // -------------------------------------------------------------------------
+  // The memory report: one cheap call that says where the bytes are
+  // -------------------------------------------------------------------------
+
+  /**
+   * The runtime's memory report, for `npm run runtime:memory` and `npm run runtime:status -- --json`.
+   *
+   * Design rules, all of them earned by the thing being diagnosed:
+   *
+   *   - **No transcript is read.** Sessions are described by counters and by one `stat` of their
+   *     file, which is the byte proxy the idle cap already spends. A diagnostic that walks entries
+   *     is a diagnostic that becomes the largest allocation in the process, and the report would
+   *     then measure itself.
+   *   - **The session rows are capped** (largest first, `limit` of them, default 40) and the report
+   *     says how many it covered. The list exists to answer "which sessions, and why are they
+   *     loaded", and 200 rows of a registry is a terminal nobody reads.
+   *   - **The trend comes from the ring**, not from work done now: samples were taken on the beat,
+   *     so a 32-hour process can be asked what it was holding eight hours ago.
+   *   - **Nothing is secret here.** No prompt text, no transcript, no credentials. A session id is
+   *     present because a person diagnosing the process needs to point a follow-up command at it;
+   *     the report is served on the runtime's authenticated socket, and the CLI is a local tool.
+   *   - RSS is reported and explained, never treated as the target. High RSS with a modest heap is
+   *     the process holding allocator pages, and no session release hands those pages back.
+   */
+  memoryReport(options: { limit?: number; samples?: number } = {}): RuntimeMemoryReport {
+    const limit = Math.max(0, Math.min(200, Math.round(options.limit ?? 40)));
+    const now = Date.now();
+    const usage = process.memoryUsage();
+    const records = getSessionRetentionRecords(now);
+    const counters = getRuntimeRetentionCounters();
+    const debug = getRpcSessionDebugSnapshots();
+    const window = this.events.window;
+    const countersByReason: Partial<Record<IdleRetentionReason, number>> = {};
+    let loadedBytes = 0;
+    let running = 0;
+    let idle = 0;
+    let evictable = 0;
+    let viewerOnly = 0;
+    for (const record of records) {
+      countersByReason[record.retentionReason] = (countersByReason[record.retentionReason] ?? 0) + 1;
+      if (record.bytes > 0) loadedBytes += record.bytes;
+      if (record.state === "running") running += 1;
+      else idle += 1;
+      if (record.eligibleForIdleEviction) evictable += 1;
+      if (record.viewer) viewerOnly += 1;
+    }
+    const mcpServers = listRpcSessionWrappers()
+      .flatMap((wrapper) => wrapper.getMcpDebugSnapshot?.()?.servers ?? []);
+    const mcpProcesses = mcpServers.filter((server) => !server.released
+      && (server.state === "connected" || server.state === "connecting" || server.state === "starting")).length;
+    const toolCalls = debug.reduce((total, entry) => total + (entry.snapshot?.run?.runningTools ?? 0), 0);
+    const starting = getStartBookkeepingCounters();
+
+    const rows = [...records]
+      .sort((a, b) => b.bytes - a.bytes)
+      .slice(0, limit)
+      .map((record): RuntimeSessionRetention => ({
+        sessionId: record.sessionId,
+        sessionLabel: sessionLabel(record.sessionId),
+        cwd: record.cwd,
+        loadedForMs: record.createdAt > 0 ? Math.max(0, now - record.createdAt) : 0,
+        lastActivityMsAgo: record.lastUsedAt > 0 ? Math.max(0, now - record.lastUsedAt) : -1,
+        lastViewerMsAgo: record.viewer && record.lastUsedAt > 0 ? Math.max(0, now - record.lastUsedAt) : null,
+        state: record.state,
+        viewer: record.viewer,
+        bytes: record.bytes,
+        // Deliberately absent: an entry count means walking the transcript, and the report is not
+        // allowed to be O(session size). `bytes` is the file's size, which is the same proxy the
+        // idle cap spends, and `entries` stays null so no reader can mistake the two.
+        entries: null,
+        listeners: record.listeners,
+        internalListeners: record.internalListeners,
+        pendingExtensionRequests: record.pendingExtensionRequests,
+        activeCustomUis: record.activeCustomUis,
+        queuedComposer: record.queuedComposer,
+        hasActiveTools: record.hasActiveTools,
+        eligibleForIdleEviction: record.eligibleForIdleEviction,
+        retentionReason: record.retentionReason,
+        idleForMs: record.idleForMs,
+      }));
+
+    const series = this.memorySampleSeries(options.samples ?? 0);
+    const latest = series[series.length - 1] ?? null;
+    const baseline = series.length > 1 ? series[0] : null;
+    const replayLimits = {
+      maxEvents: RUNTIME_REPLAY_MAX_EVENTS,
+      maxBytes: RUNTIME_REPLAY_MAX_BYTES,
+      maxFrameBytes: resolveReplayMaxFrameBytes(),
+    };
+    const valve = getIdleValveStats();
+    const report: RuntimeMemoryReport = {
+      runtimeId: this.options.runtimeId,
+      pid: process.pid,
+      startedAt: this.options.startedAt,
+      uptimeMs: now - this.options.startedAt,
+      at: now,
+      nodeVersion: process.version,
+      process: {
+        rss: usage.rss,
+        heapUsed: usage.heapUsed,
+        heapTotal: usage.heapTotal,
+        external: usage.external,
+        arrayBuffers: usage.arrayBuffers ?? 0,
+        heapUtilization: usage.heapTotal > 0 ? Math.round((usage.heapUsed / usage.heapTotal) * 100) : 0,
+        gcAvailable: typeof (globalThis as { gc?: unknown }).gc === "function",
+      },
+      sessions: {
+        total: records.length,
+        loaded: records.length,
+        running,
+        idle,
+        evictable,
+        viewerOnly,
+        retainedBy: countersByReason,
+        loadedBytes,
+      },
+      retention: { sessions: rows, covered: records.length, limit },
+      resources: {
+        streams: this.openStreams,
+        pendingRpc: this.openRpc,
+        toolCalls,
+        mcpProcesses,
+        mcpConnections: mcpServers.filter((server) => !server.released).length,
+        eventListeners: this.events.listenerCount,
+        watchedSessions: this.watched.size,
+        backgroundTaskFeeds: this.backgroundTaskFeeds.size,
+        subagentRuns: getSessionIdsWithUnsettledSubagentRuns().length,
+        composerQueues: counters.queuedComposer,
+        startLocks: starting.startLocks,
+        diskProbeCache: starting.registeredIds,
+      },
+      replay: {
+        events: window.events,
+        bytes: window.bytes,
+        oldestSeq: window.oldestSeq,
+        newestSeq: window.newestSeq,
+        published: this.events.counters.published,
+        dropped: this.events.counters.dropped,
+        unretained: window.unretained,
+        unretainedBytes: window.unretainedBytes,
+        ...replayLimits,
+      },
+      idempotency: {
+        entries: this.idempotency.size,
+        bytes: this.idempotencyBytes,
+        inFlight: this.inFlight.size,
+        ...this.idempotencyStats,
+        retentionMs: RUNTIME_IDEMPOTENCY_RETENTION_MS,
+        maxKeys: this.idempotencyLimits.maxKeys,
+        maxBytes: this.idempotencyLimits.maxBytes,
+        maxValueBytes: this.idempotencyLimits.maxValueBytes,
+      },
+      idleValve: {
+        idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS,
+        capBytes: IDLE_SESSION_CAP_BYTES,
+        sweepIntervalMs: this.idleSweepMs,
+        lastSweepAt: valve.lastSweepAt,
+        lastSweepReleased: valve.lastSweepReleased,
+        totalReleased: valve.totalReleased,
+        pressureEnabled: this.heapPressure.enabled,
+        pressureHighWaterBytes: this.heapPressure.highWaterBytes,
+        pressureRecoverBytes: this.heapPressure.recoverBytes,
+        pressureActive: this.pressureActive,
+        pressureReleased: valve.totalPressureReleased,
+      },
+      limits: {
+        sessionIdleTimeoutMs: SESSION_IDLE_TIMEOUT_MS,
+        idleCapBytes: IDLE_SESSION_CAP_BYTES,
+        // The bounds, in the numbers this process applies. A report of "the cache holds 15 MB" is
+        // worth nothing next to a cap nobody can find, and the CLI prints these beside the counters.
+        replay: {
+          maxBytes: RUNTIME_REPLAY_MAX_BYTES,
+          maxEvents: RUNTIME_REPLAY_MAX_EVENTS,
+          maxFrameBytes: resolveReplayMaxFrameBytes(),
+        },
+        idempotency: {
+          maxKeys: this.idempotencyLimits.maxKeys,
+          maxBytes: this.idempotencyLimits.maxBytes,
+          maxValueBytes: this.idempotencyLimits.maxValueBytes,
+          retentionMs: RUNTIME_IDEMPOTENCY_RETENTION_MS,
+        },
+        env: memoryEnvSummary(),
+      },
+      samples: {
+        intervalMs: this.memorySampleMs,
+        maxSamples: this.memorySamplesMax,
+        count: this.memorySamples.length,
+        oldestAt: series[0]?.at ?? null,
+        newestAt: latest?.at ?? null,
+        latest,
+        baseline,
+        delta: baseline && latest ? {
+          rss: latest.rss - baseline.rss,
+          heapUsed: latest.heapUsed - baseline.heapUsed,
+          external: latest.external - baseline.external,
+          arrayBuffers: latest.arrayBuffers - baseline.arrayBuffers,
+          sessions: latest.sessions - baseline.sessions,
+          replayBytes: latest.replayBytes - baseline.replayBytes,
+          idempotencyBytes: latest.idempotencyBytes - baseline.idempotencyBytes,
+          overMs: latest.at - baseline.at,
+        } : null,
+        series,
+      },
+      largest: [
+        { category: "sessions (loaded transcripts)", bytes: loadedBytes, note: `${records.length} loaded (${viewerOnly} view-only, ${idle} idle, ${evictable} releasable now)` },
+        { category: "event replay window", bytes: window.bytes, note: `${window.events} frames kept; ${window.unretained} oversized events delivered and not retained` },
+        { category: "idempotency answers", bytes: this.idempotencyBytes, note: `${this.idempotency.size} keys of ${this.idempotencyLimits.maxKeys}` },
+        { category: "heap total (V8)", bytes: usage.heapTotal, note: `${usage.heapUsed} in use; RSS ${usage.rss} includes allocator and native memory a session release cannot hand back` },
+        { category: "external + array buffers", bytes: usage.external + (usage.arrayBuffers ?? 0), note: "buffers and native handles; not session transcripts" },
+      ]
+        .sort((a, b) => b.bytes - a.bytes)
+        .map((entry) => ({ ...entry, bytes: Math.max(0, entry.bytes) })),
+    };
+    return report;
   }
 
   // -------------------------------------------------------------------------
@@ -634,6 +1124,49 @@ export class RuntimeHost {
    */
   private backgroundTaskFeeds = new Map<string, { release: () => void; timer: ReturnType<typeof setTimeout> | null; pending: unknown }>();
 
+  /**
+   * The runtime's own "a page is watching this conversation" clock, and the watchdog that arms the
+   * idle timer once it goes quiet. The `session.release` case explains why the clock lives here.
+   *
+   * Bounded by the session count: one number per conversation the web has leased, cleared when the
+   * wrapper dies with the release. The watchdogs are `unref`ed, so a process with nothing to do
+   * stays idle.
+   */
+  private leaseClock = new Map<string, number>();
+  private leaseWatchdogs = new Map<string, ReturnType<typeof setTimeout>>();
+
+  private noteLease(sessionId: string): void {
+    this.leaseClock.set(sessionId, Date.now());
+  }
+
+  /** Arm the idle timer when the lease clock goes quiet, if nothing claimed the session by then. */
+  private armReleaseWhenQuiet(sessionId: string): void {
+    const existing = this.leaseWatchdogs.get(sessionId);
+    if (existing) clearTimeout(existing);
+    const last = this.leaseClock.get(sessionId) ?? 0;
+    const timer = setTimeout(() => {
+      this.leaseWatchdogs.delete(sessionId);
+      const wrapper = getRpcSession(sessionId);
+      if (!wrapper?.isAlive()) return;
+      // Re-check everything at the deadline: a lease that landed in the meantime, a stream that
+      // attached, a run that started - each of those makes this release stale news.
+      if (wrapper.hasEventListeners() || wrapper.isRunning()) return;
+      if (Date.now() - (this.leaseClock.get(sessionId) ?? 0) < LEASE_QUIET_MS) {
+        this.armReleaseWhenQuiet(sessionId);
+        return;
+      }
+      wrapper.releaseIdleTimer();
+    }, Math.max(0, LEASE_QUIET_MS - (Date.now() - last)));
+    timer.unref?.();
+    this.leaseWatchdogs.set(sessionId, timer);
+  }
+
+  private clearLeaseClock(): void {
+    for (const timer of this.leaseWatchdogs.values()) clearTimeout(timer);
+    this.leaseWatchdogs.clear();
+    this.leaseClock.clear();
+  }
+
   private addBackgroundTaskFeed(sessionId: string): void {
     if (this.backgroundTaskFeeds.has(sessionId)) return;
     const release = subscribeBackgroundTasksChanges(sessionId, (change) => {
@@ -698,14 +1231,23 @@ export class RuntimeHost {
     if (key && isMutatingMethod(method)) {
       const cached = this.idempotency.get(key);
       if (cached && Date.now() - cached.at < RUNTIME_IDEMPOTENCY_RETENTION_MS) {
+        this.idempotencyStats.hits += 1;
         this.options.log(`duplicate ${method} for key ${key}: the first answer is returned again.`);
         return cached.value;
+      }
+      if (cached) {
+        // Expired, and nothing was going to remove it: the cache pruned itself only when a *new*
+        // key arrived, so a quiet process kept every answer of a busy hour forever.
+        this.idempotency.delete(key);
+        this.idempotencyBytes = Math.max(0, this.idempotencyBytes - cached.bytes);
+        this.idempotencyStats.expired += 1;
       }
       const running = this.inFlight.get(key);
       if (running) {
         // The first call has not answered yet - and the answer it gives is this caller's answer
         // too. Starting a second dispatch here is what duplicated a prompt after the client's
         // 120 s timeout retried the same key while the first run was still going.
+        this.idempotencyStats.joins += 1;
         this.options.log(`duplicate ${method} for key ${key}: joining the call already in flight.`);
         return running;
       }
@@ -748,14 +1290,56 @@ export class RuntimeHost {
     }
   }
 
+  /**
+   * Remember a mutating call's answer, inside a count **and** a byte budget.
+   *
+   * The count bound (500 keys) was the only bound, and each value is a complete `wireSafe` answer:
+   * a `session.command` snapshot carries the composer queue, and the composer queue carries base64
+   * images. Counting entries is not bounding memory, and 500 keys x a 100 KB answer is 50 MB of the
+   * process's long-lived heap for ten minutes of duplicate-request protection. So: an answer over
+   * `maxValueBytes` is returned and not cached (the retry that needs it is a small-command retry,
+   * and a 40 MB answer's duplicate is a re-read, not a re-run), the total is capped in bytes,
+   * oldest first, and an expired entry is dropped on sight and on the sweep - not only when a new
+   * key happens to arrive.
+   */
   private rememberIdempotency(key: string, method: RuntimeMethod, value: unknown): void {
-    this.idempotency.set(key, { at: Date.now(), value, method });
-    if (this.idempotency.size <= RUNTIME_IDEMPOTENCY_MAX_KEYS) return;
-    // Oldest first; the window is a time bound, the count a memory bound.
-    const oldest = [...this.idempotency.entries()].sort((a, b) => a[1].at - b[1].at);
-    for (const [entryKey] of oldest.slice(0, this.idempotency.size - RUNTIME_IDEMPOTENCY_MAX_KEYS)) {
-      this.idempotency.delete(entryKey);
+    const now = Date.now();
+    const previous = this.idempotency.get(key);
+    if (previous) {
+      this.idempotency.delete(key);
+      this.idempotencyBytes = Math.max(0, this.idempotencyBytes - previous.bytes);
     }
+    const bytes = estimateEntryBytes(value);
+    if (bytes > this.idempotencyLimits.maxValueBytes) {
+      this.idempotencyStats.oversizedSkipped += 1;
+      return;
+    }
+    this.idempotency.set(key, { at: now, value, method, bytes });
+    this.idempotencyBytes += bytes;
+    this.idempotencyStats.cached += 1;
+    this.expireIdempotency(now);
+    while (this.idempotency.size > this.idempotencyLimits.maxKeys
+      || this.idempotencyBytes > this.idempotencyLimits.maxBytes) {
+      const oldestKey = this.idempotency.keys().next().value as string | undefined;
+      if (oldestKey === undefined) break;
+      const oldest = this.idempotency.get(oldestKey);
+      this.idempotency.delete(oldestKey);
+      if (oldest) this.idempotencyBytes = Math.max(0, this.idempotencyBytes - oldest.bytes);
+      this.idempotencyStats.evicted += 1;
+    }
+  }
+
+  /** Drop every entry older than the retention window. Called on the beat, so a quiet cache drains. */
+  private expireIdempotency(now: number = Date.now()): number {
+    let expired = 0;
+    for (const [entryKey, entry] of [...this.idempotency.entries()]) {
+      if (now - entry.at < RUNTIME_IDEMPOTENCY_RETENTION_MS) continue;
+      this.idempotency.delete(entryKey);
+      this.idempotencyBytes = Math.max(0, this.idempotencyBytes - entry.bytes);
+      expired += 1;
+    }
+    this.idempotencyStats.expired += expired;
+    return expired;
   }
 
   private async dispatch(method: RuntimeMethod, params: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
@@ -795,7 +1379,21 @@ export class RuntimeHost {
         const limits = params.maxBytes === undefined && params.graceMs === undefined
           ? undefined
           : { maxBytes: number(params.maxBytes, IDLE_SESSION_CAP_BYTES), graceMs: number(params.graceMs, 0) };
-        return { released: enforceIdleSessionCap(Date.now(), limits), idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS, capBytes: IDLE_SESSION_CAP_BYTES };
+        const released = enforceIdleSessionCap(Date.now(), limits);
+        this.lastIdleSweepAt = Date.now();
+        this.lastIdleSweepReleased = released.length;
+        this.idleSweepReleased += released.length;
+        return { released, idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS, capBytes: IDLE_SESSION_CAP_BYTES };
+      }
+
+      case "runtime.memory": {
+        // The memory report. Read-only, and bounded by `limit` (the session rows) and `samples`
+        // (the trend): a diagnostic that copies every session is the largest allocation in the
+        // process, and the process being diagnosed is the one running the user's agents.
+        return this.memoryReport({
+          limit: number(params.limit, 40),
+          samples: number(params.samples, 0),
+        });
       }
       case "tasks.snapshots": return getRpcTaskSnapshots();
 
@@ -1005,6 +1603,7 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
       case "session.lease": {
         const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
         if (!wrapper?.isAlive()) return { alive: false, running: false, awaitingInput: false };
+        this.noteLease(wrapper.sessionId);
         wrapper.renewIdleTimer();
         // A page leases the conversations it is watching, and the per-conversation
         // background-task feed is exactly that interest: the web process's single event
@@ -1016,8 +1615,23 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
       case "session.release": {
         const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
         if (!wrapper?.isAlive()) return { alive: false, released: false, running: false };
-        const released = !wrapper.hasEventListeners();
+        // A release is one web process saying "my last stream of this conversation closed". It is not
+        // the fact "nobody is watching": the runtime is shared, and the wrapper's listeners cannot
+        // tell the two apart, because the host's own feed is `{internal:true}` - in this process
+        // `hasEventListeners()` is always false, so a release from the second web process armed the
+        // idle timer on a conversation the first one was streaming. The desktop shell plus a dev
+        // server on one checkout is exactly that pair, and the invariant ("a release with an event
+        // stream attached is not a release") was enforced only by one web process's stream count.
+        //
+        // So the runtime keeps its own clock. A lease is a page saying "I am watching", renewed on
+        // the page's beat; a release arms the idle timer only once that clock has gone quiet, which
+        // is older than two renewal beats. Any watcher still renewing keeps the conversation warm,
+        // and a conversation nobody watches is released about one renewal beat after its last page
+        // closes - which is the same moment the idle timer would have fired anyway.
+        const quiet = Date.now() - (this.leaseClock.get(wrapper.sessionId) ?? 0) >= LEASE_QUIET_MS;
+        const released = !wrapper.hasEventListeners() && quiet;
         if (released) wrapper.releaseIdleTimer();
+        else this.armReleaseWhenQuiet(wrapper.sessionId);
         return { alive: true, released, running: wrapper.isRunning() };
       }
       case "session.shutdown": {
@@ -1258,7 +1872,8 @@ const RUNTIME_METHOD_LIST = [
   "session.hasEntry", "session.evict", "subagent.get", "subagent.steer", "subagent.abort", "subagent.unsettled",
   "subagent.hasUnsettled", "backgroundTasks.snapshot", "backgroundTasks.detail", "backgroundTasks.logs",
   "backgroundTasks.stop", "backgroundTasks.stopAll", "backgroundTasks.rerun", "backgroundTasks.markSeen",
-  "backgroundTasks.running", "debug.sessions", "debug.starting", "debug.lifecycle", "runtime.shutdown",
+  "backgroundTasks.running", "debug.sessions", "debug.starting", "debug.lifecycle",
+  "runtime.memory", "runtime.shutdown",
 ] as const;
 
 function required(value: unknown, name: string): string {
@@ -1309,6 +1924,31 @@ function wireSafeModelRuntime(modelRuntime: Record<string, unknown> | undefined)
 function number(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
+
+/**
+ * A session id a terminal can show without being the whole id.
+ *
+ * The report carries the real id (a person diagnosing a runtime has to be able to name the session
+ * to a follow-up command), and this is the form the summary lines use: long enough to tell two
+ * sessions apart, short enough to read in a column.
+ */
+function sessionLabel(sessionId: string): string {
+  const clean = sessionId.replace(/[^A-Za-z0-9_-]/g, "");
+  if (clean.length <= 12) return clean;
+  return `${clean.slice(0, 6)}…${clean.slice(-4)}`;
+}
+
+/** How many interrupted runs the status report carries: the newest ones, and no more. */
+const INTERRUPTED_REPORT_LIMIT = 200;
+
+/**
+ * How long a lease stays believed after its last renewal - two renewal beats plus a margin.
+ *
+ * The web process renews a watched conversation's lease on its own beat. A release that arrives
+ * while that clock is fresh means *another* web process is still watching this shared runtime, and
+ * arming the idle timer on that is how a second server closes a conversation the first is streaming.
+ */
+const LEASE_QUIET_MS = 65_000;
 
 /** A monotonic clock reading, for measuring the runtime's own work. */
 export function monotonicMs(): number {
