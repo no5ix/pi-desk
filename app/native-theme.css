@@ -20104,6 +20104,14 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
     height: 18px;
   }
 
+  /* The refusal's triangle rides a line of the panel's small type, so the plates' 18px
+     growth is too much for it — but 12px on a phone read as a smudge beside the sentence.
+     The glyph grows with the text it is the mark of, one notch under a plate's glyph. */
+  .git-panel .git-tree-notice.is-warning svg {
+    width: 14px;
+    height: 14px;
+  }
+
   /* The repository's face is its name with two pieces of furniture — the folder that
      leads it and the chevron that closes it. At 13px and 12px they read as punctuation
      beside a phone's type; they are the parts that never shrink, so growing them costs
