@@ -14,7 +14,7 @@ import { fetchGitRepos, gitCommand, GitOperationContext, GitPanelActiveContext, 
 import { describeGitOperation } from "@/lib/git/operation-labels";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
-import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitState, GitTabs, type Anchored } from "./git/git-ui";
+import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitState, GitTabs, GitWarningIcon, type Anchored } from "./git/git-ui";
 import { withRunningMark } from "@/lib/git/running-label";
 import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 
@@ -471,6 +471,11 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    * and what git refused.
    */
   const [branchNotice, setBranchNotice] = useState<string | null>(null);
+  /** The branch tree's refusal: git's own sentence about the ref it would not delete, in the
+   *  row's warning ink behind the triangle, for six seconds (2026-12, by request). Kept apart
+   *  from the batch's summary because it is the part the reader acts on, and it is the
+   *  shorter-lived of the two. */
+  const [branchWarning, setBranchWarning] = useState<string | null>(null);
   const fetchInFlightRef = useRef(false);
 
   /**
@@ -893,6 +898,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       }}
       onChanged={refresh}
       onStatusNotice={setBranchNotice}
+      onStatusWarning={setBranchWarning}
       onCompare={(ref) => current && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
       onAiMerge={onAiMerge ? (outcome, displayRef, level) => onAiMerge(activeCwd, outcome, displayRef, level) : undefined}
       onOpenWorktree={(path) => {
@@ -1072,6 +1078,16 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             deleted and what git refused. The row is a live region, so the sentence is
             announced as it changes, and the batch's count rides beside the running
             operation's label rather than replacing it. */}
+        {/* A ref git would not delete is said here, not under the rows (2026-12, by request):
+            the triangle in the warning ink is the part that says "this one did not go", and
+            git's own words name it. The tree's summary stays up longer than this sentence —
+            six seconds is the panel's measure for a sentence about one press. */}
+        {branchWarning ? (
+          <span className="git-status-warning">
+            <GitWarningIcon />
+            <span className="git-status-item">{branchWarning}</span>
+          </span>
+        ) : null}
         {branchNotice ? <span className="git-status-item git-status-dim">{branchNotice}</span> : null}
       </div>
 

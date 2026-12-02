@@ -119,6 +119,16 @@ interface Props {
    * neither, which is why the tree has no notice channel for single presses.
    */
   onStatusNotice?: (notice: string | null) => void;
+  /**
+   * The refusal's own channel to the panel's bottom status row (2026-12, by request).
+   *
+   * git's sentence about the ref it would not delete (`Branch 'x' is not fully merged`) is
+   * the news a reader acts on — pick `force`, or leave that branch alone — and the panel's
+   * rule is that the tree paints no status row of its own. So the sentence rides the foot of
+   * the view, led by the warning glyph, and goes by itself after `BULK_REFUSAL_STATUS_MS`:
+   * a warning left standing in the row outlives the moment it is worth reading.
+   */
+  onStatusWarning?: (warning: string | null) => void;
 }
 
 interface BranchDashboardState {
@@ -164,6 +174,12 @@ const DEFAULT_SECTION_COLLAPSED: Readonly<Record<string, boolean>> = { remote: t
  * summary is the heavier news, so it stays a little longer.
  */
 const BULK_NOTICE_MS = 8_000;
+
+/** A refusal's sentence lives in the panel's status row for six seconds (2026-12, by
+ *  request): the reveal mark's measure for "a sentence about one press". It is shorter than
+ *  the bulk summary's eight because the count that says *how many* were refused is the
+ *  slower news; the sentence names the ref, and is worth least once the reader has moved on. */
+const BULK_REFUSAL_STATUS_MS = 6_000;
 
 /**
  * The tree's own key for one deletable row.
@@ -212,6 +228,7 @@ export function BranchSidebar({
   worktreePaths = [],
   onAiMerge,
   onStatusNotice,
+  onStatusWarning,
 }: Props) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
@@ -630,17 +647,29 @@ export function BranchSidebar({
     onStatusNotice?.(bulkNotice);
   }, [bulkNotice, onStatusNotice]);
 
-  // A tree that goes away (the tab moved, the panel closed) takes its sentence with it.
-  useEffect(() => () => onStatusNotice?.(null), [onStatusNotice]);
+  // A tree that goes away (the tab moved, the panel closed) takes its sentences with it.
+  useEffect(() => () => {
+    onStatusNotice?.(null);
+    onStatusWarning?.(null);
+  }, [onStatusNotice, onStatusWarning]);
+
+  // The refusal goes up the same channel as the batch's summary, wearing the status row's
+  // warning glyph, and clears itself: the tree paints no line of its own for it, so the foot
+  // of the view is the one place that says which ref git would not delete and why.
+  useEffect(() => {
+    onStatusWarning?.(bulkRefusal);
+    if (!bulkRefusal) return;
+    const timer = setTimeout(() => setBulkRefusal(null), BULK_REFUSAL_STATUS_MS);
+    return () => clearTimeout(timer);
+  }, [bulkRefusal, onStatusWarning]);
 
   // The summary is a sentence about one press, not a banner to dismiss — the log's rule, and
   // the reveal notice's timer. While the batch runs the progress line is not a summary, so
-  // the timer waits for the run to answer.
+  // the timer waits for the run to answer. The refusal has its own six-second timer above.
   useEffect(() => {
     if (!bulkNotice || bulkRunning) return;
     const timer = setTimeout(() => {
       setBulkNotice(null);
-      setBulkRefusal(null);
     }, BULK_NOTICE_MS);
     return () => clearTimeout(timer);
   }, [bulkNotice, bulkRunning]);
@@ -1106,12 +1135,9 @@ export function BranchSidebar({
       {revealNotice ? <div className="git-locate-notice" role="status" aria-live="polite">{revealNotice}</div> : null}
       {/* The batch's one refusal, in git's words, under the rows it is about. The status row
           counts (`Deleted 4 branches, 1 refused`); this is the sentence that names it. */}
-      {bulkRefusal && !bulkRunning ? (
-        <div className="git-tree-notice is-warning" role="status" aria-live="polite">
-          <BulkRefusalIcon />
-          <span>{bulkRefusal}</span>
-        </div>
-      ) : null}
+      {/* The refusal is not printed here. It goes up to the panel's bottom status row, with
+          the warning glyph, for six seconds — the tree's rule is that it paints no status row
+          of its own, and the reader's eye is on the rows that did not go. */}
 
       <div className="git-tree-scroll" ref={treeScrollRef} role="tree" aria-label={t("git.branchesTitle")}>
         <TreeSection
@@ -1620,20 +1646,8 @@ function CrossIcon() {
   );
 }
 
-/* The bulk delete's refusal leads with the warning triangle the task card's failed row
-   draws (2026-12, by request). The sentence is git's own — `Branch 'x' is not fully merged`
-   — and it sits in the tree's one muted line, where the reveal's "found no row" line lives
-   too; at that size and ink a refusal read as more bookkeeping news. The glyph is the part
-   that says "git did not do this one", and the text keeps the line's muted ink. */
-function BulkRefusalIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M10.3 4.1 1.9 18.1a2 2 0 0 0 1.7 3h16.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z" />
-      <path d="M12 9.5v4" />
-      <path d="M12 17h.01" />
-    </svg>
-  );
-}
+/* The bulk delete's refusal is a sentence in the panel's status row, and its glyph is the
+   shared `GitWarningIcon`; the tree keeps no glyph of its own for it. */
 
 function BulkDeleteSpinIcon() {
   return (

@@ -273,8 +273,8 @@ test("the bottom status row carries the whole batch", () => {
   assert.match(panel, /const \[branchNotice, setBranchNotice\] = useState<string \| null>\(null\);/, "kept in the panel's own state");
 
   // A tree that goes away (the tab moved) takes its sentence with it.
-  assert.match(sidebar, /useEffect\(\(\) => \(\) => onStatusNotice\?\.\(null\), \[onStatusNotice\]\);/,
-    "unmount clears the notice, so the row cannot keep a finished batch's news forever");
+  assert.match(sidebar, /useEffect\(\(\) => \(\) => \{\n\s*onStatusNotice\?\.\(null\);\n\s*onStatusWarning\?\.\(null\);\n\s*\}, \[onStatusNotice, onStatusWarning\]\);/,
+    "unmount clears both sentences, so the row cannot keep a finished batch's news forever");
 });
 
 test("the batch is sequential, and one refresh for the whole batch", () => {
@@ -294,11 +294,22 @@ test("the batch is sequential, and one refresh for the whole batch", () => {
   // pick survived and why a row is still on screen.
   assert.match(bulkRun, /\} catch \(deleteError\) \{[\s\S]*setBulkRefusal\(`\$\{item\.label\}: \$\{deleteError instanceof Error \? deleteError\.message : String\(deleteError\)\}`\);/,
     "the count says how many, the tree's line says why");
-  assert.match(sidebar, /<div className="git-tree-notice is-warning" role="status" aria-live="polite">\n\s*<BulkRefusalIcon \/>\n\s*<span>\{bulkRefusal\}<\/span>/,
-    "and the sentence is announced, in the tree, under the rows it is about, led by its glyph");
-  assert.match(ruleBody(".git-tree-notice"), /color: var\(--text-muted\);/, "on the tree's one muted line, not a banner");
-  assert.match(ruleBody(".git-tree-notice.is-warning svg"), /color: var\(--warning\);/,
-    "the refusal leads with the warning triangle, in the warning ink, while the text stays muted");
+  // 4. The refusal itself is not a line in the tree (2026-12, by request): it rides the
+  // panel's bottom status row, behind the warning triangle, for six seconds, then goes.
+  assert.doesNotMatch(sidebar, /className="git-tree-notice is-warning"/,
+    "the tree paints no refusal line of its own — one place says what a press refused");
+  assert.match(sidebar, /useEffect\(\(\) => \{\n\s*onStatusWarning\?\.\(bulkRefusal\);\n\s*if \(!bulkRefusal\) return;\n\s*const timer = setTimeout\(\(\) => setBulkRefusal\(null\), BULK_REFUSAL_STATUS_MS\);\n\s*return \(\) => clearTimeout\(timer\);\n\s*\}, \[bulkRefusal, onStatusWarning\]\);/,
+    "the sentence rides up to the panel and clears itself");
+  assert.match(sidebar, /const BULK_REFUSAL_STATUS_MS = 6_000;/, "six seconds, the panel's measure for a sentence about one press");
+  const statusRow = slice(panel, '<div className="git-panel-status" role="status">',
+    '{dialog?.kind === "blame"', "the status row");
+  assert.match(statusRow, /\{branchWarning \? \(\n\s*<span className="git-status-warning">\n\s*<GitWarningIcon \/>\n\s*<span className="git-status-item">\{branchWarning\}<\/span>\n\s*<\/span>\n\s*\) : null\}/,
+    "the status row leads it with the warning triangle, git's words after it");
+  assert.match(panel, /onStatusWarning=\{setBranchWarning\}/, "fed by the branch tree");
+  assert.match(panel, /const \[branchWarning, setBranchWarning\] = useState<string \| null>\(null\);/, "kept in the panel's own state");
+  assert.match(gitUi, /export function GitWarningIcon\(\) \{[\s\S]*?<path d="M8 2\.9 1\.9 13\.4h12\.2L8 2\.9Z" \/>/,
+    "the triangle is the panel's shared glyph, in the row's 14px box");
+  assert.match(ruleBody(".git-status-warning"), /color: var\(--warning\);/, "in the warning ink, the row's step for work git would not do");
 });
 
 test("a repository switch drops the picked set", () => {

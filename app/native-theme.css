@@ -17994,6 +17994,19 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   color: var(--accent);
 }
 
+/* A ref git would not delete is said in the foot of the view, not under the rows (2026-12,
+   by request), shaped like the row's running item: the glyph is the part that never shrinks,
+   the words are the part that ellipsizes in a narrow side column. The ink is the app's
+   `--warning`: the row's ladder is accent while git has the work and dim for what it did,
+   and this is the third step — the work git would **not** do. */
+.git-status-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--warning);
+}
+
 /* The panel's foot carries the file header's live dot (`.file-viewer-live-status` +
    `.file-viewer-live-indicator`): the dot, its `--success` ink and its halo stay the
    header's rule, and only the **chrome** comes off. In the header the dot is a bordered
@@ -19055,21 +19068,6 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   font-size: var(--fs-small);
 }
 
-/* The bulk delete's refusal carries the warning triangle before git's sentence (2026-12, by
-   request). The glyph is the part that says "git did not do this one", so it takes the
-   warning ink while the text keeps the line's muted ink; the row is flex so a refusal that
-   wraps onto a second line indents under the sentence, not under the glyph. */
-.git-tree-notice.is-warning {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.git-tree-notice.is-warning svg {
-  flex: 0 0 auto;
-  color: var(--warning);
-}
-
 @keyframes git-locate-flash {
   from {
     background: color-mix(in srgb, var(--accent) 48%, var(--bg-selected));
@@ -20102,14 +20100,6 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   .git-panel .git-row-menu-button svg {
     width: 18px;
     height: 18px;
-  }
-
-  /* The refusal's triangle rides a line of the panel's small type, so the plates' 18px
-     growth is too much for it — but 12px on a phone read as a smudge beside the sentence.
-     The glyph grows with the text it is the mark of, one notch under a plate's glyph. */
-  .git-panel .git-tree-notice.is-warning svg {
-    width: 14px;
-    height: 14px;
   }
 
   /* The repository's face is its name with two pieces of furniture — the folder that

@@ -423,6 +423,19 @@ export function GitTrashIcon() {
   );
 }
 
+/** The warning triangle, in the panel's own glyph box: the task card's failed row drew this
+ *  shape first, and the Git view's status row leads a refusal with it (2026-12, by request).
+ *  A triangle, not a bare exclamation — at this size a stem and a dot read as a mark of
+ *  unknown weight, and this is the glyph that says "git did not do this one". */
+export function GitWarningIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <path d="M8 2.9 1.9 13.4h12.2L8 2.9Z" />
+      <path d="M8 6.6v3.2M8 11.5h.01" />
+    </svg>
+  );
+}
+
 /** Loading, empty and failure in words, announced the way the app's other
  *  panels announce them (the existing Git view's rule). */
 export function GitState({
