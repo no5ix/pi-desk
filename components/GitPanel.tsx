@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { useScrollingScrollbar } from "@/hooks/useScrollingScrollbar";
 import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState } from "@/lib/git/types";
 import type { AiMergeRiskLevel } from "@/lib/ai-merge";
 import { BranchSidebar, type GitRefIdentity } from "./git/branch/BranchSidebar";
@@ -146,18 +147,17 @@ const SPLIT_MIN = 208;
 const SPLIT_MAX = 420;
 
 /*
- * How long the branches tree wears the `Locate` mark: **one second**, the log's own
- * `LOCATE_MARK_MS` (`git/log/LogPanel.tsx`) — the two directions of the same gesture
- * last the same time.
+ * How long the branches tree wears the `Locate` mark: **three seconds** (2026-12, by
+ * request - a whole second of flash was over before the eye reached the row).
  *
  * The mark is the news that *this* is the row the press asked for, not a state the tree
- * settles into. Kept, it reads as a selection the reader never made: a commit row's
- * `Locate … on Branches Panel` leaves the branch's name bold under the reader's cursor
- * minutes later, and the branch row's own `Locate` marks a branch the commits panel has
- * since scrolled away from. The CSS flash (`.git-branch-row.is-located`, 1000ms) is the
- * same second, so the row fades back to the list it was as the class comes off.
+ * settles into, so it is timed, not kept: the branch tree keeps its rows flat, and a mark
+ * kept reads as a selection the reader never made - a commit row's `Locate … on Branches
+ * Panel` used to leave the branch's name bold under the cursor minutes later. The CSS
+ * flash (`.git-branch-locate-plate`, 3000ms, ending transparent) runs on the same timer,
+ * so the row fades back to the list it was as the class comes off.
  */
-const LOCATE_REF_MARK_MS = 1000;
+const LOCATE_REF_MARK_MS = 3000;
 
 export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange, onRepositoryChanged }: Props) {
   const { t } = useI18n();
@@ -245,7 +245,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    * The reverse `Locate`: a commit row's `Locate … on Branches Panel`.
    *
    * The log names the ref, the branches tree owns its folds, its sections and its scroll,
-   * so the panel is the wire in this direction too. The row gets the same one-second
+   * so the panel is the wire in this direction too. The row gets the same three-second
    * `Locate` flash, because the news is the same: this is the ref the press pointed at, and
    * the tree keeps no mark once the reader has seen it.
    *
@@ -269,7 +269,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const handleBranchRevealHandled = useCallback((stamp: number) => {
     setBranchRevealRequest((request) => (request && request.stamp <= stamp ? null : request));
   }, []);
-  // The mark is one second of news, then the tree is untouched. Both directions land here:
+  // The mark is three seconds of news, then the tree is untouched. Both directions land here:
   // the branch row's `Locate` and the commit row's `Locate … on Branches Panel` set the same
   // state, so neither leaves a row marked after the press that marked it. The timer is the
   // mark's own, so a second press restarts the second and an unmounted panel clears nothing.
@@ -310,6 +310,18 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
 
   const [split, setSplit] = useState(() => readStoredSplit());
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * The view's own scroll boxes reveal their thumb only while they move.
+   *
+   * The branches tree, the commits log, the commit page's lists, the commit's message,
+   * files, diff, blame and compare are a dozen scroll boxes over five components, and a
+   * permanent bar down each of their edges made the view read as columns of rules. One
+   * capture-phase listener on this root covers every one of them, including the row
+   * menus and the dialogs the panel renders (`scroll` captures, it never bubbles), so a
+   * new scroll box in the Git view needs only its CSS in `app/native-theme.css`.
+   */
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  useScrollingScrollbar(panelRef);
 
   /**
    * The switcher's menu, placed in the window's pixels.

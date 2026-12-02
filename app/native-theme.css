@@ -18779,7 +18779,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
  * nothing else — no ink, no weight, and no plate behind the row. A plate read as a
  * selection the reader never made, and bold ink kept the news long after the press was
  * spent: the branch tree keeps its rows flat, and `Locate` moves the commits panel, not
- * the tree's selection. The flash lasts the mark's second (`LOCATE_REF_MARK_MS` in
+ * the tree's selection. The flash lasts the mark's three seconds (`LOCATE_REF_MARK_MS` in
  * `components/GitPanel.tsx` clears the mark on the same timer), so when it ends the tree
  * is exactly the list it was before the press.
  *
@@ -18794,7 +18794,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 .git-branch-row.is-located .git-branch-locate-plate {
-  animation: git-branch-locate-flash 1000ms ease-out 1;
+  animation: git-branch-locate-flash 3000ms linear 1;
 }
 
 /* A jump that found no row says which ref it looked for, in the list's own voice. */
@@ -18815,10 +18815,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 /* The tree's flash ends where it began — transparent — so the row keeps no mark once
- * the second is up. The log's mark keeps its plate, because its row is the one the list
- * is sitting on; the tree owns no such position. */
+ * the three seconds are up. The plate holds its ink for the first 70% of the run and
+ * fades over the last 900ms: eased from the first frame, a three-second animation is a
+ * fading smudge the reader never reads as "the row I asked for". The log's mark keeps its
+ * plate, because its row is the one the list is sitting on; the tree owns no such position. */
 @keyframes git-branch-locate-flash {
-  from {
+  from,
+  70% {
     background: color-mix(in srgb, var(--accent) 40%, transparent);
   }
 

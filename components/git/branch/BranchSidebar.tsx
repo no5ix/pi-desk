@@ -68,9 +68,9 @@ interface Props {
   onSelect: (ref: GitRefIdentity | null) => void;
   /**
    * The ref the commits panel jumped to (`Locate`). The row's name flashes its own
-   * background for the mark's one second, so the tree says which branch the graph above
+   * background for the mark's three seconds, so the tree says which branch the graph above
    * landed on; it is not the log's filter and never the tree's selection, and once the
-   * second is up the row is exactly what it was before the press.
+   * three seconds are up the row is exactly what it was before the press.
    */
   located?: GitRefIdentity | null;
   /**
@@ -187,7 +187,7 @@ export function BranchSidebar({
   const isFavorite = (type: string, name: string) => (favorites[type] ?? []).includes(name);
   const query = filter.trim();
 
-  /** The row the commits panel landed on — the one-second `Locate` flash, not the filter. */
+  /** The row the commits panel landed on — the three-second `Locate` flash, not the filter. */
   const isLocated = (type: "local" | "remote", name: string) => located?.type === type && located.name === name;
 
   // `getBranches` answers the local branches *and* the remote-tracking ones, so the
@@ -964,7 +964,7 @@ function BranchRowView({
    *  short name and not under `origin/…`. */
   rowKey: string;
   selected: boolean;
-  /** The ref the commits panel landed on (the `Locate` flash, kept for its one second). */
+  /** The ref the commits panel landed on (the `Locate` flash, kept for its three seconds). */
   located: boolean;
   favorite: boolean;
   busy: boolean;
