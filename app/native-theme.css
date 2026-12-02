@@ -5233,6 +5233,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
      is the gray that separates them: a step deeper than every plate it stands between,
      measured on the panel's surface. */
   --git-tab-seam: #d6d6d6;
+  /* The branch row's ahead/behind ink (`↑1↓2`), one ink for both themes, by request: the
+     mustard yellow reads as "there is something to move here" without the panel's green,
+     which is the colour of a clean working tree and of `+N` additions. The light theme
+     takes the same hex as the dark one — over a light page it is a weak micro-text ink, so
+     a light-theme pass may want a deeper step here. */
+  --git-branch-track: #CDC12D;
   --menu-radius: calc(var(--choice-row-radius) + var(--choice-inset) + 1px);
   --menu-inset: var(--choice-inset);
   --menu-row-radius: var(--choice-row-radius);
@@ -5262,6 +5268,8 @@ html.dark {
      #d6d6d6 line reads as a lit rule drawn between the keys, so the Git strip keeps the
      dark seam and only the light theme takes the gray. */
   --git-tab-seam: rgba(0, 0, 0, 0.55);
+  /* The branch row's ahead/behind ink, the same yellow as the light theme's (see above). */
+  --git-branch-track: #CDC12D;
 }
 
 /* Config lists share menu geometry, including selected + adjacent hover.
@@ -18632,9 +18640,9 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 /* The ahead/behind pair is news, not a caption: it is the row's own answer to "can I
-   push?", so it wears the panel's green like `.git-file-additions` and the status dots,
-   not the muted ink of a label — at `--text-muted` the `↑1↓2` read as part of the branch
-   name and a branch that is ahead of its upstream looked settled.
+   push?", so it carries its own ink (`--git-branch-track`) rather than the muted label ink
+   it started with — at `--text-muted` the `↑1↓2` read as part of the branch name and a
+   branch that is ahead of its upstream looked settled.
    It is also pulled off the trailing cluster: the name is the row's flexible part, so
    `margin-inline-end` is the only thing that moves the pair left, and at the row's own 5px
    gap it sat against the star's and the menu button's reserved box, touching the panel's
@@ -18642,7 +18650,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 .git-branch-track {
   flex: 0 0 auto;
   margin-inline-end: 6px;
-  color: var(--success);
+  color: var(--git-branch-track);
   font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
 }
