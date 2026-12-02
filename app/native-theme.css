@@ -18668,6 +18668,36 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   flex: 0 0 auto;
 }
 
+/* The picking list's strip (2026-08, by request): the count the check mark is about, and the
+   switch for the batch git's own guard refuses. It is a caption line under the field — the
+   tree's muted micro type, the column's 8px lead — and carries **no** rule of its own: the
+   branches head deliberately paints no line under the search field, and a strip that drew one
+   would stack a seam above the tree's own section plates. `flex-wrap` because a long
+   translation of "Force delete" in a dragged-narrow column must wrap under the count, never
+   push the count out of the column. */
+.git-bulk-strip {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 3px 8px;
+  color: var(--text-muted);
+  font-size: var(--fs-micro);
+}
+
+/* The number is the press's own news, so it is the one accented thing on the line. */
+.git-bulk-count {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The switch's word is the flexible part: the box is the part that never shrinks. */
+.git-bulk-force {
+  min-width: 0;
+}
+
 /* The picking list is one mode for the whole tree, so the mode is named on the tree
    (`.git-branch-sidebar.is-bulk`) and the rows answer it.
 
@@ -19595,8 +19625,8 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      `.git-tree-section-header` and `.git-change-group-header` name. The box grows by the
      gutter and the negative margin pulls the margin box back to the list's width, so
      nothing overflows the list's `overflow-x: hidden` and nothing is clipped at the
-     padding edge; the head and the file list below pad the same 8px extra, so only the
-     paint (the rule, and the head's hover plate) grows, never a row's content. */
+     padding edge; the file list below pads the same 8px extra, so its paths clear the
+     thumb, while the head keeps its 8px inset (see `.git-shelf-head`). */
   width: calc(100% + var(--git-list-gutter, 8px));
   margin-right: calc(var(--git-list-gutter, 8px) * -1);
 }
@@ -19605,7 +19635,15 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px calc(8px + var(--git-list-gutter, 8px)) 5px 8px;
+  /* 8px on both ends, the panel's row inset — the presses end where the row's content
+     ends. The head used to pad the scrollbar gutter on the right as well, 16px, because
+     the gutter was the row's own reservation: the box grows by the gutter and the negative
+     margin gives it back, so the rule and the hover plate already reach the panel's border.
+     Padding the gutter there only moved the bin 16px in from the border — a control, not
+     text, and the gap read as a column of dead space above every row's rule. Text is the
+     thing that must clear the thumb: the 8px band at the border's edge belongs to it, and a
+     press ending at 8px stops exactly at the thumb's inner edge, under nothing. */
+  padding: 5px 8px;
   cursor: pointer;
 }
 
@@ -20046,7 +20084,8 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   /* The bulk delete's box is a target on a finger, like the row's other presses: 14px is a
      pointer's box, and a phone's reader who taps beside the box and moves the row's
      selection by accident has deleted nothing yet and paid for a destructive list. */
-  .git-panel .git-bulk-check .git-checkbox {
+  .git-panel .git-bulk-check .git-checkbox,
+  .git-panel .git-bulk-strip .git-checkbox {
     width: 20px;
     height: 20px;
   }
