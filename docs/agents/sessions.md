@@ -98,6 +98,23 @@ The chat renders the last `visibleCount` rows, kept at least the loaded message 
   the order (capture before the fetch), the layout effect, the cancel handlers, the reset
   on a session switch, and that `app/globals.css` stays free of the rule.
 
+- **The conversation's scrollbar is the file list's scrollbar**, in both halves. The appearance
+  is the sheet's one `:is()` overlay group in `app/native-theme.css` (`.chat-scroll-container`
+  beside `.file-tree-scroll`, `.sidebar-project-tree`, `.artifacts-list-pane` and the whole Git
+  view): no bar at rest, the thumb in the panel's border ink while the box moves, one step
+  brighter under the pointer, and it fades `OVERLAY_SCROLL_HIDE_MS` (800ms) after the last
+  scroll. The timing is the same hook the file tree, the sidebar's tree, the Artifacts list and
+  the Git panel call — `useOverlayScrollbars(scrollContainerRef, { userScrollOnly: true })` from
+  `hooks/useOverlayScrollbar.ts`, one capture-phase listener on the scrollport, whose
+  `userScrollOnly` gate keeps a scroll the app made itself (landing at the bottom, restoring a
+  saved position, following a streamed reply) from flashing a thumb on every token. Upstream's
+  `scrollbar-subtle` + `useScrollbarVisibility` (its own class, its own 500ms clock, its own
+  pointer-enter reveal) is gone from the app; `hooks/useOverlayScrollbar.test.mjs` pins that the
+  conversation is in the group and that the old class does not come back. The scrollport keeps
+  `overflow-y: scroll` and the left-edge gutter probe: the overlay takes 0px in Chromium and the
+  7px bar's footprint on an engine without it, and the centred column must never move when a
+  short session grows past one screen.
+
 - The minimap numbers turns from the branch's first, not the loaded page's (#791). Each context page carries `turnsBefore`: the turn anchors on the branch above its oldest entry, counted with `isMessageGroupAnchor()` on the shape `entryToUiMessage()` would give (`countTurnsBefore()`, `lib/session-reader.ts`), so the client's turns and the server's count agree. The hook keeps it beside the history cursor (`earlierTurnCount`, also in the view cache); a loaded turn is numbered `turnsBefore + index + 1` and keeps that number as older pages land. While it is above 0 the rail shows a dotted stub above the first node and the preview's first row says how many turns are not loaded; clicking it scrolls the chat to the top, so the sentinel pages them in. Unloaded turns have no placeholder nodes yet.
 
 ## Compaction SSE events

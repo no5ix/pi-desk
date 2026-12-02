@@ -32,7 +32,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { phaseLabel } from "@/lib/chat-phase-label";
 import { useAgentSession, type AgentEndInfo, type NoticeItem } from "@/hooks/useAgentSession";
 import { useDragDrop } from "@/hooks/useDragDrop";
-import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
+import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
 import { useArtifactPublisher } from "@/hooks/useArtifactPublisher";
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import { importDroppedProjectFiles, partitionChatDroppedFiles } from "@/lib/chat-file-drop";
@@ -1402,7 +1402,14 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const inputHistory = useMemo(() => buildComposerHistory(messages), [messages]);
 
   const isEmptyNew = isNew && !loading && !error && messages.length === 0 && !streamState.isStreaming && !sessionBusy;
-  useScrollbarVisibility(scrollContainerRef, Boolean(session?.id) || !isEmptyNew);
+  // The conversation's scrollport is an overlay scrollbar like the file list's: no bar at
+  // rest, the thumb only while the box moves, and it fades on the same beat — one hook
+  // (`hooks/useOverlayScrollbar.ts`) and one paint rule for the file tree, the sidebar's
+  // tree, the Artifacts list, the Git view and here. `userScrollOnly` keeps the rule that
+  // only the reader's wheel, touch, drag or arrow key reveals the thumb: landing a session
+  // at its bottom, restoring a saved position and following a streamed reply all scroll this
+  // box by themselves, and a thumb that flashes on every token is not news.
+  useOverlayScrollbars(scrollContainerRef, { userScrollOnly: true });
 
   // The message scrollport always shows its (usually invisible) scrollbar track,
   // so its width never changes with content. `scrollbar-gutter` would say the
@@ -1881,11 +1888,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           ref={scrollContainerRef}
           // The message list is the one place long output has to be dragged through,
           // so it shows its scrollbar instead of hiding it behind the minimap (#788).
-          // The track is always there (its thumb only shows while scrolling), so
-          // the centred column cannot shift when a short session grows past one
-          // screen; the left padding mirrors it to centre the column on the
-          // composer's axis.
-          className="chat-scroll-container scrollbar-subtle min-w-0 flex-1 overflow-x-hidden overflow-y-scroll pt-4"
+          // The track is always there (its thumb only shows while the reader scrolls, the
+          // file list's overlay rule), so the centred column cannot shift when a short
+          // session grows past one screen; the left padding mirrors it to centre the column
+          // on the composer's axis.
+          className="chat-scroll-container min-w-0 flex-1 overflow-x-hidden overflow-y-scroll pt-4"
           // The app owns the scroll position after a prepend (above), so a scroll
           // the user starts cancels the re-attach instead of fighting it.
           onWheel={cancelScrollAnchor}

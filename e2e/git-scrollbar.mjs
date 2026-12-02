@@ -3,8 +3,10 @@
  *
  * What the reader asked for: no scrollbar down the side of the Git panel while nothing
  * moves, and a thumb that appears while they scroll. The sheet paints the thumb for a box
- * that carries `is-scrolling`, and `hooks/useScrollingScrollbar.ts` puts that class on the
- * box that scrolled, from one capture-phase listener on the panel's root.
+ * that carries `is-scrolling`, and `hooks/useOverlayScrollbar.ts` puts that class on the
+ * box that scrolled, from one capture-phase listener on the panel's root — the same hook and
+ * the same paint rule the file tree, the sidebar's tree, the Artifacts list and the
+ * conversation's scrollport use.
  *
  * Nothing in a source grep answers the question, and the three ways this breaks are all
  * invisible to a screenshot of a resting page:

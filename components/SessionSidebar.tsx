@@ -28,6 +28,7 @@ import { workspaceKeyOf } from "@/lib/workspace-memory";
 import { useSidebarPins } from "@/hooks/useSidebarPins";
 import { useStableList } from "@/hooks/useStableList";
 import { useI18n } from "@/hooks/useI18n";
+import { useOverlayScrollbarScroll } from "@/hooks/useOverlayScrollbar";
 import { formatCompactRelativeTime, formatRelativeTime } from "@/lib/i18n/format";
 import { createPortal } from "react-dom";
 import { ProjectPicker, selectProjectDirectoryNative } from "./ProjectPicker";
@@ -597,21 +598,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const sseAuthoritativeRef = useRef(false);
   const detailsHydrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Overlay-style scrollbar: `is-scrolling` shows the thumb only while the
-  // project tree is actually scrolling.
-  const listScrollHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Overlay-style scrollbar: `is-scrolling` shows the thumb only while the project tree is
+  // actually scrolling, one beat after the last scroll. The hook is the file list's
+  // implementation, so the sidebar, the file tree, the Artifacts list and the Git view fade
+  // on the same clock.
   const listScrollRef = useRef<HTMLDivElement>(null);
-  const handleListScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    e.currentTarget.classList.add("is-scrolling");
-    if (listScrollHideTimerRef.current) clearTimeout(listScrollHideTimerRef.current);
-    listScrollHideTimerRef.current = setTimeout(() => {
-      listScrollRef.current?.classList.remove("is-scrolling");
-      listScrollHideTimerRef.current = null;
-    }, 800);
-  }, []);
-  useEffect(() => () => {
-    if (listScrollHideTimerRef.current) clearTimeout(listScrollHideTimerRef.current);
-  }, []);
+  const handleListScroll = useOverlayScrollbarScroll<HTMLDivElement>();
 
   const loadSessions = useCallback(async (showLoading = false, force = false, summary = false): Promise<boolean> => {
     const loadId = ++sessionLoadIdRef.current;

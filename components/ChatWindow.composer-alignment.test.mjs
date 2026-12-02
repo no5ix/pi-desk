@@ -10,9 +10,14 @@ const inputSource = (await readFile(new URL("./ChatInput.tsx", import.meta.url),
 test("keeps the message scrollbar track so the column cannot move with content", () => {
   assert.match(
     source,
-    /className="chat-scroll-container scrollbar-subtle min-w-0 flex-1 overflow-x-hidden overflow-y-scroll pt-4"/,
+    /className="chat-scroll-container min-w-0 flex-1 overflow-x-hidden overflow-y-scroll pt-4"/,
     "the message scrollport must always show its track, whether or not the session overflows yet",
   );
+  // The thumb is the app's overlay scrollbar (`hooks/useOverlayScrollbar.ts`,
+  // `.chat-scroll-container` in the sheet's shared `:is()` group), not a second appearance:
+  // no bar at rest, the thumb while the reader scrolls, faded on the file list's beat.
+  assert.doesNotMatch(source, /scrollbar-subtle|useScrollbarVisibility/,
+    "the conversation reuses the file list's scrollbar, not upstream's scrollbar-subtle");
   // WebKit (the macOS desktop shell) does not reliably honour scrollbar-gutter,
   // so relying on it let the column jump sideways as a session loaded.
   assert.doesNotMatch(source, /\[scrollbar-gutter:stable\]/, "do not depend on scrollbar-gutter");

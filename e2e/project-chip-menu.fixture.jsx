@@ -127,7 +127,7 @@ function App() {
           </header>
           <div className="chat-window chat-content relative flex h-full min-w-0 flex-col overflow-hidden"
             style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", minWidth: 0, overflow: "hidden" }}>
-            <div className="chat-scroll-container scrollbar-subtle min-w-0 flex-1 overflow-x-hidden overflow-y-scroll pt-4"
+            <div className="chat-scroll-container min-w-0 flex-1 overflow-x-hidden overflow-y-scroll pt-4"
               style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overflowX: "hidden", minWidth: 0, paddingTop: 16 }}>
               <div style={{ padding: "0 14px", fontSize: "var(--fs-body)", color: "var(--text-muted)" }}>
                 Choose a project, a branch, and start.

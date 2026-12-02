@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { useScrollingScrollbar } from "@/hooks/useScrollingScrollbar";
+import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
 import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState } from "@/lib/git/types";
 import type { AiMergeRiskLevel } from "@/lib/ai-merge";
 import { BranchSidebar, type GitRefIdentity } from "./git/branch/BranchSidebar";
@@ -319,9 +319,12 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    * capture-phase listener on this root covers every one of them, including the row
    * menus and the dialogs the panel renders (`scroll` captures, it never bubbles), so a
    * new scroll box in the Git view needs only its CSS in `app/native-theme.css`.
+   * `userScrollOnly` is the second half of the file list's rule: locating a commit slides
+   * the log and the branches tree by itself, and the row's own flash is that news — a bar
+   * that flashed down the panel for every locate is not.
    */
   const panelRef = useRef<HTMLDivElement | null>(null);
-  useScrollingScrollbar(panelRef);
+  useOverlayScrollbars(panelRef, { userScrollOnly: true });
 
   /**
    * The switcher's menu, placed in the window's pixels.
@@ -461,6 +464,13 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    */
   const [fetching, setFetching] = useState(false);
   const [fetchNotice, setFetchNotice] = useState<string | null>(null);
+  /**
+   * The branch tree's own sentence in this row: the bulk delete's progress and its summary
+   * (2026-08, by request). A running git operation names itself through the operation host,
+   * so what comes up here is the part that label cannot say — how far the batch has come,
+   * and what git refused.
+   */
+  const [branchNotice, setBranchNotice] = useState<string | null>(null);
   const fetchInFlightRef = useRef(false);
 
   /**
@@ -882,6 +892,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         if (isNarrow) setTab("log");
       }}
       onChanged={refresh}
+      onStatusNotice={setBranchNotice}
       onCompare={(ref) => current && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
       onAiMerge={onAiMerge ? (outcome, displayRef, level) => onAiMerge(activeCwd, outcome, displayRef, level) : undefined}
       onOpenWorktree={(path) => {
@@ -1057,6 +1068,11 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         )}
         <span className="git-toolbar-spacer" />
         {fetchNotice ? <span className="git-status-item git-status-dim">{fetchNotice}</span> : null}
+        {/* The branch tree's news: its bulk delete's `Deleting branch 2 of 5`, then what was
+            deleted and what git refused. The row is a live region, so the sentence is
+            announced as it changes, and the batch's count rides beside the running
+            operation's label rather than replacing it. */}
+        {branchNotice ? <span className="git-status-item git-status-dim">{branchNotice}</span> : null}
       </div>
 
       {dialog?.kind === "blame" ? (

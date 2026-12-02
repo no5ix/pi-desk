@@ -97,6 +97,7 @@ host, the browser does it here.
 | Current branch, ahead/behind, upstream, checked-out-in-worktree | `gitService.getBranches` (`%(upstream:track)`) | same, `lib/git/refs/ref-service.ts` | ported |
 | Checkout, update, push, force push, pull, fetch | branch context menu → `checkoutBranch`, `updateBranch`, `pushBranch`, `pullBranch`, `fetchBranch` | same commands | ported |
 | New / rename / delete branch, new branch from a branch, delete remote | `createBranch`, `renameBranch`, `deleteBranch` | same | ported |
+| Delete many branches at once | — | the search row's bin plate leads the `add branch` `+` in `components/git/branch/BranchSidebar.tsx`: press it and every row grows a checkbox in front of its branch icon, the bin becomes a check mark, and the check mark's press deletes the picked rows one `deleteBranch` at a time. The current branch, a branch standing in another worktree and a remote-tracking row carry a **disabled** box that names its reason (the remote rows are never in the batch: their name in git's mouth is the short one, so a bulk `git branch -d` of `origin/x` would delete a *local* `x`). While git has the batch the plate is a turning arrow and answers nothing, the panel's status row carries `Deleting branches (2 of 5)` beside each branch's own operation label, a refusal is counted there and named in git's words under the rows, and when the last call answers the plate is the bin again with the picks cleared. Escape leaves the list; a repository switch drops the picks; the batch's target is taken at the press | client (no Branchshift press) |
 | Merge into current, rebase current onto, checkout and rebase, compare with current | `mergeBranch`, `rebaseBranch`, `checkoutAndRebase`, `openCompareWithCurrent` | same; compare is a panel section | ported |
 | Mark as favourite | `setFavorite` + `BranchDashboardStateStore` | `lib/git/dashboard-store.ts` | ported |
 | Graph, commit list, columns, filters (search / author / date / branch chip) | `GitGraphPanel.tsx`, `GitGraphSvg.tsx`, `CommitList.tsx`, `Toolbar.tsx` | `components/git/log/*` | ported |
@@ -381,32 +382,42 @@ branch, which is how the breakage was reported.
 ## The view's scrollbars answer the wheel, not the eye
 
 **No Git scroll box carries a bar at rest.** The thumb is painted while the box moves and
-fades 800ms after its last scroll, the rule the sidebar's lists, the file tree and the
-Artifacts list already keep. `is-scrolling` is the state and the sheet paints it; the hook
-that sets it is one listener, not a dozen. `hooks/useScrollingScrollbar.ts` puts the class
-on the box that scrolled from a **capture-phase** `scroll` listener on the panel's root —
-`scroll` never bubbles, so a bubbling listener on the root hears the root and none of the
-twelve boxes inside it (the branches tree, the commits log, the commit page's lists, one
-commit's message, files, diff, blame, compare, the row menus, the dialogs). A scroll box
-added to the view later needs only its CSS: `app/native-theme.css` paints the thumb for an
-`:is()` group, and `hooks/useScrollingScrollbar.test.mjs` enumerates every git class the
-sheet makes scrollable and fails on one the group does not name.
+fades 800ms after its last scroll, the rule the sidebar's lists, the file tree, the Artifacts
+list and **the conversation's own scrollport** keep. `is-scrolling` is the state and the sheet
+paints it; the hook that sets it is one listener, not a dozen.
+`hooks/useOverlayScrollbar.ts` puts the class on the box that scrolled from a **capture-phase**
+`scroll` listener on the panel's root — `scroll` never bubbles, so a bubbling listener on the
+root hears the root and none of the twelve boxes inside it (the branches tree, the commits log,
+the commit page's lists, one commit's message, files, diff, blame, compare, the row menus, the
+dialogs) — and `Node.contains` answers true for the root itself, which is what makes the same
+hook the conversation's rule (`useOverlayScrollbars(scrollContainerRef, { userScrollOnly: true })`
+in `components/ChatWindow.tsx`). A scroll box added to the view later needs only its CSS:
+`app/native-theme.css` paints the thumb for an `:is()` group, and
+`hooks/useOverlayScrollbar.test.mjs` enumerates every git class the sheet makes scrollable —
+plus `.chat-scroll-container` — and fails on one the group does not name.
 
 Three traps are in the rule, and each one is a report that would come back:
 
-- **Only `background-color` is ever set on the thumb.** The sheet's `::-webkit-scrollbar-thumb`
-  carries `border: 2px solid transparent` with `background-clip: padding-box`; the `background`
-  shorthand resets the clip, the thumb fills the box, the bar steps wider and every row re-flows
-  under the pointer at the moment the reader starts scrolling.
-- **`scrollbar-color` is set only inside `@supports not selector(::-webkit-scrollbar)`.** A
-  computed `scrollbar-color` other than `auto` disables the legacy WebKit pseudo-elements on the
-  same element, and the 8px bar — with the section header's plate that reaches across its gutter
-  — is geometry the panel is built on. Chromium and Safari keep the styled bar; Firefox, which
-  has no pseudo-elements, gets the standard property. Nothing transitions it: a WebKit bug
-  flickers the bar on every `scrollbar-color` change.
+- **Only `background-color` is ever set on the Git block's thumb.** The sheet's
+  `::-webkit-scrollbar-thumb` carries `border: 2px solid transparent` with
+  `background-clip: padding-box`; the `background` shorthand resets the clip, the thumb fills
+  the box, the bar steps wider and every row re-flows under the pointer at the moment the
+  reader starts scrolling. (The shared group above it names its own 7px bar and its own radius,
+  so its `background` shorthand is its own geometry — that is the file list's thumb.)
+- **The standard properties are the technology, and they are set at the top level** of the shared
+  group (`scrollbar-width: thin` + `scrollbar-color`): that is what makes the thumb an **overlay**
+  that takes no layout (measured 0px reserved in Chromium), with the group's 7px
+  `::-webkit-scrollbar` rules as the fallback for an engine without them. The Git block's own
+  `scrollbar-color` stays inside `@supports not selector(::-webkit-scrollbar)`: a computed
+  `scrollbar-color` other than `auto` disables the legacy WebKit pseudo-elements on the same
+  element, and the 8px bar — with the section header's plate that reaches across its gutter —
+  is geometry the panel is built on where the pseudo-elements are the only way to paint a bar.
+  Nothing transitions it: a WebKit bug flickers the bar on every `scrollbar-color` change.
 - **A scroll the reader did not cause paints nothing.** Locating a commit slides the log and the
-  branches tree by itself; the row's own one-second `Locate` flash is the news, so the reveal is
-  gated on real intent (a wheel, a touch, a pointer press, a key within the last 800ms).
+  branches tree by itself, and a session landing at its bottom, a position restored and a stream
+  followed scroll the conversation by themselves; the row's own one-second `Locate` flash is the
+  news, so the reveal is gated on real intent (a wheel, a touch, a pointer press, a key within
+  the last 800ms) — the hook's `userScrollOnly` option, one implementation for both roots.
 
 The gutter stays reserved (`scrollbar-gutter: stable`, or the `padding-right` in the
 `@supports not (scrollbar-gutter: stable)` block above the rule), so a thumb appearing never moves

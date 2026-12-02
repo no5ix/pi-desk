@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { useOverlayScrollbarScroll } from "@/hooks/useOverlayScrollbar";
 import { isImeComposing } from "@/lib/ime";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { ARTIFACT_TYPES } from "@/lib/artifacts";
@@ -133,22 +134,12 @@ export function ArtifactsView({ runningCount, onOpenInConversation, onContinueIn
   const listPaneRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const runningRef = useRef(runningCount);
-  const scrollHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { searchRef.current?.focus({ preventScroll: true }); }, []);
 
-  // Overlay-style scrollbar, as in the sidebar: `is-scrolling` shows the thumb only while the list moves.
-  function handleListScroll() {
-    listPaneRef.current?.classList.add("is-scrolling");
-    if (scrollHideTimerRef.current) clearTimeout(scrollHideTimerRef.current);
-    scrollHideTimerRef.current = setTimeout(() => {
-      listPaneRef.current?.classList.remove("is-scrolling");
-      scrollHideTimerRef.current = null;
-    }, 800);
-  }
-  useEffect(() => () => {
-    if (scrollHideTimerRef.current) clearTimeout(scrollHideTimerRef.current);
-  }, []);
+  // Overlay-style scrollbar: the thumb shows while the list moves and fades on the file
+  // list's beat, from the same hook the file tree, the sidebar and the Git view use.
+  const handleListScroll = useOverlayScrollbarScroll<HTMLDivElement>();
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query.trim()), SEARCH_DEBOUNCE_MS);

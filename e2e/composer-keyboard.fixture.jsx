@@ -215,7 +215,7 @@ function Shell({ empty }) {
                   ) : (
                     <>
                       <div
-                        className="chat-scroll-container scrollbar-subtle"
+                        className="chat-scroll-container"
                         style={{ minWidth: 0, flex: 1, overflowX: "hidden", overflowY: "scroll", paddingTop: 16 }}
                       >
                         <Transcript rows={30} />
