@@ -7215,6 +7215,17 @@ html.dark {
   .chat-composer-editor[data-inline] > .chat-input-textarea {
     flex: 1 1 auto;
     margin: 0 6px;
+    /* The prompt's line rides the row's middle. The row aligns to `flex-end` so the
+       controls keep the card's bottom edge as the text grows — Send stays in the corner —
+       and the text is the one item that must sit on the middle line. Measured in the
+       running app: the resting row's box is the disc's 28.8px height, the prompt's line is
+       24px, and bottom-aligned its ink landed 2.4px under the card's centre (the phone tier
+       matched only because its box and line are equal). Centred is exact on every tier.
+       It is a no-op in the other two shapes: the expanded card's text is the tallest item,
+       so its box already fills the row and the discs keep their own `align-self: flex-end`;
+       the stacked (wrapped) card puts the text on a line of its own. The compact tier — the
+       quote dialog's box — carries no `data-inline` and keeps its column. */
+    align-self: center;
     /* The text's box animates on every axis the two shapes and the corner's gutter move:
        the height (the card follows it) and the right gutter the corner takes out of the
        first line. Without `padding-right` the gutter appears in one frame and the prompt's

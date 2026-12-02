@@ -82,6 +82,8 @@ test("the card is ONE row while the prompt is one line, and only the quote box i
   const text = cssRule(css, ".chat-composer-editor[data-inline] > .chat-input-textarea");
   assert.match(text, /flex: 1 1 auto;/, "the text takes the width the `+` and Send leave");
   assert.match(text, /margin: 0 6px;/, "the row's own gaps, not the column's insets");
+  assert.match(text, /align-self: center;/,
+    "the prompt's line rides the card's middle: the row's `align-items: flex-end` pins the controls to the bottom edge so Send keeps the corner as the text grows, and a bottom-aligned line lands under the card's centre (measured 2.4px in the running app, where the row's box is the disc's 28.8px and the line is 24px)");
   assert.match(text, /transition: height var\(--dur-base\) var\(--ease-native\);/,
     "the card grows as the prompt wraps and folds back with it, px -> px (a transition from `auto` is dismissed by the spec, which is why lib/composer-textarea-height.ts measures without painting)");
   assert.doesNotMatch(text, /width: 100%;/, "and buys it from the row, never from a full width + margin");
