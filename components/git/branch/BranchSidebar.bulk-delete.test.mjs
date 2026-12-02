@@ -294,9 +294,11 @@ test("the batch is sequential, and one refresh for the whole batch", () => {
   // pick survived and why a row is still on screen.
   assert.match(bulkRun, /\} catch \(deleteError\) \{[\s\S]*setBulkRefusal\(`\$\{item\.label\}: \$\{deleteError instanceof Error \? deleteError\.message : String\(deleteError\)\}`\);/,
     "the count says how many, the tree's line says why");
-  assert.match(sidebar, /<div className="git-tree-notice" role="status" aria-live="polite">\{bulkRefusal\}<\/div>/,
-    "and the sentence is announced, in the tree, under the rows it is about");
+  assert.match(sidebar, /<div className="git-tree-notice is-warning" role="status" aria-live="polite">\n\s*<BulkRefusalIcon \/>\n\s*<span>\{bulkRefusal\}<\/span>/,
+    "and the sentence is announced, in the tree, under the rows it is about, led by its glyph");
   assert.match(ruleBody(".git-tree-notice"), /color: var\(--text-muted\);/, "on the tree's one muted line, not a banner");
+  assert.match(ruleBody(".git-tree-notice.is-warning svg"), /color: var\(--warning\);/,
+    "the refusal leads with the warning triangle, in the warning ink, while the text stays muted");
 });
 
 test("a repository switch drops the picked set", () => {

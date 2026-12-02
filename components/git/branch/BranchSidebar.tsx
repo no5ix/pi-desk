@@ -1107,7 +1107,10 @@ export function BranchSidebar({
       {/* The batch's one refusal, in git's words, under the rows it is about. The status row
           counts (`Deleted 4 branches, 1 refused`); this is the sentence that names it. */}
       {bulkRefusal && !bulkRunning ? (
-        <div className="git-tree-notice" role="status" aria-live="polite">{bulkRefusal}</div>
+        <div className="git-tree-notice is-warning" role="status" aria-live="polite">
+          <BulkRefusalIcon />
+          <span>{bulkRefusal}</span>
+        </div>
       ) : null}
 
       <div className="git-tree-scroll" ref={treeScrollRef} role="tree" aria-label={t("git.branchesTitle")}>
@@ -1613,6 +1616,21 @@ function CrossIcon() {
   return (
     <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
       <path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/* The bulk delete's refusal leads with the warning triangle the task card's failed row
+   draws (2026-12, by request). The sentence is git's own — `Branch 'x' is not fully merged`
+   — and it sits in the tree's one muted line, where the reveal's "found no row" line lives
+   too; at that size and ink a refusal read as more bookkeeping news. The glyph is the part
+   that says "git did not do this one", and the text keeps the line's muted ink. */
+function BulkRefusalIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10.3 4.1 1.9 18.1a2 2 0 0 0 1.7 3h16.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z" />
+      <path d="M12 9.5v4" />
+      <path d="M12 17h.01" />
     </svg>
   );
 }

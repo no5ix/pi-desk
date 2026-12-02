@@ -19055,6 +19055,21 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   font-size: var(--fs-small);
 }
 
+/* The bulk delete's refusal carries the warning triangle before git's sentence (2026-12, by
+   request). The glyph is the part that says "git did not do this one", so it takes the
+   warning ink while the text keeps the line's muted ink; the row is flex so a refusal that
+   wraps onto a second line indents under the sentence, not under the glyph. */
+.git-tree-notice.is-warning {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.git-tree-notice.is-warning svg {
+  flex: 0 0 auto;
+  color: var(--warning);
+}
+
 @keyframes git-locate-flash {
   from {
     background: color-mix(in srgb, var(--accent) 48%, var(--bg-selected));
