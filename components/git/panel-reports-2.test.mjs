@@ -205,8 +205,14 @@ await test("10. the side column is as wide as its widest head row, and no press 
     return css.slice(at.index + at[0].length, css.indexOf("}", at.index));
   };
   const toolbar = rule(".git-commit-toolbar");
-  assert.match(toolbar, /padding:\s*0 var\(--git-side-column-edge\);/,
-    "the commit page's presses pad by the token, on both edges, in every layout (phone stack included)");
+  assert.match(toolbar, /padding:\s*0;/,
+    "the commit row keeps no edge air: its presses own the column's width, centred in it "
+    + "(2026-12, by request) — the trailing rows keep the token, this one is the presses");
+  assert.match(toolbar, /justify-content:\s*center;/,
+    "the presses sit centred in the row, not hugging the column's border");
+  assert.match(css, /\.git-commit-toolbar > \.git-icon-button \{\s*\n\s*flex: 1 1 0;/,
+    "and every press takes its share of the row's width from a zero basis, so the seven divide "
+    + "it evenly at any width");
   assert.match(toolbar, /overflow: hidden;/,
     "and the row clips at its own box: a plate drawn over the column's border is a plate the "
     + "reader cannot press, and one that tells them the panel is wider than it is");

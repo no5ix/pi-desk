@@ -19041,19 +19041,40 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 .git-commit-toolbar {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 2px;
   flex: 0 0 var(--panel-header-h);
   height: var(--panel-header-h);
   min-height: var(--panel-header-h);
-  padding: 0 var(--git-side-column-edge);
-  border-bottom: var(--hairline) solid var(--separator, var(--border));
+  /* The presses **are** this row (2026-12, by request). It carried `--git-side-column-edge`
+     of edge air and left its glyphs hugging the column's left border with a bare band of
+     panel open at the right, which read as controls parked in front of an empty column. The
+     air is gone and the presses grow across the whole row, so the row's width belongs to the
+     presses: the group is centred in the column it names, and every plate carries the same
+     share of it. */
+  padding: 0;
+  /* No rule under the row (2026-12, by request): the commit page stacks its heads in one
+     column — the page strip, this row of presses, the group labels below — and a line under
+     each of them divided the row from the list it opens, the section heads' own reason. The
+     row keeps the panel's head box, `--panel-header-h`, rule included. */
   /* Nothing of the row paints outside the column, as the section headers' rule says: the
-     presses are plates of the row's control height and the row has no flexible part, so an
-     over-narrow column clips the row at its own box, behind the column's edge air — a plate
-     drawn over the column's border is a plate the reader cannot press, and one that tells
-     them the panel is wider than it is. The row never wraps: a second line would move every
-     target on a drag and break the head's height. */
+     presses are plates of the row's control height and they share the row's width, so an
+     over-narrow column shrinks every plate and clips at the row's own box rather than
+     reaching past the column's border — a plate drawn over that border is a plate the reader
+     cannot press, and one that tells them the panel is wider than it is. The row never wraps:
+     a second line would move every target on a drag and break the head's height. */
   overflow: hidden;
+}
+
+/* Every press of the row takes its share of the row's width. `flex-basis: 0` is the whole
+   point: a basis of the control's height would grow the plates past the panel with the gap
+   added at each one's own cost and the last plate would still be the one to give at the narrow
+   end. From zero the seven presses divide the row evenly at any width, the glyph staying
+   centred in its own plate (`.git-icon-button` centres its content). The height is the row's
+   control height and never grows: this is a row of glyphs, not a band. */
+.git-commit-toolbar > .git-icon-button {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .git-change-group-header {

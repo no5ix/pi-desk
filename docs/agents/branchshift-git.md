@@ -201,9 +201,12 @@ host, the browser does it here.
   glyph presses of the header pair's control cap, their 2px gaps and the 14px edge air on each
   side — `7×24 + 6×2 + 14 + 14 = 208px` — and nothing in that row ellipsizes, so
   `SPLIT_MIN` in `components/GitPanel.tsx` is 208 (it was 168, where the row's seventh glyph
-  ended 28px outside the column, over the border and under the handle). `.git-commit-toolbar`
-  pads by the token and clips (`overflow: hidden`) rather than painting over the column's
-  border, and the arithmetic is pinned by `components/git/panel-reports-2.test.mjs`. The toolbar's tabs carry no seam in the **dark** theme
+  ended 28px outside the column, over the border and under the handle); that arithmetic is
+  pinned by `components/git/panel-reports-2.test.mjs`. `.git-commit-toolbar` keeps **no** edge
+  air and clips (`overflow: hidden`): its presses grow from a `flex-basis: 0` to fill the row's
+  width and sit centred in the column (2026-12, by request), so the row's width belongs to the
+  presses and no plate reaches the column's border at any width.
+  The toolbar's tabs carry no seam in the **dark** theme
   (`html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before { display: none }`,
   by request) — the resting `--surface` and the lit `--segment-selected` plates already
   meet at a visible step there — while the light theme keeps its gray line, whose plates
