@@ -28,8 +28,15 @@ export const SOURCE_CHEVRONS = ["m16 18 6-6-6-6", "m8 6-6 6 6 6"];
 /** The eye: the rendered document. */
 export const PREVIEW_EYE = "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z";
 export const PREVIEW_PUPIL = { cx: 12, cy: 12, r: 3 } as const;
-/** A minus row over a plus row: the change. */
-export const DIFF_ROWS = ["M3 7h8", "M3 17h8", "M7 13v8"];
+/** A minus row over a plus row: the change.
+ *
+ *  Centred in the 24-unit box on both axes, like the chevron pair beside it (x 6..18,
+ *  y 6..18). The first drawing hung off centre on both: the rows ran x 3..11, so the
+ *  mark rode the box's left edge, and the plus's arm descended to y 21 under a minus at
+ *  y 7, so its ink was centred at y 14 — two units below the box's centre. The tab
+ * *centres its svg box* (`.file-viewer-mode-switch > .file-viewer-mode-button > svg`),
+ *  so an off-centre drawing inside the box is a mark off-centre in the button. */
+export const DIFF_ROWS = ["M8 6h8", "M8 14h8", "M12 10v8"];
 /** The pencil. */
 export const EDIT_PENCIL = ["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"];
 
