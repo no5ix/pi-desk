@@ -13976,8 +13976,22 @@ html.native-desktop :is(
   html.dark {
     --menu-selection-color: AccentColor;
     --focus-ring: color-mix(in srgb, AccentColor 60%, transparent);
-    --selection: color-mix(in srgb, AccentColor 26%, transparent);
     --info: AccentColor;
+  }
+
+  /* The selection plate is the one colour the light page refuses to take from the
+     machine: the `:root` block above names its own blue and sets `accent-color` to it, so
+     a red-accent Mac painted a red plate behind every selected run — in the chat, and in
+     the `Edit` tab, where the browser's native selection rides on top of Monaco's own
+     plate. It takes the editor's token, the ink the Edit panel already wears, so the
+     chat's selection and a selection in a file are one declaration. The dark theme keeps
+     following the system's accent. */
+  :root {
+    --selection: var(--editor-selection);
+  }
+
+  html.dark {
+    --selection: color-mix(in srgb, AccentColor 26%, transparent);
   }
 }
 
@@ -20229,12 +20243,27 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 /* The Edit panel's selection is the app's tint in both themes, whatever the theme sheet
-   computes: Monaco paints the selection rectangle from its own colour table, and a
-   system-derived value there is the red plate in the tab that draws the most ink. The
-   theme's rule is `.monaco-editor .selection`, injected after this sheet, so the override
-   needs `!important`. */
-.code-editor-monaco .monaco-editor .selection {
+   computes: a system-derived value there is the red plate in the tab that draws the most
+   ink. Monaco paints the plate on `.selected-text` divs — one rule for the focused
+   editor, one for the unfocused, from the theme's colour table, injected after this sheet
+   (`node_modules/monaco-editor/esm/vs/editor/browser/viewParts/selections/selections.css`),
+   so the override is the same pair and needs `!important`; naming only a `.selection`
+   class paints nothing at all and leaves the machine's plate in place.
+   The browser's own native selection rides on top of the plate, and WebKit paints it with
+   the machine's accent, so inside the text layer it goes transparent: Monaco's plate, the
+   app's token, is the only ink the reader sees. The rule stops at `.view-lines`, so the
+   find widget's fields and the completion list keep their native selection. */
+.code-editor-monaco .monaco-editor .focused .selected-text {
   background-color: var(--editor-selection) !important;
+}
+
+.code-editor-monaco .monaco-editor .selected-text {
+  background-color: var(--editor-selection-inactive) !important;
+}
+
+.code-editor-monaco .monaco-editor .view-lines ::selection {
+  background-color: transparent;
+  color: inherit;
 }
 
 /* The Edit panel's scrollbar is the app's scrollbar, not Monaco's. The ink is already
