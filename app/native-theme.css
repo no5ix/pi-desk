@@ -4661,15 +4661,14 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   white-space: nowrap;
 }
 
-/* The phone's header row is short, and the branch is the first thing cut. It is
-   also the least useful thing there: the project is what a reader taps, and the
-   branch is one tap away in the Git panel. So the branch stays on the desktop,
-   where the row has room. */
-@media (max-width: 640px) {
-  .app-topbar-branch {
-    display: none;
-  }
-}
+/* The branch is the header's label on a phone exactly as on the desktop — the same
+   element, the same chip, the same tap. It is the only thing in the row the reader
+   cannot read anywhere else (the project chip carries the folder, the Git panel is a
+   page away), so hiding it at phone width left a phone unable to answer "which branch
+   am I on?" at all. A phone's row is short, so the branch is the label that shrinks
+   first (`flex: 0 1 auto`, `min-width: 0`, `.app-topbar-branch-hit > span` ellipsizes),
+   and the tip that opens on a tap is where the complete name lives. Space decides how
+   much of a label shows; it never decides which controls are there. */
 
 /* The live clock after the branch: how long the task has been running since the
    last prompt. It re-reads itself every second, so `tabular-nums` keeps the

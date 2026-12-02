@@ -780,7 +780,10 @@ widens `.app-topbar-title` to `min(64vw, 340px)`): the header is the only place 
 phone sees the project, the branch and the elapsed time. The clock never wraps
 (`flex: 0 0 auto`); on the narrowest phones it is the *branch* that ellipsizes.
 Pinned by `components/AppShell.topbar-elapsed.test.mjs`, and the row's shape and the
-branch's contract by `components/AppShell.topbar-branch.test.mjs`.
+branch's contract by `components/AppShell.topbar-branch.test.mjs`. No `@media (max-width: 640px)`
+rule hides `.app-topbar-branch`: a phone is the only place a session's branch appears at all, so
+width ellipsizes the label and the tip on tap finishes it — pinned by
+`components/git/panel-reports-2.test.mjs` and measured on a 390px page by `e2e/topbar-project-row.mjs`.
 
 The header is **one band with the right panel's tab strip**. `--app-topbar-h` (declared
 next to `--panel-header-h`) carries the strip's **38px**, and the bar takes the token: the

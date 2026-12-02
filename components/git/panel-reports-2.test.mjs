@@ -86,9 +86,21 @@ await test("1c. the remote branches start folded, and the fold opens for what th
 });
 
 await test("2. the phone's header names the project and opens the app's projects", () => {
-  // The branch is the first thing cut on a phone and the least useful thing there;
-  // the project is what a reader taps, and the branch is one tap away in the Git panel.
-  assert.match(phoneRule(".app-topbar-branch"), /\.app-topbar-branch \{\s*\n\s*display: none;/, "the branch chip stays on the desktop");
+  // The branch is the header's label on a phone exactly as on the desktop: one element,
+  // one chip, one tap. It is the first thing the phone's row cuts, so it is the label
+  // that shrinks (`flex: 0 1 auto`, `min-width: 0`) and the tip on tap carries the whole
+  // name — measured in `e2e/topbar-project-row.mjs`. What the row runs out of is space,
+  // never controls, so no phone media query may hide it.
+  for (const block of css.split("@media (max-width: 640px) {").slice(1)) {
+    assert.doesNotMatch(block, /\.app-topbar-branch(-hit)? \{[^}]*display:\s*none;/,
+      "the phone's header keeps the branch chip: it is ellipsized, never removed");
+  }
+  for (const block of css.split('.app-topbar[data-compact="true"]').slice(1)) {
+    assert.doesNotMatch(block.slice(0, 200), /app-topbar-branch[^{]*\{[^}]*display:\s*none;/,
+      "and a desktop header that is merely narrow keeps it too");
+  }
+  assert.match(css, /\.app-topbar-branch \{[\s\S]*?flex: 0 1 auto;[\s\S]*?min-width: 0;/,
+    "the branch takes its own width and is the row's first label to shrink");
 
   assert.match(chip, /projects\?: \{ name: string; path: string \}\[\]/, "the chip can be given the project list");
   assert.match(chip, /t\("chat\.projectListTitle"\)/, "the tip is titled, in the app's words");
