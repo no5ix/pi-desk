@@ -5,28 +5,28 @@ import { createServer } from "node:http";
 import { chromium, webkit } from "playwright";
 
 /**
- * "Edit from here" turns the prompt's own box into the composer.
+ * "Edit from here" turns the prompt's own box into a composer, and the conversation's composer
+ * stays at the bottom of the panel.
  *
- * The ask: click the control under a previous prompt and that prompt's box changes into a
- * chat composer — the composer's full functionality, with the prompt's text in it. What this
- * measures, in a real page (desktop and phone):
+ * What this measures, in a real page (a desktop and a phone):
  *
- *  - at rest the card sits in the conversation's dock and no row carries a composer;
- *  - the click moves the ONE card into the row: the row owns `.chat-composer`, the dock owns
- *    none, and the textarea holds the prompt's text (the same instance, moved: a second
- *    composer is two drafts, and a moved React element loses the text the click restored);
- *  - the card is the composer and not a plain textarea: the `+` hub and Send are in the row,
- *    and the row's `+` menu opens INSIDE the scrollport that clips it — the menu caps itself to
- *    the visible box (getVisibleTopBoundary in lib/composer-panel-placement.ts), which is the
- *    whole reason a full composer can live in a scrolling list at all;
- *  - the card keeps the row's right edge, the way the bubble it replaced did, and is wider than
- *    the prose bubble's cap on a desktop and fills the row on a phone;
- *  - Cancel gives the bubble back, hands the card to the dock, and keeps the text;
- *  - a draft already in the box refuses the click (the admission guard), and the bubble stays;
- *  - Send submits the prompt once, leaves the row a bubble, and returns the card to the dock.
+ *  - at rest the dock carries one composer and no row carries one;
+ *  - the click opens a SECOND card inside the prompt's row, prefilled with the prompt's text,
+ *    while the dock's card stays where it is with whatever the reader was typing in it — the
+ *    two boxes never trade text, which is the whole point of two draft keys;
+ *  - the row's card is the composer and not a plain textarea: the `+` hub and Send are in the
+ *    row, and the row's `+` menu opens INSIDE the scrollport that clips it (the menu caps
+ *    itself to the visible box — getVisibleTopBoundary in lib/composer-panel-placement.ts —
+ *    which is the whole reason a full composer can live in a scrolling list at all);
+ *  - the row's card keeps the row's right edge, the way the bubble it replaced did, and is
+ *    wider than the prose bubble's cap on a desktop and fills the row on a phone;
+ *  - sending from the dock while a row is being rewritten is an ordinary send from the bottom
+ *    box: the row keeps editing (the leaf moves only for a send from the row);
+ *  - Cancel removes the row's card and leaves the dock's draft untouched; a send from the row
+ *    submits once, and the dock's draft is still untouched afterwards.
  *
- * The fixture mirrors components/ChatWindow.tsx's one-instance, two-homes shape. The mirror is
- * asserted against the real sources at the end, so a fixture that drifts measures nothing.
+ * The fixture mirrors components/ChatWindow.tsx's two-cards shape. The mirror is asserted
+ * against the real sources at the end, so a fixture that drifts measures nothing.
  */
 const out = "test-results/edit-composer-row";
 await mkdir(out, { recursive: true });
@@ -64,6 +64,8 @@ const port = await new Promise((resolve) => server.listen(0, "127.0.0.1", () => 
 
 const EDIT_TITLE = "Edit from here — branches within this session";
 const PROMPT = "implement the light theme edit tab selection colour";
+const DOCK_DRAFT = "a draft in the dock composer";
+const AFTER_DRAFT = "a new draft typed below the row";
 
 const boxes = (page) => page.evaluate(() => {
   const rect = (selector) => {
@@ -72,22 +74,24 @@ const boxes = (page) => page.evaluate(() => {
     const r = el.getBoundingClientRect();
     return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width };
   };
+  const value = (selector) => document.querySelector(selector)?.value ?? null;
   return {
+    cards: document.querySelectorAll(".chat-composer").length,
     cardInDock: !!document.querySelector(".chat-composer-dock .chat-composer"),
     cardInRow: !!document.querySelector(".message-edit-composer .chat-composer"),
+    dockText: value(".chat-composer-dock .chat-input-textarea"),
+    rowText: value(".message-edit-composer .chat-input-textarea"),
     editSlot: rect(".message-edit-composer"),
-    card: rect(".chat-composer"),
-    // The editing row is the user row the card moved into; the `.message-user` box is the
+    card: rect(".message-edit-composer .chat-composer"),
+    // The editing row is the user row that carries the card; the `.message-user` box is the
     // width and the right edge the card has to agree with.
-    row: rect(".message-user.is-editing") ?? rect(".message-user"),
+    row: rect(".message-user.is-editing"),
     scroller: rect("#scroller"),
-    menu: rect(".composer-plus-menu"),
-    text: document.querySelector(".chat-input-textarea")?.value ?? null,
+    menu: rect(".message-edit-composer .composer-plus-menu") ?? rect(".composer-plus-menu"),
     plus: !!document.querySelector(".message-edit-composer .composer-plus-button"),
     send: !!document.querySelector(".message-edit-composer .composer-send-button"),
     bubble: !!document.querySelector(".message-user-bubble"),
     editing: document.querySelector("#editing")?.textContent ?? "",
-    admitted: document.querySelector("#admitted")?.textContent ?? "",
     sent: document.querySelector("#sent")?.textContent ?? "",
   };
 });
@@ -104,22 +108,14 @@ async function runPass({ name, engine, viewport, phone }) {
     await page.waitForSelector(".chat-composer");
 
     const rest = await boxes(page);
-    assert.equal(rest.cardInDock, true, `${name}: at rest the card is the conversation's dock composer`);
-    assert.equal(rest.editSlot, null, `${name}: no row carries a composer box at rest`);
+    assert.equal(rest.cardInDock, true, `${name}: at rest the dock carries the conversation's composer`);
+    assert.equal(rest.cardInRow, false, `${name}: at rest no row carries a composer`);
+    assert.equal(rest.cards, 1, `${name}: one composer at rest`);
     assert.equal(rest.bubble, true, `${name}: the prompts are bubbles at rest`);
-    assert.equal(await page.locator(".chat-composer").count(), 1, `${name}: one composer, never two`);
 
-    // A draft already in the box refuses the edit (the admission guard), and nothing moves.
-    await page.locator(".chat-composer-dock .chat-input-textarea").fill("a draft in the dock");
-    await page.getByTitle(EDIT_TITLE, { exact: true }).nth(1).click({ force: true });
-    const refused = await boxes(page);
-    assert.equal(refused.admitted, "blocked", `${name}: a non-empty composer refuses to take over the row`);
-    assert.equal(refused.editSlot, null, `${name}: the refusal leaves every row a bubble`);
-    assert.equal(refused.cardInDock, true, `${name}: the refused card stays in the dock`);
-    assert.equal(refused.text, "a draft in the dock", `${name}: the refusal keeps the draft`);
-
-    // The click that is accepted: the row's box becomes the composer, with the prompt in it.
-    await page.locator(".chat-composer-dock .chat-input-textarea").fill("");
+    // A draft in the bottom box is no reason to refuse an edit: the row opens its own card and
+    // the dock keeps its draft, untouched.
+    await page.locator(".chat-composer-dock .chat-input-textarea").fill(DOCK_DRAFT);
     await page.getByTitle(EDIT_TITLE, { exact: true }).nth(1).click({ force: true });
     await page.waitForSelector(".message-edit-composer .chat-composer");
     const editing = await boxes(page);
@@ -127,19 +123,22 @@ async function runPass({ name, engine, viewport, phone }) {
     // artifact; the measurements above are taken on the settled box the effect lands on.
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${out}/${name}-editing.png` });
-    assert.equal(editing.admitted, "accepted", `${name}: the edit is admitted`);
     assert.equal(editing.editing, "e3", `${name}: the row that was clicked is the editing row`);
-    assert.equal(editing.cardInRow, true, `${name}: the prompt's own box carries the composer card`);
-    assert.equal(editing.cardInDock, false, `${name}: the dock has no composer while the row is the composer`);
-    assert.equal(await page.locator(".chat-composer").count(), 1, `${name}: the card moved; it was never copied`);
-    assert.equal(editing.text, PROMPT, `${name}: the composer opens with the prompt's own text`);
+    assert.equal(editing.cardInRow, true, `${name}: the prompt's own box carries a composer card`);
+    assert.equal(editing.cardInDock, true, `${name}: the conversation's composer stays in the dock`);
+    assert.equal(editing.cards, 2, `${name}: two boxes, the row's and the dock's`);
+    assert.equal(editing.rowText, PROMPT, `${name}: the row's composer opens with the prompt's own text`);
+    assert.equal(editing.dockText, DOCK_DRAFT, `${name}: the dock keeps the draft the reader was typing`);
 
-    // Full functionality, not a bare textarea: the row's composer carries the `+` hub and Send.
+    // Full functionality, not a bare textarea: the row's composer carries the `+` hub and Send,
+    // and the dock's card keeps its own `+` hub at the same time.
     assert.equal(editing.plus, true, `${name}: the row's composer has the \`+\` hub (model, reasoning, tools, attach)`);
     assert.equal(editing.send, true, `${name}: the row's composer has Send`);
+    assert.equal(await page.locator(".chat-composer-dock .composer-plus-button").count(), 1,
+      `${name}: the dock's card is a full composer too`);
 
-    // The card keeps the row's geometry: right-aligned like the bubble it replaces, and wider
-    // than the prose bubble's cap on a desktop; the phone's row is the composer's width.
+    // The row's card keeps the row's geometry: right-aligned like the bubble it replaces, and
+    // wider than the prose bubble's cap on a desktop; the phone's row is the composer's width.
     assert.ok(Math.abs(editing.card.right - editing.row.right) <= (phone ? 24 : 40),
       `${name}: the card sits at the row's right edge (${Math.round(editing.card.right)} vs ${Math.round(editing.row.right)})`);
     if (phone) {
@@ -153,7 +152,7 @@ async function runPass({ name, engine, viewport, phone }) {
     // The `+` menu has to survive the list that clips it: it caps itself to the scrollport, so
     // every row of the menu is inside the visible box.
     await page.locator(".message-edit-composer .composer-plus-button").click();
-    await page.waitForSelector(".composer-plus-menu");
+    await page.waitForSelector(".message-edit-composer .composer-plus-menu");
     const opened = await boxes(page);
     assert.ok(opened.menu, `${name}: the row's composer opens its \`+\` menu`);
     assert.ok(opened.menu.top >= opened.scroller.top - 1 && opened.menu.bottom <= opened.scroller.bottom + 1,
@@ -164,30 +163,45 @@ async function runPass({ name, engine, viewport, phone }) {
     await page.waitForTimeout(250);
     await page.screenshot({ path: `${out}/${name}-menu.png` });
 
-    // Cancel: the bubble comes back, the card returns to the dock, and the text survives.
+    // The bottom box keeps its meaning while a row is being rewritten: a send from the dock is
+    // an ordinary send, and the row keeps editing (only the row's send moves the branch).
     await page.keyboard.press("Escape");
+    await page.locator(".chat-composer-dock .composer-send-button").click();
+    const dockSent = await boxes(page);
+    assert.equal(dockSent.sent, JSON.stringify([{ source: "dock", text: DOCK_DRAFT }]),
+      `${name}: the dock sends as the dock, not as the edit`);
+    assert.equal(dockSent.editing, "e3", `${name}: a dock send leaves the row's edit alone`);
+    assert.equal(dockSent.cardInRow, true, `${name}: the row keeps its composer`);
+    assert.equal(dockSent.dockText, "", `${name}: the dock's own send clears the dock, as any send does`);
+    // The reader goes back to composing below while the row is still open.
+    await page.locator(".chat-composer-dock .chat-input-textarea").fill(AFTER_DRAFT);
+
+    // Cancel: the row's card goes away, the bubble comes back, and the dock's draft survives.
     await page.locator(".message-user.is-editing").getByRole("button", { name: "Cancel", exact: true }).click({ force: true });
-    await page.waitForSelector(".chat-composer-dock .chat-composer");
+    await page.waitForTimeout(150);
     const cancelled = await boxes(page);
     assert.equal(cancelled.editSlot, null, `${name}: Cancel takes the row's composer box away`);
-    assert.equal(cancelled.cardInDock, true, `${name}: Cancel hands the card back to the dock`);
     assert.equal(cancelled.cardInRow, false, `${name}: the row is a bubble again`);
-    assert.equal(cancelled.text, PROMPT, `${name}: Cancel loses nothing: the text travels with the card`);
+    assert.equal(cancelled.cardInDock, true, `${name}: the conversation's composer was there all along`);
+    assert.equal(cancelled.cards, 1, `${name}: one composer after Cancel`);
     assert.equal(cancelled.editing, "", `${name}: the row is no longer the editing row`);
 
-    // Send from the row. Cancel kept the text (its rule), so the box is cleared first — the
-    // admission guard refuses an edit into a composer that already holds something.
-    await page.locator(".chat-composer-dock .chat-input-textarea").fill("");
+    // Send from the row: the rewrite submits once, and the dock's draft is untouched.
     await page.getByTitle(EDIT_TITLE, { exact: true }).nth(1).click({ force: true });
     await page.waitForSelector(".message-edit-composer .chat-composer");
     await page.locator(".message-edit-composer .chat-input-textarea").fill("rewritten from the row");
     await page.locator(".message-edit-composer .composer-send-button").click();
-    await page.waitForSelector(".chat-composer-dock .chat-composer");
+    await page.waitForTimeout(150);
     const sent = await boxes(page);
-    assert.equal(sent.sent, JSON.stringify(["rewritten from the row"]), `${name}: the row's composer sends the prompt`);
+    assert.equal(sent.sent, JSON.stringify([
+      { source: "dock", text: DOCK_DRAFT },
+      { source: "edit", text: "rewritten from the row" },
+    ]), `${name}: the row's composer sends the rewrite as the edit`);
     assert.equal(sent.editSlot, null, `${name}: the sent row is a bubble again`);
-    assert.equal(sent.cardInDock, true, `${name}: the card is back in the dock after the send`);
-    assert.equal(sent.text, "", `${name}: the composer is empty after the send`);
+    assert.equal(sent.cardInDock, true, `${name}: the dock's composer is still the dock's`);
+    assert.equal(sent.cards, 1, `${name}: one composer after the send`);
+    // The dock's draft survived the whole pass: the rewrite never wrote into the session's key.
+    assert.equal(sent.dockText, AFTER_DRAFT, `${name}: the dock's draft outlives the edit`);
 
     assert.deepEqual(errors, [], `${name}: no page errors`);
     await page.screenshot({ path: `${out}/${name}-after.png` });
@@ -203,22 +217,28 @@ try {
   await new Promise((resolve) => server.close(resolve));
 }
 
-// The fixture mirrors the shell's shape. A mirror that drifts measures nothing, so the two
-// are compared: the same host node, the same move, the same dock slot, the same placement.
+// The fixture mirrors the shell's shape. A mirror that drifts measures nothing, so the two are
+// compared: the same dock slot rendered directly, the same portal into the row's box, the same
+// two draft keys, the same placement rule, the same prefill, the same send source.
 const shell = (await readFile("components/ChatWindow.tsx", "utf8")).replace(/\r\n/g, "\n");
 const fixture = (await readFile("e2e/edit-composer-row.fixture.tsx", "utf8")).replace(/\r\n/g, "\n");
-for (const marker of [
-  'host.className = "chat-composer-host";',
-  "target.appendChild(composerHost);",
-  "?? dockComposerRef.current;",
-  'className="chat-composer-dock"',
+for (const [file, needle, label] of [
+  [shell, '<div className="chat-composer-dock">{chatInputElement}</div>', "the shell renders the dock's card in the dock"],
+  [fixture, '<div className="chat-composer-dock">', "the fixture's dock renders its card in the dock"],
+  [shell, "createPortal(editComposerElement, editComposerSlot)", "the shell portals the row's card into the row's box"],
+  [fixture, "createPortal(\n            <ChatInput", "the fixture portals its row card into the row's box"],
+  [shell, "if (!editingMessage || !editComposerSlot) return;\n    editComposerRef.current?.replaceMessage(editingMessage);", "the shell prefills the row's card through its own handle"],
+  [fixture, "if (!editingMessage || !editSlot) return;\n    editInput.current?.replaceMessage(editingMessage);", "the fixture prefills the same way"],
+  [shell, "draftKey={editDraftKey}", "the row's card has its own draft key"],
+  [fixture, 'draftKey="edit-composer-row-edit"', "the fixture's row card has its own draft key"],
+  [shell, 'placement="dock"', "the dock card is told where it is"],
+  [fixture, 'placement="dock"', "the fixture's dock card is told where it is"],
+  [shell, 'placement="inline"', "the row card is told where it is"],
+  [fixture, 'placement="inline"', "the fixture's row card is told where it is"],
+  [shell, 'handleSend(text, images, "edit")', "the row's card sends as a rewrite"],
+  [fixture, "setEditingEntryId(entryId)", "the fixture's edit opens the row without touching the dock"],
 ]) {
-  assert.ok(shell.includes(marker), `the shell is missing the shape the fixture mirrors: ${marker}`);
-  assert.ok(fixture.includes(marker), `the fixture no longer mirrors the shell: ${marker}`);
+  assert.ok(file.includes(needle), `${label}; missing: ${needle}`);
 }
-assert.ok(shell.includes("createPortal(chatInputElement, composerHost)"), "the shell portals its one composer element");
-assert.ok(fixture.includes("createPortal(composer, composerHost)"), "the fixture portals its one composer element");
-assert.ok(shell.includes("placement={composerPlacement}"), "the shell tells the card which home it is in");
-assert.ok(fixture.includes('placement={editSlot ? "inline" : "dock"}'), "the fixture mirrors that placement rule");
 
-console.log("Edit from here: the prompt's own box becomes the conversation's one composer, prefilled, menus and all, on a desktop and a phone; Cancel and Send give the bubble back");
+console.log("Edit from here: the prompt's own box opens a full composer, prefilled, menus and all, on a desktop and a phone, while the conversation's composer stays in the dock with its own draft");

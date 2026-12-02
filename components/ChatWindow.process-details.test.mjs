@@ -50,12 +50,9 @@ test("a running turn has one Edited files card, above the composer", () => {
   assert.match(source, /if \(!sessionBusy && !streamState\.isStreaming\) return EMPTY_WRITTEN_FILES;/);
   assert.match(source, /<TurnWrittenFiles\s+files=\{liveWrittenFiles\}\s+defaultExpanded=\{false\}/);
   assert.match(source, /const writtenFiles = liveTail \? undefined : getTurnWrittenFiles\(/);
-  // The card sits in the composer overlay, whose height the spacers already track. The card
-  // is portal-rendered into a host node (components/ChatWindow.tsx), so the dock's slot is the
-  // composer's place in the band and the live card stays above it.
-  const composerIndex = source.indexOf('className="chat-composer-dock"');
+  // The card sits in the composer overlay, whose height the spacers already track. The dock's
+  // card is rendered there directly; a prompt being rewritten opens its own card in its row.
+  const composerIndex = source.indexOf("{chatInputElement}");
   const liveCardIndex = source.indexOf('className="chat-live-files"');
   assert.ok(liveCardIndex > 0 && liveCardIndex < composerIndex);
-  assert.match(source, /createPortal\(chatInputElement, composerHost\)/,
-    "the composer is the band's one instance, portal-rendered into the dock slot");
 });

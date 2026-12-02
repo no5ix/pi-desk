@@ -26,7 +26,7 @@ import {
   setSessionViewSnapshot,
 } from "@/lib/session-view-cache";
 import { createLoadSequence } from "@/lib/session-load-order";
-import { clearDraft, getDraft, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
+import { clearDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
 import type { SessionStatsInfo } from "@/lib/pi-types";
@@ -254,6 +254,12 @@ export interface UseAgentSessionOptions {
   onSideSession?: (session: SessionInfo, prompt: string | null) => void;
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
+  /**
+   * The composer a "Edit from here" row carries, when one is open. A rejected send from that
+   * row returns to *that* box — never to the conversation's composer at the bottom, which is
+   * typing its own message (components/ChatWindow.tsx).
+   */
+  editChatInputRef?: React.RefObject<ChatInputHandle | null>;
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null, options?: LeafChangeOptions) => void, locked: boolean) => void;
   onSystemPromptChange?: (prompt: string | null) => void;
   onSystemToolsChange?: (tools: ToolEntry[] | null) => void;
@@ -957,25 +963,39 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       && !newSessionPromotedRef.current
       && targetDraftKey === newSessionDraftKey
     ) return;
-    const input = opts.chatInputRef?.current;
+    // A rewrite that came back belongs to the row's composer, and the conversation's composer
+    // keeps whatever the reader was typing in it. Keyed, so the two boxes never trade text.
+    const editKey = session?.id ? historyEditDraftKey(session.id) : undefined;
+    const input = destinationDraftKey && destinationDraftKey === editKey
+      ? (opts.editChatInputRef?.current ?? opts.chatInputRef?.current)
+      : opts.chatInputRef?.current;
     if (input) {
       input.restoreSubmission(text, draftImages, destinationDraftKey);
     } else if (destinationDraftKey) {
       restoreDraftSubmission(destinationDraftKey, text, draftImages);
     }
-  }, [newSessionDraftKey, opts.chatInputRef, resolveComposerDraftKey]);
+  }, [newSessionDraftKey, opts.chatInputRef, opts.editChatInputRef, resolveComposerDraftKey, session?.id]);
 
-  // Editing a past message only prefills the composer; the branch moves when it is sent,
-  // so cancelling or reloading never hides the rest of the conversation.
+  // Editing a past message opens its own composer in the prompt's row; the branch moves when
+  // that box sends, so cancelling or reloading never hides the rest of the conversation. The
+  // conversation's composer at the bottom is never part of an edit: it keeps its draft.
+  const editDraftKey = session?.id ? historyEditDraftKey(session.id) : undefined;
   const [editEntryId, setEditEntryId] = useState(() => {
     const sid = session?.id;
-    if (sid && !getDraft(sid)) pendingHistoryEdits.delete(sid);
+    // A pending edit survives a reload only with its own draft — the row's box is what holds
+    // the rewritten text, and it lives under the edit key, not the session's.
+    if (sid && !getDraft(historyEditDraftKey(sid))) pendingHistoryEdits.delete(sid);
     return (sid && pendingHistoryEdits.get(sid)) || null;
   });
   const setEdit = useCallback((entryId: string | null) => {
     if (!session?.id) return;
     if (entryId) pendingHistoryEdits.set(session.id, entryId);
-    else pendingHistoryEdits.delete(session.id);
+    else {
+      pendingHistoryEdits.delete(session.id);
+      // The row's composer is destroyed with the edit, so its draft goes with it: the next
+      // "Edit from here" starts from the prompt, not from a rewrite that was cancelled.
+      clearDraft(historyEditDraftKey(session.id));
+    }
     setEditEntryId(entryId);
   }, [session?.id]);
   const cancelEdit = useCallback(() => setEdit(null), [setEdit]);
@@ -1621,16 +1641,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handleEditContent = useCallback((message: UserMessage, entryId: string) => {
     if (!session?.id) return;
-    const input = opts.chatInputRef?.current;
-    if (!input) return;
-    // Only mark history as editing after the composer accepts restoration.
-    // A draft/pending attachment blocks replacement without losing user input.
-    if (!input.replaceMessage(message)) {
-      addNotice({ id: "edit-draft-not-empty", type: "warning", durationMs: 3000, message: t("chat.editDraftNotEmpty") });
-      return;
-    }
+    // The prompt's row opens its own composer, so the conversation's composer is never touched
+    // and never has to be "restorable": a draft in the bottom box is no reason to refuse an
+    // edit. The row's box prefills itself from this message (components/ChatWindow.tsx).
     setEdit(entryId);
-  }, [addNotice, opts.chatInputRef, session?.id, setEdit, t]);
+  }, [session?.id, setEdit]);
 
   const { branchSummarySessionIdRef, branchSummaryPending, summarizeAndNavigate, handleAbortBranchSummary } = useBranchSummary({
     sessionId: session?.id ?? null, sessionIdRef, loadSession, addNotice, t,
@@ -2347,21 +2362,30 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [addNotice, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId]);
   handleAgentEventRef.current = handleAgentEvent;
 
-  const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
+  const handleSend = useCallback(async (
+    message: string,
+    images?: AttachedImage[],
+    // Which box sent: the conversation's composer at the bottom, or the composer a prompt's row
+    // opened by "Edit from here". Only the latter carries a branch, so a send from the bottom
+    // box while a row is being rewritten adds a message and never moves the leaf.
+    source: "dock" | "edit" = "dock",
+  ) => {
     const trimmedMessage = message.trim();
     if (!trimmedMessage && !images?.length) return;
+    const sendDraftKey = source === "edit" ? editDraftKey : composerDraftKey;
     if (agentRunningRef.current || bashRunningRef.current || branchSummaryHolds(branchSummarySessionIdRef.current, sessionIdRef.current)) {
-      restoreSubmission(message, images, composerDraftKey);
+      restoreSubmission(message, images, sendDraftKey);
       return;
     }
-    if (editEntryId) {
+    const editTarget = source === "edit" ? editEntryId : null;
+    if (editTarget) {
       // Navigate and prompt are two RPCs: a prompt rejected after navigating
       // keeps the new leaf until the server can apply both atomically.
-      const entryId = editEntryId;
+      const entryId = editTarget;
       setEdit(null);
       if (!(await handleNavigateRef.current?.(entryId))) {
         setEdit(entryId);
-        restoreSubmission(message, images, composerDraftKey);
+        restoreSubmission(message, images, sendDraftKey);
         return;
       }
     }
@@ -2489,7 +2513,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
@@ -3053,11 +3077,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   ) => {
     const sid = sessionIdRef.current;
     const restore = () => restoreSubmission(message, images, composerDraftKey);
-    // A pending history edit must branch when sent, never join the current run.
-    if (editEntryId) {
-      restore();
-      return;
-    }
     if (!sid) {
       restore();
       addNotice({ type: "error", message: "No active session for the queued message" });
@@ -3082,7 +3101,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         message: errorMessage(e),
       });
     }
-  }, [addNotice, composerDraftKey, editEntryId, restoreSubmission]);
+  }, [addNotice, composerDraftKey, restoreSubmission]);
 
   const handleSteer = useCallback(async (message: string, images?: AttachedImage[]) => {
     await sendStreamingPrompt(message, "steer", images);
@@ -3099,7 +3118,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleFollowUp = useCallback(async (message: string, images?: AttachedImage[]) => {
     const sid = sessionIdRef.current;
     const generation = sessionGenerationRef.current;
-    if (!sid || editEntryId) {
+    if (!sid) {
       restoreSubmission(message, images, composerDraftKey);
       return;
     }
@@ -3113,7 +3132,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (error instanceof Error && "status" in error) restoreSubmission(message, images, composerDraftKey);
       if (sessionGenerationRef.current === generation) addNotice({ type: "error", message: String(error) });
     }
-  }, [addNotice, composerDraftKey, editEntryId, restoreSubmission]);
+  }, [addNotice, composerDraftKey, restoreSubmission]);
 
   const handleQueuedMessageAction = useCallback(async (id: string, action: "send" | "edit" | "delete") => {
     const sid = sessionIdRef.current;
@@ -3656,6 +3675,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     runStall,
     isNew,
     editEntryId,
+    // The draft key of the composer an editing prompt's row carries, when the session exists.
+    editDraftKey,
     promptAnchorActive,
     showScrollToBottom,
     // Refs

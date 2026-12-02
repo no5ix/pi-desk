@@ -81,36 +81,58 @@ history or modify the outbox. A clear-generation guard rejects late attachment
 read/conversion results and revokes discarded image preview URLs. Cancel remains
 a separate, non-destructive action that only leaves history-edit mode.
 
-## Edit from here: the prompt's own box becomes the composer
+## Edit from here: the prompt's own box opens a composer, and the dock keeps its own
 
 The 2026-08 ask is exact: *click "Edit from here" below a previous prompt and that prompt's box
 changes into a chat composer, with the full composer functionality, holding the prompt's text.*
-The row's bubble steps out of the way and the **conversation's own composer card** is the box the
-reader rewrites — model, reasoning, tool preset, attachments, `/` commands, `@`/`#` mentions, the
-queue, Send. Not a second textarea that only takes text.
+The 2026-12 addition is equally exact: *the original composer at the bottom of the conversation
+stays there, unaffected.* The row's bubble steps out and a composer card opens **in the row** —
+model, reasoning, tool preset, attachments, `/` commands, `@`/`#` mentions, the tall-editor corner,
+Send — while the dock's card goes on holding whatever the reader was typing.
 
-**One instance, two homes.** `ChatWindow` keeps a single `chatInputElement`, portaled into a host
-node it creates once (`.chat-composer-host`), and moves **only that node** in the DOM: the dock
-(`.chat-composer-dock`, inside `.chat-composer-overlay`) while the conversation is read normally,
-and the editing row's `.message-edit-composer` box while a prompt is being rewritten. Moving the
-node — not the React element — is the point: the click's own commit is the one that moves the
-card, and the draft store is written by an effect, so remounting the composer in that commit throws
-away the text the click just restored. The draft, the attachments, the caret, the measured textarea
-and any open menu survive the trip.
+**Two cards, two drafts.** `ChatWindow` builds one `composerProps` object and renders it twice:
+the conversation's card in `.chat-composer-dock` (draft key = the session id, `placement="dock"`,
+`onSend={handleSend}`), and the row's card portal-rendered into the editing row's
+`.message-edit-composer` box (draft key = `historyEditDraftKey(session.id)` from
+`lib/draft-store.ts`, `placement="inline"`, `autoFocus`,
+`onSend={(text, images) => handleSend(text, images, "edit")}`). The row's card prefills itself
+through its own handle — `editComposerRef.current?.replaceMessage(editingMessage)` — so the
+prompt's attached images and files come with the text, and a reload mid-rewrite keeps the words
+the reader typed instead (a `replaceMessage` into a box that already holds text refuses).
 
-A **second composer instance** in the row is the shape this rule rejects: two drafts, two device-copy
-keys, two sets of banners, and every handle the app holds — `chatInputRef`, the sidebar's "Insert
-into chat", a quote, a restored submission, a `#` mention — pointed at the box the reader is not
-looking at. `components/ChatWindow.edit-composer.test.mjs` pins the shape.
+The two rejected shapes are both recorded here. **Moving the dock's card into the row** (one
+instance, two homes, a host node that travels) removes the bottom composer while a row edits, so
+the reader's draft becomes the rewrite's draft and `chatInputRef` — the sidebar's "Insert into
+chat", a quote, a restored submission, a `#` mention — points at a box that is not on screen.
+**Prefilling the dock's composer** (the old behaviour) never turns the clicked prompt's box into
+anything. `components/ChatWindow.edit-composer.test.mjs` and `e2e/edit-composer-row.mjs` pin the
+shape on a desktop and a phone.
 
-The row publishes its box through `MessageView`'s `onEditSlot` (a prop the memo comparator compares,
-or it never lands); `ChatWindow` moves the host on it, centring the row (`scrollIntoView:
-"center"`) so the card's upward menus get their room. Taking the box away — Cancel, a send, a
-session switch, a row evicted from the rendered window — puts the card back in the dock with
-everything it holds; the dock collapses while the card is away, and the list's bottom spacer
-shrinks with the measured dock height.
+**Which box means what.** `handleSend` takes a source: `"dock"` (default) or `"edit"`. Only a send
+from the row branches — `const editTarget = source === "edit" ? editEntryId : null` — so sending
+from the bottom box while a row is open adds a message and never moves the leaf. A rejected send
+returns to the box it came from: `restoreSubmission` routes by draft key to `editChatInputRef`
+when the key is the edit key, so a rewrite the server refused never lands in the reader's draft
+below. Cancelling an edit clears the row's draft (`clearDraft(historyEditDraftKey(id))`), so the
+next "Edit from here" starts from the prompt, not from a rewrite that was abandoned. The row's
+card is never prefilled into, cleared by, or refused by the dock's box: `handleEditContent` only
+marks the entry as editing.
 
-`ChatInput` gets one prop for this: `placement: "dock" | "inline"`. `inline` drops the band's
+**One box per news.** The dock's card owns what belongs to the conversation, not to one prompt:
+the outbox tray and its recall, a running turn's steer and follow-up, the side chat, the project
+and branch chips, the running-subagent and background-task discs, and the session's banners
+(model errors, workspace unavailable, scope warnings, the compaction card, retry and branch-summary
+notices, the chat-access card). The row's card passes those as `null`/`undefined`, so a notice is
+never shown twice and a queued item never restores into the box the reader is not composing in.
+Everything a prompt's rewrite needs stays in the row's card.
+
+The row publishes its box through `MessageView`'s `onEditSlot` (a prop the hand-written memo
+comparator compares, or it never lands). `ChatWindow` centres the row (`scrollIntoView:
+"center"`) so the card's upward menus get their room; losing the box — Cancel, a send, a session
+switch, a row evicted from the rendered window — removes the row's card, resets its tall-editor
+state, and leaves the dock's card exactly where it was.
+
+`ChatInput` needs one prop for this: `placement: "dock" | "inline"`. `inline` drops the band's
 gutters and the column's centring (the row owns the width and the side) and adds
 `.chat-input-shell.is-inline` / `.chat-input-column.is-inline`; every control stays. The sheet
 makes the row's box wider than a prose bubble (`min(100%, 720px)`, right-aligned like the bubble),

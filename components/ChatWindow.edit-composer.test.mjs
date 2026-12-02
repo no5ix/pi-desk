@@ -7,114 +7,147 @@ const read = async (relative) => (await readFile(new URL(relative, import.meta.u
 const source = await read("./ChatWindow.tsx");
 const inputSource = await read("./ChatInput.tsx");
 const messageSource = await read("./MessageView.tsx");
+const hookSource = await read("../hooks/useAgentSession.ts");
+const draftSource = await read("../lib/draft-store.ts");
 const css = await read("../app/native-theme.css");
 
 // The ask: clicking "Edit from here" below a previous prompt turns that prompt's own box into
-// the composer, carrying the prompt's text, with the composer's full functionality. Two shapes
-// could do that and both are wrong here:
+// the composer, carrying the prompt's text and the composer's full functionality, **while the
+// conversation's composer stays at the bottom of the panel, untouched**.
 //
-//  - a SECOND composer instance in the row: two drafts, two device-copy keys, two sets of
-//    banners, and every handle the app holds (the sidebar's "Insert into chat", a quote, a
-//    restored submission, a `#` mention) pointed at the box the reader is not looking at;
-//  - a moved React element (the dock's composer re-rendered under the row): the click's own
-//    commit is the one that moves it, so the instance unmounts in the commit whose draft has
-//    not been written yet — the text the click just restored into the box is thrown away.
+// That rules out the shape that looks cheapest — moving the dock's composer into the row: the
+// bottom box disappears, and anything the reader was typing there is now the rewrite's draft,
+// so the sidebar's "Insert into chat", a quote, a restored submission and a `#` mention (all of
+// which use the shell's `chatInputRef`) land in a box the reader is not looking at. Rejected
+// too: a rewrite that prefills the dock's composer, because the clicked prompt's box never
+// becomes the place the reader edits.
 //
-// So the app keeps ONE instance, portaled into a host node, and moves only that node in the
-// DOM. The row publishes its box; the dock keeps its band, its fade and its widgets.
+// So there are two cards with two drafts. They share one prop object, and differ in exactly the
+// things that make them separate boxes: the draft key, the send source, the placement.
 
-test("the composer is one instance portaled into a host node the shell moves", () => {
-  assert.match(source, /const \[composerHost, setComposerHost\] = useState<HTMLDivElement \| null>\(null\);/);
-  assert.match(source, /host\.className = "chat-composer-host";/);
+test("the dock's card is the conversation's, rendered in the dock and never moved", () => {
   assert.match(
     source,
-    /\{composerHost \? createPortal\(chatInputElement, composerHost\) : null\}/,
-    "the card renders once, into the host — never twice into two boxes",
+    /<div className="chat-composer-dock">\{chatInputElement\}<\/div>/,
+    "the bottom composer is the band's own child: no portal, no move, no moment when it is absent",
   );
-  assert.doesNotMatch(
+  assert.doesNotMatch(source, /composerHost/, "no host node travels between two homes");
+  // The dock's draft is the session's key, so a page reload and the sidebar's inserts keep
+  // finding the box the reader composes new messages in.
+  assert.match(
     source,
-    /^\s*\{chatInputElement\}$/m,
-    "the dock must not render the card directly: a second mount point is a second composer",
+    /const chatInputElement = \(\s*<ChatInput\s*ref=\{chatInputRef\}\s*\{\.\.\.composerProps\}\s*placement="dock"[\s\S]*?draftKey=\{session\?\.id \?\? newSessionDraftKey \?\? undefined\}/,
   );
-  // Only the host node moves, so the draft, the attachments, the caret, the measured textarea
-  // and any open menu survive the trip.
-  assert.match(source, /const target = editComposerSlot \?\? dockComposerRef\.current;/);
-  assert.match(source, /if \(!target \|\| composerHost\.parentElement === target\) return;/);
-  assert.match(source, /target\.appendChild\(composerHost\);/);
-  assert.match(source, /const dockComposerRef = useRef<HTMLDivElement \| null>\(null\);/);
-  assert.match(source, /<div ref=\{dockComposerRef\} className="chat-composer-dock" \/>/);
-  // The editing row's box wins while it exists; taking it away (cancel, send, a session switch,
-  // a row evicted from the rendered window) puts the card back in the dock.
-  assert.match(source, /const \[editComposerSlot, setEditComposerSlot\] = useState<HTMLDivElement \| null>\(null\);/);
-  assert.match(source, /const handleEditComposerSlot = useCallback\(\(el: HTMLDivElement \| null\) => \{\s*setEditComposerSlot\(el\);/);
-  // The row being rewritten is the work: centre it so the card's upward menus get their room.
-  assert.match(source, /editComposerSlot\.scrollIntoView\(\{ block: "center" \}\);/);
 });
 
-test("the editing row is the composer's placement, and the card is told so", () => {
+test("a prompt's row opens its own card, and the two cards share one prop object", () => {
+  assert.match(source, /const composerProps = \{/, "one source keeps both cards complete");
   assert.match(
     source,
-    /const composerPlacement = editComposerSlot \? "inline" as const : "dock" as const;/,
-    "the row owns the width and the alignment, so the card must drop the band's gutters",
+    /\{editComposerSlot && editingMessage \? createPortal\(editComposerElement, editComposerSlot\) : null\}/,
+    "the row's card is portal-rendered into the box the row publishes",
   );
-  assert.match(source, /placement=\{composerPlacement\}/);
   assert.match(
     source,
-    /onEditContent=\{handleEditContent\}\n\s*\/\/ [^\n]*\n\s*onEditSlot=\{handleEditComposerSlot\}/,
-    "the row that owns the prompt publishes the box its composer moves into",
+    /const editComposerElement = \(\s*<ChatInput\s*ref=\{editComposerRef\}\s*\{\.\.\.composerProps\}\s*placement="inline"\s*autoFocus\s*draftKey=\{editDraftKey\}\s*onSend=\{\(text, images\) => handleSend\(text, images, "edit"\)\}/,
+    "the row's card is the whole composer, and it sends as a rewrite",
   );
+  // Its own key, never the session's: the two boxes must not trade text.
+  assert.match(hookSource, /const editDraftKey = session\?\.id \? historyEditDraftKey\(session\.id\) : undefined;/);
+  assert.match(draftSource, /export function historyEditDraftKey\(sessionId: string\): string/,
+    "the key lives with the draft store, beside the other composer keys");
+  assert.match(draftSource, /return `\$\{sessionId\}\$\{HISTORY_EDIT_SUFFIX\}`;/);
+  // One box per news: the outbox tray, a running turn's steer and follow-up, the side chat, the
+  // project and branch chips, the running-task discs and the session's banners stay with the
+  // dock's card, so a notice is never shown twice and a queued item never restores into the box
+  // the reader is not composing in.
+  const rowCard = source.slice(source.indexOf("const editComposerElement = ("));
+  for (const prop of [
+    "queuedMessages={null}", "onQueuedMessageAction={undefined}", "onRecallQueue={undefined}",
+    "onSteer={undefined}", "onFollowUp={undefined}", "onPromptWithStreamingBehavior={undefined}",
+    "onSideChat={undefined}", "showProjectChip={false}", "branchChipCwd={null}",
+    "modelError={null}", "workspaceUnavailable={null}", "modelScopeWarnings={[]}",
+    "compactNotice={null}", "compactResult={null}", "retryInfo={null}", "summarizationRetry={null}",
+    "branchSummaryPending={false}", "chatAccess={null}", "subagentsRunning={false}", "backgroundTasksRunning={0}",
+  ]) {
+    assert.ok(rowCard.includes(prop), `the row's card passes ${prop}`);
+  }
+  // Every control the dock's card has is in the shared object, so the row's card is not a plain
+  // textarea with a Send button.
+  for (const prop of [
+    "onAttachFiles:", "onModelChange:", "onThinkingLevelChange:", "onToolPresetChange:",
+    "slashCommands:", "inputHistory:", "onBuiltinCommand:", "cwd:", "projectPath:", "onCompact:",
+  ]) {
+    assert.ok(source.includes(`    ${prop}`), `the two cards share ${prop}`);
+  }
+});
+
+test("the row's card opens with the prompt it rewrites, and a rejected send returns to it", () => {
+  assert.match(
+    source,
+    /const editingMessage = useMemo\(\(\) => \{[\s\S]*?entryIds\.indexOf\(editEntryId\)[\s\S]*?message\.role === "user"/,
+    "the row's prompt, read from the same window the row is rendered from",
+  );
+  assert.match(
+    source,
+    /editComposerRef\.current\?\.replaceMessage\(editingMessage\);/,
+    "prefilled through the composer's own handle, so images and attached files come with it",
+  );
+  assert.match(source, /if \(!editingMessage \|\| !editComposerSlot\) return;/,
+    "a reload mid-rewrite keeps the draft the row's box restored: replaceMessage refuses on a box that already holds text");
+  assert.match(hookSource, /editChatInputRef\?: React\.RefObject<ChatInputHandle \| null>;/);
+  assert.match(
+    hookSource,
+    /const input = destinationDraftKey && destinationDraftKey === editKey\s*\? \(opts\.editChatInputRef\?\.current \?\? opts\.chatInputRef\?\.current\)\s*: opts\.chatInputRef\?\.current;/,
+    "a rewrite the server refused goes back to the row's box, not into the reader's draft below",
+  );
+});
+
+test("the bottom composer never carries the branch, and an edit never touches it", () => {
+  // Two boxes, two meanings: only a send from the editing row moves the leaf.
+  assert.match(hookSource, /source: "dock" \| "edit" = "dock",/, "every send says which box it came from");
+  assert.match(hookSource, /const sendDraftKey = source === "edit" \? editDraftKey : composerDraftKey;/);
+  assert.match(hookSource, /const editTarget = source === "edit" \? editEntryId : null;/,
+    "a send from the dock while a row is being rewritten is an ordinary new message");
+  // Opening an edit no longer demands an empty dock composer: the bottom box is not part of it.
+  assert.match(
+    hookSource,
+    /const handleEditContent = useCallback\(\(message: UserMessage, entryId: string\) => \{\s*if \(!session\?\.id\) return;[\s\S]*?setEdit\(entryId\);/,
+  );
+  assert.doesNotMatch(hookSource, /handleEditContent[\s\S]{0,400}chatInputRef\?\.current/,
+    "the edit path must not reach into the dock's composer: a draft there is no reason to refuse an edit");
+  // A cancelled rewrite leaves nothing behind, so the next "Edit from here" starts from the prompt.
+  assert.match(hookSource, /clearDraft\(historyEditDraftKey\(session\.id\)\);/);
+  // Steering and the outbox are the dock's box, so no pending-edit guard is needed on them.
+  assert.doesNotMatch(hookSource, /A pending history edit must branch when sent/);
 });
 
 test("ChatInput keeps its full controls inline and only gives up the band's box", () => {
   assert.match(inputSource, /placement\?: "dock" \| "inline";/);
   assert.match(inputSource, /placement = "dock",/);
   assert.match(inputSource, /const inlinePlacement = placement === "inline";/);
-  assert.match(
-    inputSource,
-    /className=\{compact \? undefined : `chat-input-shell\$\{inlinePlacement \? " is-inline" : ""\}`\}/,
-  );
-  // The band's gutter and the column's centring are the dock's; the row already chose both.
-  assert.match(inputSource, /padding: compact \|\| inlinePlacement \? 0 : "0 16px 8px",/);
   assert.match(inputSource, /className=\{inlinePlacement \? "chat-input-column is-inline" : "chat-input-column"\}/);
-  assert.match(
-    inputSource,
-    /style=\{inlinePlacement \? undefined : \{ maxWidth: "var\(--chat-content-max-width, 820px\)", margin: "0 auto" \}\}/,
-  );
 });
 
-test("the prompt's own box becomes the composer, and the bubble steps out of the way", () => {
+test("the editing row publishes its box and the bubble steps out", () => {
+  assert.match(messageSource, /onEditSlot\?: \(el: HTMLDivElement \| null\) => void;/);
   assert.match(messageSource, /const editingRow = isEditing && !!onEditSlot;/);
-  assert.match(messageSource, /className=\{`message-user\$\{editingRow \? " is-editing" : ""\}`\}/);
   assert.match(messageSource, /className="message-edit-composer"/);
-  assert.match(messageSource, /ref=\{onEditSlot\}/);
-  assert.match(messageSource, /role="group"/);
-  assert.match(messageSource, /aria-label=\{t\("i18n\.editFromHere"\)\}/);
-  // The bubble is drawn only while the row is not the editing one: the reader sees the prompt
-  // in the composer, not the same words twice.
-  assert.match(messageSource, /\{!editingRow && \(/);
-  assert.match(messageSource, /maxWidth: "min\(78%, 660px\)"/);
-  // MessageView's memo comparator is hand-written: a prop it does not compare never lands.
-  assert.match(messageSource, /&& prev\.onEditSlot === next\.onEditSlot/);
-  // The row keeps the Cancel control that returns the card to the dock.
-  assert.match(messageSource, /\{t\("i18n\.editFromHere"\)\}/);
+  assert.match(messageSource, /prev\.onEditSlot === next\.onEditSlot/,
+    "the memo comparator compares the slot: a row that gains its box must re-render to publish it");
+  assert.match(
+    source,
+    /onEditContent=\{handleEditContent\}\n\s*\/\/ [^\n]*\n\s*onEditSlot=\{handleEditComposerSlot\}/,
+  );
+  // The row the card opened in is the work: centre it, so the card's upward menus get their room.
+  assert.match(source, /editComposerSlot\.scrollIntoView\(\{ block: "center" \}\);/);
 });
 
-test("the sheet styles the card's second home", () => {
-  const rule = (selector) => {
-    const at = css.indexOf(selector);
-    assert.ok(at >= 0, `${selector} is missing from app/native-theme.css`);
-    return css.slice(at, css.indexOf("}", at) + 1);
-  };
-  // The host takes the pointer because the dock's band rule is not above it in a message row.
-  assert.match(rule(".chat-composer-host {"), /pointer-events: auto;/);
-  // A composer needs a wider box than a prose bubble: the row carries the `+`, the prompt, Send.
-  assert.match(rule(".message-edit-composer {"), /width: min\(100%, 720px\);/);
-  // The row lifts the card so its upward menus paint over the rows below it.
-  assert.match(rule(".message-user.is-editing {"), /z-index: 30;/);
-  // The band's centring and bottom gap are dropped inside the row.
-  assert.match(rule(".message-edit-composer .chat-composer-wrap {"), /max-width: none;/);
-  assert.match(rule(".message-edit-composer .chat-composer-wrap {"), /padding-bottom: 0;/);
-  // The composer's column stretches into the row — and only there: the dock keeps its centring.
-  assert.match(rule(".message-edit-composer .chat-input-column.is-inline {"), /width: 100%;/);
-  assert.doesNotMatch(css.slice(css.indexOf(".chat-input-column.is-inline {")).slice(0, 200), /margin: 0 auto;/);
+test("the row lifts its card so the composer's menus stay reachable", () => {
+  const block = css.slice(css.indexOf('/* "Edit from here"'));
+  assert.match(block, /\.message-user\.is-editing \{\s*position: relative;\s*z-index: 30;/,
+    "the row paints above the rows that follow it: a menu that grows upward must not be buried");
+  assert.match(block, /\.message-edit-composer \{\s*width: min\(100%, 720px\);/);
+  assert.match(block, /\.message-edit-composer \.chat-composer-wrap \{\s*max-width: none;/,
+    "the row owns the width: the band's centring is dropped for a card inside a message row");
 });

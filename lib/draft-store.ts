@@ -47,6 +47,21 @@ export function parkedNewSessionDraftKey(cwd: string): string {
   return `${PARKED_NEW_SESSION_PREFIX}${cwd}`;
 }
 
+const HISTORY_EDIT_SUFFIX = "#edit";
+
+/**
+ * The draft key of the composer a "Edit from here" row carries.
+ *
+ * It is deliberately not the session's own key: the conversation's composer at the bottom of
+ * the panel keeps typing its own message, untouched, while a past prompt is rewritten in the
+ * row it came from. One key per session (only one row edits at a time), so a rewrite leaves
+ * nothing behind under the session's key and the stored-draft budget never sees a new entry
+ * per prompt (components/ChatWindow.tsx, hooks/useAgentSession.ts).
+ */
+export function historyEditDraftKey(sessionId: string): string {
+  return `${sessionId}${HISTORY_EDIT_SUFFIX}`;
+}
+
 // A session's draft text outlives a reload (#1718). Memory stays the source of
 // truth while the page lives; localStorage is a write-through copy, read once
 // per key the first time this page asks for that key. Attachments are never in

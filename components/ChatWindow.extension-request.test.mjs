@@ -10,11 +10,8 @@ test("confines extension overlays to the content region above the composer", () 
   assert.doesNotMatch(source, /function ExtensionRequestSheet/);
   assert.match(
     source,
-    /ref={chatContentRegionRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"[\s\S]*?<ExtensionDialog[\s\S]*?<ExtensionCustomPanel[\s\S]*?ref={composerOverlayRef}[\s\S]*?className="chat-composer-dock"/,
+    /ref={chatContentRegionRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"[\s\S]*?<ExtensionDialog[\s\S]*?<ExtensionCustomPanel[\s\S]*?ref={composerOverlayRef}[\s\S]*?{chatInputElement}/,
   );
-  // The composer is the band's one instance, portal-rendered into a host node that lives in
-  // that dock while the conversation is read (its other home is the prompt row being edited).
-  assert.match(source, /createPortal\(chatInputElement, composerHost\)/);
   assert.match(dialogSource, /position: "absolute"[\s\S]*?inset: 0/);
   assert.match(dialogSource, /pointerEvents: "none"/);
   assert.match(dialogSource, /pointerEvents: "auto"/);

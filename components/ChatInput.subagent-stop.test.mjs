@@ -126,7 +126,7 @@ test("the shell hands the family's live runs to the main composer, and Stop uses
     "a side chat is a conversation the user drives, never a run to stop");
   assert.match(appShell, /runningSessionIds\.has\(member\.id\) \|\| relation\.status === "running" \|\| relation\.status === "queued"/,
     "the live set answers first; the file's status covers a run the stream has not reported");
-  assert.match(chatWindow, /subagentsRunning=\{subagentsRunning\}\n\s*onAbortSubagents=\{handleAbortSubagents\}/);
+  assert.match(chatWindow, /subagentsRunning: subagentsRunning,\n\s*onAbortSubagents: handleAbortSubagents,/, "the conversation's composer is the one that gets the running family (the prompt row's card does not)");
   assert.match(chatWindow, /fetch\(`\/api\/subagents\/\$\{encodeURIComponent\(id\)\}`/,
     "the same endpoint the Agents panel's Stop calls");
   assert.match(chatWindow, /body: JSON\.stringify\(\{ action: "abort" \}\)/);

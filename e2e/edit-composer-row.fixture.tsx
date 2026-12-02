@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { ChatInput, type ChatInputHandle } from "../components/ChatInput";
@@ -7,12 +7,13 @@ import { I18nProvider } from "../hooks/useI18n";
 import type { AgentMessage, UserMessage } from "../lib/types";
 
 /**
- * The prompt row that becomes the composer.
+ * Two composers, two drafts.
  *
- * The fixture mirrors components/ChatWindow.tsx's two homes for one composer instance:
- * the card is portaled into a host node, and only that node moves between the dock and
- * the editing row. The mirror is asserted in e2e/edit-composer-row.mjs against the real
- * sources, so a fixture that drifts measures nothing.
+ * The fixture mirrors components/ChatWindow.tsx: the conversation's card is rendered in the
+ * dock, and a prompt the reader rewrites opens its OWN card in its row (portal-rendered into
+ * the box components/MessageView.tsx publishes in place of the bubble). The mirror is asserted
+ * against the real sources in e2e/edit-composer-row.mjs, so a fixture that drifts measures
+ * nothing.
  */
 const prompt = (text: string): UserMessage => ({ role: "user", content: text, timestamp: 1 });
 const answer = (text: string): AgentMessage => ({
@@ -39,52 +40,46 @@ const rows: { message: AgentMessage; entryId: string }[] = [
 ];
 
 function Fixture() {
-  const input = useRef<ChatInputHandle | null>(null);
-  const dockComposerRef = useRef<HTMLDivElement | null>(null);
-  const [composerHost, setComposerHost] = useState<HTMLDivElement | null>(null);
+  const dockInput = useRef<ChatInputHandle>(null);
+  const editInput = useRef<ChatInputHandle>(null);
   const [editSlot, setEditSlot] = useState<HTMLDivElement | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
-  const [admitted, setAdmitted] = useState("");
-  const [sent, setSent] = useState<string[]>([]);
+  const [sent, setSent] = useState<{ source: string; text: string }[]>([]);
 
-  useLayoutEffect(() => {
-    const host = document.createElement("div");
-    host.className = "chat-composer-host";
-    setComposerHost(host);
-    return () => {
-      host.remove();
-    };
+  // The prompt the row is rewriting, for the card that opens in it.
+  const editingMessage = editingEntryId
+    ? (rows.find((row) => row.entryId === editingEntryId)?.message as UserMessage | undefined) ?? null
+    : null;
+
+  // The shell's callbacks are stable (useCallback), and the fixture mirrors that: an inline
+  // arrow changes identity every render, React detaches and re-attaches the slot ref, and the
+  // row's card remounts — a shape the app never has.
+  const handleEditContent = useCallback((_message: UserMessage, entryId: string) => {
+    // components/ChatWindow.tsx: the row opens its own card, and the dock's composer is never
+    // part of an edit, so nothing here is refused.
+    setEditingEntryId(entryId);
   }, []);
+  const handleEditSlot = useCallback((el: HTMLDivElement | null) => setEditSlot(el), []);
+  const handleCancelEdit = useCallback(() => setEditingEntryId(null), []);
 
-  useLayoutEffect(() => {
-    if (!composerHost) return;
-    const target = editSlot ?? dockComposerRef.current;
-    if (!target || composerHost.parentElement === target) return;
-    target.appendChild(composerHost);
-    if (!editSlot) return;
-    editSlot.scrollIntoView({ block: "center" });
-  }, [composerHost, editSlot]);
+  // The row's card opens with the prompt it rewrites (components/ChatWindow.tsx).
+  useEffect(() => {
+    if (!editingMessage || !editSlot) return;
+    editInput.current?.replaceMessage(editingMessage);
+  }, [editingMessage, editSlot]);
 
-  const composer = (
-    <ChatInput
-      ref={input}
-      placement={editSlot ? "inline" : "dock"}
-      draftKey="edit-composer-row-fixture"
-      onSend={(text: string) => {
-        setSent((prev) => [...prev, text]);
-        setEditingEntryId(null);
-      }}
-      onAbort={() => {}}
-      isStreaming={false}
-      thinkingLevel="high"
-      onThinkingLevelChange={() => {}}
-      toolPreset="configured"
-      onToolPresetChange={() => {}}
-      model={{ provider: "fixture", modelId: "fixture" }}
-      modelList={[]}
-      cwd={undefined}
-    />
-  );
+  // Every prop the two cards share, as the shell keeps one object for both.
+  const composerProps = {
+    onAbort: () => {},
+    isStreaming: false,
+    thinkingLevel: "high" as const,
+    onThinkingLevelChange: () => {},
+    toolPreset: "configured" as const,
+    onToolPresetChange: () => {},
+    model: { provider: "fixture", modelId: "fixture" },
+    modelList: [],
+    cwd: undefined,
+  };
 
   return (
     <I18nProvider>
@@ -99,28 +94,41 @@ function Fixture() {
                   entryId={row.entryId}
                   toolResults={noResults}
                   isEditing={editingEntryId === row.entryId}
-                  onEditContent={(message: UserMessage, entryId: string) => {
-                    if (!input.current?.replaceMessage(message)) {
-                      setAdmitted("blocked");
-                      return;
-                    }
-                    setAdmitted("accepted");
-                    setEditingEntryId(entryId);
-                  }}
-                  onEditSlot={(el: HTMLDivElement | null) => setEditSlot(el)}
-                  onCancelEdit={() => setEditingEntryId(null)}
+                  onEditContent={handleEditContent}
+                  onEditSlot={handleEditSlot}
+                  onCancelEdit={handleCancelEdit}
                 />
               ))}
             </div>
           </div>
         </div>
         <div className="chat-composer-overlay" id="dock">
-          <div ref={dockComposerRef} className="chat-composer-dock" />
-          {composerHost ? createPortal(composer, composerHost) : null}
+          <div className="chat-composer-dock">
+            <ChatInput
+              ref={dockInput}
+              {...composerProps}
+              placement="dock"
+              draftKey="edit-composer-row-dock"
+              onSend={(text: string) => setSent((prev) => [...prev, { source: "dock", text }])}
+            />
+          </div>
+          {editSlot && editingMessage && createPortal(
+            <ChatInput
+              ref={editInput}
+              {...composerProps}
+              placement="inline"
+              autoFocus
+              draftKey="edit-composer-row-edit"
+              onSend={(text: string) => {
+                setSent((prev) => [...prev, { source: "edit", text }]);
+                setEditingEntryId(null);
+              }}
+            />,
+            editSlot,
+          )}
         </div>
       </div>
       <output id="editing">{editingEntryId ?? ""}</output>
-      <output id="admitted">{admitted}</output>
       <output id="sent">{JSON.stringify(sent)}</output>
     </I18nProvider>
   );

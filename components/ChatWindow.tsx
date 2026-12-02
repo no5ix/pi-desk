@@ -365,6 +365,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }, [completionNotificationsEnabled, onAgentEnd]);
 
   const initialScrollPositionRef = useRef(searchTarget ? null : initialScrollPosition ?? null);
+  // The composer a prompt's own row opens with "Edit from here". Declared here because the send
+  // path needs it: a rewrite rejected by the server returns to *this* box, not to the dock's,
+  // and hooks/useAgentSession.ts routes that by the row's draft key.
+  const editComposerRef = useRef<ChatInputHandle | null>(null);
   const [pendingScrollRestore, setPendingScrollRestore] = useState<Extract<ChatScrollPosition, { atBottom: false }> | null>(() => {
     const position = initialScrollPositionRef.current;
     return position && !position.atBottom ? position : null;
@@ -401,6 +405,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     addNotice,
     isNew,
     editEntryId,
+    editDraftKey,
     showScrollToBottom,
     historySessionId,
     sessionIdRef, scrollContainerRef,
@@ -417,7 +422,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionDraftKey, onAgentEnd: wrappedOnAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
     chatWorkspace: chatOnly,
-    modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
+    modelsRefreshKey, chatInputRef, editChatInputRef: editComposerRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
     onOpenBackgroundTasks,
     onOpenSettings,
     deferInitialScroll: Boolean(pendingScrollRestore),
@@ -1477,44 +1482,47 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     };
   }, [isEmptyNew, scrollContainerRef]);
 
-  // The composer has two homes and one instance: the conversation's dock, and the prompt row
-  // the reader is editing from ("Edit from here", components/MessageView.tsx). The card is
-  // portaled into a host node built once, and only that node moves in the DOM, so the composer
-  // never remounts between the two: the draft, the attachments, the caret, the measured textarea
-  // and the open menus survive the trip. Remounting is the trap here — the click's own commit is
-  // the one that moves the card, and the draft store is written by an effect, so an unmount in
-  // that commit throws away the very text the click just restored into the box.
-  const [composerHost, setComposerHost] = useState<HTMLDivElement | null>(null);
-  const dockComposerRef = useRef<HTMLDivElement | null>(null);
-  // The editing row publishes its box through MessageView's `onEditSlot`; null takes it away
-  // (cancel, send, a session switch, a row evicted from the rendered window) and the card goes
-  // back to the dock with everything it holds.
+  // Two composers, and each owns its own draft. The conversation's card stays in the dock at
+  // the bottom of the panel and keeps composing new messages; "Edit from here" opens a second
+  // card inside the prompt's own row (components/MessageView.tsx publishes that row's box through
+  // `onEditSlot`), prefilled with the prompt it is rewriting. The bottom box is never part of an
+  // edit — that is the point: a draft in it is no reason to refuse an edit, and a rewrite in the
+  // row can never land in a message the reader was composing there. The two cards share every
+  // prop (`composerProps` below) and differ in three things: the draft key
+  // (`historyEditDraftKey`, lib/draft-store.ts), the send source ("edit" branches at the prompt,
+  // a send from the dock is an ordinary new message), and the placement — the row owns the width
+  // and the alignment, so the inline card drops the band's centring.
   const [editComposerSlot, setEditComposerSlot] = useState<HTMLDivElement | null>(null);
+  const [editComposerExpanded, setEditComposerExpanded] = useState(false);
   const handleEditComposerSlot = useCallback((el: HTMLDivElement | null) => {
     setEditComposerSlot(el);
-  }, []);
-  const composerPlacement = editComposerSlot ? "inline" as const : "dock" as const;
-
-  useLayoutEffect(() => {
-    const host = document.createElement("div");
-    host.className = "chat-composer-host";
-    setComposerHost(host);
-    return () => {
-      host.remove();
-    };
+    if (!el) setEditComposerExpanded(false);
   }, []);
 
+  // The prompt the row is rewriting, for the card that opens in it.
+  const editingMessage = useMemo(() => {
+    if (!editEntryId) return null;
+    const index = entryIds.indexOf(editEntryId);
+    if (index < 0) return null;
+    const message = messages[index];
+    return message && message.role === "user" ? message : null;
+  }, [editEntryId, entryIds, messages]);
+
   useLayoutEffect(() => {
-    if (!composerHost) return;
-    const target = editComposerSlot ?? dockComposerRef.current;
-    if (!target || composerHost.parentElement === target) return;
-    target.appendChild(composerHost);
     if (!editComposerSlot) return;
-    // The row the card moved into is where the work is: centre it, so the card's menus —
-    // which grow up and cap themselves to the visible box (lib/composer-panel-placement.ts)
-    // — get the room above them, and the prompt being rewritten is not at the viewport edge.
+    // The row the card opened in is where the work is: centre it, so the card's menus — which
+    // grow up and cap themselves to the visible box (lib/composer-panel-placement.ts) — get the
+    // room above them, and the prompt being rewritten is not at the viewport edge.
     editComposerSlot.scrollIntoView({ block: "center" });
-  }, [composerHost, editComposerSlot]);
+  }, [editComposerSlot]);
+
+  // The row's card opens with the prompt it rewrites. Its own draft wins when it has one — a
+  // reload mid-rewrite restores the words the reader typed, not the prompt as sent — which is
+  // what replaceMessage() reports by refusing on a box that already holds something.
+  useEffect(() => {
+    if (!editingMessage || !editComposerSlot) return;
+    editComposerRef.current?.replaceMessage(editingMessage);
+  }, [editingMessage, editComposerSlot]);
 
   const hasStreamingContent = Boolean(streamState.streamingMessage?.content.length);
   const messageCwd = chatOnly ? chatFolderCwd : session?.cwd ?? newSessionCwd ?? undefined;
@@ -1699,95 +1707,145 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     return files;
   }, [messages, streamState.isStreaming, streamState.streamingMessage, sessionBusy, toolResultsMap, messageCwd]);
 
+  // Every prop the two composer cards share: the conversation's card in the dock at the bottom
+  // of the panel, and the card a prompt's row opens with "Edit from here". The per-card
+  // differences (the ref, the draft key, the placement, the send source, the tall-editor
+  // corner) are written at each instance below, so one source keeps both cards complete.
+  const composerProps = {
+    onAttachFiles: onAttachFiles,
+    onAbort: handleAbort,
+    subagentsRunning: subagentsRunning,
+    onAbortSubagents: handleAbortSubagents,
+    backgroundTasksRunning: backgroundTasksRunning,
+    onAbortBackgroundTasks: handleAbortBackgroundTasks,
+    onSideChat: onSideSession && !isHiddenRelation(session?.relation) ? askInSideChat : undefined,
+    onSteer: agentRunning ? handleSteer : undefined,
+    onFollowUp: agentRunning ? handleFollowUp : undefined,
+    onPromptWithStreamingBehavior: agentRunning ? handlePromptWithStreamingBehavior : undefined,
+    isStreaming: sessionBusy,
+    model: displayModelValue,
+    isAutoModelSelection: isAutoModelSelection,
+    modelNames: modelNames,
+    modelList: modelList,
+    modelError: modelError,
+    workspaceUnavailable: workspaceUnavailable,
+    onRecheckWorkspace: onRecheckWorkspace,
+    modelScopeWarnings: modelScopeWarnings,
+    onDismissModelScopeWarnings: dismissModelScopeWarnings,
+    onOpenModelsConfig: onOpenModelsConfig,
+    onModelChange: handleModelChange,
+    modelSwitching: modelSwitching,
+    defaultModel: defaultModel,
+    onSetDefaultModel: handleSetDefaultModel,
+    onCompact: session || isNew ? handleCompact : undefined,
+    onAbortCompaction: handleAbortCompaction,
+    isCompacting: isCompacting,
+    compactError: compactError,
+    compactNotice: compactNotice,
+    compactResult: compactResult,
+    summarizationRetry: summarizationRetry,
+    toolPreset: toolPreset,
+    onToolPresetChange: !chatOnly && (session || isNew) ? handleToolPresetChange : undefined,
+    thinkingLevel: thinkingLevel,
+    isAutoThinkingSelection: isAutoThinkingSelection,
+    onThinkingLevelChange: session || isNew ? handleThinkingLevelChange : undefined,
+    availableThinkingLevels: availableThinkingLevels,
+    thinkingLevelMap: currentThinkingLevelMap,
+    savedDefaultThinkingLevel: savedDefaultThinkingLevel,
+    onSetDefaultThinkingLevel: session || isNew ? handleSetDefaultThinkingLevel : undefined,
+    retryInfo: retryInfo,
+    onAbortRetry: handleAbortRetry,
+    branchSummaryPending: branchSummaryPending,
+    routedModel: routedModel,
+    onAbortBranchSummary: handleAbortBranchSummary,
+    automation: automation,
+    onSetAutomation: handleSetAutomation,
+    queuedMessages: queuedMessages,
+    onQueuedMessageAction: handleQueuedMessageAction,
+    inputHistory: inputHistory,
+    onRecallQueue: handleRecallQueue,
+    slashCommands: slashCommands,
+    slashCommandsLoading: slashCommandsLoading,
+    onLoadSlashCommands: loadSlashCommands,
+    onBuiltinCommand: handleBuiltinSlashCommand,
+    onAudioUnlock: unlockAudio,
+    cwd: chatOnly ? undefined : session?.cwd ?? newSessionCwd,
+    projectPath: chatOnly ? undefined : session?.projectRoot ?? composerProjectRoot ?? newSessionCwd,
+    projectIsWorktree: chatOnly ? false : Boolean(session?.isWorktree ?? composerProjectIsWorktree),
+    onSelectProject: chatOnly ? undefined : onSelectProject,
+    projectOptions: chatOnly ? [] : projectOptions,
+    // Only a new session picks its project from the composer row; a session that
+    // has run is pinned to its project, and the header above names it.
+    showProjectChip: !chatOnly && isNew,
+    onProjectChange: chatOnly ? undefined : onProjectChange,
+    // Only a new session can still choose where it works, so only it gets the
+    // branch chip; a session that has run is pinned to its own worktree.
+    branchChipCwd: onBranchChipCwd,
+    onBranchSwitched: onBranchSwitched,
+    onComposerWorktreeCreated: onComposerWorktreeCreated,
+    onComposerWorktreeSelected: onComposerWorktreeSelected,
+    onComposerWorktreeRemoved: onComposerWorktreeRemoved,
+    chatOnly: chatOnly,
+    chatAccess: chatAccess,
+    onToggleChatUnlocked: handleToggleChatUnlocked,
+  };
+
+  // The conversation's composer, in the dock. It is never part of a prompt's edit: the reader
+  // keeps composing there, with their own draft, while a past prompt is rewritten above it.
   const chatInputElement = (
     <ChatInput
       ref={chatInputRef}
-      // The card is the dock's, or the editing prompt row's: same controls, and the row owns
-      // the width and the alignment (components/ChatInput.tsx drops the band's gutters).
-      placement={composerPlacement}
+      {...composerProps}
+      placement="dock"
       // The corner is for the conversation's composer. A docked side chat has no room to
       // grow into — its column is a panel beside the chat — so the button is not drawn.
       expanded={panel ? false : composerExpanded}
       onExpandedChange={panel ? undefined : handleComposerExpanded}
       onSend={handleSend}
-      onAttachFiles={onAttachFiles}
-      onAbort={handleAbort}
-      subagentsRunning={subagentsRunning}
-      onAbortSubagents={handleAbortSubagents}
-      backgroundTasksRunning={backgroundTasksRunning}
-      onAbortBackgroundTasks={handleAbortBackgroundTasks}
-      onSideChat={onSideSession && !isHiddenRelation(session?.relation) ? askInSideChat : undefined}
-      onSteer={agentRunning ? handleSteer : undefined}
-      onFollowUp={agentRunning ? handleFollowUp : undefined}
-      onPromptWithStreamingBehavior={agentRunning ? handlePromptWithStreamingBehavior : undefined}
-      isStreaming={sessionBusy}
-      model={displayModelValue}
-      isAutoModelSelection={isAutoModelSelection}
-      modelNames={modelNames}
-      modelList={modelList}
-      modelError={modelError}
-      workspaceUnavailable={workspaceUnavailable}
-      onRecheckWorkspace={onRecheckWorkspace}
-      modelScopeWarnings={modelScopeWarnings}
-      onDismissModelScopeWarnings={dismissModelScopeWarnings}
-      onOpenModelsConfig={onOpenModelsConfig}
-      onModelChange={handleModelChange}
-      modelSwitching={modelSwitching}
-      defaultModel={defaultModel}
-      onSetDefaultModel={handleSetDefaultModel}
-      onCompact={session || isNew ? handleCompact : undefined}
-      onAbortCompaction={handleAbortCompaction}
-      isCompacting={isCompacting}
-      compactError={compactError}
-      compactNotice={compactNotice}
-      compactResult={compactResult}
-      summarizationRetry={summarizationRetry}
-      toolPreset={toolPreset}
-      onToolPresetChange={!chatOnly && (session || isNew) ? handleToolPresetChange : undefined}
-      thinkingLevel={thinkingLevel}
-      isAutoThinkingSelection={isAutoThinkingSelection}
-      onThinkingLevelChange={session || isNew ? handleThinkingLevelChange : undefined}
-      availableThinkingLevels={availableThinkingLevels}
-      thinkingLevelMap={currentThinkingLevelMap}
-      savedDefaultThinkingLevel={savedDefaultThinkingLevel}
-      onSetDefaultThinkingLevel={session || isNew ? handleSetDefaultThinkingLevel : undefined}
-      retryInfo={retryInfo}
-      onAbortRetry={handleAbortRetry}
-      branchSummaryPending={branchSummaryPending}
-      routedModel={routedModel}
-      onAbortBranchSummary={handleAbortBranchSummary}
-      automation={automation}
-      onSetAutomation={handleSetAutomation}
-      queuedMessages={queuedMessages}
-      onQueuedMessageAction={handleQueuedMessageAction}
-      inputHistory={inputHistory}
-      onRecallQueue={handleRecallQueue}
-      slashCommands={slashCommands}
-      slashCommandsLoading={slashCommandsLoading}
-      onLoadSlashCommands={loadSlashCommands}
-      onBuiltinCommand={handleBuiltinSlashCommand}
-      onAudioUnlock={unlockAudio}
       autoFocus={isNew}
       draftKey={session?.id ?? newSessionDraftKey ?? undefined}
-      cwd={chatOnly ? undefined : session?.cwd ?? newSessionCwd}
-      projectPath={chatOnly ? undefined : session?.projectRoot ?? composerProjectRoot ?? newSessionCwd}
-      projectIsWorktree={chatOnly ? false : Boolean(session?.isWorktree ?? composerProjectIsWorktree)}
-      onSelectProject={chatOnly ? undefined : onSelectProject}
-      projectOptions={chatOnly ? [] : projectOptions}
-      // Only a new session picks its project from the composer row; a session that
-      // has run is pinned to its project, and the header above names it.
-      showProjectChip={!chatOnly && isNew}
-      onProjectChange={chatOnly ? undefined : onProjectChange}
-      // Only a new session can still choose where it works, so only it gets the
-      // branch chip; a session that has run is pinned to its own worktree.
-      branchChipCwd={onBranchChipCwd}
-      onBranchSwitched={onBranchSwitched}
-      onComposerWorktreeCreated={onComposerWorktreeCreated}
-      onComposerWorktreeSelected={onComposerWorktreeSelected}
-      onComposerWorktreeRemoved={onComposerWorktreeRemoved}
-      chatOnly={chatOnly}
-      chatAccess={chatAccess}
-      onToggleChatUnlocked={handleToggleChatUnlocked}
+    />
+  );
+
+  // The card the prompt's own row opens. It carries the whole composer — the `+` hub with the
+  // model, the reasoning level and the tool preset, the attachments, `/` commands, `@` mentions
+  // and `#` session references, the tall-editor corner — and sends as a rewrite: "edit" is the
+  // source that moves the branch to this prompt and prompts from it (hooks/useAgentSession.ts),
+  // while a send from the dock stays an ordinary new message.
+  const editComposerElement = (
+    <ChatInput
+      ref={editComposerRef}
+      {...composerProps}
+      placement="inline"
+      autoFocus
+      draftKey={editDraftKey}
+      onSend={(text, images) => handleSend(text, images, "edit")}
+      expanded={editComposerExpanded}
+      onExpandedChange={setEditComposerExpanded}
+      // One box per news: the outbox tray, a running turn's steer and follow-up, the side chat,
+      // the project and branch chips, the running-task discs and the session's banners stay with
+      // the dock's card. The row's card rewrites one prompt, and a queued item restored into the
+      // box the reader is not composing in is the regression this pairing pins.
+      queuedMessages={null}
+      onQueuedMessageAction={undefined}
+      onRecallQueue={undefined}
+      onSteer={undefined}
+      onFollowUp={undefined}
+      onPromptWithStreamingBehavior={undefined}
+      onSideChat={undefined}
+      showProjectChip={false}
+      branchChipCwd={null}
+      modelError={null}
+      workspaceUnavailable={null}
+      modelScopeWarnings={[]}
+      compactNotice={null}
+      compactResult={null}
+      retryInfo={null}
+      summarizationRetry={null}
+      branchSummaryPending={false}
+      chatAccess={null}
+      subagentsRunning={false}
+      backgroundTasksRunning={0}
     />
   );
 
@@ -2455,11 +2513,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             </div>
           </div>
         )}
-        {/* The composer's dock. The card is not rendered here: it is portaled into the host
-            node, which lives in this dock while the conversation is read normally and in the
-            prompt row the reader is editing from. The dock collapses when the card is away. */}
-        <div ref={dockComposerRef} className="chat-composer-dock" />
-        {composerHost ? createPortal(chatInputElement, composerHost) : null}
+        {/* The composer's dock: the conversation's own card, at the bottom of the panel. It is
+            never moved, never refilled, never the box an edit is typed into. A prompt the reader
+            is rewriting opens its own card in its row, portaled below. */}
+        <div className="chat-composer-dock">{chatInputElement}</div>
+        {editComposerSlot && editingMessage ? createPortal(editComposerElement, editComposerSlot) : null}
         {belowEditorWidgets.length > 0 && (
           <div className="extension-status-shelf has-widgets">
             <ExtensionWidgets widgets={belowEditorWidgets} />

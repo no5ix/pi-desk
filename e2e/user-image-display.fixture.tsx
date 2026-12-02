@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { ChatInput, type ChatInputHandle } from "../components/ChatInput";
@@ -13,45 +13,45 @@ const delivered: UserMessage = { ...optimistic, content: [{ type: "text", text: 
 function Fixture() {
   const [message, setMessage] = useState(optimistic);
   const [draft, setDraft] = useState<UserMessage | null>(null);
-  const input = useRef<ChatInputHandle>(null);
-  const dockSlot = useRef<HTMLDivElement | null>(null);
+  const dockInput = useRef<ChatInputHandle>(null);
+  const editInput = useRef<ChatInputHandle>(null);
   const [editing, setEditing] = useState(false);
-  const [admitted, setAdmitted] = useState("");
-  // The shell's shape, mirrored: one composer instance in a host node, and the node moves
-  // between the dock and the prompt row being edited (components/ChatWindow.tsx).
-  const [composerHost, setComposerHost] = useState<HTMLDivElement | null>(null);
+  // The shell's shape, mirrored: the conversation's composer is rendered in the dock, and the
+  // prompt being rewritten opens its own composer in its row (components/ChatWindow.tsx).
   const [editSlot, setEditSlot] = useState<HTMLDivElement | null>(null);
-  useLayoutEffect(() => {
-    const host = document.createElement("div");
-    host.className = "chat-composer-host";
-    setComposerHost(host);
-    return () => {
-      host.remove();
-    };
+  // The shell passes stable callbacks (useCallback), and the fixture must too: an inline arrow
+  // changes identity on every render, React detaches and re-attaches the slot ref, and the row's
+  // card remounts — a shape the app never has.
+  const handleEditContent = useCallback((message: UserMessage) => {
+    // components/ChatWindow.tsx: the row opens its own card; the dock's composer is never part
+    // of an edit, so a draft down there never refuses an edit up here.
+    setDraft(message); setEditing(true);
   }, []);
-  useLayoutEffect(() => {
-    if (!composerHost) return;
-    const target = editSlot ?? dockSlot.current;
-    if (!target || composerHost.parentElement === target) return;
-    target.appendChild(composerHost);
-    if (!editSlot) return;
-    editSlot.scrollIntoView({ block: "center" });
-  }, [composerHost, editSlot]);
+  const handleEditSlot = useCallback((el: HTMLDivElement | null) => setEditSlot(el), []);
+  const handleCancelEdit = useCallback(() => setEditing(false), []);
+  useEffect(() => {
+    if (!editing || !editSlot) return;
+    editInput.current?.replaceMessage(message);
+  }, [editing, editSlot, message]);
   return <I18nProvider>
     <button onClick={() => setMessage(delivered)}>Deliver normalized event</button>
     <button onClick={() => setMessage(JSON.parse(JSON.stringify(delivered)))}>Load history</button>
     <button onClick={() => { if (draft) setMessage({ ...draft, content: [{ type: "text", text: `describe\n\n${note}` }, image] }); }}>Resend edit</button>
-    <MessageView message={message} entryId="user-entry" isEditing={editing} onCancelEdit={() => setEditing(false)} onEditSlot={(el) => setEditSlot(el)} onEditContent={(message) => {
-      if (!input.current?.replaceMessage(message)) { setAdmitted("blocked"); return; }
-      setDraft(message); setEditing(true); setAdmitted("accepted");
-    }} />
-    <output id="admitted">{admitted}</output>
+    <MessageView message={message} entryId="user-entry" isEditing={editing} onCancelEdit={handleCancelEdit} onEditSlot={handleEditSlot} onEditContent={handleEditContent} />
     <div className="chat-composer-overlay">
-      <div className="chat-composer-dock" ref={dockSlot} />
-      {composerHost ? createPortal(<ChatInput ref={input} placement={editSlot ? "inline" : "dock"} draftKey="image-display-fixture" onSend={() => {}} onAbort={() => {}}
-        isStreaming={false} thinkingLevel="high" onThinkingLevelChange={() => {}}
-        toolPreset="configured" onToolPresetChange={() => {}}
-        model={{ provider: "fixture", modelId: "fixture" }} modelList={[]} />, composerHost) : null}
+      <div className="chat-composer-dock">
+        <ChatInput ref={dockInput} placement="dock" draftKey="image-display-dock" onSend={() => {}} onAbort={() => {}}
+          isStreaming={false} thinkingLevel="high" onThinkingLevelChange={() => {}}
+          toolPreset="configured" onToolPresetChange={() => {}}
+          model={{ provider: "fixture", modelId: "fixture" }} modelList={[]} />
+      </div>
+      {editSlot && editing && createPortal(
+        <ChatInput ref={editInput} placement="inline" autoFocus draftKey="image-display-edit" onSend={() => {}} onAbort={() => {}}
+          isStreaming={false} thinkingLevel="high" onThinkingLevelChange={() => {}}
+          toolPreset="configured" onToolPresetChange={() => {}}
+          model={{ provider: "fixture", modelId: "fixture" }} modelList={[]} />,
+        editSlot,
+      )}
     </div>
     <output id="draft">{JSON.stringify(draft)}</output>
     <output id="stored">{JSON.stringify(delivered)}</output>
