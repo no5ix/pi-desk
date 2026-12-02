@@ -17924,23 +17924,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    (0.12 / 0.14), a heavier line than the one running into it from the head rows on both
    sides of the split, so the vertical division read as a third, darker rule and the top of
    the line was visibly deeper than the top of the `Commits` header beside it. One division,
-   one ink, in both themes and on a half-pixel display.
-
-   It is a notch lighter than the head rows' own rule (2026-12, by request). The column's
-   surface (`--bg-panel`, #f0f0f1) meets the log's page (`--bg`) across this line, and that
-   twenty-unit step of fill is itself an edge: a full `--separator` hairline laid on top of
-   it painted a heavier line than the one running into it from the head rows above, so the
-   division read as the panel's outline again rather than as the same seam turned upright. The
-   ink is `--separator` mixed to transparency, so it keeps the token's hue in both themes and
-   only steps down its strength; the width stays `--hairline`, the measure every head in the
-   panel draws. */
+   one ink, in both themes and on a half-pixel display. */
 .git-side-column {
-  --git-column-edge: color-mix(in srgb, var(--separator, var(--border)) 55%, transparent);
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  border-right: var(--hairline) solid var(--git-column-edge);
+  border-right: var(--hairline) solid var(--separator, var(--border));
 }
 
 .git-branch-sidebar {
