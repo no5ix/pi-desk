@@ -921,7 +921,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   return (
       <GitPanelActiveContext.Provider value={active}>
       <GitOperationContext.Provider value={operationHost}>
-      <div className="git-panel" id="git-panel" role="region" aria-label={t("gitPanel.title")}>
+      <div className="git-panel" id="git-panel" role="region" aria-label={t("gitPanel.title")} ref={panelRef}>
       <GitOperationBanner
         target={target}
         mergeState={mergeState.data}

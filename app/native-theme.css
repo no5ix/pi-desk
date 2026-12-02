@@ -18289,6 +18289,97 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   }
 }
 
+/* The Git view's scroll boxes carry no bar at rest: the thumb is painted only while a box
+ * is moving, and fades 800ms after its last scroll. `is-scrolling` is the state, set on the
+ * scrolling box by `hooks/useScrollingScrollbar.ts` — one capture-phase listener on the
+ * panel's root, because the view is a dozen scroll boxes over five components (the branches
+ * tree, the commits log, the commit page's lists, one commit's message, files, diff, blame,
+ * compare) and a ref with its own timer in each of them is a wall of plumbing for one rule.
+ * Six permanent strips of ink made the view read as columns of rules beside its rows, and the
+ * sidebar's lists, the file tree and the Artifacts list already answer the same way.
+ *
+ * Only `background-color` is ever set on the thumb. The sheet's `::-webkit-scrollbar-thumb`
+ * carries `border: 2px solid transparent` with `background-clip: padding-box`, and the
+ * `background` shorthand resets the clip and snaps the thumb to the full box: the bar steps
+ * wider and every row re-flows under it, the same trap globals.css names for the app's bar.
+ * The gutter stays reserved by `scrollbar-gutter: stable`, or by the padding in the
+ * `@supports` block above, so a thumb that appears never moves a row.
+ *
+ * `scrollbar-color` is set only where `::-webkit-scrollbar` is not supported: a computed
+ * `scrollbar-color` other than `auto` disables the legacy WebKit pseudo-elements on the same
+ * element, and the 8px bar with the section header's plate that spans its gutter is geometry
+ * this panel is built on. Chromium and Safari keep the styled bar and the rules below, Firefox
+ * gets the standard property. Nothing transitions — a WebKit bug flickers the bar every time
+ * `scrollbar-color` changes. */
+:is(.git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
+    .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
+    .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
+    .git-dialog-body, .git-repo-menu, .git-menu) {
+  /* The app's own thumb ink, named once so the reveal, the pointer states and the
+     high-contrast preference move together. */
+  --git-scrollbar-thumb: color-mix(in srgb, var(--text-dim) 45%, transparent);
+  --git-scrollbar-thumb-hover: color-mix(in srgb, var(--text-dim) 72%, transparent);
+  --git-scrollbar-thumb-active: var(--text-dim);
+}
+
+:is(.git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
+    .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
+    .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
+    .git-dialog-body, .git-repo-menu, .git-menu)::-webkit-scrollbar-thumb {
+  background-color: transparent;
+}
+
+:is(.git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
+    .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
+    .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
+    .git-dialog-body, .git-repo-menu, .git-menu).is-scrolling::-webkit-scrollbar-thumb {
+  background-color: var(--git-scrollbar-thumb);
+}
+
+:is(.git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
+    .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
+    .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
+    .git-dialog-body, .git-repo-menu, .git-menu).is-scrolling::-webkit-scrollbar-thumb:hover {
+  background-color: var(--git-scrollbar-thumb-hover);
+}
+
+:is(.git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
+    .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
+    .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
+    .git-dialog-body, .git-repo-menu, .git-menu).is-scrolling::-webkit-scrollbar-thumb:active {
+  background-color: var(--git-scrollbar-thumb-active);
+}
+
+/* Firefox renders its native bar and ignores the pseudo-elements, so there the standard
+ * property carries the reveal, and a bar whose thumb the reader never sees still has to read
+ * when it is shown: the high-contrast preference paints it in the panel's own ink. */
+@supports not selector(::-webkit-scrollbar) {
+  :is(.git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
+      .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
+      .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
+      .git-dialog-body, .git-repo-menu, .git-menu) {
+    scrollbar-color: transparent transparent;
+  }
+
+  :is(.git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
+      .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
+      .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
+      .git-dialog-body, .git-repo-menu, .git-menu).is-scrolling {
+    scrollbar-color: var(--git-scrollbar-thumb) transparent;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :is(.git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
+      .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
+      .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
+      .git-dialog-body, .git-repo-menu, .git-menu) {
+    --git-scrollbar-thumb: var(--text);
+    --git-scrollbar-thumb-hover: var(--text);
+    --git-scrollbar-thumb-active: var(--text);
+  }
+}
+
 /* The sections stack flush. The 2px/4px of air around each section put a bare channel
    between LOCAL, REMOTE and TAGS, and the three plates read as three separate cards
    floating in the tree; every list row under them is flush with its neighbour, so the

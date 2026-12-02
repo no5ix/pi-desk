@@ -378,6 +378,46 @@ overlap, the subject readable, the indent equal to the graph's width, the graph
 within its cap and budget, no sideways page scroll — before and after picking a
 branch, which is how the breakage was reported.
 
+## The view's scrollbars answer the wheel, not the eye
+
+**No Git scroll box carries a bar at rest.** The thumb is painted while the box moves and
+fades 800ms after its last scroll, the rule the sidebar's lists, the file tree and the
+Artifacts list already keep. `is-scrolling` is the state and the sheet paints it; the hook
+that sets it is one listener, not a dozen. `hooks/useScrollingScrollbar.ts` puts the class
+on the box that scrolled from a **capture-phase** `scroll` listener on the panel's root —
+`scroll` never bubbles, so a bubbling listener on the root hears the root and none of the
+twelve boxes inside it (the branches tree, the commits log, the commit page's lists, one
+commit's message, files, diff, blame, compare, the row menus, the dialogs). A scroll box
+added to the view later needs only its CSS: `app/native-theme.css` paints the thumb for an
+`:is()` group, and `hooks/useScrollingScrollbar.test.mjs` enumerates every git class the
+sheet makes scrollable and fails on one the group does not name.
+
+Three traps are in the rule, and each one is a report that would come back:
+
+- **Only `background-color` is ever set on the thumb.** The sheet's `::-webkit-scrollbar-thumb`
+  carries `border: 2px solid transparent` with `background-clip: padding-box`; the `background`
+  shorthand resets the clip, the thumb fills the box, the bar steps wider and every row re-flows
+  under the pointer at the moment the reader starts scrolling.
+- **`scrollbar-color` is set only inside `@supports not selector(::-webkit-scrollbar)`.** A
+  computed `scrollbar-color` other than `auto` disables the legacy WebKit pseudo-elements on the
+  same element, and the 8px bar — with the section header's plate that reaches across its gutter
+  — is geometry the panel is built on. Chromium and Safari keep the styled bar; Firefox, which
+  has no pseudo-elements, gets the standard property. Nothing transitions it: a WebKit bug
+  flickers the bar on every `scrollbar-color` change.
+- **A scroll the reader did not cause paints nothing.** Locating a commit slides the log and the
+  branches tree by itself; the row's own one-second `Locate` flash is the news, so the reveal is
+  gated on real intent (a wheel, a touch, a pointer press, a key within the last 800ms).
+
+The gutter stays reserved (`scrollbar-gutter: stable`, or the `padding-right` in the
+`@supports not (scrollbar-gutter: stable)` block above the rule), so a thumb appearing never moves
+a row. WebKit before 26 draws no thumb there at all — that engine keeps the bar's footprint
+padded away, and the wheel scrolls the list.
+
+`e2e/git-scrollbar.mjs` measures the paint in Chromium over the fixture's repository: the thumb
+is `rgba(0, 0, 0, 0)` at rest in every column, non-transparent while a wheel moves the box, with
+the 2px inset and `padding-box` intact, back to transparent after the fade, and a branch row's
+box the same width with a thumb and without one.
+
 ## The branch filter, the search box, and the row's date
 
 **A branch row's filter is the name git takes.** The panel sends `branch:
