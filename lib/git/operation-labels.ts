@@ -106,6 +106,12 @@ const RULES: Record<string, GitOperationRule> = {
     params: (p) => ({ branch: stringOf(p, "name", "branch"), hash: shortHash(p) }),
   },
   deleteBranch: { key: "git.op.deleteBranch", params: (p) => ({ branch: stringOf(p, "branch") }) },
+  // A remote branch is a name **under a remote**, so the row's words name both halves:
+  // `Deleting the remote branch origin/feature`, never a bare `feature` that reads as a local.
+  deleteRemoteBranch: {
+    key: "git.op.deleteRemoteBranch",
+    params: (p) => ({ remote: stringOf(p, "remote") || "origin", branch: stringOf(p, "branch") }),
+  },
   renameBranch: {
     key: "git.op.renameBranch",
     params: (p) => ({ branch: stringOf(p, "oldName"), name: stringOf(p, "newName") }),

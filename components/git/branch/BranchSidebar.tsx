@@ -174,10 +174,14 @@ const BULK_NOTICE_MS = 8_000;
  */
 const bulkBranchKey = (name: string) => `local:${name}`;
 const bulkTagKey = (name: string) => `tag:${name}`;
+/** A remote row is keyed by the pair git acts on, so `origin/feature` and `upstream/feature` are two boxes. */
+const bulkRemoteKey = (remote: string, name: string) => `remote:${remote}/${name}`;
 
 /** One row of the bulk delete's plan: the ref, the name in the reader's words, the git call. */
 interface BulkDeleteItem {
   key: string;
+  /** The command that removes this ref: `deleteBranch` for a local branch and a tag, `deleteRemoteBranch` for a remote one. */
+  command: string;
   label: string;
   params: Record<string, unknown>;
   hint?: GitOperationHint;
@@ -235,6 +239,17 @@ export function BranchSidebar({
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
   /** The tree's sentence in the panel's status row: progress, then the summary. */
   const [bulkNotice, setBulkNotice] = useState<string | null>(null);
+  /**
+   * Force (2026-08, by request): delete a branch git's own guard refuses.
+   *
+   * `git branch -d` refuses a branch whose commits are not in its upstream — which is exactly
+   * what a finished feature branch looks like the moment it has one unpushed commit. The row
+   * menu's single Delete keeps git's guard, because one careless press should not destroy
+   * work; the picking list is a deliberate, named, counted batch, so it carries the switch
+   * and says what it costs. Off is the default: the batch that keeps git's guard is the one
+   * whose refusals are named, row by row.
+   */
+  const [bulkForce, setBulkForce] = useState(false);
   /**
    * The one refusal git answered, in git's own words (`The branch 'x' is not fully merged`).
    *
@@ -324,6 +339,7 @@ export function BranchSidebar({
     setBulkMode(false);
     setBulkChecked(new Set());
     setBulkProgress(null);
+    setBulkForce(false);
     setBulkNotice(null);
     setBulkRefusal(null);
     treeSeedStampRef.current = null;
@@ -493,9 +509,15 @@ export function BranchSidebar({
    * The keys are names, and names move under the tree: a watcher's refresh, a fetch, or a
    * delete that already happened can take the ref away. Deriving the plan from the reads —
    * never from what was picked when — is what keeps the press deleting the refs that are
-   * there, and dropping the ones that are not. A tag is deleted with `force: true` exactly
-   * as the tag row's menu does (git has no "fully merged" test for a tag), and says so with
-   * the hint the row menu uses, so the status row names a tag as a tag.
+   * there, and dropping the ones that are not.
+   *
+   * **Local branches, remote branches and tags are one batch**, each with the command that
+   * actually removes it: `deleteBranch` for a local ref (with `force` from the strip's
+   * switch), `deleteRemoteBranch` for a remote-tracking row (`git push origin --delete
+   * feature`, the tracking ref under it), and `deleteBranch` with `force: true` for a tag,
+   * exactly as the tag row's menu does (git has no "fully merged" test for a tag). The remote
+   * rows go **last**: they are the network half, and the fast local deletes should be the
+   * first news the status row prints.
    */
   const bulkPlan = useMemo(() => {
     const items: BulkDeleteItem[] = [];
@@ -507,27 +529,42 @@ export function BranchSidebar({
       if (!bulkBranchSelectable(branch)) continue;
       items.push({
         key: bulkBranchKey(branch.name),
+        command: "deleteBranch",
         label: branch.name,
-        params: { branch: branch.name, force: false },
+        params: { branch: branch.name, force: bulkForce },
       });
     }
     for (const tag of tags.data ?? []) {
       if (!bulkChecked.has(bulkTagKey(tag.name))) continue;
       items.push({
         key: bulkTagKey(tag.name),
+        command: "deleteBranch",
         label: tag.name,
         params: { branch: tag.name, force: true },
         hint: { key: "git.op.deleteTag", params: { tag: tag.name } },
       });
     }
+    for (const row of remoteRows) {
+      const remote = branchRemoteName(row.info);
+      if (!bulkChecked.has(bulkRemoteKey(remote, row.name))) continue;
+      items.push({
+        key: bulkRemoteKey(remote, row.name),
+        command: "deleteRemoteBranch",
+        label: `${remote}/${row.name}`,
+        params: { remote, branch: row.name },
+      });
+    }
     return items;
-  }, [bulkChecked, branches.data, tags.data]);
+  }, [bulkChecked, bulkForce, branches.data, remoteRows, tags.data]);
 
   /** The way out of the picking list that is not the destructive press. */
   const leaveBulkDelete = () => {
     setBulkMode(false);
     setBulkChecked(new Set());
     setBulkProgress(null);
+    // The switch is stated per batch. A force left on is a batch that destroys unmerged work
+    // the next time the bin is pressed and the check mark is reached for.
+    setBulkForce(false);
   };
 
   /**
@@ -557,9 +594,9 @@ export function BranchSidebar({
     let refused = 0;
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index];
-      const operation = operations.report(describeGitOperation(t, "deleteBranch", item.params, item.hint));
+      const operation = operations.report(describeGitOperation(t, item.command, item.params, item.hint));
       try {
-        await gitCommand(at, "deleteBranch", item.params);
+        await gitCommand(at, item.command, item.params);
         deleted += 1;
       } catch (deleteError) {
         refused += 1;
@@ -580,6 +617,7 @@ export function BranchSidebar({
     setBulkMode(false);
     setBulkChecked(new Set());
     setBulkProgress(null);
+    setBulkForce(false);
     setBulkNotice(refused > 0
       ? t("git.bulkDeletePartial", { deleted, failed: refused })
       : t("git.bulkDeleteDone", { count: deleted }));
@@ -818,10 +856,16 @@ export function BranchSidebar({
       },
       {
         id: "delete",
-        label: t("git.branchDelete"),
+        // A remote row's Delete is the **remote's** delete. Its name in git's mouth is the short
+        // one, so the local command this menu used to run (`git branch -d feature`, asked of an
+        // `origin/feature` row) deleted a *local* branch of that name — a ref the reader was not
+        // looking at, and the remote branch they meant stayed where it was.
+        label: row.remote ? t("git.branchDeleteRemote") : t("git.branchDelete"),
         danger: true,
         disabled: current || Boolean(busy),
-        onSelect: () => void act("deleteBranch", { branch: row.name, force: false }),
+        onSelect: () => void (row.remote
+          ? act("deleteRemoteBranch", { remote: remoteName, branch: row.name })
+          : act("deleteBranch", { branch: row.name, force: false })),
       },
     ];
     if (row.holderPath && onOpenWorktree) {
@@ -997,6 +1041,28 @@ export function BranchSidebar({
             the reader must each press to learn the same thing. */}
       </div>
 
+      {/* The picking list's own strip: how many the check mark is about to delete, and the
+          switch for the batch git's own guard refuses (2026-08, by request). `git branch -d`
+          refuses a branch with a commit its upstream has never seen — the ordinary shape of a
+          finished feature branch — and a batch that only ever reports that refusal is a batch
+          that cannot do the work it was opened for. The count leads, because it is the number
+          the press is about. */}
+      {bulkMode ? (
+        <div className="git-bulk-strip">
+          <span className="git-bulk-count">{t("git.bulkDeletePicked", { count: bulkPlan.length })}</span>
+          <label className="git-check-row git-bulk-force">
+            <GitCheckbox
+              label={t("git.bulkDeleteForce")}
+              title={t("git.bulkDeleteForceTitle")}
+              checked={bulkForce}
+              disabled={bulkRunning}
+              onChange={(checked) => setBulkForce(checked)}
+            />
+            <span>{t("git.bulkDeleteForce")}</span>
+          </label>
+        </div>
+      ) : null}
+
       {branches.error ? <GitState kind="error" text={branches.error.message} onRetry={branches.reload} /> : null}
       {/* A read that has been sitting for `GIT_SLOW_READ_MS` is a connection queue, not a
           disk: say so, and give the reader the move (the deadline ends it with a retry). */}
@@ -1048,6 +1114,7 @@ export function BranchSidebar({
                 bulkChecked={bulkChecked.has(bulkBranchKey(item.row.name))}
                 bulkSelectable={bulkBranchSelectable((item.row as GitBranchRow).info)}
                 bulkSkipTitle={bulkSkipTitle((item.row as GitBranchRow).info)}
+                bulkPickLabel={item.row.name}
                 onToggleBulk={(checked) => toggleBulk(bulkBranchKey(item.row.name), checked)}
                 onOpen={() => onSelect(identity(item.row as GitBranchRow, (item.row as GitBranchRow).info.fullRef))}
                 onFavorite={() => toggleFavorite("local", item.row.name)}
@@ -1082,13 +1149,16 @@ export function BranchSidebar({
                 favorite={isFavorite("remote", item.row.name)}
                 busy={Boolean(busy) || bulkRunning}
                 worktreePaths={worktreePaths}
-                // Never in the picking list: the row's name in git's mouth is the short one, so a
-                // bulk `git branch -d` asked of `origin/feature` would delete a *local* branch of
-                // that name, and the network delete is too destructive to hide in a multi-select.
+                // A remote row is in the batch, and its box deletes the branch **on the
+                // remote** (`deleteRemoteBranch`, the pair the row's own ref names). Not the
+                // local `deleteBranch` of the short name, which is what the row's menu used to
+                // ask and what would have deleted a local branch the reader never picked.
                 bulkMode={bulkMode}
-                bulkChecked={false}
-                bulkSelectable={false}
-                bulkSkipTitle={t("git.bulkDeleteSkipRemote")}
+                bulkChecked={bulkChecked.has(bulkRemoteKey(branchRemoteName((item.row as GitBranchRow).info), item.row.name))}
+                bulkSelectable
+                bulkSkipTitle=""
+                bulkPickLabel={`${branchRemoteName((item.row as GitBranchRow).info)}/${item.row.name}`}
+                onToggleBulk={(checked) => toggleBulk(bulkRemoteKey(branchRemoteName((item.row as GitBranchRow).info), item.row.name), checked)}
                 onOpen={() => onSelect(identity(item.row as GitBranchRow, (item.row as GitBranchRow).info.fullRef))}
                 onFavorite={() => toggleFavorite("remote", item.row.name)}
                 onMenu={(anchor, point) => open(anchor, branchMenu(item.row as GitBranchRow, anchor), point)}
@@ -1269,6 +1339,7 @@ function BranchRowView({
   bulkChecked,
   bulkSelectable,
   bulkSkipTitle,
+  bulkPickLabel,
   onToggleBulk,
   onOpen,
   onFavorite,
@@ -1294,6 +1365,8 @@ function BranchRowView({
   bulkSelectable: boolean;
   /** Why the box cannot answer, in the reader's words; empty when it can. */
   bulkSkipTitle: string;
+  /** The name the box speaks: a remote row names the pair (`origin/feature`), a local row its own. */
+  bulkPickLabel: string;
   onToggleBulk?: (checked: boolean) => void;
   onOpen: () => void;
   onFavorite: () => void;
@@ -1341,10 +1414,10 @@ function BranchRowView({
       {bulkMode ? (
         <span className="git-bulk-check">
           <GitCheckbox
-            label={bulkSelectable ? t("git.bulkDeletePick", { name: row.name }) : bulkSkipTitle}
+            label={bulkSelectable ? t("git.bulkDeletePick", { name: bulkPickLabel }) : bulkSkipTitle}
             checked={bulkChecked}
             disabled={!bulkSelectable || busy}
-            title={bulkSelectable ? t("git.bulkDeletePick", { name: row.name }) : bulkSkipTitle}
+            title={bulkSelectable ? t("git.bulkDeletePick", { name: bulkPickLabel }) : bulkSkipTitle}
             onChange={(checked) => {
               if (!bulkSelectable) return;
               onToggleBulk?.(checked);

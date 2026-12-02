@@ -104,8 +104,19 @@ const SLOW_GIT_READS = new Set(["getGraphData", "loadMoreLog", "getLog", "getDif
 /** The commands that reach the remote: `git fetch`, in its two shapes. */
 const NETWORK_GIT_READS = new Set(["fetchAll", "fetchBranch"]);
 
+/**
+ * The mutations that reach the network, and so get the fetch's patience.
+ *
+ * A `git push --delete` is a round trip to the remote: an ssh handshake and a ref update, on
+ * a machine that may be far away. The 20 000 ms a local ref write gets is shorter than a
+ * cold ssh connection to some hosts, and a batch that deletes ten remote branches is ten
+ * round trips — a deadline that fires mid-batch leaves the reader with a partial delete and
+ * a timeout for an answer.
+ */
+const NETWORK_GIT_MUTATIONS = new Set(["deleteRemoteBranch"]);
+
 export function defaultGitCommandDeadlineMs(command: string): number {
-  if (NETWORK_GIT_READS.has(command)) return GIT_FETCH_DEADLINE_MS;
+  if (NETWORK_GIT_READS.has(command) || NETWORK_GIT_MUTATIONS.has(command)) return GIT_FETCH_DEADLINE_MS;
 
   // The commit list's first page is `getGraphData` (components/git/log/LogPanel.tsx), not
   // `getLog`; naming only the latter would leave the panel's own longest read on the

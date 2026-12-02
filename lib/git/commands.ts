@@ -37,6 +37,7 @@ const MUTATION_SCOPES: Record<string, "all" | "branches" | "status" | "mergeStat
   createBranch: "branches",
   createBranchFromCommit: "branches",
   deleteBranch: "branches",
+  deleteRemoteBranch: "branches",
   renameBranch: "branches",
   mergeBranch: "all",
   mergeBranchForAgent: "all",
@@ -489,6 +490,23 @@ const COMMANDS: Record<string, CommandHandler> = {
     await context.git.deleteBranch(name, optionalBoolean(params, "force"));
     const remote = optionalString(params, "remote");
     if (remote) await context.git.deleteRemoteBranch(`${remote}/${name}`);
+    return null;
+  },
+  async deleteRemoteBranch(params, context) {
+    /**
+     * One remote branch, and **only** the remote branch.
+     *
+     * `deleteBranch`'s optional `remote` field deletes the local ref *and* its remote, which
+     * is the right thing for a local row and the wrong thing for a remote-tracking one: the
+     * remote row's name in git's mouth is the **short** name (`remote-rows.ts`), so asking
+     * that pair for `origin/feature` runs `git branch -d feature` first and deletes a local
+     * branch the reader never picked. This command takes the pair and touches the remote
+     * half alone: `git push <remote> --delete <branch>`, then the tracking ref under it.
+     */
+    const remote = optionalString(params, "remote") ?? "origin";
+    assertRefName(remote, "remote");
+    const branch = refName(params, "branch");
+    await context.git.deleteRemoteBranch(`${remote}/${branch}`);
     return null;
   },
   async renameBranch(params, context) {

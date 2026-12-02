@@ -115,8 +115,8 @@ test("the picked rows grow a checkbox **before** the branch icon", () => {
   assert.ok(check > 0 && mark > check, `the box precedes the branch icon (box ${check}, mark ${mark})`);
   assert.match(rowView, /\{bulkMode \? \(\n\s*<span className="git-bulk-check">\n\s*<GitCheckbox/,
     "the box is the picking list's, not always there");
-  assert.match(rowView, /label=\{bulkSelectable \? t\("git\.bulkDeletePick", \{ name: row\.name \}\) : bulkSkipTitle\}/,
-    "the box names the branch it picks, and names the reason when it cannot be picked");
+  assert.match(rowView, /label=\{bulkSelectable \? t\("git\.bulkDeletePick", \{ name: bulkPickLabel \}\) : bulkSkipTitle\}/,
+    "the box names the ref it picks, and names the reason when it cannot be picked");
 
   // A row in the list is a box, not the log's filter: a press that also moved the log under
   // the reader's hand is two news at once.
@@ -148,16 +148,74 @@ test("the rows git cannot delete are not in the list", () => {
     "and each refusal has its own sentence, in the box's tip");
   assert.match(rowView, /disabled=\{!bulkSelectable \|\| busy\}/, "the box that cannot answer is disabled");
   assert.match(ruleBody(".git-branch-row.is-bulk.is-unselectable"), /opacity: 0\.6;/, "and reads as not offered");
+});
 
-  // The remote-tracking rows are not in the bulk list at all. Their name in git's mouth is the
-  // short one (`remote-rows.ts`), so a batch of `git branch -d` asked of `origin/feature`
-  // deletes a **local** branch of that name, and a network delete is far too destructive to
-  // hide inside a multi-select. The row's own menu is where a remote is deleted.
+test("local branches, remote branches and tags are **one** batch", async () => {
+  // Asked for in those words. One press, and each row carries the command that actually
+  // removes it: `deleteBranch` for a local ref, `deleteRemoteBranch` for a remote-tracking
+  // row, `deleteBranch` with force for a tag.
+  const plan = slice(sidebar, "const bulkPlan = useMemo(() => {", "const leaveBulkDelete", "the plan");
+  assert.match(plan, /command: "deleteBranch",/, "the local half");
+  assert.match(plan, /for \(const row of remoteRows\) \{[\s\S]*command: "deleteRemoteBranch",[\s\S]*params: \{ remote, branch: row\.name \}/,
+    "the remote half, by the pair the row's own ref names");
+  assert.match(plan, /const remote = branchRemoteName\(row\.info\);/, "the remote comes from the ref, never assumed");
+  assert.ok(
+    plan.indexOf('command: "deleteBranch"') < plan.indexOf('command: "deleteRemoteBranch"'),
+    "the network rows go last, so the fast local deletes are the first news the status row prints",
+  );
+  assert.match(bulkRun, /await gitCommand\(at, item\.command, item\.params\);/, "the loop runs each row's own command");
+
+  // The remote row's box speaks the pair, not the short name a reader cannot match to a remote.
   const remoteSection = slice(sidebar, 'favorite={isFavorite("remote", item.row.name)}', "onOpen=", "the remote rows");
-  assert.match(remoteSection, /bulkSelectable=\{false\}/, "a remote row's box never answers");
-  assert.match(remoteSection, /bulkSkipTitle=\{t\("git\.bulkDeleteSkipRemote"\)\}/,
-    "and the box that cannot answer names the reason, so it is not an unlabelled dead control");
-  assert.match(sidebar, /if \(branch\.isRemote\) continue;/, "and the plan never takes a remote ref");
+  assert.match(remoteSection, /bulkSelectable/, "a remote row is in the picking list");
+  assert.doesNotMatch(remoteSection, /bulkSelectable=\{false\}/, "and no longer a box that answers nothing");
+  assert.match(remoteSection, /bulkPickLabel=\{`\$\{branchRemoteName\(\(item\.row as GitBranchRow\)\.info\)\}\/\$\{item\.row\.name\}`\}/,
+    "its box names `origin/feature`");
+  assert.match(rowView, /t\("git\.bulkDeletePick", \{ name: bulkPickLabel \}\)/, "the row speaks the label it is given");
+
+  // The server half: a command of its own, scoped, worded, and patient with the network.
+  const server = await read("lib/git/commands.ts");
+  assert.match(server, /deleteRemoteBranch: "branches",/, "it is a mutation with a refresh scope");
+  assert.match(server, /async deleteRemoteBranch\(params, context\) \{[\s\S]*await context\.git\.deleteRemoteBranch\(`\$\{remote\}\/\$\{branch\}`\);/,
+    "it deletes the remote half alone — no local `git branch -d` of the short name");
+  assert.match(server, /assertRefName\(remote, "remote"\);/, "and the remote name is validated, so no option is smuggled");
+  const labels = await read("lib/git/operation-labels.ts");
+  assert.match(labels, /deleteRemoteBranch: \{\s*key: "git\.op\.deleteRemoteBranch",/, "it names itself for the status row");
+  const api = await read("components/git/git-api.ts");
+  assert.match(api, /const NETWORK_GIT_MUTATIONS = new Set\(\["deleteRemoteBranch"\]\);/, "a push gets the fetch's patience, not a 20s local-ref deadline");
+
+  // The row menu's own Delete is fixed by the same command: asked of an `origin/topic` row it
+  // used to run `git branch -d topic` and destroy a local branch the reader was not looking at.
+  const menu = slice(sidebar, "const branchMenu = (row: GitBranchRow", "const tagMenu", "the branch menu");
+  assert.match(menu, /label: row\.remote \? t\("git\.branchDeleteRemote"\) : t\("git\.branchDelete"\)/,
+    "a remote row's menu says which one it deletes");
+  assert.match(menu, /act\("deleteRemoteBranch", \{ remote: remoteName, branch: row\.name \}\)/,
+    "and runs the remote command");
+});
+
+test("the batch states its force switch, per batch", () => {
+  // git's `-d` refuses a branch with a commit its upstream has never seen, which is the
+  // ordinary shape of a finished feature branch. The single-press row menu keeps the guard;
+  // the picking list is a named, counted, deliberate batch, so it carries the switch — and
+  // states it every time, because a force left on is the next batch destroying work.
+  assert.match(sidebar, /const \[bulkForce, setBulkForce\] = useState\(false\);/, "off by default");
+  const plan = slice(sidebar, "const bulkPlan = useMemo(() => {", "const leaveBulkDelete", "the plan");
+  assert.match(plan, /params: \{ branch: branch\.name, force: bulkForce \}/, "the switch is the local delete's flag");
+  assert.match(plan, /params: \{ branch: tag\.name, force: true \}/, "a tag is forced as the tag menu forces it");
+
+  const strip = slice(sidebar, '{bulkMode ? (\n        <div className="git-bulk-strip">', "{branches.error", "the picking list's strip");
+  assert.match(strip, /t\("git\.bulkDeletePicked", \{ count: bulkPlan\.length \}\)/, "the count the check mark is about");
+  assert.match(strip, /label=\{t\("git\.bulkDeleteForce"\)\}[\s\S]*checked=\{bulkForce\}/, "and the switch itself");
+  assert.match(strip, /title=\{t\("git\.bulkDeleteForceTitle"\)\}/, "with the sentence naming what it costs");
+
+  for (const [label, source] of [["leaving", sidebar.slice(sidebar.indexOf("const leaveBulkDelete"), sidebar.indexOf("const leaveBulkDelete") + 400)], ["the finished batch", bulkRun]]) {
+    assert.match(source, /setBulkForce\(false\);/, `the switch is stated per batch (${label})`);
+  }
+  const reset = slice(sidebar, "setFilter(\"\");", "treeSeedStampRef.current = null;", "the switch reset");
+  assert.match(reset, /setBulkForce\(false\);/, "and a repository switch states it again");
+
+  assert.match(ruleBody(".git-bulk-strip"), /flex-wrap: wrap;/, "a long translation wraps under the count");
+  assert.match(ruleBody(".git-bulk-count"), /color: var\(--accent\);/, "the number is the line's one accented thing");
 });
 
 test("the plan is the picked keys against the current answers", () => {
@@ -166,6 +224,8 @@ test("the plan is the picked keys against the current answers", () => {
     "only the picked rows");
   assert.match(plan, /if \(!bulkBranchSelectable\(branch\)\) continue;/,
     "only the deletable ones, re-tested against the read (a key whose ref is gone is dropped, never deleted)");
+  assert.doesNotMatch(sidebar, /git\.bulkDeleteSkipRemote/,
+    "the remote rows' \"not deletable\" words went with the rule they explained");
   assert.match(plan, /params: \{ branch: tag\.name, force: true \},\n\s*hint: \{ key: "git\.op\.deleteTag", params: \{ tag: tag\.name \} \}/,
     "a tag is deleted the way the tag menu deletes it, and the status row names it as a tag");
 });
@@ -173,8 +233,8 @@ test("the plan is the picked keys against the current answers", () => {
 test("the bottom status row carries the whole batch", () => {
   // 1. Each branch names itself through the panel's operation host — the one funnel the
   // panel's rule allows, with the words from the operation table, never the plate's label.
-  assert.match(bulkRun, /const operation = operations\.report\(describeGitOperation\(t, "deleteBranch", item\.params, item\.hint\)\);/,
-    "the running words come from the table, before the request");
+  assert.match(bulkRun, /const operation = operations\.report\(describeGitOperation\(t, item\.command, item\.params, item\.hint\)\);/,
+    "the running words come from the table, before the request, for whichever command the row carries");
   assert.match(bulkRun, /\} finally \{\n\s*operations\.settle\(operation\);\n\s*\}/,
     "and are settled in the `finally`: git's own words about a refusal end the row too");
   assert.match(sidebar, /import \{ describeGitOperation \} from "@\/lib\/git\/operation-labels";/,
@@ -210,7 +270,7 @@ test("the batch is sequential, and one refresh for the whole batch", () => {
   assert.doesNotMatch(loop, /refreshAll\(\)/, "no re-read per branch: five deletes are one changed tree");
   assert.match(bulkRun, /await gitCommand\(at, "refreshGitState"\)\.catch\(\(\) => null\);\n\s*refreshAll\(\);\n\s*onChanged\(\);/,
     "one refresh, in the same shape as a single press's");
-  assert.match(bulkRun, /const at = target;[\s\S]*await gitCommand\(at, "deleteBranch", item\.params\)/,
+  assert.match(bulkRun, /const at = target;[\s\S]*await gitCommand\(at, item\.command, item\.params\)/,
     "the target is taken at the press, so a repository switch mid-batch cannot point the rest at another repository");
 
   // A refusal is counted in the status row **and** named in the tree, in git's own words:
@@ -242,7 +302,11 @@ test("the words are written in all three languages, with the same holes", () => 
     "git.bulkDeletePick",
     "git.bulkDeleteSkipCurrent",
     "git.bulkDeleteSkipWorktree",
-    "git.bulkDeleteSkipRemote",
+    "git.bulkDeletePicked",
+    "git.bulkDeleteForce",
+    "git.bulkDeleteForceTitle",
+    "git.branchDeleteRemote",
+    "git.op.deleteRemoteBranch",
   ];
   const holes = (value) => [...value.matchAll(/\{([\w.-]+)\}/g)].map((match) => match[1]).sort().join(",");
   for (const key of keys) {
@@ -258,8 +322,8 @@ test("the words are written in all three languages, with the same holes", () => 
 });
 
 test("the box is a target on a finger, like the row's other presses", () => {
-  assert.match(css, /@media \(pointer: coarse\)[\s\S]*?\.git-panel \.git-bulk-check \.git-checkbox \{\s*width: 20px;\s*height: 20px;\s*\}/,
-    "20px on a phone, so a tap beside the box does not move the row's selection by accident");
+  assert.match(css, /@media \(pointer: coarse\)[\s\S]*?\.git-panel \.git-bulk-check \.git-checkbox,[\s\S]{0,80}\{\s*width: 20px;\s*height: 20px;\s*\}/,
+    "20px on a phone, in the list's rows and on the strip's switch, so a tap beside the box does not move the row's selection by accident");
   assert.match(ruleBody(".git-checkbox:disabled"), /cursor: default;/, "a box that answers nothing says so");
   assert.match(gitUi, /disabled\?: boolean;/, "the box takes the state (the checkbox had no disabled face before)");
 });
