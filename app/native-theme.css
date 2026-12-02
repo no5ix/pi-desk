@@ -18634,9 +18634,14 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 /* The ahead/behind pair is news, not a caption: it is the row's own answer to "can I
    push?", so it wears the panel's green like `.git-file-additions` and the status dots,
    not the muted ink of a label — at `--text-muted` the `↑1↓2` read as part of the branch
-   name and a branch that is ahead of its upstream looked settled. */
+   name and a branch that is ahead of its upstream looked settled.
+   It is also pulled off the trailing cluster: the name is the row's flexible part, so
+   `margin-inline-end` is the only thing that moves the pair left, and at the row's own 5px
+   gap it sat against the star's and the menu button's reserved box, touching the panel's
+   right edge and reading as part of the controls rather than the branch. */
 .git-branch-track {
   flex: 0 0 auto;
+  margin-inline-end: 6px;
   color: var(--success);
   font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
