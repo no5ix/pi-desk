@@ -4933,3 +4933,283 @@ Base: `ce2c0deedb87e269bd84392389208e6c2c50b290` on `wt/optmz2-pi-sdk-rt-indepen
   settles (seconds); the graceful-shutdown and replacement paths clear them immediately.
 - The 404 branch of `loadSession` stays silent (existing design), and `/api/agent/[id]/lease`
   answers no `renewed` field (the stream-reopen trigger relies on other paths).
+
+# Runtime memory: the 4 GB process, the report, and the bounds that were missing
+
+Branch `wt/big-runtime-memory`. The report this work starts from is a `pi-desk-runtime` at ~4 GB
+resident after ~32 hours, with no way to ask the process what it was holding.
+
+## Root cause, stated as the code states it
+
+`AgentSessionWrapper.onDestroy()` kept **one** callback (`onDestroyCallback`). Two callers needed it:
+
+- `registerRpcWrapper` (`lib/rpc-manager.ts`), whose hook removes the wrapper from
+  `globalThis.__piSessions` when it closes;
+- `RuntimeHost.watch()` (`runtime/host.ts`), whose hook unsubscribes the runtime's internal event feed.
+
+The host registers from the registration listener, a moment after the wrapper is created, so in the
+runtime process **the host's hook replaced the registry's**. Every session the process ever opened
+stayed in the registry after it closed: dead, unreferenced by any page, holding its parsed
+transcript, its extensions, its widget lines and its MCP host reference, for the whole life of the
+process. Both memory valves looked away, each correctly by its own rule: the idle byte cap refuses a
+wrapper that is not alive, and the idle timer is disarmed at destroy. The web process could not
+intervene - the sessions are not in its process, and its valve measures its own heap.
+
+Fix: `onDestroy` is a list, `fireDestroyCallbacks()` runs it in registration order with each hook
+isolated from the others' failures, and `reapDestroyedRpcSessions()` is the second line - a sweep
+that recognises a disposed wrapper by the wrapper itself (`disposeSettledAt`), needs no hook to have
+fired, is safe at any time, and runs on the sampler's beat. It reaps *disposed* wrappers and never
+*closing* ones: a closing wrapper still owns its session, its extensions may be appending to the
+JSONL, and a replacement that opens the file mid-append branches away from that tail.
+
+## The bounds that existed only in the constant names
+
+- **Replay** had a count and a byte budget, and neither bounds **one event**: the trim loop stopped
+  at the last frame, so a single 40 MB tool result was "the window" - the byte budget was
+  under-counted by the same size. Added `RUNTIME_REPLAY_MAX_FRAME_BYTES` (2 MB,
+  `PI_RUNTIME_REPLAY_MAX_FRAME_MB`), the strict trim (allowed to empty the window), the
+  `unretained` / `unretainedBytes` counters, and gap accounting for an event the ceiling refused:
+  delivery and retention are separate decisions, and a client behind a refused event is told there
+  is a gap instead of being told it is current.
+- **Idempotency** bounded keys (500) and time, and each value is a complete `wireSafe` answer: a
+  `session.command` snapshot carries the composer queue, and the composer queue carries base64
+  images. Added `maxBytes`, `maxValueBytes`, `maxKeys`, eviction oldest-first, an answer over the
+  value bound returned and not cached, and expiry on the sampler's beat - a cache that pruned itself
+  only when a *new* key arrived kept every answer of a busy hour in a process that had gone quiet.
+- **The idle valve had no clock in the process that owns the sessions.** It ran on session events,
+  and the periodic valve the web process used to own was left with no caller in the split. Added
+  `PI_RUNTIME_IDLE_SWEEP_MS` (5 minutes) on the runtime's own beat, and an opt-in heap-pressure
+  policy (`PI_RUNTIME_HEAP_PRESSURE_MB`, off by default, acts on the heap and never on RSS, with a
+  recovery mark, a grace, and a bounded number of releases per sweep).
+- **Retention was a boolean.** Every clause of the predicate now has a code (`IdleRetentionReason`)
+  that the report counts (`sessions.retainedBy`) and each session row carries. One case was invisible
+  *and* unbounded: a session whose transcript file was deleted behind it made `statSync` throw, the
+  candidate was `null`, and the parsed transcript was kept forever - now a candidate at 0 bytes under
+  `session_file_gone`.
+
+## The estimator, and the two bugs the tests found
+
+`lib/byte-estimate.ts` measures a payload without allocating a copy of it (no `JSON.stringify` on
+the publish hot path), UTF-8-aware, V8-aware, cycle-safe, with a node budget. Writing its tests
+found two real defects in the first version, both recorded in `lib/byte-estimate.test.mjs`:
+
+- the long-string branch scaled the **window's own length ratio**, which squares the input: a 40 MB
+  string was answered as **859 GB**. Every large frame went over the replay ceiling and every large
+  answer out of the idempotency cache - the limits were fiction.
+- the node-budget scaling multiplied **container charges that were already complete** (a 500 000-slot
+  array's slot count is a fact the moment the array is visited), answering 120 MB for a 20 MB payload.
+
+The rule that came out of it: a value's cost is **linear in the value**, and only the sampled part of
+an unfinished walk is allowed to scale. Measured after the fix: 22 MB answered for a 20 MB array of
+small objects, 8.8 MB for 8 MB of strings, 40 MB of ASCII answered as 80 MB (the deliberate
+two-byte charge above the sampling window).
+
+## The report, and what it refuses to do
+
+`runtime.memory` (`npm run runtime:memory`, and `npm run runtime:status -- --json`) is answered by
+the runtime over its own authenticated socket. RSS / heap / external, the largest categories, the
+sessions with the reason each is loaded, the resources, the replay and cache bounds with what they
+did, the valve's record, the limits with the environment resolved, and the trend from a bounded ring
+of samples the process took on its own beat (60 s, 480 deep, counters only).
+
+It never reads a transcript: sessions are described by ids, cwds, counters and one `stat`. The rows
+are capped and the report says how many it covered. A diagnostic that walks the entries is a
+diagnostic that becomes the largest allocation in the process being diagnosed. **No maximum RSS is
+promised**: RSS carries allocator pages and native memory that no session release hands back, and the
+bounds are retention bounds. `runtime/runtime-memory.test.mjs` asserts the shape, the authentication,
+the limits' agreement with the process's own configuration, the sample ring, and the absence of
+conversation content.
+
+## Defects the audits found and this branch fixes
+
+- The heartbeat beat wrote the endpoint record **before** it checked who owned it, so the losing
+  process made itself the record's owner and its own retire path removed the **winner's** record and
+  unlinked the **winner's live socket**: one healthy runtime unaddressable, every client reading "no
+  endpoint record", until the winner's next beat. Look, then write; and a retiring orphan passes
+  `endpoint: "keep"`.
+- `session.release` answered `released = !wrapper.hasEventListeners()`, and in the runtime process
+  that is always true (the host's feed is `{internal:true}`). A release from the second web process
+  armed the idle timer on a conversation the first one was streaming - the desktop shell plus a dev
+  server on one checkout. The runtime now keeps its own lease clock, renewed by each page's beat, and
+  arms the idle timer only once it has gone quiet.
+- `interrupted` grew with the process's age and is serialized by the status poll and the debug
+  snapshot. The newest 200 are carried and `interruptedTruncated` names the rest.
+- A released session's gated event queue kept the raw SDK events it had queued; the queue is cleared
+  with the subscription.
+- `PI_RUNTIME_PORT_MIN` / `PI_RUNTIME_PORT_MAX` / `PI_RUNTIME_NO_REEXEC` were documented, read by
+  nothing, and set by one test as a leftover. The doc names them as fictions and the test stops
+  pretending.
+
+## Focused suites
+
+`lib/byte-estimate.test.mjs` (9), `lib/runtime-memory-settings.test.mjs` (8),
+`runtime/events.test.mjs` (14, six of them the ceiling and the gap accounting),
+`lib/idle-session-cap.test.mjs` (14, the reason codes, the pressure selection, the destroy-hook list
+and the reaper), `runtime/runtime-memory.test.mjs` (4, real processes), plus
+`scripts/release-workflows.test.mjs` (the test-coverage enumeration now counts `runtime/`, which is
+where the runtime's suites live).
+
+## Not verified in this pass
+
+- No 32-hour soak. The trend ring is what makes that measurement possible; the numbers it will
+  report on a real machine are not written here.
+- The registry drain is proven at the wrapper and registry level (the hooks, the reaper, the reason
+  codes), not by a 32-hour process.
+- No E2E browser run, no full suite: focused suites only, with CI as the whole-tree gate.
+
+## Residuals (carried, not fixed here)
+
+- **A read of a big transcript parses the whole transcript.** `session.view` and `session.manager` go
+  through a live wrapper, so a 50 MB read costs the runtime a parsed 50 MB, released by the viewer
+  timer, the idle timeout or the byte cap. It is the largest per-session cost in the process, and it
+  is now visible in the report (`bytes`, `viewer: true`). The clean shape is a read that never
+  cold-starts a wrapper.
+- **MCP children are released best-effort.** `disposeMcpHost()` is bookkeeping and the stop races
+  every session shutdown against a deadline. A child that ignores the shutdown outlives the runtime,
+  visible as `resources.mcpProcesses` staying above zero.
+- **The endpoint and supervisor records are edited read-modify-write without a lock**
+  (`lockPathFor()` exists and has no caller); concurrent launchers interleave in `supervisor.json`,
+  whose fields are reporting only. Boot's duplicate check is a probe-then-spawn race that the socket
+  bind and the post-publish name-check resolve.
+- Composer queues (`__piComposerQueues`) hold prompt text and base64 images per session id and
+  outlive a wrapper on purpose. They are counted (`queuedComposer`, `queued_composer`), not bounded
+  beyond the queue's own limits.
+
+# Runtime memory: the 4 GB process, the report, and the bounds that were names
+
+Branch `wt/big-runtime-memory`, base `69b3d276`. The starting fact is a `pi-desk-runtime` at ~4 GB
+resident after ~32 hours, with no way to ask the process what it was holding, and a set of limits
+whose names were in the code and whose enforcement was not.
+
+## The root cause, in the code
+
+`AgentSessionWrapper.onDestroy()` kept **one** callback. `registerRpcWrapper` used it to delete the
+wrapper from `globalThis.__piSessions` when the wrapper closed; `RuntimeHost.watch()` registered its
+own release (the internal event-feed unsubscribe) a moment later, from the registration listener, and
+in the runtime process **overwrote** the registry's hook. Every session the runtime ever opened
+stayed in the registry after it closed: not alive, referenced by no page, holding its parsed
+transcript, its extensions, its widget lines and its MCP host reference, for the life of the process.
+Both memory valves looked away, each correctly by its own rule - the idle byte cap refuses a wrapper
+that is not alive, the idle timer is disarmed at destroy. The web process could not act: the sessions
+are not in its process and its valve (`lib/server-memory.ts`) measures its own heap.
+
+`onDestroy` is a list now (`onDestroyCallbacks`, run by `fireDestroyCallbacks()` in registration
+order, each hook isolated from the others' failures). `reapDestroyedRpcSessions()` is the second line:
+it recognises a **disposed** wrapper by the wrapper (`disposeSettledAt`, set when the SDK session
+finishes disposing), needs no hook to have fired, is safe at any moment, and runs on the sampler's
+beat. It never touches a *closing* wrapper - that one still owns its session, its extensions may be
+appending to the JSONL, and a replacement that opens the file mid-append branches away from that tail.
+`lib/idle-session-cap.test.mjs` pins the list, the reaper, and the disposed/closing difference.
+
+## The limits that were names
+
+- **Replay** had a count and a byte budget, and neither bounds one event: the trim loop stopped at the
+  last frame, so a single 40 MB tool result *was* the window. Added `RUNTIME_REPLAY_MAX_FRAME_BYTES`
+  (2 MB, `PI_RUNTIME_REPLAY_MAX_FRAME_MB`, clamped into the window's own budget), a strict trim (the
+  window is allowed to empty), `unretained` / `unretainedBytes` counters, and gap accounting for an
+  event the ceiling refused: **delivery and retention are separate decisions** - a connected subscriber
+  is never starved, and a client whose cursor is behind a refused event is told there is a gap instead
+  of being told it is current.
+- **Idempotency** was bounded in keys (500) and time. Each value is a complete `wireSafe` answer, and a
+  `session.command` answer carries the composer queue, which carries base64 images. Added `maxBytes`,
+  `maxValueBytes`, oldest-first eviction, an answer over the value bound returned and **not** cached,
+  and expiry on the beat - a cache that pruned itself only when a *new* key arrived kept every answer
+  of a busy hour in a process that had gone quiet.
+- **The idle valve had no clock in the process that owns the sessions.** It ran on session events, and
+  the periodic valve the web process used to own was left with no caller in the split. Added
+  `PI_RUNTIME_IDLE_SWEEP_MS` (5 minutes) on the runtime's own beat, plus an opt-in heap-pressure policy
+  (`PI_RUNTIME_HEAP_PRESSURE_MB`, **off**, heap and never RSS, idle sessions only, oldest first,
+  recovery mark below the trigger, bounded per sweep).
+- **Retention was a boolean.** Every clause of the predicate has a code now (`IdleRetentionReason`:
+  `running`, `browser_listener`, `pending_extension_request`, `active_custom_ui`, `queued_composer`,
+  `grace`, `no_session_file`, `session_file_gone`, `active_liveness_provider`, `forced_shutdown`,
+  `not_alive`, `eligible`); `status.sessions.retainedBy` counts them and each report row carries one.
+  One case was invisible **and** unbounded: a transcript deleted behind a live session made `statSync`
+  throw, the candidate became `null`, and the parsed transcript was kept forever - now a candidate at
+  0 bytes under its own code.
+
+## The estimator, and the two bugs its tests found
+
+`lib/byte-estimate.ts` measures a payload **without allocating a copy of it** (no `JSON.stringify` on
+the publish hot path), UTF-8-aware, V8-aware, cycle-safe, node-budgeted. Its tests found two defects in
+the first version, and both stay pinned:
+
+- the long-string branch scaled the **sampling window's own length ratio**, which squares the input: a
+  40 MB string was answered as **859 GB** - every large frame over the replay ceiling, every large
+  answer out of the idempotency cache, so the limits were fiction;
+- the node-budget scaling multiplied **container charges that were already complete** (a 500 000-slot
+  array's slot count is a fact the moment the array is visited): 120 MB answered for a 20 MB payload.
+
+The rule that came out: a value's cost is **linear in the value**, and only an unfinished walk is
+allowed to scale. Measured after the fix: 22 MB for a 20 MB array of small objects; 8.8 MB for 8 MB of
+strings; 40 MB of ASCII as 80 MB (the deliberate two-byte charge above the sampling window).
+
+## The report, and what it refuses to do
+
+`runtime.memory` (`npm run runtime:memory`, and inside `npm run runtime:status -- --json`) is answered
+by the runtime over its own authenticated socket - local by construction, token in the record, socket
+0600, no route. RSS / heap / external; the largest categories; the sessions with the reason each is
+loaded; the resources; the replay and cache bounds **with what they did**; the valve's record; the
+limits with the environment resolved; the trend from a bounded ring of samples (60 s, 480 deep,
+counters only, boot sample included).
+
+It never reads a transcript: sessions are ids, cwds, counters, and one `stat` of the session file - the
+byte proxy the idle cap already spends. Rows are capped and the report says how many it covered.
+`runtime/runtime-memory.test.mjs` asserts the shape, the authentication, the limits' agreement with the
+process's own configuration, and the absence of conversation content. **No maximum RSS is promised**:
+RSS carries allocator pages and native memory that no session release hands back; the bounds are
+retention bounds, and `--max-old-space-size` belongs to `bin/server-flags.js`.
+
+## Measured, live (a demo runtime, isolated state dir, TCP)
+
+`npm run runtime:memory` at boot, 2 s of uptime, no sessions:
+
+```
+rss 288 MB · heap 49.3 MB of 116 MB (42%) · external 16.2 MB · arrayBuffers 213 KB
+sessions 0 loaded / 0 running / 0 idle / 0 releasable
+replay   0 events, 0 B of 24.0 MB; one event's ceiling is 2.00 MB
+idem     0 keys of 500, 0 B of 16.0 MB
+valve    timeout 10m, cap 64.0 MB, sweep 5m; heap pressure off (PI_RUNTIME_HEAP_PRESSURE_MB)
+trend    1 sample, every 1m
+```
+
+A 288 MB resident set over a 49 MB heap at boot is exactly what the report is for: the footer says in
+one sentence why that is not a session leak. **No 32-hour soak was run** - the ring is what makes that
+measurement possible, and the numbers it will produce on a real machine are not written here.
+
+## Focused suites (all passing)
+
+`lib/byte-estimate.test.mjs`, `lib/runtime-memory-settings.test.mjs`, `runtime/events.test.mjs` (the
+ceiling, byte-window, gap accounting), `runtime/replay-pressure.test.mjs` (20 000 and 200 000 frames:
+bytes, count, `published == retained + trimmed + refused`, live delivery vs retention, gap at a cursor
+behind a refused event and none in front of it), `runtime/runtime-idempotency.test.mjs` (the cache in a
+real host: keys bounded and overflow counted, retry answered with the first answer, unkeyed adds no
+entry, expiry on a clock, limits in the report == limits applied), `runtime/runtime-memory.test.mjs`
+(a real runtime over its socket), `lib/idle-session-cap.test.mjs` (pressure selection, every retention
+reason, the destroy-hook list, the reaper), `lib/debug-snapshot.test.mjs`,
+`lib/server-memory.test.mjs`, `lib/runtime-endpoint.test.mjs`, `lib/runtime-architecture.test.mjs`,
+`runtime/process.test.mjs`, `scripts/release-workflows.test.mjs`, `scripts/agent-runtime-hygiene.test.mjs`.
+`tsc --noEmit` clean; eslint clean on every touched file.
+
+`runtime/runtime-ownership.test.mjs` passes 5/5 under `--experimental-transform-types` and fails under
+plain `--experimental-strip-types` (a TS constructor parameter property in `lib/runtime-client.ts`); the
+same failure reproduces at the base commit, so it is a Node-mode matter, not this branch's.
+
+## Residuals, stated where they live
+
+- **A read of a big transcript parses the whole transcript.** `session.view` / `session.manager` go
+  through a live wrapper: a 50 MB read costs the runtime a parsed 50 MB, released by the viewer timer,
+  the idle timeout, or the byte cap. It is the largest per-session cost in the process and it is now
+  visible in the report (`bytes`, `viewer: true`, `grace`/`browser_listener`).
+- **MCP children are released best-effort.** `disposeMcpHost()` is bookkeeping; the stop races every
+  session shutdown against a deadline. A child that ignores the shutdown outlives the runtime, visible
+  as `resources.mcpProcesses` staying above zero.
+- **The endpoint and supervisor records are edited read-modify-write without a lock** (`lockPathFor()`
+  exists, unused); concurrent launchers interleave in `supervisor.json`, whose fields are reporting
+  only. Boot's duplicate check is a probe-then-spawn race the socket bind and the post-publish
+  name-check resolve.
+- `PI_RUNTIME_INSTANCE_KEY` is honoured by the runtime and by the supervisor's key resolution
+  **separately**: set it for one process and the runtime publishes a record nobody looks for. Documented
+  in `docs/agents/runtime.md` (Development switches) with the failure it produces.
+- Composer queues (`__piComposerQueues`) outlive a wrapper on purpose and hold prompt text plus base64
+  images. Counted (`queuedComposer`, `queued_composer`), bounded only by the queue's own limits.
