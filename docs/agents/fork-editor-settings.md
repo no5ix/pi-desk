@@ -29,6 +29,9 @@ lib/editor/settings/keybindings.ts      VS Code's keybinding model: the command 
                                         the effective keyboard, conflicts, the JSON form
 lib/editor/settings/apply.ts            the live editors: registry, updateOptions,
                                         model indentation, keybinding rules, app commands
+lib/editor/auto-save-settings.ts        Pi Desk's own switch beside the record (auto save)
+lib/editor/auto-save.ts                the machine that writes: the quiet period, the
+                                        one-write-per-file rule, the refusals
 lib/editor/settings/*.test.mjs          the seam, the record, the keyboard, the apply
 components/EditorSettings.tsx           the section: scope switch, search, rows, layers
 components/EditorKeybindings.tsx        commands, chords, recorder, conflicts, filters
@@ -167,6 +170,57 @@ Detection off in the Global layer needs no model write at all: the shared config
 says "no detection, these numbers", and the model service applies that to every model
 itself. That is the case `apply.test.mjs` checks from the other side — the app must add
 nothing.
+
+## Pi Desk's own switches, beside the record
+
+Most of this page is Monaco's, and the rule that keeps it honest is the generated
+catalog: a row is an id Monaco documents, so the page cannot grow a control the
+installed editor ignores. That same rule is why a **Pi Desk behaviour cannot be a row of
+the three-layer record**: `store.ts` drops ids the catalog does not know, the JSON page
+would print a key no editor can act on, and the setting would silently do nothing.
+
+Auto save is such a behaviour — the writing is the app's, not Monaco's
+(`lib/editor/auto-save.ts`), and Monaco has no auto-save to configure. It lives in
+`lib/editor/auto-save-settings.ts`, under its own pref key, in the shape every other app
+preference has: read at the moment of the decision, never cached at module scope, so a
+flip in Settings takes the next keystroke in every window with nothing remounted. The
+page renders it as `EditorAutoSaveRow` at the head of **General**, for the **Global**
+scope only — a language layer and a files layer have nothing to say about whether files
+are written at all — and a search reaches it, because "save" is a query this row answers
+and none of the Monaco rows is. Its `code` line says `piWeb.autoSave` and its hint names
+VS Code's `files.autoSave`: that is the word the searcher brings, and the honest answer
+is that the JSON page takes no such key.
+
+**Two gates, kept apart — this is the trap.**
+
+- `enabled` answers *can this document be written where it lies*: a scratch buffer the
+  shell cannot write, a paused editor. No save of any kind, a press included.
+- `autoEnabled` answers *may the machine act unasked*: the quiet-period timer, the
+  follow-up a write leaves behind. The switch lands here, and is asked at the tick too,
+  because the reader can flip it inside the quiet period.
+
+Fold the switch into `enabled` and Cmd+S stops saving, the header's Save button with it:
+a reader who turned the machine off is left with no way to write their file. Pinned by
+`lib/editor/auto-save.test.mjs` → "Settings' auto save switch shuts the machine's own
+writes, and never a press".
+
+The closing tab's **flush** is the viewer's decision, not the machine's: a flush that was
+asked for is a demand, like a press, so `auto-save.ts` leaves it ungated and
+`components/FileViewer.tsx` decides whether a closing tab asks. With auto save off a
+path-backed document is *not* flushed — closing a tab is not a request to write the file
+— while the scratch buffer the shell can write where it lies keeps its temp file, because
+that file is how an untitled buffer survives a restart and is not a document the reader
+owns. Nothing is abandoned by the switch: the draft keeps the words, the tab keeps its
+unsaved dot (the app's standing rule is that the file row speaks only for states with no
+safe default, and the dot *is* the unsaved mark), and the row's Save, Cmd+S and the
+conflict row's Overwrite all keep writing. The file row's Save button is part of the
+feature, not a leftover: it was taken from a file with a path *because* the machine wrote
+a second after the typing stopped, so the row shows it again when the switch is off —
+labelled `Save`, never `Save As` for a file that has a name, and routed by what the
+document is (the editor's own Cmd+S routing), not by which writer prop happens to be set.
+`e2e/file-save-lifecycle.mjs` measures all of
+it with the page already running, because reading the pref at the decision is what makes
+a mid-run flip count.
 
 ## The keyboard
 
@@ -312,6 +366,17 @@ gone, and `components/EditorSettings.section.test.mjs` fails if they come back.
   `components/AppShell.git-panel.test.mjs` read the *tail* of `app/native-theme.css`,
   so a new section inherits them: no hex, no `rgb()`, no `font-size: Npx` — use
   `--fs-micro/caption/small/body/title` and the existing palette tokens.
+- **The auto-save machine's memo deps name the document, never a prop callback.** The
+  machine owns the buffer, the revision count, the write in flight and the disk's version;
+  a rebuild loses them, and the caller's `onDraftChange` is an inline arrow, so naming the
+  draft setter in the deps rebuilt the machine on most renders. Auto save on hid it (the
+  dying machine flushed the buffer); with the switch off a Save press answered nothing.
+  Ref-route the setter and seed a machine born mid-life — base first, then the buffer.
+- **A Pi Desk behaviour is never a row of the record.** `store.ts` keeping to Monaco's
+  documented ids is load-bearing: a key Monaco has no name for is a row the page shows,
+  a key the JSON carries, and a setting no editor can act on. Such a switch gets its own
+  store beside the record (`lib/editor/auto-save-settings.ts`), gates the machine's *own*
+  writes and never a press, and leaves a closing tab's flush to the viewer.
 - **Storage goes through the store**, under `pi-web:editor-settings` and
   `pi-web:editor-keybindings`. Components never touch `localStorage` themselves.
 - **Styling is `app/native-theme.css`** with the shared `SettingsUi` blocks
@@ -334,6 +399,8 @@ name the rows it cares about. Enum values are shown with Monaco's own
 
 ```
 node --experimental-strip-types --test lib/editor/settings/*.test.mjs
+node --experimental-strip-types --test lib/editor/auto-save.test.mjs \
+  lib/editor/auto-save-settings.test.mjs components/FileViewer.auto-save.test.mjs
 node --experimental-strip-types --test components/EditorSettings.section.test.mjs
 node --experimental-strip-types --test lib/i18n/usage.test.mjs lib/i18n/registry.test.mjs
 node --experimental-strip-types --test lib/editor/markdown/bridge.test.mjs
@@ -341,6 +408,7 @@ node --experimental-strip-types --test components/CodeEditor.completion.test.mjs
   components/FileViewer.editor.test.mjs components/MarkdownEditorIntegration.test.mjs \
   components/workspace-search.test.mjs scripts/ui-menu-consistency.test.mjs
 node e2e/editor-settings.mjs           # in the `npm run test:e2e` list
+node e2e/file-save-lifecycle.mjs        # the same list: the switch, flipped with the page running
 node scripts/generate-monaco-keys.mjs   # after a Monaco bump
 ```
 

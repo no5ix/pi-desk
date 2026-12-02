@@ -18,6 +18,12 @@ import { chromium } from "playwright";
  *  - a workspace file: typing marks it, the auto-save writes the bytes, and the row
  *    offers no saver.
  *
+ * The last pass flips Settings › Editor › Auto save with the page already running:
+ * the machine is asked at the decision, so the flip takes the next keystroke — typing
+ * writes nothing, the mark stays, and the row's Save (Cmd+S, the same door) writes
+ * what had been sitting unsaved. A switch that shut the press with the timer would
+ * strand a reader who turned the machine off and still wanted their file written.
+ *
  * The words are the point as much as the calls are. A control labelled "Save As"
  * that overwrites the open file, and a control labelled "Save" that opens a panel
  * for a copy, both teach the reader not to press them.
@@ -149,10 +155,72 @@ try {
   assert.match(last.content, /export const typed = 2;/, "the write carried the typed bytes");
   assert.equal(last.path, "/api/files/repo/app/a.ts", "and it went to the file's own path");
 
+  // ── 5. Settings › Editor › Auto save, flipped with the app running ─────────
+  // The switch is the reader's own "don't write behind my back", and it must be
+  // exact on both sides: it shuts the writes the machine starts by itself — the
+  // quiet-period timer, the follow-up a write leaves behind — and it never shuts a
+  // save the reader asked for. The pref is written mid-run, because the machine is
+  // asked at the decision: a flip in Settings takes the next keystroke, with nothing
+  // remounted. And the mark stays, because a file that is not on disk must say so.
+  await page.evaluate(() => window.__setAutoSave(false));
+  const beforeSwitch = (await writes()).length;
+  await focusEditor("file");
+  await page.keyboard.press("End");
+  await page.keyboard.type("\nexport const unsaved = 1;");
+  await page.waitForTimeout(2200);
+  assert.equal((await writes()).length, beforeSwitch, "with auto save off, typing writes nothing by itself");
+  assert.equal(await panel("file").getAttribute("data-dirty"), "true",
+    "and the buffer says unsaved: the mark is how the reader learns the disk is behind");
+
+  // The row gained its saver. The reason it had none was the machine's rhythm — "it
+  // saves a second after the typing stops, so there is no Save button to press" — and
+  // the switch turned that rhythm off, so a file with a path and unsaved words needs
+  // the door in front of the reader, named for what the press does.
+  const saver = panel("file").locator(".file-editor-status .file-viewer-mode-button").first();
+  assert.equal((await saver.textContent())?.trim(), "Save",
+    "the row offers a file with a path a saver once the machine is off, and calls it Save, not Save As");
+  await saver.click();
+  await page.waitForTimeout(500);
+  const afterClick = await writes();
+  assert.ok(afterClick.length > beforeSwitch, "the press wrote the file: the switch never shuts a save the reader asked for");
+  assert.match(afterClick[afterClick.length - 1].content, /export const unsaved = 1;/,
+    "and it wrote the bytes that had been sitting unsaved");
+  assert.equal(await panel("file").getAttribute("data-dirty"), "false", "the mark left with the write");
+  await page.waitForTimeout(1600);
+  assert.equal((await writes()).length, afterClick.length, "and the save's own follow-up is quiet: nothing writes itself");
+
+  // ── 6. back on, in the same running page ─────────────────────────────────
+  // The pref is read at the decision, not captured at mount: this is the whole point
+  // of a switch a reader flips while working, and a machine that needed a remount to
+  // notice would leave the next ten minutes of typing unsaved.
+  await page.evaluate(() => window.__setAutoSave(true));
+  await page.waitForTimeout(400);
+  assert.equal(await panel("file").locator(".file-editor-status .file-viewer-mode-button").count(), 0,
+    "the row is silent again: a file that saves itself has no saver to offer");
+  await focusEditor("file");
+  await page.keyboard.press("End");
+  await page.keyboard.type("\nexport const auto = 3;");
+  await page.waitForTimeout(2200);
+  assert.ok((await writes()).length > afterClick.length, "the machine writes by itself again, on the next keystroke");
+  assert.match((await writes()).at(-1)?.content ?? "", /export const auto = 3;/);
+
+  // ── 7. the gesture, on the row, with the machine running ────────────────
+  // Ctrl+S with the caret outside the buffer is the reader who reaches for the row.
+  // For a file with a path it must write, and write *now*: a press is a demand, not a
+  // quiet period. This is the door a reader uses when they will not wait the second.
+  const beforeGesture = (await writes()).length;
+  await focusEditor("file");
+  await page.keyboard.press("End");
+  await page.keyboard.type("\nexport const pressed = 4;");
+  await pressSaveInViewersRow("file");
+  const afterGesture = await writes();
+  assert.ok(afterGesture.length > beforeGesture, "Ctrl+S on the row wrote the file with a path, without waiting for the quiet period");
+  assert.match(afterGesture[afterGesture.length - 1].content, /export const pressed = 4;/);
+
   const fatal = pageErrors.filter((text) => !/favicon|ResizeObserver/.test(text));
   assert.deepEqual(fatal, [], "no page errors across three documents and four gestures");
 
-  console.log("PASS: the Save of a scratch buffer, a browser-picked file, and a file with a path");
+  console.log("PASS: the Save of a scratch buffer, a browser-picked file, a file with a path, and the auto save switch");
 } finally {
   await browser.close();
   server.close();

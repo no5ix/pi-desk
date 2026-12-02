@@ -48,8 +48,10 @@ await test("the editor is mounted over the file, and its buffer is the source of
   // that same handle, with no panel. `saveDraft()` alone is the Save that answered
   // nothing on a new file: it declines a buffer the machine may not save, in silence.
   assert.match(viewer, /onSave=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/);
-  assert.match(viewer, /onClick=\{\(\) => void \(onWriteDocument \? saveDraft\(\) : saveUntitled\(\)\)\}/,
-    "the row's own Save button answers the same gesture the editor answers");
+  assert.match(viewer, /onClick=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/,
+    "the row's own Save button answers the same gesture the editor answers, by the same route: a scratch buffer asks the shell for a place, and anything the disk can reach is written by the machine — routing it by which writer prop happens to exist would send a file with a path to the Save As panel");
+  assert.match(viewer, /\{t\(untitled \? \(saveLabelKey \?\? "files.saveAs"\) : "files.save"\)\}/,
+    "and the word on it is what the press does: Save for a file that has a name");
 });
 
 await test("the save is a PUT to the file API, against the disk time the file was read at", () => {
@@ -67,8 +69,8 @@ await test("the save is a PUT to the file API, against the disk time the file wa
   // the draft first gave the editor one render in which its value was the older
   // read-view text; the value sync replaced the model, and a full-model flush
   // discards the undo history — Cmd+Z did nothing after a save.
-  assert.match(viewer, /setData\(\(current\) => \(current\s*\? \{ \.\.\.current, content \}\s*: current\)\);\s*setDraftAndDirty\(null\);/,
-    "the base content and the draft change in one pass");
+  assert.match(viewer, /setData\(\(current\) => \(current\s*\? \{ \.\.\.current, content \}\s*: current\)\);\s*setDraftAndDirtyRef\.current\(null\);/,
+    "the base content and the draft change in one pass (the setter is reached through its ref, so its identity cannot rebuild the machine)");
   assert.doesNotMatch(viewer.slice(viewer.indexOf("onSettled:"), viewer.indexOf("onStaleSave:")), /mtime:/,
     "the save's answer does not write a timestamp into the viewer's data: the machine holds the base");
   // The refusal codes drive the save bar; the client does not guess.

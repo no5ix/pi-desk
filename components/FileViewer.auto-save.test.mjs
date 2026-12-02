@@ -70,7 +70,7 @@ test("the settled answer clears the buffer; the stale one does not", () => {
   const stale = viewer.indexOf("onStaleSave:");
   assert.ok(settled > 0 && stale > settled, "both callbacks are on the machine");
   const settledBlock = viewer.slice(settled, stale);
-  assert.match(settledBlock, /setDraftAndDirty\(null\);/, "the disk holds the buffer, so the buffer goes");
+  assert.match(settledBlock, /setDraftAndDirtyRef\.current\(null\);/, "the disk holds the buffer, so the buffer goes — through the ref, so the setter's moving identity cannot rebuild the machine");
   // The read after a clean save is kept — a formatter that rewrote the file is visible —
   // and it is NON-authoritative: a confirmation read that arrives after the next save has
   // moved the disk is the stale answer that used to be taken as the disk, and its mtime
@@ -96,9 +96,70 @@ test("the settled answer clears the buffer; the stale one does not", () => {
 
 test("a document that goes away writes what it is holding", () => {
   // A tab switch keeps the buffer in the tab's state; the disk must not lag behind it.
-  assert.match(viewer, /void autoSave\.stop\(\{ flush: !untitledRef\.current \|\| Boolean\(shellWriterRef\.current\) \}\);/);
+  // The machine's flush is ungated (a flush that was asked for is a demand), so the
+  // viewer is the one that decides whether a closing tab asks — and with Settings ›
+  // Editor › Auto save off, a path-backed document is *not* flushed: closing a tab is
+  // not a request to write the file. The scratch buffer the shell can write where it
+  // lies keeps its flush, because its temp file is how it survives a restart.
+  assert.match(viewer, /const shellBacked = Boolean\(shellWriterRef\.current\);/);
+  assert.match(viewer, /flush: readEditorAutoSave\(\) \? \(!untitledRef\.current \|\| shellBacked\) : shellBacked,/,
+    "auto save off closes the flush for a document that has a path, and keeps it for the shell-backed scratch buffer");
   assert.match(viewer, /if \(untitledRef\.current && !shellWriterRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
     "a scratch buffer and a paused editor never save themselves — the two guards, read off the refs the machine lives past. A pathless document the shell can write where it lies (the browser's picked file and its live handle) is not in that class: it saves itself, and a gate that named only `untitled` left it silently unsaved");
+});
+
+test("the app's auto save switch gates the machine's own writes, and is read at the decision", () => {
+  assert.match(source, /from "@\/lib\/editor\/auto-save-settings"/, "the switch is the app's store, not a prop the viewer threads");
+  assert.match(viewer, /autoEnabled: \(\) => readEditorAutoSave\(\),/,
+    "the switch is asked when the machine decides, so a flip takes the next keystroke without a remount");
+  // The two gates stay two gates. `enabled` answers whether the document can be
+  // written where it lies, and gates every save including a press; the app's switch
+  // answers whether the machine may act unasked. Folding the switch into `enabled`
+  // is the bug: Cmd+S would stop saving, and the header's Save button with it.
+  const enabledStart = viewer.indexOf("enabled: () => {");
+  assert.ok(enabledStart > 0, "the machine's own gate is on the machine");
+  const enabledBlock = viewer.slice(enabledStart, viewer.indexOf("autoEnabled:", enabledStart));
+  assert.doesNotMatch(enabledBlock, /readEditorAutoSave/, "the switch is not inside `enabled`: a press is gated by the document, never by the switch");
+  // And the reader's ways to save stay wired, whatever the switch says — including
+  // the one the row only *shows* with the switch off. The button was taken from a
+  // file with a path because the machine wrote a second after the typing stopped; the
+  // switch removes that reason, so the row speaks when the machine is quiet, routes by
+  // what the document is (the editor's own Cmd+S routing), and names the press `Save`
+  // — a control labelled "Save As" that overwrites the open file teaches the reader
+  // not to press it.
+  assert.match(viewer, /const \[autoSaveOn, setAutoSaveOn\] = useState\(\(\) => readEditorAutoSave\(\)\);/,
+    "the row follows the switch, so a flip repaints the control with no remount");
+  assert.match(viewer, /effectiveDisplayMode === "edit" && \(untitled \|\| !autoSaveOn\) \?/,
+    "the saver is shown for a file with a path exactly when the machine is off");
+  assert.match(viewer, /onClick=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/,
+    "and it is routed by the document, not by which writer prop happens to be set");
+  assert.match(viewer, /\{t\(untitled \? \(saveLabelKey \?\? "files.saveAs"\) : "files.save"\)\}/,
+    "and a file with a path is offered a Save, not a Save As");
+  assert.match(viewer, /saveDraft\(\{ overwrite: true \}\)/, "the conflict row's Overwrite is untouched by the switch");
+  assert.match(viewer, /onClick=\{reloadDraft\}/);
+});
+
+test("the machine is one per document, and a machine born mid-life is seeded", () => {
+  // The machine owns the buffer, the revision count, the write in flight and the
+  // disk's version. Every one of those is lost when it is rebuilt, and its memo deps
+  // are exactly where a rebuild is born: the caller's `onDraftChange` is an inline
+  // arrow in AppShell (one per tab), so a memo that names `setDraftAndDirty` rebuilds
+  // the machine on most renders. Auto save on hid it — the dying machine flushed the
+  // buffer, so the words reached the disk; with the switch off the flush is not asked
+  // for and a Save press on the empty fresh machine answers nothing. Measured in
+  // `e2e/file-save-lifecycle.mjs`.
+  assert.match(viewer, /const setDraftAndDirtyRef = useRef\(setDraftAndDirty\);/,
+    "the draft setter reaches the machine through a ref, so its moving identity cannot rebuild it");
+  assert.match(viewer, /\}\), \[filePath, writeBuffer, writeThroughShell, fetchContent\]\);/,
+    "the machine's deps name the document, not a prop callback");
+  // Seeded base-first: the buffer is what arms the quiet period, and the write that
+  // goes out has to carry the version the disk holds, not none.
+  assert.match(viewer, /autoSave\.setBase\(baseMirrorRef\.current, \{ authoritative: true \}\);\n\s*autoSave\.setContent\(draftRef\.current\);/,
+    "a machine created after the reader has typed is given the words and the disk's version");
+  assert.match(viewer, /if \(settledBase\) baseMirrorRef\.current = settledBase;/,
+    "the version a write produced is mirrored, so the next machine carries it");
+  assert.match(viewer, /const kept = autoSaveRef\.current\?\.base\(\);/,
+    "the mirror reads the machine's answer back, never the offer it refused");
 });
 
 test("the toolbar's words come from the machine's phase", () => {

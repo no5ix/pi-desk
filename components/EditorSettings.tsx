@@ -36,6 +36,13 @@ import {
   type EditorSettingValue,
 } from "@/lib/editor/settings/catalog";
 import { getLocalePlugin } from "@/lib/i18n/registry";
+import { AUTO_SAVE_DEBOUNCE_MS } from "@/lib/editor/auto-save";
+import {
+  DEFAULT_EDITOR_AUTO_SAVE,
+  readEditorAutoSave,
+  subscribeEditorAutoSave,
+  writeEditorAutoSave,
+} from "@/lib/editor/auto-save-settings";
 import {
   EDITOR_SETTINGS_CHANGED,
   globsWithLayers,
@@ -50,6 +57,20 @@ import {
 
 /** Every page of Settings › Editor: the option sections, and the two pages of their own. */
 type EditorPage = (typeof EDITOR_ROW_SECTIONS)[number] | "keybindings" | "json";
+
+/** The quiet period the auto-save machine runs on, said in the row's own words. */
+const AUTO_SAVE_SECONDS = AUTO_SAVE_DEBOUNCE_MS / 1000;
+
+/**
+ * The words a search for Pi Desk's own switches answers to.
+ *
+ * `files.autoSave` is the name VS Code's settings use, and `autosave` is what a
+ * reader types when they do not remember that: the point is that a search lands
+ * on the switch, whatever spelling the searcher brings.
+ */
+const AUTO_SAVE_SEARCH_TERMS = [
+  "auto save", "auto-save", "autosave", "piweb.autosave", "files.autosave", "pi desk auto save",
+];
 
 /**
  * Settings › Editor.
@@ -95,6 +116,11 @@ export function EditorSettings({
   const [fileGlob, setFileGlob] = useState("*.md");
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  // Pi Desk's own switch, kept outside the three-layer record (it is not a Monaco
+  // id, so the record and the JSON page have no key for it). The page follows it
+  // the way it follows the record: read once, and re-read whenever the store says
+  // it moved — including a second window's write.
+  const [autoSave, setAutoSave] = useState<boolean>(() => readEditorAutoSave());
 
   // The record is shared with every open editor and every window of this browser.
   useEffect(() => {
@@ -111,6 +137,19 @@ export function EditorSettings({
   const layerKind: EditorLayerKind = scope === "global" ? "global" : scope === "language" ? "language" : "files";
   const layerName = scope === "global" ? null : scope === "language" ? languageName.trim() : fileGlob.trim();
   const canWrite = scope === "global" || (layerName !== null && layerName.length > 0);
+
+  // The machine that does the writing asks the pref at the moment it decides, so a
+  // flip needs nothing of the open editors. The watchers are the pages that show a
+  // switch, and they must not keep showing the value that was true a click ago.
+  useEffect(() => subscribeEditorAutoSave(() => setAutoSave(readEditorAutoSave())), []);
+
+  const toggleAutoSave = useCallback((next: boolean) => {
+    writeEditorAutoSave(next);
+    setAutoSave(readEditorAutoSave());
+    setNotice(next
+      ? t("editor.autoSave.noticeOn", { seconds: AUTO_SAVE_SECONDS })
+      : t("editor.autoSave.noticeOff"));
+  }, [t]);
 
   const write = useCallback((id: string, value: EditorSettingValue) => {
     if (!canWrite) return;
@@ -163,6 +202,20 @@ export function EditorSettings({
   const userCount = Object.keys(file.global).length
     + Object.values(file.language).reduce((sum, layer) => sum + Object.keys(layer).length, 0)
     + Object.values(file.files).reduce((sum, layer) => sum + Object.keys(layer).length, 0);
+
+  // Pi Desk's own switches are rows of their own group, at the head of the section,
+  // for the Global scope only: a language layer and a file glob have nothing to say
+  // about whether the app writes the file at all. A search reaches the row whatever
+  // spelling the searcher brings, because the switch is the answer a "save" search
+  // is looking for and none of the Monaco rows is.
+  const autoSaveTerms = useMemo(() => [
+    ...AUTO_SAVE_SEARCH_TERMS,
+    t("editor.autoSave.title").toLowerCase(),
+  ], [t]);
+  const showAutoSaveRow = scope === "global"
+    && (page === "general"
+      || (trimmedQuery.length > 0
+        && autoSaveTerms.some((term) => term.includes(trimmedQuery) || trimmedQuery.includes(term))));
 
   const layerRows = (
     <>
@@ -348,6 +401,17 @@ export function EditorSettings({
               {notice ? <ConfigNotice>{notice}</ConfigNotice> : null}
 
               <div className="editor-rows">
+                {showAutoSaveRow ? (
+                  <div className="editor-row-group">
+                    <ConfigSectionTitle>{t("editor.group.piweb")}</ConfigSectionTitle>
+                    <EditorAutoSaveRow
+                      enabled={autoSave}
+                      label={t("editor.autoSave.title")}
+                      seconds={AUTO_SAVE_SECONDS}
+                      onToggle={toggleAutoSave}
+                    />
+                  </div>
+                ) : null}
                 {rows.map((group) => (
                   <div key={group.section} className="editor-row-group">
                     {trimmedQuery ? <ConfigSectionTitle>{t("editor.search.results")} ({group.settings.length})</ConfigSectionTitle> : null}
@@ -528,6 +592,44 @@ function EditorSettingRow({
             {t("editor.inherit")}
           </button>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Pi Desk's own switch, in the row shape every other setting on this page has.
+ *
+ * It is not a Monaco option, and the row says so where a reader looks for the id:
+ * `files.autoSave` is the name VS Code's settings carry, and a reader who types it
+ * into the JSON page here gets nothing, because this app's editor owns the writing
+ * itself — `lib/editor/auto-save.ts` is the machine, and this switch is its on/off.
+ */
+function EditorAutoSaveRow({
+  enabled,
+  label,
+  seconds,
+  onToggle,
+}: {
+  enabled: boolean;
+  label: string;
+  seconds: number;
+  onToggle: (next: boolean) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={`editor-setting-row${enabled === DEFAULT_EDITOR_AUTO_SAVE ? "" : " is-set"}`}>
+      <div className="editor-setting-main">
+        <span className="editor-setting-label">{label}</span>
+        <code className="editor-setting-id" title={t("editor.autoSave.idHint")}>piWeb.autoSave</code>
+        <span className="editor-setting-description">{t("editor.autoSave.description", { seconds })}</span>
+        <span className="editor-setting-default">
+          {t("editor.default.monaco", { value: "—" })}
+          {t("editor.default.piweb", { value: formatValue(DEFAULT_EDITOR_AUTO_SAVE) })}
+        </span>
+      </div>
+      <div className="editor-setting-control">
+        <ConfigSwitch checked={enabled} label={label} onChange={onToggle} />
       </div>
     </div>
   );

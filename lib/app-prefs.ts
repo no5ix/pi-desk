@@ -103,6 +103,12 @@ export const APP_PREF_KEYS = {
    * keyed by the command each entry retargets. `lib/editor/settings/keybindings.ts`.
    */
   editorKeybindings: "pi-web:editor-keybindings",
+  /**
+   * Settings › Editor: whether an editor writes a document by itself. Pi Desk's
+   * own switch, not a Monaco option, so it lives beside the Monaco record and not
+   * inside it. `lib/editor/auto-save-settings.ts` reads and writes it.
+   */
+  editorAutoSave: "pi-web:editor-auto-save",
 } as const;
 
 export type AppPrefKey = (typeof APP_PREF_KEYS)[keyof typeof APP_PREF_KEYS];

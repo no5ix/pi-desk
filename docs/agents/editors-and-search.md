@@ -409,13 +409,49 @@ files and never others, and why a probe whose fraction was .2 did not reproduce 
 - `lib/editor/auto-save.ts` keeps one save in flight, queues the newest buffer behind it,
   drops an answer whose token is stale, and moves the base forward by version — a late
   read can never move it backwards, which is the other half of the false conflict.
+- **Settings › Editor › Auto save** (`lib/editor/auto-save-settings.ts`) is the app's
+  switch for that machine. On is everything above. Off shuts every write the machine
+  starts *by itself* — the quiet-period timer (asked at the tick, so a flip inside the
+  reader's second counts), the follow-up a write leaves behind, and the closing tab's
+  flush for a document that has a path — and it never shuts a save the reader asked for:
+  Cmd+S, the header's Save, the conflict row's Overwrite all write. It is Pi Desk's own
+  pref, not a Monaco option, so the three-layer record and the Settings JSON have no key
+  for it (`store.ts` drops ids Monaco does not document, and a key no editor can act on
+  is the setting that silently does nothing); the row sits at the head of **General**,
+  for the Global scope. Nothing is abandoned with it off: the draft keeps the words, the
+  tab keeps its unsaved dot — the dot is the mark the row never duplicating — and the
+  scratch buffer the shell can write where it lies keeps its temp file, which is how an
+  untitled buffer survives a restart. The header row answers the switch too: its Save
+  button was taken from a file with a path *because* the machine wrote a second after
+  the typing stopped, so with the switch off the row shows it again, labelled `Save`
+  (never `Save As` for a file that has a name), routed by what the document is — the
+  editor's own Cmd+S routing, not which writer prop happens to be set.
+
+- The machine is **one per document identity**, and its memo deps are the seam. It owns
+  the buffer, the revision count, the write in flight and the disk's version, and a
+  rebuild loses all four. `onDraftChange` is an inline arrow in every caller (AppShell
+  passes one per tab), so the viewer's `setDraftAndDirty` identity moves on most renders
+  — and a memo that named it in its deps rebuilt the machine on most renders. Auto save
+  on hid that completely: the dying machine flushed the buffer on its way out, so the
+  words reached the disk and the reader never saw the machine die. With the switch off
+  the flush is not asked for, and a Save press on the fresh machine answered *nothing* —
+  measured in `e2e/file-save-lifecycle.mjs`, which also found the header row's Ctrl+S
+  silent for a file with a path for the same reason. So: the setter reaches the machine
+  through a ref, the machine's deps name the document, and a machine born in the middle
+  of a document's life is **seeded** — the disk's version first (a write must carry the
+  version it was read at, and the mirror reads the machine's answer back, never the offer
+  it refused), then the buffer.
 
 Files: `lib/file-version-stamp.ts`, `lib/file-write.ts`, `lib/file-self-writes.ts`,
-`lib/editor/auto-save.ts`, `lib/file-watch-stream.ts`, `lib/file-watch-channel.ts`,
-`app/api/files/[...path]/route.ts`, `components/FileViewer.tsx`.
+`lib/editor/auto-save.ts`, `lib/editor/auto-save-settings.ts`, `lib/file-watch-stream.ts`,
+`lib/file-watch-channel.ts`, `app/api/files/[...path]/route.ts`, `components/FileViewer.tsx`,
+`components/EditorSettings.tsx`.
 
 Tests: `lib/file-version-stamp.test.mjs`, `lib/file-self-writes.test.mjs`,
-`lib/editor/auto-save.test.mjs`, `app/api/files/write-route.test.mjs`.
+`lib/editor/auto-save.test.mjs`, `lib/editor/auto-save-settings.test.mjs`,
+`components/FileViewer.auto-save.test.mjs`, `components/FileViewer.editor.test.mjs`,
+`e2e/file-save-lifecycle.mjs`,
+`app/api/files/write-route.test.mjs`.
 
 ## 7. The header row, and the document's two menus
 

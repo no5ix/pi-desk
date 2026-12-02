@@ -29,6 +29,7 @@ import {
   type AutoSaveDocument,
   type AutoSaveWriteResult,
 } from "@/lib/editor/auto-save";
+import { readEditorAutoSave, subscribeEditorAutoSave } from "@/lib/editor/auto-save-settings";
 import { stampIsNotOlderThan } from "@/lib/file-version-stamp";
 import { SOURCE_HIGHLIGHT_MAX_LINES, sourceHighlightWindow } from "@/lib/source-highlight-window";
 import { perf } from "@/lib/perf-marks";
@@ -1418,6 +1419,19 @@ function TextFileViewer({
   const [saveState, setSaveState] = useState<"clean" | "dirty" | "saving" | "saved" | "conflict" | "error">("clean");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [externalChange, setExternalChange] = useState(false);
+  /**
+   * Settings › Editor › Auto save, for the one fact this component renders from it:
+   * the row's Save button.
+   *
+   * The machine asks the pref at every decision and needs no subscription. The
+   * button is a render, and the reason it was taken away is the switch's own — "the
+   * editor saves a second after the typing stops, so there is no Save button to
+   * press" — so when that is switched off for a file with a path, the row has no
+   * saver left and the tab's unsaved dot has no door. The row speaks when the
+   * machine is quiet.
+   */
+  const [autoSaveOn, setAutoSaveOn] = useState(() => readEditorAutoSave());
+  useEffect(() => subscribeEditorAutoSave(() => setAutoSaveOn(readEditorAutoSave())), []);
   const draftRef = useRef<string | null>(null);
   /** The auto-save machine for this document identity (see `lib/editor/auto-save.ts`).
    * It owns the base: the version of the bytes the disk holds, and the number handed
@@ -1521,6 +1535,32 @@ function TextFileViewer({
     onDraftChange?.(value);
     autoSaveRef.current?.setContent(value);
   }, [onDraftChange]);
+  /**
+   * `setDraftAndDirty`, reached through a ref, so it is not a dependency of the
+   * machine.
+   *
+   * The caller's `onDraftChange` is an inline arrow in every caller (AppShell passes
+   * one per tab), so this callback's identity moves on most renders — and a machine
+   * that names it in its deps is rebuilt on most renders. Rebuilt, its own state is
+   * gone: the buffer it is protecting, the revision count, the in-flight write, the
+   * version of the disk. Today that is invisible, because a recreation flushes the
+   * buffer on its way out (auto save is always on, so the words reach the disk and the
+   * reader never sees the machine die); with Settings' auto save off the flush is not
+   * asked for, and a Save press on the fresh machine answers *nothing* — the silent
+   * failure this file's rules exist to prevent. Measured in
+   * `e2e/file-save-lifecycle.mjs`, which is what put it here.
+   */
+  const setDraftAndDirtyRef = useRef(setDraftAndDirty);
+  setDraftAndDirtyRef.current = setDraftAndDirty;
+  /**
+   * The disk's version, mirrored out of the machine.
+   *
+   * The machine owns the version, and a machine born in the middle of a document's
+   * life starts without one: a write with no base is a write that cannot be checked
+   * against the disk. The mirror is what lets a fresh machine be seeded with the
+   * document's facts — its buffer and the version its predecessor last knew.
+   */
+  const baseMirrorRef = useRef<AutoSaveBase | null>(null);
 
   /**
    * The version the disk holds, given to the machine.
@@ -1533,6 +1573,11 @@ function TextFileViewer({
    */
   const applyBase = useCallback((stamp: AutoSaveBaseInput | null, opts: { authoritative?: boolean } = {}) => {
     autoSaveRef.current?.setBase(baseFromStamp(stamp), opts);
+    // Read the answer back, not the offer: the machine refuses an answer older than
+    // the disk it already knows, and mirroring the offer would seed a fresh machine
+    // with a version that is the disk's past.
+    const kept = autoSaveRef.current?.base();
+    if (kept !== undefined) baseMirrorRef.current = kept;
   }, []);
 
   /**
@@ -1718,6 +1763,12 @@ function TextFileViewer({
       if (displayModeRef.current !== "edit") return false;
       return true;
     },
+    // Settings › Editor › Auto save. Read per decision, so a flip takes the next
+    // keystroke: off means the machine never writes by itself — the timer, the
+    // follow-up a write leaves behind, and the closing tab's flush all ask it —
+    // while the header's Save, Cmd+S and the conflict row's Overwrite keep working,
+    // because a press is a request and is gated by `enabled`, not by this.
+    autoEnabled: () => readEditorAutoSave(),
     write: (buffer, base, opts) => (shellWriterRef.current
       ? writeThroughShell(buffer)
       : writeBuffer(buffer, base, opts.overwrite)),
@@ -1733,8 +1784,11 @@ function TextFileViewer({
       setData((current) => (current
         ? { ...current, content }
         : current));
-      setDraftAndDirty(null);
+      setDraftAndDirtyRef.current(null);
       setExternalChange(false);
+      // The write's answer is the disk's newest word, and the machine has moved its
+      // base to it. Mirrored here so a machine created later carries it.
+      if (settledBase) baseMirrorRef.current = settledBase;
       // The read is the disk's answer: a formatter that rewrote the file on save
       // shows up in the buffer as it does in the read view. Safe to re-read: this
       // branch means the buffer is clean, so the read can only confirm it — and it is
@@ -1764,17 +1818,49 @@ function TextFileViewer({
       setSaveState(phase);
       setSaveMessage(message);
     },
-  }), [filePath, writeBuffer, writeThroughShell, fetchContent, setDraftAndDirty]);
-  // `applyBase` is not a dependency: it is a `useCallback(..., [])` that only reaches the
-  // machine through its ref, so it is the same function for the life of this document, and
-  // naming it here would rebuild the machine on a render and drop the save in flight.
+  }), [filePath, writeBuffer, writeThroughShell, fetchContent]);
+  // `applyBase` and `setDraftAndDirty` are not dependencies: the first is a
+  // `useCallback(..., [])` that reaches the machine through its ref, the second is
+  // reached through a ref precisely because its identity moves with the caller's inline
+  // `onDraftChange`. Naming either here rebuilds the machine on a render, and a rebuilt
+  // machine has lost the buffer it was protecting, the revision count, the write in
+  // flight, and the disk's version.
   autoSaveRef.current = autoSave;
+
+  /**
+   * A machine born in the middle of a document's life is seeded with the document's
+   * facts: the words in the buffer, and the version of the disk its predecessor knew.
+   *
+   * Without the seed, a machine created after the reader has typed holds nothing, and
+   * `save()` on an empty buffer answers *false* and writes nothing — the header's Save,
+   * Cmd+S and the row's button all become silent no-ops, which is the failure this
+   * file's rules were written against. With auto save on, the old machine's closing
+   * flush hid the whole class; with the switch off, the words stay in the buffer and a
+   * press must land.
+   *
+   * The base goes first: the buffer is what arms the quiet period, and a write that
+   * goes out for it must carry the version the disk holds, not none.
+   */
+  useEffect(() => {
+    autoSave.setBase(baseMirrorRef.current, { authoritative: true });
+    autoSave.setContent(draftRef.current);
+  }, [autoSave]);
 
   // The document identity is over: a tab switch, a close, an unmount. Write what
   // the buffer is holding, and drop any answer still on its way — a response for
   // the old document must not touch the buffer that replaced it.
+  //
+  // Auto save off removes the flush for a document that has a path: a tab closing
+  // is not a request to write the file, and a switch that says *the reader saves*
+  // must not write on a close. The buffer is not abandoned — the draft and the
+  // tab's unsaved dot keep it — and the scratch buffer the shell can write where it
+  // lies is still flushed: its temp file is how an untitled buffer survives, not a
+  // file the reader owns.
   useEffect(() => () => {
-    void autoSave.stop({ flush: !untitledRef.current || Boolean(shellWriterRef.current) });
+    const shellBacked = Boolean(shellWriterRef.current);
+    void autoSave.stop({
+      flush: readEditorAutoSave() ? (!untitledRef.current || shellBacked) : shellBacked,
+    });
   }, [autoSave]);
 
   const saveDraft = useCallback(async (options: { overwrite?: boolean } = {}) => {
@@ -2770,7 +2856,7 @@ function TextFileViewer({
               queued undid typing the reader had not looked at yet. The tab's dot is
               the unsaved mark. What stays in reach is the decision that has no safe
               default: a file that changed under us. */}
-          {effectiveDisplayMode === "edit" && untitled ? (
+          {effectiveDisplayMode === "edit" && (untitled || !autoSaveOn) ? (
             <span className="file-editor-status" role="status" aria-live="polite">
               {/* The buffer's own words — "Saving…", "Saved" — are gone from the row. It
                   saves itself, so the sentence reports a machine doing its job in a
@@ -2784,9 +2870,16 @@ function TextFileViewer({
               <button
                 type="button"
                 className="file-viewer-mode-button"
-                onClick={() => void (onWriteDocument ? saveDraft() : saveUntitled())}
+                // The same routing the editor's own Cmd+S uses (line 3122), by what the
+                // document *is*: a scratch buffer with no writer asks the shell for a
+                // place, and anything the disk can reach — a file with a path, the
+                // browser's picked file with its handle — is written by the machine,
+                // which owns the version rule and the refusals. Routing by
+                // `onWriteDocument` alone would send a path-backed file to the Save As
+                // panel, writing a copy of a file that has a name.
+                onClick={() => void (untitled && !onWriteDocument ? saveUntitled() : saveDraft())}
               >
-                {t(saveLabelKey ?? "files.saveAs")}
+                {t(untitled ? (saveLabelKey ?? "files.saveAs") : "files.save")}
               </button>
             </span>
           ) : effectiveDisplayMode === "edit" && (externalChange || saveState === "conflict" || saveState === "error") ? (

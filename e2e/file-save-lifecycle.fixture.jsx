@@ -3,6 +3,7 @@ import { useState } from "react";
 import { FileViewer } from "@/components/FileViewer";
 import { AppNoticeShelf } from "@/components/AppNoticeShelf";
 import { I18nProvider } from "@/hooks/useI18n";
+import { writeEditorAutoSave } from "@/lib/editor/auto-save-settings";
 
 /**
  * The documents the disk does not know, in the viewer that shows them.
@@ -23,13 +24,23 @@ import { I18nProvider } from "@/hooks/useI18n";
  *    typed bytes, and the row shows no saver at all.
  *
  * The reads and writes are this page's own, so every write is a fact that can be
- * counted.
+ * counted — and the panel publishes the viewer's unsaved mark as `data-dirty`, the
+ * fact the auto save pass measures: with the switch off the disk stays behind, so the
+ * mark must stay lit.
  */
 const FILE_PATH = "/repo/app/a.ts";
 
 window.__saves = [];
 window.__writes = [];
 window.__saveAsCalls = [];
+/**
+ * Settings' switch, flipped the way the page flips it: the store's own writer, so the
+ * watchers (the header row's Save button) are told, and not only the machine that asks
+ * localStorage at the decision. A bare `localStorage.setItem` is what a *second* window
+ * does, and this page is one window — the app's switch is the writer, and measuring the
+ * switch means using it.
+ */
+window.__setAutoSave = (enabled) => writeEditorAutoSave(enabled === true);
 
 const json = (value, status = 200) => new Response(JSON.stringify(value), {
   status,
@@ -70,7 +81,7 @@ function Panel({ kind, label, initialText, onSaveAs, saveLabelKey }) {
   const [dirty, setDirty] = useState(false);
   return (
     <div style={{ height: "420px", display: "flex", flexDirection: "column", borderBottom: "1px solid var(--border)" }}>
-      <div data-panel={kind} data-save-key={saveLabelKey ?? "unset"} style={{ height: "100%", minHeight: 0, display: "flex", flexDirection: "column" }}>
+      <div data-panel={kind} data-save-key={saveLabelKey ?? "unset"} data-dirty={String(dirty)} style={{ height: "100%", minHeight: 0, display: "flex", flexDirection: "column" }}>
         <FileViewer
           filePath={kind === "file" ? FILE_PATH : ""}
           fileLabel={label}

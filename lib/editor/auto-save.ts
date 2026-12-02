@@ -121,6 +121,19 @@ export interface AutoSaveEnv {
    * explicit `save` press is not gated: the caller decides when a press counts.
    */
   enabled?: () => boolean;
+  /**
+   * Whether the machine may write **on its own**: the quiet-period timer, the
+   * follow-up a write leaves behind, and the flush a closing tab asks for. This is
+   * where Settings › Editor › Auto save lands
+   * (`lib/editor/auto-save-settings.ts`).
+   *
+   * It is a second gate, kept apart from `enabled` on purpose. `enabled` answers
+   * "can this document be written where it lies" — a scratch buffer with no writer,
+   * a paused editor: no save of any kind. This one answers "may we do it without
+   * being asked" — and a reader who switched auto save off still presses Cmd+S, so
+   * `save()` is never gated by it.
+   */
+  autoEnabled?: () => boolean;
   /** Called when a base a caller offered was refused as older than the disk. */
   onStaleBase?: (offered: AutoSaveBase | null, kept: AutoSaveBase | null) => void;
 }
@@ -190,6 +203,7 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
   const clearTimer = env.clearTimer ?? defaultClearTimer;
   const delayMs = env.delayMs ?? AUTO_SAVE_DEBOUNCE_MS;
   const enabled = env.enabled ?? (() => true);
+  const autoEnabled = env.autoEnabled ?? (() => true);
 
   let content: string | null = null;
   /** Bumped by every content change. A save names the revision it wrote. */
@@ -234,6 +248,10 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     unschedule();
     timer = setTimer(() => {
       timer = null;
+      // The switch is asked at the tick, not only when the timer is armed: the
+      // reader can turn auto save off inside the quiet period, and a write that
+      // lands after that is a write nobody asked for.
+      if (!autoEnabled()) return;
       void pump();
     }, delayMs);
   };
@@ -323,7 +341,9 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
           void start(next.overwrite).catch(() => false);
         } else {
           phase("dirty", null);
-          schedule();
+          // The follow-up is the machine writing the newer buffer by itself, so it is
+          // auto save's, not a demand: with the switch off the buffer stays dirty.
+          if (autoEnabled()) schedule();
         }
         return;
       }
@@ -388,6 +408,13 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
       // and typing does not restart a save against a file the server refused.
       if (currentPhase === "conflict" || currentPhase === "error") return;
       phase("dirty", null);
+      if (!autoEnabled()) {
+        // Auto save is off: the buffer is the reader's, not the disk's. The phase
+        // above already says unsaved, the tab keeps its dot, and the viewer keeps the
+        // draft, so nothing is lost — and the queue behind a write in flight stays
+        // empty, because that follow-up is the machine writing on its own.
+        return;
+      }
       if (inFlight) {
         // The follow-up is decided by the response, which knows what the disk holds.
         queued = queued ?? { overwrite: false };

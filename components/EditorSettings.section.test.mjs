@@ -119,6 +119,50 @@ test("the record is stored once, under the app's own keys, by the store alone", 
   }
 });
 
+test("Pi Desk's own auto save switch is a row of General, kept outside the Monaco record", () => {
+  const page = read("components/EditorSettings.tsx");
+  for (const marker of [
+    "EditorAutoSaveRow",
+    "readEditorAutoSave",
+    "writeEditorAutoSave",
+    "subscribeEditorAutoSave",
+    "DEFAULT_EDITOR_AUTO_SAVE",
+    "AUTO_SAVE_SECONDS",
+    "AUTO_SAVE_SEARCH_TERMS",
+    "editor.group.piweb",
+    "editor.autoSave.title",
+    "editor.autoSave.description",
+    "editor.autoSave.idHint",
+  ]) {
+    assert.ok(page.includes(marker), `the page hosts ${marker}`);
+  }
+  // It is Pi Desk's switch, so it is not a row of the three-layer record: the page
+  // shows it in the General section, for the Global scope only (a language layer and
+  // a files layer have nothing to say about whether files are written at all), and
+  // the search reaches it, because "save" is a search this row answers and none of
+  // the Monaco rows is.
+  assert.ok(page.includes("showAutoSaveRow"), "the row's placement is one decision");
+  assert.ok(page.includes('page === "general"'), "the row is the General section's");
+  const prefs = read("lib/app-prefs.ts");
+  assert.ok(prefs.includes('editorAutoSave: "pi-web:editor-auto-save"'), "the switch has its own pref key, beside the record");
+  const store = read("lib/editor/settings/store.ts");
+  assert.ok(!store.includes("autoSave"), "the Monaco record does not carry a key no editor can act on");
+
+  // The machine's gate: the switch shuts the writes the machine starts by itself and
+  // never a press, so Cmd+S and the header's Save keep working with it off.
+  const machine = read("lib/editor/auto-save.ts");
+  for (const marker of [
+    "autoEnabled?: () => boolean;",
+    "const autoEnabled = env.autoEnabled ?? (() => true);",
+    "if (!autoEnabled()) return;",
+    "if (autoEnabled()) schedule();",
+  ]) {
+    assert.ok(machine.includes(marker), `the machine gates its own writes with ${marker}`);
+  }
+  const viewer = read("components/FileViewer.tsx");
+  assert.ok(viewer.includes("autoEnabled: () => readEditorAutoSave(),"), "the viewer hands the switch to the machine");
+});
+
 test("the page is styled in the fork's sheet, with no styling values in TSX", () => {
   const css = read("app/native-theme.css");
   for (const className of ["editor-setting-row", "editor-scope-bar", "editor-kb-row", "editor-recorder", "editor-json-read", "editor-layer-chip"]) {
@@ -131,7 +175,11 @@ test("the page is styled in the fork's sheet, with no styling values in TSX", ()
 });
 
 test("the strings are in every language pack", () => {
-  const keys = ["settings.editor", "editor.page.keybindings", "editor.scope.hint.file", "editor.command.save", "editor.json.applied"];
+  const keys = [
+    "settings.editor", "editor.page.keybindings", "editor.scope.hint.file", "editor.command.save", "editor.json.applied",
+    "editor.group.piweb", "editor.autoSave.title", "editor.autoSave.description", "editor.autoSave.idHint",
+    "editor.autoSave.noticeOn", "editor.autoSave.noticeOff",
+  ];
   for (const locale of ["en", "zh-CN", "zh-TW"]) {
     const pack = read(`lib/i18n/messages/${locale}.ts`);
     for (const key of keys) assert.ok(pack.includes(`"${key}":`), `${locale} is missing ${key}`);
