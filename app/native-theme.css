@@ -18056,14 +18056,16 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   gap: 2px;
 }
 
-/* The block sits as far right as the column allows. The section heads keep
-   `--git-side-column-edge` (14px) because the split handle is 12px wide and centred on the
-   column's `border-right`, so it reaches 6px into the column and a plate under it cannot be
-   pressed. The search row pays the reach and nothing more: 8px leaves 2px of plate clear of the
-   handle, and gives the field back the 6px the extra air bought it nothing (2026-12, by request).
-   The number is read off the panel's own token, so a wider reach moves this row with it. */
+/* The block sits as close to the column's border as a press can live (2026-12, by request).
+   The split handle's 12px box is centred on the columns' `border-right`, so it reaches 6px into
+   the side column, and a plate under it answers the drag, not the press. The other section heads
+   keep `--git-side-column-edge` (14px): the reach plus air of their own, sized for the commit
+   page's seven presses. This row's trailing press is one glyph plate whose drawing is centred in
+   it, so it pays the reach and nothing more — the plate ends on the handle's own edge and the
+   field takes the rest. The reach is named on the row, so a wider handle moves this row with it. */
 .git-log-split .git-side-column .git-panel-section-header.is-search-row {
-  padding-right: calc(var(--git-side-column-edge) - 6px);
+  --git-split-handle-reach: 6px;
+  padding-right: var(--git-split-handle-reach);
 }
 
 /* The branches head carries **no** rule under the search field (2026-12, by request). Every
