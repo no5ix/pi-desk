@@ -17924,13 +17924,23 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    (0.12 / 0.14), a heavier line than the one running into it from the head rows on both
    sides of the split, so the vertical division read as a third, darker rule and the top of
    the line was visibly deeper than the top of the `Commits` header beside it. One division,
-   one ink, in both themes and on a half-pixel display. */
+   one ink, in both themes and on a half-pixel display.
+
+   It is a notch lighter than the head rows' own rule (2026-12, by request). The column's
+   surface (`--bg-panel`, #f0f0f1) meets the log's page (`--bg`) across this line, and that
+   twenty-unit step of fill is itself an edge: a full `--separator` hairline laid on top of
+   it painted a heavier line than the one running into it from the head rows above, so the
+   division read as the panel's outline again rather than as the same seam turned upright. The
+   ink is `--separator` mixed to transparency, so it keeps the token's hue in both themes and
+   only steps down its strength; the width stays `--hairline`, the measure every head in the
+   panel draws. */
 .git-side-column {
+  --git-column-edge: color-mix(in srgb, var(--separator, var(--border)) 55%, transparent);
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  border-right: var(--hairline) solid var(--separator, var(--border));
+  border-right: var(--hairline) solid var(--git-column-edge);
 }
 
 .git-branch-sidebar {
@@ -18028,6 +18038,18 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    both — the air stays with the field gone from the head's rule. */
 .git-branch-sidebar .git-panel-section-header.is-search-row {
   --git-search-row-air: var(--git-search-row-ride);
+  margin-bottom: var(--git-search-row-air);
+}
+
+/* The gap the field keeps from `LOCAL` is the tree's own seam, and nothing more (2026-12, by
+   request). The head's air above was measured from the head's own box, and the tree below is
+   flush: the section plates abut on one seam, so the field's plate closed on `LOCAL` with an
+   air no row under it repeats and the head of the column sat in its own band. The field rides
+   `--git-search-row-ride` down to the head's rule, so with no extra margin the field's plate
+   ends on the first plate's top edge exactly as `REMOTE` ends on `LOCAL`'s. The row keeps the
+   measure above — the field stays centred in the head it owns — and only the closing air goes. */
+.git-branch-sidebar .git-panel-section-header.is-search-row {
+  --git-search-row-air: 0px;
   margin-bottom: var(--git-search-row-air);
 }
 
