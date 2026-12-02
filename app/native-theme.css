@@ -17889,7 +17889,11 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   gap: 8px;
   flex: 0 0 auto;
   padding: 4px 8px;
-  border-top: 1px solid var(--border);
+  /* The panel's foot rule is the same line as the `Commits` head's bottom border: `--hairline` in
+     `--separator`. The head drew a one-device-pixel seam in the separator ink while the rule that
+     closes the same column a screen below was `1px --border` — the panel opened and closed with two
+     weights of rule (2026-12, by request). */
+  border-top: var(--hairline) solid var(--separator, var(--border));
   color: var(--text-muted);
   font-size: var(--fs-micro);
 }
@@ -18909,6 +18913,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      retina screen the head above closed at one device pixel while the vertical seam beside it drew
      two — the two edges of one box read as two weights of rule (2026-12, by request). */
   border-left: var(--hairline) solid var(--separator, var(--border));
+  /* The seam runs the box's whole height, so it lands on the rule at the panel's foot. The detail
+     is a two-row grid — the message and the files above, the open file's diff below in the left
+     column — and grid rows of `auto` size *stretch*: the diff's empty row took its share of the
+     free height, the files column ended where that row began, and the seam stopped short of the
+     bottom line (2026-12, by request). Spanning both rows is what makes one unbroken edge; the
+     list scrolls in the taller box, and with a diff open the seam keeps running beside it. */
+  grid-row: span 2;
 }
 
 .git-commit-files-header {
