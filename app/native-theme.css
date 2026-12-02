@@ -18046,9 +18046,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    air no row under it repeats and the head of the column sat in its own band. The field rides
    `--git-search-row-ride` down to the head's rule, so with no extra margin the field's plate
    ends on the first plate's top edge exactly as `REMOTE` ends on `LOCAL`'s. The row keeps the
-   measure above — the field stays centred in the head it owns — and only the closing air goes. */
+   measure above — the field stays centred in the head it owns — and only the closing air goes.
+   It goes to a hair of air, not to nothing (2026-12, by request): flush against `LOCAL` the
+   field's filled plate read as pressed onto the tree's first section plate, so the closing air
+   is the row's own `3px` — the same number as the row's spare height, and far short of the
+   band the old ride-based air opened. */
 .git-branch-sidebar .git-panel-section-header.is-search-row {
-  --git-search-row-air: 0px;
+  --git-search-row-air: 3px;
   margin-bottom: var(--git-search-row-air);
 }
 
