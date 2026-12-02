@@ -112,13 +112,15 @@ test("every right-panel header row is the file header's height", () => {
 // The heads the reader sees at once: the file list's row and the open file's row stacked at
 // the top of the panel, and the Git view's heads (its own row and the Commits row) beside
 // them, all read against the file header. One box, one rule.
-// The Git heads that are **labels over a list** — the section headers, the commit page's
-// toolbar — carry no rule at all, and are pinned as such below.
+// The Git heads that are **labels over a list** — the section headers — carry no rule at all,
+// and are pinned as such below. The commit page's toolbar is not one of them: it is a strip of
+// presses over the list they act on, so it closes with the Commits head's rule (2026-12, request).
 test("every right-panel head closes with the file header's rule", () => {
   for (const selector of [
     ".file-viewer-toolbar", // the measure
     ".context-panel-files-toolbar", // the file list
     ".git-panel-toolbar", // the Git view's row
+    ".git-commit-toolbar", // the commit and shelf presses, level with the Commits head
   ]) {
     const body = ruleBody(selector);
     assert.match(
@@ -158,14 +160,15 @@ test("every right-panel head closes with the file header's rule", () => {
     rulesNaming(".git-log-panel > .git-panel-section-header").some((b) => /border-bottom:\s*var\(--hairline\)/.test(b)),
     "taking the branches head's rule does not take the Commits head's with it",
   );
-  // The section heads and the commit page's toolbar carry **no** bottom rule (2026-12, by
-  // request): both are labels over the list they open, so the line read as a divider between a
-  // head and the rows it names, and down the side column the heads stacked one rule per row.
+  // The section heads carry **no** bottom rule (2026-12, by request): they are labels over the
+  // list they open, so the line read as a divider between a head and the rows it names, and down
+  // the side column the heads stacked one rule per row. The commit page's toolbar left this list
+  // by request: its row is controls, not a label, and the reader reads it against the Commits
+  // head across the split, which closes with the panel's rule.
   // Taken on the **base** rules only, so the repository row's rule and the Commits head's own
   // rule (named above) survive, and every head keeps the panel's `--panel-header-h` box.
   for (const selector of [
     ".git-panel-section-header", // the Branches / Commits / commit-page section heads
-    ".git-commit-toolbar", // the commit and shelf toolbars
   ]) {
     const body = ruleBody(selector);
     assert.ok(!/border-bottom:/.test(body), `${selector} paints no rule under the head it names`);

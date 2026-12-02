@@ -19115,10 +19115,15 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      presses: the group is centred in the column it names, and every plate carries the same
      share of it. */
   padding: 0;
-  /* No rule under the row (2026-12, by request): the commit page stacks its heads in one
-     column — the page strip, this row of presses, the group labels below — and a line under
-     each of them divided the row from the list it opens, the section heads' own reason. The
-     row keeps the panel's head box, `--panel-header-h`, rule included. */
+  /* The row closes with the **Commits head's rule** (2026-12, by request): the panel's
+     `--separator` ink at the file header's `--hairline`, the same pair the repository row above
+     and the `Commits` head across the split close with, so the two sides of the split end on one
+     line. This row is a strip of **presses**, not a label over the list it names — the group
+     labels below it (`STAGED` / `CHANGES` / `UNVERSIONED`) stay rule-less for that reason — and
+     the line is the seam between the controls and the list they act on. It is drawn *inside* the
+     box (`box-sizing: border-box`), so the row keeps the panel's head height, `--panel-header-h`,
+     rule included, and stays level with the heads beside it. */
+  border-bottom: var(--hairline) solid var(--separator, var(--border));
   /* Nothing of the row paints outside the column, as the section headers' rule says: the
      presses are plates of the row's control height and they share the row's width, so an
      over-narrow column shrinks every plate and clips at the row's own box rather than
