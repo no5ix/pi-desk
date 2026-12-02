@@ -18631,9 +18631,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   color: var(--accent);
 }
 
+/* The ahead/behind pair is news, not a caption: it is the row's own answer to "can I
+   push?", so it wears the panel's green like `.git-file-additions` and the status dots,
+   not the muted ink of a label — at `--text-muted` the `↑1↓2` read as part of the branch
+   name and a branch that is ahead of its upstream looked settled. */
 .git-branch-track {
   flex: 0 0 auto;
-  color: var(--text-muted);
+  color: var(--success);
   font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
 }
