@@ -74,10 +74,13 @@ import "monaco-editor/esm/vs/editor/editor.all";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import {
   MAX_INACTIVE_MODELS,
+  MAX_PARKED_BYTES,
   closeEditorDocument,
   closeEditorDocumentsNotIn,
+  configureEditorModelLimits,
   editorModelKeys,
   editorModelStats,
+  reportEditorDocumentText,
 } from "@/lib/editor/model-registry";
 
 /** The documents the panel holds, in the shape the shell hands them over. */
@@ -94,6 +97,18 @@ function LINE(word, prefix) {
 
 // Every document the probe opens: the three files above, then the marathon.
 for (let i = 0; i < 60; i++) DOCS.push({ key: "tab:f" + i + ".ts", path: "/repo/f" + i + ".ts", text: LINE("f" + i) });
+// Documents with a real body, for the byte budget: a parked copy of one of these is tens of
+// kilobytes of text, which is the only way a byte bound can be measured at all.
+for (let i = 0; i < 60; i++) DOCS.push({ key: "tab:g" + i + ".ts", path: "/repo/g" + i + ".ts", text: BIG("g" + i) });
+// The same shape again, under other keys: the byte-budget walk opens these without the
+// shell's report, and the one above opens the g documents with it. Same text, same count,
+// one difference — whether anything else holds the words — which is the whole measurement.
+for (let i = 0; i < 60; i++) DOCS.push({ key: "tab:h" + i + ".ts", path: "/repo/h" + i + ".ts", text: BIG("h" + i) });
+function BIG(word) {
+  const lines = [];
+  for (let i = 1; i <= 1200; i++) lines.push(word + " line " + i + " of the long document, padded so the bytes are real bytes");
+  return lines.join("\n");
+}
 
 const docOf = (key) => DOCS.find((doc) => doc.key === key) ?? null;
 const pathOf = (key) => docOf(key)?.path ?? "/repo/" + key.replace(/^tab:/, "");
@@ -130,6 +145,34 @@ window.__stats = () => ({
 // retained graph, not whatever the page had not swept yet.
 window.__gc = () => { if (typeof window.gc === "function") { window.gc(); window.gc(); } return true };
 window.__MAX_INACTIVE_MODELS = MAX_INACTIVE_MODELS;
+window.__MAX_PARKED_BYTES = MAX_PARKED_BYTES;
+/** Tighten the bounds, so a probe walk is a marathon. */
+window.__limits = (maxInactiveModels, maxParkedBytes) => {
+  configureEditorModelLimits(
+    maxParkedBytes === null ? { maxInactiveModels } : { maxInactiveModels, maxParkedBytes },
+  );
+  return true;
+};
+/**
+ * What the shell knows about a document, reported the way AppShell reports it: the tab
+ * record holds the buffer of a tab the reader typed in, the disk owns a clean file, and a
+ * document the shell has never read has neither. The registry spends that answer on what a
+ * park keeps, and on what its byte budget may hand back.
+ */
+window.__reportTab = (key) => {
+  const doc = docOf(key);
+  const draft = drafts.get(key);
+  reportEditorDocumentText(key, {
+    dirty: draft !== undefined && doc !== null ? draft !== doc.text : false,
+    shellHoldsText: draft !== undefined,
+    diskBacked: doc !== null,
+  });
+  return true;
+};
+window.__reportAll = () => {
+  for (const key of window.__stats().keys) window.__reportTab(key);
+  return true;
+};
 
 // Every model disposal, from Monaco itself: the number that says whether the app gives
 // a closed document's model back, and whether an open one is ever taken away early.
@@ -617,7 +660,118 @@ if (!measureOnly) {
   assert.deepEqual(swept.keys, [], "and no registry entry");
 }
 
+// ------------------------- 8. the parking lot's words: duplicates, the byte budget, the cost
+//
+// `MAX_INACTIVE_MODELS` bounds Monaco documents; it says nothing about the text kept for the
+// documents whose models were given back. This section measures that half, in the only
+// comparison that settles it: the same documents, the same park, the same count — with and
+// without the shell's report that the disk already holds their words.
+await page.evaluate(() => window.__setActive(null));
+await page.waitForFunction(() => !document.querySelector(".monaco-editor"), null, { timeout: 10_000 });
+await page.evaluate(() => window.__closeNotIn([]));
+await settle(0);
+const cap = await page.evaluate(() => window.__MAX_INACTIVE_MODELS);
+const parkCap = 4;
+
+/** Open each key in turn, then take the editor away: every document is left unsupervised. */
+const parkWalk = async (keys, report) => {
+  for (const key of keys) {
+    if (report) await page.evaluate((k) => window.__reportTab(k), key);
+    await page.evaluate((k) => window.__setActive(k), key);
+    await page.waitForSelector(".monaco-editor", { timeout: 20_000 });
+    await page.waitForFunction((count) => document.querySelectorAll(".view-line").length > count, 4, { timeout: 15_000 });
+  }
+  await page.evaluate(() => window.__setActive(null));
+  await page.waitForFunction(() => !document.querySelector(".monaco-editor"), null, { timeout: 15_000 });
+  return stats();
+};
+
+// (a) The ordinary day: files read, tabs left open, nothing typed. The disk has every word.
+await page.evaluate(([n]) => window.__limits(n, null), [parkCap]);
+const reportedKeys = Array.from({ length: 26 }, (_, i) => `tab:g${i}.ts`);
+const reported = await parkWalk(reportedKeys, true);
+const reportedHeap = await sample();
+step("26 documents parked, the shell reported every one of them", {
+  models: reported.models.length,
+  registry: reported.registry,
+  heap: reportedHeap,
+});
+
+// (b) The same day, with the shell silent: every parked copy is kept.
+await page.evaluate(() => window.__closeNotIn([]));
+await settle(0);
+const unreportedKeys = Array.from({ length: 26 }, (_, i) => `tab:h${i}.ts`);
+const unreported = await parkWalk(unreportedKeys, false);
+const unreportedHeap = await sample();
+step("26 documents parked, none of them reported", {
+  models: unreported.models.length,
+  registry: unreported.registry,
+  heap: unreportedHeap,
+});
+
+if (!measureOnly) {
+  assert.equal(reported.registry.inactive, parkCap, "the live-model bound is what it says, reported or not");
+  assert.ok(reported.registry.parked >= 20, `the rest were parked (${reported.registry.parked})`);
+  assert.equal(reported.registry.parkedBytes, 0, "a clean file the disk owns is parked with **no copy**: the words cost nothing");
+  assert.ok(reported.registry.duplicateParks > 0, "and the parks that kept no copy are counted");
+
+  assert.ok(unreported.registry.parkedBytes > 1024 * 1024, `an unreported park keeps its words (${unreported.registry.parkedBytes} bytes)`);
+  assert.ok(
+    unreported.registry.parkedProtectedBytes >= unreported.registry.parkedBytes * 0.9,
+    `almost all of it is the only copy the budget may not spend: ${unreported.registry.parkedProtectedBytes} protected of ${unreported.registry.parkedBytes}`,
+  );
+  assert.ok(
+    unreported.registry.parkedBytes > reported.registry.parkedBytes,
+    `the duplicate copies are the difference: ${(unreported.registry.parkedBytes / 1024).toFixed(0)} KB against ${reported.registry.parkedBytes}`,
+  );
+  // The heap delta is printed, not asserted: this fixture carries its own megabytes of
+  // document text (180 documents of 1200 lines each, in the page's module scope), so a few
+  // megabytes of parked copies is inside its noise. The claim that is checkable is the
+  // registry's own byte accounting above, and the two heap rows are the measurement a
+  // reader weighs it against.
+
+  // The byte budget, at its tightest: six unreported documents and a budget for one.
+  await page.evaluate(() => window.__closeNotIn([]));
+  await settle(0);
+  await page.evaluate(([n, bytes]) => window.__limits(n, bytes), [0, 40_000]);
+  const tightKeys = Array.from({ length: 6 }, (_, i) => `tab:h${20 + i}.ts`);
+  const tight = await parkWalk(tightKeys, false);
+  step("6 documents parked against a 40 KB budget, none reported", {
+    models: tight.models.length,
+    registry: tight.registry,
+    heap: await sample(),
+  });
+  assert.ok(tight.registry.parkedBytes > 40_000, "the budget is over, and the registry says so out loud");
+  assert.equal(tight.registry.parkedProtectedBytes, tight.registry.parkedBytes, "the bytes it cannot take are the report's number, not a silent exception");
+  assert.equal(tight.registry.parked, 6, "no document was emptied to meet a budget it cannot pay");
+  const revived = await page.evaluate((key) => {
+    window.__setActive(key);
+    return true;
+  }, tightKeys[0]);
+  await page.waitForSelector(".monaco-editor", { timeout: 20_000 });
+  const revivedValue = await page.evaluate(() => document.querySelector(".view-line")?.textContent ?? "");
+  assert.ok(revived, "the tight budget left a document to reopen");
+  assert.ok(/h20 line/.test(revivedValue), `and it reopens with its words, not as an empty buffer (${revivedValue})`);
+  await page.evaluate(([n, bytes]) => window.__limits(n, bytes), [cap, await page.evaluate(() => window.__MAX_PARKED_BYTES)]);
+}
+
+await page.evaluate(() => window.__setActive(null));
+await page.waitForFunction(() => !document.querySelector(".monaco-editor"), null, { timeout: 15_000 });
+await page.evaluate(() => window.__closeNotIn([]));
+const emptied = await settle(0);
+step("every document closed, the parking lot empty", {
+  models: emptied.models.length,
+  registry: emptied.registry,
+  heap: await sample(),
+});
+if (!measureOnly) {
+  assert.equal(emptied.registry.parkedBytes, 0, "closed documents leave no words behind");
+  assert.equal(emptied.registry.parkedWithText, 0);
+  assert.deepEqual(emptied.keys, []);
+}
+
 report.summary = {
+  // keep the existing summary assignment
   label,
   peakModels: peak.models.length,
   allOpenModels: allOpen.models.length,
@@ -628,6 +782,11 @@ report.summary = {
   sweptHeapBytes: sweptHeap,
   disposals: swept.disposals.length,
   leakedModels: swept.models.length,
+  parkedReportedBytes: reported.registry.parkedBytes,
+  parkedUnreportedBytes: unreported.registry.parkedBytes,
+  parkedDuplicateParks: reported.registry.duplicateParks,
+  parkedReportedHeapBytes: reportedHeap,
+  parkedUnreportedHeapBytes: unreportedHeap,
 };
 await writeFile(outPath, JSON.stringify(report, null, 2));
 console.log(`\nEditor model lifecycle (${label}):`);
@@ -635,6 +794,9 @@ console.log(`  models after the walk (peak / one tab shown / all closed): ${peak
 console.log(`  registry at the bound: ${JSON.stringify(oneShown.registry)}`);
 console.log(`  JS heap (peak / ${openCount} open / all closed): ${mb(peakHeap)} / ${mb(allOpenHeap)} / ${mb(sweptHeap)}`);
 console.log(`  model disposals Monaco reported: ${swept.disposals.length}`);
+console.log(`  parked text, shell reported: ${reported.registry.parkedBytes} bytes over ${reported.registry.parked} parked documents (${reported.registry.duplicateParks} parked without a copy)`);
+console.log(`  parked text, shell silent:   ${unreported.registry.parkedBytes} bytes over ${unreported.registry.parkedWithText} documents, ${unreported.registry.parkedProtectedBytes} of them protected`);
+console.log(`  JS heap, reported / unreported parks: ${mb(reportedHeap)} / ${mb(unreportedHeap)} (delta ${mb(unreportedHeap - reportedHeap)})`);
 console.log(`  report: ${outPath}`);
 await browser.close();
 server.close();

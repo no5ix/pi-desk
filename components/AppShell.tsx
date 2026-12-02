@@ -157,6 +157,7 @@ import {
   needsSaveTarget,
   persistencePathNoteKey,
   persistenceForTab,
+  isPathlessDocument,
   writesThroughShell,
   type DocumentPersistence,
 } from "@/lib/editor/document-persistence";
@@ -180,7 +181,7 @@ import {
   type BrowserPickedFile,
 } from "@/lib/browser-file-open";
 import { isEditableExtension } from "@/lib/editor/language";
-import { closeEditorDocumentsNotIn } from "@/lib/editor/model-registry";
+import { closeEditorDocumentsNotIn, reportEditorDocumentText } from "@/lib/editor/model-registry";
 import type { IndentSetting } from "@/lib/editor/document-settings";
 import {
   mergeProjectRoots,
@@ -1450,6 +1451,39 @@ export function AppShell() {
   useEffect(() => {
     if (!panelWorkspaceRestored) return;
     closeEditorDocumentsNotIn(new Set(fileTabs.map((tab) => tab.id)));
+  }, [fileTabs, panelWorkspaceRestored]);
+
+  /**
+   * Where each open document's text lives, answered to the model registry.
+   *
+   * The registry parks a document's Monaco model when the reader leaves its tab, and a
+   * byte budget decides what the parking lot may keep. The registry cannot answer that
+   * question by itself: it holds a buffer, and the question is about everything outside it.
+   * The tab record is the only place that knows — `tab.draft` is the full text of a
+   * document with unsaved edits, and a tab with a path the disk can read back is a document
+   * whose clean words the disk already owns. A scratch buffer with no path and no draft has
+   * neither, and its parked copy is the document.
+   *
+   * So the shell reports, and the registry keeps a copy of a document's words **only** when
+   * nothing else holds them: parking an ordinary read-only file costs its name and its
+   * language, and a save frees the parked bytes at once. The report is per tab and
+   * idempotent (an answer the registry already has changes nothing), and the walk is over
+   * the open tabs — a dozen lookups on a tab-list change, and no budget scan at all while
+   * the parking lot is inside its bound.
+   */
+  useEffect(() => {
+    if (!panelWorkspaceRestored) return;
+    for (const tab of fileTabs) {
+      // The panel renders an editor for these tabs and nothing else; a terminal tab's
+      // `filePath` is the shell's cwd, and reporting it as a document is how a shell
+      // started to be treated like a buffer.
+      if (!(tab.kind === "untitled" || (!tab.kind && tab.filePath))) continue;
+      reportEditorDocumentText(tab.id, {
+        dirty: Boolean(tab.dirty),
+        shellHoldsText: typeof tab.draft === "string",
+        diskBacked: !isPathlessDocument(persistenceForTab(tab), tab.filePath ?? ""),
+      });
+    }
   }, [fileTabs, panelWorkspaceRestored]);
 
   const activeWorkspaceKind: SessionWorkspaceKind = (() => {

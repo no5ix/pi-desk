@@ -111,12 +111,30 @@ async function sample(cdp, page, step, extra = {}) {
   const named = Object.fromEntries(metrics.map((m) => [m.name, m.value]));
   const dom = await page.evaluate(() => {
     const count = (selector) => document.querySelectorAll(selector).length;
+    // The three caches that own the page's heavyweight payloads, read from the debug
+    // hooks each of them publishes: the editor's models and the words its parking lot
+    // keeps, the file tree's listings and their bytes, and the chat's expanded-content
+    // caches. They are the numbers the bounds are stated in, so a probe row that carries
+    // them says *why* the heap moved, not only that it did.
+    const models = (window).__piEditorModels ? (window).__piEditorModels() : null;
+    const listingCache = (window).__piFileListingCache;
+    const listingSize = listingCache ? listingCache.size() : null;
+    const listingStats = listingCache ? listingCache.stats() : null;
+    const content = (window).__piContentCaches ? (window).__piContentCaches() : null;
     return {
       messageRows: count("[data-entry-id]"),
       monacoHosts: count(".monaco-editor"),
       terminals: count(".xterm"),
       iframes: count("iframe"),
       domNodes: document.querySelectorAll("*").length,
+      monacoModels: models ? models.monacoModels : -1,
+      parkedModels: models ? models.parked : -1,
+      parkedBytes: models ? models.parkedBytes : -1,
+      parkedProtectedBytes: models ? models.parkedProtectedBytes : -1,
+      cacheEntries: listingSize ? listingSize.cached : -1,
+      cacheBytes: listingSize ? listingSize.cachedBytes : -1,
+      cacheOversized: listingStats ? listingStats.oversized : -1,
+      contentBytes: content ? content.bytes : -1,
     };
   });
   const { treeMb, procs } = await browserTreeMb();
@@ -289,7 +307,111 @@ try {
     }
   }
 
-  // 10. The Artifacts page: a list whose rows rasterise content into a cache.
+  // 11. Editor stress (Scenario A): open files, edit one, switch tabs, close them.
+  //     The claim is the model registry's: a page that opened and closed a stack of files
+  //     holds no Monaco model and no parked text, and the words it keeps for the documents
+  //     it left are bounded by the byte budget.
+  const editorFiles = Number(flag("editor", "12"));
+  const openPanel = async () => {
+    const toggle = page.locator('button[aria-label="Show workspace"], button[aria-label="Hide workspace"]').first();
+    if (await toggle.count().catch(() => 0)) {
+      const show = page.locator('button[aria-label="Show workspace"]').first();
+      if (await show.count().catch(() => 0)) await show.click().catch(() => {});
+      await page.waitForTimeout(900);
+    }
+    const showList = page.locator('button[aria-label="Show file list"]').first();
+    if (await showList.count().catch(() => 0)) await showList.click().catch(() => {});
+    await page.waitForTimeout(700);
+  };
+  const treeRows = (filter) => page.evaluate((test) => {
+    const out = [];
+    for (const row of document.querySelectorAll(".file-tree-row[title]")) {
+      const title = row.getAttribute("title") ?? "";
+      // A row whose name carries an extension is a file; the rest of the tree is folders.
+      if (test === "file" && /\.[A-Za-z0-9]{1,8}$/.test(title)) out.push(title);
+      else if (test === "dir" && title && !/\.[A-Za-z0-9]{1,8}$/.test(title)) out.push(title);
+    }
+    return out;
+  }, filter);
+  await openPanel();
+  const fileRows = (await treeRows("file").catch(() => [])).slice(0, editorFiles);
+  if (fileRows.length >= 3) {
+    for (const title of fileRows) {
+      const row = page.locator(`.file-tree-row[title="${title}"]`).first();
+      if (!(await row.count().catch(() => 0))) continue;
+      await row.click().catch(() => {});
+      await page.waitForTimeout(420);
+    }
+    rows.push(await sample(cdp, page, `11a opened ${fileRows.length} files in the editor`));
+    // Switch between the tabs, the way a reader checks three files.
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < Math.min(fileRows.length, 6); i++) {
+        const tab = page.locator(".file-tab").nth(i);
+        if (await tab.count().catch(() => 0)) await tab.click({ timeout: 2500 }).catch(() => {});
+      }
+      await page.waitForTimeout(700);
+    }
+    rows.push(await sample(cdp, page, "11b switched editor tabs twice"));
+    // Type in one document: a parked copy of an unsaved buffer is the one the budget must
+    // never spend, and the tree's rows are about to be walked over it.
+    const editorBox = page.locator(".monaco-editor .view-lines").first();
+    if (await editorBox.count().catch(() => 0)) {
+      await editorBox.click().catch(() => {});
+      await page.keyboard.press("Meta+End").catch(() => {});
+      await page.keyboard.type("  // an unsaved line the reader typed and never saved\n").catch(() => {});
+      await page.waitForTimeout(900);
+    }
+    rows.push(await sample(cdp, page, "11c typed an unsaved line in one document"));
+    // Close every tab, the way the tab bar answers: the close button of the first row, over
+    // and over, until the bar holds no file tabs.
+    for (let guard = 0; guard < 40; guard++) {
+      const close = page.locator('.file-tab button[aria-label^="Close"]').first();
+      if (!(await close.count().catch(() => 0))) break;
+      await close.click().catch(() => {});
+      await page.waitForTimeout(220);
+    }
+    await page.waitForTimeout(1200);
+    await gc(cdp);
+    rows.push(await sample(cdp, page, "11d closed every editor tab, collected"));
+  } else {
+    rows.push(await sample(cdp, page, "11 editor stress SKIPPED (the tree has no readable files)"));
+  }
+
+  // 12. File tree stress (Scenario B): expand a stack of directories, and read the listing
+  //     cache's own numbers. Both bounds are the cache's to report, so a row that walks a
+  //     few hundred folders is the measurement.
+  await openPanel();
+  const dirTitles = (await treeRows("dir").catch(() => [])).slice(0, 40);
+  for (let i = 0; i < dirTitles.length; i++) {
+    const row = page.locator(`.file-tree-row[title="${dirTitles[i]}"]`).first();
+    if (!(await row.count().catch(() => 0))) continue;
+    await row.click().catch(() => {});
+    await page.waitForTimeout(150);
+    if (i % 10 === 9) rows.push(await sample(cdp, page, `12a expanded ${i + 1} directories`));
+  }
+  await gc(cdp);
+  rows.push(await sample(cdp, page, `12b walked ${dirTitles.length} directories, collected`));
+
+  // 13. The Git panel, visible and hidden: the view is kept mounted on purpose (its filters,
+  //     its selected branch and its scroll are the reader's), so the question is what that
+  //     costs. The log's list is virtualized and every read is gated on the panel being the
+  //     active view, so the number this step is about is DOM nodes, and they are reported.
+  const gitToggle = page.locator(".git-panel-toggle").first();
+  if (await gitToggle.count().catch(() => 0)) {
+    await gitToggle.click().catch(() => {});
+    await page.waitForTimeout(3500);
+    rows.push(await sample(cdp, page, "13a git panel opened (the branch tree read)"));
+    const logTab = page.locator('#git-panel select, #git-panel .git-tabs button').first();
+    if (await logTab.count().catch(() => 0)) await logTab.click({ timeout: 2500 }).catch(() => {});
+    await page.waitForTimeout(3500);
+    rows.push(await sample(cdp, page, "13b git log read (the list is virtualized)"));
+    await gitToggle.click().catch(() => {});
+    await page.waitForTimeout(2500);
+    await gc(cdp);
+    rows.push(await sample(cdp, page, "13c git panel hidden, kept mounted (the number is what that costs)"));
+  }
+
+  // 14. The Artifacts page: a list whose rows rasterise content into a cache.
   await page.goto(`${base}/?view=artifacts`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(4000);
   rows.push(await sample(cdp, page, "10a artifacts page opened"));
@@ -309,6 +431,12 @@ try {
 }
 
 const pad = (value, width) => String(value).padEnd(width);
+/** A row's cache counters, printed for the steps that are about them. */
+const cacheLine = (row) =>
+  `models=${row.monacoModels} parked=${row.parkedModels}/${(row.parkedBytes / 1024).toFixed(0)}KB`
+  + ` protected=${(Math.max(0, row.parkedProtectedBytes) / 1024).toFixed(0)}KB`
+  + ` tree=${row.cacheEntries}/${(Math.max(0, row.cacheBytes) / 1024).toFixed(0)}KB oversized=${row.cacheOversized}`
+  + ` content=${(Math.max(0, row.contentBytes) / 1024).toFixed(0)}KB`;
 console.log(`\nfrontend memory probe — ${label} — ${base}`);
 console.log(`sessions: ${targets.map((s) => `${s.id.slice(0, 8)}(${s.messageCount})`).join(" ")}`);
 console.log(`search:   ${targets.map((s) => searchWord(s)).join(", ")}\n`);
@@ -328,6 +456,11 @@ if (cycles1.length > 1) {
   console.log(`\nper repeated switch cycle: heap ${delta("heapMb")} MB · nodes ${delta("nodes")} · listeners ${delta("listeners")} · rows ${delta("messageRows")} · iframes ${delta("iframes")} · tree ${delta("treeMb")} MB`);
 }
 console.log(`heap start ${rows[0].heapMb} MB → end ${last.heapMb} MB; browser tree ${rows[0].treeMb} MB → ${last.treeMb} MB (${last.procs} processes)`);
+const editorSteps = rows.filter((r) => r.step.startsWith("11") || r.step.startsWith("12") || r.step.startsWith("13"));
+if (editorSteps.length) {
+  console.log("\ncache counters (the bounds the fixes are stated in):");
+  for (const row of editorSteps) console.log(`  ${pad(row.step, 50)}${cacheLine(row)}`);
+}
 await mkdir(outPath.split("/").slice(0, -1).join("/") || ".", { recursive: true });
 await writeFile(outPath, JSON.stringify({ label, base, targets, rows }, null, 2));
 console.log(`wrote ${outPath}`);
