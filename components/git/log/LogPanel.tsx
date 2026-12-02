@@ -799,6 +799,15 @@ export function LogPanel({
     ...locateOnBranchesItems(commit),
   ];
 
+  /** A row's press, the pointer and the keyboard alike. The same row pressed again is a
+   *  release: the selection goes, so the row's highlight goes with it and the detail — the
+   *  commit's message and its changed files — closes and hands the whole column back to the
+   *  log (2026-12, by request). */
+  const selectCommit = (commit: CommitNode) => {
+    setMulti([]);
+    setSelectedHash((current) => (current === commit.hash ? null : commit.hash));
+  };
+
   const selectRow = (commit: CommitNode, event: React.MouseEvent) => {
     if (event.metaKey || event.ctrlKey) {
       setMulti((current) =>
@@ -806,8 +815,7 @@ export function LogPanel({
       );
       return;
     }
-    setMulti([]);
-    setSelectedHash(commit.hash);
+    selectCommit(commit);
   };
 
   return (
@@ -1011,8 +1019,7 @@ export function LogPanel({
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
-                    setMulti([]);
-                    setSelectedHash(commit.hash);
+                    selectCommit(commit);
                   }
                 }}
                 onDoubleClick={() => onOpenFileAtRevision(commit.hash, "")}
