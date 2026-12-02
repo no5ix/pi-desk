@@ -19629,17 +19629,17 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      on, and a real branch name is thirty characters (`bak/46-test-merge-pi-desk-main`);
      `flex: 0 0 auto` gave the meta its whole natural width, so the chip pushed the message
      into a three-character stub and the row read `S..  bak/46-test-merge-pi-desk-main  1d
-     2 files`. The Idea Shelf, whose meta is only an age and a file count, is the design the
-     Stash tab was asked to match: its title owns the head. Let the pair be shrinkable and
-     the chip ellipsizes inside it, so the message keeps the head in both tabs. */
+     2 files`. The Idea Shelf, whose meta is only an age, is the design the Stash tab was
+     asked to match: its title owns the head. Let the pair be shrinkable and the chip
+     ellipsizes inside it, so the message keeps the head in both tabs. */
   flex: 0 1 auto;
   min-width: 0;
   /* One line, always, and only the chip gives width. A flex item shrinks no further than
-     its min-content box, and a wrapping count's min-content is one word (`7` over `files`),
-     so the pair `flex: 0 1 auto` + default wrapping squeezed "7 files" onto two lines and
-     grew the head's height row by row. With the text kept on one line, the age and the
-     count cannot shrink below their own width, and the chip — which has `overflow: hidden`,
-     so its minimum is zero — is the only thing that gives. */
+     its min-content box, and a wrapping span's min-content is one word, so the pair
+     `flex: 0 1 auto` + default wrapping broke the head's words onto two lines (a file
+     count `7` over `files`) and grew the head's height row by row. With the text kept on
+     one line the age cannot shrink below its own width, and the chip — which has
+     `overflow: hidden`, so its minimum is zero — is the only thing that gives. */
   white-space: nowrap;
   color: var(--text-muted);
   font-size: var(--fs-micro);

@@ -638,10 +638,10 @@ function ShelfTab({
   // is already away, asked for a press with no context.
   //
   // The row is the Idea Shelf's row, the second shelf of this panel: the message leads the
-  // head, the age and the file count follow it, the two presses are glyphs — the shelf box
-  // with the work lifting out of it (pop) and the bin in the destructive ink — and the
-  // files are listed under the head and stay listed. A click that opened the file list was
-  // a hidden second state: the tab's whole content (which files went away) was one guess
+  // head, the age follows it, the two presses are glyphs — the shelf box with the work
+  // lifting out of it (pop) and the bin in the destructive ink — and the files are listed
+  // under the head and stay listed. A click that opened the file list was a hidden second
+  // state: the tab's whole content (which files went away) was one guess
   // away, and the list the Idea Shelf shows at rest.
   //
   // The row's ⋮ went with it, and so did the dead 24px it left at the head's right end: the
@@ -673,7 +673,6 @@ function ShelfTab({
                   <span className="git-shelf-branch" title={entry.branch}>{entry.branch}</span>
                 ) : null}
                 <span title={formatFullTime(entry.date)}>{formatCommitTime(entry.date)}</span>
-                <span className="git-shelf-files">{t("git.fileCount", { count: entry.files.length })}</span>
               </span>
               <GitIconButton
                 label={t("git.unshelve")}
@@ -763,7 +762,6 @@ function IdeaShelfTab({
               <span className="git-shelf-message" title={entry.description || entry.name}>{entry.description || entry.name}</span>
               <span className="git-shelf-meta">
                 <span title={formatFullTime(entry.date)}>{formatCommitTime(entry.date)}</span>
-                <span className="git-shelf-files">{t("git.fileCount", { count: entry.files.length })}</span>
               </span>
               <GitIconButton
                 label={t("git.unshelve")}
