@@ -266,7 +266,6 @@ interface Props {
    * sections and its scroll, so the log names the ref and nothing else.
    */
   onLocateBranchRef?: (target: BranchPanelTarget) => void;
-  onBusy: (label: string | null) => void;
   onChanged: () => void;
   onOpenFileDiff: (options: { from: string; to: string; file: string; label: string }) => void;
   onOpenFileAtRevision: (hash: string, filePath: string) => void;
@@ -295,7 +294,6 @@ export function LogPanel({
   onLocateHandled,
   onLocateBranchRef,
   currentBranch,
-  onBusy,
   onChanged,
   onOpenFileDiff,
   onOpenFileAtRevision,
@@ -698,10 +696,12 @@ export function LogPanel({
     onSelectedCommitChange?.(selected);
   }, [selected, onSelectedCommitChange]);
 
-  const act = async (label: string, command: string, paramsValue: Record<string, unknown> = {}) => {
-    onBusy(label);
+  /* One press, one git command, then the re-read. The running operation is named in
+   * the panel's status row by `useGitMutation` (the words come from
+   * `lib/git/operation-labels.ts`), so a row's menu item never becomes the row's
+   * words and no press can run without a sign. */
+  const act = async (command: string, paramsValue: Record<string, unknown> = {}) => {
     const result = await run(command, paramsValue);
-    onBusy(null);
     if (result === null) return;
     await gitCommand(target, "refreshGitState").catch(() => null);
     onChanged();
@@ -749,46 +749,46 @@ export function LogPanel({
       id: "cherry",
       label: t("git.cherryPick"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.cherryPick"), "cherryPick", { hash: commit.hash }),
+      onSelect: () => void act("cherryPick", { hash: commit.hash }),
     },
     {
       id: "revert",
       label: t("git.revert"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.revert"), "revertCommit", { hash: commit.hash }),
+      onSelect: () => void act("revertCommit", { hash: commit.hash }),
     },
     { id: "sep2", label: "", separator: true },
     {
       id: "checkout-rev",
       label: t("git.checkoutRevision"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.checkoutRevision"), "checkoutCommit", { hash: commit.hash }),
+      onSelect: () => void act("checkoutCommit", { hash: commit.hash }),
     },
     {
       id: "reset-mixed",
       label: t("git.resetMixed"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.resetMixed"), "resetToCommit", { hash: commit.hash, mode: "mixed" }),
+      onSelect: () => void act("resetToCommit", { hash: commit.hash, mode: "mixed" }),
     },
     {
       id: "reset-soft",
       label: t("git.resetSoft"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.resetSoft"), "resetToCommit", { hash: commit.hash, mode: "soft" }),
+      onSelect: () => void act("resetToCommit", { hash: commit.hash, mode: "soft" }),
     },
     {
       id: "reset-hard",
       label: t("git.resetHard"),
       danger: true,
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.resetHard"), "resetToCommit", { hash: commit.hash, mode: "hard" }),
+      onSelect: () => void act("resetToCommit", { hash: commit.hash, mode: "hard" }),
     },
     {
       id: "drop",
       label: t("git.dropCommit"),
       danger: true,
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.dropCommit"), "dropCommit", { hash: commit.hash }),
+      onSelect: () => void act("dropCommit", { hash: commit.hash }),
     },
     { id: "sep3", label: "", separator: true },
     {
@@ -1070,7 +1070,6 @@ export function LogPanel({
         target={target}
         commit={selected}
         busy={busy}
-        onBusy={onBusy}
         onChanged={onChanged}
         onOpenFileDiff={onOpenFileDiff}
         onOpenFileAtRevision={onOpenFileAtRevision}

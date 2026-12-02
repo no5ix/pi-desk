@@ -17912,7 +17912,33 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  /* The words are the row's flexible part: `Pushing the branch chore/panel-colours…`
+   * is longer than a narrow side column, and a box that keeps its content size would
+   * push the arrow and the row's own news out of the panel. With the floor at zero the
+   * label ellipsizes (`.git-status-item`) and the glyph stays. */
+  min-width: 0;
   color: var(--accent);
+}
+
+/* The panel's foot carries the file header's live dot (`.file-viewer-live-status` +
+   `.file-viewer-live-indicator`): the dot, its `--success` ink and its halo stay the
+   header's rule, and only the **chrome** comes off. In the header the dot is a bordered
+   pill in a 28px head row; in a line of dim words the same pill reads as a chip with
+   nothing in it. Named on the row, so the shared rule and the header's own look are
+   untouched (2026-12, by request). */
+.git-panel-status .file-viewer-live-status {
+  border: 0;
+  background: none;
+  border-radius: 0;
+  height: auto;
+  padding: 0;
+}
+
+/* The narrow-header rule folds the live pill to a bare square by hiding its trailing span
+   (`@media (max-width: 640px)`), and in the header's markup that trailing span **is** the
+   dot. Here the dot is the whole message, so the row names it and it stays. */
+.git-panel-status .file-viewer-live-status > .file-viewer-live-indicator {
+  display: inline-block;
 }
 
 /* ── the branch tree ─────────────────────────────────────────────── */
@@ -17959,12 +17985,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   min-height: var(--panel-header-h);
   min-width: 0;
   padding: 0 8px;
-  /* The row closes with the file header's rule: `--hairline` in `--separator`, drawn inside
-     the row's own `--panel-header-h` box. These section heads used to paint `--border`
-     (0.12) while the file list's head and the Git view's head beside them drew
-     `--separator` (0.08), so the panel's rows opened on one line and closed with rules of
-     two weights. */
-  border-bottom: var(--hairline) solid var(--separator, var(--border));
+  /* The row carries **no** rule under itself (2026-12, by request). These heads are labels
+     over the list they name, and that is what the line did: it drew a divider between a label
+     and the rows it introduces, the same seam the STAGED / CHANGES / UNVERSIONED bands gave up
+     (see `.git-change-group-header`). Down the side column the heads stacked one rule per row
+     and the panel read as a column of trays. The box is untouched, so the row is still
+     `--panel-header-h` and stays level with the heads across the split. The **Commits** head is
+     the exception: it names its own rule below, where its filter row is the log's only seam. */
   /* Nothing of the row paints outside the column. Dragged to the split's minimum, the
      branch header's buttons ran past the sidebar's own `border-right` and sat on the
      divider — and the split handle is 12px wide, centred on that line, at `z-index: 220`
@@ -19293,8 +19320,10 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 /* A press that carries a glyph instead of a word. The plate is the row's control height
    and a square box — the same box the Git view's icon buttons are — so the commit row's
-   two presses at the right edge leave room for the count of selected files, and the
-   primary fill stays the accent plate under the glyph. */
+   two presses at the right edge leave room for the count of selected files. The commit
+   pair wears exactly this plate and nothing stronger: an `is-primary` accent fill on the
+   commit glyph made the two boxes beside each other read as a primary and a secondary, and
+   the hover step below already outranks `.is-primary`, so the pair lights identically. */
 .git-inline-button.is-icon {
   justify-content: center;
   width: var(--panel-header-control-h);

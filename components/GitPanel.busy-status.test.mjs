@@ -12,7 +12,16 @@ import test from "node:test";
 
 const panel = await readFile(new URL("./GitPanel.tsx", import.meta.url), "utf8");
 const ui = await readFile(new URL("./git/git-ui.tsx", import.meta.url), "utf8");
+const api = await readFile(new URL("./git/git-api.ts", import.meta.url), "utf8");
 const css = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
+/** The views that run git: each one's presses report through the hook. */
+const views = {
+  "git/commit/CommitPanel.tsx": await readFile(new URL("./git/commit/CommitPanel.tsx", import.meta.url), "utf8"),
+  "git/branch/BranchSidebar.tsx": await readFile(new URL("./git/branch/BranchSidebar.tsx", import.meta.url), "utf8"),
+  "git/log/LogPanel.tsx": await readFile(new URL("./git/log/LogPanel.tsx", import.meta.url), "utf8"),
+  "git/log/CommitDetail.tsx": await readFile(new URL("./git/log/CommitDetail.tsx", import.meta.url), "utf8"),
+  "git/dialogs/GitDialogs.tsx": await readFile(new URL("./git/dialogs/GitDialogs.tsx", import.meta.url), "utf8"),
+};
 
 test("the running operation is named with an ellipsis and shown moving", () => {
   const start = panel.indexOf("{busy ? (");
@@ -72,4 +81,51 @@ test("a panel read that is still running turns the same arrow", () => {
   assert.match(ui, /export function GitRefreshIcon\(\)/, "one refresh glyph, exported from the panel's own icon file");
   assert.ok(!/function RefreshIcon\(\)/.test(ui) && !/function RefreshIcon\(\)/.test(panel),
     "no local copy of the glyph left in the Git view");
+});
+
+test("**every** operation reports itself: the hook is the funnel, not the press", () => {
+  // The report used to be a label each call site handed up (`onBusy(t("git.branchPush"))`),
+  // so the row printed a menu item's words, and the presses that passed no label — a
+  // conflict accept, a shelf apply, a pin, the merge banner — ran with the row still
+  // showing the branch's news. `useGitMutation` reports and settles the operation
+  // around the request, and the Git views have no label channel left to forget.
+  assert.match(
+    api,
+    /const operation = host\.report\(describeGitOperation\(translateRef\.current, command, params, hint\)\);/,
+    "the running words come from the command and its params, before the request",
+  );
+  assert.match(api, /\} finally \{\s*host\.settle\(operation\);\s*\}/,
+    "and are cleared in the `finally`: git's own words about a failure end the row too");
+  assert.match(panel, /<GitOperationContext\.Provider value=\{operationHost\}>/, "the panel owns the row");
+  assert.match(panel, /const busy = operations\.length \? operations\[operations\.length - 1\]\.label : null;/,
+    "the newest operation is the row's words");
+  assert.match(panel, /setOperations\(\(current\) => \(current\.length \? current\.filter\(\(operation\) => operation\.id !== id\) : current\)\)/,
+    "reports are counted: overlapping presses clear only their own");
+
+  for (const [name, source] of Object.entries(views)) {
+    assert.ok(!/\bonBusy\b(?!Change)/.test(source), `${name}: no label channel left — a press cannot skip the row`);
+    assert.ok(!/act\(\s*t\(/.test(source), `${name}: no menu label is handed to the running row`);
+  }
+  assert.match(panel, /onBusyChange/ , "the shell's own busy line is fed from the same state");
+});
+
+test("the words come from one table, and the panel's own fetch uses it", () => {
+  assert.match(panel, /import \{ describeGitOperation \} from "@\/lib\/git\/operation-labels";/,
+    "the banner's presses (continue, abort, skip) name themselves from the table");
+  assert.match(panel, /const fetchOperation = reportOperation\(t\("gitPanel\.fetchRunning"\)\);/,
+    "the header's fetch reports like every other operation");
+  assert.match(panel, /settleOperation\(fetchOperation\);/, "and settles with the answer");
+  assert.ok(!/run\(t\("git\./.test(panel),
+    "no banner button names its operation with its own label any more");
+});
+
+test("the row's words ellipsize in a narrow column, and it is announced", () => {
+  const start = css.indexOf(".git-status-busy {");
+  assert.ok(start > 0, "the busy row's class exists");
+  const rule = css.slice(start, css.indexOf("\n}", start));
+  assert.match(rule, /min-width:\s*0;/,
+    "`Pushing the branch <a long branch name>…` gives the row's space to the text: the label ellipsizes, the glyph stays");
+  assert.match(panel, /<div className="git-panel-status" role="status">/,
+    "the row is a live region, so the words are announced and not only painted");
+  assert.match(panel, /<span className="git-panel-spin" aria-hidden="true">/, "the glyph is decoration for the screen reader");
 });

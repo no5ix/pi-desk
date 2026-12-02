@@ -29,6 +29,7 @@ import {
   gitCommand,
   useGitMutation,
   useGitQuery,
+  type GitOperationHint,
   type GitTarget,
 } from "../git-api";
 
@@ -91,7 +92,6 @@ interface Props {
    * the log hands a `Locate` back (see `log/locate-request-once.test.mjs`).
    */
   onRevealHandled?: (stamp: number) => void;
-  onBusy: (label: string | null) => void;
   onChanged: () => void;
   onCompare?: (ref: GitRefIdentity) => void;
   onOpenWorktree?: (path: string) => void;
@@ -159,7 +159,6 @@ export function BranchSidebar({
   onLocate,
   revealRequest = null,
   onRevealHandled,
-  onBusy,
   onChanged,
   onCompare,
   onOpenWorktree,
@@ -379,10 +378,20 @@ export function BranchSidebar({
     dashboard.reload();
   };
 
-  const act = async (label: string, command: string, params: Record<string, unknown> = {}) => {
-    onBusy(label);
-    const result = await run(command, params);
-    onBusy(null);
+  /* One press, one git command, then the re-read.
+   *
+   * The running operation is named in the panel's status row by the hook that runs
+   * it (`useGitMutation` and `lib/git/operation-labels.ts`), so the tree has no words
+   * to hand up: a press cannot be invisible and cannot name the work with its own
+   * menu label (`Push it` read as a fact about the repository, one second after the
+   * press). A row that knows more than the command name — that this `deleteBranch`
+   * press is on a **tag** — says so with a `hint`. */
+  const act = async (
+    command: string,
+    params: Record<string, unknown> = {},
+    hint?: GitOperationHint,
+  ) => {
+    const result = await run(command, params, hint);
     if (result === null && command !== "getAheadCommits") return;
     await gitCommand(target, "refreshGitState").catch(() => null);
     refreshAll();
@@ -410,9 +419,13 @@ export function BranchSidebar({
     const displayRef = row.remote
       ? row.info.fullRef.replace(/^refs\/remotes\//, "")
       : row.name;
-    onBusy(t(AI_MERGE_LEVEL_KEYS[level].label));
-    const outcome = await run<AgentMergeOutcome>("mergeBranchForAgent", { branch });
-    onBusy(null);
+    // The row names the merge **and its level**: the command takes only the branch,
+    // the level is the reader's own word for what they pressed, so it travels as a
+    // hint and never as a git parameter.
+    const outcome = await run<AgentMergeOutcome>("mergeBranchForAgent", { branch }, {
+      key: "git.op.mergeBranchForAgent",
+      params: { branch: displayRef, level: t(AI_MERGE_LEVEL_KEYS[level].label) },
+    });
     await gitCommand(target, "refreshGitState").catch(() => null);
     refreshAll();
     onChanged();
@@ -462,7 +475,7 @@ export function BranchSidebar({
         id: "checkout",
         label: row.remote ? t("git.branchCheckoutNew") : t("git.branchCheckout"),
         disabled: current || Boolean(busy),
-        onSelect: () => void act(t("git.branchCheckout"), "checkoutBranch", { branch: row.name }),
+        onSelect: () => void act("checkoutBranch", { branch: row.name }),
       },
       {
         id: "update",
@@ -478,26 +491,26 @@ export function BranchSidebar({
           : t("git.branchUpdateTitle"),
         disabled: Boolean(busy),
         onSelect: () => void (row.remote
-          ? act(t("git.branchFetch"), "fetchBranch", { remote: remoteName })
-          : act(t("git.branchUpdate"), "updateBranch", { branch: row.name })),
+          ? act("fetchBranch", { remote: remoteName })
+          : act("updateBranch", { branch: row.name })),
       },
       {
         id: "push",
         label: t("git.branchPush"),
         disabled: row.remote || Boolean(busy),
-        onSelect: () => void act(t("git.branchPush"), "pushBranch", { branch: row.name }),
+        onSelect: () => void act("pushBranch", { branch: row.name }),
       },
       {
         id: "force-push",
         label: t("git.branchForcePush"),
         disabled: row.remote || Boolean(busy),
-        onSelect: () => void act(t("git.branchForcePush"), "pushBranch", { branch: row.name, force: true }),
+        onSelect: () => void act("pushBranch", { branch: row.name, force: true }),
       },
       {
         id: "pull",
         label: t("git.branchPull"),
         disabled: row.remote || Boolean(busy),
-        onSelect: () => void act(t("git.branchPull"), "pullBranch", { branch: row.name }),
+        onSelect: () => void act("pullBranch", { branch: row.name }),
       },
       {
         id: "fetch",
@@ -506,14 +519,14 @@ export function BranchSidebar({
         // remote its upstream lives on, for a remote row the remote the row is under.
         title: t("git.branchFetchTitle", { remote: remoteName }),
         disabled: Boolean(busy),
-        onSelect: () => void act(t("git.branchFetch"), "fetchBranch", { remote: remoteName }),
+        onSelect: () => void act("fetchBranch", { remote: remoteName }),
       },
       { id: "sep2", label: "", separator: true },
       {
         id: "merge",
         label: t("git.branchMerge"),
         disabled: current || row.remote || !row.info.lastCommitHash || Boolean(busy),
-        onSelect: () => void act(t("git.branchMerge"), "mergeBranch", { branch: row.name }),
+        onSelect: () => void act("mergeBranch", { branch: row.name }),
       },
       {
         // The merge git cannot finish is finished by a session, so a remote
@@ -537,13 +550,13 @@ export function BranchSidebar({
         id: "rebase",
         label: t("git.branchRebaseOnto"),
         disabled: current || row.remote || !row.info.lastCommitHash || Boolean(busy),
-        onSelect: () => void act(t("git.branchRebaseOnto"), "rebaseBranch", { onto: row.name }),
+        onSelect: () => void act("rebaseBranch", { onto: row.name }),
       },
       {
         id: "checkout-rebase",
         label: t("git.branchCheckoutAndRebase"),
         disabled: current || row.remote || !row.info.lastCommitHash || Boolean(busy),
-        onSelect: () => void act(t("git.branchCheckoutAndRebase"), "checkoutAndRebase", { branch: row.name, onto: "HEAD" }),
+        onSelect: () => void act("checkoutAndRebase", { branch: row.name, onto: "HEAD" }),
       },
       { id: "sep3", label: "", separator: true },
       {
@@ -579,7 +592,7 @@ export function BranchSidebar({
         label: t("git.branchDelete"),
         danger: true,
         disabled: current || Boolean(busy),
-        onSelect: () => void act(t("git.branchDelete"), "deleteBranch", { branch: row.name, force: false }),
+        onSelect: () => void act("deleteBranch", { branch: row.name, force: false }),
       },
     ];
     if (row.holderPath && onOpenWorktree) {
@@ -615,13 +628,13 @@ export function BranchSidebar({
       id: "checkout",
       label: t("git.tagCheckout"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.tagCheckout"), "checkoutCommit", { hash }),
+      onSelect: () => void act("checkoutCommit", { hash }),
     },
     {
       id: "merge",
       label: t("git.branchMerge"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.branchMerge"), "mergeBranch", { branch: name }),
+      onSelect: () => void act("mergeBranch", { branch: name }),
     },
     { id: "sep", label: "", separator: true },
     {
@@ -629,7 +642,10 @@ export function BranchSidebar({
       label: t("git.tagDelete"),
       danger: true,
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.tagDelete"), "deleteBranch", { branch: name, force: true }),
+      onSelect: () => void act("deleteBranch", { branch: name, force: true }, {
+        key: "git.op.deleteTag",
+        params: { tag: name },
+      }),
     },
   ];
 
@@ -836,11 +852,11 @@ export function BranchSidebar({
             onCancel={() => setDialog(null)}
             onSubmit={async (values) => {
               if (dialog.kind === "create") {
-                await act(t("git.branchNew"), "createBranch", { name: values.name, startPoint: dialog.from, checkout: values.checkout });
+                await act("createBranch", { name: values.name, startPoint: dialog.from, checkout: values.checkout });
               } else if (dialog.kind === "rename") {
-                await act(t("git.branchRename"), "renameBranch", { oldName: dialog.name, newName: values.name });
+                await act("renameBranch", { oldName: dialog.name, newName: values.name });
               } else {
-                await act(t("git.tagNew"), "createTag", { tagName: values.name, hash: dialog.from, message: values.message });
+                await act("createTag", { tagName: values.name, hash: dialog.from, message: values.message });
               }
               setDialog(null);
             }}

@@ -9,7 +9,8 @@ import { LogPanel, type GitLocateRequest } from "./git/log/LogPanel";
 import type { BranchPanelTarget, GitBranchRevealRequest } from "./git/log/branch-panel-targets";
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog } from "./git/dialogs/GitDialogs";
-import { fetchGitRepos, gitCommand, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitQuery, type GitRepoList, type GitTarget } from "./git/git-api";
+import { fetchGitRepos, gitCommand, GitOperationContext, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitOperationHost, useGitQuery, type GitOperationHost, type GitRepoList, type GitTarget } from "./git/git-api";
+import { describeGitOperation } from "@/lib/git/operation-labels";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
 import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitState, GitTabs, type Anchored } from "./git/git-ui";
@@ -113,21 +114,35 @@ type PanelTab = "log" | "branches" | "commit";
 
 const NARROW_BREAKPOINT = 560;
 const SPLIT_STORAGE_KEY = "pi-git-split";
-/* The narrowest side column is the width its own head row fits **on one line**, and the
- * row is mostly furniture: its fixed part is the strip's two icon tabs (24px each, the
- * glyph squares — the labels live in the tooltip and the accessible name), the fetch
- * button (24px), the picker's glyph and caret with its padding (~44px), the 6px gaps,
- * the strip's 4px air and the row's 16px padding — about 150px at the app's 12px scale.
- * The picker's folder name is the row's flexible part (`min-width: 0`, ellipsized, the
- * full path in the tooltip), so it is what gives, and 168 keeps a few characters of it
- * while every control stays inside the column.
+/* The narrowest side column is the width its **widest head row** fits on one line, and the
+ * Commit page owns that row: seven glyph presses of the header pair's control cap (24px), the
+ * 2px gaps between them, and the panel's 14px edge air on each side (`--git-side-column-edge`,
+ * the air every head row's presses keep from the split handle) — 7×24 + 6×2 + 14 + 14 = **208px**.
+ * Every press in that row is fixed: it carries no field and no label to ellipsise, so the column
+ * has to be at least as wide as the row it carries. (2026-12, by request: at the old 168px floor
+ * the row's seventh glyph — the expand press — ended 28px outside the column, painted over its
+ * `border-right` and under the handle, where the reader could see it and not press it.)
  *
- * The floor matters because the row clips (`overflow: hidden`) and the split handle is
- * 12px wide, centred on the column's border at a `z-index` above the row: below the floor
- * the fetch button is cut at the column's edge and sits under the handle, drawn over the
- * border and unreachable. The row never wraps — a second line would move every target on
- * a drag. Widening the tree is the reader's own drag, so the ceiling stays generous. */
-const SPLIT_MIN = 168;
+ * The panel's own head row is the looser one and stays inside this floor: its fixed part is
+ * the strip's two icon tabs (24px each, the glyph squares — the labels live in the tooltip and
+ * the accessible name), the fetch button (24px), the picker's glyph and caret with its padding
+ * (~44px), the 6px gaps, the strip's 4px air and the row's 16px padding — about 150px. The
+ * picker's folder name is that row's flexible part (`min-width: 0`, ellipsized, the full path
+ * in the tooltip), so it is what gives, and it keeps a few characters at this floor.
+ *
+ * The floor matters because the head rows clip (`overflow: hidden`) and the split handle is
+ * 12px wide, centred on the column's border at a `z-index` above the rows: below the floor a
+ * plate is cut at the column's edge and sits under the handle, drawn over the border and
+ * unreachable. The rows never wrap — a second line would move every target on a drag — and
+ * they keep the head's height, so the width is the only thing that can give. Widening the
+ * tree is the reader's own drag, so the ceiling stays generous, and a split stored narrower
+ * than this floor is lifted to it on read.
+ *
+ * A thumb's tier needs more (the panel re-declares the pair for `pointer: coarse`, 36px presses
+ * in the panel today, so 7×36 + 6×2 + 14 + 14 = 292px): on a phone the Git view is the stacked
+ * `isNarrow` page, whose column is the panel's whole width, and a coarse pointer at the wide
+ * layout is free to drag past this floor — where the row clips at its own box, over nothing. */
+const SPLIT_MIN = 208;
 const SPLIT_MAX = 420;
 
 export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange, onRepositoryChanged }: Props) {
@@ -145,7 +160,37 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const [isNarrow, setIsNarrow] = useState(false);
   const [fileFilter, setFileFilter] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
-  const [busy, setBusy] = useState<string | null>(null);
+  /**
+   * The git operations this view has running, oldest first.
+   *
+   * The row at the bottom of the view names the **newest** one with a turning
+   * arrow, and that row is the Git view's only place that says "git is working".
+   * It used to be fed by a label each call site chose for its own press: the words
+   * were that row's menu item (`Push it`, `Delete`), so a second later they read as
+   * a fact about the repository, and the operations whose call site named nothing
+   * (a conflict accept, a shelf apply, a pin) left the row on the branch's news
+   * while git ran. The reports now come from the hook that runs the command
+   * (`useGitMutation`) — every operation, in progress, with its subject — and are
+   * **counted**, because a chained press (commit and push) and a second row's press
+   * can overlap: the row shows the newest report and clears when the last one
+   * settles.
+   */
+  const [operations, setOperations] = useState<{ id: number; label: string }[]>([]);
+  const operationIdRef = useRef(0);
+  const reportOperation = useCallback((label: string) => {
+    const id = ++operationIdRef.current;
+    setOperations((current) => [...current, { id, label }]);
+    return id;
+  }, []);
+  const settleOperation = useCallback((id: number) => {
+    setOperations((current) => (current.length ? current.filter((operation) => operation.id !== id) : current));
+  }, []);
+  const operationHost = useMemo<GitOperationHost>(
+    () => ({ report: reportOperation, settle: settleOperation }),
+    [reportOperation, settleOperation],
+  );
+  /** The words the status row shows: the newest running operation, or none. */
+  const busy = operations.length ? operations[operations.length - 1].label : null;
   const [selectedRef, setSelectedRef] = useState<GitRefIdentity | null>(null);
   /**
    * `Locate`: the ref the commits panel is sitting on, and the jump request.
@@ -398,7 +443,10 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     fetchInFlightRef.current = true;
     setFetchNotice(null);
     setFetching(true);
-    setBusy(t("gitPanel.fetchRunning"));
+    // The panel runs this one itself (`gitCommand`, not the mutation hook), so it
+    // reports it the way the views' operations are reported: the row names the
+    // fetch, the header's button turns its own arrow, and both stop together.
+    const fetchOperation = reportOperation(t("gitPanel.fetchRunning"));
     let notice: string;
     try {
       // A remote is network: the reads' 20 s deadline is measured against local git,
@@ -417,10 +465,10 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     // its cost, and it is the same refresh every other press of these buttons runs.
     fetchInFlightRef.current = false;
     setFetching(false);
-    setBusy(null);
+    settleOperation(fetchOperation);
     refresh();
     setFetchNotice(notice);
-  }, [refresh, t, target]);
+  }, [refresh, t, target, reportOperation, settleOperation]);
 
   // The event stream says "the repository moved", and the panel re-reads. The
   // batching (one read per watcher burst) lives in `useGitEvents`: this view
@@ -755,7 +803,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       currentBranch={current?.name ?? null}
       // The panel's read answers the tab's first list; a refresh is a real read.
       changesSeed={workingChanges.data}
-      onBusy={setBusy}
       onChanged={refresh}
       onOpenFile={(filePath) => onOpenFile(filePath, filePath.split("/").pop() ?? filePath)}
       onOpenFileDiff={({ filePath, label }) => openFileDiff(filePath, label)}
@@ -791,7 +838,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         // its log.
         if (isNarrow) setTab("log");
       }}
-      onBusy={setBusy}
       onChanged={refresh}
       onCompare={(ref) => current && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
       onAiMerge={onAiMerge ? (outcome, displayRef, level) => onAiMerge(activeCwd, outcome, displayRef, level) : undefined}
@@ -814,7 +860,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       fileFilter={fileFilter}
       onClearFileFilter={() => setFileFilter(null)}
       currentBranch={current?.name ?? null}
-      onBusy={setBusy}
       onChanged={refresh}
       onOpenFileDiff={({ file, label, to }) => openFileDiff(file, label, to)}
       onOpenFileAtRevision={(hash, filePath) => void openFileAtRevision(hash, filePath)}
@@ -831,14 +876,14 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const narrowPane: PanelTab = tab;
 
   return (
-    <GitPanelActiveContext.Provider value={active}>
-    <div className="git-panel" id="git-panel" role="region" aria-label={t("gitPanel.title")}>
+      <GitPanelActiveContext.Provider value={active}>
+      <GitOperationContext.Provider value={operationHost}>
+      <div className="git-panel" id="git-panel" role="region" aria-label={t("gitPanel.title")}>
       <GitOperationBanner
         target={target}
         mergeState={mergeState.data}
         rebaseState={rebaseState.data}
         cherryPickState={cherryPickState.data}
-        onBusy={setBusy}
         onChanged={refresh}
       />
 
@@ -929,6 +974,19 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       )}
 
       <div className="git-panel-status" role="status">
+        {/* The watcher says itself, and it leads the row: the file header's live dot, the
+            same 6px `--success` dot and its halo (`file-viewer-live-indicator` inside
+            `.is-live`), in place of the sentence "watching the repository" and at the row's
+            leading edge, where the header puts its own dot before the file's name
+            (2026-12, by request). The words stay on the dot as its tip and accessible name,
+            on the header's own key. */}
+        <span
+          className="git-status-live file-viewer-live-status is-live"
+          title={t("i18n.liveSync")}
+          aria-label={t("i18n.liveSync")}
+        >
+          <span className="file-viewer-live-indicator" />
+        </span>
         {busy ? (
           <span className="git-status-busy">
             {/* A running operation is named **and** shown moving. The row used to
@@ -950,16 +1008,12 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
               <span className="git-status-item">{t("git.aheadBehind", { ahead: current.ahead, behind: current.behind })}</span>
             ) : null}
             {current.upstream ? <span className="git-status-item">→ {current.upstream}</span> : null}
-            {current.lastCommitHash ? (
-              <span className="git-status-item git-status-dim">{current.name} @ {current.lastCommitHash.slice(0, 7)}</span>
-            ) : null}
           </>
         ) : (
           <span className="git-status-item">{branches.loading ? t("git.branchesLoading") : t("git.detached")}</span>
         )}
         <span className="git-toolbar-spacer" />
         {fetchNotice ? <span className="git-status-item git-status-dim">{fetchNotice}</span> : null}
-        <span className="git-status-item git-status-dim">{t("git.eventsLive")}</span>
       </div>
 
       {dialog?.kind === "blame" ? (
@@ -974,6 +1028,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         />
       ) : null}
     </div>
+    </GitOperationContext.Provider>
     </GitPanelActiveContext.Provider>
   );
 }
@@ -987,21 +1042,23 @@ function GitOperationBanner({
   mergeState,
   rebaseState,
   cherryPickState,
-  onBusy,
   onChanged,
 }: {
   target: GitTarget;
   mergeState: MergeState | null;
   rebaseState: { isRebasing: boolean; branchName?: string; step?: number; totalSteps?: number } | null;
   cherryPickState: CherryPickState | null;
-  onBusy: (label: string | null) => void;
   onChanged: () => void;
 }) {
   const { t } = useI18n();
   const [failed, setFailed] = useState<string | null>(null);
+  const host = useGitOperationHost();
   const run = useCallback(
-    async (label: string, command: string, params: Record<string, unknown>) => {
-      onBusy(label);
+    async (command: string, params: Record<string, unknown>) => {
+      // The banner runs its own `gitCommand`, so it reports the operation the way
+      // the mutation hook does: the panel's status row names it (continuing a rebase
+      // is a minute of git) and clears when the answer lands, success or git's words.
+      const operation = host.report(describeGitOperation(t, command, params));
       setFailed(null);
       try {
         await gitCommand(target, command, params);
@@ -1009,10 +1066,10 @@ function GitOperationBanner({
       } catch (error) {
         setFailed((error as Error).message);
       } finally {
-        onBusy(null);
+        host.settle(operation);
       }
     },
-    [target, onBusy, onChanged],
+    [target, host, onChanged, t],
   );
 
   if (!mergeState?.isMerging && !rebaseState?.isRebasing && !cherryPickState?.isCherryPicking) return null;
@@ -1036,36 +1093,36 @@ function GitOperationBanner({
       <span className="git-toolbar-spacer" />
       {rebase ? (
         <>
-          <button type="button" className="git-inline-button" onClick={() => void run(t("git.rebaseContinue"), "rebaseAction", { action: "continue" })}>
+          <button type="button" className="git-inline-button" onClick={() => void run("rebaseAction", { action: "continue" })}>
             {t("git.rebaseContinue")}
           </button>
-          <button type="button" className="git-inline-button" onClick={() => void run(t("git.rebaseSkip"), "rebaseAction", { action: "skip" })}>
+          <button type="button" className="git-inline-button" onClick={() => void run("rebaseAction", { action: "skip" })}>
             {t("git.rebaseSkip")}
           </button>
-          <button type="button" className="git-inline-button is-danger" onClick={() => void run(t("git.rebaseAbort"), "rebaseAction", { action: "abort" })}>
+          <button type="button" className="git-inline-button is-danger" onClick={() => void run("rebaseAction", { action: "abort" })}>
             {t("git.rebaseAbort")}
           </button>
         </>
       ) : null}
       {cherry ? (
         <>
-          <button type="button" className="git-inline-button" onClick={() => void run(t("git.cherryContinue"), "cherryPickAction", { action: "continue" })}>
+          <button type="button" className="git-inline-button" onClick={() => void run("cherryPickAction", { action: "continue" })}>
             {t("git.cherryContinue")}
           </button>
-          <button type="button" className="git-inline-button" onClick={() => void run(t("git.cherrySkip"), "cherryPickAction", { action: "skip" })}>
+          <button type="button" className="git-inline-button" onClick={() => void run("cherryPickAction", { action: "skip" })}>
             {t("git.cherrySkip")}
           </button>
-          <button type="button" className="git-inline-button is-danger" onClick={() => void run(t("git.cherryAbort"), "cherryPickAction", { action: "abort" })}>
+          <button type="button" className="git-inline-button is-danger" onClick={() => void run("cherryPickAction", { action: "abort" })}>
             {t("git.cherryAbort")}
           </button>
         </>
       ) : null}
       {mergeState?.isMerging && !rebase && !cherry ? (
         <>
-          <button type="button" className="git-inline-button is-danger" onClick={() => void run(t("git.mergeAbort"), "mergeAction", { action: "abort" })}>
+          <button type="button" className="git-inline-button is-danger" onClick={() => void run("mergeAction", { action: "abort" })}>
             {t("git.mergeAbort")}
           </button>
-          <button type="button" className="git-inline-button is-primary" onClick={() => void run(t("git.mergeContinue"), "mergeAction", { action: "continue" })}>
+          <button type="button" className="git-inline-button is-primary" onClick={() => void run("mergeAction", { action: "continue" })}>
             {t("git.mergeContinue")}
           </button>
         </>

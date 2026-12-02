@@ -35,7 +35,6 @@ interface Props {
   target: GitTarget;
   commit: CommitNode | null;
   busy: string | null;
-  onBusy: (label: string | null) => void;
   onChanged: () => void;
   onOpenFileDiff: (options: { from: string; to: string; file: string; label: string }) => void;
   onOpenFileAtRevision: (hash: string, filePath: string) => void;
@@ -57,7 +56,6 @@ export function CommitDetail({
   target,
   commit,
   busy,
-  onBusy,
   onChanged,
   onOpenFileDiff,
   onOpenFileAtRevision,
@@ -137,10 +135,10 @@ export function CommitDetail({
     }
   };
 
-  const act = async (label: string, command: string, params: Record<string, unknown> = {}) => {
-    onBusy(label);
+  /* The operation is named in the panel's status row by `useGitMutation` (the words
+   * come from `lib/git/operation-labels.ts`), so this view has no label to hand up. */
+  const act = async (command: string, params: Record<string, unknown> = {}) => {
     const result = await run(command, params);
-    onBusy(null);
     if (result === null) return;
     await gitCommand(target, "refreshGitState").catch(() => null);
     onChanged();
@@ -186,18 +184,14 @@ export function CommitDetail({
       id: "revert-file",
       label: t("git.revertThisFile"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.revertThisFile"), "revertFileChanges", { hash: commit.hash, filePaths: [file.newPath] }),
+      onSelect: () => void act("revertFileChanges", { hash: commit.hash, filePaths: [file.newPath] }),
     },
     {
       id: "cherry-files",
       label: multiHashes.length > 1 ? t("git.cherryPickSelected") : t("git.cherryPickFile"),
       disabled: Boolean(busy) || multiHashes.length === 0,
       onSelect: () =>
-        void act(
-          t("git.cherryPickFile"),
-          "cherryPickFileChanges",
-          { hash: commit.hash, filePaths: [file.newPath] },
-        ),
+        void act("cherryPickFileChanges", { hash: commit.hash, filePaths: [file.newPath] }),
     },
     { id: "sep2", label: "", separator: true },
     {
@@ -232,7 +226,7 @@ export function CommitDetail({
             type="button"
             className="git-inline-button"
             disabled={Boolean(busy)}
-            onClick={() => void act(t("git.cherryPick"), "cherryPick", { hash: commit.hash })}
+            onClick={() => void act("cherryPick", { hash: commit.hash })}
           >
             {t("git.cherryPick")}
           </button>
@@ -240,7 +234,7 @@ export function CommitDetail({
             type="button"
             className="git-inline-button"
             disabled={Boolean(busy)}
-            onClick={() => void act(t("git.revert"), "revertCommit", { hash: commit.hash })}
+            onClick={() => void act("revertCommit", { hash: commit.hash })}
           >
             {t("git.revert")}
           </button>

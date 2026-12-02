@@ -199,13 +199,24 @@ stack, in both pointer classes and both themes. The plates mix `--text` at the p
 strengths (`--tab-plate-strength`, `-hover`, `-deep`, `-deep-hover`: **13 / 19 / 17 / 23%**
 in the light theme, **7 / 13 / 11 / 16%** in `html.dark`), so every segment strip in the app
 — the file header's tabs, the Git view's `Log` / `Commit`, this strip — deepens together with
-the page it sits on. **The file header's lit tab is a plate of its own** (`--tab-plate-active`,
-which the strip's `[aria-pressed="true"]` rule paints): in the light theme it is `--text` at 7%
-over the file's page, so it reads **deeper than the panel's topbar** (`--workbench-bg` #fcfcfd)
-and **shallower than the three tabs at rest** (13%) — the ask, 2026-12. `--surface` (#ffffff)
-was the whitest thing on the row, so the strip read as opening a hole for the view it names. The
-dark theme keeps `--tab-plate-active: var(--surface)`, where the resting film is 7% of light ink
-over near-black and the lit tab has to be the lighter step. The light theme needs the strong pair because a near-white panel hides
+the page it sits on. **The file header's lit tab wears no plate of its own** (2026-12, second
+pass): its `[aria-pressed="true"]` rule paints `--tab-plate`, the fill every tab at rest already
+wears, and its glyph goes to `--accent` — the ink every other switch in that row wears when it is
+on. Picking a view therefore moves no background: the strip stays one band of equal boxes and the
+open view is named by the lit mark, which is also the row's own language ("the plate is the
+pointer's, never the control's"). The pointer's stronger plate lands on every tab, the open one
+included, and the open tab keeps its accent glyph under the cursor. The tab used to be filled
+deeper than its neighbours — `--tab-plate-active` at 7%, then the row's deep
+`--file-header-plate-on` (17%, deeper than the outline column it opens), and the raised `--surface`
+before that, the whitest thing on the row, a hole opened for the view it names. Today
+`--file-header-plate-on` is the **outline's toggle** alone, the row's one plate-paying switch, and
+the light theme asks even it for no plate. Pinned by `app/native-theme-panel-headers.test.mjs`
+(the declarations, the strengths, the rule order) and measured in a browser by
+`e2e/file-header-active-plate.mjs` (one fill across the strip, the accent glyph, the pointer's
+lift, the outline's states). The dark theme's open outline is a known gap named in that run: the
+row's on-plate is `var(--surface)` and `.file-viewer-shell` rebinds `--surface` to the file's own
+page, so the fill paints nothing over the header.
+The light theme needs the strong pair because a near-white panel hides
 a 7% film; the dark theme keeps the shallow one because 13% of light ink over near-black is
 a lit box that outshines the raised `--segment-selected` and inverts the strip.
 `Content`'s plate is the **deep** pair, a step under `Names`' at rest: the mode that walks

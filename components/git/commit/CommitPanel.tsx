@@ -52,7 +52,6 @@ interface Props {
    * quiet until a refresh (the seed rule the branch tree uses for the snapshot).
    */
   changesSeed?: WorkingTreeFile[] | null;
-  onBusy: (label: string | null) => void;
   onChanged: () => void;
   onOpenFile: (filePath: string) => void;
   onOpenFileDiff: (options: { label: string; filePath: string; staged: boolean }) => void;
@@ -63,7 +62,6 @@ export function CommitPanel({
   refreshToken,
   currentBranch,
   changesSeed,
-  onBusy,
   onChanged,
   onOpenFile,
   onOpenFileDiff,
@@ -90,15 +88,14 @@ export function CommitPanel({
           refreshToken={refreshToken}
           currentBranch={currentBranch}
           changesSeed={changesSeed}
-          onBusy={onBusy}
           onChanged={onChanged}
           onOpenFile={onOpenFile}
           onOpenFileDiff={onOpenFileDiff}
         />
       ) : tab === "shelf" ? (
-        <ShelfTab target={target} refreshToken={refreshToken} onBusy={onBusy} onChanged={onChanged} />
+        <ShelfTab target={target} refreshToken={refreshToken} onChanged={onChanged} />
       ) : (
-        <IdeaShelfTab target={target} refreshToken={refreshToken} onBusy={onBusy} onChanged={onChanged} />
+        <IdeaShelfTab target={target} refreshToken={refreshToken} onChanged={onChanged} />
       )}
     </div>
   );
@@ -118,7 +115,6 @@ function CommitTab({
   refreshToken,
   currentBranch,
   changesSeed,
-  onBusy,
   onChanged,
   onOpenFile,
   onOpenFileDiff,
@@ -166,10 +162,12 @@ function CommitTab({
     }).catch(() => setAmendMessage(""));
   }, [amend, amendMessage, target]);
 
-  const act = async (label: string, command: string, params: Record<string, unknown> = {}) => {
-    onBusy(label);
+  /* One press, one git command, then the re-read. The operation is **named in the
+   * panel's status row by the hook that runs it** (`useGitMutation` and
+   * `lib/git/operation-labels.ts`): the tab has no words of its own to hand up, so a
+   * press cannot be invisible and cannot name the running work with its menu label. */
+  const act = async (command: string, params: Record<string, unknown> = {}) => {
     const result = await run(command, params);
-    onBusy(null);
     if (result === null) return;
     setChecked(new Set());
     if (command === "commitChanges" || command === "commitAndPush" || command === "amendCommit") {
@@ -195,10 +193,10 @@ function CommitTab({
     }
     const picked = selections();
     if (amend) {
-      void act(t("git.amend"), "amendCommit", { message: text });
+      void act("amendCommit", { message: text });
       return;
     }
-    void act(andPush ? t("git.commitPush") : t("git.commit"), andPush ? "commitAndPush" : "commitChanges", {
+    void act(andPush ? "commitAndPush" : "commitChanges", {
       message: text,
       amend: false,
       selections: picked.length ? picked : files.map((file) => ({ path: file.path, oldPath: file.oldPath, staged: file.staged, status: file.status })),
@@ -214,7 +212,6 @@ function CommitTab({
     });
     // The checkbox is the index operation, exactly as in Branchshift.
     void act(
-      value ? t("git.stage") : t("git.unstage"),
       value ? "stageFile" : "unstageFile",
       { filePath: path },
     );
@@ -234,7 +231,6 @@ function CommitTab({
       return next;
     });
     void act(
-      value ? t("git.stage") : t("git.unstage"),
       value ? "stageAll" : "unstageAll",
       {},
     );
@@ -257,13 +253,13 @@ function CommitTab({
         id: "stage",
         label: t("git.stage"),
         disabled: file.staged || Boolean(busy),
-        onSelect: () => void act(t("git.stage"), "stageFile", { filePath: file.path }),
+        onSelect: () => void act("stageFile", { filePath: file.path }),
       },
       {
         id: "unstage",
         label: t("git.unstage"),
         disabled: !file.staged || Boolean(busy),
-        onSelect: () => void act(t("git.unstage"), "unstageFile", { filePath: file.path }),
+        onSelect: () => void act("unstageFile", { filePath: file.path }),
       },
       { id: "sep1", label: "", separator: true },
       {
@@ -272,7 +268,7 @@ function CommitTab({
         disabled: Boolean(busy),
         onSelect: () => {
           const text = message.trim() || `${t("git.shelve")}: ${file.path}`;
-          void act(t("git.shelve"), "shelveChanges", { message: text, filePaths: [file.path] });
+          void act("shelveChanges", { message: text, filePaths: [file.path] });
         },
       },
       {
@@ -280,14 +276,14 @@ function CommitTab({
         label: t("git.rollback"),
         danger: true,
         disabled: Boolean(busy) || file.status === "untracked" || file.staged,
-        onSelect: () => void act(t("git.rollback"), "rollbackFile", { filePath: file.path }),
+        onSelect: () => void act("rollbackFile", { filePath: file.path }),
       },
       {
         id: "delete",
         label: t("git.deleteUntracked"),
         danger: true,
         disabled: Boolean(busy) || file.status !== "untracked",
-        onSelect: () => void act(t("git.deleteUntracked"), "deleteFiles", { filePaths: [file.path] }),
+        onSelect: () => void act("deleteFiles", { filePaths: [file.path] }),
       },
       { id: "sep2", label: "", separator: true },
       {
@@ -310,14 +306,14 @@ function CommitTab({
         </GitIconButton>
         <GitIconButton
           label={t("git.stageAll")}
-          onClick={() => void act(t("git.stageAll"), "stageAll")}
+          onClick={() => void act("stageAll")}
           disabled={Boolean(busy) || files.filter((file) => !file.staged).length === 0}
         >
           <StageAllIcon />
         </GitIconButton>
         <GitIconButton
           label={t("git.unstageAll")}
-          onClick={() => void act(t("git.unstageAll"), "unstageAll")}
+          onClick={() => void act("unstageAll")}
           disabled={Boolean(busy) || groups.staged.length === 0}
         >
           <UnstageAllIcon />
@@ -326,7 +322,7 @@ function CommitTab({
           label={t("git.shelve")}
           onClick={() => {
             const text = message.trim() || `${t("git.shelve")}: ${currentBranch ?? "changes"}`;
-            void act(t("git.shelve"), "shelveChanges", {
+            void act("shelveChanges", {
               message: text,
               filePaths: picked.length ? picked.map((entry) => entry.path) : undefined,
             });
@@ -340,7 +336,7 @@ function CommitTab({
           onClick={() => {
             const paths = picked.filter((entry) => !entry.staged && entry.status !== "untracked").map((entry) => entry.path);
             if (!paths.length) return;
-            void act(t("git.rollbackSelected"), "rollbackFiles", { filePaths: paths });
+            void act("rollbackFiles", { filePaths: paths });
           }}
           disabled={Boolean(busy) || picked.length === 0}
         >
@@ -508,10 +504,15 @@ function CommitTab({
           </span>
           <span className="git-toolbar-spacer" />
           {/* The two presses are glyphs, not words. The commit page lives in the panel's
-              side column — 240px at the split's minimum — and "Commit and Push" / "Commit"
+              side column — 208px at the split's minimum — and "Commit and Push" / "Commit"
               were two thirds of that row in type, so the count of selected files and the
-              words competed for the same 240px. The words stay where the reader aims: the
-              tooltip, and the accessible name. */}
+              words competed for the same 208px. The words stay where the reader aims: the
+              tooltip, and the accessible name.
+              Both wear the same plate. The commit glyph carried `is-primary`, so it sat on
+              the accent fill while its neighbour beside it sat on the plain hover fill: two
+              boxes of the same size, one of them lit, at the end of the same row, for two
+              presses of one choice — commit, or commit and push. The accent is reserved for
+              a lone primary press (the dialogs' Confirm, the merge banner's Continue). */}
           <button
             type="button"
             className="git-inline-button is-icon"
@@ -524,7 +525,7 @@ function CommitTab({
           </button>
           <button
             type="button"
-            className="git-inline-button is-primary is-icon"
+            className="git-inline-button is-icon"
             disabled={!canCommit}
             onClick={() => commit(false)}
             title={`${amend ? t("git.amendCommit") : t("git.commit")} (${navigator.platform.toLowerCase().includes("mac") ? "⌘" : "Ctrl"}+Enter)`}
@@ -545,19 +546,16 @@ function CommitTab({
 function ShelfTab({
   target,
   refreshToken,
-  onBusy,
   onChanged,
-}: Pick<Props, "target" | "refreshToken" | "onBusy" | "onChanged">) {
+}: Pick<Props, "target" | "refreshToken" | "onChanged">) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
   const { run, busy, error } = useGitMutation(target);
   const shelves = useGitQuery<ShelveEntry[]>(target, "getShelves", {}, { deps: [refreshToken] });
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const act = async (label: string, command: string, params: Record<string, unknown> = {}) => {
-    onBusy(label);
+  const act = async (command: string, params: Record<string, unknown> = {}) => {
     const result = await run(command, params);
-    onBusy(null);
     if (result === null) return;
     await gitCommand(target, "refreshGitState").catch(() => null);
     onChanged();
@@ -569,13 +567,13 @@ function ShelfTab({
       id: "unshelve",
       label: t("git.unshelve"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.unshelve"), "unshelveChanges", { stashId: entry.id, drop: true }),
+      onSelect: () => void act("unshelveChanges", { stashId: entry.id, drop: true }),
     },
     {
       id: "apply",
       label: t("git.applyKeep"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.applyKeep"), "unshelveChanges", { stashId: entry.id, drop: false }),
+      onSelect: () => void act("unshelveChanges", { stashId: entry.id, drop: false }),
     },
     { id: "sep1", label: "", separator: true },
     {
@@ -598,7 +596,7 @@ function ShelfTab({
       label: t("git.deleteShelf"),
       danger: true,
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.deleteShelf"), "deleteShelve", { stashId: entry.id }),
+      onSelect: () => void act("deleteShelve", { stashId: entry.id }),
     },
   ];
 
@@ -616,7 +614,7 @@ function ShelfTab({
       id: "unshelve-file",
       label: t("git.unshelveFile"),
       disabled: Boolean(busy),
-      onSelect: () => void act(t("git.unshelveFile"), "unshelveFile", { stashId: entry.id, filePath }),
+      onSelect: () => void act("unshelveFile", { stashId: entry.id, filePath }),
     },
   ];
 
@@ -628,7 +626,7 @@ function ShelfTab({
         </GitIconButton>
         <GitIconButton
           label={t("git.shelve")}
-          onClick={() => void act(t("git.shelve"), "shelveChanges", { message: `${t("git.shelve")}: ${formatFullTime(new Date().toISOString())}` })}
+          onClick={() => void act("shelveChanges", { message: `${t("git.shelve")}: ${formatFullTime(new Date().toISOString())}` })}
           disabled={Boolean(busy)}
         >
           <GitShelfIcon />
@@ -698,9 +696,8 @@ function ShelfTab({
 function IdeaShelfTab({
   target,
   refreshToken,
-  onBusy,
   onChanged,
-}: Pick<Props, "target" | "refreshToken" | "onBusy" | "onChanged">) {
+}: Pick<Props, "target" | "refreshToken" | "onChanged">) {
   const { t } = useI18n();
   const { run, busy, error, clearError } = useGitMutation(target);
   const shelves = useGitQuery<IdeaShelfEntry[]>(target, "getIdeaShelves", {}, { deps: [refreshToken] });
@@ -708,10 +705,8 @@ function IdeaShelfTab({
   const [patchName, setPatchName] = useState("");
   const [patchContent, setPatchContent] = useState("");
 
-  const act = async (label: string, command: string, params: Record<string, unknown> = {}) => {
-    onBusy(label);
+  const act = async (command: string, params: Record<string, unknown> = {}) => {
     const result = await run(command, params);
-    onBusy(null);
     if (result === null) return;
     await gitCommand(target, "refreshGitState").catch(() => null);
     onChanged();
@@ -747,7 +742,7 @@ function IdeaShelfTab({
                 type="button"
                 className="git-inline-button"
                 disabled={Boolean(busy)}
-                onClick={() => void act(t("git.unshelve"), "ideaUnshelveChanges", { name: entry.name, drop: false })}
+                onClick={() => void act("ideaUnshelveChanges", { name: entry.name, drop: false })}
               >
                 {t("git.unshelve")}
               </button>
@@ -755,7 +750,7 @@ function IdeaShelfTab({
                 type="button"
                 className="git-inline-button is-danger"
                 disabled={Boolean(busy)}
-                onClick={() => void act(t("git.deleteShelf"), "deleteIdeaShelf", { name: entry.name })}
+                onClick={() => void act("deleteIdeaShelf", { name: entry.name })}
               >
                 {t("git.deleteShelf")}
               </button>
@@ -786,7 +781,7 @@ function IdeaShelfTab({
                 className="git-inline-button is-primary"
                 disabled={busy === "importPatches" || !patchName.trim() || !patchContent.trim()}
                 onClick={() => {
-                  void act(t("git.importPatch"), "importPatches", { name: patchName.trim(), patchContent });
+                  void act("importPatches", { name: patchName.trim(), patchContent });
                   setImportOpen(false);
                   setPatchName("");
                   setPatchContent("");

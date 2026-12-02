@@ -49,8 +49,13 @@ test("every branch row offers AI Merge, and a remote branch is a first-class tar
 
   const run = slice(branchSidebar, "const aiMerge = async (row: GitBranchRow, level: AiMergeRiskLevel)", "const branchMenu = (row: GitBranchRow", "the handler");
   assert.match(run, /const branch = row\.remote \? row\.info\.fullRef : row\.name;/, "a remote row merges `refs/remotes/origin/…`, not a short name git would DWIM into a new local branch");
-  assert.match(run, /run<AgentMergeOutcome>\("mergeBranchForAgent", \{ branch \}\)/, "git runs first, in the panel's own repository, and runs the same merge for every level — the level is what the reader verifies at, not what git does");
-  assert.match(run, /onBusy\(t\(AI_MERGE_LEVEL_KEYS\[level\]\.label\)\);[\s\S]*?onBusy\(null\);/, "the row says which level it is running, and stops saying it");
+  assert.match(run, /run<AgentMergeOutcome>\("mergeBranchForAgent", \{ branch \},/, "git runs first, in the panel's own repository, and runs the same merge for every level — the level is what the reader verifies at, not what git does, so it is not a git parameter");
+  assert.match(
+    run,
+    /key: "git\.op\.mergeBranchForAgent",\s*params: \{ branch: displayRef, level: t\(AI_MERGE_LEVEL_KEYS\[level\]\.label\) \},/,
+    "the running row names the merge **and the level the reader pressed**: the tree knows that much, and passes it as a hint to the hook that reports the operation",
+  );
+  assert.match(run, /\{ branch \}, \{/, "the level is the third argument (the hint), never a git parameter");
   assert.match(run, /refreshAll\(\);[\s\S]*?onChanged\(\);[\s\S]*?if \(outcome\) onAiMerge\?\.\(outcome, displayRef, level\);/, "the panel refreshes from git's state, then hands the outcome and the level up");
 });
 

@@ -252,6 +252,43 @@ host, the browser does it here.
   box is laid out, and the reduced-motion opt-out;
   `lib/git/running-label.test.mjs` pins the mark's one-and-only rule across the three
   locale packs.
+- **Every operation reports itself, from the hook that runs it.** The next report was
+  "when I do **any** git operation, the row should say `Pushing the branch main … [spinning
+  icon]`". The words had been a label each call site handed up (`onBusy(t("git.branchPush"))`),
+  which broke twice over: the label was that row's **menu item** (`Push it`, `Delete`,
+  `Fetch its remote`), so a second later it read as a fact about the repository; and the
+  presses whose call site passed no label at all — `stageAll`, a conflict's
+  `acceptOurs`/`acceptTheirs`, `setFavorite`, a shelf apply, the merge banner's
+  continue/abort — left the row showing the branch's news **while git worked**. So the words
+  come from one table, `lib/git/operation-labels.ts` (command + its params → the progressive
+  sentence and its subject: `Pushing the branch main`, `Force-pushing …` for `force: true`,
+  `Rolling back 2 files` for a count, `Resetting to 0123456 and discarding the files` per
+  `mode`, `<verb>` per `action` of a merge/rebase/cherry-pick), and the **funnel** is
+  `useGitMutation`: `run()` reports before the request and settles in its `finally`, so a
+  call site cannot be silent and cannot name the work with its own label. The `onBusy`
+  prop is **gone** from `CommitPanel`/`BranchSidebar`/`LogPanel`/`CommitDetail` (their
+  `act(command, params)` takes no label), which is what keeps the rule true — a view with a
+  label channel is a view that will use it. Two facts the command name cannot speak go as a
+  third argument, `GitOperationHint` (`{ key, params }`, never a git parameter): a tag is
+  deleted through `deleteBranch`, so the tag row names `git.op.deleteTag`, and an AI merge
+  names its **level** (`git.op.mergeBranchForAgent`) — git runs the same merge for every
+  level, so the level is the reader's word, not git's. `GitOperationBanner` runs its own
+  `gitCommand`, so it calls `describeGitOperation` and the host itself; the panel's
+  `fetchAll` reports through the same host.
+  The panel's state is a **counted list** (`operations` → newest label), because presses
+  overlap (a commit-and-push chain, two rows' presses): a settle removes only its own
+  report, and the row clears when the last one lands. The row is `role="status"` (announced)
+  with the glyph `aria-hidden`; `.git-status-busy` keeps `min-width: 0` so a long branch
+  name **ellipsizes** in a narrow side column instead of pushing the row's news out of the
+  panel. `lib/git/operation-labels.test.mjs` pins that every command in the server's
+  `MUTATION_SCOPES` has words, in all three locales with the same placeholders, that those
+  words are progressive (`-ing` / 正在), that the subject travels, and that an unknown
+  command falls back to `git.op.running` (never a silent row);
+  `components/GitPanel.busy-status.test.mjs` pins the funnel (report/`finally` settle, no
+  `onBusy` and no `act(t(…` left in the views);
+  `e2e/git-operation-status.mjs` measures `Pushing the branch <name>…` and
+  `Staging all the changes…` mid-flight, in a browser, with the arrow turning and the
+  narrow-column ellipsis.
 
 ## When the panel reads, and when it keeps what it read
 
@@ -397,6 +434,7 @@ thing a reader needs, with the Git panel one tap away.
 - **The phone's panel is the screen, and the conversation's header goes behind it.** Opened at ≤640px, the card starts at the viewport top (`top: 0 !important; height: var(--app-viewport-height, 100dvh) !important`) so the chat's header — the session title, the project chip, the bar's actions — disappears behind it, the same way it does behind the left drawer. It used to sit `top: 52px` down with the header painted above a panel the reader had just opened, and the strip's expand button switched between those two boxes (`rightPanelViewportFull = rightPanelOpen && rightPanelExpanded && isMobile`, `rightPanelExpandedVisual` for the button's pressed state, icon and word — `files.expandViewport` / `files.shrinkPanel`, three packs). With the header covered there is no card/screen pair left, so the button is **hidden at phone width** (upstream's rule: the card already spans the width) and the card's own `×` in the strip's right end is the way out. The shell's expand state and its words stay for the desktop, and are cleared when the panel closes and when the shell kind crosses — clearing it on every phone render is what once made the press do nothing.
 - The phone's CSS must carry `!important` to be seen at all: the panel's phone block pins the card with `top: 0 !important; height: 100dvh !important`, so the plain open state needs the same weight (`components/AppShell.mobile-expand.test.mjs` and `components/git/panel-reports-2.test.mjs` pin the pair). `e2e/mobile-panel-expand.mjs` measures the boxes at 390px — the card spans the viewport from its top, the hit test at the header's centre answers the panel, the expand control is `display: none` — and ends with a pass that pushes the card back down 52px, where the header must be the top layer again, so the check cannot pass by being blind.
 - **The Git view's head rows are a tier of their own under a thumb: 36px of row around a 32px control.** The panel stacks three of them in one phone column — its own row (repository, fetch, page strip), the branches' search row, the commit workflow's presses — and the panel's heads are token-sized (`height: var(--panel-header-h)`), so the view re-declares the pair on `.git-panel` inside `@media (pointer: coarse)` (`--panel-header-h: 36px; --panel-header-control-h: 32px`) and every head moves with it: the repository row, the branches head, the Commits head, the commit and shelf toolbars, the commit's files header. At the root's 44/36 those three rows ate a fifth of a phone's screen and were three measures (a strip stretched to 44 beside a field of 36 beside seven 36px plates). The controls re-take the cap in the panel's scope (`.git-panel .git-icon-button`, `.git-panel .git-tabs .git-tab`, `.git-panel .git-search-input`), because the thumb's 36px plate is taller than the row it now stands in; glyphs go to 18px (the desktop's 13-in-24 ratio), the repository's folder and caret to 16px. Nothing else changes: the file header on its own page, a shell, the file list and the outline keep 44/36 (a diff's header is inside the panel and takes 36 with its rows), and a dialog's Git strip keeps its 36px plates. Pinned by `app/native-theme-panel-headers.test.mjs` (the scoped pair) and `e2e/git-panel.mjs` — which reads `--panel-header-h` **at the row**, not at `:root`, because the row's token is the box it is built from, and asserts the three phone heads are one 36px measure with the commit toolbar.
+- **A head that is a label over a list carries no bottom rule; a head that is a row of controls closes with the file header's hairline** (2026-12, by request). `.git-panel-section-header` and `.git-commit-toolbar` paint nothing under themselves: both are labels over the rows they introduce, and the line read as a divider between a head and its own list — the same reason `.git-change-group-header` gave its rule up for STAGED / CHANGES / UNVERSIONED — while down the side column the heads stacked one rule per row. The boxes are untouched (`--panel-header-h`, rule included), so the heads stay level across the split. The rows that keep their `--hairline` in `--separator` are the repository row (`.git-panel-toolbar`), the **Commits** head (its rule is named on `.git-log-panel > .git-panel-section-header`, because the filter row below it carries no rule of its own and that line is the log's seam), the file list's row and the file header; the branches search row already painted none. Pinned by `app/native-theme-panel-headers.test.mjs` (the two base rules assert no `border-bottom`, the kept heads assert theirs).
 - **One expand control in the right bar, and it is the panel header row's.** The Git view's header used to carry a copy of the strip's expand button (`onToggleFullWidth`), so the panel had two buttons for one width and the reader had to find which one was lit. `GitPanel` takes no `onToggleFullWidth`/`fullWidth` prop and draws no expand glyph; `components/AppShell.mobile-expand.test.mjs` keeps the copy out.
 - **One "read again" in the Git view, and it fetches.** The panel header, the Branches header and the Commits header each carried a refresh, and all three re-read only what git knows **locally** — the opening snapshot names itself local-only (`useGitInitialState`) — so a branch pushed on another machine never appeared and every button answered "nothing changed". The header's button is the one press (`gitPanel.reloadFetchTitle`): `fetchAndReload` runs `fetchAll` (a `git fetch` of the checkout's remotes, on `GIT_FETCH_DEADLINE_MS` — the 20 s reads' deadline is measured against local git), then the panel's `refresh()`, and the answer (fetched, or git's words about why not) sits in the panel's status row until the next press. The panel owns **no timer**, so the sentence does not fade on a clock (the `nothing reads git on a timer` assertion in `components/git/panel-reports.test.mjs`). `BranchSidebar`/`LogPanel` have no refresh button and no `RefreshIcon`; `components/git/panel-reports-2.test.mjs` pins one label, one button. The button is **`plain`** — no plate at rest, under the pointer, or on the press (`.git-icon-button.is-plain`, pinned by `app/native-theme-panel-headers.test.mjs`): the head of the row is a picker that wears no box and a band of tabs, so the ink (which lifts on the hover) is the whole affordance.
 - **The REMOTE section opens folded** (`DEFAULT_SECTION_COLLAPSED` in `components/git/branch/BranchSidebar.tsx`): a real remote lists every branch anyone ever pushed, and the rows a reader taps are the local ones. The folded header keeps its count, and the fold opens itself for anything the reader asked for — a search that matches a remote branch, or a remote ref the log is filtered by — because a result behind a fold is a tree that answers nothing. A repository switch re-applies the default (a search typed for the last repository hides every row of this one).

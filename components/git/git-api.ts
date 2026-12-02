@@ -5,6 +5,13 @@ import { openSharedEventStream } from "@/lib/scheduled-tasks/shared-stream";
 import { fetchWithDeadline, isRequestTimeout } from "@/lib/fetch-timeout";
 import { perf } from "@/lib/perf-marks";
 import { useI18n } from "@/hooks/useI18n";
+import { describeGitOperation, type GitOperationHint } from "@/lib/git/operation-labels";
+
+/**
+ * The caller's own words for a running operation, re-exported so a Git view can
+ * name a press (a tag, an AI merge's level) from the module it already imports.
+ */
+export type { GitOperationHint };
 import type { BranchInfo, CherryPickState, MergeState, RemoteBranchGroup } from "@/lib/git/types";
 
 /**
@@ -259,6 +266,40 @@ export const GitPanelActiveContext = createContext(true);
 
 export function useGitActive(): boolean {
   return useContext(GitPanelActiveContext);
+}
+
+/**
+ * The surface that owns the "git is running" row.
+ *
+ * Every git **operation** the view runs reports here, from the hook that runs it
+ * (`useGitMutation`) — not from the press. The row used to be fed by a label each
+ * call site chose for itself: the words were that row's menu item (`Push it`,
+ * `Delete`), so a second later they read as a fact about the repository, and the
+ * operations whose call site passed no label at all (a conflict accept, a shelf
+ * apply, a pin) printed nothing while git worked. One funnel means no operation
+ * can be invisible.
+ *
+ * Reports are **counted**: two operations can be in flight (a push the commit
+ * button chained, a watcher's read the panel reports), and the row shows the newest
+ * one until the last of them answers. A surface that names no host (a dialog
+ * outside the panel, a test) reports nothing, exactly as before.
+ */
+export interface GitOperationHost {
+  /** An operation started, in the reader's words. Pass the id back to `settle`. */
+  report(label: string): number;
+  /** The operation answered (in any direction: success, git's words, a deadline). */
+  settle(id: number): void;
+}
+
+const NOOP_GIT_OPERATION_HOST: GitOperationHost = {
+  report: () => 0,
+  settle: () => undefined,
+};
+
+export const GitOperationContext = createContext<GitOperationHost>(NOOP_GIT_OPERATION_HOST);
+
+export function useGitOperationHost(): GitOperationHost {
+  return useContext(GitOperationContext);
 }
 
 /**
@@ -538,11 +579,24 @@ export function useGitInitialState(
   };
 }
 
-/** A mutation: busy flag, git's own words on failure, and a reload hook. */
+/**
+ * A mutation: the running operation named in the view's status row, the command
+ * as this hook's own `busy` flag, and git's own words on failure.
+ *
+ * The status-row report is what makes the row say **any** operation: the words come
+ * from `lib/git/operation-labels.ts` (the command and its subject), so a call site
+ * cannot forget them or name the work with its menu item's label. A caller that
+ * knows more than the command name says — a `deleteBranch` press on a **tag**, an AI
+ * merge at some verification level — passes a `hint`.
+ */
 export function useGitMutation(target: GitTarget | null) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<GitRequestError | null>(null);
   const mountedRef = useRef(true);
+  const { t } = useI18n();
+  const host = useGitOperationHost();
+  const translateRef = useRef(t);
+  translateRef.current = t;
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -550,8 +604,15 @@ export function useGitMutation(target: GitTarget | null) {
     };
   }, []);
   const run = useCallback(
-    async <T,>(command: string, params: Record<string, unknown> = {}): Promise<T | null> => {
+    async <T,>(
+      command: string,
+      params: Record<string, unknown> = {},
+      hint?: GitOperationHint,
+    ): Promise<T | null> => {
       if (!target) return null;
+      // Reported before the request, settled in its `finally`: the row names the
+      // operation for exactly as long as git has it, including the failure paths.
+      const operation = host.report(describeGitOperation(translateRef.current, command, params, hint));
       setBusy(command);
       setError(null);
       try {
@@ -564,9 +625,11 @@ export function useGitMutation(target: GitTarget | null) {
           setBusy(null);
         }
         return null;
+      } finally {
+        host.settle(operation);
       }
     },
-    [target],
+    [target, host],
   );
   const clearError = useCallback(() => setError(null), []);
   return { busy, error, run, clearError, setError };

@@ -312,6 +312,21 @@ const COMMANDS = {
     await new Promise((resolve) => setTimeout(resolve, 1200));
     return null;
   },
+  /**
+   * Two writes, **slow on purpose** (900 ms): `e2e/git-operation-status.mjs` reads the
+   * panel's bottom row while git has the repository. A push is the branch tree's
+   * loudest press and `stageAll` is the commit page's — and staging is one of the
+   * operations whose call site used to name nothing, so its row stayed on the
+   * branch's news while git rewrote the index.
+   */
+  pushBranch: async (params) => {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    return { branch: params?.branch ?? "", pushed: true, output: "ok" };
+  },
+  stageAll: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    return null;
+  },
 };
 
 // The event stream is not what this harness measures, and a served SSE stream

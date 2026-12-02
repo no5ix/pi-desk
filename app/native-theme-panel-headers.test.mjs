@@ -110,16 +110,15 @@ test("every right-panel header row is the file header's height", () => {
 });
 
 // The heads the reader sees at once: the file list's row and the open file's row stacked at
-// the top of the panel, and the Git view's heads (its own row, the branch tree's search row,
-// the Commits row, the commit page's toolbar) beside them, all read against the file header.
-// One box, one rule.
+// the top of the panel, and the Git view's heads (its own row and the Commits row) beside
+// them, all read against the file header. One box, one rule.
+// The Git heads that are **labels over a list** — the section headers, the commit page's
+// toolbar — carry no rule at all, and are pinned as such below.
 test("every right-panel head closes with the file header's rule", () => {
   for (const selector of [
     ".file-viewer-toolbar", // the measure
     ".context-panel-files-toolbar", // the file list
     ".git-panel-toolbar", // the Git view's row
-    ".git-panel-section-header", // its Branches / Commits sections
-    ".git-commit-toolbar", // the commit page's toolbar
   ]) {
     const body = ruleBody(selector);
     assert.match(
@@ -158,6 +157,28 @@ test("every right-panel head closes with the file header's rule", () => {
   assert.ok(
     rulesNaming(".git-log-panel > .git-panel-section-header").some((b) => /border-bottom:\s*var\(--hairline\)/.test(b)),
     "taking the branches head's rule does not take the Commits head's with it",
+  );
+  // The section heads and the commit page's toolbar carry **no** bottom rule (2026-12, by
+  // request): both are labels over the list they open, so the line read as a divider between a
+  // head and the rows it names, and down the side column the heads stacked one rule per row.
+  // Taken on the **base** rules only, so the repository row's rule and the Commits head's own
+  // rule (named above) survive, and every head keeps the panel's `--panel-header-h` box.
+  for (const selector of [
+    ".git-panel-section-header", // the Branches / Commits / commit-page section heads
+    ".git-commit-toolbar", // the commit and shelf toolbars
+  ]) {
+    const body = ruleBody(selector);
+    assert.ok(!/border-bottom:/.test(body), `${selector} paints no rule under the head it names`);
+    assert.match(body, /(^|\n)\s*(min-)?height:\s*var\(--panel-header-h\);/,
+      `${selector} keeps the panel's head box, rule included, with the heads that keep a rule`);
+    assert.match(body, /overflow: hidden;/, `${selector} still clips its presses at its own box`);
+  }
+  // The rule the section heads used to paint is gone **with** the branch tree's search row's,
+  // so the ride measure that centred the field on that rule stays a measure, not a rule.
+  assert.match(
+    ruleBody(".git-panel-section-header.is-search-row"),
+    /--git-search-row-ride: calc\(\(var\(--panel-header-h\) - var\(--panel-header-control-h\)\) \/ 2 - var\(--hairline\)\);/,
+    "the search row's ride is still read off the head pair, not typed as a pixel",
   );
   // The file list's row pads the free space around a control **inside the box that carries
   // the rule**, so a 24px plate sits on the whole row's centre line: the bottom half of the
