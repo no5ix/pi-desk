@@ -118,4 +118,87 @@ describe("GitService branch mutations", () => {
       await fs.rm(repo, { recursive: true, force: true });
     }
   });
+
+  // The pair the branches panel deletes: a branch a **linked worktree** holds goes together with
+  // its checkout, because `git branch -d` refuses a branch a standing checkout holds. Once the
+  // checkout is removed the guard answers `not fully merged` — measured against this checkout's
+  // HEAD, an unrelated branch — and the reader's pair lands half-done: folder in the Trash, ref
+  // kept. So the delete carries `worktreeRemoved` and the service finishes the pair **only** when
+  // the tip is provably reachable from elsewhere.
+  it("deletes a worktree branch the app removed the checkout of, when its tip lives on another ref", async () => {
+    const repo = await fs.mkdtemp(path.join(os.tmpdir(), "branchshift-worktree-delete-"));
+    const checkout = path.join(repo, "wt-topic");
+    try {
+      await git(repo, "init", "-b", "main");
+      await git(repo, "config", "user.name", "BranchShift Test");
+      await git(repo, "config", "user.email", "branchshift@example.com");
+      await fs.writeFile(path.join(repo, "README.md"), "initial\n");
+      await git(repo, "add", "README.md");
+      await git(repo, "commit", "-m", "initial");
+      await git(repo, "checkout", "-b", "topic");
+      await fs.writeFile(path.join(repo, "topic.txt"), "topic\n");
+      await git(repo, "add", "topic.txt");
+      await git(repo, "commit", "-m", "topic");
+      const topicHash = await git(repo, "rev-parse", "HEAD");
+      // The tip survives the ref: another local branch carries the same commit.
+      await git(repo, "branch", "carrier", "topic");
+      await git(repo, "checkout", "main");
+      await git(repo, "worktree", "add", checkout, "topic");
+      await git(repo, "worktree", "remove", checkout);
+
+      // Git's own -d guard refuses this (topic is not merged into main), so the assertion below
+      // proves the pair completed through the reachability test and not through git's HEAD check.
+      await assert.rejects(git(repo, "branch", "-d", "topic"));
+
+      await serviceFor(repo).deleteBranch("topic", false, { worktreeRemoved: true });
+
+      await assert.rejects(git(repo, "rev-parse", "--verify", "refs/heads/topic"));
+      assert.strictEqual(
+        await git(repo, "rev-parse", "--verify", "carrier"),
+        topicHash,
+        "the commits are still reachable, which is the whole licence for the -D",
+      );
+    } finally {
+      await fs.rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses the worktree pair in words when the branch's commits live on no other ref", async () => {
+    const repo = await fs.mkdtemp(path.join(os.tmpdir(), "branchshift-worktree-keep-"));
+    const checkout = path.join(repo, "wt-topic");
+    try {
+      await git(repo, "init", "-b", "main");
+      await git(repo, "config", "user.name", "BranchShift Test");
+      await git(repo, "config", "user.email", "branchshift@example.com");
+      await fs.writeFile(path.join(repo, "README.md"), "initial\n");
+      await git(repo, "add", "README.md");
+      await git(repo, "commit", "-m", "initial");
+      await git(repo, "checkout", "-b", "topic");
+      await fs.writeFile(path.join(repo, "topic.txt"), "topic\n");
+      await git(repo, "add", "topic.txt");
+      await git(repo, "commit", "-m", "topic");
+      const topicHash = await git(repo, "rev-parse", "HEAD");
+      await git(repo, "checkout", "main");
+      await git(repo, "worktree", "add", checkout, "topic");
+      await git(repo, "worktree", "remove", checkout);
+
+      await assert.rejects(
+        serviceFor(repo).deleteBranch("topic", false, { worktreeRemoved: true }),
+        (error: unknown) =>
+          error instanceof BranchShiftError &&
+          error.code === BranchShiftErrorCode.BRANCH_WORKTREE_UNMERGED,
+      );
+      assert.strictEqual(
+        await git(repo, "rev-parse", "--verify", "topic"),
+        topicHash,
+        "a tip on no other ref is never destroyed by a press that did not force it",
+      );
+
+      // Force is the press that says so, and it answers.
+      await serviceFor(repo).deleteBranch("topic", true, { worktreeRemoved: true });
+      await assert.rejects(git(repo, "rev-parse", "--verify", "refs/heads/topic"));
+    } finally {
+      await fs.rm(repo, { recursive: true, force: true });
+    }
+  });
 });

@@ -12,6 +12,9 @@ export const BranchShiftErrorCode = {
   BRANCH_CHECKED_OUT_IN_WORKTREE: "BRANCH_CHECKED_OUT_IN_WORKTREE",
   BRANCH_NON_FAST_FORWARD: "BRANCH_NON_FAST_FORWARD",
   BRANCH_NOT_FULLY_MERGED: "BRANCH_NOT_FULLY_MERGED",
+  /** The safe-delete refusal for a branch whose **linked checkout the app removed in the same
+   *  press**: the checkout is gone, the ref is not, and its commits live on no other ref. */
+  BRANCH_WORKTREE_UNMERGED: "BRANCH_WORKTREE_UNMERGED",
   UNMERGED_PATHS: "UNMERGED_PATHS",
   INDEX_PREPARE_FAILED: "INDEX_PREPARE_FAILED",
   INDEX_RESTORE_FAILED: "INDEX_RESTORE_FAILED",

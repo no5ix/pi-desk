@@ -487,7 +487,14 @@ const COMMANDS: Record<string, CommandHandler> = {
   },
   async deleteBranch(params, context) {
     const name = refName(params, "branch");
-    await context.git.deleteBranch(name, optionalBoolean(params, "force"));
+    await context.git.deleteBranch(name, optionalBoolean(params, "force"), {
+      // Not a git option: the app's own fact about the press — the linked checkout that held
+      // this branch was removed in the same press (the branches panel's bulk delete, and the
+      // worktree row's own Delete). The service needs it because git's `-d` guard compares the
+      // ref against this checkout's HEAD, which for that branch is an unrelated branch, and the
+      // reader picked the pair. A boolean, never a string that reaches git.
+      worktreeRemoved: optionalBoolean(params, "worktreeRemoved"),
+    });
     const remote = optionalString(params, "remote");
     if (remote) await context.git.deleteRemoteBranch(`${remote}/${name}`);
     return null;

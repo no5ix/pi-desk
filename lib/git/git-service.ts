@@ -815,22 +815,92 @@ export class GitService {
     this.invalidateCache();
   }
 
-  async deleteBranch(branchName: string, force = false): Promise<void> {
+  /**
+   * Delete one local ref (a branch, or a tag, which the tree always forces).
+   *
+   * `worktreeRemoved` says the delete follows a **linked checkout the app removed in the same
+   * press** (2026-08, by request: a branch a worktree holds is deleted together with its
+   * checkout, and `git branch -d` refuses a branch a standing checkout holds). Git's safe-delete
+   * guard compares the ref against **this** checkout's HEAD, and for that branch HEAD is some
+   * unrelated branch: the ordinary finished feature branch answers `not fully merged`, and the
+   * pair the reader picked lands half-done — folder in the Trash, ref on the tree, the row
+   * quoting only git's sentence about a mergedness the press was never about. So when the
+   * checkout is already gone the ref goes the safe way: `-D`, and only when its tip provably
+   * lives elsewhere (`isTipHeldElsewhere`). A tip that lives on no other ref is not destroyed in
+   * silence: the refusal is a code of its own, naming that the worktree went, the branch stayed,
+   * and Force is the press that answers it.
+   */
+  async deleteBranch(
+    branchName: string,
+    force = false,
+    options: { worktreeRemoved?: boolean } = {},
+  ): Promise<void> {
     const flag = force ? "-D" : "-d";
     try {
       await this.execGit(["branch", flag, branchName]);
     } catch (error) {
       const detail = gitErrorText(error);
       if (!force && /not fully merged/i.test(detail)) {
+        if (options.worktreeRemoved && (await this.isTipHeldElsewhere(branchName))) {
+          // The commits survive the ref, so the pair the reader picked goes complete.
+          await this.execGit(["branch", "-D", branchName]);
+          this.invalidateCache();
+          return;
+        }
         throw new BranchShiftError(
-          BranchShiftErrorCode.BRANCH_NOT_FULLY_MERGED,
-          `Branch '${branchName}' is not fully merged`,
-          "Review its exclusive commits or force delete it.",
+          options.worktreeRemoved
+            ? BranchShiftErrorCode.BRANCH_WORKTREE_UNMERGED
+            : BranchShiftErrorCode.BRANCH_NOT_FULLY_MERGED,
+          options.worktreeRemoved
+            ? `Branch '${branchName}' is not fully merged, and its worktree is already removed`
+            : `Branch '${branchName}' is not fully merged`,
+          options.worktreeRemoved
+            ? "Its commits are on no other ref. Turn on Force (git's -D) to delete the branch."
+            : "Review its exclusive commits or force delete it.",
         );
       }
       throw error;
     }
     this.invalidateCache();
+  }
+
+  /**
+   * Whether a ref's tip is reachable from somewhere other than the ref itself: merged into its
+   * upstream, contained in a remote-tracking ref, or contained in another local branch. Git's own
+   * `-d` guard accepts the first two; widening to every remote-tracking ref costs nothing, because
+   * each answer means the commits stay reachable after this ref is gone.
+   */
+  private async isTipHeldElsewhere(branchName: string): Promise<boolean> {
+    const upstream = await this.execGit([
+      "rev-parse",
+      "--symbolic-full-name",
+      `${branchName}@{upstream}`,
+    ]).catch(() => "");
+    if (upstream.trim() && (await this.isAncestorOf(branchName, upstream.trim()))) {
+      return true;
+    }
+    const containedIn = async (args: string[]): Promise<string[]> => {
+      const out = await this
+        .execGit(["branch", ...args, "--contains", branchName])
+        .catch(() => "");
+      return out
+        .split("\n")
+        .map((line) => line.trim().replace(/^\*\s*/, ""))
+        .filter(Boolean);
+    };
+    const local = await containedIn(["--format=%(refname:short)"]);
+    if (local.some((name) => name !== branchName)) return true;
+    return (await containedIn(["-r", "--format=%(refname:short)"])).length > 0;
+  }
+
+  /** Git's own reachability test, answered as a boolean and never as a thrown command. */
+  private async isAncestorOf(ref: string, target: string): Promise<boolean> {
+    try {
+      await this.execGit(["merge-base", "--is-ancestor", ref, target]);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async deleteRemoteBranch(remoteBranch: string): Promise<void> {
