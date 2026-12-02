@@ -766,6 +766,17 @@ baseline run). The directory cache: `lib/file-listing-cache.ts`
 (the trim runs the row cap, then the byte budget, on the same floors).
 `e2e/near-viewport-band.mjs` is the band-width sweep the 800 px is taken from.
 
+Re-swept on this machine during the byte-budget round (24 preview cards, 24 steps at
+90 ms, `--margins=400,600,800,1200`): readiness is **identical** across the four bands
+(21 of 24 cards ready before arrival, the same three late), while the cost climbs —
+peak frames 5 / 6 / 7 / **9**, DOM nodes 494 / 506 / 506 / **518**, lateness 3 ms at the
+three narrower bands and **5 ms** at 1200 px, heap flat at 13-14 MB. So 1200 px buys no
+readiness and pays in frames, and **the default stays 800 px**. The one number that moved
+against the older sweep is 400 px, which measured as ready-before-arrival equal here rather
+than degraded: the readiness penalty of a narrow band shows on a conversation whose cards
+are heavier than this fixture's, so the band is kept wide for the transcripts the fixture
+does not model, and the frames a wide band mounts are the cost the sweep does show.
+
 The older-history row: `lib/history-page-control.ts` (`planOlderAsk`, `createOlderPageLock`,
 `OLDER_PAGE_LOCK_STALE_MS`, `OLDER_PAGE_NO_PROGRESS_AUTO_ASKS`, `olderPageOutcome`,
 `canRenderOlderSentinel`), `lib/fetch-timeout.ts` (`PANEL_READ_TIMEOUT_MS`,
