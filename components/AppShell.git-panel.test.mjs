@@ -181,7 +181,9 @@ test("the graph is Branchshift's geometry, windowed, and paged from a snapshot",
   assert.match(log, /const laneColor = \(index: number\) => LANE_COLORS\[index % LANE_COLORS\.length\]/,
     "a lane keeps its colour by index, as Branchshift assigns it");
   assert.match(log, /function linePath\([\s\S]*?M \$\{fromX\} \$\{fromY\}[\s\S]*?diagonal/,
-    "a lane line is vertical, one row of diagonal, vertical");
+    "a lane line is one row of diagonal out of its lane, then vertical in the lane it lands in");
+  assert.doesNotMatch(log, /const diagonalStartY = toY - diagonalHeight/,
+    "no direction runs vertical down the lane it leaves: that rail paints through the next branch's node");
   assert.match(log, /function resolveVisibleTarget/, "a filtered-out parent is walked through, not dropped");
   assert.match(log, /useVirtualizer/, "the commit list is windowed");
   assert.match(log, /visibleLines = geometry\.lines\.filter/, "so is the SVG layer, which is the point of the pitch");
