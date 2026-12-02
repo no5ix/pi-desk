@@ -88,7 +88,14 @@ Invariants, each of which undoes a regression if dropped:
   `forcedIdleTimerArmed`): a release is a page leaving, not permission to reap a
   run Stop cannot unwind.
 - **A release with an event stream attached is not a release.** Another tab, a
-  phone, an open panel is a reason to stay loaded (`hasEventListeners()`).
+  phone, an open panel is a reason to stay loaded (`hasEventListeners()`). In the
+  runtime process that is not enough: the host's own feed is `{internal:true}`,
+  so the wrapper's browser-listener count is always zero there, and a release
+  from a *second* web process (the desktop shell and `npm run dev` on one
+  checkout) used to arm the idle timer on a conversation the first one was
+  streaming. The runtime keeps its own lease clock, renewed by each page's beat,
+  and arms the idle timer only once that clock has gone quiet
+  (`LEASE_QUIET_MS` in `runtime/host.ts`).
 - **The newest session is always kept** by the byte cap, so the session you just
   left is instant; a session you *ran* keeps the long grace, a session you only
   read goes at the viewer release (the read-only view cache makes its reopen a
@@ -96,6 +103,24 @@ Invariants, each of which undoes a regression if dropped:
 - **No count cap on warm sessions.** 0.8.1 capped the count at 4 and every switch
   back cold-started a wrapper. Bytes is the axis that measures a 5 MB and a
   135 MB transcript alike (`lib/idle-session-cap.ts`).
+- **Every refusal has a code.** The valve's predicate has several clauses and a
+  boolean answer, and "not evictable" for every session answers nothing when a
+  process has been up for 32 hours. Each clause is an `IdleRetentionReason`
+  (`running`, `browser_listener`, `pending_extension_request`, `active_custom_ui`,
+  `queued_composer`, `grace`, `no_session_file`, `session_file_gone`,
+  `active_liveness_provider`, `forced_shutdown`, `not_alive`, `eligible`), the
+  runtime counts them into `status.sessions.retainedBy`, and each session row in
+  `npm run runtime:memory` carries its own. `session_file_gone` is the case the
+  boolean hid: a session whose transcript file was deleted made `statSync` throw,
+  the candidate was `null`, and the parsed transcript was kept for the life of the
+  process. It is a candidate at 0 bytes now, and it says so.
+- **The valve runs on the runtime's clock, not only on session events.** It used to
+  run when a session registered or was unwatched, and the periodic valve the web
+  process owned was left with no caller in the split, so a runtime whose sessions
+  all went idle at once never swept. `PI_RUNTIME_IDLE_SWEEP_MS` (5 minutes) is the
+  beat; `PI_RUNTIME_HEAP_PRESSURE_MB` (off) releases the oldest genuinely idle
+  sessions when the **heap** - never RSS - passes a mark, down to a recovery mark,
+  bounded per sweep. See [runtime.md](runtime.md) (Memory).
 - **A live wrapper is never built from slimmed entries.** `lib/session-slim-load.ts`
   is `persist=false` on purpose: pi's `_rewriteFile()` (version migration, session
   replacement) writes the manager's entries over the file, so slimmed entries
@@ -695,3 +720,72 @@ The older-history row: `lib/history-page-control.ts` (`planOlderAsk`, `createOld
 `canRenderOlderSentinel` gate), and in `hooks/useAgentSession.ts` the bounded
 `loadContext`, `contextPageIdRef`, `cachedHistoryFlags` and the eviction's paired
 `setHasEarlierMessages`.
+
+## The runtime's own memory: the report, the reasons, the bounds
+
+The processes are separate and so is the measuring. The web process's meter
+(`lib/server-memory.ts`) counts the sessions *this* process holds, and in the
+split that is nothing: the sessions live in `pi-desk-runtime`. The runtime's
+diagnostic is its own — `npm run runtime:memory`, answered by the runtime over
+its authenticated socket (`runtime.memory`), and carried by
+`npm run runtime:status -- --json`. It reports RSS/heap/external, the largest
+categories, the sessions with the reason each is loaded, the resources, the
+replay and cache bounds with what they did, the valve's record, the limits with
+the environment resolved, and a bounded ring of samples the process took on its
+own beat. It never reads a transcript: sessions are ids, cwds, counters and one
+`stat` of their file. A diagnostic that walks the entries is a diagnostic that
+becomes the largest allocation in the process being diagnosed.
+
+The rules behind it, each of which is a defect that was live:
+
+- **A wrapper's destroy hooks are a list.** They were one slot, and the runtime
+  host's release overwrote the registry's — every session the process ever
+  opened stayed in `__piSessions` after it closed, dead, holding its parsed
+  transcript, for the life of the process. `reapDestroyedRpcSessions()` is the
+  second line: it recognises a *disposed* wrapper by the wrapper
+  (`disposeSettledAt`), needs no hook to have fired, and runs on the sampler's
+  beat. It never touches a *closing* wrapper: that one still owns its session and
+  its extensions may be appending to the JSONL.
+- **Retention answers with a code, not a boolean.** `IdleRetentionReason`
+  (`running`, `browser_listener`, `pending_extension_request`, `active_custom_ui`,
+  `queued_composer`, `grace`, `no_session_file`, `session_file_gone`,
+  `active_liveness_provider`, `forced_shutdown`, `not_alive`, `eligible`), counted
+  into `status.sessions.retainedBy` and carried per row in the report.
+  `session_file_gone` is the case the boolean hid: a deleted transcript made
+  `statSync` throw, the candidate was `null`, and the parsed session was kept
+  forever.
+- **A byte bound is a number of bytes, measured without allocating a copy of the
+  thing.** `lib/byte-estimate.ts` walks the payload (UTF-8-aware, V8-aware,
+  cycle-safe, node-budgeted). Its tests record two defects of the first version:
+  scaling the sampling window's own length ratio, which squared the input (a 40 MB
+  string answered as 859 GB, so every large frame went over the ceiling), and
+  scaling container charges that were already complete (120 MB answered for a 20 MB
+  array). The rule: a value's cost is **linear in the value**; only an unfinished
+  walk may scale.
+- **No maximum RSS is promised.** RSS carries allocator pages and native memory
+  that no session release hands back; the bounds are retention bounds, and a policy
+  keyed on RSS destroys warm work in a process that had room. The heap-pressure
+  policy is off by default, acts on the heap, releases only genuinely idle
+  sessions, oldest first, bounded per sweep.
+
+Files: `lib/byte-estimate.ts`, `lib/runtime-memory-settings.mjs`,
+`runtime/events.ts` (`maxFrameBytes`, `unretained`, the gap accounting),
+`runtime/host.ts` (`memoryReport`, `startSampler`, `runIdleSweep`,
+`applyHeapPressure`, `rememberIdempotency`, `expireIdempotency`, `noteLease`),
+`lib/rpc-manager.ts` (`onDestroyCallbacks`, `fireDestroyCallbacks`,
+`disposeSettledAt`, `reapDestroyedRpcSessions`, `idleRetentionInfo`,
+`retentionFacts`, `getSessionRetentionRecords`, `getRetentionSummary`,
+`getRuntimeRetentionCounters`, `getIdleValveStats`,
+`releaseIdleSessionsUnderPressure`, `pruneStartBookkeeping`),
+`lib/idle-session-cap.ts` (`IdleRetentionReason`, `selectIdleSessionsUnderPressure`),
+`bin/runtime.mjs` (`memory`, and `status -- --json`),
+`lib/runtime-protocol.ts` (`RUNTIME_REPLAY_MAX_FRAME_BYTES`,
+`RUNTIME_IDEMPOTENCY_MAX_BYTES`, `RUNTIME_IDEMPOTENCY_MAX_VALUE_BYTES`,
+`RUNTIME_MEMORY_SAMPLE_INTERVAL_MS`, `RUNTIME_MEMORY_MAX_SAMPLES`,
+`RuntimeMemoryReport`, the `runtime.memory` method).
+Tests: `lib/byte-estimate.test.mjs`, `lib/runtime-memory-settings.test.mjs`,
+`runtime/runtime-memory.test.mjs` (a real runtime over its socket: shape,
+authentication, privacy, limits that agree with the process),
+`runtime/replay-pressure.test.mjs` (20 000 and 200 000 frames inside the bounds),
+`runtime/runtime-idempotency.test.mjs` (the cache in a real host), and the
+ceiling/reason cases in `runtime/events.test.mjs` and `lib/idle-session-cap.test.mjs`.
