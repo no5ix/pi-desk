@@ -136,3 +136,42 @@ test("remove refuses a path that is not a worktree of the repository", async (t)
   assert.match((await response.json()).error, /Not a worktree of this repository/);
   assert.equal(existsSync(stranger), true);
 });
+
+test("a worktree removal frees its branch for `git branch -d`, and a folder emptied by hand is pruned", async (t) => {
+  // The branch tree's multi-delete asks for both halves of a worktree branch in one press:
+  // the checkout first, then the branch. This is the server half of that promise, measured
+  // against real git — and the half the UI cannot assert for itself: while the checkout
+  // stands, git refuses the branch ("used by worktree at …"), so the removal must leave the
+  // branch deletable, not merely deregistered.
+  const { repo } = await tempRepo(t);
+  allowOnly(repo);
+
+  const created = await (await call(route.POST, "POST", { cwd: repo, branch: "feature/bulk" })).json();
+  assert.ok(created.path, JSON.stringify(created));
+  assert.throws(() => git(repo, "branch", "-d", "feature/bulk"), /used by worktree|checked out/,
+    "git's own guard, in front: the standing checkout holds the branch");
+
+  const removed = await call(route.DELETE, "DELETE", { cwd: repo, path: created.path });
+  const answer = await removed.json();
+  assert.equal(removed.status, 200, JSON.stringify(answer));
+  assert.equal(existsSync(created.path), false, "the checkout's folder is off the shelf");
+  assert.equal(answer.pruned, true);
+
+  // Freed: the command that just failed now answers, which is the whole point of the pair.
+  assert.doesNotThrow(() => git(repo, "branch", "-d", "feature/bulk"),
+    "the branch is deletable the moment its checkout is gone");
+
+  // The half the batch meets on a real machine: the folder was moved to the Trash by hand,
+  // git's record is what is left, and `git worktree remove` refuses a path that is not a
+  // working tree. Prune is the removal of a checkout already half gone, and it frees the
+  // branch the record was holding.
+  const emptied = await (await call(route.POST, "POST", { cwd: repo, branch: "feature/gone" })).json();
+  await rm(emptied.path, { recursive: true, force: true });
+  const gone = await call(route.DELETE, "DELETE", { cwd: repo, path: emptied.path });
+  const goneAnswer = await gone.json();
+  assert.equal(gone.status, 200, JSON.stringify(goneAnswer));
+  assert.equal(goneAnswer.pruned, true);
+  const records = execFileSync("git", ["-C", repo, "worktree", "list", "--porcelain"], { encoding: "utf8" });
+  assert.ok(!records.includes(`worktree ${emptied.path}`), "git's record of the emptied checkout is gone");
+  assert.doesNotThrow(() => git(repo, "branch", "-d", "feature/gone"), "and the branch it held is free");
+});

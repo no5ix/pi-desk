@@ -80,7 +80,7 @@ export class RefService {
 async function parseBranchOutput(
   output: string,
   isRemote: boolean,
-  worktreeCheckouts: ReadonlyMap<string, string>,
+  worktreeCheckouts: ReadonlyMap<string, WorktreeCheckout>,
   executor: GitExecutor,
   availableRemoteNames: ReadonlySet<string> = new Set(),
   configuredUpstreams: ReadonlyMap<string, { displayName: string; trackingRef: string }> = new Map(),
@@ -130,15 +130,15 @@ async function parseBranchOutput(
       }
     }
 
+    const checkout = isRemote ? undefined : worktreeCheckouts.get(ref.id);
     branches.push({
       name: ref.shortName,
       fullRef: ref.id,
       isRemote: ref.kind === "remote",
       isCurrent: !isRemote && fields[2]?.trim() === "*",
       upstream,
-      checkedOutWorktreePath: !isRemote
-        ? worktreeCheckouts.get(ref.id)
-        : undefined,
+      checkedOutWorktreePath: checkout?.path,
+      checkedOutWorktreeIsMain: checkout?.isMain,
       ahead: counts.ahead,
       behind: counts.behind,
       lastCommitHash: fields[5]?.trim() ?? "",
@@ -247,14 +247,31 @@ function parseTrack(track: string): { ahead: number; behind: number } {
   return { ahead, behind };
 }
 
-function parseWorktreeCheckouts(output: string): Map<string, string> {
-  const result = new Map<string, string>();
+/** A checkout that holds a branch: where it is, and whether it is the repository's **main** one. */
+interface WorktreeCheckout {
+  path: string;
+  isMain: boolean;
+}
+
+/**
+ * `branch ref` -> the checkout that holds it, read from `worktree list --porcelain`.
+ *
+ * The **main** checkout is the first block git prints (the rule `lib/git/workspace.ts`
+ * reads the same output by, and what git's own documentation states). Naming it matters
+ * to a delete: a linked worktree is a checkout the app can remove, so the branch it
+ * holds is deletable — while the main checkout is the project's own folder, which is
+ * never removable, so a branch it holds stays where it is.
+ */
+function parseWorktreeCheckouts(output: string): Map<string, WorktreeCheckout> {
+  const result = new Map<string, WorktreeCheckout>();
   let worktreePath: string | undefined;
+  let block = -1;
   for (const line of output.split("\n")) {
     if (line.startsWith("worktree ")) {
+      block += 1;
       worktreePath = line.slice("worktree ".length);
     } else if (line.startsWith("branch ") && worktreePath) {
-      result.set(line.slice("branch ".length), worktreePath);
+      result.set(line.slice("branch ".length), { path: worktreePath, isMain: block === 0 });
     } else if (!line.trim()) {
       worktreePath = undefined;
     }

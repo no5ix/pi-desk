@@ -229,6 +229,21 @@ describe("GitService updateBranch", () => {
       assert.ok(
         topic?.checkedOutWorktreePath?.endsWith(path.basename(worktreePath)),
       );
+      // A *linked* checkout is a folder the app can remove, so the branch under it is
+      // deletable by a batch that removes the checkout first; the **main** checkout is the
+      // project's own folder, which nothing removes. The tree's pick list is the rule that
+      // needs the difference, and git's listing answers it: the main checkout is first.
+      assert.strictEqual(topic?.checkedOutWorktreeIsMain, false);
+      const main = branches.find((branch) => branch.name === "main");
+      assert.strictEqual(main?.isCurrent, true);
+      assert.ok(main?.checkedOutWorktreePath?.endsWith(path.basename(repo)), "the main checkout is named by its folder (git prints the real path, so the prefix is not compared)");
+      assert.notEqual(main?.checkedOutWorktreePath, worktreePath, "and it is not the linked checkout");
+      assert.strictEqual(main?.checkedOutWorktreeIsMain, true);
+      assert.strictEqual(
+        branches.find((branch) => branch.name === "upstream/topic")?.checkedOutWorktreePath,
+        undefined,
+        "a remote-tracking ref is held by no checkout",
+      );
       assert.strictEqual(
         branches.find((branch) => branch.name === "upstream/topic")?.fullRef,
         "refs/remotes/upstream/topic",

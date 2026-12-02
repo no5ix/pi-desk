@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { invalidateProjectBranch } from "@/hooks/useProjectBranch";
 import { buildBranchTree, ancestorGroupPrefixes, defaultCollapsedGroups, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
 import { AI_MERGE_LEVELS, AI_MERGE_LEVEL_KEYS, type AiMergeRiskLevel } from "@/lib/ai-merge";
 import { describeGitOperation } from "@/lib/git/operation-labels";
 import type { AgentMergeOutcome } from "@/lib/git/types";
-import { filterBranchRows } from "../../ProjectContextMenu";
+import { filterBranchRows, removeProjectWorktree } from "../../ProjectContextMenu";
 import { branchPanelRowKey, type BranchPanelSection, type GitBranchRevealRequest } from "../log/branch-panel-targets";
 import { branchRemoteName } from "./branch-remote";
 import { localBranchRows } from "./local-rows";
@@ -216,6 +217,22 @@ const bulkTagKey = (name: string) => `tag:${name}`;
 /** A remote row is keyed by the pair git acts on, so `origin/feature` and `upstream/feature` are two boxes. */
 const bulkRemoteKey = (remote: string, name: string) => `remote:${remote}/${name}`;
 
+/**
+ * The last component of a checkout's path, in the reader's words.
+ *
+ * A box's tip and the status row have room for the folder's name, not for a 90-character
+ * absolute path, and the name is what the file manager and the project switcher show too.
+ */
+function worktreeFolderName(path: string): string {
+  const parts = path.split(/[/\\]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
+/** git's own sentence for a refusal, as the status row says it: the message, never the stack. */
+function gitSentence(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** One row of the bulk delete's plan: the ref, the name in the reader's words, the git call. */
 interface BulkDeleteItem {
   key: string;
@@ -224,6 +241,16 @@ interface BulkDeleteItem {
   label: string;
   params: Record<string, unknown>;
   hint?: GitOperationHint;
+  /**
+   * The linked checkout this branch is checked out in, when it has one.
+   *
+   * `git branch -d` refuses a branch a standing checkout holds, so a batch that means to
+   * delete the branch must remove the checkout first. The path goes to the app's own
+   * removal (`DELETE /api/worktrees`), not to a bare `git worktree remove`: that is the
+   * call that deregisters the checkout, moves its folder to the system Trash, and prunes
+   * git's record — the removal every other place in the app does.
+   */
+  worktreePath?: string;
 }
 
 function identity(row: BranchRow, fullRef: string): GitRefIdentity {
@@ -291,6 +318,20 @@ export function BranchSidebar({
    */
   const [bulkForce, setBulkForce] = useState(false);
   /**
+   * Both (2026-12, by request): a box on one half of a branch name picks the other half.
+   *
+   * A finished feature branch is **two** rows of this tree — the local branch and its
+   * remote-tracking row — and the reader who cleans up after a merge wants both gone. Without
+   * the switch that is one press per section, and the REMOTE group starts folded, so the
+   * second half is not even on screen to press. On, a box answers its partner too: checking
+   * local `feat/x` checks `origin/feat/x`, and checking `origin/feat/x` checks local
+   * `feat/x`; unchecking either unchecks the other, because a pick the reader took back must
+   * not silently stay in the batch. Off (the default) the boxes are independent, exactly as
+   * they were: like Force, the coupling is stated per batch, because a coupling left on picks
+   * the remote half of a name the next batch never meant to push.
+   */
+  const [bulkBoth, setBulkBoth] = useState(false);
+  /**
    * The one refusal git answered, in git's own words (`The branch 'x' is not fully merged`).
    *
    * The status row counts refusals; the tree names the one it has, because a count without
@@ -321,27 +362,70 @@ export function BranchSidebar({
   /**
    * Whether this row's checkbox can answer, and the reason when it cannot.
    *
-   * git refuses both of the rows that are not deletable — the branch the checkout is
-   * standing on, and a branch checked out in another worktree — and a box that answers
-   * "no" when pressed is worse than a box that shows the reason. The remote-tracking rows
-   * are not in the bulk list at all: their name in git's mouth is the **short** name
-   * (`remote-rows.ts`), so `git branch -d feature` asked of a `origin/feature` row would
-   * delete a *local* branch of that name, and the network delete is a far more destructive
-   * press to hide inside a multi-select. The row's own menu is where a remote is deleted.
+   * Two rows are not deletable, and a box that answers "no" when pressed is worse than a
+   * box that shows the reason: the branch this checkout is standing on, and a branch the
+   * project's **main** checkout holds — the main checkout is the project's own folder, and
+   * removing it is not a thing any press in the app does.
+   *
+   * A branch checked out in a **linked worktree** is in the list (2026-08, by request). The
+   * checkout that holds it is a folder the app made and can remove, so the box picks the
+   * pair, and the batch takes the checkout first: `git branch -d` refuses a branch a
+   * standing checkout holds, so deleting the branch *means* removing the worktree, and the
+   * box's tip says so in the same press that picks it.
    */
   const bulkBranchSelectable = (info: import("@/lib/git/types").BranchInfo) =>
-    !info.isCurrent && !info.checkedOutWorktreePath;
+    !info.isCurrent && !info.checkedOutWorktreeIsMain;
 
   const bulkSkipTitle = (info: import("@/lib/git/types").BranchInfo) =>
-    info.isCurrent ? t("git.bulkDeleteSkipCurrent") : info.checkedOutWorktreePath ? t("git.bulkDeleteSkipWorktree") : "";
+    info.isCurrent
+      ? t("git.bulkDeleteSkipCurrent")
+      : info.checkedOutWorktreeIsMain
+        ? t("git.bulkDeleteSkipMainWorktree")
+        : "";
 
+  /**
+   * Every key one press of a box answers: the box itself, and under `Both` its partners.
+   *
+   * A remote box's local partner is skipped when the row cannot be picked (the branch this
+   * checkout stands on, a branch the project's **main** checkout holds): the plan drops those
+   * rows, and a box checked for a row the batch will silently ignore is a box that lies.
+   */
+  const bulkLinkedKeys = (key: string): string[] => {
+    if (!bulkBoth) return [key];
+    if (key.startsWith("local:")) {
+      const name = key.slice("local:".length);
+      return [key, ...(bulkRemoteKeysByBranch.get(name) ?? [])];
+    }
+    if (key.startsWith("remote:")) {
+      const pair = key.slice("remote:".length);
+      // `remote:origin/feat/x` — the remote is the first segment, the branch name the rest,
+      // because a branch name carries its own slashes (`feat/x`).
+      const slash = pair.indexOf("/");
+      const name = slash >= 0 ? pair.slice(slash + 1) : pair;
+      const local = bulkLocalByName.get(name);
+      return local && bulkBranchSelectable(local) ? [key, bulkBranchKey(name)] : [key];
+    }
+    return [key];
+  };
+
+  /**
+   * A box's press, with the partner rows it carries under `Both`.
+   *
+   * One press is one update of the picked set, partners included, so a check that lights the
+   * local row and its remote row lands as a single state change — and the same gesture that
+   * checked both takes both back.
+   */
   const toggleBulk = (key: string, checked: boolean) =>
     setBulkChecked((current) => {
-      if (current.has(key) === checked) return current;
       const next = new Set(current);
-      if (checked) next.add(key);
-      else next.delete(key);
-      return next;
+      let changed = false;
+      for (const link of bulkLinkedKeys(key)) {
+        if (next.has(link) === checked) continue;
+        if (checked) next.add(link);
+        else next.delete(link);
+        changed = true;
+      }
+      return changed ? next : current;
     });
 
   // `getBranches` answers the local branches *and* the remote-tracking ones, so the
@@ -350,6 +434,36 @@ export function BranchSidebar({
   // REMOTE below it.
   const localRows = useMemo(() => localBranchRows(branches.data), [branches.data]);
   const remoteRows = useMemo(() => remoteBranchRows(remoteBranches.data ?? []), [remoteBranches.data]);
+
+  /**
+   * The remote row keys of each branch **name**, as the REMOTE section shows them.
+   *
+   * A name can live under two remotes, and each is its own box (`origin/x` and `upstream/x`
+   * are two rows), so the map's value is a list. The keys come from the rows the tree paints,
+   * so a partner key always names a box the reader can see and the plan can delete.
+   */
+  const bulkRemoteKeysByBranch = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const row of remoteRows) {
+      const name = row.name;
+      if (typeof name !== "string" || !name) continue;
+      const key = bulkRemoteKey(branchRemoteName(row.info), name);
+      const keys = map.get(name);
+      if (keys) keys.push(key);
+      else map.set(name, [key]);
+    }
+    return map;
+  }, [remoteRows]);
+
+  /** The local branch by name, for a remote box's partner. */
+  const bulkLocalByName = useMemo(() => {
+    const map = new Map<string, import("@/lib/git/types").BranchInfo>();
+    for (const branch of branches.data ?? []) {
+      if (!branch || typeof branch.name !== "string" || !branch.name || branch.isRemote) continue;
+      map.set(branch.name, branch);
+    }
+    return map;
+  }, [branches.data]);
 
   const localItems = useMemo(() => flattenBranchTree(
     buildBranchTree(filterBranchRows(localRows, query)),
@@ -380,6 +494,7 @@ export function BranchSidebar({
     setBulkChecked(new Set());
     setBulkProgress(null);
     setBulkForce(false);
+    setBulkBoth(false);
     setBulkNotice(null);
     setBulkRefusal(null);
     treeSeedStampRef.current = null;
@@ -558,6 +673,11 @@ export function BranchSidebar({
    * exactly as the tag row's menu does (git has no "fully merged" test for a tag). The remote
    * rows go **last**: they are the network half, and the fast local deletes should be the
    * first news the status row prints.
+   *
+   * A picked local branch carries the **checkout** that holds it when it has one, and the
+   * batch removes that first (2026-08, by request): one picked row is one line of the count
+   * and one refusal, not two, because the checkout and the branch are one thing the reader
+   * asked to be gone.
    */
   const bulkPlan = useMemo(() => {
     const items: BulkDeleteItem[] = [];
@@ -572,6 +692,7 @@ export function BranchSidebar({
         command: "deleteBranch",
         label: branch.name,
         params: { branch: branch.name, force: bulkForce },
+        ...(branch.checkedOutWorktreePath ? { worktreePath: branch.checkedOutWorktreePath } : {}),
       });
     }
     for (const tag of tags.data ?? []) {
@@ -605,6 +726,9 @@ export function BranchSidebar({
     // The switch is stated per batch. A force left on is a batch that destroys unmerged work
     // the next time the bin is pressed and the check mark is reached for.
     setBulkForce(false);
+    // Coupling too: a Both left on quietly picks the remote half of every name the next batch
+    // touches, and that is a push to the remote nobody picked row by row.
+    setBulkBoth(false);
   };
 
   /**
@@ -615,6 +739,13 @@ export function BranchSidebar({
    * reader cannot follow. A refusal (the branch is not fully merged — git's own guard) does
    * not stop the batch: the count of what git refused is the news, and a run that died on
    * the first unmerged branch would leave the rest picked with no explanation.
+   *
+   * A picked branch that a **linked worktree** holds is two calls in one row (2026-08, by
+   * request): the checkout goes first, through the app's own removal — it deregisters the
+   * worktree, moves the folder to the system Trash, and prunes git's record — because
+   * `git branch -d` refuses a branch a standing checkout holds. One row is one line of the
+   * count and one refusal: the checkout and the branch are one thing the reader asked to be
+   * gone, and a row whose checkout would not move does not also report a branch git refused.
    *
    * The words come from the operation table, as every other press's do: `describeGitOperation`
    * is the one funnel, and the tree has no label channel of its own for a single press. The
@@ -632,20 +763,57 @@ export function BranchSidebar({
     setBulkRefusal(null);
     let deleted = 0;
     let refused = 0;
+    let worktreesRemoved = 0;
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index];
-      const operation = operations.report(describeGitOperation(t, item.command, item.params, item.hint));
-      try {
-        await gitCommand(at, item.command, item.params);
-        deleted += 1;
-      } catch (deleteError) {
+      // What stopped this row, in git's words, with the picked ref in front. One row reports
+      // once, so a branch and the checkout that holds it are one news, not two.
+      let refusal: string | null = null;
+      if (item.worktreePath) {
+        const removal = operations.report(describeGitOperation(t, item.command, item.params, {
+          key: "git.op.removeWorktree",
+          params: { branch: item.label, folder: worktreeFolderName(item.worktreePath) },
+        }));
+        try {
+          const removed = await removeProjectWorktree(at.cwd, item.worktreePath, bulkForce);
+          if (removed.outcome === "needs-force") {
+            // A checkout with uncommitted changes is git's refusal, and the branch under it
+            // stays where it is: the row reports the refusal once, and the Force switch the
+            // strip is showing is the way past it.
+            refusal = `${item.label}: ${t("git.bulkDeleteWorktreeDirty")}`;
+          } else {
+            worktreesRemoved += 1;
+            invalidateProjectBranch(item.worktreePath);
+            // The checkout is gone from git. A folder the system Trash would not take, or a
+            // record git kept, is news about the half that did not finish: it is said on the
+            // status row's warning channel, and git is never asked again for a worktree it
+            // has already deregistered.
+            const left = removed.trashError ?? removed.pruneError;
+            if (left) setBulkRefusal(`${item.label}: ${left}`);
+          }
+        } catch (worktreeError) {
+          refusal = `${item.label}: ${gitSentence(worktreeError)}`;
+        } finally {
+          operations.settle(removal);
+        }
+      }
+      if (!refusal) {
+        const operation = operations.report(describeGitOperation(t, item.command, item.params, item.hint));
+        try {
+          await gitCommand(at, item.command, item.params);
+          deleted += 1;
+        } catch (deleteError) {
+          refusal = `${item.label}: ${gitSentence(deleteError)}`;
+        } finally {
+          operations.settle(operation);
+        }
+      }
+      if (refusal) {
         refused += 1;
         // git's sentence, with the ref it is about in front: the count says how many rows
         // are still here, this says why, and a branch name the reader has to hunt for in a
         // toast is a name they will read as unrelated.
-        setBulkRefusal(`${item.label}: ${deleteError instanceof Error ? deleteError.message : String(deleteError)}`);
-      } finally {
-        operations.settle(operation);
+        setBulkRefusal(refusal);
       }
       setBulkProgress({ done: index + 1, total: items.length });
       setBulkNotice({ text: t("git.bulkDeleteRunning", { done: index + 1, total: items.length }), tone: "info", ms: BULK_NOTICE_MS });
@@ -658,9 +826,12 @@ export function BranchSidebar({
     setBulkChecked(new Set());
     setBulkProgress(null);
     setBulkForce(false);
+    setBulkBoth(false);
     setBulkNotice(refused > 0
       ? { text: t("git.bulkDeletePartial", { deleted, failed: refused }), tone: "info", ms: BULK_NOTICE_MS }
-      : { text: t("git.bulkDeleteDone", { count: deleted }), tone: "success", ms: BULK_SUCCESS_STATUS_MS });
+      : worktreesRemoved > 0
+        ? { text: t("git.bulkDeleteDoneWorktrees", { count: deleted, worktrees: worktreesRemoved }), tone: "success", ms: BULK_SUCCESS_STATUS_MS }
+        : { text: t("git.bulkDeleteDone", { count: deleted }), tone: "success", ms: BULK_SUCCESS_STATUS_MS });
   };
 
   // The panel's status row is the panel's, so the tree hands the sentence up rather than
@@ -1104,7 +1275,7 @@ export function BranchSidebar({
       {bulkMode ? (
         <div className="git-bulk-strip">
           <span className="git-bulk-count">{t("git.bulkDeletePicked", { count: bulkPlan.length })}</span>
-          <label className="git-check-row git-bulk-force">
+          <label className="git-check-row git-bulk-switch">
             <GitCheckbox
               label={t("git.bulkDeleteForce")}
               title={t("git.bulkDeleteForceTitle")}
@@ -1113,6 +1284,19 @@ export function BranchSidebar({
               onChange={(checked) => setBulkForce(checked)}
             />
             <span>{t("git.bulkDeleteForce")}</span>
+          </label>
+          {/* `Both` after `Force` (2026-12, by request): the second half of the same sentence —
+              what the batch deletes, then which halves of a name a box stands for. Its count is
+              honest about the coupling: a picked name with a remote row is two of the count. */}
+          <label className="git-check-row git-bulk-switch">
+            <GitCheckbox
+              label={t("git.bulkDeleteBoth")}
+              title={t("git.bulkDeleteBothTitle")}
+              checked={bulkBoth}
+              disabled={bulkRunning}
+              onChange={(checked) => setBulkBoth(checked)}
+            />
+            <span>{t("git.bulkDeleteBoth")}</span>
           </label>
           {/* The two presses that end the picking list, after the switch (2026-08, by request).
               The strip is where the reader's eye already is — the count they are about to
@@ -1441,7 +1625,7 @@ function BranchRowView({
   /** The bulk delete's picking list is open, so the row carries a box in front of its icon. */
   bulkMode: boolean;
   bulkChecked: boolean;
-  /** Whether this row's box answers (a remote row, the current branch, a worktree's branch: no). */
+  /** Whether this row's box answers (the current branch and a branch the **main** checkout holds say no; a linked worktree's branch says yes and takes its checkout with it). */
   bulkSelectable: boolean;
   /** Why the box cannot answer, in the reader's words; empty when it can. */
   bulkSkipTitle: string;
@@ -1456,6 +1640,14 @@ function BranchRowView({
   const info = row.info;
   const inOtherWorktree = Boolean(info.checkedOutWorktreePath);
   const pickThisRow = () => onToggleBulk?.(!bulkChecked);
+  /**
+   * What the box's tip promises. A plain branch names its own deletion; a branch a linked
+   * checkout holds names the pair, because picking it removes that checkout too and a tip
+   * that promised only the branch would hide the half of the press that takes a folder.
+   */
+  const bulkPickTitle = inOtherWorktree
+    ? t("git.bulkDeletePickWorktree", { name: bulkPickLabel, folder: worktreeFolderName(info.checkedOutWorktreePath ?? "") })
+    : t("git.bulkDeletePick", { name: bulkPickLabel });
   return (
     <div
       className={`git-branch-row sidebar-project-context-menu-branch${selected ? " is-selected" : ""}${located ? " is-located" : ""}${info.isCurrent ? " is-current" : ""}${bulkMode ? " is-bulk" : ""}${bulkMode && bulkChecked ? " is-checked" : ""}${bulkMode && !bulkSelectable ? " is-unselectable" : ""}`}
@@ -1494,10 +1686,10 @@ function BranchRowView({
       {bulkMode ? (
         <span className="git-bulk-check">
           <GitCheckbox
-            label={bulkSelectable ? t("git.bulkDeletePick", { name: bulkPickLabel }) : bulkSkipTitle}
+            label={bulkSelectable ? bulkPickTitle : bulkSkipTitle}
             checked={bulkChecked}
             disabled={!bulkSelectable || busy}
-            title={bulkSelectable ? t("git.bulkDeletePick", { name: bulkPickLabel }) : bulkSkipTitle}
+            title={bulkSelectable ? bulkPickTitle : bulkSkipTitle}
             onChange={(checked) => {
               if (!bulkSelectable) return;
               onToggleBulk?.(checked);

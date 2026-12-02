@@ -59,6 +59,13 @@ export interface BranchInfo {
   isDefault?: boolean;
   upstream?: string;
   checkedOutWorktreePath?: string;
+  /**
+   * True when `checkedOutWorktreePath` names the repository's **main** checkout (git lists
+   * it first in `worktree list --porcelain`). It matters to anything that deletes a branch
+   * that another checkout holds: a *linked* worktree is removable, the main checkout is the
+   * project's own folder, so a branch it holds cannot be deleted by removing its checkout.
+   */
+  checkedOutWorktreeIsMain?: boolean;
   ahead: number;
   behind: number;
   lastCommitHash: string;

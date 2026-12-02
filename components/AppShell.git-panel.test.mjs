@@ -130,8 +130,8 @@ test("the branch tree is the app's own tree model, not Branchshift's copy of it"
     assert.match(branch, new RegExp(`import \\{[^}]*\\b${name}\\b[^}]*\\} from "@/lib/branch-tree"`),
       `${name} builds the tree — the sidebar's own tree, folders from a / name`);
   }
-  assert.match(branch, /import \{ filterBranchRows \} from "\.\.\/\.\.\/ProjectContextMenu"/,
-    "the search box is the branch menu's own filter");
+  assert.match(branch, /import \{ filterBranchRows, removeProjectWorktree \} from "\.\.\/\.\.\/ProjectContextMenu"/,
+    "the search box is the branch menu's own filter, and the bulk delete's worktree removal is that menu's own call");
   assert.match(branch, /sidebar-project-context-menu-branch-name/, "a branch name is the menu's class");
   assert.match(branch, /sidebar-project-context-menu-branch-mark/, "and its mark is the menu's glyph slot");
   assert.match(branch, /sidebar-project-context-menu-branch-chevron/, "a folder folds with the menu's chevron");

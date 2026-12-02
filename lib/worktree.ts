@@ -634,8 +634,24 @@ export async function removeWorktree(cwd: string, worktreePath: string, force = 
   const worktrees = await listWorktrees(cwd);
   // Git reports worktrees by their real path; the caller's may run through a link
   // (macOS's /var and /tmp are links to /private/...).
-  const target = findWorktreeByPath(worktrees, realPathOrSelf(worktreePath));
-  if (!target) throw new Error(`Not a worktree of this repository: ${worktreePath}`);
+  const wanted = realPathOrSelf(worktreePath);
+  const target = findWorktreeByPath(worktrees, wanted);
+  if (!target) {
+    // `listWorktrees` hides a checkout whose folder is gone (git marks the entry
+    // `prunable`), and that is the case here: the folder was moved to the Trash by hand, or
+    // left by a removal the file system finished, and the record in `.git/worktrees/` is the
+    // only thing left — the record being what still holds the branch. `git worktree remove`
+    // refuses a path that is not a working tree, so a removal asked of this checkout could
+    // never answer at all; `git worktree prune` clears exactly the records whose folders are
+    // gone and never touches a checkout that is standing, so here that prune *is* the
+    // removal. (The refusal in `addWorktree` stays: there the user is being told a checkout
+    // they meant to reuse is held by a record, and pruning it is theirs to decide.)
+    const holder = (await listRegisteredWorktrees(cwd))
+      .find((worktree) => worktree.missing && samePath(worktree.path, wanted));
+    if (!holder) throw new Error(`Not a worktree of this repository: ${worktreePath}`);
+    await pruneWorktrees(cwd);
+    return;
+  }
   if (target.isMain) throw new Error("Cannot remove the main worktree");
 
   try {

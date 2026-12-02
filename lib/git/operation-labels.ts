@@ -272,6 +272,7 @@ export function describeGitOperation(
 export const GIT_OPERATION_HINT_KEYS: readonly string[] = [
   "git.op.deleteTag",
   "git.op.mergeBranchForAgent",
+  "git.op.removeWorktree",
 ];
 
 /**

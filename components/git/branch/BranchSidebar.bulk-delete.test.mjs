@@ -121,8 +121,8 @@ test("the picked rows grow a checkbox **before** the branch icon", () => {
   assert.ok(check > 0 && mark > check, `the box precedes the branch icon (box ${check}, mark ${mark})`);
   assert.match(rowView, /\{bulkMode \? \(\n\s*<span className="git-bulk-check">\n\s*<GitCheckbox/,
     "the box is the picking list's, not always there");
-  assert.match(rowView, /label=\{bulkSelectable \? t\("git\.bulkDeletePick", \{ name: bulkPickLabel \}\) : bulkSkipTitle\}/,
-    "the box names the ref it picks, and names the reason when it cannot be picked");
+  assert.match(rowView, /label=\{bulkSelectable \? bulkPickTitle : bulkSkipTitle\}/,
+    "the box names the ref it picks (and the checkout it takes), and names the reason when it cannot be picked");
 
   // A row in the list is a box, not the log's filter: a press that also moved the log under
   // the reader's hand is two news at once.
@@ -145,15 +145,64 @@ test("the picked rows grow a checkbox **before** the branch icon", () => {
     "a picked row is lit, so the list shows what the check mark is about to delete");
 });
 
-test("the rows git cannot delete are not in the list", () => {
-  // The current branch and a branch checked out in another worktree: git refuses both, and a
-  // box that answers "no" when pressed is worse than a box that shows the reason.
-  assert.match(sidebar, /const bulkBranchSelectable = \(info: import\("@\/lib\/git\/types"\)\.BranchInfo\) =>\n\s*!info\.isCurrent && !info\.checkedOutWorktreePath;/,
+test("only the rows that cannot go are out of the list", () => {
+  // The branch this checkout stands on, and a branch the project's **main** checkout holds:
+  // the main checkout is the project's own folder and nothing in the app removes it, so the
+  // branch behind it cannot be deleted either. A box that answers "no" when pressed is worse
+  // than a box that shows the reason, so each refusal has its own sentence in the tip.
+  assert.match(sidebar, /const bulkBranchSelectable = \(info: import\("@\/lib\/git\/types"\)\.BranchInfo\) =>\n\s*!info\.isCurrent && !info\.checkedOutWorktreeIsMain;/,
     "the rule is one function, named");
-  assert.match(sidebar, /info\.isCurrent \? t\("git\.bulkDeleteSkipCurrent"\) : info\.checkedOutWorktreePath \? t\("git\.bulkDeleteSkipWorktree"\) : ""/,
+  assert.match(sidebar, /info\.isCurrent\n\s*\? t\("git\.bulkDeleteSkipCurrent"\)\n\s*: info\.checkedOutWorktreeIsMain\n\s*\? t\("git\.bulkDeleteSkipMainWorktree"\)\n\s*: ""/,
     "and each refusal has its own sentence, in the box's tip");
+  assert.doesNotMatch(sidebar, /git\.bulkDeleteSkipWorktree/,
+    "the box that refused a linked worktree's branch is gone: that pair is picked now");
   assert.match(rowView, /disabled=\{!bulkSelectable \|\| busy\}/, "the box that cannot answer is disabled");
   assert.match(ruleBody(".git-branch-row.is-bulk.is-unselectable"), /opacity: 0\.6;/, "and reads as not offered");
+});
+
+test("a branch checked out in a linked worktree is picked, and its checkout goes with it", () => {
+  // By request: the multi-delete is how a finished stack of worktrees gets cleaned up, and the
+  // branch a linked checkout holds used to be refused by a box that answered nothing. git will
+  // not delete a branch a standing checkout holds, so picking that branch **means** removing
+  // the worktree: the box says so, the plan carries the path, and the batch takes the checkout
+  // through the app's own removal (deregister, Trash, prune) before it asks git for the branch.
+  const plan = slice(sidebar, "const bulkPlan = useMemo(() => {", "const leaveBulkDelete", "the plan");
+  assert.match(plan, /\.\.\.\(branch\.checkedOutWorktreePath \? \{ worktreePath: branch\.checkedOutWorktreePath \} : \{\}\),/,
+    "the picked row carries the checkout that holds it");
+  assert.match(sidebar, /interface BulkDeleteItem \{[\s\S]*?worktreePath\?: string;/,
+    "and the plan's row names the field, with the reason it exists");
+
+  // The removal is one step of the row, in front of the delete, and it is the app's removal —
+  // the call that deregisters the checkout, moves its folder to the system Trash, and prunes
+  // git's record — never a bare `git worktree remove`.
+  const loop = slice(bulkRun, "for (let index = 0;", "await gitCommand(at, \"refreshGitState\")", "the loop");
+  assert.match(loop, /if \(item\.worktreePath\) \{[\s\S]*?await removeProjectWorktree\(at\.cwd, item\.worktreePath, bulkForce\);/,
+    "the checkout goes first, under the batch's own force switch");
+  assert.ok(loop.indexOf("removeProjectWorktree") < loop.indexOf("await gitCommand(at, item.command, item.params)"),
+    "checkout first, then the branch: git refuses a branch a standing checkout holds");
+  assert.match(sidebar, /import \{ filterBranchRows, removeProjectWorktree \} from "\.\.\/\.\.\/ProjectContextMenu";/,
+    "the app's one worktree removal, the same call the project menu uses");
+  assert.match(loop, /key: "git\.op\.removeWorktree",\n\s*params: \{ branch: item\.label, folder: worktreeFolderName\(item\.worktreePath\) \},/,
+    "the removal names itself in the status row, through the one operation table");
+  assert.match(loop, /if \(removed\.outcome === "needs-force"\) \{[\s\S]*?refusal = `\$\{item\.label\}: \$\{t\("git\.bulkDeleteWorktreeDirty"\)\}`;/,
+    "a dirty checkout is one refusal, in the strip's words, and the batch goes on");
+  assert.match(loop, /if \(!refusal\) \{\n\s*const operation = operations\.report\(/,
+    "a row whose checkout would not move does not also report a branch git refused: one row, one news");
+  assert.match(loop, /const left = removed\.trashError \?\? removed\.pruneError;[\s\S]*?setBulkRefusal\(`\$\{item\.label\}: \$\{left\}`\);/,
+    "a folder the Trash would not take, or a record git kept, is said and never retried against git");
+  assert.match(loop, /invalidateProjectBranch\(item\.worktreePath\);/,
+    "the removed checkout's cached branch goes with it, as the project menu's removal does");
+
+  // The box's tip promises the pair, in the folder's name: a tooltip has no room for a
+  // 90-character absolute path, and the folder's name is what the switcher shows.
+  assert.match(rowView, /t\("git\.bulkDeletePickWorktree", \{ name: bulkPickLabel, folder: worktreeFolderName\(info\.checkedOutWorktreePath \?\? ""\) \}\)/,
+    "the tip names the branch and the worktree folder it takes with it");
+  assert.match(sidebar, /function worktreeFolderName\(path: string\): string \{/,
+    "one folder-name helper for the whole tree");
+
+  // The count says both halves went.
+  assert.match(bulkRun, /worktreesRemoved > 0\n\s*\? \{ text: t\("git\.bulkDeleteDoneWorktrees", \{ count: deleted, worktrees: worktreesRemoved \}\), tone: "success", ms: BULK_SUCCESS_STATUS_MS \}/,
+    "the summary counts the worktrees too, so the news matches what the press removed");
 });
 
 test("local branches, remote branches and tags are **one** batch", async () => {
@@ -234,6 +283,37 @@ test("the batch states its force switch, per batch", () => {
   assert.match(ruleBody(".git-bulk-count"), /color: var\(--accent\);/, "the number is the line's one accented thing");
 });
 
+test("Both couples a branch's two rows, one press per name", () => {
+  // A finished feature branch is two rows of this tree: the local branch and its remote row,
+  // under a section that starts folded. Asked for (2026-12): a `Both` box after `Force` that
+  // makes one box answer both halves, in both directions, and takes both back on the uncheck.
+  assert.match(sidebar, /const \[bulkBoth, setBulkBoth\] = useState\(false\);/, "off by default");
+  const strip = slice(sidebar, '{bulkMode ? (\n        <div className="git-bulk-strip">', "{branches.error", "the picking list's strip");
+  assert.ok(strip.indexOf("git.bulkDeleteForce") < strip.indexOf("git.bulkDeleteBoth"), "Both sits after Force");
+  assert.match(strip, /label=\{t\("git\.bulkDeleteBoth"\)\}[\s\S]*checked=\{bulkBoth\}/, "and the box is the switch itself");
+  assert.match(strip, /title=\{t\("git\.bulkDeleteBothTitle"\)\}/, "with the sentence naming what it couples");
+  assert.match(ruleBody(".git-bulk-switch"), /min-width: 0;/, "both switches' words shrink before their boxes do");
+
+  // The coupling is a key's partner set, derived from the rows the tree paints: a local name
+  // answers every remote row of that name (two remotes are two boxes), and a remote row
+  // answers its local one — only when that row can be picked at all, because the plan drops
+  // the checked-out branch and the main checkout's, and a box checked for a dropped row lies.
+  const links = slice(sidebar, "const bulkLinkedKeys = (key: string)", "const toggleBulk", "the partner set");
+  assert.match(links, /if \(!bulkBoth\) return \[key\];/, "off, a box answers only itself");
+  assert.match(links, /return \[key, \.\.\.\(bulkRemoteKeysByBranch\.get\(name\) \?\? \[\]\)\];/, "local A checks every remote A");
+  assert.match(links, /return local && bulkBranchSelectable\(local\) \? \[key, bulkBranchKey\(name\)\] : \[key\];/,
+    "remote A checks its local A, and only a row the batch can delete");
+  const toggle = slice(sidebar, "const toggleBulk = (key: string", "// `getBranches` answers the local branches", "a box's press");
+  assert.match(toggle, /for \(const link of bulkLinkedKeys\(key\)\)/, "one press answers the box and its partners");
+  assert.match(toggle, /if \(next\.has\(link\) === checked\) continue;/, "unchecking takes the partners back with it");
+
+  for (const [label, source] of [["leaving", sidebar.slice(sidebar.indexOf("const leaveBulkDelete"), sidebar.indexOf("const leaveBulkDelete") + 600)], ["the finished batch", bulkRun]]) {
+    assert.match(source, /setBulkBoth\(false\);/, `the coupling is stated per batch (${label})`);
+  }
+  const reset = slice(sidebar, "setFilter(\"\");", "treeSeedStampRef.current = null;", "the switch reset");
+  assert.match(reset, /setBulkBoth\(false\);/, "and a repository switch states it again");
+});
+
 test("the plan is the picked keys against the current answers", () => {
   const plan = slice(sidebar, "const bulkPlan = useMemo(() => {", "const leaveBulkDelete", "the plan");
   assert.match(plan, /if \(!bulkChecked\.has\(bulkBranchKey\(branch\.name\)\)\) continue;/,
@@ -260,7 +340,7 @@ test("the bottom status row carries the whole batch", () => {
   // per-command label cannot say.
   assert.match(bulkRun, /setBulkNotice\(\{ text: t\("git\.bulkDeleteRunning", \{ done: index \+ 1, total: items\.length \}\), tone: "info", ms: BULK_NOTICE_MS \}\);/,
     "the progress line follows every branch git answers");
-  assert.match(bulkRun, /setBulkNotice\(refused > 0\n\s*\? \{ text: t\("git\.bulkDeletePartial", \{ deleted, failed: refused \}\), tone: "info", ms: BULK_NOTICE_MS \}\n\s*: \{ text: t\("git\.bulkDeleteDone", \{ count: deleted \}\), tone: "success", ms: BULK_SUCCESS_STATUS_MS \}\);/,
+  assert.match(bulkRun, /setBulkNotice\(refused > 0\n\s*\? \{ text: t\("git\.bulkDeletePartial", \{ deleted, failed: refused \}\), tone: "info", ms: BULK_NOTICE_MS \}\n\s*: worktreesRemoved > 0\n\s*\? \{ text: t\("git\.bulkDeleteDoneWorktrees", \{ count: deleted, worktrees: worktreesRemoved \}\), tone: "success", ms: BULK_SUCCESS_STATUS_MS \}\n\s*: \{ text: t\("git\.bulkDeleteDone", \{ count: deleted \}\), tone: "success", ms: BULK_SUCCESS_STATUS_MS \}\);/,
     "and the summary says what was deleted and what git refused");
   // A clean count is the row's **success** news for six seconds (2026-12, by request): the
   // check ahead of "4 branches have been deleted.", not the dim summary line, not a banner.
@@ -293,8 +373,9 @@ test("the bottom status row carries the whole batch", () => {
 test("the batch is sequential, and one refresh for the whole batch", () => {
   assert.match(bulkRun, /for \(let index = 0; index < items\.length; index \+= 1\) \{/,
     "one git call at a time, so the status row names one branch at a time");
-  assert.match(bulkRun, /\} catch \(deleteError\) \{\n\s*refused \+= 1;/,
-    "git's refusal (not fully merged) is counted and the batch goes on: a run that died on the first unmerged branch would leave the rest picked with no explanation");
+  assert.match(bulkRun, /\} catch \(deleteError\) \{\n\s*refusal = `\$\{item\.label\}: \$\{gitSentence\(deleteError\)\}`;/,
+    "git's refusal (not fully merged) is kept for the count and the batch goes on: a run that died on the first unmerged branch would leave the rest picked with no explanation");
+  assert.match(bulkRun, /if \(refusal\) \{\n\s*refused \+= 1;/, "one refusal per row, counted once, even for a row that is a branch and a checkout");
   const loop = slice(bulkRun, "for (let index = 0;", "await gitCommand(at, \"refreshGitState\")", "the loop");
   assert.doesNotMatch(loop, /refreshAll\(\)/, "no re-read per branch: five deletes are one changed tree");
   assert.match(bulkRun, /await gitCommand\(at, "refreshGitState"\)\.catch\(\(\) => null\);\n\s*refreshAll\(\);\n\s*onChanged\(\);/,
@@ -305,7 +386,7 @@ test("the batch is sequential, and one refresh for the whole batch", () => {
   // A refusal is counted in the status row **and** named in the tree, in git's own words:
   // `Deleted 4 branches, 1 refused` without the sentence leaves the reader guessing which
   // pick survived and why a row is still on screen.
-  assert.match(bulkRun, /\} catch \(deleteError\) \{[\s\S]*setBulkRefusal\(`\$\{item\.label\}: \$\{deleteError instanceof Error \? deleteError\.message : String\(deleteError\)\}`\);/,
+  assert.match(bulkRun, /\} catch \(deleteError\) \{[\s\S]*setBulkRefusal\(refusal\);/,
     "the count says how many, the tree's line says why");
   // 4. The refusal itself is not a line in the tree (2026-12, by request): it rides the
   // panel's bottom status row, behind the warning triangle, for six seconds, then goes.
@@ -340,17 +421,23 @@ test("the words are written in all three languages, with the same holes", () => 
     "git.bulkDeleteNone",
     "git.bulkDeleteRunning",
     "git.bulkDeleteDone",
+    "git.bulkDeleteDoneWorktrees",
     "git.bulkDeletePartial",
     "git.bulkDeletePick",
+    "git.bulkDeletePickWorktree",
     "git.bulkDeleteSkipCurrent",
-    "git.bulkDeleteSkipWorktree",
+    "git.bulkDeleteSkipMainWorktree",
     "git.bulkDeletePicked",
     "git.bulkDeleteForce",
     "git.bulkDeleteForceTitle",
+    "git.bulkDeleteBoth",
+    "git.bulkDeleteBothTitle",
+    "git.bulkDeleteWorktreeDirty",
     "git.bulkDeleteCancel",
     "git.bulkDeleteExit",
     "git.branchDeleteRemote",
     "git.op.deleteRemoteBranch",
+    "git.op.removeWorktree",
   ];
   const holes = (value) => [...value.matchAll(/\{([\w.-]+)\}/g)].map((match) => match[1]).sort().join(",");
   for (const key of keys) {
@@ -363,6 +450,10 @@ test("the words are written in all three languages, with the same holes", () => 
   }
   assert.equal(holes(message("git.bulkDeleteRunning", "en")), "done,total", "the progress line counts");
   assert.equal(holes(message("git.bulkDeletePartial", "en")), "deleted,failed", "the summary counts both sides");
+  assert.equal(holes(message("git.bulkDeleteDoneWorktrees", "en")), "count,worktrees", "the clean summary counts the worktrees it removed too");
+  assert.equal(holes(message("git.bulkDeletePickWorktree", "en")), "folder,name", "the box's tip names the branch and the checkout");
+  assert.equal(holes(message("git.op.removeWorktree", "en")), "branch,folder", "the running line names the checkout it is removing");
+  assert.ok(message("git.bulkDeleteWorktreeDirty", "en").includes("Force"), "the dirty sentence points at the switch that answers it");
 });
 
 test("the box is a target on a finger, like the row's other presses", () => {
