@@ -666,7 +666,9 @@ export function BranchSidebar({
           field's trailing edge, and the two group toggles keep the column's right edge.
           The field is the row's flexible part (`min-width: 0`): dragged to the split's
           minimum the controls stay inside the column and nothing overlaps, and a long
-          placeholder is clipped by the field, not by a neighbour. */}
+          placeholder is clipped by the field, not by a neighbour. The three presses are one
+          block at that edge (`.git-search-row-actions`), so the whole rest of the row — to
+          the column's last press-clear pixel — is the field's width. */}
       <div className="git-panel-section-header is-search-row">
         <input
           className="git-search-input"
@@ -676,18 +678,20 @@ export function BranchSidebar({
           aria-label={t("git.searchBranches")}
           onChange={(event) => setFilter(event.target.value)}
         />
-        <GitIconButton
-          label={t("git.branchNew")}
-          onClick={() => setDialog({ kind: "create", from: (branches.data?.find((branch) => branch.isCurrent)?.name) ?? "HEAD" })}
-        >
-          <PlusIcon />
-        </GitIconButton>
-        <GitIconButton label={t("git.expandAll")} onClick={expandAll} disabled={localItems.length === 0}>
-          <ExpandIcon collapsed />
-        </GitIconButton>
-        <GitIconButton label={t("git.collapseAll")} onClick={allCollapsed} disabled={localItems.length === 0}>
-          <ExpandIcon />
-        </GitIconButton>
+        <div className="git-search-row-actions">
+          <GitIconButton
+            label={t("git.branchNew")}
+            onClick={() => setDialog({ kind: "create", from: (branches.data?.find((branch) => branch.isCurrent)?.name) ?? "HEAD" })}
+          >
+            <PlusIcon />
+          </GitIconButton>
+          <GitIconButton label={t("git.expandAll")} onClick={expandAll} disabled={localItems.length === 0}>
+            <ExpandIcon collapsed />
+          </GitIconButton>
+          <GitIconButton label={t("git.collapseAll")} onClick={allCollapsed} disabled={localItems.length === 0}>
+            <ExpandIcon />
+          </GitIconButton>
+        </div>
         {/* No "read again" here. The Git view's header owns the one button that
             fetches the remotes and re-reads; a copy per section is three buttons that
             the reader must each press to learn the same thing. */}

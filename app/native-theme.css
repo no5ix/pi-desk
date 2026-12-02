@@ -18015,6 +18015,30 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   top: var(--git-search-row-ride);
 }
 
+/* The row's presses are **one trailing block** (2026-12, by request). The field is the row's
+   flexible part, so everything in front of this box is the field's: at the split's minimum the
+   three plates and their gaps cost the field 84px, and the placeholder read "Searc". The block
+   keeps the presses at the column's edge, costs the row its 4px pair air (the toolbars' presses
+   sit at 2px, and these three are the same kind of independent glyph), and never grows — a plate
+   that grew would take the width the field is filtering with. The plates keep the panel's control
+   cap, so the thumb's 32px target the panel's other presses get is not traded away here. */
+.git-panel-section-header.is-search-row .git-search-row-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+/* The block sits as far right as the column allows. The section heads keep
+   `--git-side-column-edge` (14px) because the split handle is 12px wide and centred on the
+   column's `border-right`, so it reaches 6px into the column and a plate under it cannot be
+   pressed. The search row pays the reach and nothing more: 8px leaves 2px of plate clear of the
+   handle, and gives the field back the 6px the extra air bought it nothing (2026-12, by request).
+   The number is read off the panel's own token, so a wider reach moves this row with it. */
+.git-log-split .git-side-column .git-panel-section-header.is-search-row {
+  padding-right: calc(var(--git-side-column-edge) - 6px);
+}
+
 /* The branches head carries **no** rule under the search field (2026-12, by request). Every
    other head in the panel closes with the file header's `--hairline` in `--separator`, and
    this row wore one too; under the field's filled plate, with the tree's LOCAL / REMOTE rows
