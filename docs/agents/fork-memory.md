@@ -785,3 +785,63 @@ The older-history row: `lib/history-page-control.ts` (`planOlderAsk`, `createOld
 `canRenderOlderSentinel` gate), and in `hooks/useAgentSession.ts` the bounded
 `loadContext`, `contextPageIdRef`, `cachedHistoryFlags` and the eviction's paired
 `setHasEarlierMessages`.
+
+## Audited this round, deliberately not fixed (the next round starts here)
+
+Two read-only audits (the chat's retention policy, and the Git panel's hidden
+retention) ended in the same place: **the policies that exist are correct and
+bounded**, and what is left is a short list of wiring gaps and unbounded
+collections, each with a minimal fix. They are recorded here with the evidence,
+not implemented, because each one is a behaviour change to a view the reader
+uses and this round's budget went to the byte budgets above.
+
+1. **The page's memory-pressure release is never triggered.**
+   `announceContentPressure()` (`lib/content-retention.ts`) has no caller in the
+   browser, and `CONTENT_PRESSURE_EVENT` has no listener — the sampler in
+   `hooks/useAgentSession.ts` only *reports* `jsHeapBytes` on the lease renewal,
+   and the valve that reacts (`applyMemoryPressure`, `lib/server-memory.ts`) runs
+   in the server process and cannot touch the page heap. So the caches that
+   already answer to pressure never hear about it: ~4 MB of thinking plus every
+   open card's fetched text (the module's own figure: a dozen 2 MB logs = 24 MB)
+   stays for the tab's life. Fix: compare the sampled `jsHeapBytes` to a named
+   budget at the sample site, call `announceContentPressure()`, and have
+   `MessageView`'s deferred cards subscribe and `release()`.
+2. **The byte pass overwrites the fetch watermark the count pass wrote.**
+   `trimLoadedWindowByBytes` runs on the *count-trimmed* list, so its
+   `fetchedOldestEntryId` is the head after the count eviction, and
+   `setHistoryCursor(byBytes.oldestEntryId)` writes that newer value over the
+   correct one. When both passes evict in one run — exactly the image-heavy
+   sessions the byte budget exists for — the sentinel stays alive and every
+   "load earlier" re-asks the page the count pass just dropped. Fix: write the
+   cursor once per pass pair (keep the count pass's value; pass the pre-pass
+   `entryIds[0]` in as the watermark).
+3. **The eviction floors are counted in messages; the rendered window is in
+   grouped rows.** A turn's tool calls fold into one rendered node
+   (`components/ChatWindow.tsx`), so `floor = visibleCount + slack` in messages
+   can evict rows inside the rendered tail. Fix: report the message index of the
+   first rendered row as the floor input.
+4. **Two unbounded collections:** `lib/draft-store.ts`'s in-memory `drafts` Map
+   (the 50-key/20 000-char and 10-key/8 MB caps are the *persisted* copies only,
+   and each abandoned New Session composer leaves a key with its base64 images),
+   and `lib/tool-call-expansion.ts`'s `expandedToolCalls` Set (`clearExpandedToolCalls`
+   has no app caller). Fix: LRU both, with the bounds the persisted copies already use.
+5. **The view cache's bytes are JSON characters, not heap** (`JSON.stringify(...).length`
+   in `lib/session-view-cache.ts`): a CJK transcript costs ~2× the accounted size.
+   Same lesson as the three caches this round fixed — a JS string is UTF-16.
+6. **The Git panel's cost is not the hidden panel** (0 SSE, 0 watchers, 0 timers,
+   ≈9 painted log rows while hidden); it is one open **split** diff, which paints
+   every patch row (a 2 MiB patch is 20-40 k lines, ~7 nodes each). Cheapest fix in
+   the file: render `<DiffView>` only when `useGitActive()` is true while keeping
+   `patch`/`files` in state (`components/git/log/CommitDetail.tsx`) — a *render*
+   gate, never a state reset, and `useGitActive()` goes with the other hooks at the
+   top (the file's early-return rule, `components/git/hook-order.test.mjs`).
+   Second: virtualize the branch/tag tree (the only unbounded list,
+   `BranchSidebar.tsx`'s three `.map()`s, 98 rows ≈ 1.1-1.4 k nodes) preserving
+   `data-branch-row-key` measurement for reveal/centre. Third: cap retained commit
+   records at a page window (~800) while keeping `snapshot`/`hasMore` — matters only
+   on a repository where someone `Locate`s across 1 000 commits.
+7. **Stale Git state that survives a repository switch** (small, worth the symmetry):
+   `LogPanel`'s `commits/lanes/snapshot` keep the previous repository's 200-1 000
+   records until the view is shown and the new read lands; `CommitDetail` keeps the
+   last commit's `files`/`patch` (≤ 2 MiB) after `commit` goes null;
+   `GitPanel.fileFilter` and `serverProjects` are not in the `cwd` reset.
