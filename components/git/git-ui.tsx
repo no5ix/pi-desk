@@ -423,6 +423,17 @@ export function GitTrashIcon() {
   );
 }
 
+/** The check: the Git view's status row says a finished batch with it (2026-12, by request).
+ *  A check, not the turned arrow — the row's ladder is the arrow while git has the work, the
+ *  check the moment it answered, the triangle for the ref it would not delete. */
+export function GitSuccessIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <path d="M2.8 8.4l3.7 3.7 6.7-8" />
+    </svg>
+  );
+}
+
 /** The warning triangle, in the panel's own glyph box: the task card's failed row drew this
  *  shape first, and the Git view's status row leads a refusal with it (2026-12, by request).
  *  A triangle, not a bare exclamation — at this size a stem and a dot read as a mark of

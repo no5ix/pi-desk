@@ -258,19 +258,32 @@ test("the bottom status row carries the whole batch", () => {
 
   // 2. The count and the summary ride up to the panel's row: that is the news the
   // per-command label cannot say.
-  assert.match(bulkRun, /setBulkNotice\(t\("git\.bulkDeleteRunning", \{ done: index \+ 1, total: items\.length \}\)\);/,
+  assert.match(bulkRun, /setBulkNotice\(\{ text: t\("git\.bulkDeleteRunning", \{ done: index \+ 1, total: items\.length \}\), tone: "info", ms: BULK_NOTICE_MS \}\);/,
     "the progress line follows every branch git answers");
-  assert.match(bulkRun, /setBulkNotice\(refused > 0\n\s*\? t\("git\.bulkDeletePartial", \{ deleted, failed: refused \}\)\n\s*: t\("git\.bulkDeleteDone", \{ count: deleted \}\)\);/,
+  assert.match(bulkRun, /setBulkNotice\(refused > 0\n\s*\? \{ text: t\("git\.bulkDeletePartial", \{ deleted, failed: refused \}\), tone: "info", ms: BULK_NOTICE_MS \}\n\s*: \{ text: t\("git\.bulkDeleteDone", \{ count: deleted \}\), tone: "success", ms: BULK_SUCCESS_STATUS_MS \}\);/,
     "and the summary says what was deleted and what git refused");
+  // A clean count is the row's **success** news for six seconds (2026-12, by request): the
+  // check ahead of "4 branches have been deleted.", not the dim summary line, not a banner.
+  assert.match(sidebar, /const BULK_SUCCESS_STATUS_MS = 6_000;/, "six seconds");
+  assert.match(sidebar, /const timer = setTimeout\(\(\) => \{\n\s*setBulkNotice\(null\);\n\s*\}, bulkNotice\.ms\);/,
+    "every sentence carries its own length, and the tree keeps the timer");
+  const statusRow = slice(panel, '<div className="git-panel-status" role="status">', '{dialog?.kind === "blame"', "the status row");
+  assert.match(statusRow, /\{branchNotice \? <BranchStatusItem message=\{branchNotice\} \/> : null\}/,
+    "the row renders the tree's sentence in the tone the tree picked");
+  assert.match(panel, /if \(message\.tone === "success"\) \{\n\s*return \(\n\s*<span className="git-status-success">\n\s*<GitSuccessIcon \/>/,
+    "the success item is the check ahead of the count");
+  assert.match(gitUi, /export function GitSuccessIcon\(\) \{[\s\S]*?<path d="M2\.8 8\.4l3\.7 3\.7 6\.7-8" \/>/,
+    "the check is the panel's shared glyph");
+  assert.match(ruleBody(".git-status-success"), /color: var\(--success\);/, "in the success ink");
   assert.match(sidebar, /useEffect\(\(\) => \{\n\s*onStatusNotice\?\.\(bulkNotice\);\n\s*\}, \[bulkNotice, onStatusNotice\]\);/,
     "the tree hands the sentence to the panel, it paints no status row of its own");
 
   // 3. The panel renders it in the row that is already a live region.
   const status = slice(panel, '<div className="git-panel-status" role="status">', "{dialog?.kind === \"blame\"", "the status row");
-  assert.match(status, /\{branchNotice \? <span className="git-status-item git-status-dim">\{branchNotice\}<\/span> : null\}/,
-    "the batch's sentence is in the status row, announced as it changes");
+  assert.match(panel, /return <span className="git-status-item git-status-dim">\{message\.text\}<\/span>;/,
+    "the batch's dim news is still in the status row, announced as it changes");
   assert.match(panel, /onStatusNotice=\{setBranchNotice\}/, "fed by the branch tree");
-  assert.match(panel, /const \[branchNotice, setBranchNotice\] = useState<string \| null>\(null\);/, "kept in the panel's own state");
+  assert.match(panel, /const \[branchNotice, setBranchNotice\] = useState<GitStatusMessage \| null>\(null\);/, "kept in the panel's own state, tone and length and all");
 
   // A tree that goes away (the tab moved) takes its sentence with it.
   assert.match(sidebar, /useEffect\(\(\) => \(\) => \{\n\s*onStatusNotice\?\.\(null\);\n\s*onStatusWarning\?\.\(null\);\n\s*\}, \[onStatusNotice, onStatusWarning\]\);/,

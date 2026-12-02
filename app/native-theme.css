@@ -18007,6 +18007,17 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   color: var(--warning);
 }
 
+/* The same shape one step the other way (2026-12, by request): a batch git finished is said
+   with the check in the app's `--success` ink — the ink the file header's live dot already
+   uses — for six seconds, then the row is the repository's again. */
+.git-status-success {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--success);
+}
+
 /* The panel's foot carries the file header's live dot (`.file-viewer-live-status` +
    `.file-viewer-live-indicator`): the dot, its `--success` ink and its halo stay the
    header's rule, and only the **chrome** comes off. In the header the dot is a bordered

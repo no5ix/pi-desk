@@ -5,7 +5,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
 import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState } from "@/lib/git/types";
 import type { AiMergeRiskLevel } from "@/lib/ai-merge";
-import { BranchSidebar, type GitRefIdentity } from "./git/branch/BranchSidebar";
+import { BranchSidebar, type GitRefIdentity, type GitStatusMessage } from "./git/branch/BranchSidebar";
 import { LogPanel, type GitLocateRequest } from "./git/log/LogPanel";
 import type { BranchPanelTarget, GitBranchRevealRequest } from "./git/log/branch-panel-targets";
 import { CommitPanel } from "./git/commit/CommitPanel";
@@ -14,7 +14,7 @@ import { fetchGitRepos, gitCommand, GitOperationContext, GitPanelActiveContext, 
 import { describeGitOperation } from "@/lib/git/operation-labels";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
-import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitState, GitTabs, GitWarningIcon, type Anchored } from "./git/git-ui";
+import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitState, GitSuccessIcon, GitTabs, GitWarningIcon, type Anchored } from "./git/git-ui";
 import { withRunningMark } from "@/lib/git/running-label";
 import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 
@@ -470,7 +470,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    * so what comes up here is the part that label cannot say — how far the batch has come,
    * and what git refused.
    */
-  const [branchNotice, setBranchNotice] = useState<string | null>(null);
+  const [branchNotice, setBranchNotice] = useState<GitStatusMessage | null>(null);
   /** The branch tree's refusal: git's own sentence about the ref it would not delete, in the
    *  row's warning ink behind the triangle, for six seconds (2026-12, by request). Kept apart
    *  from the batch's summary because it is the part the reader acts on, and it is the
@@ -1088,7 +1088,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             <span className="git-status-item">{branchWarning}</span>
           </span>
         ) : null}
-        {branchNotice ? <span className="git-status-item git-status-dim">{branchNotice}</span> : null}
+        {branchNotice ? <BranchStatusItem message={branchNotice} /> : null}
       </div>
 
       {dialog?.kind === "blame" ? (
@@ -1106,6 +1106,24 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     </GitOperationContext.Provider>
     </GitPanelActiveContext.Provider>
   );
+}
+/** The branch tree's sentence in the panel's bottom status row (2026-12, by request).
+ *
+ *  The tone picks the shape, and the tone is the tree's to pick: a batch that finished cleanly
+ *  is the check and `4 branches have been deleted.` in the success ink, for six seconds; the
+ *  progress line and a batch that met a refusal are the row's dim news, beside the running
+ *  operation's own label. The words are the part that ellipsizes in a narrow side column, the
+ *  glyph the part that never shrinks. */
+function BranchStatusItem({ message }: { message: GitStatusMessage }) {
+  if (message.tone === "success") {
+    return (
+      <span className="git-status-success">
+        <GitSuccessIcon />
+        <span className="git-status-item">{message.text}</span>
+      </span>
+    );
+  }
+  return <span className="git-status-item git-status-dim">{message.text}</span>;
 }
 
 function identityOf(branch: BranchInfo): GitRefIdentity {

@@ -45,6 +45,22 @@ import {
  * row is the log's filter; the menu is where the branch operations live.
  */
 
+/** The tone the Git view's bottom status row says one of the tree's sentences in (2026-12,
+ *  by request). The row has its own ladder: the running operation is the accent, the batch's
+ *  counts are dim (`info`), what git **finished** is the check (`success`), and a ref git would
+ *  not delete is the triangle (`warning`, on its own channel). */
+export type GitStatusTone = "info" | "success";
+
+/** One sentence for the panel's bottom status row: the words, the tone that says what they
+ *  report, and how long the tree keeps them standing there. The tree owns the length because it
+ *  owns the press the sentence is about — a clean count is a six-second confirmation, a progress
+ *  line and a batch with refusals are the panel's longer news. */
+export interface GitStatusMessage {
+  text: string;
+  tone: GitStatusTone;
+  ms: number;
+}
+
 export interface GitRefIdentity {
   type: "local" | "remote" | "tag" | "detached";
   name: string;
@@ -115,10 +131,12 @@ interface Props {
    * Each branch of the batch names itself through the panel's operation host —
    * `Deleting the branch chore/x…` — so this channel carries only what that label
    * cannot say: how far the batch has come (`Deleting branches (2 of 5)`) and what it
-   * could not do (`Deleted 4 branches, 1 refused`). A press of one branch needs
+   * did and did not do. A clean count is said as a **success** — the check and
+   * `4 branches have been deleted.` for six seconds (2026-12, by request) — while a batch
+   * with refusals stays the row's dim news for longer. A press of one branch needs
    * neither, which is why the tree has no notice channel for single presses.
    */
-  onStatusNotice?: (notice: string | null) => void;
+  onStatusNotice?: (message: GitStatusMessage | null) => void;
   /**
    * The refusal's own channel to the panel's bottom status row (2026-12, by request).
    *
@@ -174,6 +192,11 @@ const DEFAULT_SECTION_COLLAPSED: Readonly<Record<string, boolean>> = { remote: t
  * summary is the heavier news, so it stays a little longer.
  */
 const BULK_NOTICE_MS = 8_000;
+
+/** A batch that finished cleanly is said in the panel's status row with the check for
+ *  **six** seconds (2026-12, by request): the count is the news, and a confirmation kept
+ *  longer than the reader's glance turns the foot of the view into a banner. */
+const BULK_SUCCESS_STATUS_MS = 6_000;
 
 /** A refusal's sentence lives in the panel's status row for six seconds (2026-12, by
  *  request): the reveal mark's measure for "a sentence about one press". It is shorter than
@@ -255,7 +278,7 @@ export function BranchSidebar({
   const [bulkRunning, setBulkRunning] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
   /** The tree's sentence in the panel's status row: progress, then the summary. */
-  const [bulkNotice, setBulkNotice] = useState<string | null>(null);
+  const [bulkNotice, setBulkNotice] = useState<GitStatusMessage | null>(null);
   /**
    * Force (2026-08, by request): delete a branch git's own guard refuses.
    *
@@ -605,7 +628,7 @@ export function BranchSidebar({
     if (bulkRunning || items.length === 0 || !at) return;
     setBulkRunning(true);
     setBulkProgress({ done: 0, total: items.length });
-    setBulkNotice(t("git.bulkDeleteRunning", { done: 0, total: items.length }));
+    setBulkNotice({ text: t("git.bulkDeleteRunning", { done: 0, total: items.length }), tone: "info", ms: BULK_NOTICE_MS });
     setBulkRefusal(null);
     let deleted = 0;
     let refused = 0;
@@ -625,7 +648,7 @@ export function BranchSidebar({
         operations.settle(operation);
       }
       setBulkProgress({ done: index + 1, total: items.length });
-      setBulkNotice(t("git.bulkDeleteRunning", { done: index + 1, total: items.length }));
+      setBulkNotice({ text: t("git.bulkDeleteRunning", { done: index + 1, total: items.length }), tone: "info", ms: BULK_NOTICE_MS });
     }
     await gitCommand(at, "refreshGitState").catch(() => null);
     refreshAll();
@@ -636,8 +659,8 @@ export function BranchSidebar({
     setBulkProgress(null);
     setBulkForce(false);
     setBulkNotice(refused > 0
-      ? t("git.bulkDeletePartial", { deleted, failed: refused })
-      : t("git.bulkDeleteDone", { count: deleted }));
+      ? { text: t("git.bulkDeletePartial", { deleted, failed: refused }), tone: "info", ms: BULK_NOTICE_MS }
+      : { text: t("git.bulkDeleteDone", { count: deleted }), tone: "success", ms: BULK_SUCCESS_STATUS_MS });
   };
 
   // The panel's status row is the panel's, so the tree hands the sentence up rather than
@@ -664,13 +687,15 @@ export function BranchSidebar({
   }, [bulkRefusal, onStatusWarning]);
 
   // The summary is a sentence about one press, not a banner to dismiss — the log's rule, and
-  // the reveal notice's timer. While the batch runs the progress line is not a summary, so
-  // the timer waits for the run to answer. The refusal has its own six-second timer above.
+  // the reveal notice's timer. **Every sentence carries its own length**: the progress line and
+  // a batch with refusals stay the panel's longer eight seconds, a clean count is said for six
+  // (2026-12, by request). While the batch runs the progress line is not a summary, so the
+  // timer waits for the run to answer. The refusal has its own six-second timer above.
   useEffect(() => {
     if (!bulkNotice || bulkRunning) return;
     const timer = setTimeout(() => {
       setBulkNotice(null);
-    }, BULK_NOTICE_MS);
+    }, bulkNotice.ms);
     return () => clearTimeout(timer);
   }, [bulkNotice, bulkRunning]);
 
