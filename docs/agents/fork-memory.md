@@ -307,6 +307,33 @@ rendered side is clamped by `MAX_NAVIGATED_LOADED_MESSAGES` in `ChatWindow` (bot
 where the window follows the loaded count and where a search jump sizes it), so
 the two halves cannot ratchet each other.
 
+**The window has a second axis: bytes.** A row count bounds rows, not payload, and the
+session files say the two are not proportional. Measured over 604 real session files
+(164,986 messages, 831 MB of payload), the newest-600 window is **1.5 MB** at the median,
+**4.7 MB** at p90 and **21 MB** at p99, and across the 72 files where the 600-row cap
+binds, a message costs 10.7 KB to 40.9 KB — 3.8×. What carries the bytes is base64:
+**59.7 %** of all message bytes on disk are image blocks (median 113 KB, max 4.56 MB
+each), and the three sessions whose 600-row window is over 20 MB are 92–98 % images,
+while text is intrinsically bounded — the biggest single toolResult of text on the
+machine is 105 KB and no message on disk is over 500 KB of it. A 588-message session of
+screenshots therefore sits **under** the row cap and puts 23 MB of base64 in React
+state, in the DOM, and through every re-render: the row count cannot see it at all.
+
+`trimLoadedWindowByBytes` is the same sliding window measured in payload, with the same
+floors — never below the rendered window plus `LOADED_WINDOW_SLACK`, eviction stops in
+front of a protected row, the cursor stays the fetch watermark — over
+`LOADED_WINDOW_MAX_BYTES` (6 MB: the count cap's own p90 with room, chosen because a 5 MB
+budget reproduces today's window on 66 of the 72 cap-binding files and a 20 MB budget
+would fire on 3 of 604) and `LOADED_WINDOW_NAVIGATED_MAX_BYTES` (12 MB) while a
+navigation is in flight, so the rows a search jump loaded are not evicted on arrival and
+the jump does not become a fetch loop. Estimates come from `createPayloadEstimator`, a
+`WeakMap` keyed by message identity — 599 of a window's rows are stable objects, so
+re-measuring the window on every streamed event is 600 map lookups (measured 0.015 ms per
+event) — and the walk is capped at `PAYLOAD_ESTIMATE_NODE_BUDGET` nodes, because a
+streamed tool argument grows and walking it whole per event is quadratic in the message.
+When the row floor binds, the trim says so (`over: true`) rather than emptying the page
+the reader is looking at.
+
 **Collapsed content.** A card's fetched payload — a reasoning block, the full
 output behind "view full output", the text behind a payload cut — is a thing the
 page can refetch. Collapsing the card hands it back once it is over
@@ -358,13 +385,34 @@ Artifacts page — "a frame per row is a whole document to parse, lay out and pa
 and shipped images instead. In the transcript the frame *is* the feature, so the answer
 is where the reader is standing.
 
-- `hooks/useNearViewport.ts` answers "in the band around the viewport" (1200 px above
-  and below). It starts closed — open on the first paint is the eager cost the hook
-  exists to remove, and the observer reports the initial position the moment it is
-  attached — and it answers with the band, not the viewport, so the frame is built
-  before the reader's scrollbar reaches it and is given back once the reader is many
-  screens away. It is per card, decided by the browser: no registry, no timer, and
-  nothing that could close a frame belonging to another conversation.
+- `hooks/useNearViewport.ts` answers "in the band around the viewport" (**800 px** above
+  and below). It starts closed — open on the first paint is the eager cost the hook exists
+  to remove, and the observer reports the initial position the moment it is attached — and
+  it answers with the band, not the viewport, so the frame is built before the reader's
+  scrollbar reaches it and is given back once the reader is many screens away. It is per
+  card, decided by the browser: no registry, no timer, and nothing that could close a
+  frame belonging to another conversation.
+- **The width is measured, in `e2e/near-viewport-band.mjs`** (30 cards of 420 px, a 900 px
+  viewport, a 20 ms/step fling and a 90 ms/step drag, real sandboxed iframe documents, the
+  hook itself under test): frames mounted at rest top/middle/end were 3/5/3 at 400 px,
+  4/6/4 at 600 px, 4/6/4 at 800 px and 5/8/5 at 1200 px, peaking at 5, 6, 7 and 9 of 30.
+  Readiness — the frame built by the time the card entered the viewport — was 27/30 at
+  every width on the fling, and 18/24 only at 400 px on the drag. No width produced an
+  animation-frame gap over 32 ms. So readiness is flat from 600 px up while the cost grows
+  with the width, and at ~4 MB per opaque-origin frame the 1200 px band was holding ~12 MB
+  of renderer for previews two screens away. 800 px and not 600 px for the one thing a
+  stable-height fixture cannot measure: real rows grow after they paint (a code block
+  highlights, an image decodes, a tool card expands), so a card can arrive with less
+  warning than a fixture's box gives.
+- **The answer belongs to an element, not to the hook.** `useNearViewport` keeps
+  `{ element, near }` as one piece of state: a *new* node the ref is handed starts at
+  `near: false`, and a stale observer report for a node the hook no longer holds is
+  dropped. The old shape (`near` as its own state) let a message row that re-keyed onto a
+  new element — a tool card that became a result, a list reorder — inherit the previous
+  element's answer, and with the start value false the page showed an empty preview box
+  for a card that was never observed. `ref(null)` (an unmount) clears the held element and
+  keeps the answer, so re-attaching the same node keeps its frame. Pinned by
+  `hooks/useNearViewport.test.mjs`.
 - **The band needs a `root`, and this is the part that was wrong first.** A scroller
   clips: an element 1000 px above the chat is clipped to nothing, and a `rootMargin`
   around the *window* cannot reach it. Measured, a window-rooted 1200 px band mounted
@@ -413,6 +461,75 @@ is where the reader is standing.
   as inequalities. A fixed placeholder height would stop the growth and cut pages the
   reader is reading, which is the worse trade.
 
+## A document outlives the widget that showed it: Monaco models, and the directory cache
+
+**The model is the document, and the document is the tab.** A Monaco model is created
+with `monaco.editor.createModel(value, language, uri)` and lands in a **global** registry;
+`editor.dispose()` disposes only a model the editor made for itself (`_ownsModel`, set when
+`create()` is given `value`/`language` and not a model, cleared when a model is handed in),
+so a document model a widget swapped in is a model nobody ever takes back. Measured on
+this branch before the fix: 32 documents opened and closed left **34 models**, 32 tabs open
+left **66**, and the count did not move when every tab was closed. Each one is a parsed
+text buffer, its tokenization, its undo stack and its view-model, for a document the reader
+closed an hour ago.
+
+`lib/editor/model-registry.ts` owns them, keyed by the **document** and not by its path:
+`documentKey ?? filePath`, the tab id the shell passes, because a temp tab and a
+browser-picked tab have no path and keying them by `Uri.file("")` gave every pathless tab
+one shared model. The rules:
+
+- **an editor holds a reference, it does not own the model.** `acquireEditorModel` on
+  attach, `releaseEditorModel` on the widget's teardown and on a document switch. A model
+  at `refs > 0` is never disposed, so two editors on one document are refcounted, and a
+  close that arrives while an editor is live marks the entry `closed` and defers the
+  disposal to that editor's release.
+- **the tab list is what closes a document.** `AppShell` calls
+  `closeEditorDocumentsNotIn(new Set(fileTabs.map(t => t.id)))` on the tab record, because
+  the close paths are many (close, close-others, close-to-right, close-a-group, a workspace
+  reset, a temp tab becoming a file) and a close added to each of them is a close that one
+  day will not be there.
+- **inactive models are bounded, by LRU, and parking keeps the words.**
+  `MAX_INACTIVE_MODELS = 24`: past that, the least-recently-*shown* model at `refs === 0` is
+  disposed and parked as `{ text, language }`. The reader keeps the buffer and the language
+  of every tab and pays the tokenize again; what is lost is the parked document's **undo
+  history**, which is the trade the bound buys and the probe says out loud. The LRU clock is
+  a monotonic counter, not `Date.now()` — a fast tab switch happens inside one millisecond
+  and a clock that ties evicts the document that was just shown.
+- **the editor is born on its temporary model, on purpose.** Handing the registry's model
+  to `monaco.editor.create({ model })` looks strictly better (no copy of the file made and
+  thrown away in the first paint) and it **breaks the document's chosen indentation**:
+  a model created outside an editor is born from the model service's shared configuration,
+  the service re-applies its detection default to it, and `lib/editor/settings/apply.ts`
+  replies to that only when a settings *layer* decides the file's indentation — a document
+  menu's claim is not a layer, so nothing writes the choice back. Measured by
+  `e2e/editor-document.mjs`: a file whose menu chose "Spaces: 4" indented with **2**. The
+  temporary model is Monaco's to dispose (`_postDetachModelCleanup`), so it was never the
+  leak; the probe asserts the split: no document model disposed by a widget's teardown,
+  every temporary disposed by Monaco, none left on the page.
+
+**The directory listing cache has a bound of the same shape.** `lib/file-listing-cache.ts`
+was a `Map` with a TTL and nothing else: entries past their expiry stayed in the map, and
+an unbounded walk of a large tree was an unbounded cache. It is now a TTL **and** an LRU
+with `MAX_CACHED_DIRECTORIES = 300` — listings in this repository measure ~11.2 KB parsed
+on average, so the bound is a ~3.3 MB ceiling and not a guess — with a 1 s expired sweep,
+`touch()` on a read and on a publish, and `stats().{expired, evicted}` so the number is
+reportable. Eviction is **not** invalidation: the revision/generation counters that carry a
+tree's freshness are untouched by a trim, in-flight requests all answer (an evicted entry
+does not cancel its read), a forced refresh still forces, and the prefetch concurrency limit
+is unchanged. `lib/file-listing-cache.test.mjs` pins the capacity, the LRU order, the
+expired sweep, the in-flight case, and that a long exploration leaves the size flat.
+
+**What was measured and deliberately not changed: the Git panel.** Its keep-mounted views
+were read end to end. The default panel (log list, changed files, branch tree, one commit
+diff) is **hundreds of KB**, not tens of megabytes: the commit log is virtualised and paints
+**0 rows** while hidden, and the retained data is the commit records (~1-5 KB each), the
+branch/tag rows (1-3 KB), the changed-file rows (2-4 KB) and the last open diff's DOM
+(~3-10 KB per line, the largest single item). The wins available there are a virtualised
+branch/tag tree, a cap on retained commit records, and not rendering a hidden commit diff's
+lines while keeping its patch string — each one a feature-shaped change to a view the
+reader uses, for a few megabytes on the biggest repositories. This branch leaves them
+alone; the numbers are here so the next person does not re-measure them.
+
 ## Measuring the page: what was ruled out, with numbers
 
 `node e2e/workspace-memory.mjs` drives the browsing workflow — open four of the
@@ -437,7 +554,7 @@ quietly regrows any of these is the regression to watch for.
 | "Subscriptions pile up" | listeners 954 → 1114 across cycles; 1031-1172 after each collect | stable; the pre-collect excess is garbage DOM, not live handlers |
 | "Streaming updates grow the page" | `node scripts/memory-bench.mjs --wire --calls 120`: wire 131.8 → 50.9 MB, page state 99.5 → 33.3 MB, 280 window rows handed back | Phases 5-8 are on this branch; the live path is not the remaining cost |
 | "The Artifacts page keeps its thumbnails" | opened and scrolled: 81.4 MB / 8346 nodes, **33.0 MB / 3486** after a collect | transient |
-| "Monaco models accumulate" | one editor host, one document, replaced per file; `model.dispose()` when the last reference goes; the `globalThis` editor registry is a per-module Set with a per-editor stop function | clean; nothing to change |
+| "Monaco models accumulate" | the row used to read "clean; nothing to change" — it was measured on the *editor* count and the settings registry, and it was wrong about the models: 32 documents opened and closed left **34 models** in Monaco's registry, 32 tabs open left **66**, and all of them were still there after every tab was closed (`node e2e/editor-model-lifecycle.mjs --open=32 --cycle=8 --measure-only`). The fix is `lib/editor/model-registry.ts`; the same probe after it reads **0** models after the marathon, **25** with 32 tabs open and one on screen (1 active, 24 inactive, 8 parked) and **0** once every document is closed, and the page's heap at the all-closed step 20.52 → 18.19 MB | real: the leak was the per-document models, and a document model is now a counted, bounded thing (see below) |
 | "Closed terminals keep their scrollback" | 0 `.xterm` in this workflow; the server's pruner trims a live shell's scrollback | not reached here; xterm's 8000-line buffer per `components/TerminalPanel.tsx` is the thing to measure if terminals become the report |
 
 ## Files
@@ -486,3 +603,20 @@ fences, `e2e/memory-fixture.mjs` writes that session), `e2e/preview-frame-lifecy
 `components/MermaidBlock.tsx`, `lib/html-preview.ts`,
 `components/StreamingPreviewFrame.tsx`, `components/MarkdownBody.tsx`,
 `components/ArtifactCard.tsx`.
+
+The document-model rule: `lib/editor/model-registry.ts` (the refcount, the close, the LRU
+park, `editorModelStats`), `components/CodeEditor.tsx` (acquire on attach, release on
+teardown and on a document switch, the temporary model it is born on),
+`components/AppShell.tsx` (`closeEditorDocumentsNotIn` on the tab record).
+Tests: `lib/editor/model-registry.test.mjs` (refcount, close-under-a-live-editor, the LRU
+bound and the park, the tab-list sweep), `e2e/editor-model-lifecycle.mjs` (real Monaco:
+one model per document, no temporary left behind, the buffer and the undo stack across a
+switch, the exact model a close disposes, the bound at 32 tabs, `--measure-only` for a
+baseline run). The directory cache: `lib/file-listing-cache.ts`
+(`MAX_CACHED_DIRECTORIES`, `PRUNE_INTERVAL_MS`, `touch`, `stats`, `size`) with
+`lib/file-listing-cache.test.mjs`. The payload budget: `lib/chat-lazy-load.ts`
+(`LOADED_WINDOW_MAX_BYTES`, `LOADED_WINDOW_NAVIGATED_MAX_BYTES`,
+`PAYLOAD_ESTIMATE_NODE_BUDGET`, `estimateMessageBytes`, `createPayloadEstimator`,
+`loadedWindowByteCap`, `trimLoadedWindowByBytes`), wired in `hooks/useAgentSession.ts`
+(the trim runs the row cap, then the byte budget, on the same floors).
+`e2e/near-viewport-band.mjs` is the band-width sweep the 800 px is taken from.

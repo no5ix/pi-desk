@@ -95,6 +95,20 @@ test("the loaded window is bounded by the navigation cap, on both sides", () => 
   assert.match(trim, /setHasEarlierMessages/, "the sentinel follows the server, not the cap");
 });
 
+test("the loaded window is bounded in bytes as well as rows, on the same floors", () => {
+  // A row count bounds rows, not payload: a 588-message session of screenshots is under
+  // the 600-row cap and holds 23 MB of base64 in React state. The byte budget is the same
+  // sliding window, so it must be applied to the window the row policy left, with the same
+  // protected rows, and its own eviction must move the same cursor.
+  const trim = block(reducer, "trimLoadedWindowByBytes(", "loaded window byte trim");
+  assert.match(trim, /nextMessages, nextEntryIds/, "the byte pass runs on the rows the row pass kept, not on the stale list");
+  assert.match(trim, /keepEntryIds: keepIds/, "a navigation's protected rows are protected from the byte budget too");
+  assert.match(trim, /loadedWindowByteCap\(navigated\)/, "a navigation in flight gets the wider budget, or the jump is evicted on arrival");
+  assert.match(trim, /setHistoryCursor\(byBytes\.oldestEntryId\)/,
+    "a byte eviction moves the fetch watermark, or paging re-requests the page it evicted");
+  assert.match(reducer, /createPayloadEstimator\(\)/, "the estimator is created once per hook, so a stable window is map lookups");
+});
+
 // ── Phase 7: deltas are reconstructed, and a restart clears the baselines
 
 test("delta frames are reconstructed, and a restart drops the baselines", () => {

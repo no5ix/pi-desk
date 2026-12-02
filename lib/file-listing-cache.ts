@@ -17,6 +17,12 @@
  *  - **A prefetch is a courtesy.** Prefetched children fill the same cache at a
  *    bounded concurrency, and a folder the reader opens mid-prefetch joins the
  *    request already running rather than starting a second one.
+ *  - **The window is not the bound.** An expired entry is only ever replaced by a fresh
+ *    answer for the *same* directory, so a TTL on its own never gives a folder's listing
+ *    back: the Map grows with every distinct directory the tab has ever listed, which is
+ *    the tree of every project opened during a day. `MAX_CACHED_DIRECTORIES` is the
+ *    bound; the listings whose window closed go first, and the least recently needed
+ *    listing after them.
  *
  * A fourth rule, added the hard way: **an answer is only valid for the world it
  * was read from.** A listing is a photograph of a directory, and the disk does not
@@ -50,8 +56,32 @@
  */
 export const LISTING_TTL_MS = 15_000;
 
+/** How often the whole cache is swept for expired listings (the bound is enforced on every publish). */
+const PRUNE_INTERVAL_MS = 1_000;
+
 /** How many prefetched directories are in flight at once (the browser's own budget is smaller than the list). */
 export const PREFETCH_CONCURRENCY = 3;
+
+/**
+ * How many directory listings one tab keeps.
+ *
+ * The TTL is not a bound. An expired entry is only ever replaced by a fresh answer for
+ * the *same* directory, so the entries a reader walks past on the way to a folder — the
+ * tree of every project opened during a day, every folder expanded once — never get
+ * replaced and never get dropped: the Map grows with the number of distinct directories
+ * the page has ever listed. A long session in a large monorepo is thousands of
+ * directories, each one an array of entry objects holding every name in the folder.
+ *
+ * 300 directories is the tree a reader can have expanded at once, many times over, and
+ * the arithmetic is measured rather than guessed: a directory listing in this repo is
+ * **11.2 KB** of parsed entries on average across ten real folders (the biggest of them,
+ * `lib/`, is 58 KB and 840 entries), so the bound is a ceiling of about **3.3 MB** on
+ * what the tree's cache can hold, against 11 MB for a day that walked a thousand
+ * directories. The cost of the bound is one extra request for a folder the reader has not
+ * looked at for a long while — the warm server answer is 12–26 ms — and the cost of no
+ * bound is a page that grows all day.
+ */
+export const MAX_CACHED_DIRECTORIES = 300;
 
 interface Inflight<T> {
   promise: Promise<T[]>;
@@ -77,6 +107,19 @@ export interface DirectoryCacheStats {
   staleRejected: number;
   /** Keys invalidated, counted per key (one write in a folder is several keys). */
   invalidations: number;
+  /** Entries dropped because their window closed. */
+  expired: number;
+  /** Entries dropped to keep the cache inside its bound. */
+  evicted: number;
+}
+
+export interface DirectoryCacheSize {
+  /** Listings held, fresh and expired alike. */
+  cached: number;
+  /** Requests running. */
+  inflight: number;
+  /** The bound the cache is keeping. */
+  max: number;
 }
 
 export interface DirectoryCache {
@@ -108,6 +151,8 @@ export interface DirectoryCache {
   clear(): void;
   /** What the cache saved, for the checks and the debug panel. */
   stats(): DirectoryCacheStats;
+  /** How much it holds, for the checks and the debug panel. */
+  size(): DirectoryCacheSize;
   resetStats(): void;
 }
 
@@ -127,7 +172,7 @@ export function ancestorDirectories(dirPath: string): string[] {
 /** Every key one directory is named under: the hidden switch is part of the key. */
 const keysOf = (dirPath: string) => [keyFor(dirPath, false), keyFor(dirPath, true)];
 
-export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCache {
+export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS, maxEntries = MAX_CACHED_DIRECTORIES): DirectoryCache {
   const cache = new Map<string, Cached<unknown>>();
   const inflight = new Map<string, Inflight<unknown>>();
   /** Per-key invalidation revision. A fetch may only publish at the revision it read at. */
@@ -140,8 +185,61 @@ export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCa
   let prefetched = 0;
   let staleRejected = 0;
   let invalidations = 0;
+  let expired = 0;
+  let evicted = 0;
+  let lastPruneAt = 0;
 
   const revisionOf = (key: string) => epoch + (revisions.get(key) ?? 0);
+
+  /**
+   * Move a listing to the back of the Map.
+   *
+   * A Map iterates in insertion order, so re-inserting on a read makes the front the
+   * listing this tab has needed least recently. That is the order the bound evicts in:
+   * the folder the reader is standing in, the folder they just clicked and the folders a
+   * prefetch filled moments ago are the last to go.
+   */
+  const touch = (key: string, value: Cached<unknown>) => {
+    cache.delete(key);
+    cache.set(key, value);
+  };
+
+  const isExpired = (value: Cached<unknown>) => value.expiresAt <= Date.now();
+
+  /**
+   * Drop the listings whose window closed, then trim the least recently used to the bound.
+   *
+   * Expired entries are the cheap ones to lose — a fresh answer is one request away — so
+   * they go first and the bound only bites a cache full of live listings. The expired
+   * sweep is periodic: it walks the cache, and it runs on the way out of a request that
+   * already cost a network round trip.
+   *
+   * The capacity trim is **not** periodic. `cache.size <= maxEntries` is an invariant, so
+   * it is enforced at every publish: a reader who expands a hundred folders in a second is
+   * a hundred publishes, and a sweep that waited a second would let the cache reach a
+   * hundred entries on the way (measured, and the reason this sentence is in the file).
+   *
+   * Eviction is not invalidation: it does not move a revision. A request in flight for a
+   * directory whose listing was evicted mid-flight still publishes its answer, because the
+   * world it read is still the world the page is looking at.
+   */
+  const prune = (force = false) => {
+    const now = Date.now();
+    if (force || now - lastPruneAt >= PRUNE_INTERVAL_MS) {
+      lastPruneAt = now;
+      for (const [key, value] of cache) {
+        if (!isExpired(value)) continue;
+        cache.delete(key);
+        expired += 1;
+      }
+    }
+    while (cache.size > maxEntries) {
+      const oldest = cache.keys().next();
+      if (oldest.done) break;
+      cache.delete(oldest.value);
+      evicted += 1;
+    }
+  };
 
   /** Retire a key: its cached answer, and every answer on its way to it. */
   const retire = (dirPath: string) => {
@@ -175,7 +273,15 @@ export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCa
       const cached = cache.get(key) as Cached<T> | undefined;
       if (!force && cached && cached.expiresAt > Date.now()) {
         hits += 1;
+        // A read is a reason to keep the listing: the bound evicts the folder nobody asked for.
+        touch(key, cached);
         return Promise.resolve(cached.entries);
+      }
+      if (cached) {
+        // Its window closed. Saying so here is the cheap prune: the entry is in hand, and
+        // a directory the reader keeps visiting is re-read, not swept in a bulk pass.
+        cache.delete(key);
+        expired += 1;
       }
       const running = inflight.get(key) as Inflight<T> | undefined;
       if (running && !force) {
@@ -206,6 +312,8 @@ export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCa
         // Only an answer from the current world gets published.
         if (revisionOf(key) === revision) {
           cache.set(key, { entries, expiresAt: Date.now() + (opts.ttlMs ?? defaultTtlMs) });
+          // The cache grows here and only here, so this is where its bound is kept.
+          prune();
         } else {
           staleRejected += 1;
         }
@@ -226,8 +334,14 @@ export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCa
     peek<T>(dirPath: string, showHidden: boolean): T[] | null {
       const key = keyFor(dirPath, showHidden);
       const cached = cache.get(key) as Cached<T> | undefined;
-      if (!cached || cached.expiresAt <= Date.now()) return null;
+      if (!cached) return null;
+      if (cached.expiresAt <= Date.now()) {
+        cache.delete(key);
+        expired += 1;
+        return null;
+      }
       hits += 1;
+      touch(key, cached);
       return cached.entries;
     },
 
@@ -271,7 +385,11 @@ export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCa
     },
 
     stats() {
-      return { hits, fetches, inflightJoins, prefetched, staleRejected, invalidations };
+      return { hits, fetches, inflightJoins, prefetched, staleRejected, invalidations, expired, evicted };
+    },
+
+    size() {
+      return { cached: cache.size, inflight: inflight.size, max: maxEntries };
     },
 
     resetStats() {
@@ -281,6 +399,8 @@ export function createDirectoryCache(defaultTtlMs = LISTING_TTL_MS): DirectoryCa
       prefetched = 0;
       staleRejected = 0;
       invalidations = 0;
+      expired = 0;
+      evicted = 0;
     },
   };
 }
@@ -292,7 +412,8 @@ export const directoryCache: DirectoryCache = createDirectoryCache();
  * A debug affordance. The tree's requests are invisible in the network panel's
  * noise, so the cache keeps its own tally and puts it where a probe and the Debug
  * panel can read it: `__piFileListingCache.stats()` answers the fetches, the cache
- * hits, the joined requests and the prefetched directories.
+ * hits, the joined requests, the prefetched directories and the entries the bound gave
+ * back, and `__piFileListingCache.size()` answers what it holds against the bound.
  */
 if (typeof window !== "undefined") {
   (window as unknown as { __piFileListingCache?: DirectoryCache }).__piFileListingCache = directoryCache;

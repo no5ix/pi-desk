@@ -48,6 +48,10 @@ import {
   registerMonacoEditor,
   syncMonacoWithEditorSettings,
 } from "@/lib/editor/settings/apply";
+import {
+  acquireEditorModel,
+  releaseEditorModel,
+} from "@/lib/editor/model-registry";
 import { markdownChordOverrides, subscribeKeybindings } from "@/lib/editor/settings/keybindings";
 
 /** How long a revealed line keeps its flash, matching the source view's own flash. */
@@ -281,19 +285,6 @@ async function listMenuLanguages(monaco: MonacoModule): Promise<EditorLanguageIn
     .map(([id, label]) => ({ id, label }))
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
   return languageCatalog;
-}
-
-/**
- * The model's URI: the document's identity, which for a file is its path and for a
- * buffer is whatever the shell calls it.
- *
- * The path cannot be the only key: a temp file and a file the browser picked have no
- * path, and keying both by `Uri.file("")` handed one document to every tab that had
- * none — typing in `Untitled-2` rewrote `Untitled-1`. `inmemory://` is the scheme
- * Monaco's standalone models use, and the key goes in as one escaped segment.
- */
-function modelUri(monaco: MonacoModule, key: string) {
-  return monaco.Uri.parse(`inmemory://pi-desk.editor/${encodeURIComponent(key)}`);
 }
 
 /**
@@ -877,6 +868,22 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       const doneCreate = perf.start("editor.create", { language, lines: value.split("\n").length });
       const settingsFile = readEditorSettings();
       const options = editorOptionsOf(settingsFile, { languageId: language, fileName: filePath });
+      // The document's model is attached by the document effect on the tick after
+      // creation, exactly as it was before the registry existed, and the reason to keep
+      // that ordering is measured, not stylistic. A model the editor is **born with** is
+      // one `createModel()` built; a model the editor builds for itself is built from the
+      // construction options it is being handed, and that is the configuration the app's
+      // indentation layers key to. Born on a registry model, `e2e/editor-document.mjs`
+      // fails: a file whose document menu chose "Spaces: 4" indents with **2** — the model
+      // service re-applies its own detection default to a model it watched appear outside
+      // an editor, and `apply.ts`'s reply to that is gated on a settings *layer* decision,
+      // not on the document menu's claim, so nothing writes the 4 back.
+      //
+      // The temporary model therefore stays. Monaco owns it (`_ownsModel` is true for a
+      // model `create()` made) and disposes it on the swap in `_postDetachModelCleanup`, so
+      // it was never a leak. What leaked, and what the registry now owns, is the document
+      // model: `createModel()` registers it globally and `editor.dispose()` deliberately
+      // leaves a model it does not own alone.
       const editor = monaco.editor.create(hostRef.current, {
         ...options,
         value,
@@ -1035,6 +1042,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       viewStateSubscriptionsRef.current = [];
       editorRef.current?.dispose();
       editorRef.current = null;
+      // The document outlives the widget: the panel unmounts this viewer when the tab
+      // changes, and the tab's words, its caret and its undo stack are the reason the
+      // model is keyed by the document and not by the editor. Releasing is the registry's
+      // cue that nobody is showing it, and the only cue that may ever park it.
+      if (modelFileRef.current) releaseEditorModel(modelFileRef.current);
       modelFileRef.current = null;
     };
     // The editor is created once; file and option changes are applied below.
@@ -1091,17 +1103,25 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     if (!editor || !monaco || !ready) return;
     let frame = 0;
     if (modelFileRef.current !== documentId) {
+      const previous = modelFileRef.current;
       // The document this widget was showing is going away: its position goes to the
       // store, and the widget that shows it next takes the position back.
-      if (modelFileRef.current) saveEditorViewState(modelFileRef.current, editor.saveViewState());
+      if (previous) saveEditorViewState(previous, editor.saveViewState());
       modelFileRef.current = documentId;
       // A new document: the previous one's last report says nothing about this one.
       reportedRef.current = null;
-      const uri = modelUri(monaco, documentId);
-      const model = monaco.editor.getModel(uri)
-        ?? monaco.editor.createModel(value, language, uri);
+      // The document's model, from the registry: a model this page already made for it
+      // comes back with its text, its undo stack, its language and its indentation
+      // exactly as the reader left them, and a document nobody has shown yet takes the
+      // bytes the parent is holding.
+      const model = acquireEditorModel(monaco, documentId, { value, language });
       editor.setModel(model);
       modelRef.current = model;
+      // The document left behind stops being this widget's problem the moment the new
+      // one is on screen: its model stays alive (the tab is open, and its words and
+      // undo history are what the next viewer of that tab needs), and it becomes the
+      // registry's least-recently-shown candidate from here.
+      if (previous) releaseEditorModel(previous);
       // The model was built from, or swapped to, the bytes the parent is showing: the
       // same fact the value effect records when it writes one, so a later render of
       // the same source is known to be a snapshot of what is already here.

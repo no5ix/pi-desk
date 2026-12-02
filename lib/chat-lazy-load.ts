@@ -64,7 +64,8 @@ export function loadedWindowCap(
   return Math.min(Math.max(floor, windowed), Math.max(floor, navigated));
 }
 
-/** What one pass of the retention policy left behind. */
+/**
+ * What one pass of the retention policy left behind. */
 export interface LoadedWindow<T> {
   messages: T[];
   entryIds: string[];
@@ -124,6 +125,185 @@ export function trimLoadedWindow<T>(
   kept.splice(0, evict);
   keptIds.splice(0, evict);
   return { messages: kept, entryIds: keptIds, evicted: evict, oldestEntryId: fetchedOldestEntryId };
+}
+
+// ------------------------------------------------------------------ the payload budget
+//
+// The count cap is not the whole rule, and the session files say so. Measured over 604
+// real session files (164,986 messages, 831 MB of payload): the newest-600-messages window
+// is 1.5 MB at the median, 4.7 MB at p90 and 21 MB at p99, and the newest-2400 window a
+// search jump can load reaches 23 MB. Across the sessions where the count cap binds, the
+// bytes per message spread from 10.7 KB to 40.9 KB — 3.8× — so "600 rows" is not a fixed
+// amount of anything.
+//
+// What carries the bytes is not the tool output the cap was feared for. Of every message
+// on disk, 59.7 % of the payload is base64 image blocks (median 113 KB, max 4.56 MB each);
+// text is 18.6 %, thinking 11.7 %, tool calls 10.0 %. Text is intrinsically bounded — the
+// biggest single toolResult of text on this machine is 105 KB, and no message on disk is
+// over 500 KB of text — while the three sessions whose 600-row window is over 20 MB are
+// 92–98 % images. A screenshot pasted into a prompt, or read off the screen by a tool, is
+// the megabyte-per-message case, and it is exactly what the row count cannot see: a
+// 588-message session of screenshots sits **under** the 600 cap and puts 23 MB of base64
+// in React state, in the DOM, and through every re-render.
+
+/**
+ * The payload one loaded window may hold, in estimated bytes.
+ *
+ * 6 MB is the count cap's own p90 with room, so ordinary sessions never feel it: the count
+ * cap binds on 72 of the 604 files, and a 5 MB byte budget reproduces today's window on 66
+ * of those 72 (8 MB on 68) while clipping the image-heavy tail the rows say nothing about.
+ * A 20 MB budget would be a rule that never fires — 3 files in 604 exceed it.
+ */
+export const LOADED_WINDOW_MAX_BYTES = 6 * 1024 * 1024;
+
+/**
+ * The payload an explicit navigation may load: twice the steady budget.
+ *
+ * A search jump asks for the rows that contain the row the reader clicked, up to
+ * `MAX_NAVIGATED_LOADED_MESSAGES` of them, and it is a deliberate act whose rows come back
+ * from the session file. Measured, the newest-2400 window is 4.1 MB at the median and 11 MB
+ * at p90, so a budget that did not rise for a navigation would evict the rows the jump
+ * loaded and turn the search into a fetch loop.
+ */
+export const LOADED_WINDOW_NAVIGATED_MAX_BYTES = 12 * 1024 * 1024;
+
+/**
+ * How far the payload estimator walks a value, in nodes.
+ *
+ * A bound, not a guess: the estimator runs as messages arrive, and a streamed tool call's
+ * `input` grows while it streams. Walking the whole structure of a five-megabyte argument
+ * object on every event is quadratic in the message and shows up as a UI that stutters
+ * while a big write runs. Strings are counted whole in one node — the bytes the page holds
+ * are the strings — and a structure deeper than the budget is counted to the budget: it
+ * under-counts the rare deep object and never blocks a frame.
+ */
+export const PAYLOAD_ESTIMATE_NODE_BUDGET = 400;
+
+interface WalkBudget {
+  nodes: number;
+}
+
+function walkValue(value: unknown, budget: WalkBudget): number {
+  if (value === null || value === undefined) return 8;
+  if (typeof value === "string") return value.length;
+  if (typeof value === "number" || typeof value === "boolean") return 8;
+  if (budget.nodes <= 0) return 0;
+  budget.nodes -= 1;
+  if (Array.isArray(value)) {
+    let total = 0;
+    for (const item of value) total += walkValue(item, budget);
+    return total;
+  }
+  if (typeof value === "object") {
+    let total = 0;
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      total += key.length + walkValue(item, budget);
+    }
+    return total;
+  }
+  return 8;
+}
+
+/**
+ * A message's payload, estimated by walking the shapes the app renders.
+ *
+ * An image counts its base64 whole, because that string is what the page holds: the row
+ * renders it as the image's data, and the string lives in the message object for as long
+ * as the row is loaded. A deep tool argument counts to the node budget, and the difference
+ * is noise next to a screenshot.
+ */
+export function estimateMessageBytes(message: unknown): number {
+  return walkValue(message, { nodes: PAYLOAD_ESTIMATE_NODE_BUDGET });
+}
+
+/**
+ * A payload estimator that never walks a message twice.
+ *
+ * The window is re-measured whenever the row list changes, which is every streamed event,
+ * while 599 of its rows are objects that have not moved. Keyed by object identity, the
+ * estimate is paid once per message version and the whole window is a walk of map lookups.
+ */
+export function createPayloadEstimator(): (message: unknown) => number {
+  const cache = new WeakMap<object, number>();
+  return (message) => {
+    if (message === null || typeof message !== "object") return estimateMessageBytes(message);
+    const known = cache.get(message);
+    if (known !== undefined) return known;
+    const bytes = estimateMessageBytes(message);
+    cache.set(message, bytes);
+    return bytes;
+  };
+}
+
+/**
+ * The byte budget for the window the page is rendering.
+ *
+ * `navigated` raises it while an explicit navigation is in flight, for the same reason
+ * `loadedWindowCap` raises the row cap: the rows the reader jumped to must survive the
+ * jump.
+ */
+export function loadedWindowByteCap(
+  navigated = false,
+  max = LOADED_WINDOW_MAX_BYTES,
+  navigatedMax = LOADED_WINDOW_NAVIGATED_MAX_BYTES,
+): number {
+  return navigated ? navigatedMax : max;
+}
+
+/**
+ * The payload half of the retention policy: the same sliding window, bounded in bytes.
+ *
+ * Eviction is from the head, exactly as `trimLoadedWindow` evicts, so the rows the reader
+ * stands on, the rows they are reading and the streaming tail are never touched. Three
+ * floors stop the byte budget becoming a way to evict what is on screen:
+ *
+ *  - the row floor: never fewer than `visibleCount + LOADED_WINDOW_SLACK` rows, so a page
+ *    of a hundred 100 KB screenshots still shows the page the reader is looking at;
+ *  - the protected rows: an anchor the viewport is attached to, a search target, are the
+ *    eviction's stop line, as they are for the count policy;
+ *  - the fetch watermark: the cursor is the oldest row this page asked the server for, so a
+ *    byte eviction cannot make "load earlier" re-ask a page it already has.
+ *
+ * A row that leaves is not lost: the session file is the store, and the sentinel keeps
+ * offering the page.
+ */
+export function trimLoadedWindowByBytes<T>(
+  messages: readonly T[],
+  entryIds: readonly string[],
+  bytesOf: (message: T) => number,
+  options: {
+    visibleCount: number;
+    bytes?: number;
+    keepEntryIds?: Iterable<string>;
+    slack?: number;
+  },
+): LoadedWindow<T> & { bytes: number; over: boolean } {
+  const cap = options.bytes ?? LOADED_WINDOW_MAX_BYTES;
+  const slack = options.slack ?? LOADED_WINDOW_SLACK;
+  const kept = [...messages];
+  const keptIds = [...entryIds];
+  const fetchedOldestEntryId = entryIds.length ? entryIds[0] : null;
+  const bytes = kept.map(bytesOf);
+  let total = bytes.reduce((sum, value) => sum + value, 0);
+  if (total <= cap) return { messages: kept, entryIds: keptIds, evicted: 0, oldestEntryId: fetchedOldestEntryId, bytes: total, over: false };
+
+  // The floor is the rendered window plus the slack, in rows: the byte budget may never
+  // empty the page the reader is looking at, however heavy those rows are.
+  const floor = Math.max(0, Math.max(0, options.visibleCount) + slack);
+  const rowLimit = Math.max(0, kept.length - floor);
+  const keep = options.keepEntryIds ? new Set(options.keepEntryIds) : null;
+  let evict = 0;
+  while (total > cap && evict < rowLimit) {
+    // A protected row is the stop line: the eviction that would take it is the eviction
+    // that pulls a navigation out from under the reader.
+    if (keep && keptIds[evict] && keep.has(keptIds[evict])) break;
+    total -= bytes[evict];
+    evict += 1;
+  }
+  if (evict <= 0) return { messages: kept, entryIds: keptIds, evicted: 0, oldestEntryId: fetchedOldestEntryId, bytes: total, over: total > cap };
+  kept.splice(0, evict);
+  keptIds.splice(0, evict);
+  return { messages: kept, entryIds: keptIds, evicted: evict, oldestEntryId: fetchedOldestEntryId, bytes: total, over: total > cap };
 }
 
 /**
