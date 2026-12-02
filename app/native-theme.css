@@ -18904,7 +18904,11 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   flex: 0 1 auto;
   flex-direction: column;
   min-height: 0;
-  border-left: 1px solid var(--separator, var(--border));
+  /* The column divider between a commit's message and its files is the same line as the
+     `Commits` head's bottom rule: `--hairline` in `--separator`. It was a literal `1px`, so on a
+     retina screen the head above closed at one device pixel while the vertical seam beside it drew
+     two — the two edges of one box read as two weights of rule (2026-12, by request). */
+  border-left: var(--hairline) solid var(--separator, var(--border));
 }
 
 .git-commit-files-header {
