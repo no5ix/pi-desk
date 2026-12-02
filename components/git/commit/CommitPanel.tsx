@@ -18,6 +18,8 @@ import {
   GitState,
   GitTabs,
   GitTextInput,
+  GitTrashIcon,
+  GitUnshelveIcon,
   formatCommitTime,
   formatFullTime,
   statusLetter,
@@ -738,22 +740,21 @@ function IdeaShelfTab({
                 <span title={formatFullTime(entry.date)}>{formatCommitTime(entry.date)}</span>
                 <span className="git-shelf-files">{t("git.fileCount", { count: entry.files.length })}</span>
               </span>
-              <button
-                type="button"
-                className="git-inline-button"
+              <GitIconButton
+                label={t("git.unshelve")}
                 disabled={Boolean(busy)}
                 onClick={() => void act("ideaUnshelveChanges", { name: entry.name, drop: false })}
               >
-                {t("git.unshelve")}
-              </button>
-              <button
-                type="button"
-                className="git-inline-button is-danger"
+                <GitUnshelveIcon />
+              </GitIconButton>
+              <GitIconButton
+                label={t("git.deleteShelf")}
+                danger
                 disabled={Boolean(busy)}
                 onClick={() => void act("deleteIdeaShelf", { name: entry.name })}
               >
-                {t("git.deleteShelf")}
-              </button>
+                <GitTrashIcon />
+              </GitIconButton>
             </div>
             <div className="git-shelf-files-list">
               {entry.files.map((filePath) => (

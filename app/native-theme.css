@@ -17786,6 +17786,21 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   cursor: default;
 }
 
+/* A destructive press carries no word: the task card's Stop all set the rule — a text
+   button in a row of glyphs is the widest control in the row. The colour is the ink, so
+   the glyph reads as the bin it is, and the hover plate leans to `--danger` (the same
+   14% mix the text buttons' `is-danger` plate wears) so the press stays one control, not
+   a red box. Disabled keeps the dim ink above: the colour of a press that cannot answer
+   only shouts. */
+.git-icon-button.is-danger {
+  color: var(--danger);
+}
+
+.git-icon-button.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-hover));
+  color: var(--danger);
+}
+
 /* Ink, never a plate: the panel's one fetch button sits beside a repository picker that
    wears no box, so its square plate — at rest, under the pointer, on the press — was the
    only filled thing in the head of the row. No plate in any state; the affordance is the
@@ -19480,13 +19495,24 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   align-items: stretch;
   gap: 0;
   border-bottom: 1px solid var(--border);
+  /* The row's rule runs to the column's border. The shelf list reserves a scrollbar
+     gutter (`--git-list-gutter`) and every row is sized to its content box, so the line
+     under a shelve, and the one above its Unshelve and Delete presses, stopped 8px short
+     of the panel's right border and left a bare channel at the end of it — the same break
+     `.git-tree-section-header` and `.git-change-group-header` name. The box grows by the
+     gutter and the negative margin pulls the margin box back to the list's width, so
+     nothing overflows the list's `overflow-x: hidden` and nothing is clipped at the
+     padding edge; the head and the file list below pad the same 8px extra, so only the
+     paint (the rule, and the head's hover plate) grows, never a row's content. */
+  width: calc(100% + var(--git-list-gutter, 8px));
+  margin-right: calc(var(--git-list-gutter, 8px) * -1);
 }
 
 .git-shelf-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 8px;
+  padding: 5px calc(8px + var(--git-list-gutter, 8px)) 5px 8px;
   cursor: pointer;
 }
 
@@ -19518,7 +19544,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 .git-shelf-files-list {
-  padding: 0 8px 6px 26px;
+  padding: 0 calc(8px + var(--git-list-gutter, 8px)) 6px 26px;
 }
 
 /* ── states, dialogs, blame, compare ─────────────────────────────── */

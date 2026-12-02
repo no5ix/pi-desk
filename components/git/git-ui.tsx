@@ -398,6 +398,31 @@ export function GitRefreshIcon() {
   );
 }
 
+/** Unshelve: the work lifted out of the shelf it was put away in. The box is the
+ *  shelf icon's box, open at the top, and the arrow is the work leaving it — so the
+ *  Shelf and Idea Shelf rows read as one pair: the same box, one glyph going in
+ *  (`GitShelfIcon`) and one coming out. */
+export function GitUnshelveIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <path d="M2.6 7.4v5.4h10.8V7.4" />
+      <path d="M8 10.6V3.4M5.4 5.9 8 3.3l2.6 2.6" />
+    </svg>
+  );
+}
+
+/** Delete: the bin. The Git view's one destructive glyph, so a shelf, a stash or a
+ *  branch that is thrown away wears the same shape and the same `--danger` ink. */
+export function GitTrashIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <path d="M3.1 4.4h9.8M6.3 3.1h3.4" />
+      <path d="M4.3 4.4l.7 8.4h6l.7-8.4" />
+      <path d="M6.7 6.7v3.9M9.3 6.7v3.9" />
+    </svg>
+  );
+}
+
 /** Loading, empty and failure in words, announced the way the app's other
  *  panels announce them (the existing Git view's rule). */
 export function GitState({
@@ -544,6 +569,7 @@ export function GitIconButton({
   disabled,
   active,
   plain,
+  danger,
   children,
   title,
 }: {
@@ -553,13 +579,16 @@ export function GitIconButton({
   active?: boolean;
   /** Ink, never a plate: no background at rest, under the pointer, or on the press. */
   plain?: boolean;
+  /** The ink of what the press destroys. The word never carries it: a destructive press
+   *  in a row of glyphs is a glyph in the destructive colour, as the task card's Stop is. */
+  danger?: boolean;
   children: ReactNode;
   title?: string;
 }) {
   return (
     <button
       type="button"
-      className={`git-icon-button${active ? " is-active" : ""}${plain ? " is-plain" : ""}`}
+      className={`git-icon-button${active ? " is-active" : ""}${plain ? " is-plain" : ""}${danger ? " is-danger" : ""}`}
       title={title ?? label}
       aria-label={label}
       aria-pressed={active}
