@@ -18,6 +18,10 @@
 //  - `diff` — a minus row above a plus row: the lines a change took out and put in.
 //  - `edit` — the pencil: the buffer is typed in.
 //
+// The set also carries the header's **Save** chip mark (the disk): the same 24-unit box,
+// the same stroke, so the chip at the row's leading edge is drawn by the same hand as the
+// tabs beside it.
+//
 // Drawn on the row's 24-unit box with round caps, the same stroke language as the
 // mention, the wrap and the outline glyphs beside them in the header's cluster.
 
@@ -39,6 +43,12 @@ export const PREVIEW_PUPIL = { cx: 12, cy: 12, r: 3 } as const;
 export const DIFF_ROWS = ["M8 6h8", "M8 14h8", "M12 10v8"];
 /** The pencil. */
 export const EDIT_PENCIL = ["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"];
+/** The disk: write the buffer to the file. */
+export const SAVE_DISK = [
+  "M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z",
+  "M17 21v-8H7v8",
+  "M7 3v5h8",
+];
 
 export type FileViewModeGlyph = "source" | "preview" | "diff" | "edit";
 
@@ -82,4 +92,25 @@ function Glyph({ size = 14, strokeWidth = 1.75, className, style, mode }: GlyphP
 /** The glyph of one display mode, for the tab that picks it. */
 export function FileViewModeIcon({ mode, ...props }: GlyphProps & { mode: FileViewModeGlyph }) {
   return <Glyph mode={mode} {...props} />;
+}
+
+/** The disk, for the file header's Save chip. */
+export function FileSaveIcon({ size = 14, strokeWidth = 1.75, className, style }: GlyphProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      {SAVE_DISK.map((d) => <path key={d} d={d} />)}
+    </svg>
+  );
 }

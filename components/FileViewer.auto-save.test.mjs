@@ -131,10 +131,16 @@ test("the app's auto save switch gates the machine's own writes, and is read at 
     "the row follows the switch, so a flip repaints the control with no remount");
   assert.match(viewer, /effectiveDisplayMode === "edit" && \(untitled \|\| !autoSaveOn\) \?/,
     "the saver is shown for a file with a path exactly when the machine is off");
-  assert.match(viewer, /onClick=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/,
-    "and it is routed by the document, not by which writer prop happens to be set");
-  assert.match(viewer, /\{t\(untitled \? \(saveLabelKey \?\? "files.saveAs"\) : "files.save"\)\}/,
-    "and a file with a path is offered a Save, not a Save As");
+  assert.match(viewer, /effectiveDisplayMode === "edit" && !untitled && !autoSaveOn \?/,
+    "the chip is offered to a file with a path exactly when the machine is off");
+  assert.match(viewer, /className="file-viewer-icon-button file-viewer-save-button"[\s\S]*?onClick=\{\(\) => void saveDraft\(\)\}[\s\S]*?aria-label=\{t\("files\.save"\)\}/,
+    "the chip presses the machine, and its accessible name is Save");
+  assert.match(viewer, /<FileSaveIcon \/>/,
+    "the chip is an icon on the row's square-chip family, with the word kept unpainted");
+  assert.match(viewer, /onClick=\{\(\) => void \(onWriteDocument \? saveDraft\(\) : saveUntitled\(\)\)\}/,
+    "and the scratch control is routed by the document, not by which writer prop happens to be set");
+  assert.match(viewer, /\{t\(saveLabelKey \?\? "files\.saveAs"\)\}/,
+    "a scratch buffer's control says Save As; a file with a path never wears that word");
   assert.match(viewer, /saveDraft\(\{ overwrite: true \}\)/, "the conflict row's Overwrite is untouched by the switch");
   assert.match(viewer, /onClick=\{reloadDraft\}/);
 });

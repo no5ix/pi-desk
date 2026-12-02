@@ -114,7 +114,7 @@ try {
     "a scratch buffer's write picks a place, and says so");
   assert.equal((await saverLabel("handle"))?.trim(), "Save",
     "a file the browser gave a handle for writes that file; the row does not call it a copy");
-  assert.equal(await panel("file").locator(".file-editor-status .file-viewer-mode-button").count(), 0,
+  assert.equal(await panel("file").locator(".file-editor-status .file-viewer-mode-button, .file-viewer-save-button").count(), 0,
     "a file with a path offers no saver: it saves itself");
 
   // ── 2. the gesture, on the buffer with no name ─────────────────────────────
@@ -176,9 +176,11 @@ try {
   // saves a second after the typing stops, so there is no Save button to press" — and
   // the switch turned that rhythm off, so a file with a path and unsaved words needs
   // the door in front of the reader, named for what the press does.
-  const saver = panel("file").locator(".file-editor-status .file-viewer-mode-button").first();
-  assert.equal((await saver.textContent())?.trim(), "Save",
-    "the row offers a file with a path a saver once the machine is off, and calls it Save, not Save As");
+  // The door is an icon at the row's leading edge, before the Markdown commands: this
+  // header is the row's icon family, and the word is the chip's name, not its paint.
+  const saver = panel("file").locator(".file-viewer-save-button").first();
+  assert.equal((await saver.getAttribute("aria-label"))?.trim(), "Save",
+    "the row offers a file with a path a saver once the machine is off, named Save, not Save As");
   await saver.click();
   await page.waitForTimeout(500);
   const afterClick = await writes();
@@ -195,7 +197,7 @@ try {
   // notice would leave the next ten minutes of typing unsaved.
   await page.evaluate(() => window.__setAutoSave(true));
   await page.waitForTimeout(400);
-  assert.equal(await panel("file").locator(".file-editor-status .file-viewer-mode-button").count(), 0,
+  assert.equal(await panel("file").locator(".file-editor-status .file-viewer-mode-button, .file-viewer-save-button").count(), 0,
     "the row is silent again: a file that saves itself has no saver to offer");
   await focusEditor("file");
   await page.keyboard.press("End");

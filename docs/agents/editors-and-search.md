@@ -433,10 +433,24 @@ files and never others, and why a probe whose fraction was .2 did not reproduce 
   tab keeps its unsaved dot — the dot is the mark the row never duplicating — and the
   scratch buffer the shell can write where it lies keeps its temp file, which is how an
   untitled buffer survives a restart. The header row answers the switch too: its Save
-  button was taken from a file with a path *because* the machine wrote a second after
-  the typing stopped, so with the switch off the row shows it again, labelled `Save`
-  (never `Save As` for a file that has a name), routed by what the document is — the
-  editor's own Cmd+S routing, not which writer prop happens to be set.
+  control was taken from a file with a path *because* the machine wrote a second after
+  the typing stopped, so with the switch off the row carries it again — an icon (the
+  disk, `FileSaveIcon`) at the row's leading edge, **before** the Markdown commands, on
+  the row's one square-chip family (`.file-viewer-icon-button`), the word kept as
+  tooltip and accessible name and painted nowhere (`.file-viewer-mode-label`). A scratch
+  buffer keeps its words (`Save As…`), because the gesture it offers opens a panel; a
+  file with a path never wears that word.
+- **Command-S is scoped by focus, never by a capture listener on `window`.** Monaco owns
+  the chord inside its own buffer (`pi.editor.save`, chord from the Keyboard Shortcuts
+  record) and its command calls the viewer's `onSave`; the viewer's own document listener
+  answers the same key when the press is aimed at it — the event's target inside that
+  viewer's `.file-viewer-shell`, or the focus that viewer holds — because the panel keeps
+  every open file's viewer mounted, and the window capture listener this replaced saved
+  every open file at once and asked the OS panel for every scratch buffer in the strip.
+  A press Monaco consumes never reaches the viewer; when both answer, the machine
+  serializes the write and the buffer's clean version makes the second a no-op. With the
+  app's auto save off, this gesture plus the row's chip is the whole way to save, so it
+  answers on the toolbar, the preview and the row, not only on the caret.
 
 - The machine is **one per document identity**, and its memo deps are the seam. It owns
   the buffer, the revision count, the write in flight and the disk's version, and a

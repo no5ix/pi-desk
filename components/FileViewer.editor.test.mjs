@@ -48,10 +48,10 @@ await test("the editor is mounted over the file, and its buffer is the source of
   // that same handle, with no panel. `saveDraft()` alone is the Save that answered
   // nothing on a new file: it declines a buffer the machine may not save, in silence.
   assert.match(viewer, /onSave=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/);
-  assert.match(viewer, /onClick=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/,
-    "the row's own Save button answers the same gesture the editor answers, by the same route: a scratch buffer asks the shell for a place, and anything the disk can reach is written by the machine — routing it by which writer prop happens to exist would send a file with a path to the Save As panel");
-  assert.match(viewer, /\{t\(untitled \? \(saveLabelKey \?\? "files.saveAs"\) : "files.save"\)\}/,
-    "and the word on it is what the press does: Save for a file that has a name");
+  assert.match(viewer, /onClick=\{\(\) => void \(onWriteDocument \? saveDraft\(\) : saveUntitled\(\)\)\}/,
+    "the row's own Save control answers the same gesture the editor answers, by the same route: a scratch buffer with no place of its own asks the shell for one, and a scratch document the shell can write where it lies (the browser's picked file, with its handle) is written by the machine — routing it by which writer prop happens to exist would send a file with a path to the Save As panel");
+  assert.match(viewer, /\{t\(saveLabelKey \?\? "files\.saveAs"\)\}/,
+    "and the word on it is what the press does: a scratch buffer picks a place, so it says Save As");
 });
 
 await test("the save is a PUT to the file API, against the disk time the file was read at", () => {

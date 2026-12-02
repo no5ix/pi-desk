@@ -57,7 +57,7 @@ import { DiffView } from "./DiffView";
 import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
-import { FileViewModeIcon, type FileViewModeGlyph } from "./FileViewModeIcons";
+import { FileSaveIcon, FileViewModeIcon, type FileViewModeGlyph } from "./FileViewModeIcons";
 import { useI18n } from "@/hooks/useI18n";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { getDesktopPlatform } from "@/lib/desktop-window";
@@ -1931,30 +1931,43 @@ function TextFileViewer({
   }, [dirty, setDraftAndDirty]);
 
   /**
-   * Cmd/Ctrl+S, for the part of the viewer that is not the editor.
+   * Cmd/Ctrl+S, for the whole of the viewer.
    *
    * This used to be a `keydown` listener on `window`, in **capture**, in every viewer
    * the panel keeps mounted. Every mounted document answered the key: Ctrl+S in one
    * file saved every open file, and asked the OS panel for every scratch buffer in
-   * the strip — and with the editor's own binding added, a press inside a buffer was
-   * answered twice. One gesture has one owner:
+   * the strip. One gesture has one owner, and the owner is picked by **where the key is
+   * aimed**:
    *
    *  - the editor owns it while the caret is in a buffer. Monaco's binding is scoped
    *    to the focused editor, and `onSave` routes it by what the document is
-   *    (`untitled ? saveUntitled() : saveDraft()`);
-   *  - this handler owns it when the keypress is inside **this** viewer and not
-   *    inside an editor — the read view, the toolbar, the status row. It is attached
-   *    to the viewer's own row, so a viewer mounted in a hidden column, and a viewer
-   *    in the other column, are not asked.
+   *    (`untitled ? saveUntitled() : saveDraft()`); a press Monaco consumes is consumed
+   *    and never runs this handler;
+   *  - this handler owns it when the press is aimed at **this** viewer: the event's
+   *    target inside its `.file-viewer-shell`, or the focus this viewer holds — the
+   *    toolbar, the read view, the status row, and the editor of a webview that hands
+   *    the event to the document. A viewer mounted in a hidden column, and a viewer in
+   *    the other column, are not asked: the listener sits on the document and the gate
+   *    is focus, never capture.
    *
-   * A keypress that arrives through an editor is left to the editor, which has
-   * already answered it.
+   * When both answer the same press, the machine serializes the write and the buffer's
+   * clean version makes the second press a no-op, so the doubling stays silent. The
+   * widening is the point: with the app's auto save switched off, the row's Save chip
+   * and this gesture are the only ways to write the buffer, and a Command-S that landed
+   * on the toolbar, the preview, or an editor whose event never reached a handler used
+   * to answer nothing at all.
    */
   const saveFromGesture = useCallback((event: KeyboardEvent) => {
     if (displayModeRef.current !== "edit") return;
     if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
+    const row = viewerRowRef.current;
+    if (!row) return;
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest(".monaco-editor")) return;
+    const focused = document.activeElement;
+    const aimedHere =
+      (target?.closest(".file-viewer-shell") ?? null) === row ||
+      (focused != null && row.contains(focused));
+    if (!aimedHere) return;
     event.preventDefault();
     event.stopPropagation();
     // A document the shell can write where it lies (a file with a path, the browser's
@@ -1971,10 +1984,10 @@ function TextFileViewer({
 
   const viewerRowRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    const row = viewerRowRef.current;
-    if (!row) return;
-    row.addEventListener("keydown", saveFromGesture);
-    return () => row.removeEventListener("keydown", saveFromGesture);
+    // The listener is on the document, the answer is scoped by focus (above): the panel
+    // keeps open files' viewers mounted, and only the viewer the key is aimed at speaks.
+    document.addEventListener("keydown", saveFromGesture);
+    return () => document.removeEventListener("keydown", saveFromGesture);
   }, [saveFromGesture]);
 
   // The editor saves itself, one second after the typing stops. A Save button in a
@@ -2835,6 +2848,26 @@ function TextFileViewer({
             are news to nobody in the header of the file they are already looking at.
             What the truncated name cannot show — the full path — is on its tooltip. */}
         <div className="file-viewer-controls">
+          {/* The file's **Save chip**, at the row's leading edge, before the Markdown
+              commands. It exists only while the reader has the app's auto save switched
+              off (Settings › Editor › General): there the buffer changes and stays
+              changed until a hand writes it, so the row carries the writing. With auto
+              save on, nothing needs pressing and no control is drawn. One icon on the
+              row's square-chip family, the word kept as its tooltip and accessible name;
+              it presses the same route as Command-S. */}
+          {effectiveDisplayMode === "edit" && !untitled && !autoSaveOn ? (
+            <button
+              type="button"
+              className="file-viewer-icon-button file-viewer-save-button"
+              onClick={() => void saveDraft()}
+              title={t("files.save")}
+              aria-label={t("files.save")}
+            >
+              <FileSaveIcon />
+              {/* No word painted: the button's `aria-label` and `title` carry it, the way
+                  the row's other icon chips are named. */}
+            </button>
+          ) : null}
           {/* The Markdown commands, in one icon-only button, at the row's leading
               edge and away from the view's cluster, for as long as this header belongs
               to a Markdown buffer the editor owns. It used to be a strip of fifteen
@@ -2867,20 +2900,22 @@ function TextFileViewer({
                   {t("files.saveFailed", { message: saveMessage ?? "" })}
                 </span>
               ) : null}
-              <button
-                type="button"
-                className="file-viewer-mode-button"
-                // The same routing the editor's own Cmd+S uses (line 3122), by what the
-                // document *is*: a scratch buffer with no writer asks the shell for a
-                // place, and anything the disk can reach — a file with a path, the
-                // browser's picked file with its handle — is written by the machine,
-                // which owns the version rule and the refusals. Routing by
-                // `onWriteDocument` alone would send a path-backed file to the Save As
-                // panel, writing a copy of a file that has a name.
-                onClick={() => void (untitled && !onWriteDocument ? saveUntitled() : saveDraft())}
-              >
-                {t(untitled ? (saveLabelKey ?? "files.saveAs") : "files.save")}
-              </button>
+              {untitled ? (
+                <button
+                  type="button"
+                  className="file-viewer-mode-button"
+                  // The scratch buffer's own words: it has no name, so the gesture that
+                  // writes it asks the shell for a place and the label has to say so (a
+                  // control labelled Save that opens a Save As panel teaches the reader
+                  // not to press it). A scratch document the shell can already write — the
+                  // file the browser picked, with its handle — goes to the machine, which
+                  // owns the version rule and the refusals. A file with a path has its own
+                  // chip at the row's head, and Command-S answers for every one of them.
+                  onClick={() => void (onWriteDocument ? saveDraft() : saveUntitled())}
+                >
+                  {t(saveLabelKey ?? "files.saveAs")}
+                </button>
+              ) : null}
             </span>
           ) : effectiveDisplayMode === "edit" && (externalChange || saveState === "conflict" || saveState === "error") ? (
             <span
