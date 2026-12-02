@@ -716,23 +716,28 @@ export function LogPanel({
    * tree is where a branch is *read*. One row per ref, named as the chip names it, is the
    * list the user asked for — `Locate A on Branches Panel`, `Locate B on Branches Panel`,
    * `Locate C on Branches Panel` — and a commit with no ref on it adds nothing.
+   *
+   * They are the menu's **first** rows (2026-12, by request): the gesture that opened this
+   * menu was a press on a row carrying the ref, and reading that ref is why the menu was
+   * opened. The clipboard pair, the mutations and the branch-from-commit row follow behind.
    */
   const locateOnBranchesItems = (commit: CommitNode): GitMenuItem[] => {
     if (!onLocateBranchRef) return [];
     const targets = branchPanelTargets(commit.refs);
     if (!targets.length) return [];
     return [
-      { id: "sep-locate-ref", label: "", separator: true },
       ...targets.map((target) => ({
         id: `locate-ref-${target.section}-${target.name}`,
         label: t("git.locateOnBranches", { name: target.label }),
         title: t("git.locateOnBranchesTitle", { name: target.label }),
         onSelect: () => onLocateBranchRef(target),
       })),
+      { id: "sep-locate-ref", label: "", separator: true },
     ];
   };
 
   const commitMenu = (commit: CommitNode): GitMenuItem[] => [
+    ...locateOnBranchesItems(commit),
     {
       id: "copy-hash",
       label: t("git.copyHash"),
@@ -796,7 +801,6 @@ export function LogPanel({
       label: t("git.branchFromCommit"),
       onSelect: () => void navigator.clipboard?.writeText(commit.shortHash).catch(() => {}),
     },
-    ...locateOnBranchesItems(commit),
   ];
 
   /** A row's press, the pointer and the keyboard alike. The same row pressed again is a

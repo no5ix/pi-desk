@@ -247,8 +247,15 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    * The log names the ref, the branches tree owns its folds, its sections and its scroll,
    * so the panel is the wire in this direction too. The row gets the same one-second
    * `Locate` flash, because the news is the same: this is the ref the press pointed at, and
-   * the tree keeps no mark once the reader has seen it. On the phone the pages are tabs, so
-   * the press is also the request to look at the tree.
+   * the tree keeps no mark once the reader has seen it.
+   *
+   * The tree is put **on screen first**, on every layout: the press is a request to look at
+   * the tree, and on the wide split the Commit tab is the page that hides it (the tree's pane
+   * is `hidden`, not unmounted), while on the phone the pages are tabs. The tree centres the
+   * row by measuring it against the box it scrolls in, so a reveal taken over a hidden pane
+   * measures a zero-height box and lands nowhere. The two states go in one batch, so the
+   * pane is visible for the tree's own centre effect. (2026-12, by request: from the Commit
+   * tab the press moved the state and the tree scrolled an invisible box.)
    */
   const [branchRevealRequest, setBranchRevealRequest] = useState<GitBranchRevealRequest | null>(null);
   const branchRevealStampRef = useRef(0);
@@ -256,8 +263,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     branchRevealStampRef.current += 1;
     setLocatedRef({ type: ref.section, name: ref.name, fullRef: ref.fullRef });
     setBranchRevealRequest({ ...ref, stamp: branchRevealStampRef.current });
-    if (isNarrow) setTab("branches");
-  }, [isNarrow]);
+    setTab("branches");
+  }, []);
   /** The tree has taken the press, so the request is dropped: one reveal per press. */
   const handleBranchRevealHandled = useCallback((stamp: number) => {
     setBranchRevealRequest((request) => (request && request.stamp <= stamp ? null : request));
