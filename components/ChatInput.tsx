@@ -980,14 +980,34 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // why one line to two landed as a jump. The number is kept in a ref that a ResizeObserver
   // refreshes on every box change (mid-animation frames included), and the animation starts
   // from it.
+  // The width the prompt's line count is taken at. Measured from the layout while the card
+  // shows its ONE row — the box the prompt is typed at — and handed back to the measurement
+  // while the card shows a WIDER box (the stacked card, the tall editor), where the same count
+  // taken at the wide box would drop to one line, un-stack the card, wrap again, and loop.
+  const textRowWidthRef = useRef(0);
+  // The shape the DOM is carrying in the commit that is being measured, and the flag that the
+  // CARD's width moved while the card was stacked (so the recorded row width describes a card
+  // that no longer exists).
+  const cardShapeRef = useRef({ stacked: false, expanded: false });
+  const cardWidthRef = useRef(0);
+  const rowWidthStaleRef = useRef(false);
   const cardHeightRef = useRef(0);
   useEffect(() => {
     const card = composerRef.current;
     if (!card) return;
     cardHeightRef.current = card.offsetHeight;
+    cardWidthRef.current = card.offsetWidth;
     if (typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(() => {
       cardHeightRef.current = card.offsetHeight;
+      const width = card.offsetWidth;
+      if (width !== cardWidthRef.current) {
+        cardWidthRef.current = width;
+        // A window drag, an open panel, a keyboard: the same text re-wraps in the new card. The
+        // recorded one-row width is from the old one, so the next count goes to the box the text
+        // has now — once, and only for a real width change, so this cannot loop.
+        if (cardShapeRef.current.stacked || cardShapeRef.current.expanded) rowWidthStaleRef.current = true;
+      }
     });
     observer.observe(card);
     return () => observer.disconnect();
@@ -1048,13 +1068,34 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       delete card.dataset.folding;
     };
   }, [stacked, expanded]);
+  // Two numbers look like the width the count is taken at and neither is it. The stylesheet's
+  // `--composer-text-row-width` is the card less two discs and two gaps, while the row's real
+  // cluster is the `+`, the model / reasoning / preset chips, the side chat and Send — some 200px
+  // more, so a paragraph that visibly wrapped to a second line counted as one, the caret sat at
+  // the box's right edge, and the corner stayed away (the report: "not enough space for one line
+  // … it didn't show up"). Measuring at the card's stacked width instead is the other cliff: it
+  // describes the card, not the row, and it feeds back on the shape. So the count is taken at the
+  // text's own box in the one-row shape, recorded, and re-used only where that box is wider than
+  // the row ever gives (see `textRowWidthRef`).
   const measureTextLines = useCallback(() => {
     const ta = textareaRef.current;
     if (!ta) {
       setTextLines(1);
       return;
     }
-    const lines = measureComposerTextLines(ta);
+    const shape = cardShapeRef.current;
+    if (!shape.stacked && !shape.expanded) {
+      // The one-row shape: this box IS the width the prompt is typed at. Record it, and count
+      // at it (nothing is pinned, so the flex layout the reader is looking at is what answers).
+      const width = ta.getBoundingClientRect().width;
+      if (width > 0) textRowWidthRef.current = width;
+    } else if (rowWidthStaleRef.current) {
+      rowWidthStaleRef.current = false;
+      const stale = measureComposerTextLines(ta);
+      setTextLines((current) => (current === stale ? current : stale));
+      return;
+    }
+    const lines = measureComposerTextLines(ta, { width: textRowWidthRef.current });
     setTextLines((current) => (current === lines ? current : lines));
   }, []);
   // The count is taken in the layout phase, in the commit that carries the new prompt: a
@@ -1063,6 +1104,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // before the paint, the card's fold starts from the height the reader is standing on and
   // the paste and the fold are one motion.
   useLayoutEffect(() => {
+    // The shape this commit carries, written before the count: the measurement has to know
+    // whether the box in front of it is the one-row box (record its width) or a wider one
+    // (count at the recorded width).
+    cardShapeRef.current = { stacked, expanded };
     measureTextLines();
   }, [value, expanded, stacked, composerTier, measureTextLines]);
   useEffect(() => {

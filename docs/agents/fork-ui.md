@@ -183,7 +183,29 @@ and only a single line is a resting card with no mark above it) — typed or wra
 it, on the same threshold that opened it (`wasCornerRef` folds a card the corner had opened).
 The count comes from `measureComposerTextLines` with the box released, and it subtracts the
 element's own computed vertical padding from the measured `scrollHeight` before dividing by the
-line box — exactly, not by an allowance, so no padding rule can raise the corner. A raw round
+line box — exactly, not by an allowance, so no padding rule can raise the corner. The division
+rounds **up**, less a quarter of the line box (`MEASURED_LINE_TOLERANCE`): a prompt that no longer
+fits on one line is a two-line prompt, and `Math.round` called 1.1 lines "one" — the second line
+was already there, clipped by the box's own pinned height, and the corner stayed away (the report:
+"not enough space for one line … it didn't show up"). A one-line box is 24px over a 21.7px line box
+at the composer's own size, and that is what the tolerance absorbs.
+
+**The width the count is taken at is measured, never calculated.** `app/native-theme.css` used to
+own the arithmetic (`--composer-text-row-width`: the card less two discs and two gaps) and the count
+trusted it; the row's real cluster is the `+`, the model / reasoning / preset chips, the side chat
+and Send, so the box was ~200px wider than the one the prompt is typed in and a visibly wrapped
+paragraph counted as one line. Nor is the textarea's own live width the answer in the wider shapes:
+it is a flex item with an `auto` basis (~529px over a placeholder, ~730px over a long prompt). So
+`components/ChatInput.tsx` records the text's box **while the card shows its one row** and hands
+that number to the module, which pins it while it reads the height (with `flex`, `margin`, `order`
+and `box-sizing` neutralised, so the pinned width is the used width) — because the stacked card
+gives the text the whole width, and a count taken there drops to one line, un-stacks the card,
+wraps again, and loops. In the one-row shape the module is asked with no width and the element's own
+box answers. A `ResizeObserver` on the card marks the recorded width stale when the card's width
+really moves, and the next count goes to the box the text has now: that is why a window drag from a
+900px window (stacked, corner) to a 1440px one un-stacks the card and takes the corner away, and
+back to 900 raises both again, with no memory of the old card. The flag is set by a width change and
+consumed by one measure, so the layout cannot loop on it. A raw round
 counted a one-line prompt as two (the corner's own reserved `padding-top` rode on the height),
 so the corner rose over a resting card and stayed after the card was folded (the reports:
 "there's only one line, the expansion icon should disappear"; "when I click the collapse icon,

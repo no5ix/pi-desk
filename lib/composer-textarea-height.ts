@@ -74,12 +74,22 @@ export function applyComposerTextareaHeight(
 /** The composer's resting line box, when the element's own `line-height` is unreadable. */
 const FALLBACK_LINE_RATIO = 1.4;
 
+/** The tolerance on the line count, in line boxes.
+ *
+ * The count is the number of lines the prompt NEEDS, so it rounds UP: a prompt that no longer
+ * fits on one line is a two-line prompt, and `Math.round` called 1.1 lines "one" — the second
+ * line existed, clipped by the box's own pinned height, and the composer's expand corner did
+ * not arrive. A quarter of the line box is what the rounding has to absorb: a one-line box is
+ * 24px over a 21.7px line box (1.106 lines) at the composer's own size, and a rule that only
+ * adds padding must never raise the corner. */
+const MEASURED_LINE_TOLERANCE = 0.25;
+
 /**
  * How many lines the prompt takes, measured the same way {@link measureComposerTextarea}
  * measures its height.
  *
- * The card is one row while the prompt fits on a line, and the text takes its own row (and
- * the composer's expand corner arrives with) once it wraps
+ * The card is one row while the prompt fits on a line, and the text takes its own row (and the
+ * composer's expand corner arrives with the second line) once it wraps
  * (components/ChatInput.tsx). Counting `\n` is not enough — a long sentence *wraps*, and a
  * wrapped sentence must raise the corner just like a typed newline. So the answer comes from
  * the box: the element is released from every height bound it carries — the inline height
@@ -89,22 +99,35 @@ const FALLBACK_LINE_RATIO = 1.4;
  * yields to the browser between the write and the restore, so no frame is ever painted
  * released.
  *
- * The width is pinned while it is read, to the width the text has in the card's ONE row
- * (`--composer-text-row-width`, app/native-theme.css). That is what keeps the layout and the
- * measurement from feeding each other: the stacked card gives the text the card's whole
- * width, so a count taken at the current width would drop to one line the moment the card
- * stacked, un-stack it, wrap again, and loop. Read at one fixed width, the answer describes
- * the prompt, not the card that is showing it.
+ * `width` is the width the count is taken at, in px. Pass the width the prompt has in the
+ * card's ONE row when the card is showing a WIDER box (the stacked card, the tall editor): the
+ * count taken at the wide box would drop to one line, un-stack the card, wrap again, and loop,
+ * so the caller hands back the number it measured while the card was one row. Pass nothing to
+ * measure at the box the element has right now, which is the honest answer in the one-row shape
+ * — that box is the width the prompt is typed at.
+ *
+ * What is NOT the width is the stylesheet's `--composer-text-row-width`: the card less two discs
+ * and two gaps, while the row's real cluster is the `+`, the model / reasoning / preset chips,
+ * the side chat and Send. Measured at the var's width the card was ~200px wider than the box the
+ * prompt is typed in, so a paragraph that visibly wrapped to a second line measured as one, the
+ * caret sat at the box's right edge, and the corner stayed away (the report: "not enough space
+ * for one line … it didn't show up").
  */
-export function measureComposerTextLines(textarea: HTMLTextAreaElement): number {
+export function measureComposerTextLines(
+  textarea: HTMLTextAreaElement,
+  { width }: { width?: number } = {},
+): number {
+  const pinned = typeof width === "number" && width > 0;
   const style = textarea.style;
   // The CSS property names, not the camelCase ones: `getPropertyValue`/`removeProperty`
   // speak CSS, and a camelCase name reads back empty — which would leave the released box
   // behind, and the expanded editor with no height of its own.
-  const properties = [
-    "height", "min-height", "max-height",
-    "width", "flex", "margin", "order", "box-sizing",
-  ] as const;
+  const properties = pinned
+    ? [
+        "height", "min-height", "max-height",
+        "width", "flex", "margin", "order", "box-sizing",
+      ] as const
+    : ["height", "min-height", "max-height"] as const;
   const saved = properties.map((property) => ({
     property,
     value: style.getPropertyValue(property),
@@ -113,14 +136,19 @@ export function measureComposerTextLines(textarea: HTMLTextAreaElement): number 
   style.setProperty("height", "auto", "important");
   style.setProperty("min-height", "0px", "important");
   style.setProperty("max-height", "none", "important");
-  style.setProperty("width", "var(--composer-text-row-width, 100%)", "important");
-  // `flex: 1 1 auto` would grow the item back to the row's free space, and the stacked row
-  // gives it a whole line and an `order` of its own; the pinned width is only the used width
-  // when the item stops taking space from the row.
-  style.setProperty("flex", "0 0 auto", "important");
-  style.setProperty("margin", "0", "important");
-  style.setProperty("order", "0", "important");
-  style.setProperty("box-sizing", "border-box", "important");
+  if (pinned) {
+    // A number the caller measured while the card was one row, in px: the width the prompt is
+    // typed at. `flex: 1 1 auto` would grow the item back to the row's free space, a margin
+    // would eat into it, a content-box width would not include the padding, and the stacked
+    // card's `order: -1` would move it — the pinned width is only the USED width when none of
+    // those apply. Measuring at the element's own box pins nothing, so the flex item is left
+    // exactly as the row laid it out.
+    style.setProperty("width", `${Math.round(width)}px`, "important");
+    style.setProperty("flex", "0 0 auto", "important");
+    style.setProperty("margin", "0", "important");
+    style.setProperty("order", "0", "important");
+    style.setProperty("box-sizing", "border-box", "important");
+  }
   const content = textarea.scrollHeight;
   const computed =
     typeof window !== "undefined" ? window.getComputedStyle(textarea) : null;
@@ -142,7 +170,7 @@ export function measureComposerTextLines(textarea: HTMLTextAreaElement): number 
   // disappear"). One line is one line-height, and rounding keeps a subpixel line box
   // from reading as a second one.
   const text = Math.max(0, content - paddingTop - paddingBottom);
-  return Math.max(1, Math.round(text / line));
+  return Math.max(1, Math.ceil(text / line - MEASURED_LINE_TOLERANCE));
 }
 
 /**

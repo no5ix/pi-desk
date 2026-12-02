@@ -75,11 +75,11 @@ test("the corner is measured out of the box, released and restored", () => {
   // are the only thing that beats the expanded editor's stylesheet `!important`.
   assert.match(chatInput, /import \{ applyComposerTextareaHeight, growComposerTextarea, measureComposerTextLines, prefersReducedMotion \} from "@\/lib\/composer-textarea-height";/,
     "the count is asked of the module that owns the composer's height, next to the autosize it shares the box with");
-  const measure = /export function measureComposerTextLines\(textarea: HTMLTextAreaElement\): number \{[\s\S]*?\n\}/.exec(heightSource);
+  const measure = /export function measureComposerTextLines\(\s*textarea: HTMLTextAreaElement,\s*\{ width \}: \{ width\?: number \} = \{\},\s*\): number \{[\s\S]*?\n\}/.exec(heightSource);
   assert.ok(measure, "the measurement is exported");
   const body = measure[0];
-  assert.ok(/const properties = \[\s*"height", "min-height", "max-height",\s*"width", "flex", "margin", "order", "box-sizing",\s*\] as const;/.test(body),
-    "all three height bounds AND the width pair are saved, by their CSS names: getPropertyValue and removeProperty speak CSS, and a camelCase name reads back empty — which leaves the released box behind and the expanded editor with no height of its own");
+  assert.ok(/const properties = pinned\s*\?\s*\[\s*"height", "min-height", "max-height",\s*"width", "flex", "margin", "order", "box-sizing",\s*\] as const\s*:\s*\["height", "min-height", "max-height"\] as const;/.test(body),
+    "the three height bounds are always saved, by their CSS names — getPropertyValue and removeProperty speak CSS, and a camelCase name reads back empty, which leaves the released box behind and the expanded editor with no height of its own — and the width pair only on the pinned path, because a count taken at the element's own box has to leave the flex item exactly as the row laid it out");
   assert.ok(/getPropertyPriority\(property\)/.test(body),
     "and each one's priority, because the box it returns to may be `!important`");
   for (const write of [
@@ -89,28 +89,34 @@ test("the corner is measured out of the box, released and restored", () => {
   ]) {
     assert.ok(body.includes(write), `the release writes ${write}`);
   }
-  // The width is pinned while the height is read, to the width the text has in the card's ONE
-  // row. The stacked card gives the text the whole width, so a count taken at the live width
-  // would drop to one line the moment the card stacked, un-stack it, wrap again, and loop.
-  // Read at one fixed width, the answer describes the prompt, not the card showing it.
-  assert.ok(/style\.setProperty\("width", "var\(--composer-text-row-width, 100%\)", "important"\)/.test(body),
-    "the count is taken at `--composer-text-row-width`, the number app/native-theme.css owns (the card's width less the two discs and the row's gaps)");
+  // The width the count is taken at is the caller's measured one-row box, in px, and only when
+  // the caller passes one. The stacked card and the tall editor give the text a WIDER box, so a
+  // count taken there would drop to one line, un-stack the card, wrap again, and loop; the caller
+  // hands back the width it measured while the card was one row. In the one-row shape the caller
+  // passes nothing and the element's own box answers — that box is the width the prompt is typed
+  // at. What is forbidden is the arithmetic app/native-theme.css used to own for it.
+  assert.ok(/if \(pinned\) \{[\s\S]*?style\.setProperty\("width", `\$\{Math\.round\(width\)\}px`, "important"\)/.test(body),
+    "the pinned width is a px number the layout gave, not a calculation about the row");
+  assert.ok(body.indexOf('style.setProperty("width"') > body.indexOf("if (pinned) {"),
+    "and it is written inside that branch: measuring at the element's own box pins no width, no flex basis, no margin");
   assert.ok(/style\.setProperty\("flex", "0 0 auto", "important"\)/.test(body)
     && /style\.setProperty\("margin", "0", "important"\)/.test(body)
     && /style\.setProperty\("box-sizing", "border-box", "important"\)/.test(body),
     "the pinned width is the USED width: `flex: 1 1 auto` would grow the item back to the row's free space, a margin would eat into it, and a content-box width would not include the padding");
   assert.ok(/style\.setProperty\("order", "0", "important"\)/.test(body),
     "and the stacked card's `order: -1` is neutralised while the box is released");
-  const widthVar = /--composer-text-row-width: calc\(100% - \(2 \* var\(--composer-send-size\)\) - 12px\);/.exec(css);
-  assert.ok(widthVar, "the card owns the number the count is taken at: the two discs and the row's two 6px gaps");
+  assert.ok(!/--composer-text-row-width/.test(css),
+    "the stylesheet ships no arithmetic for the one-row width: it was the card less two discs and two gaps, while the row's real cluster is the `+`, the model / reasoning / preset chips, the side chat and Send — some 200px wider than the box the prompt is typed in. Measured at it, a paragraph that visibly wrapped counted as ONE line: the caret sat at the box's right edge and the expand corner never arrived (the report: \"not enough space for one line … it didn't show up\")");
   const read = body.indexOf("textarea.scrollHeight");
   const restore = body.indexOf("for (const { property, value, priority } of saved)");
   assert.ok(read > 0 && restore > read,
     "the height is read between the release and the restore: nothing yields to the browser there, so no frame is painted released (a released box that paints is the flash the smooth growth was asked to replace)");
   assert.ok(/if \(value\) style\.setProperty\(property, value, priority\);\s*\n\s*else style\.removeProperty\(property\);/.test(body),
     "every property is put back, an empty one removed rather than written as \"\"");
-  assert.ok(/const text = Math\.max\(0, content - paddingTop - paddingBottom\);\s*\n\s*return Math\.max\(1, Math\.round\(text \/ line\)\);/.test(body),
-    "one line is one line-height, and the box's own vertical padding is subtracted exactly (the element's computed padding, not a guessed allowance): a padding rule must never raise the corner, because a one-line prompt counted as two kept the corner over a resting card and kept it there after the fold");
+  assert.ok(/const text = Math\.max\(0, content - paddingTop - paddingBottom\);\s*\n\s*return Math\.max\(1, Math\.ceil\(text \/ line - MEASURED_LINE_TOLERANCE\)\);/.test(body),
+    "the count is the number of lines the prompt NEEDS, so it rounds UP: a prompt that no longer fits on one line is a two-line prompt, and `Math.round` called 1.1 lines \"one\" — the second line was there, clipped by the box's own pinned height, and the corner stayed away. The box's vertical padding is still subtracted exactly (the element's computed padding, not a guessed allowance), so a rule that only adds padding cannot raise the corner");
+  assert.ok(/const MEASURED_LINE_TOLERANCE = 0\.25;/.test(heightSource),
+    "a quarter of the line box is what the round-up has to absorb: a one-line box is 24px over a 21.7px line box at the composer's own size (1.106), and the reports called that resting card one line");
   for (const read of ["paddingTop", "paddingBottom", "lineHeight", "fontSize"]) {
     assert.ok(body.includes(`computed?.${read}`), `the count reads the box's own ${read}, so any font size and any padding shape is answered by the element`);
   }
@@ -119,7 +125,13 @@ test("the corner is measured out of the box, released and restored", () => {
   assert.ok(/measureComposerTextLines\(ta\)/.test(call[0]), "it is the module's function doing the counting");
   assert.ok(/setTextLines\(\(current\) => \(current === lines \? current : lines\)\)/.test(call[0]),
     "the state only moves on a real change: a resize fires on every pixel, and a new array each time would re-render the composer mid-typing");
-  assert.ok(/useLayoutEffect\(\(\) => \{\s*\n\s*measureTextLines\(\);\s*\n\s*\}, \[value, expanded, stacked, composerTier, measureTextLines\]\);/.test(chatInput),
+  assert.ok(/textRowWidthRef\.current = width;/.test(call[0]),
+    "the width the count is taken at is recorded in the card's ONE row, where the box IS the width the prompt is typed at");
+  assert.ok(/measureComposerTextLines\(ta, \{ width: textRowWidthRef\.current \}\)/.test(call[0]),
+    "and the recorded row width is what the wider boxes (the stacked card, the tall editor) are counted at, so the shape cannot feed back on the count");
+  assert.ok(/rowWidthStaleRef\.current = true;/.test(chatInput),
+    "a real change to the card's width (a window drag, an open panel, a keyboard) marks the recorded row width stale, so the count goes back to the box the text has now");
+  assert.ok(/useLayoutEffect\(\(\) => \{[\s\S]*?cardShapeRef\.current = \{ stacked, expanded \};\s*\n\s*measureTextLines\(\);\s*\n\s*\}, \[value, expanded, stacked, composerTier, measureTextLines\]\);/.test(chatInput),
     "the prompt, the tier and the card's own state are what the count depends on, and the count is taken in the LAYOUT phase: a passive effect runs after the paint, so a paste painted the wrapped text clipped in the one-row card for a frame and folded on the next — the composer jumped once");
   assert.ok(/new ResizeObserver\(\(\) => measureTextLines\(\)\)/.test(chatInput) && /observer\.observe\(ta\)/.test(chatInput),
     "and the box is observed: a window drag, a keyboard or an open panel re-wraps the same text, and the corner has to follow");
@@ -242,8 +254,8 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   // content's height: pinned and flushed, the same px -> px pair the text's own height
   // animates, is what keeps "one line to two lines" from reading as a jump (the ask: 生硬).
   const cardHeight = cssRule(css, "\.chat-composer");
-  assert.match(cardHeight, /box-shadow var\(--dur-base\) var\(--ease-native\),\s*\n\s*height var\(--dur-fold\) var\(--ease-fold\),/,
-    "the card animates its height on the fold's own duration and easing: a whole band of card appearing in --dur-base is what read as a jump");
+  assert.match(cardHeight, /box-shadow var\(--dur-base\) var\(--ease-native\),(?:\s|\/\*[\s\S]*?\*\/)*height var\(--dur-fold\) var\(--ease-fold\),/,
+    "the card animates its height on the fold's own duration and easing: a whole band of card appearing in --dur-base is what read as a jump (a comment between the two declarations is the stylesheet's, not a missing transition)");
   assert.ok(/const cardHeightRef = useRef\(0\);/.test(chatInput), "the card's height is kept in a ref");
   const heightKeeper = /const cardHeightRef = useRef\(0\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
   assert.ok(heightKeeper && /new ResizeObserver/.test(heightKeeper[0]) && /observer\.observe\(card\)/.test(heightKeeper[0]),

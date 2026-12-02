@@ -6971,12 +6971,17 @@ html.dark {
   --composer-first-line-height: max(var(--composer-send-size), var(--composer-line-height));
   --composer-inset: 8px;
   --composer-border-width: 1px;
-  /* The width the prompt has in the card's ONE row: the card's width less the `+` and Send
-     discs and the row's two 6px gaps. The line count is taken at this width whatever shape
-     the card is showing (lib/composer-textarea-height.ts): the stacked card gives the text
-     the whole width, so a count taken at the live width would drop to one line the moment
-     the card stacked, un-stack it, wrap again, and loop. */
-  --composer-text-row-width: calc(100% - (2 * var(--composer-send-size)) - 12px);
+  /* Deliberately no custom property here for the prompt's one-row width. The line count — the
+     rule that raises the composer's expand corner — is taken at the width the text has in the
+     card's ONE row, and this row is where that number used to be calculated: the card less two
+     discs and two gaps. It measured the box ~200px wider than the one the prompt is typed in,
+     because the row's cluster is the `+`, the model / reasoning / preset chips, the side chat and
+     Send, not two discs — a paragraph that visibly wrapped to a second line counted as one, the
+     caret sat at the box's right edge, and the corner stayed away. The number is measured off the
+     layout now (components/ChatInput.tsx records the one-row box and hands it to
+     lib/composer-textarea-height.ts), and the shape the text is in must never decide the count:
+     the stacked card gives the text the whole width, so a count taken there drops to one line,
+     un-stacks the card, wraps again, and loops. */
   overflow: visible;
   padding: var(--composer-inset);
   /* The card's own surface role: deeper than a card in the dark theme, the card's own
