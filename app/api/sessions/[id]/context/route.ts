@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveSessionPath, openSessionManager, buildSessionContext } from "@/lib/session-reader";
-import { getLiveRpcSession, getLiveSessionView } from "@/lib/runtime-client";
+import { getLiveRpcSession, requestRuntimeSessionView } from "@/lib/runtime-client";
+import { runtimeFailureResponse } from "@/lib/runtime-http";
 import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/transcript-notices-server";
 import type { SessionEntry } from "@/lib/types";
 
@@ -30,8 +31,27 @@ export async function GET(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    const liveView = liveRpc ? await getLiveSessionView(id) : null;
-    const sm = liveView ?? openSessionManager(filePath!);
+    // A live session is projected in the runtime (`session.view`, context mode): the window the
+    // client asked for plus its notices, not the whole transcript. This call is the chat's
+    // pagination hot path - every "load earlier" - and it used to re-transfer every entry of
+    // the session (and its tree) per page.
+    if (liveRpc) {
+      const view = await requestRuntimeSessionView(id, {
+        mode: "context",
+        tail,
+        wholeTurns,
+        deferThinking,
+        deferMedia: deferToolResultImages,
+        leafId: leafId ?? null,
+        before: before ?? null,
+      });
+      if (!view) {
+        return NextResponse.json({ error: "Session not found" }, { status: 404 });
+      }
+      return NextResponse.json({ context: view.noticesContext, tail, before: before ?? null });
+    }
+
+    const sm = openSessionManager(filePath!);
     // `before` is the oldest entry already on the client; fetch its ancestors
     // only (excludeLeaf) so prepending the page does not duplicate `before`.
     const entries = sm.getEntries();
@@ -39,7 +59,7 @@ export async function GET(
       entries: entries as unknown as SessionEntry[],
       cwd: sm.getHeader()?.cwd ?? "",
       leafId: leafId ?? sm.getLeafId(),
-      models: liveView?.getModelRuntime(),
+      models: undefined,
     });
     const context = attachTranscriptNotices(buildSessionContext(entries as never, before ?? leafId, {
       deferThinking,
@@ -52,6 +72,11 @@ export async function GET(
 
     return NextResponse.json({ context, tail, before: before ?? null });
   } catch (error) {
+    // History paging rides this route; a runtime outage used to answer a bare 500 with the raw
+    // sentence, and the sentinel just stopped spinning with no message. The runtime's failures
+    // answer 503/504 with their name, so the client can say what happened.
+    const failure = runtimeFailureResponse(error, "the session history could not be read");
+    if (failure) return NextResponse.json(failure.body, { status: failure.status });
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }
 }

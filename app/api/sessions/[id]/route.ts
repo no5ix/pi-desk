@@ -15,11 +15,11 @@ import {
   readSessionHeader,
 } from "@/lib/session-reader";
 import { sessionPathKey } from "@/lib/session-path";
-import { abortSubagent, evictSessionWrapperIfDiskAhead, getLiveRpcSession, getLiveSessionView, getRpcSession, getRpcSessionInfos, renameRpcSession, shutdownRuntimeSession } from "@/lib/runtime-client";
+import { abortSubagent, evictSessionWrapperIfDiskAhead, getLiveRpcSession, requestRuntimeSessionView, getRpcSession, getRpcSessionInfos, renameRpcSession, shutdownRuntimeSession } from "@/lib/runtime-client";
 import { runtimeFailureResponse } from "@/lib/runtime-http";
 import { projectTreeForResponse, toSummaryTree } from "@/lib/project-tree";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
-import { computeSessionStats } from "@/lib/session-stats";
+import { computeSessionStats, type SessionFileStats } from "@/lib/session-stats";
 import { startServerPerf } from "@/lib/perf";
 import { computeSessionRevision } from "@/lib/session-revision";
 import type { SessionEntry } from "@/lib/types";
@@ -62,68 +62,117 @@ export async function GET(
     }
 
     // The runtime's live manager when it holds the session (it knows what the session appended
-    // since its last flush); the file when it does not. A live read that comes back empty means the
-    // session went away under us - saying so is better than reading a file that is missing its tail.
-    const liveView = liveRpc ? await getLiveSessionView(id) : null;
-    if (liveRpc && !liveView) {
-      return NextResponse.json({ error: "Session not found" }, { status: 404 });
-    }
-    const sm = liveView ?? openSessionManager(resolvedPath!);
-    perf?.span("open");
-    const filePath = liveRpc?.sessionFile || sm.getSessionFile() || resolvedPath || "";
-    const entries = sm.getEntries() as SessionEntry[];
-    const leafId = sm.getLeafId();
+    // since its last flush); the file when it does not. A live read that comes back empty means
+    // the session went away under us - saying so is better than reading a file that is missing
+    // its tail. A live read is now a *projection* (`session.view`): the tail-windowed context,
+    // cumulative stats and the projected tree are computed over the entries inside the runtime,
+    // and the response carries only what this route shows. The whole-entries transfer (`
+    // session.manager`) stays for the routes that read every entry - fork and file-diff.
     const summaryTree = searchParams.get("tree") === "summary";
-    const tree = summaryTree
-      ? toSummaryTree(projectTreeForResponse(sm.getTree() as Parameters<typeof projectTreeForResponse>[0]))
-      : projectTreeForResponse(sm.getTree() as Parameters<typeof projectTreeForResponse>[0]);
-    perf?.span("tree");
     const deferThinking = searchParams.has("deferThinking");
     const deferToolResultImages = searchParams.has("deferMedia");
     const rawTail = Number(searchParams.get("tail"));
     const tail = Number.isFinite(rawTail) && rawTail > 0 ? Math.min(rawTail, 1000) : 50;
     // Chat-view loads ask for whole turns; the default keeps `tail` an exact cap.
     const wholeTurns = searchParams.has("wholeTurns");
-    const context = buildSessionContext(entries as never, leafId, {
-      deferThinking,
-      deferToolResultImages,
-      tail,
-      wholeTurns,
-      sessionId: id, // local: lazy URLs for historical tool-result images
-    });
-    perf?.span("context");
-    const totalActiveMs = computeSessionTotalActiveMs(entries);
-    // Cumulative usage over ALL entries, including history compacted away —
-    // the same aggregation the SDK's getSessionStats() uses. Lets the client
-    // keep monotonic token/cost counters across compaction and page reloads.
-    const stats = computeSessionStats(entries as unknown as SessionEntry[]);
-    perf?.span("stats");
+
+    let filePath = "";
+    let leafId: string | null = null;
+    let tree: unknown = [];
+    let context: unknown;
+    let stats: SessionFileStats;
+    let totalActiveMs = 0;
+    let entryCount = 0;
+    let latestEntryId: string | null = null;
+    let sessionName: string | null = null;
+    let firstUserMessage: unknown;
+    let header: { id: string; cwd?: string; timestamp: string; parentSession?: string } | null = null;
+    type SessionHeaderLite = { id: string; cwd?: string; timestamp: string; parentSession?: string };
+    let subagent: ReturnType<typeof readSubagentRun> = null;
+    let toolNames: string[] | undefined;
+
+    if (liveRpc) {
+      const view = await requestRuntimeSessionView(id, {
+        mode: "detail",
+        tail,
+        wholeTurns,
+        deferThinking,
+        deferMedia: deferToolResultImages,
+        summaryTree,
+      });
+      if (!view) {
+        return NextResponse.json({ error: "Session not found" }, { status: 404 });
+      }
+      perf?.span("view");
+      filePath = liveRpc.sessionFile || view.sessionFile || "";
+      leafId = view.leafId;
+      tree = view.tree ?? [];
+      context = view.context;
+      stats = view.stats as SessionFileStats;
+      totalActiveMs = view.totalActiveMs ?? 0;
+      entryCount = view.entryCount;
+      latestEntryId = view.latestEntryId;
+      sessionName = view.sessionName ?? null;
+      firstUserMessage = view.firstUserMessage;
+      header = (view.header as SessionHeaderLite | null) ?? null;
+      subagent = view.subagent as typeof subagent;
+      toolNames = view.tools;
+    } else {
+      const sm = openSessionManager(resolvedPath!);
+      perf?.span("open");
+      filePath = sm.getSessionFile() || resolvedPath || "";
+      const entries = sm.getEntries() as SessionEntry[];
+      leafId = sm.getLeafId();
+      tree = summaryTree
+        ? toSummaryTree(projectTreeForResponse(sm.getTree() as Parameters<typeof projectTreeForResponse>[0]))
+        : projectTreeForResponse(sm.getTree() as Parameters<typeof projectTreeForResponse>[0]);
+      perf?.span("tree");
+      context = buildSessionContext(entries as never, leafId, {
+        deferThinking,
+        deferToolResultImages,
+        tail,
+        wholeTurns,
+        sessionId: id, // local: lazy URLs for historical tool-result images
+      });
+      perf?.span("context");
+      totalActiveMs = computeSessionTotalActiveMs(entries);
+      // Cumulative usage over ALL entries, including history compacted away - the same
+      // aggregation the SDK's getSessionStats() uses. Lets the client keep monotonic token/cost
+      // counters across compaction and page reloads.
+      stats = computeSessionStats(entries as unknown as SessionEntry[]);
+      perf?.span("stats");
+      entryCount = entries.length;
+      const latestEntry = entries[entries.length - 1] as { id?: string } | undefined;
+      latestEntryId = typeof latestEntry?.id === "string" ? latestEntry?.id : null;
+      sessionName = sm.getSessionName() ?? null;
+      const firstUserEntry = entries.find((entry) => entry.type === "message" && entry.message.role === "user");
+      firstUserMessage = firstUserEntry?.type === "message" ? firstUserEntry.message : undefined;
+      header = sm.getHeader() as SessionHeaderLite | null;
+      subagent = header ? readSubagentRun(entries as never, header.id, filePath) : null;
+      toolNames = readSubagentSessionResources(entries as never)?.tools
+        ?? readSessionToolSelection(entries as never);
+    }
+    perf?.span("tree");
+
     // Opaque freshness token for the session view cache. Derived from the
     // disk fingerprint and the actual read source; null tells the client the
     // snapshot is unstable and must not be cached as fresh.
-    const latestEntry = entries[entries.length - 1] as { id?: string } | undefined;
     const snapshotRevision = computeSessionRevision({
       filePath,
       sourceId: liveRpc ? `runtime:${String(liveRpc.sessionId)}` : "disk",
-      entryCount: entries.length,
-      latestEntryId: typeof latestEntry?.id === "string" ? latestEntry.id : null,
+      entryCount,
+      latestEntryId,
       leafId: leafId ?? null,
     });
-    const sessionName = sm.getSessionName();
-    const firstUserEntry = entries.find((entry) => entry.type === "message" && entry.message.role === "user");
-    const firstUserMessage = firstUserEntry?.type === "message" ? firstUserEntry.message : undefined;
 
-    const header = sm.getHeader();
     let modified = header?.timestamp ?? new Date().toISOString();
     try { modified = statSync(filePath).mtime.toISOString(); } catch { /* use header timestamp */ }
     const parentSessionId = header?.parentSession
       ? await resolveSessionIdByPath(header.parentSession)
       : undefined;
-    const subagent = header
-      ? readSubagentRun(entries as never, header.id, filePath)
-      : null;
-    const toolNames = readSubagentSessionResources(entries as never)?.tools
-      ?? readSessionToolSelection(entries as never);
+    // `subagent`, `toolNames`, `sessionName`, `firstUserMessage` and `header` were computed above,
+    // in the branch that read the entries: the live branch took them from the runtime's
+    // projection, the disk branch computed them here. The info block below reads one set.
     const info = header ? (await attachSessionProjectInfo([{
       path: filePath,
       id: header.id,

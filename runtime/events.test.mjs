@@ -99,3 +99,56 @@ test("clearing the log keeps the sequence where it was", () => {
   const next = log.publish("session-a", "session_event", { n: 2 });
   assert.equal(next.seq, 2, "sequence numbers are never reused: a client that saw seq 2 must not see it twice");
 });
+
+test("a session-scoped subscriber receives the app-wide `*` frames", () => {
+  const log = new RuntimeEventLog("rt-1");
+  const scoped = [];
+  log.subscribe((frame) => scoped.push(frame), { sessionIds: ["session-a"] });
+
+  log.publish("session-a", "session_event", { n: 1 });
+  log.publish("*", "running_changed", { ids: ["session-a"] });
+  log.publish("session-b", "session_event", { n: 2 });
+  log.publish("*", "runtime_shutdown", { reason: "SIGTERM" });
+
+  // The running set, the background-task counts and the shutdown notice are published under "*".
+  // A per-session stream that never hears them is a client with frozen spinners and no notice
+  // that the runtime ended - the live path must agree with the replay path, which already
+  // prepends the "*" replay_gap to per-session answers.
+  assert.deepEqual(scoped.map((f) => f.type), ["session_event", "running_changed", "runtime_shutdown"]);
+  assert.deepEqual(scoped.map((f) => f.sessionId), ["session-a", "*", "*"]);
+});
+
+test("clearing after an eviction still reports the gap: `evicted` is a fact about the log", () => {
+  const log = new RuntimeEventLog("rt-1", 3);
+  for (let i = 1; i <= 6; i += 1) log.publish("session-a", "session_event", { i });
+  assert.equal(log.hasGap(2), true, "frames 3-5 were evicted by the window");
+
+  log.clear();
+  const next = log.publish("session-a", "session_event", { i: 7 });
+
+  // A client sitting at seq 2 cannot be caught up: the frames it is missing were dropped before
+  // the clear, and an honest window says so. Resetting `evicted` on clear would hand this client
+  // frame 7 as if it followed 2 - the partial timeline as a chat, the exact shape the replay
+  // contract forbids. (A log that never evicted keeps answering quietly - the existing test.)
+  assert.equal(next.seq, 7, "the sequence keeps counting across the clear");
+  const behind = log.replay(2);
+  assert.equal(behind[0].type, "replay_gap", "the old drops are still this client's news");
+  assert.equal(behind[0].payload.evicted, 3, "the evicted count survived the clear");
+  assert.deepEqual(behind.map((f) => f.seq), [6, 7], "the gap frame carries the last sequence the client was told about");
+  assert.equal(log.hasGap(6), false, "the cleared window answers from its own front");
+});
+
+test("the byte window trims on a payload-real estimate, not on the frame count alone", () => {
+  // `estimateFrameBytes` walks the payload (allocation-free, no JSON.stringify per frame). A
+  // multi-megabyte tool payload must move `bytes` by roughly its serialized size, or the byte
+  // cap silently stops bounding anything and one tool result holds the replay window open.
+  const log = new RuntimeEventLog("rt-1", 10_000, 1_000_000);
+  log.publish("session-a", "session_event", { text: "x".repeat(600_000) });
+  const afterBig = log.window;
+  assert.ok(afterBig.bytes >= 500_000, `the window counts the payload: ${String(afterBig.bytes)} bytes`);
+  assert.ok(afterBig.bytes <= 1_200_000, "the estimate tracks the serialized size, it does not wildly overshoot");
+
+  log.publish("session-a", "session_event", { text: "y".repeat(600_000) });
+  assert.ok(log.window.bytes <= 1_000_000 + 200_000, "crossing the cap trims the oldest frames off the window");
+  assert.equal(log.counters.dropped, 1, "the trim is counted as an eviction: the gap notice is honest");
+});

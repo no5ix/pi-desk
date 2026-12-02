@@ -97,7 +97,14 @@ export class RuntimeEventLog {
     this.published += 1;
     this.trim();
     for (const [listener, options] of this.listeners) {
-      if (options?.sessionIds && options.sessionIds.length > 0 && !options.sessionIds.includes(sessionId)) continue;
+      // A session-scoped subscriber receives the app-wide frames too: the running set,
+      // background-task counts and the shutdown notice are published under "*", and a per-session
+      // stream that silently never sees them is a client with frozen spinners and no notice that
+      // the runtime ended. The replay path already prepends the `"*"` replay_gap to per-session
+      // answers; the live path must agree with it.
+      if (options?.sessionIds && options.sessionIds.length > 0
+        && sessionId !== "*"
+        && !options.sessionIds.includes(sessionId)) continue;
       try {
         listener(frame);
       } catch {
@@ -180,7 +187,13 @@ export class RuntimeEventLog {
     if (removed > 0) this.dropped += removed;
   }
 
-  /** Drop every retained frame (a test seam and the shutdown path). */
+  /**
+   * Drop every retained frame (a test seam and the shutdown path).
+   *
+   * `evicted` deliberately survives: it is the fact that this log *lost* events, and a replay
+   * that starts below the sequence they left must still be told the honest gap. A test that
+   * wants "a log with no history" constructs a new one.
+   */
   clear(): void {
     this.frames = [];
     this.bytes = 0;
@@ -190,18 +203,45 @@ export class RuntimeEventLog {
 /**
  * A cheap byte measure, not a serialization: the replay window is a memory budget, and the
  * point is to stop a 24 MB tool result from keeping 4000 events alive.
+ *
+ * It runs on the publish hot path for every event of every session, so it must not allocate
+ * the thing it measures: `JSON.stringify(payload)` built a full second copy of every forwarded
+ * message - tens of MB per large tool result, on the single event loop that is also running
+ * every agent. This walks the payload with a node budget and sums string lengths, which is
+ * exact for the fields that carry bytes (message content, thinking, tool output) and bounded
+ * for everything else.
  */
 function estimateFrameBytes(frame: RuntimeEventFrame): number {
   const payload = frame.payload;
   if (typeof payload === "string") return payload.length + 64;
   if (payload && typeof payload === "object") {
-    // The fields that carry the bytes (a message, a tool's partial result) are measured on the
-    // ones this app actually forwards; everything else is counted at its JSON size.
-    try {
-      return Math.min(JSON.stringify(payload).length + 64, 1 << 24);
-    } catch {
-      return 1024;
-    }
+    return 64 + measureJsonBytes(payload as Record<string, unknown>);
   }
   return 64;
+}
+
+const MEASURE_NODE_BUDGET = 20_000;
+const MEASURE_BYTE_CAP = 1 << 24;
+
+function measureJsonBytes(root: object): number {
+  let bytes = 0;
+  let nodes = 0;
+  const stack: unknown[] = [root];
+  while (stack.length > 0 && nodes < MEASURE_NODE_BUDGET && bytes < MEASURE_BYTE_CAP) {
+    const value = stack.pop();
+    nodes += 1;
+    if (typeof value === "string") {
+      bytes += value.length;
+    } else if (typeof value === "number" || typeof value === "boolean") {
+      bytes += 8;
+    } else if (Array.isArray(value)) {
+      for (const item of value) stack.push(item);
+    } else if (value && typeof value === "object") {
+      for (const key in value) {
+        bytes += key.length + 2;
+        stack.push((value as Record<string, unknown>)[key]);
+      }
+    }
+  }
+  return Math.min(bytes, MEASURE_BYTE_CAP);
 }

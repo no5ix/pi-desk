@@ -35,6 +35,16 @@ export const RUNTIME_MAX_REQUEST_BYTES = 64 * 1024 * 1024;
 /** A response bigger than this is a bug (a whole transcript in an event), not a feature. */
 export const RUNTIME_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
+/**
+ * The bytes one live event stream may hold for a consumer that is not draining.
+ *
+ * The runtime's replay window is up to `RUNTIME_REPLAY_MAX_BYTES`; a stream that begins by
+ * replaying the whole window to a phone tab that has stopped reading its socket must not park
+ * that window in Node's write queue. Past this bound the stream is closed, and the client's
+ * `?since=` reconnect replays it - closing is the repair, never a dropped timeline.
+ */
+export const RUNTIME_STREAM_MAX_PENDING_BYTES = 16 * 1024 * 1024;
+
 /** The web process retries a connect this often, capped, so a stopped runtime costs nothing. */
 export const RUNTIME_RECONNECT_MIN_DELAY_MS = 250;
 export const RUNTIME_RECONNECT_MAX_DELAY_MS = 5_000;
@@ -93,6 +103,7 @@ export const RUNTIME_METHODS = [
   "session.entries",
   "session.entry",
   "session.manager",
+  "session.view",
   "session.autoName",
   "session.hasEntry",
   "session.evict",

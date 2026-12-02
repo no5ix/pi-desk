@@ -401,7 +401,7 @@ export async function stopRuntime(options = {}) {
   if (!probe.live) {
     // The record is stale: the runtime is gone (its own exit removes the record; a kill -9 does
     // not). Clean the record so the next start is not gated on a phantom.
-    await removeEndpointFiles(record, env);
+    await removeEndpointFiles(record, env, cwd);
     return { stopped: false, reason: `no live runtime (was: ${probe.reason}); removed the stale record` };
   }
   try {
@@ -412,9 +412,9 @@ export async function stopRuntime(options = {}) {
   }
 }
 
-async function removeEndpointFiles(record, env) {
-  const key = runtimeKeyFor(process.cwd());
-  const path = runtimeEndpointPath(process.cwd(), env);
+async function removeEndpointFiles(record, env, cwd = process.cwd()) {
+  const key = runtimeKeyFor(cwd);
+  const path = runtimeEndpointPath(cwd, env);
   try {
     unlinkSync(path);
   } catch {

@@ -642,6 +642,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const sessionHookMountedRef = useRef(true);
   // In-flight session reads, keyed by session id (or force:<id> for fresh reads).
   const loadFlightsRef = useRef(new Map<string, Promise<unknown>>());
+  // `addNotice` is declared further down the hook (it belongs to the notice block). The refs are
+  // the hook's own established answer for a callback used by an earlier-declared one; referencing
+  // `addNotice` in `loadSession`'s dependency array is a render-time TDZ crash, since the array
+  // is evaluated in declaration order.
+  const addNoticeRef = useRef<(notice: { id?: string; message: string; type?: NoticeType; durationMs?: number }) => void>(() => {});
   // Newest-wins tickets for the reads of this session: opening it (forced), the
   // hydration/reconcile paths and the SSE settle handler all read, and the responses can
   // land in the opposite order. Only the newest claim may apply what it fetched — see
@@ -1136,7 +1141,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return null;
       }
     } catch (e) {
-      if (isCurrent()) setError(String(e));
+      // A failed refresh of a conversation already on screen is a hiccup, not a lost chat. The
+      // takeover screen (message list, composer and scroll all leaving the DOM) belongs to the
+      // load that has nothing to show; a background caller - `agent_end`, the settlement loops -
+      // used to replace a full, complete transcript with `Error: the runtime did not answer the
+      // session read` plus Retry, which is the worst possible reading of a run that finished
+      // fine. Say it as a notice and keep the rows.
+      if (isCurrent()) {
+        const message = e instanceof Error ? e.message : String(e);
+        if (showLoading && messagesRef.current.length === 0) setError(message);
+        else addNoticeRef.current({ id: "session-refresh-failed", type: "error", durationMs: 6_000, message });
+      }
       return "error";
     } finally {
       if (showLoading && !messagesLoaded && isCurrent()) setLoading(false);
@@ -1564,6 +1579,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       },
     });
   }, []);
+  addNoticeRef.current = addNotice;
 
   const handleEditContent = useCallback((message: UserMessage, entryId: string) => {
     if (!session?.id) return;
@@ -1811,7 +1827,27 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const runId = promptRunIdRef.current;
     try {
       const res = await fetch(`/api/agent/${encodeURIComponent(sid)}`);
-      if (!res.ok) return;
+      if (!res.ok) {
+        // A runtime failure answers with its name (503/504 + `runtime: true`), and the route
+        // stamps the web process's connection state. `reconnecting` is a transport actively
+        // re-probing: keep the rows, keep the running state, the next tick retries. `unavailable`
+        // / `incompatible` is definitive - no runtime owns this session any more - and the old
+        // `if (!res.ok) return` made this recovery net a no-op exactly then, leaving the composer
+        // spinning "Running" forever for an agent that no longer exists.
+        const body = await res.json().catch(() => null) as { runtime?: boolean; runtimeState?: string } | null;
+        if (res.status === 503 && body?.runtime === true
+          && (body.runtimeState === "unavailable" || body.runtimeState === "incompatible")) {
+          if (
+            sessionIdRef.current === sid
+            && sessionGenerationRef.current === sessionGeneration
+            && promptRunIdRef.current === runId
+            && agentRunningRef.current
+          ) {
+            await finishPromptWithoutStream(sid, runId);
+          }
+        }
+        return;
+      }
       const data = await res.json() as { running?: boolean; state?: AgentStateResponse };
       // A slow response can straddle a run boundary (previous run finished
       // and the user already started the next one while this request was in
@@ -1904,6 +1940,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           agentRunningRef.current = true;
           setAgentRunning(true);
           setAgentPhase({ kind: "waiting_model" });
+        }
+        break;
+      }
+      case "stream_gap": {
+        // The runtime's replay window no longer reaches this view: events of this session were
+        // dropped while the stream was closed, and streaming deltas onto a transcript with a hole
+        // is what the replay contract forbids (a lost tool start with its end kept is a card
+        // running forever). The stream closes right after this frame and the browser reconnects;
+        // meanwhile the full snapshot from the routes is the hole-free window - the transcript,
+        // the running state, and the mirror's new subscribe point that makes the next stream
+        // clean. Without this re-snapshot the reconnect meets the same stale drop marker, closes
+        // again, and the page loops between the two.
+        const gapSid = sessionIdRef.current;
+        if (gapSid) {
+          void Promise.resolve(loadSession(gapSid, false, true)).catch(() => { /* the reconnect path owns this */ });
         }
         break;
       }

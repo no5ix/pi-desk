@@ -25,7 +25,7 @@ export interface AgentEventStreamSession {
   readonly isStreaming: boolean;
   readonly streamingMessage: unknown;
   isAlive?(): boolean;
-  onEvent(listener: (event: AgentEventLike) => void): () => void;
+  onEvent(listener: (event: AgentEventLike) => void, options?: { onGap?: () => void }): () => void;
   leafEntry?(): { id: string; type: string; role?: string } | null;
 }
 
@@ -464,8 +464,21 @@ export function createAgentEventStream(
             if (event.type === RUNTIME_REPLAY_GAP_EVENT) {
               // The runtime's replay window no longer reaches this connection: some of this
               // session's events were dropped. A stream that keeps going would show a timeline with
-              // a hole in it. Closing is the repair - the browser reconnects, and a reconnect
-              // re-snapshots from the routes, which is the honest read.
+              // a hole in it. Say so before closing: the browser re-snapshots the transcript from
+              // the routes (the honest read), and that snapshot re-subscribes the mirror - which
+              // is what clears the drop marker the next stream would otherwise re-meet and close
+              // over, in a loop. Then the stream closes, and the browser reconnects onto a clean
+              // subscription.
+              encode({ type: "stream_gap" });
+              cleanup(true);
+              return;
+            }
+            if (event.type === "runtime_shutdown") {
+              // The runtime this stream mirrors died. The wrapper is destroyed and its listeners
+              // are gone; the stream has nothing left to hear. Closing sends the browser to
+              // reconnect - which finds the wrapper not alive, closes again, and leaves the
+              // running-state poll to settle the UI in the runtime's words. A silent stream is
+              // what left the composer spinning at "Running" after a runtime crash, forever.
               cleanup(true);
               return;
             }
@@ -476,7 +489,11 @@ export function createAgentEventStream(
             forwardEvent(event, snapshot);
           };
 
-          const stopListening = session.onEvent(handleEvent);
+      // `onGap` is the mirror's "your timeline is invalid" channel: a runtime replacement, a
+      // destroyed mirror, or a buffer that dropped this session's events while the stream was
+      // closed. It fires for streams that are mid-subscribe (no listener attached to hear the
+      // in-band gap event yet); without it that channel fires over an empty set.
+      const stopListening = session.onEvent(handleEvent, { onGap: () => cleanup(true) });
           if (closed) {
             stopListening();
             return;

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveSessionPath } from "@/lib/session-reader";
-import { startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/runtime-client";
-import { getComposerQueueVersion, getPendingComposerMessages } from "@/lib/composer-queue";
+import { getQueuedComposerMessages, getRpcSession, getRuntimeSessionState, getRuntimeStatus, setRpcSessionTools, startRpcSession } from "@/lib/runtime-client";
+import { runtimeFailureResponse } from "@/lib/runtime-http";
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
 import { errorMessage } from "@/lib/errors";
 
@@ -85,15 +85,30 @@ export async function GET(
   try {
     const session = getRpcSession(id);
     if (!session || !session.isAlive()) {
-      const pending = getPendingComposerMessages(id);
-      return NextResponse.json({ running: false, ...(pending.length ? { state: { queuedMessages: { pending, pendingVersion: getComposerQueueVersion(id) } } } : {}) });
+      // The queue lives with the session's wrapper, in the runtime process. Reading the web
+      // process's own (always-empty) registry made queued prompts vanish from the composer on
+      // every reload of a not-currently-running session - the user lost sight of what they had
+      // queued; the runtime has been holding them the whole time.
+      const queued = await getQueuedComposerMessages(id);
+      return NextResponse.json({ running: false, ...(queued.pending.length ? { state: { queuedMessages: { pending: queued.pending, pendingVersion: queued.pendingVersion } } } : {}) });
     }
 
-    const state = await session.send({ type: "get_state" }) as Record<string, unknown>;
+    // The non-mutating `session.state`. The reconcile loop and the recovery polls ride this
+    // route every 15 seconds; as a `session.command` each poll carried a mutating call's
+    // idempotency key and retry, and an outage answered a bare 500 the recovery net ignores.
+    const state = await getRuntimeSessionState(id);
     // Status reads leave out the system prompt, most of the reply (agentStatusUrl()).
     if (new URL(req.url).searchParams.get("systemPrompt") === "0") delete state.systemPrompt;
     return NextResponse.json({ running: true, state });
   } catch (error) {
+    const failure = runtimeFailureResponse(error, "the session state could not be read");
+    if (failure) {
+      // The web process's own connection state rides along: a 503 during a transport that is
+      // actively re-probing is transient news, while 503 over `unavailable`/`incompatible` is the
+      // definitive "no runtime owns this session any more". The recovery poll reads the
+      // difference and settles the UI only on the second.
+      return NextResponse.json({ ...failure.body, runtimeState: getRuntimeStatus().state }, { status: failure.status });
+    }
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }
 }

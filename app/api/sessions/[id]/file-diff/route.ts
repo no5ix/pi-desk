@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { buildSessionContext, openSessionManager, resolveSessionPath } from "@/lib/session-reader";
 import { getLiveSessionView, getRpcSession } from "@/lib/runtime-client";
+import { runtimeFailureResponse } from "@/lib/runtime-http";
 import { buildSessionFileDiff } from "@/lib/session-file-diff";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { isWindowsAbsolutePath } from "@/lib/file-access";
@@ -42,7 +43,20 @@ export async function GET(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    const sm = (liveRpc ? await getLiveSessionView(id) : null) ?? openSessionManager(sessionPath!);
+    let sm: NonNullable<Awaited<ReturnType<typeof getLiveSessionView>>> | ReturnType<typeof openSessionManager>;
+    if (liveRpc) {
+      // A live session's file-diff must read the manager: the disk file lags, and a diff built
+      // from it silently misses the edits the session appended since its last flush. A
+      // `session_not_found` from the runtime is a 404, any other runtime failure is the
+      // runtime's own answer - reading the lagging file here is not a fallback, it is a lie.
+      const view = await getLiveSessionView(id);
+      if (!view) {
+        return NextResponse.json({ error: "Session not found" }, { status: 404 });
+      }
+      sm = view;
+    } else {
+      sm = openSessionManager(sessionPath!);
+    }
     const entries = sm.getEntries();
     const cwd = sm.getHeader()?.cwd ?? "";
     const context = buildSessionContext(entries as never, sm.getLeafId(), { deferThinking: true });
@@ -59,6 +73,8 @@ export async function GET(
       changes: diff.changes,
     });
   } catch (error) {
+    const failure = runtimeFailureResponse(error, "the session diff could not be read");
+    if (failure) return NextResponse.json(failure.body, { status: failure.status });
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
   }
 }
