@@ -661,15 +661,25 @@ export function BranchSidebar({
     });
   };
 
-  const allCollapsed = () => {
+  /* Every group prefix the tree can show right now. */
+  const groupPrefixes = useMemo(() => {
     const prefixes: string[] = [];
     for (const items of [localItems, remoteItems]) {
       for (const item of items) if (item.type === "group") prefixes.push(item.group.prefix);
     }
-    setCollapsed(new Set(prefixes));
-  };
+    return prefixes;
+  }, [localItems, remoteItems]);
 
-  const expandAll = () => setCollapsed(new Set());
+  /* One button, not two. A pair of glyphs that always do the opposite of each other, printed
+   * side by side, is a control the reader reads twice and presses once: the tree is either folded
+   * or it is not, so the row carries the **one** press, wearing the glyph of the state it will
+   * put the tree in and labelled for it. The state is read off the tree, so a hand-folded group
+   * leaves the press offering "Expand all", the same answer the old pair gave. While the field
+   * filters, the flatten opens every group (`expandAll: query.length > 0`), so nothing is folded
+   * to open and the press offers "Collapse all". */
+  const allFolded = groupPrefixes.length > 0 && query.length === 0 && groupPrefixes.every((prefix) => collapsed.has(prefix));
+
+  const toggleAllGroups = () => setCollapsed(allFolded ? new Set() : new Set(groupPrefixes));
 
   return (
     <div className="git-branch-sidebar" data-git-section="branches">
@@ -679,10 +689,10 @@ export function BranchSidebar({
           that tree sat in a second band under a row that had the room. The field leads
           the row now (its placeholder names the section, and the tree keeps
           `git.branchesTitle` as its accessible name), the new-branch `+` sits at the
-          field's trailing edge, and the two group toggles keep the column's right edge.
+          field's trailing edge, and the tree's fold press keeps the column's right edge.
           The field is the row's flexible part (`min-width: 0`): dragged to the split's
           minimum the controls stay inside the column and nothing overlaps, and a long
-          placeholder is clipped by the field, not by a neighbour. The three presses are one
+          placeholder is clipped by the field, not by a neighbour. The presses are one
           block at that edge (`.git-search-row-actions`), so the whole rest of the row — to
           the column's last press-clear pixel — is the field's width. */}
       <div className="git-panel-section-header is-search-row">
@@ -701,11 +711,12 @@ export function BranchSidebar({
           >
             <PlusIcon />
           </GitIconButton>
-          <GitIconButton label={t("git.expandAll")} onClick={expandAll} disabled={localItems.length === 0}>
-            <ExpandIcon collapsed />
-          </GitIconButton>
-          <GitIconButton label={t("git.collapseAll")} onClick={allCollapsed} disabled={localItems.length === 0}>
-            <ExpandIcon />
+          <GitIconButton
+            label={allFolded ? t("git.expandAll") : t("git.collapseAll")}
+            onClick={toggleAllGroups}
+            disabled={localItems.length === 0 || groupPrefixes.length === 0}
+          >
+            <ExpandIcon collapsed={allFolded} />
           </GitIconButton>
         </div>
         {/* No "read again" here. The Git view's header owns the one button that
