@@ -571,6 +571,32 @@ Each one undid a real regression; the linked note has the reasoning.
   A latch that outlived those left the sentinel ignoring every scroll-up for the rest of 
   the session, which is the report that scrolling up many times never loaded the previous 
   content; `OLDER_PAGE_RETRY_MS` bounds the re-ask. Pinned by `components/ChatWindow.scroll-anchor.test.mjs`. ([fork-memory](docs/agents/fork-memory.md))
+- **The older-history row is a decision, a right, and a cursor — never three hand-written copies.**
+  The report this pins: "in some completed sessions scrolling up many times loads nothing, and
+  switching to another session and back makes it load" — the switch is ChatWindow's render-phase
+  identity reset, and every state that can make the row inert lives in it, so a switch was the only
+  escape. (a) The ask is `planOlderAsk` (`lib/history-page-control.ts`): the reveal of rows this tab
+  holds above the window is decided **first**, and only while it can do something — at
+  `MAX_NAVIGATED_LOADED_MESSAGES` growing the window is a no-op, so a reveal that returns early
+  there mutates nothing forever and never fetches the page the server would answer. (b) Paging is
+  an **owned** right (`createOlderPageLock`), not a boolean cleared in a `finally` that runs only
+  when the request settles: `loadContext` is bounded by `fetchWithRetry` **and**
+  `readJsonWithDeadline` (headers-then-silence is the starved HTTP/1.1 case), the ask hands it an
+  `AbortController` fired by the switch and the unmount, `release(token)` is a no-op for a
+  non-owner, and a reader's click reclaims a hold older than `OLDER_PAGE_LOCK_STALE_MS`. The
+  sentinel, the scroll-restore walk, the search jump and `ConversationFind` share that one right,
+  each released in a `finally`. (c) The row renders only when some ask can reach something
+  (`canRenderOlderSentinel`): the sliding window must never claim "older exists" without the
+  watermark to fetch with (`cachedHistoryFlags`, `setHasEarlierMessages(Boolean(nextCursor ?? …))`),
+  because that pair round-trips through the view cache and a `revisionUnchanged` read keeps the
+  cached window, so the dead row returns on every visit. **A settle is an arm**: a page discarded
+  as stale, timed out, failed or empty changes no dep of any trigger, the reader parked at the top
+  produces no intersection crossing, and every later scroll-up meets silence — `olderSettleSeq` is
+  bumped by every settle and is a dep of both triggers; never remove it. Pages and replacement
+  reads keep **separate** staleness counters (`contextPageIdRef` / `contextLoadIdRef`) plus the
+  session generation. Pinned by `lib/history-page-control.test.mjs`,
+  `lib/fetch-timeout.test.mjs`, `components/ChatWindow.scroll-anchor.test.mjs`,
+  `components/useAgentSession-session-isolation.test.mjs`. ([fork-memory](docs/agents/fork-memory.md))
 - The conversation header's responsive rule is keyed to the header's **measured** width,
   not the window's: AppShell's `ResizeObserver` on `topBarRef` sets `data-compact` at
   `MOBILE_MAX_WIDTH`, and `.app-topbar[data-compact="true"]` carries the phone's *spacing*

@@ -16,10 +16,38 @@ function functionSlice(source, startMarker, endMarker) {
 test("context loads ignore stale sessions and out-of-order branch responses", async () => {
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   const body = functionSlice(source, "const loadContext = useCallback", "const loadTools = useCallback");
-  assert.match(body, /requestId = \+\+contextLoadIdRef\.current/);
+  // Two staleness counters, because these are two unrelated reads: an older page (`before` set)
+  // prepends rows, a read without it replaces the window. They shared one counter, so a leaf
+  // switch, a view refresh, or the scroll-restore walk's own next iteration made an in-flight
+  // page stale and dropped its rows — and a dropped page writes no state, so the row that asked
+  // for it was never re-asked. Pinned: each read is judged by its own counter, plus the session
+  // generation, plus the caller's abort.
+  assert.match(body, /const isPage = Boolean\(before\);/);
+  assert.match(body, /const requestId = isPage \? \+\+contextPageIdRef\.current : \+\+contextLoadIdRef\.current;/,
+    "an older page and a replacement read do not share a staleness counter");
   assert.match(body, /sessionIdRef\.current === sid/);
-  assert.match(body, /contextLoadIdRef\.current === requestId/);
+  assert.match(body, /sessionGenerationRef\.current === sessionGeneration/,
+    "a page from a session the reader left is dropped, not applied to the one they arrived at");
+  assert.match(body, /\(isPage \? contextPageIdRef\.current : contextLoadIdRef\.current\) === requestId/);
   assert.match(body, /if \(!isCurrent\(\)\) return false/);
+  // The page read is bounded, headers and body: it owns the chat's paging right, and a read
+  // queued behind the conversation's SSE streams used to never settle and never give the row back.
+  assert.match(body, /const res = await fetchWithRetry\(url, \{/);
+  assert.match(body, /await readJsonWithDeadline</);
+});
+
+test("the history pair the view cache stores is written together, never apart", async () => {
+  // "Older history exists" cannot be kept without the watermark to ask with. A snapshot written
+  // as `hasMore: true` with a `null` `oldestEntryId` restores a "Load earlier messages" row that
+  // answers nothing at all, and the freshness read that follows deliberately keeps the cached
+  // window, so the dead row came back on every visit.
+  const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
+  assert.match(source, /const cachedHistoryFlags = useCallback\(\(\) => \(\{\n    oldestEntryId: historyCursorRef\.current,\n    hasMore: hasEarlierMessagesRef\.current && Boolean\(historyCursorRef\.current\),\n  \}\), \[\]\);/);
+  const flagsUses = source.match(/\.\.\.cachedHistoryFlags\(\),/g) ?? [];
+  assert.ok(flagsUses.length >= 3, `every write of the pair goes through the pairing (${flagsUses.length} sites)`);
+  // The sliding window claims "older exists" and moves the cursor as one fact.
+  assert.match(source, /setHasEarlierMessages\(Boolean\(nextCursor \?\? historyCursorRef\.current\)\);/,
+    "the eviction path never claims older history without a cursor to fetch it with");
 });
 
 test("tool preset loads ignore stale sessions and out-of-order responses", async () => {

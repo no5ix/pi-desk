@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -20,7 +21,7 @@ test("an older page is prepended with the row the viewport stands on, recorded f
   // that stays visible across a prepend is not a crossing, and no callback comes).
   const loader = block("  const loadOlderPage = useCallback((options?: { force?: boolean }) => {");
   const capture = loader.indexOf("captureScrollAnchor(container);");
-  const fetch = loader.indexOf("loadContext(sid, activeLeafId, oldestId)");
+  const fetch = loader.indexOf("loadContext(sid, activeLeafId, oldestId");
   assert.notEqual(capture, -1, "the prepend must record the anchor row");
   assert.notEqual(fetch, -1);
   assert.ok(capture < fetch, "the anchor is the view before the page arrives: recording it after the fetch measures the moved viewport");
@@ -30,26 +31,65 @@ test("an older page is prepended with the row the viewport stands on, recorded f
   // sentinel over loaded rows must reveal them, and when the server has nothing older
   // that is the only answer it has. A fetch-only guard left that row dead over rows the
   // tab was already holding, and scrolling up many times asked for nothing.
-  assert.match(loader, /const hidden = hiddenRowsAboveRef\.current;/);
-  assert.match(loader, /growVisibleCount\(getNextVisibleCount\(visibleCount\)\);/);
-  assert.ok(loader.indexOf("hiddenRowsAboveRef") < loader.indexOf("if (!hasEarlierMessages) return;"),
-    "the reveal is checked before the server-has-more guard: the window can be full of rows the reader cannot see");
-  // One cursor is asked once, with a cooldown, and a page that made no progress releases
-  // it. A fetch that threw, a fetch a concurrent reload made stale, and a fetch whose
-  // cursor did not move all leave the cursor where it was; a latch that outlived them
-  // was the sentinel that sat in front of the reader and answered every scroll-up with
-  // an instant return for the rest of the session.
-  assert.match(loader, /asked\?\.token === oldestId/, "a cursor is asked once");
-  assert.match(loader, /Date\.now\(\) - asked\.at < OLDER_PAGE_RETRY_MS\) return;/,
-    "a cursor that came back with no rows is not hammered for the answer it already got");
-  assert.match(loader, /if \(!context\s*\|\| \(context\.messages\.length === 0 && context\.oldestEntryId === oldestId\)\) \{/,
+  //
+  // The reveal/fetch/latch decision is `planOlderAsk`'s (`lib/history-page-control.ts`), where it
+  // is enumerated and tested. What is pinned here is that the row consults it with the state that
+  // matters, and that a reveal can never swallow the ask: at the rendered-window cap growing the
+  // window changes nothing, and the older page the server would answer must then be fetched, not
+  // revealed for ever.
+  assert.match(loader, /hiddenRows: hiddenRowsAboveRef\.current/, "rows this tab holds above the window are part of the ask");
+  assert.match(loader, /windowCap: MAX_NAVIGATED_LOADED_MESSAGES/, "the ask knows the window's ceiling, so a reveal at the cap falls through to the server page");
+  assert.match(loader, /cursor: historyCursor/, "the fetch watermark is part of the ask");
+  assert.match(loader, /growVisibleCount\(getNextVisibleCount\(visibleCount\)\);/, "the reveal grows the window, anchored");
+  assert.match(loader, /if \(decision\.action === "reveal"\) \{[\s\S]*?return;\n    \}\n    if \(decision\.action !== "fetch"\) return;/,
+    "the reveal is decided before the server-has-more guard, and only a reveal that can do something returns early");
+  // One cursor is asked once, with a cooldown, and an ask that made no progress is askable again.
+  // A fetch that threw, a fetch a concurrent read made stale, an aborted fetch and a page whose
+  // cursor did not move all leave the reader where they were; a latch that outlived them was the
+  // sentinel that answered every scroll-up with an instant return for the rest of the session.
+  assert.match(loader, /latch: olderAskRef\.current/, "the ask carries its latch");
+  assert.match(loader, /noProgressBudget: OLDER_PAGE_NO_PROGRESS_AUTO_ASKS/, "a row stops asking on its own past a small no-progress budget");
+  assert.match(loader, /const settled = olderPageOutcome\(context, oldestId, \{ aborted: controller\.signal\.aborted \}\);/,
+    "the settle is named, and its progress decides the latch");
+  assert.match(loader, /if \(!settled\.progress\) olderAskRef\.current = null;/,
     "a page that did not move the cursor is askable again — by a scroll, the re-check, or a click");
-  assert.match(loader, /if \(!options\?\.force && \(row\.bottom <= box\.top \|\| row\.top >= box\.bottom\)\) return;/,
+  assert.match(loader, /if \(!force && \(row\.bottom <= box\.top \|\| row\.top >= box\.bottom\)\) return;/,
     "the re-check asks only for a sentinel the reader can see, measured off the container");
   assert.match(source, /if \(!entries\[0\]\?\.isIntersecting\) return;\n\s*loadOlderPage\(\);/,
     "the observer is a trigger, not the loader");
   assert.match(source, /window\.setTimeout\(\(\) => loadOlderPage\(\), 80\)/,
     "and the panel re-asks once the prepended rows, their heights and the anchor settled");
+});
+
+test("the paging right is owned, bounded, and armed by every settle", () => {
+  // The report this pins: "for some completed sessions, scrolling up many times never loads
+  // earlier content, and switching to another session and back fixes it." The row's busy check
+  // was a boolean released only in a `finally` that runs when the request settles, the request
+  // was a bare fetch with no deadline, the check sat before the click's bypass, and the sole
+  // reset lived in the session-switch block.
+  const loader = block("  const loadOlderPage = useCallback((options?: { force?: boolean }) => {");
+  assert.match(loader, /loading: lock\.isBusy\(\{ force, now \}\)/,
+    "the busy answer is the owner's age, so a reader's click is not shut out by a hold that stopped answering");
+  assert.match(loader, /const token = lock\.claim\(sid, \{ force, now \}\);\n    if \(!token\) return;/,
+    "the page is claimed for one request; two asks for one cursor never prepend the same page twice");
+  assert.match(loader, /const controller = new AbortController\(\);/, "the page is abortable");
+  assert.match(loader, /loadContext\(sid, activeLeafId, oldestId, \{ signal: controller\.signal \}\)/,
+    "the reader's ask hands its own cancellation to the read");
+  assert.match(loader, /lock\.release\(token\);/, "release is by token: a straggler settlement cannot free a right it does not own");
+  assert.match(loader, /setOlderSettleSeq\(\(seq\) => seq \+ 1\);/,
+    "the settle is an arm: a page that prepended nothing changed no dep of any trigger, so the row met silence");
+  // The read behind that ask is bounded in the hook, headers and body.
+  const hook = readFileSync(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8");
+  const loadContext = hook.slice(hook.indexOf("const loadContext = useCallback"), hook.indexOf("const loadTools = useCallback"));
+  assert.match(loadContext, /const res = await fetchWithRetry\(url, \{/, "the page read has a deadline");
+  assert.match(loadContext, /await readJsonWithDeadline</, "and the body has one too: headers then silence is the starved-connection case");
+  // The switch and the unmount end the page.
+  assert.match(source, /olderPageAbortRef\.current\?\.abort\(\);\n    olderPageAbortRef\.current = null;\n    olderPageLockRef\.current\?\.invalidate\(\);/,
+    "a session switch and an unmount abort the page and drop the right it owned");
+  // The other three asks share the right, and every one of them releases it in a `finally`.
+  const claims = source.match(/olderPageLockRef\.current\?\.claim\(|lock\?\.claim\(|lock\.claim\(/g) ?? [];
+  assert.ok(claims.length >= 4, `the sentinel, the scroll restore, the search jump and the find panel share one paging right (found ${claims.length})`);
+  assert.ok(!/loadingOlderRef/.test(source), "the boolean lock is gone: it had no owner, no age, and one reset");
 });
 
 test("the sentinel is state, so the observer is pointed at the row on screen", () => {
@@ -58,10 +98,10 @@ test("the sentinel is state, so the observer is pointed at the row on screen", (
   // at the element, so a scroll-up crossed a row nothing was watching.
   assert.match(source, /const \[sentinelEl, setSentinelEl\] = useState<HTMLDivElement \| null>\(null\);/);
   assert.match(source, /observer\.observe\(sentinelEl\);/);
-  assert.match(source, /\}, \[loadOlderPage, scrollContainerRef, sentinelEl, visibleCount\]\);/,
-    "the observer is renewed when the sentinel appears and when the window grows");
-  assert.match(source, /\}, \[loadOlderPage, messages\.length, sentinelEl, visibleCount\]\);/,
-    "and the re-check runs for a window that grew, not only for a page that landed");
+  assert.match(source, /\}, \[loadOlderPage, scrollContainerRef, sentinelEl, visibleCount, olderSettleSeq\]\);/,
+    "the observer is renewed when the sentinel appears, when the window grows, and when a page settled");
+  assert.match(source, /\}, \[loadOlderPage, messages\.length, sentinelEl, visibleCount, olderSettleSeq\]\);/,
+    "and the re-check runs for a settle that changed nothing else — the row that asked is never re-asked otherwise");
   // The row is a control: a scroll that meets a row which does nothing is the report.
   assert.match(source, /role="button"/);
   assert.match(source, /onClick=\{\(\) => loadOlderPage\(\{ force: true \}\)\}/,

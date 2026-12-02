@@ -17,7 +17,7 @@ import { attachmentAwareTitle, splitAttachedFiles } from "@/lib/chat-attachments
 import { isPromptRejectedError, sendAgentCommand } from "@/lib/agent-client";
 import { mergeComposerQueueSnapshot, type ComposerQueueActionResult, type PendingComposerMessage } from "@/lib/composer-queue-types";
 import { sampleClientMemory } from "@/lib/client-memory";
-import { fetchWithRetry, fetchWithDeadline, isRequestTimeout, STOP_REQUEST_TIMEOUT_MS } from "@/lib/fetch-timeout";
+import { fetchWithRetry, fetchWithDeadline, readJsonWithDeadline, isRequestTimeout, PANEL_READ_TIMEOUT_MS, STOP_REQUEST_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import type { ModelScopeWarning } from "@/lib/model-scope-warnings";
 import { rememberScrollPosition, sessionScrollTops } from "@/lib/scroll-memory";
 import {
@@ -682,6 +682,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   hasEarlierMessagesRef.current = hasEarlierMessages;
 
   /**
+   * The history pair as the view cache and the freshness check store it, written together and
+   * never apart.
+   *
+   * "Older history exists" is a promise the row keeps to the reader, and the promise cannot be
+   * kept without the watermark to ask with. A snapshot written as `hasMore: true` with no
+   * `oldestEntryId` restores a "Load earlier messages" row that answers nothing at all — no
+   * request, no spinner, no state change — and the freshness read that follows deliberately keeps
+   * the cached window on an unchanged revision, so it never repairs the pair: the dead row
+   * reappears on every visit. `canRenderOlderSentinel` is the read side of the same rule.
+   */
+  const cachedHistoryFlags = useCallback(() => ({
+    oldestEntryId: historyCursorRef.current,
+    hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
+  }), []);
+
+  /**
    * `entryIds` is parallel to `messages` (SessionContext). Two paths break the
    * parallelism, and this is the one place that repairs it:
    *
@@ -742,13 +758,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     let nextMessages = messages;
     let nextEntryIds = entryIds;
     let evicted = 0;
+    // The cursor the window lands on, collected with the eviction and written with the "older
+    // exists" claim below. The two are one fact: `entryIds[0]` is the empty string for the slots
+    // the live-append path pads, and a sentinel that promises a page with no watermark to ask
+    // for it is a dead row for the rest of the conversation.
+    let nextCursor: string | null = null;
     if (messages.length > loadedWindowCap(visibleCount)) {
       const trimmed = trimLoadedWindow(messages, entryIds, { visibleCount, keepEntryIds: keepIds });
       if (trimmed.evicted > 0) {
         evicted += trimmed.evicted;
         nextMessages = trimmed.messages;
         nextEntryIds = trimmed.entryIds;
-        if (trimmed.oldestEntryId) setHistoryCursor(trimmed.oldestEntryId);
+        if (trimmed.oldestEntryId) {
+          nextCursor = trimmed.oldestEntryId;
+          setHistoryCursor(trimmed.oldestEntryId);
+        }
       }
     }
     if (nextMessages.length > 0) {
@@ -761,15 +785,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         evicted += byBytes.evicted;
         nextMessages = byBytes.messages;
         nextEntryIds = byBytes.entryIds;
-        if (byBytes.oldestEntryId) setHistoryCursor(byBytes.oldestEntryId);
+        if (byBytes.oldestEntryId) {
+          nextCursor = byBytes.oldestEntryId;
+          setHistoryCursor(byBytes.oldestEntryId);
+        }
       }
     }
     if (evicted === 0) return;
     setMessages(nextMessages);
     setEntryIds(nextEntryIds);
     // Older history still exists: the sentinel stays, and it fetches from the
-    // cursor the window left behind.
-    setHasEarlierMessages(true);
+    // cursor the window left behind. The claim is only made when there is a cursor
+    // to fetch from — this line is the only writer in the app that can put
+    // "older exists" back after the server answered `hasMore: false` (the real end
+    // of the branch), and it used to make that claim with no cursor at all.
+    setHasEarlierMessages(Boolean(nextCursor ?? historyCursorRef.current));
   }, [messages, entryIds, loadedWindow]);
 
   if (!eventConnectionRef.current) {
@@ -1100,8 +1130,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
               ...d.context,
               messages: messagesRef.current,
               entryIds: entryIdsRef.current,
-              oldestEntryId: historyCursorRef.current,
-              hasMore: hasEarlierMessagesRef.current,
+              ...cachedHistoryFlags(),
             },
           }
         : d);
@@ -1118,8 +1147,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           messages: messagesRef.current,
           entryIds: entryIdsRef.current,
           leafId: d.leafId,
-          oldestEntryId: historyCursorRef.current,
-          hasMore: hasEarlierMessagesRef.current,
+          ...cachedHistoryFlags(),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
@@ -1220,13 +1248,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (loadFlightsRef.current.get(flightKey) === flight) loadFlightsRef.current.delete(flightKey);
     });
     return await flight;
-  }, [chatWorkspace, seedStreamingSnapshot, setToolPresetState, syncLiveModel]);
+  }, [cachedHistoryFlags, chatWorkspace, seedStreamingSnapshot, setToolPresetState, syncLiveModel]);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal }) => {
-    const requestId = ++contextLoadIdRef.current;
+    // Two staleness counters, because these are two unrelated reads wearing one name.
+    //
+    // A page (`before` set) *prepends* older rows; a read without it *replaces* the window (a
+    // leaf switch, a view refresh). They shared one counter, so an unrelated replacement read
+    // made an in-flight page stale and threw its rows away — and a discarded page changes no
+    // state, so the row that asked for it never re-armed: the reader's scroll-up met silence.
+    const isPage = Boolean(before);
+    const requestId = isPage ? ++contextPageIdRef.current : ++contextLoadIdRef.current;
+    const sessionGeneration = sessionGenerationRef.current;
     const isCurrent = () => (
       sessionIdRef.current === sid
-      && contextLoadIdRef.current === requestId
+      && sessionGenerationRef.current === sessionGeneration
+      && (isPage ? contextPageIdRef.current : contextLoadIdRef.current) === requestId
       && !options?.signal?.aborted
     );
     try {
@@ -1237,9 +1274,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (before) params.set("before", before);
       if (options?.tail) params.set("tail", String(options.tail));
       const url = `/api/sessions/${encodeURIComponent(sid)}/context?${params}`;
-      const res = await fetch(url, { signal: options?.signal });
+      // Bounded, headers *and* body, like every read that drives a visible loading state.
+      //
+      // This was a bare `fetch`. The page owns the chat's paging right, and the release lived in
+      // the settlement of this request: a read queued behind the conversation's long-lived SSE
+      // streams over HTTP/1.1's handful of connections never settles, so the "Load earlier
+      // messages" row froze on "loading…" and every later ask — a scroll, a re-check, the
+      // reader's click — returned from a busy check for the rest of the open conversation. The
+      // only reset lived in the session-switch block, which is exactly what made switching away
+      // and back "fix" it.
+      const res = await fetchWithRetry(url, {
+        timeoutMs: PANEL_READ_TIMEOUT_MS,
+        retryTimeoutMs: PANEL_READ_TIMEOUT_MS,
+        init: { signal: options?.signal },
+        shouldRetry: isCurrent,
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await res.json() as { context: SessionData["context"] };
+      const d = await readJsonWithDeadline<{ context: SessionData["context"] }>(res, PANEL_READ_TIMEOUT_MS) as { context: SessionData["context"] };
       if (!sessionHookMountedRef.current) return false;
       if (!isCurrent()) return false;
       // A "before" request prepends history; it is not a new tail message.
@@ -3474,8 +3525,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             messages: messagesRef.current,
             entryIds: entryIdsRef.current,
             leafId: activeLeafIdRef.current,
-            oldestEntryId: historyCursorRef.current,
-            hasMore: hasEarlierMessagesRef.current,
+            ...cachedHistoryFlags(),
             summaryTree: currentData.tree,
             thinkingLevel: currentData.context.thinkingLevel,
             model: currentData.context.model,
@@ -3652,6 +3702,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // request ids. Checking only the session id is not enough when the user
   // switches A -> B -> A before the first request settles.
   const contextLoadIdRef = useRef(0);
+  /**
+   * The page reads' own counter (`before` set — an older page that prepends).
+   *
+   * It used to share `contextLoadIdRef` with the replacement reads, so a leaf switch, a view
+   * refresh or the scroll-restore walk's own iteration made a valid older page stale and dropped
+   * its rows. A dropped page writes no state, so the sentinel that asked for it never re-armed.
+   */
+  const contextPageIdRef = useRef(0);
   const toolsLoadIdRef = useRef(0);
 
   const retryLoad = useCallback(() => {

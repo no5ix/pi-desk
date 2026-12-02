@@ -48,12 +48,19 @@ import {
   getPromptAnchorSpacerHeight,
   getVisibleRenderWindow,
   getNextVisibleCount,
-  OLDER_PAGE_RETRY_MS,
   isScrollAtTail,
   restoreScrollTop,
   MAX_NAVIGATED_LOADED_MESSAGES,
   VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
+import {
+  canRenderOlderSentinel,
+  createOlderPageLock,
+  olderPageOutcome,
+  planOlderAsk,
+  OLDER_PAGE_NO_PROGRESS_AUTO_ASKS,
+  type OlderPageLock,
+} from "@/lib/history-page-control";
 import { sessionVisibleCounts } from "@/lib/scroll-memory";
 import { isImeComposing } from "@/lib/ime";
 import { useChatAccess } from "@/hooks/useChatAccess";
@@ -776,7 +783,30 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // Kept for a short window so content that grows after the prepend (deferred
   // code highlighting, images, a Mermaid render) cannot move the view.
   const scrollAnchorRef = useRef<{ entryId: string; top: number; until: number } | null>(null);
-  const loadingOlderRef = useRef(false);
+  // One ask, one token: a cursor for a fetch, the window for a reveal. Declared with the rest of
+  // the paging state because the session-switch block below clears it during render.
+  const olderAskRef = useRef<{ token: string; at: number } | null>(null);
+  // The paging right, with an owner and an age.
+  //
+  // This used to be a boolean cleared in a `finally` that runs only when the request settles,
+  // plus a check evaluated *before* the reader's click is allowed through. A page queued behind
+  // the conversation's long-lived SSE streams never settles, so the row froze on "loading…" and
+  // every ask — the observer, the re-check and the click — returned from the busy check for the
+  // rest of the open conversation; the only release lived in the session-switch block. The lock
+  // is owned, so a settlement can never free a right it does not own, and a click can take the
+  // row back once the hold is older than the request's own retry budget.
+  const olderPageLockRef = useRef<OlderPageLock | null>(null);
+  if (!olderPageLockRef.current) olderPageLockRef.current = createOlderPageLock();
+  // The in-flight page's abort, so a session switch and an unmount end it (and its lock) at once.
+  const olderPageAbortRef = useRef<AbortController | null>(null);
+  // Settles that left the reader exactly where they were. The row stops asking on its own past a
+  // small budget, because a conversation whose server answer is empty is not a loop to hammer.
+  const noProgressRef = useRef(0);
+  // Bumped by every settle. The observer fires on a *crossing* and the re-check is keyed to the
+  // row's own inputs, so a settle that prepends nothing re-arms nothing: the reader is parked at
+  // the top, the row never leaves the viewport, no crossing happens, and "scroll up many times"
+  // is answered by silence. The settle is an arm.
+  const [olderSettleSeq, setOlderSettleSeq] = useState(0);
   // The row's own "loading…" news, so a click on the sentinel is answered on screen.
   const [loadingOlder, setLoadingOlder] = useState(false);
   const restoreStartedRef = useRef(false);
@@ -817,7 +847,14 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     setPendingScrollRestore(nextPosition && !nextPosition.atBottom ? nextPosition : null);
     setRestoreAnchorReady(false);
     restoreStartedRef.current = false;
-    loadingOlderRef.current = false;
+    // End the outgoing conversation's page: abort the request, drop the right it owned, forget
+    // its ask latch and its no-progress budget. This is the reset that made a session switch
+    // "fix" a dead row, and it must not be the only one.
+    olderPageAbortRef.current?.abort();
+    olderPageAbortRef.current = null;
+    olderPageLockRef.current?.invalidate();
+    olderAskRef.current = null;
+    noProgressRef.current = 0;
     setLoadingOlder(false);
     prevScrollDistanceRef.current = null;
     scrollAnchorRef.current = null;
@@ -884,7 +921,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
         return;
       }
 
-      loadingOlderRef.current = true;
+      const lock = olderPageLockRef.current;
+      // An app-driven navigation takes the row: the reader asked to be taken somewhere, and a
+      // scroll ask that owns the row is the one thing that must not block that.
+      const token = lock?.claim(sessionId, { force: true, now: Date.now() }) ?? null;
       let before = initialHistory.historyCursor;
       let hasMore = initialHistory.hasEarlierMessages;
       try {
@@ -910,7 +950,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           setPendingScrollRestore(null);
         }
       } finally {
-        loadingOlderRef.current = false;
+        lock?.release(token);
+        setOlderSettleSeq((seq) => seq + 1);
       }
     };
 
@@ -949,14 +990,25 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     const locate = async () => {
       const history = searchHistoryRef.current;
       let found = history.entryIds.includes(searchTarget.entryId);
-      if (!found && !sessionBusy && history.hasEarlierMessages && history.historyCursor && !loadingOlderRef.current) {
-        loadingOlderRef.current = true;
-        const container = scrollContainerRef.current;
-        if (container) prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
-        // ponytail: one extra page of 200 entries; deeper or other-branch hits just open the session.
-        const context = await loadContext(searchTarget.sessionId, activeLeafId, history.historyCursor, { tail: 200, signal: controller.signal });
-        loadingOlderRef.current = false;
-        found = Boolean(context && context.entryIds.includes(searchTarget.entryId));
+      if (!found && !sessionBusy && history.hasEarlierMessages && history.historyCursor) {
+        const lock = olderPageLockRef.current;
+        const token = lock?.claim(searchTarget.sessionId, { force: true, now: Date.now() }) ?? null;
+        // Claimed and released in a `finally`, and the read is bounded: this await used to be a
+        // bare fetch with no deadline, so a page queued behind the conversation's SSE streams
+        // never returned and never gave the paging right back — every later scroll-up on the
+        // sentinel then met a busy check for the rest of the open conversation.
+        try {
+          if (token) {
+            const container = scrollContainerRef.current;
+            if (container) prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
+            // ponytail: one extra page of 200 entries; deeper or other-branch hits just open the session.
+            const context = await loadContext(searchTarget.sessionId, activeLeafId, history.historyCursor, { tail: 200, signal: controller.signal });
+            found = Boolean(context && context.entryIds.includes(searchTarget.entryId));
+          }
+        } finally {
+          lock?.release(token);
+          setOlderSettleSeq((seq) => seq + 1);
+        }
       }
       if (controller.signal.aborted) return;
       if (found) {
@@ -1088,7 +1140,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // for the rest of the session, and every scroll-up was answered by an instant
   // return. So the latch is dropped when a page lands on the same cursor, and a
   // cursor is askable again once the cooldown passes.
-  const olderAskRef = useRef<{ token: string; at: number } | null>(null);
+  // The latch is cleared when a page lands on the same cursor and a cursor is askable again once
+  // the cooldown passes; the token rules themselves are `planOlderAsk`'s, pinned in
+  // `lib/history-page-control.test.mjs`.
   useEffect(() => {
     olderAskRef.current = null;
   }, [session?.id, activeLeafId]);
@@ -1096,18 +1150,36 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     const container = scrollContainerRef.current;
     const sentinel = sentinelRef.current;
     if (!container || !sentinel) return;
-    if (loadingOlderRef.current) return;
+    const force = options?.force === true;
+    const lock = olderPageLockRef.current;
+    if (!lock) return;
     const row = sentinel.getBoundingClientRect();
     const box = container.getBoundingClientRect();
     // The re-check asks only for a sentinel the reader can see, measured off the
     // container; a click is a reader who is already asking, so it is not measured.
-    if (!options?.force && (row.bottom <= box.top || row.top >= box.bottom)) return;
+    if (!force && (row.bottom <= box.top || row.top >= box.bottom)) return;
 
-    const hidden = hiddenRowsAboveRef.current;
-    if (hidden > 0) {
-      const token = `window:${visibleCount}:${hidden}`;
-      if (!options?.force && olderAskRef.current?.token === token) return;
-      olderAskRef.current = { token, at: Date.now() };
+    // One decision, four callers. `lib/history-page-control.ts` owns the rule: reveal what this
+    // tab holds *while revealing can do something* (at the window cap growing the window changes
+    // nothing, and the older page the server would answer must then be asked for, not revealed
+    // for ever); ask the server from the cursor; or say there is nothing this ask can reach.
+    const now = Date.now();
+    const decision = planOlderAsk({
+      hiddenRows: hiddenRowsAboveRef.current,
+      visibleCount,
+      windowCap: MAX_NAVIGATED_LOADED_MESSAGES,
+      hasEarlierMessages,
+      cursor: historyCursor,
+      loading: lock.isBusy({ force, now }),
+      force,
+      now,
+      latch: olderAskRef.current,
+      noProgress: noProgressRef.current,
+      noProgressBudget: OLDER_PAGE_NO_PROGRESS_AUTO_ASKS,
+    });
+
+    if (decision.action === "reveal") {
+      olderAskRef.current = { token: decision.token, at: now };
       // The reveal inserts rows above the viewport with the browser's own anchoring
       // off, so it is anchored exactly like a prepend: the row being read keeps its
       // distance, and the older rows arrive above it.
@@ -1116,36 +1188,42 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       growVisibleCount(getNextVisibleCount(visibleCount));
       return;
     }
+    if (decision.action !== "fetch") return;
 
-    if (!hasEarlierMessages) return;
-    const oldestId = historyCursor;
-    if (!oldestId) return;
-    const asked = olderAskRef.current;
-    if (!options?.force
-      && asked?.token === oldestId
-      && Date.now() - asked.at < OLDER_PAGE_RETRY_MS) return;
+    const oldestId = decision.cursor;
     const sid = session?.id ?? sessionIdRef.current;
     if (!sid) return;
-    olderAskRef.current = { token: oldestId, at: Date.now() };
-    loadingOlderRef.current = true;
+    // The right is claimed for this request. A straggler settlement cannot release a right it
+    // does not own, and a reader's click may take the row back from a hold older than the
+    // request's own retry budget.
+    const token = lock.claim(sid, { force, now });
+    if (!token) return;
+    olderAskRef.current = { token: oldestId, at: now };
     setLoadingOlder(true);
     captureScrollAnchor(container);
     prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
-    void loadContext(sid, activeLeafId, oldestId)
+    const controller = new AbortController();
+    olderPageAbortRef.current?.abort();
+    olderPageAbortRef.current = controller;
+    void loadContext(sid, activeLeafId, oldestId, { signal: controller.signal })
       .then((context) => {
-        // A page that landed with rows has answered the cursor. A page that failed,
-        // went stale, or came back with no rows leaves the cursor exactly where it
-        // was, and the reader's next ask — a scroll, the re-check, a click — must be
-        // a real request, not an instant return. Rows that landed never release it:
-        // a cursor that keeps returning rows would prepend the same page forever.
-        if (!context
-          || (context.messages.length === 0 && context.oldestEntryId === oldestId)) {
-          olderAskRef.current = null;
-        }
+        const settled = olderPageOutcome(context, oldestId, { aborted: controller.signal.aborted });
+        // A page that landed rows has answered this cursor. Every other outcome — failed, stale,
+        // aborted, empty, or a page whose cursor did not move — leaves the reader exactly where
+        // they were, so the latch is dropped and the next ask is a real request, not an instant
+        // return. Rows that landed never release it: a cursor that keeps returning rows would
+        // prepend the same page for ever.
+        if (!settled.progress) olderAskRef.current = null;
+        noProgressRef.current = settled.progress ? 0 : noProgressRef.current + 1;
       })
       .finally(() => {
-        loadingOlderRef.current = false;
+        lock.release(token);
+        if (olderPageAbortRef.current === controller) olderPageAbortRef.current = null;
         setLoadingOlder(false);
+        // The settle is an arm. The observer fires on a *crossing* and the re-check is keyed to
+        // the row's own inputs, so a settle that prepended nothing re-armed nothing: the reader
+        // parked at the top never produces a crossing, and every scroll-up met silence.
+        setOlderSettleSeq((seq) => seq + 1);
       });
   }, [
     activeLeafId, captureScrollAnchor, growVisibleCount, hasEarlierMessages, historyCursor,
@@ -1170,14 +1248,24 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     );
     observer.observe(sentinelEl);
     return () => observer.disconnect();
-  }, [loadOlderPage, scrollContainerRef, sentinelEl, visibleCount]);
+  }, [loadOlderPage, scrollContainerRef, sentinelEl, visibleCount, olderSettleSeq]);
   // The page that just landed, or the window that just grew, may have left the
   // sentinel in view: re-ask it (a tick later, so the prepended rows, their heights
-  // and the scroll anchor are settled).
+  // and the scroll anchor are settled). `olderSettleSeq` is the settle of a page that
+  // changed nothing: asking is the only way that row ever gets asked about again.
   useEffect(() => {
     const id = window.setTimeout(() => loadOlderPage(), 80);
     return () => window.clearTimeout(id);
-  }, [loadOlderPage, messages.length, sentinelEl, visibleCount]);
+  }, [loadOlderPage, messages.length, sentinelEl, visibleCount, olderSettleSeq]);
+
+  // A page leaves with its request: abort it and drop the paging right it owned. Nothing else in
+  // the file cleans the paging state up on unmount, and the read is a socket the browser keeps
+  // until it answers.
+  useEffect(() => () => {
+    olderPageAbortRef.current?.abort();
+    olderPageAbortRef.current = null;
+    olderPageLockRef.current?.invalidate();
+  }, []);
 
   // Keep the rendered window at least as large as what's loaded, so prepended
   // (older) pages stay visible instead of being sliced off the top. Bounded by
@@ -1895,15 +1983,22 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             loadOlderPage({ force: true });
             return;
           }
-          if (!session?.id || !historyCursor || loadingOlderRef.current || sessionBusy) return;
+          if (!session?.id || !historyCursor || olderPageLockRef.current?.isBusy() || sessionBusy) return;
           // Share the sentinel's paging lock so search and scroll cannot prepend
-          // the same page concurrently. Do not fetch older pages during a run.
-          loadingOlderRef.current = true;
+          // the same page concurrently. Do not fetch older pages during a run. The release is
+          // in a `finally` and the read is bounded, so the find panel's own button — disabled
+          // while this promise is pending — can be wedged by a request that never answers.
+          const lock = olderPageLockRef.current;
+          const token = lock?.claim(session.id, { force: true, now: Date.now() }) ?? null;
+          if (!token) return;
+          setLoadingOlder(true);
           try {
             const context = await loadContext(session.id, activeLeafId, historyCursor, { tail: 200 });
             if (context) setVisibleCount((count) => count + context.messages.length);
           } finally {
-            loadingOlderRef.current = false;
+            lock?.release(token);
+            setLoadingOlder(false);
+            setOlderSettleSeq((seq) => seq + 1);
           }
         }}
       />
@@ -2282,7 +2377,15 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
               // Rows held above the rendered window: the sentinel's first answer, and the
               // only one when the server has nothing older. Recorded for the ask.
               hiddenRowsAboveRef.current = startIndex;
-              const hasMore = startIndex > 0 || hasEarlierMessages;
+              // The row is drawn only when some ask can reach something: rows this tab already
+              // holds above the rendered window, or the server's next page — and that second
+              // promise needs the fetch watermark to ask with. A row over a `null` cursor is an
+              // affordance that answers nothing at all: no request, no spinner, no state change,
+              // for the rest of the open conversation. The sliding window writes that pair, and
+              // the view cache carries it from one visit to the next.
+              const hasMore = canRenderOlderSentinel({
+                startIndex, hasEarlierMessages, cursor: historyCursor,
+              });
               return (
                 <>
                   {hasMore && (

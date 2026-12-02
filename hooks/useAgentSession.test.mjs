@@ -10,6 +10,7 @@ const chatInputSource = await jitiSource(new URL("../components/ChatInput.tsx", 
 const composerPlusMenuSource = await jitiSource(new URL("../components/ComposerPlusMenu.tsx", import.meta.url));
 const messageViewSource = await jitiSource(new URL("../components/MessageView.tsx", import.meta.url));
 const appShellSource = await jitiSource(new URL("../components/AppShell.tsx", import.meta.url));
+const historyPageControlSource = await jitiSource(new URL("../lib/history-page-control.ts", import.meta.url));
 
 test("keeps the session event stream open through the idle grace window", () => {
   const finishSource = source.slice(
@@ -445,10 +446,18 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   assert.match(source, /setHasEarlierMessages\(d\.context\.hasMore\)/);
   assert.match(source, /setHistoryCursor\(d\.context\.oldestEntryId\)/);
   assert.match(loadContextSource, /setData\(\(prev\) => \{[\s\S]*messages: \[\.\.\.d\.context\.messages, \.\.\.prev\.context\.messages\]/);
-  assert.match(chatWindowSource, /const oldestId = historyCursor/);
+  // The cursor the page asks from is the history watermark, never a row's own id. The ask
+  // consults `planOlderAsk` with it (`lib/history-page-control.ts`), so the pin is on the state
+  // handed to the plan, not on a hand-written guard inside the loader.
+  assert.match(chatWindowSource, /cursor: historyCursor,/);
+  assert.match(chatWindowSource, /const oldestId = decision\.cursor;/);
   assert.doesNotMatch(chatWindowSource, /const oldestId = entryIds\[0\]/);
-  assert.match(chatWindowSource, /if \(!hasEarlierMessages\) return/);
-  assert.match(chatWindowSource, /const hasMore = startIndex > 0 \|\| hasEarlierMessages/);
+  // The row is drawn from the server's pagination state plus the rows this tab holds — and, since
+  // the dead-sentinel fix, only when some ask can actually reach something: a row over a `null`
+  // cursor promised a page it could never fetch.
+  assert.match(chatWindowSource, /canRenderOlderSentinel\(\{\n\s*startIndex, hasEarlierMessages, cursor: historyCursor,\n\s*\}\)/);
+  assert.match(historyPageControlSource, /export function planOlderAsk/,
+    "the ask's decision is the pure module's, where it is enumerated and tested");
   assert.doesNotMatch(chatWindowSource, /rendered\.length >= visibleCount/);
 });
 

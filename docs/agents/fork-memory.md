@@ -343,6 +343,72 @@ re-expanding cheap are bounded by **bytes** and entries, not entries alone
 `registerContentCache` so `announceContentPressure()` can empty them when the
 meter asks). A plain `Map` of thinking strings is the regression this replaces.
 
+## The row that loads older history is a decision, a right, and a cursor
+
+The report this section exists for: **in some completed sessions, scrolling up many times
+loads nothing, and switching to another session and back makes it load again.** That last
+clause is the diagnosis. ChatWindow stays mounted across a session switch and resets its
+per-conversation viewport state during render (`if (lazyLoadSessionKey !== appliedLazyLoadSessionKey)`).
+Every state that can make the row inert is in that reset, so a switch was the only escape.
+
+Three separate things had to be true for the row to work, and each was owned by a
+different hand-written copy of the same decision:
+
+- **The decision.** `planOlderAsk` in `lib/history-page-control.ts` answers what an ask can
+  reach: reveal the rows this tab holds above the rendered window, fetch the server's next
+  page from the watermark, or say there is nothing. The reveal is decided first — a sentinel
+  over loaded rows must reveal them, and when the server has nothing older that is the only
+  answer — but only while revealing *can do something*: at `MAX_NAVIGATED_LOADED_MESSAGES`
+  `growVisibleCount` returns the same number, React bails out, `startIndex` is never
+  recomputed, and a reveal that returns early there made every ask (scroll and click alike)
+  mutate nothing while the older page sat on the server. The reveal latch's `at` was recorded
+  and never compared, so its cooldown did not exist. `OLDER_PAGE_NO_PROGRESS_AUTO_ASKS`
+  bounds the re-arm: a session whose server answer is empty is not a loop to hammer.
+- **The right.** Paging is owned by a request (`createOlderPageLock`), not by a boolean. The
+  boolean was cleared in a `finally` that runs only when the request settles, the request was
+  a bare `fetch` in `loadContext` with no deadline, the busy check sat **before** the click's
+  `force` bypass, and the only reset was the switch block. A page queued behind the
+  conversation's long-lived SSE streams over HTTP/1.1's handful of connections never settles:
+  the row froze on "loading…" and every ask returned from the busy check for the rest of the
+  open conversation. `loadContext` is now `fetchWithRetry` + `readJsonWithDeadline` (headers
+  **and** body — the headers-then-silence case is the starved pool), the ask hands it an
+  `AbortController` that the switch and the unmount fire, `release` is by token so a
+  straggler settlement cannot free a right it does not own, and a reader's click takes the
+  row from a hold older than `OLDER_PAGE_LOCK_STALE_MS`. All four asks — the sentinel, the
+  scroll-restore walk, the search jump and `ConversationFind` — share that one right, each
+  released in a `finally`.
+- **The cursor, and the arm.** A row is drawn only when some ask can reach something
+  (`canRenderOlderSentinel`): rows above the window, or a page with a watermark to fetch it
+  with. The sliding window used to write `hasEarlierMessages = true` **unconditionally** after
+  an eviction (`useAgentSession.ts`) — the only writer that can resurrect a server
+  `hasMore: false`, which is the real end of the branch — with a cursor guarded by
+  `if (trimmed.oldestEntryId)`, and `entryIds[0]` is the empty string for the slots the live
+  append path pads. That pair round-trips through the view cache, and a `revisionUnchanged`
+  freshness read deliberately keeps the cached window, so it was never repaired: the dead row
+  came back on every visit. The pair is now written together (`cachedHistoryFlags`, and the
+  eviction's `setHasEarlierMessages(Boolean(nextCursor ?? …))`).
+
+**A settle is an arm.** The observer fires on a *crossing* and the 80 ms re-check is keyed to
+the row's own inputs, so a page that is discarded as stale, times out, 4xx/5xxs, or comes back
+empty changes no dep of any trigger: the reader parked at the top never produces a crossing,
+and every later scroll-up met silence. `olderSettleSeq` is bumped by every settle and is a dep
+of both triggers. The repo's own e2e used to tolerate exactly this ("whether a second page also
+chains in on its own is timing-dependent, so loop"); that tolerance is how it shipped.
+
+**Two staleness counters, not one.** An older page (`before` set) prepends; a read without it
+replaces the window. They shared `contextLoadIdRef`, so a leaf switch, a view refresh, or the
+scroll-restore walk's own next iteration made a valid in-flight page stale and dropped its
+rows — and a dropped page writes no state, so nothing re-asked. Pages have `contextPageIdRef`,
+and both are judged with the session generation, so an A → B → A page cannot write into the
+second visit.
+
+Pinned by `lib/history-page-control.test.mjs` (the decision, the right, the outcome, the
+affordance), `lib/fetch-timeout.test.mjs` (a body that goes quiet answers at the deadline, and
+leaves no unhandled rejection), `components/ChatWindow.scroll-anchor.test.mjs` (the wiring of
+all four asks, the fall-through, the arm in both trigger deps),
+`components/useAgentSession-session-isolation.test.mjs` (the split counters, the paired history
+flags) and `hooks/useAgentSession.test.mjs` (the cursor is the watermark, never `entryIds[0]`).
+
 ## Measuring the live path (Phase 8)
 
 `npm run memory:bench` is the server. `node scripts/memory-bench.mjs --wire` is
@@ -620,3 +686,12 @@ baseline run). The directory cache: `lib/file-listing-cache.ts`
 `loadedWindowByteCap`, `trimLoadedWindowByBytes`), wired in `hooks/useAgentSession.ts`
 (the trim runs the row cap, then the byte budget, on the same floors).
 `e2e/near-viewport-band.mjs` is the band-width sweep the 800 px is taken from.
+
+The older-history row: `lib/history-page-control.ts` (`planOlderAsk`, `createOlderPageLock`,
+`OLDER_PAGE_LOCK_STALE_MS`, `OLDER_PAGE_NO_PROGRESS_AUTO_ASKS`, `olderPageOutcome`,
+`canRenderOlderSentinel`), `lib/fetch-timeout.ts` (`PANEL_READ_TIMEOUT_MS`,
+`readJsonWithDeadline`), the asks and both triggers in `components/ChatWindow.tsx`
+(`loadOlderPage`, `olderSettleSeq`, the render-phase switch block, the sentinel's
+`canRenderOlderSentinel` gate), and in `hooks/useAgentSession.ts` the bounded
+`loadContext`, `contextPageIdRef`, `cachedHistoryFlags` and the eviction's paired
+`setHasEarlierMessages`.

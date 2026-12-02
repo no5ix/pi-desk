@@ -143,6 +143,41 @@ export async function fetchWithDeadline(
 export const DEFAULT_FETCH_RETRY_TIMEOUT_MS = 10_000;
 
 /**
+ * Read a response body with a deadline of its own.
+ *
+ * A deadline around `fetch` bounds the headers. The body of a streaming response is a separate
+ * promise, and a connection that sends headers and then goes quiet — the same starved HTTP/1.1
+ * pool that produces the hung reads in this file — leaves the caller's `res.json()` pending
+ * forever. Anything whose settlement releases a lock, a loading state, or a disabled control
+ * reads the body through this, not through `res.json()`.
+ *
+ * The caller's cancellation needs no second race: the signal handed to `fetchWithRetry` owns the
+ * response's body stream too, so a caller that cancels has `response.json()` reject with its own
+ * `AbortError`, which is what the caller wants to see.
+ */
+export async function readJsonWithDeadline<T = unknown>(
+  response: Response,
+  timeoutMs: number = PANEL_READ_TIMEOUT_MS,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new RequestTimeoutError(defaultRequestTimeoutMessage(timeoutMs), timeoutMs)),
+      timeoutMs,
+    );
+  });
+  const body = (async () => (await response.json()) as T)();
+  // A body the deadline outran has no receiver left; the abort of the underlying stream rejects
+  // it a moment later and nothing is there to catch that. Same reason as `fetchWithDeadline`.
+  body.catch(() => undefined);
+  try {
+    return await Promise.race([body, deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
  * One deadline-bounded retry. `shouldRetry` lets the caller drop a retry that
  * has become pointless — the user switching away mid-request, say — so a
  * stale load cannot cost another full timeout.

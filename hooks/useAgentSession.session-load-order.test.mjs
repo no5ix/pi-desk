@@ -21,7 +21,7 @@ test("every read of a session claims a ticket", () => {
 test("a read applies only while its ticket is the newest", () => {
   const guard = source.match(/const isCurrent = \(\) => \(\n\s*sessionIdRef\.current === sid\n\s*&& sessionGenerationRef\.current === sessionGeneration\n\s*&& sessionLoadSequenceRef\.current\.isLatest\(loadTicket\)\n\s*\);/);
   assert.ok(guard, "isCurrent includes the newest-claim test");
-  const load = source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[chatWorkspace, seedStreamingSnapshot, setToolPresetState, syncLiveModel\]\);/);
+  const load = source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, seedStreamingSnapshot, setToolPresetState, syncLiveModel\]\);/);
   assert.ok(load, "loadSession body found");
   const applies = load[0].match(/if \(!isCurrent\(\)\) return null;/g) ?? [];
   assert.equal(applies.length, 2, "the transcript apply and the agent-state apply both respect the guard");
@@ -34,7 +34,7 @@ test("the fast paths that keep the view stable stay intact", () => {
   assert.match(source, /const cached = promoted \? null : getSessionViewSnapshot\(session\.id\);/);
   assert.match(source, /const openLoad = loadSession\(session\.id, !cached && !promoted, true, \{ force: true \}\);/,
     "opening a session is the authoritative forced read (and ?force=1 evicts a wrapper the disk passed)");
-  assert.match(source, /const requestId = \+\+contextLoadIdRef\.current;/,
-    "the pagination path keeps its own request-id guard");
+  assert.match(source, /const requestId = isPage \? \+\+contextPageIdRef\.current : \+\+contextLoadIdRef\.current;/,
+    "the pagination path keeps its own request-id guard, separate from the replacement reads");
   assert.match(source, /if \(d\.wrapperRebuilt\) \{/, "the disk-ahead wrapper rebuild keeps closing and reopening the stream");
 });
