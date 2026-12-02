@@ -19541,6 +19541,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      the chip ellipsizes inside it, so the message keeps the head in both tabs. */
   flex: 0 1 auto;
   min-width: 0;
+  /* One line, always, and only the chip gives width. A flex item shrinks no further than
+     its min-content box, and a wrapping count's min-content is one word (`7` over `files`),
+     so the pair `flex: 0 1 auto` + default wrapping squeezed "7 files" onto two lines and
+     grew the head's height row by row. With the text kept on one line, the age and the
+     count cannot shrink below their own width, and the chip — which has `overflow: hidden`,
+     so its minimum is zero — is the only thing that gives. */
+  white-space: nowrap;
   color: var(--text-muted);
   font-size: var(--fs-micro);
 }

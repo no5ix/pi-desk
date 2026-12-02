@@ -642,8 +642,14 @@ function ShelfTab({
   // with the work lifting out of it (pop) and the bin in the destructive ink — and the
   // files are listed under the head and stay listed. A click that opened the file list was
   // a hidden second state: the tab's whole content (which files went away) was one guess
-  // away, and the list the Idea Shelf shows at rest. The row's ⋮ keeps the presses the
-  // head has no room for — Apply & keep, export a patch, copy the message.
+  // away, and the list the Idea Shelf shows at rest.
+  //
+  // The row's ⋮ went with it, and so did the dead 24px it left at the head's right end: the
+  // kebab is `opacity: 0` at rest and 18px wide with `margin-left: auto`, so the bin — the
+  // row's last visible press — sat a finger's width short of the panel's border while
+  // nothing stood where it was. The presses the kebab carried (Apply & keep, export a
+  // patch, copy the message) answer the head's right click, the app's other way to a row
+  // menu; a file row keeps its own menu for its diff and its single-file unshelve.
   return (
     <div className="git-shelf-tab">
       <GitErrorLine error={error} />
@@ -654,7 +660,13 @@ function ShelfTab({
       <div className="git-shelf-list" role="list">
         {(shelves.data ?? []).map((entry) => (
           <div key={entry.id} className="git-shelf-row" role="listitem">
-            <div className="git-shelf-head">
+            <div
+              className="git-shelf-head"
+              onContextMenu={(event) => {
+                event.preventDefault();
+                open(event.currentTarget, menuFor(entry));
+              }}
+            >
               <span className="git-shelf-message" title={entry.message}>{entry.message}</span>
               <span className="git-shelf-meta">
                 {entry.branch ? (
@@ -678,11 +690,6 @@ function ShelfTab({
               >
                 <GitTrashIcon />
               </GitIconButton>
-              <GitRowMenuButton
-                label={t("git.rowMenu")}
-                items={menuFor(entry)}
-                onOpen={(anchor, _items, point) => open(anchor, menuFor(entry), point)}
-              />
             </div>
             <div className="git-shelf-files-list">
               {entry.files.map((filePath) => (
