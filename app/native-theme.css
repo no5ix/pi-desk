@@ -1491,6 +1491,13 @@
   --bg-hover: rgba(0, 0, 0, 0.04);
   --bg-selected: rgba(0, 0, 0, 0.07);
   --sidebar-selected: rgba(0, 0, 0, 0.08);
+  /* The Git panel's repository picker — the plate behind the folder, the project's name and
+     the chevron while the pointer is on it and while its list is open. The picker wears no box
+     at rest, so this plate is its only answer to the pointer, and the ask (2026-12) is for it
+     to read as a plate: a clear notch of ink off the row's page (#fcfcfd), hand-picked off the
+     palette the way `--file-list-bg` is, not the 4% film the generic hover roles carry. */
+  --git-repo-picker-plate: #e1e1e2;
+  --git-repo-picker-plate-open: #e1e1e2;
   /* Two edge tiers: --border outlines a surface (cards, inputs, code blocks);
      --separator divides rows inside one. A hairline is 0.5px on retina, so
      both sit well above the 7% a full pixel would need. */
@@ -1761,6 +1768,10 @@ html.dark {
   --bg-hover: rgba(255, 255, 255, 0.05);
   --bg-selected: rgba(255, 255, 255, 0.10);
   --sidebar-selected: rgba(255, 255, 255, 0.10);
+  /* The picker's plate here is the pair the generic roles already gave it: a film of white
+     over the page's near-black, the open list one notch above the pointer. */
+  --git-repo-picker-plate: rgba(255, 255, 255, 0.05);
+  --git-repo-picker-plate-open: rgba(255, 255, 255, 0.1);
   --border: rgba(255, 255, 255, 0.14);
   --separator: rgba(255, 255, 255, 0.09);
   --surface: #242424;
@@ -17386,13 +17397,13 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    a control with no box of its own that never painted anything would read as the row's
    label, not as the thing that opens a menu. */
 .git-repo-button:hover {
-  background: var(--bg-hover);
+  background: var(--git-repo-picker-plate);
 }
 
 /* The open state is the list's own: the plate lifts off the header, the way
    `.app-select-trigger[data-state="open"]` does. No border enters into it. */
 .git-repo-button.is-open {
-  background: var(--bg-selected);
+  background: var(--git-repo-picker-plate-open);
 }
 
 .git-repo-button:focus-visible {
