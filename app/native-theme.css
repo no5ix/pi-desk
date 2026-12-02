@@ -19041,7 +19041,17 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
+  /* The plate runs to the column's border, as the branch tree's section header does (see
+     `.git-tree-section-header` above). The commit list reserves a scrollbar gutter
+     (`--git-list-gutter`) and every row is sized to its content box, so the band over
+     STAGED / CHANGES / UNVERSIONED stopped 8px short of the split's divider and left a
+     bare channel beside the strip that owns the list. The box grows by the gutter and the
+     negative margin pulls the margin box back to the list's width, so nothing overflows
+     the list's `overflow-x: hidden` and nothing is clipped at the padding edge; the
+     checkbox and the label keep their 8px inset, so only the paint grows. */
+  width: calc(100% + var(--git-list-gutter, 8px));
+  margin-right: calc(var(--git-list-gutter, 8px) * -1);
+  padding: 3px calc(8px + var(--git-list-gutter, 8px)) 3px 8px;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
   position: sticky;
