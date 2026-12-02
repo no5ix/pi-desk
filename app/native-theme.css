@@ -20266,6 +20266,31 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   color: inherit;
 }
 
+/* The caret's word and a double-clicked word: every occurrence of it. A drag is the app's
+   token (above), and Monaco marks the occurrences with its own text decorations —
+   `.selectionHighlight` for the word at the caret, `.wordHighlight`, `.wordHighlightStrong`
+   and `.wordHighlightText` for the occurrences a language service reports
+   (`node_modules/monaco-editor/esm/vs/editor/contrib/wordHighlighter/browser/
+   highlightDecorations.css`). Neither half of that is the palette's: the theme table puts
+   the *inactive* selection ink there, one step paler than a drag, and names no border at
+   all, so the built-in light theme's gray outline survives. One word then read three ways
+   in one tab — a solid plate where it was dragged, an outlined box where it was clicked.
+   Occurrences take the selection token, so a caret, a double-click and a drag are one
+   ink, and the inherited outline goes away. The border stays for the high-contrast themes:
+   there the outline is the theme's own way of marking an occurrence, not the machine's.
+   The rules are injected after this sheet at the same specificity, so they answer
+   `!important`. */
+.code-editor-monaco .monaco-editor .focused .selectionHighlight,
+.code-editor-monaco .monaco-editor .wordHighlight,
+.code-editor-monaco .monaco-editor .wordHighlightStrong,
+.code-editor-monaco .monaco-editor .wordHighlightText {
+  background-color: var(--editor-selection) !important;
+}
+
+.code-editor-monaco .monaco-editor:not(.hc-black):not(.hc-light) :is(.focused .selectionHighlight, .wordHighlight, .wordHighlightStrong, .wordHighlightText) {
+  border-color: transparent !important;
+}
+
 /* The Edit panel's scrollbar is the app's scrollbar, not Monaco's. The ink is already
    one token — `scripts/build-ayu-monokai.mjs` paints the light slider with
    `--scroll-thumb` — but Monaco draws it 10px wide, square and behind a shadow, so on
