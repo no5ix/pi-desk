@@ -1477,6 +1477,45 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     };
   }, [isEmptyNew, scrollContainerRef]);
 
+  // The composer has two homes and one instance: the conversation's dock, and the prompt row
+  // the reader is editing from ("Edit from here", components/MessageView.tsx). The card is
+  // portaled into a host node built once, and only that node moves in the DOM, so the composer
+  // never remounts between the two: the draft, the attachments, the caret, the measured textarea
+  // and the open menus survive the trip. Remounting is the trap here — the click's own commit is
+  // the one that moves the card, and the draft store is written by an effect, so an unmount in
+  // that commit throws away the very text the click just restored into the box.
+  const [composerHost, setComposerHost] = useState<HTMLDivElement | null>(null);
+  const dockComposerRef = useRef<HTMLDivElement | null>(null);
+  // The editing row publishes its box through MessageView's `onEditSlot`; null takes it away
+  // (cancel, send, a session switch, a row evicted from the rendered window) and the card goes
+  // back to the dock with everything it holds.
+  const [editComposerSlot, setEditComposerSlot] = useState<HTMLDivElement | null>(null);
+  const handleEditComposerSlot = useCallback((el: HTMLDivElement | null) => {
+    setEditComposerSlot(el);
+  }, []);
+  const composerPlacement = editComposerSlot ? "inline" as const : "dock" as const;
+
+  useLayoutEffect(() => {
+    const host = document.createElement("div");
+    host.className = "chat-composer-host";
+    setComposerHost(host);
+    return () => {
+      host.remove();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!composerHost) return;
+    const target = editComposerSlot ?? dockComposerRef.current;
+    if (!target || composerHost.parentElement === target) return;
+    target.appendChild(composerHost);
+    if (!editComposerSlot) return;
+    // The row the card moved into is where the work is: centre it, so the card's menus —
+    // which grow up and cap themselves to the visible box (lib/composer-panel-placement.ts)
+    // — get the room above them, and the prompt being rewritten is not at the viewport edge.
+    editComposerSlot.scrollIntoView({ block: "center" });
+  }, [composerHost, editComposerSlot]);
+
   const hasStreamingContent = Boolean(streamState.streamingMessage?.content.length);
   const messageCwd = chatOnly ? chatFolderCwd : session?.cwd ?? newSessionCwd ?? undefined;
   // Keys that do not change when a sent or streamed message gets its entry id
@@ -1663,6 +1702,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const chatInputElement = (
     <ChatInput
       ref={chatInputRef}
+      // The card is the dock's, or the editing prompt row's: same controls, and the row owns
+      // the width and the alignment (components/ChatInput.tsx drops the band's gutters).
+      placement={composerPlacement}
       // The corner is for the conversation's composer. A docked side chat has no room to
       // grow into — its column is a panel beside the chat — so the button is not drawn.
       expanded={panel ? false : composerExpanded}
@@ -1990,6 +2032,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                     // that all fork the same conversation.
                     onBranchInNewChat={options.branchRow && !bashRunning && !isNew ? handleBranchInNewChat : undefined}
                     onEditContent={handleEditContent}
+                    // The editing row's box is the composer's second home.
+                    onEditSlot={handleEditComposerSlot}
                     editDisabled={sessionBusy}
                     onCancelEdit={cancelEdit}
                     isEditing={editEntryId === entryIds[idx]}
@@ -2411,7 +2455,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             </div>
           </div>
         )}
-        {chatInputElement}
+        {/* The composer's dock. The card is not rendered here: it is portaled into the host
+            node, which lives in this dock while the conversation is read normally and in the
+            prompt row the reader is editing from. The dock collapses when the card is away. */}
+        <div ref={dockComposerRef} className="chat-composer-dock" />
+        {composerHost ? createPortal(chatInputElement, composerHost) : null}
         {belowEditorWidgets.length > 0 && (
           <div className="extension-status-shelf has-widgets">
             <ExtensionWidgets widgets={belowEditorWidgets} />

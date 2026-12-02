@@ -81,6 +81,49 @@ history or modify the outbox. A clear-generation guard rejects late attachment
 read/conversion results and revokes discarded image preview URLs. Cancel remains
 a separate, non-destructive action that only leaves history-edit mode.
 
+## Edit from here: the prompt's own box becomes the composer
+
+The 2026-08 ask is exact: *click "Edit from here" below a previous prompt and that prompt's box
+changes into a chat composer, with the full composer functionality, holding the prompt's text.*
+The row's bubble steps out of the way and the **conversation's own composer card** is the box the
+reader rewrites — model, reasoning, tool preset, attachments, `/` commands, `@`/`#` mentions, the
+queue, Send. Not a second textarea that only takes text.
+
+**One instance, two homes.** `ChatWindow` keeps a single `chatInputElement`, portaled into a host
+node it creates once (`.chat-composer-host`), and moves **only that node** in the DOM: the dock
+(`.chat-composer-dock`, inside `.chat-composer-overlay`) while the conversation is read normally,
+and the editing row's `.message-edit-composer` box while a prompt is being rewritten. Moving the
+node — not the React element — is the point: the click's own commit is the one that moves the
+card, and the draft store is written by an effect, so remounting the composer in that commit throws
+away the text the click just restored. The draft, the attachments, the caret, the measured textarea
+and any open menu survive the trip.
+
+A **second composer instance** in the row is the shape this rule rejects: two drafts, two device-copy
+keys, two sets of banners, and every handle the app holds — `chatInputRef`, the sidebar's "Insert
+into chat", a quote, a restored submission, a `#` mention — pointed at the box the reader is not
+looking at. `components/ChatWindow.edit-composer.test.mjs` pins the shape.
+
+The row publishes its box through `MessageView`'s `onEditSlot` (a prop the memo comparator compares,
+or it never lands); `ChatWindow` moves the host on it, centring the row (`scrollIntoView:
+"center"`) so the card's upward menus get their room. Taking the box away — Cancel, a send, a
+session switch, a row evicted from the rendered window — puts the card back in the dock with
+everything it holds; the dock collapses while the card is away, and the list's bottom spacer
+shrinks with the measured dock height.
+
+`ChatInput` gets one prop for this: `placement: "dock" | "inline"`. `inline` drops the band's
+gutters and the column's centring (the row owns the width and the side) and adds
+`.chat-input-shell.is-inline` / `.chat-input-column.is-inline`; every control stays. The sheet
+makes the row's box wider than a prose bubble (`min(100%, 720px)`, right-aligned like the bubble),
+lifts the editing row (`z-index: 30`) so its menus paint over the rows below, and drops the wrap's
+centring and bottom gap.
+
+**Why a full composer can live in a scrolling list at all:** the composer's menus are not portalled,
+so they are clipped by the scrollport — and `getVisibleTopBoundary` / `getUpwardMenuMaxHeight` in
+`lib/composer-panel-placement.ts` walk the ancestors that clip and cap an upward menu to the visible
+box. Inside the message list that cap is the scrollport, which keeps every menu row reachable.
+`e2e/edit-composer-row.mjs` measures the menu inside the scroller, the one-card rule, the prefilled
+text, the admission refusal, Cancel and Send, and asserts the fixture mirrors the shell's shape.
+
 ## Composer: one card, one row — the `+`, the prompt, Send
 The card is **one row on every tier while the prompt is one line** (`.chat-composer-editor`
 carries `data-inline`; only the quote dialog's box keeps a column): the `+`, the prompt, Send.

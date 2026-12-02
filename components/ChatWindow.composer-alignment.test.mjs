@@ -66,7 +66,9 @@ test("composer and message columns share one padding and one max width", () => {
   const columnPadding = Number(/const CHAT_COLUMN_PADDING = (\d+);/.exec(source)?.[1]);
   assert.ok(Number.isFinite(columnPadding), "CHAT_COLUMN_PADDING must be a number");
 
-  const composerPadding = Number(/padding: compact \? 0 : "0 (\d+)px 8px"/.exec(inputSource)?.[1]);
+  // The dock's fieldset insets the column; the editing row's composer (placement="inline",
+  // "Edit from here") takes no gutter because the row owns the width and the side.
+  const composerPadding = Number(/padding: compact \|\| inlinePlacement \? 0 : "0 (\d+)px 8px"/.exec(inputSource)?.[1]);
   const widgetPadding = Number(/className="mb-2 w-full" style=\{\{ padding: "0 (\d+)px" \}\}/.exec(source)?.[1]);
 
   assert.equal(composerPadding, columnPadding, "the composer fieldset must inset the column like the message list");

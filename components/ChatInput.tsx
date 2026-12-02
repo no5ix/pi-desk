@@ -219,6 +219,16 @@ interface Props {
   onComposerWorktreeRemoved?: (path: string, fallbackRoot: string | null) => void;
   /** Focus the textarea on mount / when this becomes true (e.g. New task page). */
   autoFocus?: boolean;
+  /**
+   * Where the composer card is being drawn. `dock` (the default) is the conversation's
+   * bottom band: the shell keeps the band's gutters and centres the card on the chat
+   * column's axis. `inline` is the prompt row the reader is editing from
+   * ("Edit from here", components/MessageView.tsx): the row owns the width and the
+   * alignment, so the shell takes no gutter and centres nothing — the card fills the
+   * row it was placed in. It is the same instance with the same controls either way;
+   * only the box around it changes.
+   */
+  placement?: "dock" | "inline";
 }
 
 export interface ChatInputHandle {
@@ -852,7 +862,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   compact = false,
   expanded = false,
   onExpandedChange,
+  placement = "dock",
 }: Props, ref) {
+  // The row's composer ("Edit from here") owns its own box: no band gutter, no centring.
+  const inlinePlacement = placement === "inline";
   const { t } = useI18n();
   const { fontSize } = useChatAppearance();
   const isMobile = useIsMobile();
@@ -2584,14 +2597,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     <fieldset
       disabled={builtinCommandPending}
       aria-busy={builtinCommandPending}
-      className={compact ? undefined : "chat-input-shell"}
+      className={compact ? undefined : `chat-input-shell${inlinePlacement ? " is-inline" : ""}`}
       style={{
         flexShrink: 0,
         minWidth: 0,
         margin: 0,
         border: 0,
         background: "transparent",
-        padding: compact ? 0 : "0 16px 8px",
+        padding: compact || inlinePlacement ? 0 : "0 16px 8px",
         opacity: builtinCommandPending ? 0.5 : 1,
         transition: "opacity var(--dur-base) var(--ease-native)",
       }}
@@ -2610,7 +2623,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           e.target.value = "";
         }}
       />}
-      <div style={{ maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
+      {/* The dock centres the card on the chat column's axis; the editing row has already
+          chosen the width and the side, so the column stretches into it. */}
+      <div
+        className={inlinePlacement ? "chat-input-column is-inline" : "chat-input-column"}
+        style={inlinePlacement ? undefined : { maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}
+      >
         {workspaceUnavailable
           ? <WorkspaceUnavailableBanner workspace={workspaceUnavailable} onRecheck={onRecheckWorkspace} />
           : <ModelErrorBanner error={modelError} />}

@@ -14623,6 +14623,56 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   pointer-events: none;
 }
 
+/* The composer's two homes (components/ChatWindow.tsx).
+ *
+ * The card is ONE instance, portaled into a host node, and only that node moves: the
+ * conversation's dock, or the prompt row the reader is editing from ("Edit from here", the box
+ * components/MessageView.tsx publishes in place of the bubble). The host takes the pointer
+ * because the dock's band rule (`.chat-composer-overlay > *`) is not above it inside a message
+ * row, and the editing row lifts the card above the rows that follow it so its upward menus
+ * paint over the conversation: the menus cap themselves to the scroller's visible box
+ * (getVisibleTopBoundary in lib/composer-panel-placement.ts walks the ancestors that clip),
+ * which is what keeps every composer menu reachable inside a list that clips.
+ *
+ * The dock collapses while the card is away — the band keeps its fade, its live-files card and
+ * its widgets, and the list's bottom spacer shrinks with the measured dock height. */
+.chat-composer-host {
+  pointer-events: auto;
+  min-width: 0;
+}
+.chat-composer-dock {
+  min-width: 0;
+}
+.message-user.is-editing {
+  position: relative;
+  z-index: 30;
+  width: 100%;
+}
+/* The row is right-aligned like the bubble it replaces, and a composer needs a wider box
+   than a prose bubble: the row carries the `+`, the prompt and Send on one line. */
+.message-edit-composer {
+  width: min(100%, 720px);
+  max-width: 100%;
+  min-width: 0;
+  pointer-events: auto;
+}
+/* The row owns the width and the side, so the band's centring and its bottom gap are
+   dropped: the card fills the row it was placed in. */
+.message-edit-composer .chat-composer-wrap {
+  max-width: none;
+  padding-bottom: 0;
+}
+/* The composer's own column stretches into the row instead of centring on the chat axis. */
+.message-edit-composer .chat-input-column.is-inline {
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .message-edit-composer {
+    width: 100%;
+  }
+}
+
 /* Artifacts list: icon fallbacks carry a hue per kind of output. */
 .artifacts-thumb:not(.is-filled)[data-tone] {
   border-color: color-mix(in srgb, var(--tone) 22%, transparent);

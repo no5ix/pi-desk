@@ -67,12 +67,22 @@ try {
     "Cancel is the way out of history-edit mode");
   assert.equal(await composer.inputValue(), "", "and it leaves the composer as it was");
   await edit.click({ force: true });
+  // "Edit from here" hands the prompt's own box to the composer: the bubble steps out and the
+  // card the conversation writes to is the one inside the row (components/ChatWindow.tsx moves
+  // the one composer instance there).
+  assert.equal(await page.locator(".message-edit-composer .chat-composer").count(), 1,
+    "the prompt's own box carries the composer card");
+  assert.equal(await page.locator(".message-user-bubble").count(), 0,
+    "the bubble steps out of the way while its row is the composer");
   const draft = JSON.parse(await page.locator("#draft").textContent());
   assert.equal(draft.content[0].text, "describe");
   assert.equal(draft.content[1].type, "image");
   assert.match(await page.locator("#stored").textContent(), /Multiply coordinates/);
   await page.getByRole("button", { name: "Resend edit", exact: true }).click();
-  assert.equal((await bubble.textContent()).trim(), "describe");
+  assert.equal(await composer.inputValue(), "describe", "the row's composer carries the resent prompt");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click({ force: true });
+  assert.equal((await bubble.textContent()).trim(), "describe", "Cancel gives the bubble back");
+  assert.equal(await page.locator(".message-edit-composer").count(), 0, "the row is a bubble again");
   assert.deepEqual(errors, []);
   console.log("PASS: live MessageView optimistic/delivered/history/edit/resend, attachments preserved, stored input untouched");
 } finally { await browser.close(); await new Promise((resolve) => server.close(resolve)); }

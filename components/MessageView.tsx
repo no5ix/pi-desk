@@ -405,6 +405,13 @@ interface Props {
   editDisabled?: boolean;
   onCancelEdit?: () => void;
   isEditing?: boolean;
+  /**
+   * The row this prompt is being edited from hands the shell the box its composer
+   * occupies: "Edit from here" replaces the bubble with the conversation's composer
+   * (components/ChatWindow.tsx moves that one instance into this box), so the row
+   * publishes the node and takes it away again. Only the editing row gets the callback.
+   */
+  onEditSlot?: (el: HTMLDivElement | null) => void;
   showTimestamp?: boolean;
   prevTimestamp?: number;
   sessionId?: string;
@@ -503,7 +510,7 @@ function haveSameRelevantToolResults(
   return true;
 }
 
-export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, cwd, onOpenFile, onOpenFileDiff, onOpenSession, entryId, searchBlock, onBranchInNewChat, forking, onEditContent, editDisabled, onCancelEdit, isEditing, showTimestamp, prevTimestamp, sessionId, writtenFiles, onCompact, isCompacting, compactError, onOpenModelSettings, turnDurationMs, expandLatestThinking, onContentToggle }: Props) {
+export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, cwd, onOpenFile, onOpenFileDiff, onOpenSession, entryId, searchBlock, onBranchInNewChat, forking, onEditContent, editDisabled, onCancelEdit, isEditing, onEditSlot, showTimestamp, prevTimestamp, sessionId, writtenFiles, onCompact, isCompacting, compactError, onOpenModelSettings, turnDurationMs, expandLatestThinking, onContentToggle }: Props) {
   // The row's own entry id rides with the control, so the viewport knows which row is
   // about to grow. The prop from ChatWindow stays a stable reference, which the memo
   // comparator below relies on.
@@ -512,7 +519,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     [onContentToggle, entryId],
   );
   if (message.role === "user") {
-    return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onEditContent={onEditContent} editDisabled={editDisabled} onCancelEdit={onCancelEdit} isEditing={isEditing} onContentToggle={notifyContentToggle} />;
+    return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onEditContent={onEditContent} editDisabled={editDisabled} onCancelEdit={onCancelEdit} isEditing={isEditing} onEditSlot={onEditSlot} onContentToggle={notifyContentToggle} />;
   }
   if (message.role === "assistant") {
     return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} cwd={cwd} onOpenFile={onOpenFile} onOpenFileDiff={onOpenFileDiff} onOpenSession={onOpenSession} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} onBranchInNewChat={onBranchInNewChat} forking={forking} writtenFiles={writtenFiles} onCompact={onCompact} isCompacting={isCompacting} compactError={compactError} onOpenModelSettings={onOpenModelSettings} turnDurationMs={turnDurationMs} expandLatestThinking={expandLatestThinking} />;
@@ -557,6 +564,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     && prev.onEditContent === next.onEditContent
     && prev.onCancelEdit === next.onCancelEdit
     && prev.isEditing === next.isEditing
+    && prev.onEditSlot === next.onEditSlot
     && prev.showTimestamp === next.showTimestamp
     && prev.prevTimestamp === next.prevTimestamp
     && prev.writtenFiles === next.writtenFiles
@@ -569,7 +577,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     && prev.onContentToggle === next.onContentToggle;
 });
 
-function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, editDisabled, onCancelEdit, isEditing, onContentToggle }: {
+function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, editDisabled, onCancelEdit, isEditing, onEditSlot, onContentToggle }: {
   message: UserMessage;
   cwd?: string;
   onOpenFile?: (filePath: string, page?: number) => void;
@@ -578,6 +586,8 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
   editDisabled?: boolean;
   onCancelEdit?: () => void;
   isEditing?: boolean;
+  /** This row is the editing one: the box its composer is moved into. */
+  onEditSlot?: (el: HTMLDivElement | null) => void;
   /** A row that grows the page under the finger tells the scroll viewport, so the row
    *  keeps its place and the control stays in reach: ChatWindow's `handleContentToggle`. */
   onContentToggle?: (control: HTMLElement | null) => void;
@@ -665,11 +675,27 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
     });
   };
 
+  // Editing means the row carries the composer, so the bubble steps out of the way.
+  const editingRow = isEditing && !!onEditSlot;
+
   return (
     <div
-      className="message-user"
+      className={`message-user${editingRow ? " is-editing" : ""}`}
       style={{ marginBottom: 16, display: "flex", flexDirection: "column", alignItems: "flex-end" }}
     >
+      {editingRow && (
+        // "Edit from here": the prompt's own box becomes the composer. The shell moves
+        // the conversation's one composer instance into this node (components/ChatWindow.tsx),
+        // so the reader edits the prompt where they read it, with every control the
+        // composer has — model, reasoning, tools, attachments, `/` commands, `@` mentions.
+        <div
+          className="message-edit-composer"
+          ref={onEditSlot}
+          role="group"
+          aria-label={t("i18n.editFromHere")}
+        />
+      )}
+      {!editingRow && (
       <div style={{ display: "flex", alignItems: "flex-end", gap: 6, maxWidth: "min(78%, 660px)" }}>
         <div
           className={`message-user-bubble${isEditing ? " is-editing" : ""}`}
@@ -760,8 +786,8 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
             </>
           )}
         </div>
-
       </div>
+      )}
 
       {/* Bottom row: action buttons + timestamp */}
       {(time || canEdit || canCancelEdit || true) && (
