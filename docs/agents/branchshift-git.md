@@ -372,6 +372,32 @@ shipped broken:
   read as the row's `padding-left`, so the drawing and the indent cannot drift.
   A fixed 76px box drew eighteen lanes outside itself: lines arriving from
   nowhere.
+- **A lane line leaves its lane in one row of diagonal, in both directions**
+  (`linePath`). The left-going case used to run vertical down its **own** lane to
+  the row above its target and only bend across there, while `computeGraphLayout`
+  hands a finished lane to the next branch at once (`findFreeOrAppend` takes the
+  first free slot; `compactLanes` trims only trailing nulls). So one branch's
+  rail was painted straight through another branch's node: five tips over the same
+  base commit, in the date order the panel reads, each ending its lane on a merge
+  into that base — and the panel drew `wt/2fe-memory-optmz →
+  wt/2-scroll-up-no-load` as parent and child, two tips that share one parent. The
+  right-going case already left its lane in one row, which is why only the common
+  case (a tip merging into the older lane to its left) lied. A line that leaves
+  its lane immediately runs down the lane it lands in, and that lane already holds
+  the target, so it meets no node that is not its own endpoint. Measured on
+  `git log --all --date-order` of this repository (a 200-commit page): 4 lanes and
+  **0** nodes painted on a rail, against the same 4 lanes and **5** nodes on a rail
+  before
+  — three `merge-left` cases and one `fork-left`, including the reported pair.
+  The same rule reaches the **stub** a filtered page draws for a parent that is not
+  on screen: a full-row straight stub ended on the next row's node and read as the
+  hidden link, so it stops at `ROW_HEIGHT * 0.6` now (a slanted stub already ended
+  at a column midpoint). `lib/git/graph-layout.test.mjs` measures the panel's own
+  geometry — it reads `ROW_HEIGHT`/`COLUMN_WIDTH`/`GRAPH_PADDING`/`linePath` out of
+  `LogPanel.tsx` and evaluates them — and asserts no node sits on a rail: for
+  sibling tips over one base, for a merge's two parents, on a filtered page, and
+  across a joined two-page read. Run against HEAD's `LogPanel.tsx` that suite fails
+  5 of 9 tests, naming the false links; that is the pin.
 
 `e2e/git-panel.mjs` measures both, on a `?wide=1&commits=200&lanes=18` page
 (`e2e/git-panel.fixture.jsx`): columns on one line (centres aligned), no

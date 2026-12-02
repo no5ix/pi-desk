@@ -25,9 +25,10 @@ import { branchPanelTargets, type BranchPanelTarget } from "./branch-panel-targe
  * The commit graph and the commit list — Branchshift's Log surface.
  *
  * The geometry is Branchshift's `GitGraphSvg`: ten-pixel lanes, twenty-eight
- * pixel rows, and a line that runs vertical, then one row height of diagonal,
- * then vertical (the IntelliJ shape). The rows are windowed; the SVG is one
- * absolute layer behind them, so a thousand commits cost one scroll container.
+ * pixel rows, and a line that runs one row height of diagonal out of the lane it
+ * starts in, then vertical in the lane it lands in. The rows are windowed; the
+ * SVG is one absolute layer behind them, so a thousand commits cost one scroll
+ * container.
  *
  * Paging is the ported page pipeline: the first read returns a lane snapshot,
  * and `loadMoreLog` continues the layout from it, so a lane that leaves the page
@@ -113,19 +114,29 @@ const laneColor = (index: number) => LANE_COLORS[index % LANE_COLORS.length];
 const colX = (column: number) => GRAPH_PADDING + column * COLUMN_WIDTH + COLUMN_WIDTH / 2;
 const rowY = (row: number) => row * ROW_HEIGHT + ROW_HEIGHT / 2;
 
-/** Vertical → one row of diagonal → vertical; a straight lane stays a line. */
+/**
+ * One row height of diagonal out of the lane the line starts in, then vertical
+ * in the lane it lands in; a straight lane stays a line.
+ *
+ * The diagonal has to come **first**, in both directions. The left-going case
+ * used to run vertical down its own lane to the row above its target and only
+ * bend across there, while the layout hands a finished lane to the next branch
+ * at once — so one branch's rail was painted straight through another branch's
+ * node. Five tips over the same base commit, ordered by date, each ending its
+ * lane on a merge into that base, and the panel drew `wt/2fe-memory-optmz →
+ * wt/2-scroll-up-no-load` as parent and child while both have the same first
+ * parent. A line that leaves its lane in one row runs down the lane it lands in,
+ * which is the lane its target is waiting in, so it touches no node that is not
+ * one of its endpoints.
+ */
 function linePath(fromX: number, fromY: number, toX: number, toY: number, isStub = false): string {
   if (fromX === toX) return `M ${fromX} ${fromY} L ${toX} ${toY}`;
   if (isStub) return `M ${fromX} ${fromY} L ${toX} ${toY}`;
   const diagonalHeight = ROW_HEIGHT;
   const deltaY = toY - fromY;
   if (deltaY <= diagonalHeight) return `M ${fromX} ${fromY} L ${toX} ${toY}`;
-  if (toX > fromX) {
-    const diagonalEndY = fromY + diagonalHeight;
-    return `M ${fromX} ${fromY} L ${toX} ${diagonalEndY} L ${toX} ${toY}`;
-  }
-  const diagonalStartY = toY - diagonalHeight;
-  return `M ${fromX} ${fromY} L ${fromX} ${diagonalStartY} L ${toX} ${toY}`;
+  const diagonalEndY = fromY + diagonalHeight;
+  return `M ${fromX} ${fromY} L ${toX} ${diagonalEndY} L ${toX} ${toY}`;
 }
 
 /** Follow a lane's parent chain to the first commit in the loaded window, so a
@@ -197,7 +208,12 @@ function buildGeometry(commits: CommitNode[], lanes: GraphData["lanes"]): GraphG
           : colX(line.toColumn);
       let toY: number;
       if (isStub) {
-        toY = fromY + ROW_HEIGHT;
+        // A stub is an unfinished relation: the commit it points at is not on
+        // screen. So it has to stop short of every node. A full-row stub in the
+        // lane's own column ended on the next row's node and read as the link the
+        // filter had hidden; the slanted stub ends at a column midpoint, which is
+        // why only the straight one needs its length cut.
+        toY = isStraight ? fromY + ROW_HEIGHT * 0.6 : fromY + ROW_HEIGHT;
         if (!isStraight) {
           const delta = toX - fromX;
           toX = fromX + Math.sign(delta) * Math.min(Math.abs(delta), COLUMN_WIDTH * 0.5);
