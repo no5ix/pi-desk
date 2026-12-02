@@ -18686,11 +18686,11 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   flex: 0 0 auto;
 }
 
-/* The picking list's strip (2026-08, by request): the count the check mark is about, and the
-   switch for the batch git's own guard refuses. It is a caption line under the field — the
-   tree's muted micro type, the column's 8px lead — and carries **no** rule of its own: the
-   branches head deliberately paints no line under the search field, and a strip that drew one
-   would stack a seam above the tree's own section plates. `flex-wrap` because a long
+/* The picking list's strip (2026-08, by request): the count the check mark is about, the
+   switch for the batch git's own guard refuses, and the strip's own two presses. It is a
+   caption line under the field — the tree's muted micro type, the column's 8px lead. The
+   branches head paints **no** line under the search field, so the seam between this row's
+   presses and the tree is drawn once, at this row's bottom edge. `flex-wrap` because a long
    translation of the switch's word in a dragged-narrow column must wrap under the count, never
    push the count out of the column. */
 .git-bulk-strip {
@@ -18702,6 +18702,10 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   padding: 3px 8px;
   color: var(--text-muted);
   font-size: var(--fs-micro);
+  /* The **Commits head's rule** (2026-12, by request): `--separator` ink at the file header's
+     `--hairline`, the same pair the Commits header, the repository row and the file header
+     close with, so the picking list ends on the line every other head of the panel ends on. */
+  border-bottom: var(--hairline) solid var(--separator, var(--border));
 }
 
 /* The number is the press's own news, so it is the one accented thing on the line. */

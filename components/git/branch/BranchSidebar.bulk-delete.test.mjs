@@ -227,6 +227,10 @@ test("the batch states its force switch, per batch", () => {
   assert.match(reset, /setBulkForce\(false\);/, "and a repository switch states it again");
 
   assert.match(ruleBody(".git-bulk-strip"), /flex-wrap: wrap;/, "a long translation wraps under the count");
+  // The strip closes with the Commits header's own rule: the panel's separator ink at the
+  // file header's hairline, not a literal 1px and not the heavier --border.
+  assert.match(ruleBody(".git-bulk-strip"), /border-bottom: var\(--hairline\) solid var\(--separator, var\(--border\)\);/,
+    "the strip ends on the Commits head's bottom rule");
   assert.match(ruleBody(".git-bulk-count"), /color: var\(--accent\);/, "the number is the line's one accented thing");
 });
 
