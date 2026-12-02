@@ -802,6 +802,7 @@ export const zhCNLocale: LocalePlugin = {
     "files.editorOverwrite": "覆盖保存",
     "files.editorConflict": "文件自打开后在磁盘上被改动过，因此保存被拒绝。",
     "files.editorSaveFailed": "保存失败：{message}",
+    "files.editorReadFailed": "读取文件失败：{message}。屏幕上的文字是你的，并未丢失。",
     "files.editorNoSaveTarget": "浏览器已不再持有所选文件的句柄，这次保存无处可写。请通过“另存为”重新指定文件。",
     "files.editorShortcutHint": "保存（Cmd/Ctrl+S）",
     "files.editorCloseUnsaved": "这个文件有未保存的改动。仍要关闭这个标签吗？",

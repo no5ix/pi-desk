@@ -72,11 +72,16 @@ test("the settled answer clears the buffer; the stale one does not", () => {
   const settledBlock = viewer.slice(settled, stale);
   assert.match(settledBlock, /setDraftAndDirtyRef\.current\(null\);/, "the disk holds the buffer, so the buffer goes — through the ref, so the setter's moving identity cannot rebuild the machine");
   // The read after a clean save is kept — a formatter that rewrote the file is visible —
-  // and it is NON-authoritative: a confirmation read that arrives after the next save has
-  // moved the disk is the stale answer that used to be taken as the disk, and its mtime
-  // became the base the false conflict was measured against.
-  assert.match(settledBlock, /if \(filePath\) void fetchContent\(filePath, \{ authoritative: !settledBase\?\.version \}\);/,
-    "a clean save re-reads the disk, and only a server with no version in its answer gets an authoritative read");
+  // and it **names itself** as the save's own confirmation (`reason: "save-confirmation"`),
+  // which is what keeps it out of the editor while the reader is typing. It is
+  // non-authoritative for the machine's base too: a confirmation that arrives after the
+  // next save has moved the disk is the stale answer that used to be taken as the disk, and
+  // its mtime became the base the false conflict was measured against. The one exception is
+  // a server whose answer carries no version at all: then this read is the only word there
+  // is, and `diskIsUnversioned` says so — and it buys the base, never the editor's bytes.
+  assert.match(settledBlock,
+    /reason: "save-confirmation",\s*\n\s*diskIsUnversioned: !settledBase\?\.version,/,
+    "a clean save re-reads the disk, as a confirmation: it may re-base the machine only when the write answered with no version, and it never owns the live buffer");
   // A document with no path has no read to make: the write went to the browser's handle,
   // the bytes there are the document, and a read of the empty path answers with an error
   // that would paint itself over the words the reader just saved.
@@ -129,8 +134,14 @@ test("the app's auto save switch gates the machine's own writes, and is read at 
   // not to press it.
   assert.match(viewer, /const \[autoSaveOn, setAutoSaveOn\] = useState\(\(\) => readEditorAutoSave\(\)\);/,
     "the row follows the switch, so a flip repaints the control with no remount");
-  assert.match(viewer, /effectiveDisplayMode === "edit" && \(untitled \|\| !autoSaveOn\) \?/,
-    "the saver is shown for a file with a path exactly when the machine is off");
+  // The row's status shape is a named condition now (`bufferNews`), because a read of
+  // the document that failed joins the row. The meaning pinned here is unchanged: the
+  // row is that shape for a file with a path exactly when the machine is off. It is
+  // pinned through the definition and its use, not an inline literal.
+  assert.match(viewer, /const bufferNews = effectiveDisplayMode === "edit" && \(untitled \|\| !autoSaveOn\);/,
+    "the saver's row is shown for a file with a path exactly when the machine is off");
+  assert.match(viewer, /\{bufferNews \|\| \(readFailure !== null && !saveNews\) \? \(/,
+    "the row keeps that shape, and takes the read's news when nothing on the row is more urgent");
   assert.match(viewer, /effectiveDisplayMode === "edit" && !untitled && !autoSaveOn \?/,
     "the chip is offered to a file with a path exactly when the machine is off");
   assert.match(viewer, /className="file-viewer-icon-button file-viewer-save-button"[\s\S]*?onClick=\{\(\) => void saveDraft\(\)\}[\s\S]*?aria-label=\{t\("files\.save"\)\}/,

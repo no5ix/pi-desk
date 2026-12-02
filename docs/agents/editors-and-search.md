@@ -599,6 +599,214 @@ before the debounce, across it, a write response mid-typing, a read mid-typing, 
 render between keystrokes, the settle in two passes, the `tset` sequence, and the reload,
 external update, undo/redo and two-document isolation that must keep working).
 
+## 9. The typing surface belongs to the document, not to the read
+
+The report that followed section 8: `when` typed fast becomes `wen`, `whn` — a letter
+**missing**, not moved — and only while Settings › Editor › Auto save is on. With the
+switch off, the same typing is clean. Auto save adds exactly one thing to the typing path:
+**the read a clean save asks for** (`onSettled` re-reads the file, so a formatter that
+rewrote it on save shows up the way it does in the read view). That read lands in the
+middle of typing, and in a running app it fails often enough to matter — the read route's
+own 500, a file that moved out of the app's folder, a dev server that restarted, a
+connection pool the page's long-lived streams already hold (six per origin over HTTP/1.1).
+
+A failed read used to be the document's `error`, and the viewer answers `error` with a
+card: `if (error) return <div className="file-viewer-loading is-error">`. That card
+**replaces the viewer's whole tree**, and the tree is where Monaco lives. Measured from
+inside the page (a `MutationObserver` over a typing session): the nodes removed are
+`.file-viewer-body` and `.monaco-editor …`; the create effect's cleanup runs,
+`editor.dispose()` and `releaseEditorModel()` park the model, and the textarea the reader
+is typing into is gone. Every key pressed while the card is up is typed into the *page*,
+never into the model; when the tree comes back the document is what it was, minus those
+characters, and auto save writes the file without them. Nothing is reordered and no text
+is replaced, which is why no rule in section 8 could catch it: the character is absent,
+and the writer is the browser, not the app.
+
+The rule now: **the cards are for the first paint.** `firstPaint = !data && !isDeletedDiff`
+gates the loading card and the error card; once the document's bytes are on screen the
+tree owns them, and a read's failure is said in the header's status row
+(`.file-editor-status … is-error`, `files.editorReadFailed`, and the one gesture that can
+act on it — the read, asked again, which never hands the buffer to the disk). A read that
+answers takes the sentence away, in every branch that answers, including the two that take
+nothing from the answer. `hasBytesRef`
+is a ref because the answer arrives long after the render that asked for it, and the
+closure's `data` is the render in which this document had no bytes at all. The row's two
+status shapes are named (`saveNews` — the conflict row, the decision the reader acts on;
+`bufferNews` — the row that carries the buffer's own controls) and the read's sentence
+joins whichever is on the row.
+
+Two more async answers of the same family were in that path, and are decided in one place:
+
+- **`readOutcomeOf`** (`lib/editor/document-sync.ts`) answers every read with `apply` /
+  `base` / `drop`. A confirmation whose stamp the disk left behind is dropped, stamp and
+  bytes together — that is the false "the file changed on disk" measured against the app's
+  own write. A confirmation of a buffer the reader has moved past moves the **base only**:
+  its stamp is the newest word on the disk and the next write goes out against it, and its
+  bytes are an older snapshot of the document the reader is editing — taking them handed
+  the editor an older text wearing a fresh `contentSource` name, and cost a whole-document
+  `getValue()`, a viewer re-render, and a rule the editor has to refuse once per save, in
+  the reader's keystrokes. A deliberate read (an open, a Reload, a watcher's change) is
+  applied in both directions, a disk that went *backwards* included: refusing it left the
+  editor showing bytes the disk no longer holds.
+- **`loading` is in the value effect's dependencies** (`components/CodeEditor.tsx`). That
+  effect skips the parent's text while `loading` says the file has not arrived, and marks
+  nothing (a placeholder is not a document the editor applied). The read's answer and the
+  clearing of that flag are two React passes, so without the flag in the list a model built
+  from the placeholder was never given the file's bytes: the reader typed into an empty
+  buffer, and auto save wrote that buffer as the file.
+
+What this does **not** change, on purpose: the auto-save machine (its revision,
+one-write-per-file and stale-answer rules were measured intact — scenarios 1-7 of the
+harness pass before and after); the confirmation read itself (a formatter's rewrite is
+still read back, and it stays non-authoritative); the watcher's rule that an outside change
+to a **dirty** buffer is offered, never applied; undo, redo, manual Save, Save As, the
+browser's file handles, the split groups and the tab strip.
+
+Measured in the harness's own browser (`e2e/editor-autosave-typing.mjs`, a 24-character
+burst typed at 30 ms through a read that fails at the save's settle):
+
+| | auto save off | auto save on |
+| --- | --- | --- |
+| editor DOM unmounted during typing | 0 | **1**, and it never came back (before) → **0** (after) |
+| characters of the 24-character burst that reached the document | 24 / 24 | **0 / 24** (before) → **24 / 24** (after) |
+| whole-document model writes while typing | 0 | 0 |
+| keystroke → next frame, median / p95 (ms) | 7 / 15 | 10 / 16 (after) |
+| long tasks | 0 | 0 |
+
+The same in a 40 KB Markdown document: 40 keystrokes, median 5 ms / p95 18 ms (off) and
+7 / 15 (on), no long task, no whole-document write, 8 saves. The save cycle's cost that the fix removes from the
+typing path is one full HTTP round trip's payload: a clean save's confirmation read of a
+dirty buffer no longer writes the whole document into `data`, no longer bumps
+`contentSource`, and no longer makes the editor read the whole text back to refuse it.
+
+### The live document is Monaco's; React's copy is a report
+
+The architecture rule this file's worst bugs taught the hard way, written down: **the
+editor's in-memory model is the document while the reader types**, and React's `draft` is a
+report of it, and the save cycle persists a snapshot without commanding the editor. The
+whole editing surface was walked against that rule, and the sites that can change a
+document are these three — no more:
+
+| site | what it does | when it is allowed |
+| --- | --- | --- |
+| `CodeEditor.tsx` the model effect, gated by `modelFileRef.current !== documentId` | `acquireEditorModel` + `editor.setModel` — the model's identity | a document/tab switch, and nothing else. The model comes back from the registry with its text, its undo stack, its language and its indentation; the tab list is the closer. |
+| `CodeEditor.tsx` the value effect: `model.applyEdits([{ range: getFullModelRange(), text: value }])` | replaces the document, as one **undoable** change | only bytes the model has never carried, named by a fresh `contentSource` (`documentValueSyncOf` → `external`). A keystroke's report answers `none`/`echo`, an older snapshot `stale` — all three write nothing. |
+| `CodeEditor.tsx` `replaceDocument(text)` (the imperative handle) | the same undoable replacement | a gesture that means it: a panel find-and-replace-all, a programmatic document swap. |
+
+`model.setValue` / `editor.setValue` — the full-model flush that takes the undo stack with
+it (`_setValueFromTextBuffer`) — appears **nowhere** in the editing surface. That is not a
+reading: `components/FileViewer.read-failure.test.mjs` lists the sources of
+`components/`, `lib/editor/` and `lib/editor/markdown/` at run time and fails on any
+`*.setValue(` on a model, an editor, a `editorRef`, a text model, an instance or a widget,
+so a file added next month is covered by the same sentence.
+
+Nothing else in the cycle writes content. A save's phase transition (`dirty → saving →
+saved`) is two `setSaveState` calls; the watcher's metadata is a stamp; the Markdown heading
+ink reads the document (`model.getValue()`) and paints **decorations**; `applyIndentToModel`
+writes model **options**; the Markdown commands write **ranges** (one `executeEdits` = one
+undo step); the TOC save hook is a range edit inside the `pi.editor.save` **press**, not the
+auto-save machine; the registry keeps models per tab and parks them with their text.
+
+What the audit did find was a violation, and it is a character-loss of exactly the reported
+kind. The save's confirmation read is issued as
+
+```ts
+fetchContent(filePath, { reason: "save-confirmation", diskIsUnversioned: !settledBase?.version });
+```
+
+and the rule used to read a boolean named `authoritative`, which describes a read's
+*timing*, not who asked. A server that answers the write with no version (an older build, a
+proxy that answered the route) made that read authoritative, and `readOutcomeOf` returned
+`apply` for it — so a completed save pushed the disk's bytes into the live model over words
+the reader typed after that save started. The rule now takes the **reason** as its input:
+
+- `open` / `reload` / `watcher` / `page` — the reader asked for the disk, so its bytes are
+  applied, in both directions (a `git checkout` that took the file backwards is the disk);
+- `save-confirmation` — a stamp the disk left behind is dropped; a buffer the reader moved
+  past keeps its words and takes the **stamp** only; a clean buffer is confirmed, and a
+  formatter's rewrite goes in as the genuine external change it is. `diskIsUnversioned`
+  buys the machine's base, and never the editor.
+
+`authoritative` survives exactly where it always belonged: the machine's `setBase(stamp,
+{ authoritative })`, derived from the reason.
+
+Measured in the harness's browser, with the instrument in the page and Monaco untouched
+(`e2e/editor-autosave-typing.mjs`):
+
+| criterion | how it is measured | result |
+| --- | --- | --- |
+| ordinary keystrokes do not replace the document | every mutation of a burst, `flush`/`full` flags from `onDidChangeContent` | 0 flushes, 0 full writes, auto save on and off, in 40 KB too |
+| React renders and auto-save state transitions do not reset the model | `window.__identity` (uri, serial, version id) before and after, `onDidCreateModel` / `onWillDisposeModel` | same model, 0 created, 0 disposed, across 4 save cycles |
+| save completion cannot overwrite edits made after it started | scenario 12: the write answers with **no version**, the confirmation read lands mid-burst | 24 of 24 characters kept; scenario 8's failing read likewise |
+| undo/redo survives ordinary editing and auto-save | scenario 13 walks the stack after 3 typed words and 3 saves, and gives the document back | **60 steps, the probe's cap** — the stack is deeper than the walk; a cycle that replaced the document would leave one |
+| genuine external change is still synchronized | the existing suites: `editor-typing-sync`, `file-save-lifecycle`, `editor-document`, `editor-model-lifecycle`, `editor-undo` | all pass |
+
+The instrument is deliberately passive. Wrapping `executeEdits`, `applyEdits` or `setValue`
+on the editor and model instances — the obvious way to count those calls — changes what
+Monaco's own command executor gets back (`inverseEditOperations is not iterable`, measured),
+and an instrument that changes the program is worth nothing. So the page records what Monaco
+already exposes: the model registry's create/dispose events, every content mutation with the
+range that names its author, and the model a document is showing right now. The same lesson
+applies to the fixture: the probe installs **after** the editors exist, because touching the
+editor service from the fixture's module body evaluates Monaco's API before its services are
+registered, and the editor then dies on `CodeLensContribution2 depends on UNKNOWN service
+ICodeLensCache`.
+
+What is **not** changed, and why: the per-keystroke report. `onDidChangeModelContent` →
+`model.getValue()` → `setDraftAndDirty` hands React the whole text and the save machine its
+content in the same tick, synchronously from the model — so persistence never reads a React
+render, and the copy is never older than the model at the moment the save fires. React then
+renders that text straight back, where the rule answers `echo`/`none` and the editor writes
+nothing: the loop is closed, and measured. The keystroke's cost, in the browser's own units
+(mutation → the next frame): a 24-character burst at **median 7 ms / p95 15 ms** with auto
+save off and **10 / 16** with it on and five saves in the window; in a 40 KB Markdown
+document, 40 keystrokes at **5 / 18** off and **7 / 15** on with eight saves. No long task in
+any of them, and no whole-document write. Making React hold a revision token instead of the text would
+remove one string copy per keystroke; it would move the machine's content source off the
+change event and put it behind a pull, which is the shape that has produced every
+"the file lost my typing" report this file has recorded. Kept, measured, guarded by the
+rule.
+
+Files: `components/FileViewer.tsx` (`firstPaint`, `readFailure`, `hasBytesRef`,
+`saveNews` / `bufferNews`, `readFailureNotice`, and every read naming its `reason`),
+`lib/editor/document-sync.ts` (`readOutcomeOf`, `ReadReason`), `components/CodeEditor.tsx`
+(the value effect's `loading` dependency, and the accounted-for source answered before the
+document is read), `lib/i18n/messages/{en,zh-CN,zh-TW}.ts` (`files.editorReadFailed`).
+
+Tests: `lib/editor/document-sync.test.mjs` (the read's answer as a decision table — apply /
+base / drop, in both directions of time — and the lemma that an accounted-for source is never
+a write); `components/FileViewer.read-failure.test.mjs` (the cards are first paint only, the
+row carries a read's failure, every call site names its reason, and no source of the editing
+surface calls a full-model flush); `components/CodeEditor.loading-sync.test.mjs` (the
+`loading` dependency, and the guard before the document is read);
+`components/FileViewer.auto-save.test.mjs` (the machine's contract, and the save's read named
+as a confirmation); and `e2e/editor-autosave-typing.mjs` with
+`e2e/editor-autosave-typing.fixture.jsx` — real Monaco, real `page.keyboard` typing, a files
+API whose read and write answer at a latency the test sets and can fail on purpose, a write
+answer that can carry **no version**, a page-side `MutationObserver` counting every time the
+typing surface is taken away, and the model's own instruments (the registry's create and
+dispose events, every content mutation with its range and its `flush` / `full` flags, the
+model a document is showing, the undo depth walked and given back). Scenarios: auto save off,
+auto save on, slow persistence, a save response mid-typing, a save that settles and then
+immediate typing, the report's repeated-word burst at three key rates, the same in a 40 KB
+document with the cost measured apart, a read that fails in the middle of typing (the route's
+500 and a transport failure), an unversioned save answer, the undo stack across three save
+cycles, the disk taken on purpose twice (the failed read's Retry, which keeps the reader's
+words, and the conflict row's Reload, which takes the disk and is the one case where a
+whole-document replacement is the correct outcome), undo and redo after an auto-save.
+
+Two stamping defects in the same machinery are known and **not** fixed here, because both
+need a rule about which bytes a source names, not a smaller patch: a **Load more** that
+lands while a draft is open stamps the appended file as already shown, so when the draft
+clears the appended chunk is refused as `stale` and never reaches the editor until some
+other read moves the identity; and a document re-attached after a mode switch stamps the
+parent's bytes as applied while the registry hands back its own text, so a disk change that
+arrived while the tab was in `Source` is not painted when `Edit` returns (the version stamp
+moves, so the next auto save is accepted over the outside change). Both are in the
+`contentSource` contract, and a fix there must keep the typing rule intact —
+`lib/editor/document-sync.test.mjs` and `e2e/editor-typing-sync.mjs` are the two guards it
+has to pass.
+
 ## The header's word wrap, in both text views
 
 The row's wrap button is the view's switch for any text the tab shows, and the two views

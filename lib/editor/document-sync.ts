@@ -34,6 +34,9 @@
  * has loaded, not a fresh read. Only `external` writes the model.
  */
 
+import { stampIsNotOlderThan } from "../file-version-stamp.ts";
+import type { StampLike } from "../file-version-stamp.ts";
+
 /** What to do with the `value` the parent is rendering. */
 export type DocumentValueSync =
   /** Nothing to do: the model already says this. */
@@ -79,4 +82,85 @@ export function documentValueSyncOf(input: DocumentValueSyncInput): DocumentValu
 /** The writes a `DocumentValueSync` answers with: only `external` touches the model. */
 export function documentValueNeedsApply(sync: DocumentValueSync): boolean {
   return sync === "external";
+}
+
+/** What to do with a read's answer, in the one place that decides. */
+export type ReadOutcome =
+  /** Take the bytes: they are the document, and the document goes on screen. */
+  | "apply"
+  /** Take the stamp only: the disk's version is the machine's business, its bytes are not. */
+  | "base"
+  /** Take nothing: this read is about a disk the app has already moved past. */
+  | "drop";
+
+/**
+ * What a read **is**, named by the caller. This is the whole distinction the rule needs,
+ * and it is asked for by name rather than inferred from a flag: "the answer is not stale"
+ * describes the read's timing, and says nothing about who asked, which is how a save
+ * completion's read came to be allowed to move the editor.
+ */
+export type ReadReason =
+  /** The document is being opened, in this viewer, for this path. */
+  | "open"
+  /** The reader pressed Reload: they asked for the disk and accept what is on it. */
+  | "reload"
+  /** The watcher reported a disk the editor has not seen. */
+  | "watcher"
+  /** A later page of a long file. */
+  | "page"
+  /**
+   * The read a **completed save** asks for, so that a formatter which rewrote the file on
+   * save shows up the way the read view shows it. It is not a request for the disk: the
+   * app wrote that disk a second ago, and the reader may be typing over the buffer right
+   * now. This is the read that lands in the middle of typing, and it never owns the
+   * editor's bytes.
+   */
+  | "save-confirmation";
+
+export interface ReadOutcomeInput {
+  /** Who asked, and why. */
+  reason: ReadReason;
+  /**
+   * The write's answer carried **no version**, so the save machine cannot re-base from it
+   * and this read is the only word about the disk there is. It buys the read the right to
+   * move the machine's base, and no right at all over the editor's bytes.
+   */
+  diskIsUnversioned?: boolean;
+  /** The buffer holds words the disk does not — the reader is typing. */
+  bufferIsTheReader: boolean;
+  /** The disk as this read reports it. */
+  stamp: StampLike | null;
+  /** The disk as the save machine already knows it. */
+  base: StampLike | null;
+}
+
+/**
+ * The read's answer, decided before any of it touches a component.
+ *
+ * The reader's own request for the disk (`open`, `reload`, `watcher`, `page`) is applied
+ * in both directions: a reload of bytes that went *backwards* (a `git checkout`, a
+ * restore) is the disk, and refusing it leaves the editor showing bytes the disk no longer
+ * holds. A save completion's read is a different operation and gets the strict rule, in
+ * this order:
+ *
+ * - a stamp the disk has left behind is a late letter, and is dropped whole — that is the
+ *   false "changed on disk" the app used to write into its own save base;
+ * - a buffer the reader has moved past keeps its words and takes the **stamp** only. Its
+ *   bytes are an older snapshot of the document being edited: taking them hands the editor
+ *   an older text wearing a fresh `contentSource` name, and costs a whole-document copy and
+ *   a rule the editor has to refuse, in the reader's keystrokes;
+ * - a buffer that has not moved is clean, so the read can only confirm it — and when the
+ *   server rewrote the file on save, those bytes are a genuine external change and go in.
+ *
+ * The unversioned disk (`diskIsUnversioned`) does not lift the middle branch. An older
+ * build, or a proxy that answered the write route, gives the save's read the authority to
+ * re-base the machine; it never gives a save completion the right to write over the words
+ * the reader typed after that save started.
+ */
+export function readOutcomeOf(input: ReadOutcomeInput): ReadOutcome {
+  const { reason, bufferIsTheReader, stamp, base } = input;
+  if (reason !== "save-confirmation") return "apply";
+  if (stamp && !stampIsNotOlderThan(stamp, base)) return "drop";
+  if (bufferIsTheReader) return "base";
+  return "apply";
 }
