@@ -6,6 +6,7 @@ import { invalidateProjectBranch } from "@/hooks/useProjectBranch";
 import { buildBranchTree, ancestorGroupPrefixes, defaultCollapsedGroups, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
 import { AI_MERGE_LEVELS, AI_MERGE_LEVEL_KEYS, type AiMergeRiskLevel } from "@/lib/ai-merge";
 import { describeGitOperation } from "@/lib/git/operation-labels";
+import { BranchShiftErrorCode } from "@/lib/git/errors";
 import type { AgentMergeOutcome } from "@/lib/git/types";
 import { filterBranchRows, removeProjectWorktree } from "../../ProjectContextMenu";
 import { branchPanelRowKey, type BranchPanelSection, type GitBranchRevealRequest } from "../log/branch-panel-targets";
@@ -29,6 +30,7 @@ import {
 } from "../git-ui";
 import {
   gitCommand,
+  GitRequestError,
   useGitMutation,
   useGitOperationHost,
   useGitQuery,
@@ -339,7 +341,7 @@ export function BranchSidebar({
    */
   const [bulkRefusal, setBulkRefusal] = useState<string | null>(null);
 
-  const { run, busy, error, clearError } = useGitMutation(target);
+  const { run, busy, error, clearError, setError } = useGitMutation(target);
   /** The panel's "git is running" row, for the batch: the tree runs the loop, so it reports each branch. */
   const operations = useGitOperationHost();
   const branches = useGitQuery<import("@/lib/git/types").BranchInfo[]>(target, "getBranches", {}, { deps: [refreshToken], seed: branchesSeed });
@@ -769,6 +771,13 @@ export function BranchSidebar({
       // What stopped this row, in git's words, with the picked ref in front. One row reports
       // once, so a branch and the checkout that holds it are one news, not two.
       let refusal: string | null = null;
+      // The checkout this row's press removed. Its delete is a different question for the
+      // server than a bare `git branch -d`: the branch's standing checkout is gone, so git's
+      // mergedness guard (which compares the ref against *this* checkout's HEAD, an unrelated
+      // branch) would refuse the ordinary finished feature branch and leave the pair half-deleted
+      // — folder in the Trash, ref on the tree. `worktreeRemoved` tells the server the fact, and
+      // it completes the pair when the tip provably lives elsewhere.
+      let checkoutRemoved: string | null = null;
       if (item.worktreePath) {
         const removal = operations.report(describeGitOperation(t, item.command, item.params, {
           key: "git.op.removeWorktree",
@@ -783,6 +792,7 @@ export function BranchSidebar({
             refusal = `${item.label}: ${t("git.bulkDeleteWorktreeDirty")}`;
           } else {
             worktreesRemoved += 1;
+            checkoutRemoved = item.worktreePath;
             invalidateProjectBranch(item.worktreePath);
             // The checkout is gone from git. A folder the system Trash would not take, or a
             // record git kept, is news about the half that did not finish: it is said on the
@@ -798,12 +808,20 @@ export function BranchSidebar({
         }
       }
       if (!refusal) {
-        const operation = operations.report(describeGitOperation(t, item.command, item.params, item.hint));
+        const params = checkoutRemoved
+          ? { ...item.params, worktreeRemoved: true }
+          : item.params;
+        const operation = operations.report(describeGitOperation(t, item.command, params, item.hint));
         try {
-          await gitCommand(at, item.command, item.params);
+          await gitCommand(at, item.command, params);
           deleted += 1;
         } catch (deleteError) {
-          refusal = `${item.label}: ${gitSentence(deleteError)}`;
+          // The row whose checkout went says so in the app's words: git's sentence names a
+          // mergedness the press was never about, and says nothing about the folder that is
+          // already in the Trash — which is the half the reader needs to know is gone.
+          refusal = `${item.label}: ${checkoutRemoved && deleteError instanceof GitRequestError && deleteError.code === BranchShiftErrorCode.BRANCH_WORKTREE_UNMERGED
+            ? t("git.bulkDeleteWorktreeUnmerged", { folder: worktreeFolderName(checkoutRemoved) })
+            : gitSentence(deleteError)}`;
         } finally {
           operations.settle(operation);
         }
@@ -892,6 +910,45 @@ export function BranchSidebar({
 
   const toggleFavorite = (type: "local" | "remote" | "tag", name: string) =>
     void run("setFavorite", { name, type, favorite: !isFavorite(type, name) }).then(() => dashboard.reload());
+
+  /** A local branch a **linked** checkout holds — not the current branch, not the project's own folder. */
+  const worktreeHeld = (info: import("@/lib/git/types").BranchInfo) =>
+    Boolean(info.checkedOutWorktreePath) && !info.checkedOutWorktreeIsMain;
+
+  /**
+   * The row menu's Delete for a branch a linked worktree holds (2026-08, by request): the same
+   * pair the bulk delete runs. `git branch -d` refuses a branch a standing checkout holds, so a
+   * press that means to delete the branch must remove the checkout **first**, and the checkout is
+   * a folder the app made and can take back — through the app's own removal (deregister, folder to
+   * the system Trash, `git worktree prune`), never a bare `git worktree remove`. The branch is
+   * then asked for with `worktreeRemoved`, so the server completes the pair when the tip provably
+   * lives elsewhere and refuses in words when it does not.
+   *
+   * No Force switch lives in a menu, so a checkout git will not move without one is the dead end
+   * it is, said as one sentence: nothing is deleted, and the words name where the press that
+   * answers it lives. A folder the Trash would not take, or a record git kept, is reported after
+   * the branch's own news, because the branch is what the press was for.
+   */
+  const deleteWorktreeBranch = async (info: import("@/lib/git/types").BranchInfo) => {
+    const checkout = info.checkedOutWorktreePath;
+    if (!checkout || !target) return;
+    const folder = worktreeFolderName(checkout);
+    let removed: Awaited<ReturnType<typeof removeProjectWorktree>>;
+    try {
+      removed = await removeProjectWorktree(target.cwd, checkout, false);
+    } catch (worktreeError) {
+      setError(new GitRequestError("WORKTREE_REMOVE_FAILED", gitSentence(worktreeError)));
+      return;
+    }
+    if (removed.outcome === "needs-force") {
+      setError(new GitRequestError("WORKTREE_DIRTY", t("git.branchDeleteWorktreeDirty", { folder })));
+      return;
+    }
+    invalidateProjectBranch(checkout);
+    await act("deleteBranch", { branch: info.name, force: false, worktreeRemoved: true });
+    const left = removed.trashError ?? removed.pruneError;
+    if (left) setError(new GitRequestError("WORKTREE_PARTIAL", left));
+  };
 
   /**
    * `AI Merge`: git's own merge first, and when git stops on conflicts the
@@ -1086,11 +1143,22 @@ export function BranchSidebar({
         // `origin/feature` row) deleted a *local* branch of that name — a ref the reader was not
         // looking at, and the remote branch they meant stayed where it was.
         label: row.remote ? t("git.branchDeleteRemote") : t("git.branchDelete"),
+        // A branch a linked checkout holds is deleted **with** that checkout, and the tip says so
+        // in the folder's name: the press takes a folder, and a menu row labelled only "Delete"
+        // hides the half of the press the reader cannot undo.
+        title: !row.remote && worktreeHeld(row.info)
+          ? t("git.branchDeleteWorktreeTitle", {
+            name: row.info.name,
+            folder: worktreeFolderName(row.info.checkedOutWorktreePath ?? ""),
+          })
+          : undefined,
         danger: true,
         disabled: current || Boolean(busy),
         onSelect: () => void (row.remote
           ? act("deleteRemoteBranch", { remote: remoteName, branch: row.name })
-          : act("deleteBranch", { branch: row.name, force: false })),
+          : worktreeHeld(row.info)
+            ? deleteWorktreeBranch(row.info)
+            : act("deleteBranch", { branch: row.name, force: false })),
       },
     ];
     if (row.holderPath && onOpenWorktree) {
@@ -1266,15 +1334,15 @@ export function BranchSidebar({
             the reader must each press to learn the same thing. */}
       </div>
 
-      {/* The picking list's own strip: how many the check mark is about to delete, and the
-          switch for the batch git's own guard refuses (2026-08, by request). `git branch -d`
-          refuses a branch with a commit its upstream has never seen — the ordinary shape of a
-          finished feature branch — and a batch that only ever reports that refusal is a batch
-          that cannot do the work it was opened for. The count leads, because it is the number
-          the press is about. */}
+      {/* The picking list's own strip: the switches for what git's own guard refuses (2026-08,
+          by request). `git branch -d` refuses a branch with a commit its upstream has never
+          seen — the ordinary shape of a finished feature branch — and a batch that only ever
+          reports that refusal is a batch that cannot do the work it was opened for. The strip
+          opens with **Force** (2026-12, by request): the count that used to lead it sat reading
+          "0 selected" at the moment the reader has picked nothing, and the number is on the
+          check mark's own label when it matters. */}
       {bulkMode ? (
         <div className="git-bulk-strip">
-          <span className="git-bulk-count">{t("git.bulkDeletePicked", { count: bulkPlan.length })}</span>
           <label className="git-check-row git-bulk-switch">
             <GitCheckbox
               label={t("git.bulkDeleteForce")}
@@ -1298,10 +1366,10 @@ export function BranchSidebar({
             />
             <span>{t("git.bulkDeleteBoth")}</span>
           </label>
-          {/* The two presses that end the picking list, after the switch (2026-08, by request).
-              The strip is where the reader's eye already is — the count they are about to
-              delete and the force switch they just set — so the answer sits beside them: the
-              check mark runs the batch, the cross leaves the list with nothing deleted. The
+          {/* The two presses that end the picking list, after the switches (2026-08, by request).
+              The strip is where the reader's eye already is — the switches they just set — so the
+              answer sits beside them: the check mark runs the batch, the cross leaves the list with
+              nothing deleted. The
               cross is Escape made visible: the keyboard's way out was the only way out, and a
               reader who opened the bin by accident had to read a tooltip to find it. Both take
               the header plate's own guards — the check mark cannot fire on an empty plan, and

@@ -18724,16 +18724,24 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   flex: 0 0 auto;
 }
 
-/* The picking list's strip (2026-08, by request): the count the check mark is about, the
-   switch for the batch git's own guard refuses, and the strip's own two presses. It is a
-   caption line under the field — the tree's muted micro type, the column's 8px lead. The
-   branches head paints **no** line under the search field, so the seam between this row's
-   presses and the tree is drawn once, at this row's bottom edge. `flex-wrap` because a long
-   translation of the switch's word in a dragged-narrow column must wrap under the count, never
-   push the count out of the column. */
+/* The picking list's strip (2026-08, by request): the switches for what git's own guard
+   refuses, and the strip's own two presses. It is a caption line under the field — the tree's
+   muted micro type, the column's 8px lead. The branches head paints **no** line under the search
+   field, so the seam between this row's presses and the tree is drawn once, at this row's bottom
+   edge. `flex-wrap` because a long translation of the switch's word in a dragged-narrow column
+   must wrap under the switches, never push one of them out of the column. It leads with **Force**
+   (2026-12, by request), and the count that used to lead it went with it: read at the moment the
+   reader has picked nothing it said "0 selected", and the number it counted is on the check
+   mark's own label when the press is about to happen. */
 .git-bulk-strip {
   display: flex;
   align-items: center;
+  /* The four presses are centred in the column (2026-12, by request): the strip is a caption
+     line under the search field, and left-docked it left a long empty tail on the right, so the
+     eye read the row as ending mid-panel. Centre is the axis the composer's rows and the
+     section heads of this panel already sit on. `flex-wrap` keeps the group centred on each
+     line it wraps onto, so a long translation never pushes a control out of the column. */
+  justify-content: center;
   flex: 0 0 auto;
   flex-wrap: wrap;
   gap: 4px 10px;
@@ -18744,13 +18752,6 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      `--hairline`, the same pair the Commits header, the repository row and the file header
      close with, so the picking list ends on the line every other head of the panel ends on. */
   border-bottom: var(--hairline) solid var(--separator, var(--border));
-}
-
-/* The number is the press's own news, so it is the one accented thing on the line. */
-.git-bulk-count {
-  flex: 0 0 auto;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
 }
 
 /* The switches' words are the flexible part: the boxes are the part that never shrinks. One
