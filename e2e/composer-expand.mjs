@@ -8,7 +8,9 @@ import { chromium, webkit } from "playwright";
  * The composer's corner, measured.
  *
  * The ask: the corner is not part of the resting card. A one-line prompt is a one-row card;
- * the second line — typed or wrapped — raises the corner in the card's UPPER-RIGHT, the text
+ * past the device's threshold — the line past one for a pointer, the line past two on a mobile
+ * device, where a sentence wraps in a third of the width — the corner rises in the card's
+ * UPPER-RIGHT, the text
  * keeps a gutter for it, and the same mark turned around is the way back. What the
  * screenshots cannot say, and this measures:
  *
@@ -79,7 +81,8 @@ for (const needle of [
   "maxHeight: 200,",
   'className="chat-composer-expand"',
   "const cornerVisible = !compact && Boolean(onExpandedChange)",
-  "(expanded || textLines > COMPOSER_CORNER_MIN_LINES)",
+  "const cornerMinLines = composerCornerMinLines(isMobile || coarsePointer)",
+  "(expanded || textLines > cornerMinLines)",
   "{cornerVisible && (",
   "measureComposerTextLines(ta)",
   'data-expanded={expanded ? "true" : "false"}',
@@ -171,14 +174,26 @@ async function shape({ name, engine, viewport, coarse }) {
   results.push(["one line", oneLine]);
   assert.equal(oneLine.corner, null, `${name}: a one-line prompt keeps the corner away`);
 
-  // The second line raises it, in the card's upper-right, with the text clear of it.
+  // Past the device's threshold it arrives, in the card's upper-right, with the text clear of
+  // it: the line past one on a pointer, the line past two on a finger (a phone's card is a
+  // third of the width, so the second line of an ordinary sentence is not a prompt that has
+  // asked for the tall editor).
   await page.keyboard.press("Enter");
   await page.keyboard.insertText("the second line");
+  await page.waitForTimeout(400);
+  const twoLines = await page.evaluate(measure);
+  results.push(["two lines", twoLines]);
+  if (coarse) {
+    assert.equal(twoLines.corner, null, `${name}: a finger's card keeps the corner off the second line`);
+    assert.equal(twoLines.hasExpand, false, `${name}: and reserves no gutter for a corner it does not draw`);
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText("and a third line");
+  }
   await page.waitForSelector(".chat-composer-expand");
   await page.waitForTimeout(400);
   const rest = await page.evaluate(measure);
   results.push(["rest", rest]);
-  assert.ok(rest.corner, `${name}: a prompt with a second line raises the corner`);
+  assert.ok(rest.corner, `${name}: a prompt past the device's threshold raises the corner`);
   assert.equal(rest.hasExpand, true, `${name}: and the card reserves the text's gutter`);
   assert.ok(Math.abs(rest.corner.w - rest.corner.h) < 0.6, `${name}: the corner's plate is square`);
   assert.ok(Math.abs(rest.corner.w - plate) < 1, `${name}: the corner's plate is ${plate}px for this pointer (${rest.corner.w})`);
@@ -190,7 +205,7 @@ async function shape({ name, engine, viewport, coarse }) {
   const textInkRight = rest.ta.right - rest.taPadRight;
   assert.ok(textInkRight <= rest.corner.x + 1,
     `${name}: the text's box stops short of the plate (${Math.round(textInkRight)} before ${Math.round(rest.corner.x)})`);
-  assert.ok(rest.card.h < 260, `${name}: a two-line card is still a card (${Math.round(rest.card.h)}px)`);
+  assert.ok(rest.card.h < 260, `${name}: a card at the threshold is still a card (${Math.round(rest.card.h)}px)`);
   assert.equal(rest.cornerState, "false", `${name}: the collapsed corner says collapsed`);
   assert.ok(/Expand/.test(rest.cornerLabel), `${name}: the collapsed corner is labelled for what it does (${rest.cornerLabel})`);
 
@@ -201,7 +216,9 @@ async function shape({ name, engine, viewport, coarse }) {
   results.push(["shrunk", shrunk]);
   assert.equal(shrunk.corner, null, `${name}: a prompt that shrinks to one line takes the corner back`);
 
-  await page.fill(".chat-input-textarea", "One line\nand a second line");
+  await page.fill(".chat-input-textarea", coarse
+    ? "One line\nand a second line\nand a third line"
+    : "One line\nand a second line");
   await page.waitForSelector(".chat-composer-expand");
   await page.waitForTimeout(300);
   await page.click(".chat-composer-expand");

@@ -42,7 +42,7 @@ function cssRule(source, selector, nth = 0) {
   return null;
 }
 
-test("the corner exists, and it is drawn only when there is a second line", () => {
+test("the corner exists, and it is drawn only past the device's threshold", () => {
   const corner = /cornerVisible && \(\s*<button[\s\S]*?className="chat-composer-expand"[\s\S]*?<\/button>/.exec(chatInput);
   assert.ok(corner, "the composer draws a corner button of its own, and it is gated");
   const markup = corner[0];
@@ -57,8 +57,12 @@ test("the corner exists, and it is drawn only when there is a second line", () =
   // gesture that does nothing, and it pushed the text into a gutter it did not need.
   assert.ok(/const COMPOSER_CORNER_MIN_LINES = 1;/.test(chatInput),
     "the corner's threshold is one exported number: **more than one line**, the rule the user set, not a magic value in three places");
-  assert.ok(/const cornerVisible = !compact && Boolean\(onExpandedChange\)\n\s*&& \(expanded \|\| textLines > COMPOSER_CORNER_MIN_LINES\);/.test(chatInput),
-    "compact (the quote box) has no corner, no host means no corner, and the corner needs the editor open OR a prompt past one line");
+  assert.ok(/const COMPOSER_CORNER_MIN_LINES_MOBILE = 2;/.test(chatInput),
+    "and a second exported number for a mobile device: **more than two lines**, the rule the user set there - a phone's narrow card wraps an ordinary sentence past the desktop threshold, so the corner rose over a prompt that never asked for the editor");
+  assert.ok(/const cornerMinLines = composerCornerMinLines\(isMobile \|\| coarsePointer\);/.test(chatInput),
+    "the device's threshold comes from the one exported helper, asked on the composer's own mobile test (a phone, or any touch device) - a desktop window dragged narrow is not a phone");
+  assert.ok(/const cornerVisible = !compact && Boolean\(onExpandedChange\)\n\s*&& \(expanded \|\| textLines > cornerMinLines\);/.test(chatInput),
+    "compact (the quote box) has no corner, no host means no corner, and the corner needs the editor open OR a prompt past the device's threshold");
   assert.ok(/const \[textLines, setTextLines\] = useState\(1\);/.test(chatInput),
     "the line count is the composer's own measurement, not a `\\n` count: a long sentence WRAPS, and a wrapped sentence must raise the corner like a typed newline");
   assert.ok(chatInput.indexOf("const cornerVisible") < chatInput.indexOf('className={`chat-composer'),
@@ -137,14 +141,14 @@ test("the corner is measured out of the box, released and restored", () => {
     "and the box is observed: a window drag, a keyboard or an open panel re-wraps the same text, and the corner has to follow");
 });
 
-test("a prompt that shrinks back to one line folds the card again", () => {
+test("a prompt that shrinks back to the device's threshold folds the card again", () => {
   // The corner that arrived with the second line has to leave with it, and a card left open
   // as the editor after the last line was deleted kept a tall box around one character.
-  const fold = /const wasCornerRef = useRef\(false\);[\s\S]*?\}, \[textLines, expanded, onExpandedChange\]\);/.exec(chatInput);
+  const fold = /const wasCornerRef = useRef\(false\);[\s\S]*?\}, \[textLines, cornerMinLines, expanded, onExpandedChange\]\);/.exec(chatInput);
   assert.ok(fold, "an effect keyed to the line count");
   const body = fold[0];
-  assert.ok(/wasCornerRef\.current = true;/.test(body) && /textLines > COMPOSER_CORNER_MIN_LINES/.test(body),
-    "the card remembers that the corner had arrived: the rule only closes a card the corner opened, on the same threshold that opened it");
+  assert.ok(/wasCornerRef\.current = true;/.test(body) && /textLines > cornerMinLines/.test(body),
+    "the card remembers that the corner had arrived: the rule only closes a card the corner opened, on the same (device's) threshold that opened it");
   assert.ok(/if \(wasCornerRef\.current && expanded && onExpandedChange\) onExpandedChange\(false\);/.test(body),
     "and a prompt that falls back to the threshold folds the editor, so opening the editor on an empty box (to write a long prompt in) is kept");
   assert.ok(/wasCornerRef\.current = false;/.test(body), "and the memory is cleared, so one fold per gesture");

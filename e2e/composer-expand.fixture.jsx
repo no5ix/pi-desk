@@ -10,9 +10,10 @@ import { growComposerTextarea, measureComposerTextLines } from "@/lib/composer-t
  * row, the `+`, the textarea's inline box, the control row) and components/ChatWindow.tsx
  * (the floating overlay the card sits in). The corner is not drawn on a resting card: the
  * mirror measures the prompt's lines with the app's own helper, because the ask — no corner
- * until the text has a second line, and the corner back when it does not — is only
- * measurable if the fixture gates on the same measurement. The fold runs the same effect the
- * composer runs, because the bug the effect fixes — a collapsed card that keeps the tall
+ * until the text is past the device's threshold (the line past one on a pointer, the line past
+ * two on a finger), and the corner back when it is not — is only measurable if the fixture
+ * gates on the same measurement. The fold runs the same effect the composer runs, because the
+ * bug the effect fixes — a collapsed card that keeps the tall
  * editor's height — is only measurable if the fixture has the effect.
  * e2e/composer-expand.mjs asserts the mirror against the sources, so a fixture that drifts
  * measures nothing.
@@ -20,7 +21,13 @@ import { growComposerTextarea, measureComposerTextLines } from "@/lib/composer-t
 function Composer({ expanded, onExpandedChange }) {
   const textareaRef = useRef(null);
   const [textLines, setTextLines] = useState(1);
-  const cornerVisible = expanded || textLines > 1;
+  // The device's threshold, mirroring components/ChatInput.tsx's `composerCornerMinLines`:
+  // the app's mobile test is the 640px viewport query or a coarse pointer (a phone, a tablet,
+  // a phone in landscape), and there the corner waits for the line past two.
+  const finger = typeof window !== "undefined"
+    && (window.matchMedia?.("(max-width: 640px)").matches || window.matchMedia?.("(pointer: coarse)").matches);
+  const cornerMinLines = finger ? 2 : 1;
+  const cornerVisible = expanded || textLines > cornerMinLines;
 
   useEffect(() => {
     const ta = textareaRef.current;
@@ -50,10 +57,10 @@ function Composer({ expanded, onExpandedChange }) {
     return () => ta.removeEventListener("input", grow);
   }, []);
 
-  // A prompt that shrinks back to one line is the resting card again.
+  // A prompt that falls back to the device's threshold is the resting card again.
   useEffect(() => {
-    if (textLines === 1 && expanded) onExpandedChange(false);
-  }, [textLines, expanded, onExpandedChange]);
+    if (textLines <= cornerMinLines && expanded) onExpandedChange(false);
+  }, [textLines, cornerMinLines, expanded, onExpandedChange]);
 
   return (
     <div className={`chat-composer${expanded ? " is-expanded" : ""}${cornerVisible ? " has-expand" : ""}`}>

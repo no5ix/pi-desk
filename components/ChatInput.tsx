@@ -261,6 +261,26 @@ export { getTopbarBoundary, getUpwardMenuMaxHeight };
  */
 export const COMPOSER_CORNER_MIN_LINES = 1;
 
+/**
+ * The same threshold on a mobile device: the user's rule is **more than two** lines.
+ *
+ * A phone's card is a third of the width a desktop card has, so an ordinary sentence wraps
+ * past the desktop threshold before the reader has written anything that wants a taller
+ * editor; the corner sat over a prompt that reads as a resting card (the report: the expand
+ * button shows up on a phone over text that has not asked for the editor). The finger's card
+ * keeps its first two lines quiet and raises the corner with the third.
+ */
+export const COMPOSER_CORNER_MIN_LINES_MOBILE = 2;
+
+/**
+ * The corner's threshold for the device. `finger` is the composer's own mobile test - a phone
+ * (or any touch device: a phone in landscape, a tablet), where the row is the menu tier and
+ * the card is narrow - not a narrow desktop window dragged to the same width.
+ */
+export function composerCornerMinLines(finger: boolean): number {
+  return finger ? COMPOSER_CORNER_MIN_LINES_MOBILE : COMPOSER_CORNER_MIN_LINES;
+}
+
 export function cycleListIndex(index: number, length: number, delta: number): number {
   if (length <= 0) return 0;
   return ((index + delta) % length + length) % length;
@@ -953,14 +973,20 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // the second line the text takes the card's top row at its full width and the `+` and Send
   // keep a row of their own under it, so the prompt is typed in the block and the band
   // between the `+` and Send is the card, not the field. The corner that opens the tall
-  // editor arrives with the line past COMPOSER_CORNER_MIN_LINES. The count is the composer's
+  // editor arrives with the line past the device's threshold (`composerCornerMinLines`: past
+  // one on a pointer, past two on a finger). The count is the composer's
   // own measurement, taken at the one-row width (lib/composer-textarea-height.ts) so the
   // layout never feeds back on it, and a resize (a window drag, a keyboard, a panel)
   // re-wraps the same text, so the box is observed too.
   const [textLines, setTextLines] = useState(1);
   const stacked = !compact && (expanded || textLines > 1);
+  // The device's threshold: a finger's card (a phone, a tablet, a phone in landscape) is
+  // narrow, so the corner waits for the line past two there and for the line past one
+  // everywhere else. `isMobile || coarsePointer` is the composer's own mobile test, the same
+  // pair that puts the row in the menu tier; a desktop window dragged narrow is not a phone.
+  const cornerMinLines = composerCornerMinLines(isMobile || coarsePointer);
   const cornerVisible = !compact && Boolean(onExpandedChange)
-    && (expanded || textLines > COMPOSER_CORNER_MIN_LINES);
+    && (expanded || textLines > cornerMinLines);
   // The card's height is its content's height, and the row -> stacked switch adds a whole
   // band under the text (the `+` and Send move to a row of their own), so left alone it is
   // one frame short and the next frame a band taller: the ask is that opening from one line
@@ -1122,13 +1148,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // opened — opening the editor on an empty box (to write a long prompt in) is kept.
   const wasCornerRef = useRef(false);
   useEffect(() => {
-    if (textLines > COMPOSER_CORNER_MIN_LINES) {
+    if (textLines > cornerMinLines) {
       wasCornerRef.current = true;
       return;
     }
     if (wasCornerRef.current && expanded && onExpandedChange) onExpandedChange(false);
     wasCornerRef.current = false;
-  }, [textLines, expanded, onExpandedChange]);
+  }, [textLines, cornerMinLines, expanded, onExpandedChange]);
   const projectDropdownRef = useRef<HTMLDivElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
@@ -3182,7 +3208,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           >
           {/* The corner is the way into the tall editor, and the way back. It is not part
               of the resting card: a short prompt is a one-row card and needs no affordance
-              above it. It arrives with the second line (`COMPOSER_CORNER_MIN_LINES = 1`) —
+              above it. It arrives with the second line (`COMPOSER_CORNER_MIN_LINES = 1`), and
+              on a mobile device only with the third (`COMPOSER_CORNER_MIN_LINES_MOBILE = 2`,
+              both through `composerCornerMinLines`) —
               typed or wrapped, both measured (lib/composer-textarea-height.ts) — in the
               card's upper-RIGHT, on Send's vertical line and at the same distance from the
               card's top edge as from its right edge, and it leaves with the line. Only the

@@ -181,6 +181,12 @@ streaming, so a running agent keeps its Stop. The corner arrives with the **seco
 shows up — a prompt that has already taken a second line is a prompt that wants the taller editor,
 and only a single line is a resting card with no mark above it) — typed or wrapped — and leaves with
 it, on the same threshold that opened it (`wasCornerRef` folds a card the corner had opened).
+**On a mobile device the threshold is the line past two** (`COMPOSER_CORNER_MIN_LINES_MOBILE = 2`,
+asked through the one exported `composerCornerMinLines(isMobile || coarsePointer)` — the composer's
+own mobile test, a phone or any touch device, never a desktop window dragged to the same width):
+a phone's card is a third of the width, so an ordinary sentence wraps past the desktop threshold
+and the corner rose over a prompt that had not asked for the tall editor (the phone's report: the
+expand button shows up over text that reads as a resting card).
 The count comes from `measureComposerTextLines` with the box released, and it subtracts the
 element's own computed vertical padding from the measured `scrollHeight` before dividing by the
 line box — exactly, not by an allowance, so no padding rule can raise the corner. The division
@@ -210,7 +216,8 @@ counted a one-line prompt as two (the corner's own reserved `padding-top` rode o
 so the corner rose over a resting card and stayed after the card was folded (the reports:
 "there's only one line, the expansion icon should disappear"; "when I click the collapse icon,
 the expansion icon should disappear if there's only one line"). Folding the card re-measures on
-the resting box, and `cornerVisible` is `expanded || textLines > COMPOSER_CORNER_MIN_LINES`, so a
+the resting box, and `cornerVisible` is `expanded || textLines > cornerMinLines` (the device's
+threshold), so a
 short prompt leaves the corner out.
 The corner is not drawn where there is no room
 to grow: the quote composer's card and a docked side chat get none. The choice is remembered
