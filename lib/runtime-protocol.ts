@@ -13,8 +13,12 @@
 // runtime built on another version refuses to run it (the UI says "protocol incompatible")
 // rather than discovering a renamed method in a broken conversation.
 
+import type { IdleRetentionReason } from "./idle-session-cap.ts";
+
 /** The request/response protocol this web process and this runtime speak. */
 export const RUNTIME_PROTOCOL_VERSION = 1;
+
+;
 
 /** Bumped with the app: a runtime built from a different build is reported, never assumed. */
 export const RUNTIME_API_SURFACE = "pi-desk-runtime/1";
@@ -60,9 +64,63 @@ export const RUNTIME_SOCKET_IDLE_MS = 90_000;
 export const RUNTIME_REPLAY_MAX_EVENTS = 4_000;
 export const RUNTIME_REPLAY_MAX_BYTES = 24 * 1024 * 1024;
 
+/**
+ * The ceiling for **one** event kept for replay.
+ *
+ * The count and the byte budget bound the window together, and neither bounds a single frame: the
+ * trim loop used to stop at the last frame, so one 40 MB tool result was "the window", and the
+ * byte measure used to cap its estimate at 16 MiB, so the budget under-counted it by 24 MB. A
+ * 40 MB event is not worth 4 000 events of history to a reconnecting page, and it is the retention
+ * that matters in the process that lives for days. Past this ceiling an event is delivered to every
+ * connected subscriber and then dropped from retention, and the next client that asks across it is
+ * told there is a gap - the same repair an eviction is.
+ *
+ * The ceiling is 2 MiB because the byte measure is deliberately conservative: above its sampling
+ * window a string is charged the two-byte representation the heap uses, so a frame of 900 KB of
+ * ASCII text is measured at 1.8 MB. A ceiling of 1 MiB would put that frame outside retention, and
+ * the number in the report would look unrelated to the payload a person can see. 2 MiB keeps a
+ * megabyte of ordinary tool output in replay and drops the 40 MB one.
+ *
+ * `PI_RUNTIME_REPLAY_MAX_FRAME_MB` (MB) overrides; `0` removes the ceiling (the window then has its
+ * two nominal bounds and nothing per frame).
+ */
+export const RUNTIME_REPLAY_MAX_FRAME_BYTES = 2 * 1024 * 1024;
+
 /** Idempotency: a retried mutating request inside this window gets the first answer back. */
 export const RUNTIME_IDEMPOTENCY_RETENTION_MS = 10 * 60_000;
 export const RUNTIME_IDEMPOTENCY_MAX_KEYS = 500;
+
+/**
+ * The idempotency cache's byte bounds.
+ *
+ * The key count bounds the entries; these bound what the entries **hold**, which is the axis that
+ * made the count a figment: a `session.view` answer for a 47 MB transcript is one key, and the
+ * cache's job - answering a retry - never needs a 47 MB answer. An answer over
+ * `RUNTIME_IDEMPOTENCY_MAX_VALUE_BYTES` is returned to its caller and not cached; the total is
+ * bounded by `RUNTIME_IDEMPOTENCY_MAX_BYTES`, oldest entries first.
+ */
+export const RUNTIME_IDEMPOTENCY_MAX_BYTES = 16 * 1024 * 1024;
+export const RUNTIME_IDEMPOTENCY_MAX_VALUE_BYTES = 512 * 1024;
+
+/**
+ * The memory sample ring: one bounded history of "what this process was holding when".
+ *
+ * One snapshot cannot answer "why is this process 4 GB after 32 hours"; a 480-sample ring at a
+ * minute is 8 hours of trend, ~100 KB of heap, and costs a `memoryUsage()` call plus the counters
+ * the process already keeps. `PI_RUNTIME_MEMORY_SAMPLE_MS` overrides the beat and
+ * `PI_RUNTIME_MEMORY_SAMPLES` the depth; `0` for the interval turns sampling off.
+ */
+export const RUNTIME_MEMORY_SAMPLE_INTERVAL_MS = 60_000;
+export const RUNTIME_MEMORY_MAX_SAMPLES = 480;
+
+/**
+ * Why the runtime's idle-session valve refuses to release a session. Codes, so a report can count
+ * them, defined by the valve itself (`lib/idle-session-cap.ts`) and re-exported as wire vocabulary.
+ *
+ * A type import is erased: this module imports nothing at runtime, which is the rule that keeps it
+ * loadable by the web bundle, the runtime process and the supervisor's plain-Node scripts alike.
+ */
+export type { IdleRetentionReason };
 
 /** A runtime that has not written its heartbeat file in this window is not alive. */
 export const RUNTIME_ENDPOINT_STALE_MS = 60_000;
@@ -124,6 +182,7 @@ export const RUNTIME_METHODS = [
   "debug.sessions",
   "debug.starting",
   "debug.lifecycle",
+  "runtime.memory",
   "runtime.shutdown",
 ] as const;
 
@@ -300,7 +359,18 @@ export interface RuntimeStatus {
   cwd: string;
   agentDir: string;
   health: "ok" | "degraded" | "shutting-down";
-  sessions: { total: number; alive: number; running: number; awaitingInput: number };
+  sessions: {
+    total: number;
+    alive: number;
+    running: number;
+    awaitingInput: number;
+    /** Loaded and idle: nobody watching, nothing running. The pool the idle valve can drain. */
+    idle?: number;
+    /** Idle sessions the byte cap may release right now (past the grace, no reason to stay). */
+    evictable?: number;
+    /** Idle sessions kept, by reason. A report that counts reasons is how retention gets read. */
+    retainedBy?: Partial<Record<IdleRetentionReason, number>>;
+  };
   toolCalls: number;
   mcpProcesses: number;
   connections: { streams: number; rpc: number };
@@ -314,9 +384,230 @@ export interface RuntimeStatus {
   lastHeartbeatAt: number;
   reconnects: number;
   seq: number;
-  replay: { oldestSeq: number; events: number; bytes: number };
-  memory: { rss: number; heapUsed: number; heapTotal: number; external: number; arrayBuffers: number };
+  replay: {
+    oldestSeq: number;
+    events: number;
+    bytes: number;
+    /** Events delivered but never retained, because one event was over the per-event ceiling. */
+    unretained?: number;
+    /** Estimated bytes kept out of the process by that ceiling. */
+    unretainedBytes?: number;
+    maxBytes?: number;
+    maxEvents?: number;
+    maxFrameBytes?: number;
+  };
+  memory: {
+    rss: number;
+    heapUsed: number;
+    heapTotal: number;
+    external: number;
+    arrayBuffers: number;
+    /** `heapUsed / heapTotal`, 0-100: the axis a memory-pressure policy may act on, unlike RSS. */
+    heapUtilization?: number;
+  };
   interrupted: RuntimeInterruptedSession[];
+  /**
+   * How many interrupted runs the report does **not** carry, newest-first.
+   *
+   * `interrupted` is bounded: the status poll and the debug snapshot both serialize it, and a list
+   * that only ever grows is a report that gets larger with the process's age. The count says when
+   * the list is a sample of a bigger fact rather than the whole of it.
+   */
+  interruptedTruncated?: number;
+}
+
+/**
+ * One memory sample: the counters the runtime keeps anyway, stamped.
+ *
+ * Every field is a counter the process already holds (`process.memoryUsage()` and the sizes of
+ * structures it owns), so a sample costs no traversal. The ring is bounded and the report reads it
+ * for a trend, which is the only way a 32-hour process can be diagnosed at all.
+ */
+export interface RuntimeMemorySample {
+  at: number;
+  rss: number;
+  heapUsed: number;
+  heapTotal: number;
+  external: number;
+  arrayBuffers: number;
+  sessions: number;
+  loaded: number;
+  running: number;
+  listeners: number;
+  streams: number;
+  pendingRpc: number;
+  replayEvents: number;
+  replayBytes: number;
+  idempotencyEntries: number;
+  idempotencyBytes: number;
+}
+
+/**
+ * One loaded session's retention record: why this transcript is in the heap, and how big it is.
+ *
+ * Nothing here reads a transcript. The size is the session file's size on disk (the byte proxy the
+ * idle cap already spends), the counts are the wrapper's own counters, and the session id is the id
+ * the app already uses - no prompt text, no paths beyond the project root, no entry content.
+ */
+export interface RuntimeSessionRetention {
+  sessionId: string;
+  /** Redacted form of the id: enough to correlate rows across reports, not to open the session. */
+  sessionLabel: string;
+  cwd: string;
+  /** Loaded for how long (ms), from the runtime's own clock. */
+  loadedForMs: number;
+  /** Last command, listener, or lease. */
+  lastActivityMsAgo: number;
+  /** Last time a viewer was watching, for a session that was only ever viewed. */
+  lastViewerMsAgo: number | null;
+  state: "running" | "idle" | "awaiting-input" | "destroying";
+  /** True when no prompt ever ran through it: a session opened to be read, not used. */
+  viewer: boolean;
+  /** Session-file bytes on disk: the cap's proxy for the heap a loaded transcript holds. */
+  bytes: number;
+  entries: number | null;
+  listeners: number;
+  internalListeners: number;
+  pendingExtensionRequests: number;
+  activeCustomUis: number;
+  queuedComposer: number;
+  hasActiveTools: boolean;
+  eligibleForIdleEviction: boolean;
+  /** The exact reason the valve keeps it, when it does. */
+  retentionReason: IdleRetentionReason;
+  /** How long it has been unwatched, for a session the grace period is holding. */
+  idleForMs: number;
+}
+
+/** What the runtime's memory report says. Cheap to answer, and it says where the bytes are. */
+export interface RuntimeMemoryReport {
+  runtimeId: string;
+  pid: number;
+  startedAt: number;
+  uptimeMs: number;
+  at: number;
+  nodeVersion: string;
+  process: {
+    rss: number;
+    heapUsed: number;
+    heapTotal: number;
+    heapTotalBytesNote?: string;
+    external: number;
+    arrayBuffers: number;
+    /** `heapUsed / heapTotal` 0-100. High RSS with a low value is allocator pages, not sessions. */
+    heapUtilization: number;
+    /** V8 was started with `--expose-gc`: the one case a manual collection is possible. */
+    gcAvailable: boolean;
+  };
+  sessions: {
+    total: number;
+    loaded: number;
+    running: number;
+    idle: number;
+    evictable: number;
+    viewerOnly: number;
+    retainedBy: Partial<Record<IdleRetentionReason, number>>;
+    /** Bytes of session files the loaded wrappers hold, summed. */
+    loadedBytes: number;
+  };
+  retention: {
+    /** The rows that carry the most bytes, largest first, capped by `limit`. */
+    sessions: RuntimeSessionRetention[];
+    /** Total loaded sessions the report covered, which may exceed the rows shown. */
+    covered: number;
+    limit: number;
+  };
+  resources: {
+    streams: number;
+    pendingRpc: number;
+    toolCalls: number;
+    mcpProcesses: number;
+    mcpConnections: number;
+    eventListeners: number;
+    watchedSessions: number;
+    backgroundTaskFeeds: number;
+    subagentRuns: number;
+    composerQueues: number;
+    startLocks: number;
+    diskProbeCache: number;
+  };
+  replay: {
+    events: number;
+    bytes: number;
+    oldestSeq: number;
+    newestSeq: number;
+    published: number;
+    dropped: number;
+    unretained: number;
+    unretainedBytes: number;
+    maxEvents: number;
+    maxBytes: number;
+    maxFrameBytes: number;
+  };
+  idempotency: {
+    entries: number;
+    bytes: number;
+    inFlight: number;
+    hits: number;
+    joins: number;
+    cached: number;
+    oversizedSkipped: number;
+    expired: number;
+    evicted: number;
+    retentionMs: number;
+    maxKeys: number;
+    maxBytes: number;
+    maxValueBytes: number;
+  };
+  /** The idle valve, as this process last ran it. */
+  idleValve: {
+    idleTimeoutMs: number;
+    capBytes: number;
+    sweepIntervalMs: number;
+    lastSweepAt: number | null;
+    lastSweepReleased: number;
+    totalReleased: number;
+    pressureEnabled: boolean;
+    pressureHighWaterBytes: number;
+    pressureRecoverBytes: number;
+    pressureActive: boolean;
+    pressureReleased: number;
+  };
+  limits: {
+    sessionIdleTimeoutMs: number;
+    idleCapBytes: number;
+    /**
+     * The bounds, in the numbers the process applies, so a report and a configuration cannot drift
+     * apart: a row that says the cache holds 15 MB is only meaningful next to the cache's real cap,
+     * and `runtime/runtime-idempotency.test.mjs` fails when the two disagree.
+     */
+    replay: { maxBytes: number; maxEvents: number; maxFrameBytes: number };
+    idempotency: { maxKeys: number; maxBytes: number; maxValueBytes: number; retentionMs: number };
+    env: Record<string, string>;
+  };
+  samples: {
+    intervalMs: number;
+    maxSamples: number;
+    count: number;
+    oldestAt: number | null;
+    newestAt: number | null;
+    latest: RuntimeMemorySample | null;
+    /** The same sample `maxSamples` back, or the oldest: the trend's other end. */
+    baseline: RuntimeMemorySample | null;
+    delta: {
+      rss: number;
+      heapUsed: number;
+      external: number;
+      arrayBuffers: number;
+      sessions: number;
+      replayBytes: number;
+      idempotencyBytes: number;
+      overMs: number;
+    } | null;
+    series: RuntimeMemorySample[];
+  };
+  /** The categories, biggest first, in bytes: the answer to "where is it" in one list. */
+  largest: Array<{ category: string; bytes: number; note: string }>;
 }
 
 /**
