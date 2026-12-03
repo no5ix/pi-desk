@@ -126,6 +126,8 @@ test("runtime.memory is in the contract, and the runtime answers it", async () =
     assert.ok(report.process.heapUsed > 0 && report.process.heapTotal >= report.process.heapUsed, "the heap is reported");
     assert.ok(report.process.heapUtilization >= 0 && report.process.heapUtilization <= 100, "the heap ratio is a percentage");
     assert.equal(typeof report.process.arrayBuffers, "number");
+    assert.ok(report.process.external >= report.process.arrayBuffers,
+      "Node's arrayBuffers counter is included in external memory and must not be added to it");
     assert.equal(report.process.gcAvailable, false, "the runtime is not started with --expose-gc");
 
     // Sessions, resources, replay, idempotency, valve: every block answers, with counters.
@@ -143,6 +145,12 @@ test("runtime.memory is in the contract, and the runtime answers it", async () =
     const sizes = report.largest.map((entry) => entry.bytes);
     assert.deepEqual(sizes, [...sizes].sort((a, b) => b - a), "the categories are ranked");
     assert.ok(report.largest.every((entry) => typeof entry.note === "string" && entry.note.length > 0));
+    const external = report.largest.find((entry) => entry.category === "external memory");
+    const arrayBuffers = report.largest.find((entry) => entry.category === "array buffers (included in external)");
+    assert.equal(external?.bytes, report.process.external);
+    assert.equal(arrayBuffers?.bytes, report.process.arrayBuffers);
+    assert.match(external?.note ?? "", /includes the arrayBuffers counter/i);
+    assert.match(arrayBuffers?.note ?? "", /subset of external/i);
   });
 });
 
@@ -163,6 +171,7 @@ test("the report's limits are the limits the process applies, and the trend is b
     // a few seconds after boot carries samples, and the trend's shape is checkable.
     assert.equal(report.samples.intervalMs, 1000, "the beat the environment asked for is the beat in the report");
     assert.equal(report.samples.maxSamples, DEFAULT_MEMORY_MAX_SAMPLES);
+    assert.equal(DEFAULT_MEMORY_MAX_SAMPLES, 2_880, "the default ring retains 48 hours at one-minute sampling");
     assert.equal(report.samples.count, report.samples.series.length);
     assert.ok(report.samples.count >= 1, `the sampler recorded at least one sample: ${String(report.samples.count)}`);
     const sample = report.samples.series[report.samples.series.length - 1];
