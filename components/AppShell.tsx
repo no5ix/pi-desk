@@ -369,7 +369,13 @@ export function AppShell() {
     setPref(APP_PREF_KEYS.quoteSelectionEnabled, String(enabled));
   }, []);
   const notifiedAttentionRequestIdsRef = useRef(new Set<string>());
-  const handleBackgroundTaskDone = useCallback(() => {
+  // The browser's completion tone belongs to a notification that is being delivered. A
+  // scheduled run raises one of its own (the desktop row, the browser notification), so
+  // this is its tone. A session that finishes in a background tab plays nothing here: the
+  // app that runs Pi announces that run (lib/task-completion-server.ts — the macOS row,
+  // the phone push, the ntfy message), and a page tone stacked on top of that announced
+  // every background run unasked.
+  const handleScheduledRunDone = useCallback(() => {
     if (soundEnabledRef.current) playDoneSound();
   }, [playDoneSound, soundEnabledRef]);
   const [selectedSession, setSelectedSession] = useState<SessionInfo | null>(null);
@@ -2420,7 +2426,7 @@ export function AppShell() {
   // Scheduled runs have their own notification (success or failure, which task, why).
   // The desktop app shows it natively; a browser tab uses the same path as session completion.
   useScheduledRunNotifications({
-    onSound: handleBackgroundTaskDone,
+    onSound: handleScheduledRunDone,
     deliverInBrowser: (notification) => {
       if (!shouldShowBrowserNotification()) return;
       void (async () => {
@@ -4424,7 +4430,6 @@ export function AppShell() {
           onProjectsChange={handleProjectsChange}
           headerControls={sidebarHeaderControls}
           onOpenTerminal={handleOpenTerminal}
-          onBackgroundTaskDone={handleBackgroundTaskDone}
           onRunningSessionIdsChange={handleRunningSessionIdsChange}
           onInsertMention={handleInsertSessionMention}
           onSessionsChange={handleSessionsChange}
