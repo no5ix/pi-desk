@@ -47,13 +47,13 @@ export interface FileWatchHandlers {
    */
   onConnected?: (info: { changed: boolean }) => void;
   /**
-   * The disk moved. `version` is the exact version the file has now, in the string the
-   * read reported, and `self` is the server saying that it wrote those bytes.
+   * The disk moved. `version` names the bytes now on disk; `self` says this server
+   * performed the write, and `selfWriteId` identifies the exact editor request when
+   * the write supplied one.
    *
-   * A viewer that is saving the file knows the version it wrote, so a frame naming that
-   * version is its own save: no Reload offer, no re-read, no save base moved. A frame
-   * naming any other version is a real outside change, from any writer, the app's own
-   * second window included.
+   * A viewer ignores only a frame whose request ID matches its own in-flight write.
+   * Another browser window shares this server process but has a different ID, so its
+   * write remains a real outside change.
    */
   onChange?: (info: { mtime?: string; size?: number; version?: string; self?: boolean; selfWriteId?: string }) => void;
   /** The file is gone. */
