@@ -1624,6 +1624,18 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }, [editingMessage, editComposerSlot]);
 
   const hasStreamingContent = Boolean(streamState.streamingMessage?.content.length);
+  // The prompt that started the run, rewritable while the model has not answered it yet. A run in
+  // `waiting_model` has produced nothing, so rewriting the prompt is the cheapest fix for a wrong
+  // one — and the click stops the run (hooks/useAgentSession.ts `handleEditFromPromptRow`), leaving
+  // the row's own composer holding the text to send. Every other running state (streaming tokens,
+  // a tool, a shell, a compaction, a branch summary) has produced something the rewrite throws
+  // away, and keeps the "press Esc to stop it first" refusal.
+  const canRewriteWaitingPrompt = agentRunning
+    && !bashRunning
+    && !isCompacting
+    && !branchSummaryPending
+    && !hasStreamingContent
+    && agentPhase?.kind === "waiting_model";
   const messageCwd = chatOnly ? chatFolderCwd : session?.cwd ?? newSessionCwd ?? undefined;
   // Keys that do not change when a sent or streamed message gets its entry id
   // on the post-run reload; keying by the id remounted the sent bubble.
@@ -2149,6 +2161,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
 
               const renderMessage = (idx: number, options: { attachRef?: boolean; keyPrefix?: string; branchRow?: boolean; messageOverride?: AgentMessage; showTimestamp?: boolean; writtenFiles?: WrittenFile[]; recoverTruncation?: boolean } = {}): ReactNode => {
                 const msg = options.messageOverride ?? messages[idx];
+                // Only the newest prompt — the one this run was asked with — is rewritable. An older
+                // row mid-run is a real branch in a conversation the model is inside of.
+                const canRewritePrompt = canRewriteWaitingPrompt && idx === lastUserIdx;
                 // C1: a side chat's hidden boundary message is drawn as the line where it starts.
                 if (msg.role === "custom" && msg.customType === SIDE_BOUNDARY_MESSAGE_TYPE) return <SideChatDivider key="side-chat-divider" />;
                 const isVisible = isMessageGroupAnchor(msg) || msg.role === "assistant";
@@ -2198,7 +2213,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                     onEditContent={handleEditContent}
                     // The editing row's box is the composer's second home.
                     onEditSlot={handleEditComposerSlot}
-                    editDisabled={sessionBusy}
+                    editDisabled={sessionBusy && !canRewritePrompt}
+                    editStopsRun={canRewritePrompt}
                     onCancelEdit={cancelEdit}
                     isEditing={editEntryId === entryIds[idx]}
                     showTimestamp={showTimestamp}

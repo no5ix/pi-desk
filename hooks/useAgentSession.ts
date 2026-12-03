@@ -2655,6 +2655,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [addNotice, t]);
 
+  /**
+   * "Edit from here" on a prompt's row: open that row's composer, and stop the run when the row
+   * is the one the app offered the edit for during a run.
+   *
+   * The chat only offers the affordance on the newest prompt while its run is still waiting for
+   * the model's first token (components/ChatWindow.tsx `canRewriteWaitingPrompt`): the rewrite
+   * makes that run pointless, so the click stops it exactly as Esc does. The stop is not awaited —
+   * a run the provider is holding can take minutes to unwind, and the reader's words sitting in the
+   * row's box is the point of the click. `navigate_tree` needs a server that is idle, so a send
+   * that lands before the stop settles is refused and handed straight back to the same box.
+   */
+  const handleEditFromPromptRow = useCallback((message: UserMessage, entryId: string) => {
+    handleEditContent(message, entryId);
+    if (agentRunningRef.current && !bashRunningRef.current) void handleAbort();
+  }, [handleEditContent, handleAbort]);
+
   const { handleAbortRetry, handleSetAutomation } = useSessionAutomationActions<AgentStateResponse>({
     sessionIdRef, setAutomation, addNotice, resync: syncLiveModel,
   });
@@ -3758,7 +3774,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     handleRecallQueue,
     handleBuiltinSlashCommand,
-    handleEditContent,
+    handleEditContent: handleEditFromPromptRow,
     // Present only while a history edit is pending.
     cancelEdit: editEntryId ? cancelEdit : undefined,
     setNoticePaused: setPausedNoticeId,
