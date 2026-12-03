@@ -24,8 +24,14 @@ export const APP_PREF_KEYS = {
   projectViewMode: "pi-web:project-view-mode",
   /** "1" while the file tree also lists the folders the app hides by convention (node_modules, dist). */
   fileTreeShowGenerated: "pi-web:file-tree-show-generated",
-  /** Project roots whose session list is folded in the sidebar tree. */
+  /**
+   * Legacy: projects used to start unfolded and store the roots the reader folded.
+   * A project is folded by default now, so this record says nothing about the roots
+   * the reader unfolded; the sidebar purges it once and reads only `expandedProjectFolds`.
+   */
   collapsedProjects: "pi-web:collapsed-projects",
+  /** Project roots the reader unfolded in the sidebar tree; every project starts folded. */
+  expandedProjectFolds: "pi-web:expanded-project-folds",
   /** Project root -> additional five-session pages shown past the preview cap. */
   expandedProjects: "pi-web:expanded-projects",
   /** "1" while the sidebar Chats section is folded. */

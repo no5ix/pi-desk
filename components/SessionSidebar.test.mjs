@@ -355,14 +355,20 @@ test("Projects header actions stay hover-only", async () => {
   assert.match(css, /@media \(hover: none\) \{[^@]*\.sidebar-project-tree-tools \{\s*opacity: 1;\s*pointer-events: auto;/);
 });
 
-test("folded projects persist across reloads", () => {
-  assert.match(source, /getPrefJson<unknown>\(APP_PREF_KEYS\.collapsedProjects\)/);
-  assert.match(source, /setPrefJson\(APP_PREF_KEYS\.collapsedProjects, \[\.\.\.collapsedProjects\]\)/);
+test("projects start folded and the reader's unfolds persist across reloads", () => {
+  // A project with no stored choice is folded; only the roots the reader unfolded are kept.
+  assert.match(source, /readIdSetPref\(APP_PREF_KEYS\.expandedProjectFolds\)/);
+  assert.match(source, /setPrefJson\(APP_PREF_KEYS\.expandedProjectFolds, \[\.\.\.expandedProjectFolds\]\)/);
+  // The old all-open record is dropped: there, an absent root meant open.
+  assert.match(source, /removePref\(APP_PREF_KEYS\.collapsedProjects\)/);
+  // The fold every consumer reads is derived from the unfolded roots, over the
+  // content-stable roots list (a fresh array per render re-reports to the shell).
+  assert.match(source, /new Set\(activeProjectRoots\.filter\(\(root\) => !expandedProjectFolds\.has\(root\)\)\)/);
   // Collapse/expand-all operate on the visible project groups.
   assert.match(source, /const canCollapseAllProjects = activeProjects\.some\(\(group\) => !collapsedProjects\.has\(group\.projectRoot\)\)/);
   assert.match(source, /const canExpandAllProjects = activeProjects\.some\(\(group\) => collapsedProjects\.has\(group\.projectRoot\)\)/);
-  assert.match(source, /setCollapsedProjects\(new Set\(activeProjectRoots\)\)/);
-  assert.match(source, /setCollapsedProjects\(new Set\(\)\)/);
+  assert.match(source, /setExpandedProjectFolds\(new Set\(\)\)/);
+  assert.match(source, /setExpandedProjectFolds\(new Set\(activeProjectRoots\)\)/);
 });
 
 test("show more reveals five sessions at a time and a project toggle resets it", () => {
