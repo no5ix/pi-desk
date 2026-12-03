@@ -178,11 +178,10 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
             }
             last = current;
             seen.set(watchKey(entry), current);
-            // The frame names the version the disk holds, and flags a write this server
-            // made itself. The viewer that saved the file knows the version it wrote, so it
-            // can tell its own save from an outside change; the flag is the hint, the
-            // viewer's comparison is the decision, because a second window's save really is
-            // an outside change to this one.
+            // The frame names the version on disk. `self` preserves the process-level
+            // hint for older clients; `selfWriteId` lets a current viewer correlate the
+            // event to its exact request, without mistaking another window's write for its
+            // own.
             const version = fileVersion(current.mtimeMs, current.size);
             const selfWriteId = selfWriteIdFor(entry.filePath, version);
             send({
