@@ -440,17 +440,20 @@ files and never others, and why a probe whose fraction was .2 did not reproduce 
   tooltip and accessible name and painted nowhere (`.file-viewer-mode-label`). A scratch
   buffer keeps its words (`Save As…`), because the gesture it offers opens a panel; a
   file with a path never wears that word.
-- **Command-S is scoped by focus, never by a capture listener on `window`.** Monaco owns
+- **Command-S is scoped by ownership, never by a broadcast.** Monaco owns
   the chord inside its own buffer (`pi.editor.save`, chord from the Keyboard Shortcuts
-  record) and its command calls the viewer's `onSave`; the viewer's own document listener
-  answers the same key when the press is aimed at it — the event's target inside that
-  viewer's `.file-viewer-shell`, or the focus that viewer holds — because the panel keeps
-  every open file's viewer mounted, and the window capture listener this replaced saved
-  every open file at once and asked the OS panel for every scratch buffer in the strip.
-  A press Monaco consumes never reaches the viewer; when both answer, the machine
-  serializes the write and the buffer's clean version makes the second a no-op. With the
-  app's auto save off, this gesture plus the row's chip is the whole way to save, so it
-  answers on the toolbar, the preview and the row, not only on the caret.
+  record) and its command calls the viewer's `onSave`; the viewer's own **capture
+  listener on `window`** answers the same key when the press is aimed at it — the event's
+  target inside that viewer's `.file-viewer-shell`, or the focus that viewer holds —
+  because a chord Monaco has registered can answer nothing (its precondition is not met,
+  a webview hands the event to the document) and the press is gone before any viewer is
+  asked. Capture runs in every viewer the panel keeps mounted, so **ownership** is the
+  gate: the window capture listener this family replaced saved every open file at once
+  and asked the OS panel for every scratch buffer in the strip. A press the viewer takes
+  calls `preventDefault` and `stopPropagation`, so the browser's Save dialog and the
+  inert chord both stay out. With the app's auto save off, this gesture plus the row's
+  chip is the whole way to save, so it answers on the toolbar, the preview and the row,
+  not only on the caret.
 
 - The machine is **one per document identity**, and its memo deps are the seam. It owns
   the buffer, the revision count, the write in flight and the disk's version, and a

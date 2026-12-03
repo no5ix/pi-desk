@@ -145,6 +145,26 @@ test("the app's auto save switch gates the machine's own writes, and is read at 
   assert.match(viewer, /onClick=\{reloadDraft\}/);
 });
 
+test("Command-S is answered by the viewer that owns the key, in capture", () => {
+  // The chip writes when clicked; the key is the other door, and the one that went
+  // silent. The Keyboard Shortcuts record gives `pi.editor.save` its `mod+s`, and a
+  // registered chord that answers nothing (a precondition the focused element does not
+  // satisfy, a webview that hands the event to the document) consumes the press before
+  // any viewer is asked. Capture on the window runs first; ownership is what keeps the
+  // old broadcast bug out — the window capture listener this family replaced saved every
+  // open file at once and opened the OS panel for every scratch buffer in the strip.
+  assert.match(viewer, /window\.addEventListener\("keydown", saveFromGesture, true\)/,
+    "capture on the window: a chord Monaco consumes, and a press on the toolbar, reach the viewer");
+  assert.match(viewer, /const aimedHere =\s*\n\s*\(target\?\.closest\("\.file-viewer-shell"\) \?\? null\) === row \|\|\s*\(focused != null && row\.contains\(focused\)\);/,
+    "ownership decides: the target's row, or the focus this row holds — never every mounted viewer");
+  assert.match(viewer, /if \(!aimedHere\) return;/,
+    "a viewer the key is not aimed at says nothing");
+  assert.match(viewer, /event\.preventDefault\(\);\s*event\.stopPropagation\(\);/,
+    "the browser's Save dialog and an inert editor chord are both taken out of the press");
+  assert.match(viewer, /void saveDraft\(\);\s*\}, \[saveDraft, saveUntitled\]\);/,
+    "and the press routes by the document: a scratch buffer asks the shell for a place, a file writes through the machine");
+});
+
 test("the machine is one per document, and a machine born mid-life is seeded", () => {
   // The machine owns the buffer, the revision count, the write in flight and the
   // disk's version. Every one of those is lost when it is rebuilt, and its memo deps

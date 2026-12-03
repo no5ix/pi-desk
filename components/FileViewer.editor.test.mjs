@@ -86,25 +86,32 @@ await test("the save is a PUT to the file API, against the disk time the file wa
 });
 
 await test("Cmd and Ctrl+S save while the file is open in the editor", async () => {
-  // One owner per event. The listener used to sit on `window` in the **capture**
-  // phase, so one keystroke hit the focused editor and then every other mounted
-  // panel: three documents saved by a press aimed at one of them, and the one that
-  // answered nothing was the untitled buffer `saveDraft()` declines. Now the editor
-  // owns the key inside its own node, and the viewer's row owns it outside the
-  // editor — so the guards are the row's listener, its refusal of a key that started
-  // in Monaco, and the window-wide listener staying gone.
+  // One answer per press, chosen by **ownership**. The listener used to sit on `window`
+  // in the capture phase with no gate, so one keystroke hit the focused editor and then
+  // every other mounted panel: three documents saved by a press aimed at one of them,
+  // and the untitled buffer `saveDraft()` declines was the one that answered nothing.
+  // The shape that replaced it — a listener on the viewer's row that refused any key
+  // beginning inside `.monaco-editor` — then went silent in the desktop webview: the
+  // record gives `pi.editor.save` its `mod+s`, a registered chord whose precondition is
+  // not met consumes the key, and a press the reader made reached no handler at all
+  // while the row's Save chip kept writing. So the viewer listens on the window in
+  // **capture** and answers only for the document it owns.
   assert.match(viewer, /if \(displayModeRef\.current !== "edit"\) return;/, "outside the edit view the key is the reader's");
   assert.match(viewer, /event\.key\.toLowerCase\(\) !== "s"/);
-  assert.match(viewer, /if \(target\?\.closest\("\.monaco-editor"\)\) return;/,
-    "a key that began inside Monaco is the editor's, not the row's");
-  assert.match(viewer, /row\.addEventListener\("keydown", saveFromGesture\)/, "the gesture is answered by this panel's row");
-  assert.match(viewer, /return \(\) => row\.removeEventListener\("keydown", saveFromGesture\)/, "and the listener is taken back");
-  assert.doesNotMatch(viewer, /window\.addEventListener\("keydown", onKeyDown, true\)/,
-    "no window-wide capture listener: it saved every mounted panel behind the focused one");
+  assert.match(viewer, /const aimedHere =[\s\S]*?=== row \|\|\s*\(focused != null && row\.contains\(focused\)\);/,
+    "the press belongs to the viewer that owns it: its target's row, or the focus that row holds");
+  assert.match(viewer, /if \(!aimedHere\) return;/,
+    "a panel the key is not aimed at saves nothing: one press, one document");
+  assert.match(viewer, /window\.addEventListener\("keydown", saveFromGesture, true\)/,
+    "capture on the window: the viewer is asked before an editor chord can swallow the press");
+  assert.match(viewer, /return \(\) => window\.removeEventListener\("keydown", saveFromGesture, true\);/,
+    "and the listener is taken back");
+  assert.doesNotMatch(viewer, /closest?\("\.monaco-editor"\)/,
+    "the row no longer steps aside for Monaco: a chord that answers nothing left the reader's Command-S inert");
   // Inside Monaco the key is the app's own `pi.editor.save` command, and its chord is
-  // the record's — not a constant written at the registration. The command and the row
-  // never fight: the row refuses a key that began inside `.monaco-editor`, and the
-  // command's `editorTextFocus` precondition means it answers nothing outside the editor.
+  // the record's — not a constant written at the registration. The two never fight: the
+  // viewer takes the press in capture and stops it, so the command's `editorTextFocus`
+  // precondition, met or not, cannot leave the key consumed with nothing written.
   assert.match(editor, /id: "pi\.editor\.save"/, "and inside Monaco itself: the app's Save command, registered on the editor");
   const { PI_DESK_COMMANDS } = await import("../lib/editor/settings/keybindings.ts");
   assert.equal(PI_DESK_COMMANDS.find((command) => command.id === "pi.editor.save")?.key, "mod+s",
