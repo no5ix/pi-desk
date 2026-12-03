@@ -90,6 +90,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
   let nextChild: ChildProcess | null = null;
   let nextOwned = false;
   let starting: Promise<void> | null = null;
+  let stoppingNext: Promise<void> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let activeRequests = 0;
   let closed = false;
@@ -102,14 +103,26 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
 
   const stopNext = async () => {
     clearIdleTimer();
+    if (stoppingNext) return stoppingNext;
     const child = nextChild;
     if (!child || !nextOwned) return;
     nextChild = null;
     nextOwned = false;
     if (child.exitCode !== null || child.signalCode !== null) return;
-    await new Promise<void>((resolveResult) => {
+    const signalGroup = (signal: NodeJS.Signals) => {
+      if (process.platform !== "win32" && child.pid) {
+        try {
+          process.kill(-child.pid, signal);
+          return;
+        } catch {
+          // Fall back to the launcher pid when process-group signaling is unavailable.
+        }
+      }
+      child.kill(signal);
+    };
+    stoppingNext = new Promise<void>((resolveResult) => {
       const timer = setTimeout(() => {
-        child.kill("SIGKILL");
+        signalGroup("SIGKILL");
         resolveResult();
       }, 10_000);
       timer.unref?.();
@@ -117,8 +130,11 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         clearTimeout(timer);
         resolveResult();
       });
-      child.kill("SIGTERM");
+      signalGroup("SIGTERM");
+    }).finally(() => {
+      stoppingNext = null;
     });
+    await stoppingNext;
     log("stopped the idle Next.js server; Pi runtime remains running");
   };
 
@@ -133,7 +149,9 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
   };
 
   const ensureNext = async () => {
+    if (closed) throw new Error("gateway is shutting down");
     clearIdleTimer();
+    if (stoppingNext) await stoppingNext;
     if (await portOpen(nextPort)) return;
     if (starting) return starting;
     starting = (async () => {
@@ -141,6 +159,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         cwd: packageRoot,
         env: { ...process.env, PI_WEB_DISABLE_TAILSCALE_SERVE: "1" },
         stdio: "inherit",
+        detached: process.platform !== "win32",
       });
       nextChild = child;
       nextOwned = true;
@@ -193,15 +212,18 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
       return;
     }
     if (request.method === "GET" && request.url?.split("?")[0] === "/__gateway/status") {
-      response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      response.end(JSON.stringify({
-        gateway: "running",
-        runtime: options.runtimeStatus(),
-        next: nextChild && nextChild.exitCode === null ? "running" : "stopped",
-        nextPort,
-        activeRequests,
-        idleTimeoutMs: timeoutMs,
-      }));
+      void portOpen(nextPort).then((nextAvailable) => {
+        if (response.destroyed) return;
+        response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        response.end(JSON.stringify({
+          gateway: "running",
+          runtime: options.runtimeStatus(),
+          next: nextAvailable ? "running" : "stopped",
+          nextPort,
+          activeRequests,
+          idleTimeoutMs: timeoutMs,
+        }));
+      });
       return;
     }
 
