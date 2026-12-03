@@ -88,10 +88,10 @@ interface Props {
   selected: GitRefIdentity | null;
   onSelect: (ref: GitRefIdentity | null) => void;
   /**
-   * The ref the commits panel jumped to (`Locate`). The row's name flashes its own
-   * background for the mark's three seconds, so the tree says which branch the graph above
-   * landed on; it is not the log's filter and never the tree's selection, and once the
-   * three seconds are up the row is exactly what it was before the press.
+   * The ref the commits panel jumped to (`Locate`). The **whole row** flashes its
+   * background — the plate a hover paints — for the mark's three seconds, so the tree says
+   * which branch the graph above landed on; it is not the log's filter and never the tree's
+   * selection, and once the three seconds are up the row is exactly what it was before the press.
    */
   located?: GitRefIdentity | null;
   /**
@@ -104,7 +104,7 @@ interface Props {
    * A commit row's `Locate … on Branches Panel` — the reverse of this tree's `Locate`.
    *
    * The press opens the folders down to that ref's row (and the section it lives in),
-   * centres the row in the tree, and flashes its name once. The tree owns its
+   * centres the row in the tree, and flashes the whole row once. The tree owns its
    * folds, its sections, its search and its scroll, so the log hands over the ref and
    * nothing else.
    */
@@ -1553,7 +1553,7 @@ export function BranchSidebar({
                   </span>
                 ) : null}
                 <span className="git-branch-mark"><TagIcon /></span>
-                <span className="sidebar-project-context-menu-branch-name"><span className="git-branch-locate-plate">{tag.name}</span></span>
+                <span className="sidebar-project-context-menu-branch-name">{tag.name}</span>
                 {isFavorite("tag", tag.name) ? <span className="git-branch-star is-on" aria-hidden="true">★</span> : null}
                 <GitRowMenuButton
                   label={t("git.rowMenu")}
@@ -1768,7 +1768,7 @@ function BranchRowView({
       <span className="sidebar-project-context-menu-branch-mark">
         {info.isCurrent ? <BranchIcon /> : inOtherWorktree ? <WorktreeIcon /> : <BranchIcon />}
       </span>
-      <span className="sidebar-project-context-menu-branch-name"><span className="git-branch-locate-plate">{label}</span></span>
+      <span className="sidebar-project-context-menu-branch-name">{label}</span>
       {row.remote ? <span className="git-branch-tag">{t("sidebar.remoteBranchTag")}</span> : null}
       {info.isCurrent ? <span className="git-branch-current-mark">•</span> : null}
       {info.ahead || info.behind ? (

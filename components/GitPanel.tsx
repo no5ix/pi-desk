@@ -154,8 +154,10 @@ const SPLIT_MAX = 420;
  * settles into, so it is timed, not kept: the branch tree keeps its rows flat, and a mark
  * kept reads as a selection the reader never made - a commit row's `Locate … on Branches
  * Panel` used to leave the branch's name bold under the cursor minutes later. The CSS
- * flash (`.git-branch-locate-plate`, 3000ms, ending transparent) runs on the same timer,
- * so the row fades back to the list it was as the class comes off.
+ * flash (`.git-branch-row.is-located`, 3000ms, ending transparent) runs on the same timer,
+ * so the row fades back to the list it was as the class comes off. The plate is the
+ * **whole row** — the ink a hover paints, tinted with the selection accent — because the
+ * reader looks for the row they pressed, not for the name's glyphs alone.
  */
 const LOCATE_REF_MARK_MS = 3000;
 
