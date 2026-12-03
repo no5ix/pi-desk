@@ -1206,6 +1206,17 @@ too. `e2e/branch-menu-rows.mjs` measures all of it in Chromium and re-runs the f
 with those four rules surgically removed, expecting the overlap back; the unit test
 asserts the CSS carries them, so the browser check cannot pass on an empty file.
 
+**The new-worktree form opens as a form, not as a form with a popup over it** (2026-08, by
+report). Its branch field is `autoFocus` so the name can be typed at once, and
+`AppCombobox` answered that focus by opening its suggestions: the panel arrived with a
+portal column of every branch in the repository drawn across its own sentence, its folder
+row and its Create button — "I click the worktree button and the branch list pops out on
+top of the form", on top of the same list the page is already showing. `openOnAutoFocus:
+false` is the field's answer: a focus the panel caused shows nothing, while a click, a Tab,
+a re-focus, typing and ArrowDown/ArrowUp all still open the list
+(`e2e/option-controls.mjs` clicks the field and expects the rows, so the opt-out may only
+cancel the focus the reader never made).
+
 The chip opens the **app's** menu on click, on every platform: a branch row carries a
 button — the worktree that branch can start — which a native popup cannot host, and a long
 list wants a box to narrow it. The

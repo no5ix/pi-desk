@@ -1251,6 +1251,11 @@ export function ProjectContextMenuPanel({
         <div className="sidebar-project-context-menu-form">
           <AppCombobox
             autoFocus
+            // The form focuses this field so the name can be typed at once; that is not a
+            // request to open a list. Asked, the field opened its suggestions of every branch
+            // in the repository on top of the sentence, the folder row and Create — the popup
+            // covered the form that had just opened. Typing, the arrows and a click open it.
+            openOnAutoFocus={false}
             value={newBranch}
             options={branchOptions}
             placeholder={t("sidebar.branchName")}

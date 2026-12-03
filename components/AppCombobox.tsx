@@ -11,13 +11,30 @@ type AppComboboxProps = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "o
   onValueChange: (value: string) => void;
   options: readonly string[];
   "aria-label": string;
+  /**
+   * Whether the field's **first** focus — the one `autoFocus` gives it when a panel opens —
+   * may show the suggestions. Default true, the field's own rule: a field a pointer reached
+   * is a field being read, and its suggestions are the news.
+   *
+   * `false` is for a field a panel focuses **for** the reader. The new-worktree form
+   * autofocuses its branch field, so the panel opened with a portal list of every branch in
+   * the repository drawn over its own sentence, its folder row and its Create row: the form
+   * arrived with a popup the reader never asked for, and the full branch list is already in
+   * the page behind it. Typing, ArrowDown/ArrowUp, a click and a re-focus still open it.
+   */
+  openOnAutoFocus?: boolean;
 };
 
 /** Free text with app-themed suggestions; typing a new value remains valid. */
-export function AppCombobox({ value, onValueChange, options, onKeyDown, onFocus, onBlur, ...props }: AppComboboxProps) {
+export function AppCombobox({ value, onValueChange, options, openOnAutoFocus = true, onKeyDown, onFocus, onBlur, ...props }: AppComboboxProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const id = useId();
+  // True until the mount is committed. React focuses an `autoFocus` field in the commit
+  // phase, before the passive effect below runs, so a focus handler that reads this during
+  // the mount is looking at a focus nobody caused. Every focus after it is a click, a Tab
+  // or a re-focus, and that is a question the field is allowed to answer.
+  const mountingRef = useRef(true);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -29,6 +46,10 @@ export function AppCombobox({ value, onValueChange, options, onKeyDown, onFocus,
   const pop = usePopTransition(visible);
   const shownMatches = useRef(matches);
   if (matches.length > 0) shownMatches.current = matches;
+
+  useEffect(() => {
+    mountingRef.current = false;
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -65,7 +86,14 @@ export function AppCombobox({ value, onValueChange, options, onKeyDown, onFocus,
     <>
       <input {...props} ref={inputRef} value={value} role="combobox" autoComplete="off" aria-autocomplete="list"
         aria-expanded={visible} aria-controls={visible ? id : undefined} aria-activedescendant={visible && active >= 0 && active < matches.length ? `${id}-${active}` : undefined}
-        onFocus={(event) => { setAnchor(event.currentTarget.getBoundingClientRect()); setOpen(true); onFocus?.(event); }}
+        onFocus={(event) => {
+          // Only a focus the reader caused asks for the list; see `openOnAutoFocus`.
+          if (openOnAutoFocus || !mountingRef.current) {
+            setAnchor(event.currentTarget.getBoundingClientRect());
+            setOpen(true);
+          }
+          onFocus?.(event);
+        }}
         onBlur={(event) => { setOpen(false); onBlur?.(event); }}
         onChange={(event) => { setAnchor(event.currentTarget.getBoundingClientRect()); setOpen(true); setActive(-1); onValueChange(event.target.value); }}
         onKeyDown={(event) => {
