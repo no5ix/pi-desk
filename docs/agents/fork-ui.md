@@ -1268,21 +1268,23 @@ at the same point only when **both** are null, because a worktree move is a succ
 nothing to report.
 
 Above a list longer than `BRANCH_FILTER_THRESHOLD` (6 branches) the branch page carries a
-filter box (`sidebar.filterBranches`) **in the page's title row, beside the "Switch branch"
-label** (the row is `.sidebar-project-context-menu-heading--row`: label, box, fetch glyph) —
-it costs the list no row, it is on screen before the first branch name is, and one component
-renders the page for the composer's chip and the sidebar's "…", so a phone gets the desktop's
-layout. Its surface is the chat composer's card colour, `--composer-bg`, with the composer's
-hairline as an inset ring and no `border`; the caret is the accent outline, never a tint.
-a case-insensitive substring of the branch name across
-local and remote rows alike (`filterBranchRows`, exported and unit-tested), a hint that names
-the query when nothing matches, and a filter dropped when the page changes — a word typed a
-page ago must not hide branches silently. The box is not a `menuitem`, so the page's arrow
+filter box as the **title row's leftmost element** (the row is `.sidebar-project-context-menu-heading--row`:
+the search glyph, the page's name, the fetch glyph). Its label is a **search glyph**, not the words
+`sidebar.filterBranches` — those stay as the field's `aria-label` and `title`, in every locale
+(`filterBranchRows`, a case-insensitive substring of the branch name across local and remote rows
+alike, is unit-tested). The box carries **no border and no ring**: its surface is the chat composer's
+card colour (`--composer-bg`) and the accent caret ring is the only ink it adds, and it is **80% of
+the row** (`flex: 0 1 80%`) so the page's name and the fetch always fit. The glyph stands on the
+row's own padding (`5px 0`), level with the heading label. One component renders the page for the
+composer's chip and the sidebar's "…", so a phone gets the desktop's layout. A hint names the query
+when nothing matches, and a filter is dropped when the page changes — a word typed a page ago must
+not hide branches silently. The box is not a `menuitem`, so the page's arrow
 keys keep walking the branches, it never takes the caret on open, and Escape stays the menu's
 (it closes the page, as it closes every menu: `useMenuNavigation` stops the key before the
 box can see it, so a keydown handler on the input would never run). `e2e/branch-menu-filter.mjs`
-types into a twelve-branch fixture and reads the rows back; its `?short=1` pass requires the
-box to be **absent** for three branches, so the check cannot pass by always having a box.
+types into a twelve-branch fixture and reads the rows back (its selectors are
+`.sidebar-project-context-menu-filter-input`); its `?short=1` pass requires the box to be **absent**
+for three branches, so the check cannot pass by always having a box.
 
 The box paints its own field: `--menu-selection-color` over `--surface-elevated`, never
 `--bg-selected`. The list's head row (the branch this folder is on) wears that ink gray

@@ -104,29 +104,51 @@ test("every locale can say the branch tree's words", async () => {
     "the English sentence the user asked for: the base branch inside it, the folder on the row below");
 });
 
-test("the filter box is styled from the menu tokens, in the fork's theme file", async () => {
+test("the filter box is a glyph and a borderless field, in the fork's theme file", async () => {
   const css = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  const rule = css.slice(css.indexOf(".sidebar-project-context-menu-filter {"), css.indexOf("}", css.indexOf(".sidebar-project-context-menu-filter {")));
+  const rule = (selector) => {
+    const at = css.indexOf(selector);
+    assert.ok(at >= 0, `${selector} is in the theme file`);
+    return css.slice(at, css.indexOf("}", at));
+  };
+  const box = rule(".sidebar-project-context-menu-filter {");
   for (const declaration of [
-    "font-family: var(--font-mono);",
     "border: 0;",
     "border-radius: var(--radius-sm);",
     "background: var(--composer-bg);",
+    "flex: 0 1 80%;",
   ]) {
-    assert.ok(rule.includes(declaration), `the filter box keeps ${declaration}`);
+    assert.ok(box.includes(declaration), `the filter box keeps ${declaration}`);
   }
-  assert.ok(!rule.includes("background: var(--bg-selected)"),
+  assert.ok(!box.includes("box-shadow"), "the box carries no ring: its colour is what makes it a box");
+  assert.ok(!box.includes("background: var(--bg-selected)"),
     "the field is not the ink gray the current-branch row paints behind itself: in that gray the box and the list's first row read as one block");
-  assert.ok(!rule.includes("background: color-mix(in srgb, var(--menu-selection-color)"),
+  assert.ok(!box.includes("background: color-mix(in srgb, var(--menu-selection-color)"),
     "the field wears the composer's surface, not the menu's selection blue: the box you type in is the same kind of box as the prompt");
-  assert.match(css, /\.native-popover input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\):not\(\.sidebar-project-context-menu-filter\)/,
+  const field = rule(".sidebar-project-context-menu-filter-input {");
+  for (const declaration of [
+    "font-family: var(--font-mono);",
+    "border: 0;",
+    "background: transparent;",
+  ]) {
+    assert.ok(field.includes(declaration), `the input keeps ${declaration}`);
+  }
+  const icon = rule(".sidebar-project-context-menu-filter-icon {");
+  assert.match(icon, /padding: 5px 0;/, "the glyph stands on the row's own top and bottom padding, level with the heading label");
+  assert.match(css, /\.native-popover input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\):not\(\.sidebar-project-context-menu-filter-input\)/,
     "the popover's input wash skips this field: --surface-muted is a white wash on the panel's own white, which paints the box away");
-  assert.match(css, /\.sidebar-project-context-menu-filter:focus \{[\s\S]*?background: var\(--composer-bg\);/,
-    "the focused field keeps the composer's surface: the caret is shown by the ring, not by a tint");
-  assert.ok(!rule.includes("border: var(--hairline)"), "the box carries no border: in a flat panel a bordered box reads as a form field");
-  assert.match(css, /\.sidebar-project-context-menu-filter:focus \{[\s\S]*?outline: 2px solid var\(--accent\);/,
-    "the box shows the accent only while it has the caret");
+  assert.match(css, /\.sidebar-project-context-menu-filter:focus-within \{[\s\S]*?outline: 2px solid var\(--accent\);/,
+    "the box shows the accent only while it has the caret, and the ring is the box's, not the bare input's");
 });
+test("the filter's label is a glyph: the words are the accessible name, not the placeholder", () => {
+  assert.ok(!/placeholder=\{t\("sidebar\.filterBranches"\)\}/.test(pickerSource),
+    "the words left the box: the search glyph is the label, and it costs no width");
+  assert.ok(/aria-label=\{t\("sidebar\.filterBranches"\)\}/.test(pickerSource), "the field is still named, in every language");
+  assert.ok(/title=\{t\("sidebar\.filterBranchesTitle"\)\}/.test(pickerSource), "and it still says what typing does");
+  assert.match(pickerSource, /className="sidebar-project-context-menu-filter-icon"[\s\S]{0,700}<path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"\s*\/>/,
+    "the glyph is a real icon, not a character a font may not have");
+});
+
 test("a row's clear removes that branch's worktree, confirmed first, and both lists re-read after", () => {
   // The row's icon asks; the shared action hook owns the git call and the confirm.
   assert.match(chipSource, /onRequestRemove=\{actions\.requestRemove\}/, "the row's clear asks for the removal");

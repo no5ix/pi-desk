@@ -1138,26 +1138,42 @@ export function ProjectContextMenuPanel({
             (the button appears when the read answers), so its height, and therefore the
             panel's placement, never changes under the user. */}
         <div className="sidebar-project-context-menu-heading sidebar-project-context-menu-heading--row">
-          <span>{t("sidebar.switchBranch")}</span>
-          {/* The filter sits in the title row, beside the page's own name: it costs the
-              list no row of its own, it is on screen before the first branch name is, and
-              the title row is the one place this panel has spare width (the branch names
-              set the panel's width; the label does not). One component draws this page for
-              the composer's chip and for the sidebar's "…", so the layout is the same on
-              every device — phone, tablet, desktop. Its surface is the chat composer's
-              card colour, because that is the box this app has already taught the user to
-              type in. */}
+          {/* The filter is the row's leftmost element: a search glyph on the row's own
+              padding (10px from the panel's edge, 5px above and below, the heading
+              label's padding), then the text it filters. The glyph replaces the words
+              "Filter branches" — the field's `aria-label` and `title` still say what it
+              is in every language, and a glyph is legible in the width a label needs
+              three times over. It costs the list no row of its own, it is on screen
+              before the first branch name is, and the title row is the one place this
+              panel has spare width (the branch names set the panel's width; the label
+              does not). One component draws this page for the composer's chip and for
+              the sidebar's "…", so the layout is the same on every device.
+              The box carries no border: in a panel whose surface is one flat colour the
+              field's colour — the chat composer's card, the box this app has already
+              taught the user to type in — is what makes it a box, and the caret's ring
+              is the only ink it adds. */}
           {loaded && data?.isGit && allRows.length > BRANCH_FILTER_THRESHOLD && (
-            <input
-              className="sidebar-project-context-menu-filter"
-              type="text"
-              value={branchFilter}
-              placeholder={t("sidebar.filterBranches")}
-              aria-label={t("sidebar.filterBranches")}
-              title={t("sidebar.filterBranchesTitle")}
-              onChange={(event) => setBranchFilter(event.target.value)}
-            />
+            <label className="sidebar-project-context-menu-filter">
+              <span className="sidebar-project-context-menu-filter-icon" aria-hidden="true">
+                {/* The app's own icon face: lucide's search, 24 grid, stroke in the
+                    current ink, drawn here because this panel has no icon component of
+                    its own and the glyph is two paths. */}
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z" />
+                  <path d="m21 21-4.35-4.35" />
+                </svg>
+              </span>
+              <input
+                className="sidebar-project-context-menu-filter-input"
+                type="text"
+                value={branchFilter}
+                aria-label={t("sidebar.filterBranches")}
+                title={t("sidebar.filterBranchesTitle")}
+                onChange={(event) => setBranchFilter(event.target.value)}
+              />
+            </label>
           )}
+          <span>{t("sidebar.switchBranch")}</span>
           {data?.isGit && (
             <button
               type="button"

@@ -660,45 +660,70 @@
 }
 
 /* A project can carry forty branches, and the list is only usable if it can be
-   narrowed. The box lives in the page's title row, beside the page's own name: it
+   narrowed. The box lives in the page's title row, as its leftmost element: it
    costs the list no row, it is on screen before the first branch name is, and the
    title row is the one place this panel has spare width — the branch names set the
    panel's width, the label never does. The same component draws this page for the
    composer's chip and for the sidebar's "…", so the row is the layout on a phone,
    a tablet and a desktop alike.
-   Its surface is the chat composer's card (`--composer-bg`): the prompt's box is the
-   field this app has already taught the user to type in, and a field that wears its
-   colour reads as the same kind of thing. It takes the composer's hairline as an
-   inset ring, so the fixed height stays exact and the field separates from the panel
-   on a light theme where the composer's surface is a hair off white. No real border:
-   in a panel whose surface is one flat colour a bordered box reads as a form. The
-   mono face is the face of the names it filters, and the panel's `native-popover`
-   input wash is excluded for this one input above, which is the other way this box
-   stopped being a box. */
+   Its leading glyph is the field's whole label: the words "Filter branches" need
+   the width of three languages, and the field's `aria-label` and `title` carry the
+   sentence where a screen reader asks for it. The glyph sits on the row's own
+   padding — 10px from the panel's edge, 5px above and below — so it stands level
+   with the heading label it replaces, and the text starts at the glyph's edge.
+   Its surface is the chat composer's card (`--composer-bg`): the prompt's box is
+   the field this app has already taught the user to type in, and a field that wears
+   its colour reads as the same kind of thing. **No border and no ring**: in a panel
+   whose surface is one flat colour a bordered box reads as a form field, and the
+   field's colour already separates it from the panel. It is 80% of the row: the row
+   also carries the page's name and the fetch glyph, and a field that took the whole
+   row pushed them out. The mono face is the face of the names it filters, and the
+   panel's `native-popover` input wash is excluded for this input above, which is
+   the other way this box stopped being a box. */
 .sidebar-project-context-menu-filter {
+  display: flex;
+  align-items: center;
+  /* 80% of the title row, and the first thing to give way when the panel is narrow. */
+  flex: 0 1 80%;
+  min-width: 0;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--composer-bg);
+}
+.sidebar-project-context-menu-filter-icon {
+  /* The row's own padding, so the glyph is level with the heading label's ink. */
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 0;
+  color: var(--text-dim);
+}
+.sidebar-project-context-menu-filter-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.sidebar-project-context-menu-filter-input {
   flex: 1 1 auto;
   min-width: 0;
   box-sizing: border-box;
   height: calc(var(--menu-row-height) - 10px);
-  min-height: 24px;
-  padding: 0 8px;
+  padding: 0 8px 0 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  background: transparent;
   outline: none;
-  background: var(--composer-bg);
-  box-shadow: inset 0 0 0 1px var(--border);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--fs-small);
 }
-.sidebar-project-context-menu-filter:focus {
-  /* The accent ring says "this field has the caret"; the composer's surface is the
-     field's own and does not shift under the caret. */
-  background: var(--composer-bg);
+.sidebar-project-context-menu-filter:focus-within {
+  /* The caret's ring, on the box and not on the bare input: the field is the glyph
+     and the text together, and the ring is the only ink the box ever adds. */
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.sidebar-project-context-menu-filter::placeholder {
+.sidebar-project-context-menu-filter-input::placeholder {
   color: var(--text-dim);
 }
 
@@ -5382,10 +5407,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 }
 
 /* Every input in a popover is a field: the separator hairline, the panel's radius,
-   the muted surface. The branch list's filter box is excluded and paints its own
-   background (`.sidebar-project-context-menu-filter`): `--surface-muted` is a white
-   wash, so on a panel whose surface is white it washes the field away. */
-.native-popover input:not([type="checkbox"]):not([type="radio"]):not(.sidebar-project-context-menu-filter) {
+   the muted surface. The branch list's filter input is excluded and paints no
+   surface of its own (`.sidebar-project-context-menu-filter-input`): the box around
+   it is the one the row draws, in the composer's card colour, and `--surface-muted`
+   is a white wash — on a panel whose surface is white it washes the field away, and
+   its hairline is the border this box deliberately carries no more. */
+.native-popover input:not([type="checkbox"]):not([type="radio"]):not(.sidebar-project-context-menu-filter-input) {
   border-color: var(--separator) !important;
   border-radius: var(--radius-md) !important;
   background: var(--surface-muted) !important;

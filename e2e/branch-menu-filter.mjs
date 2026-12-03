@@ -71,7 +71,7 @@ const STATE = () => ({
     };
   }),
   box: (() => {
-    const el = document.querySelector(".sidebar-project-context-menu-filter");
+    const el = document.querySelector(".sidebar-project-context-menu-filter-input");
     return el ? { value: el.value, placeholder: el.placeholder, focused: el === document.activeElement } : null;
   })(),
   menuItems: document.querySelectorAll(".sidebar-project-context-menu button[role='menuitem']").length,
@@ -219,7 +219,7 @@ assert.equal(await page.locator(".sidebar-project-context-menu-row:not(.sidebar-
 
 // Typing narrows the list, in any case.
 await page.click(".sidebar-project-context-menu-fetch");
-await page.fill(".sidebar-project-context-menu-filter", "fix/");
+await page.fill(".sidebar-project-context-menu-filter-input", "fix/");
 let state = await page.evaluate(STATE);
 assert.deepEqual(state.rows.map((row) => row.branch), ["fix/a", "fix/b", "fix/c"], "the query narrows the list to the matches");
 assert.deepEqual(state.groups.map((group) => `${group.prefix}:${group.expanded}`), ["fix:true"],
@@ -229,7 +229,7 @@ assert.ok(state.box.focused, "the box keeps focus while typing");
 await page.screenshot({ path: `${out}/filtered.png` });
 
 // A substring in the middle, in a different case, narrows across the whole list.
-await page.fill(".sidebar-project-context-menu-filter", "Settings");
+await page.fill(".sidebar-project-context-menu-filter-input", "Settings");
 state = await page.evaluate(STATE);
 assert.deepEqual(
   state.rows.map((row) => row.branch),
@@ -241,20 +241,20 @@ assert.ok(state.menuItems >= state.rows.length, "the list follows the box, the m
 
 // A query that matches nothing says so: an empty list that looks like a bug is worse
 // than a sentence.
-await page.fill(".sidebar-project-context-menu-filter", "zzz");
+await page.fill(".sidebar-project-context-menu-filter-input", "zzz");
 state = await page.evaluate(STATE);
 assert.equal(state.rows.length, 0, "a query with no match leaves no row");
 assert.match(state.hint, /No branch matches/, "and the panel says why");
 await page.screenshot({ path: `${out}/no-match.png` });
 
 // Escape closes the menu, as it closes every other menu in the app.
-await page.locator(".sidebar-project-context-menu-filter").press("Escape");
+await page.locator(".sidebar-project-context-menu-filter-input").press("Escape");
 state = await page.evaluate(STATE);
 assert.deepEqual(state.calls.at(-1), ["close"], "Escape closes the menu");
 
 // The arrow folds a group. The leaves go away, the group's row says how many are
 // hidden, and unfolding puts the list back exactly as it was.
-await page.fill(".sidebar-project-context-menu-filter", "");
+await page.fill(".sidebar-project-context-menu-filter-input", "");
 const full = (await page.evaluate(STATE)).rows.map((row) => row.branch);
 assert.equal(full.length, 12, "an emptied box is the full list again");
 await page.click('.sidebar-project-context-menu-branch-group:has([data-group="fix"])');
