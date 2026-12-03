@@ -617,6 +617,8 @@ export const zhTWLocale: LocalePlugin = {
     "chat.branchTipWorktreeLabel": "worktree 分支",
     "chat.projectTipPathLabel": "路徑",
     "chat.projectTipTitle": "專案：{projectRoot}",
+    "chat.tipClickToCopy": "點擊複製",
+    "chat.tipCopied": "已複製到剪貼簿",
     "chat.subagentsTitle": "{total} 個 subagent 執行 · {completed} 已完成 · {aborted} 已中止 · {running} 執行中",
     "chat.subagentsCompleted": "{completed} 已完成",
     "chat.subagentsAborted": "{aborted} 已中止",

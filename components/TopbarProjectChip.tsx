@@ -1,8 +1,11 @@
 "use client";
 
+import { useCallback } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { useCoarsePointer } from "@/hooks/useIsMobile";
+import { copyText } from "@/lib/clipboard";
 import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
-import { TopbarTip, TopbarTipRow, useTopbarTip } from "./TopbarTip";
+import { TopbarTip, TopbarTipCopyRow, TopbarTipRow, useTopbarTip } from "./TopbarTip";
 
 /**
  * The conversation header's project, and the tip that names its folder.
@@ -35,6 +38,15 @@ import { TopbarTip, TopbarTipRow, useTopbarTip } from "./TopbarTip";
  * tip, the same size — and switches projects where projects are switched: the sidebar the
  * header's own first button opens. Space decides how much of a label shows; it never
  * decides which control is there, and neither does the device.
+ *
+ * **A pointer's click puts the folder on the clipboard.** The path the label stands for is
+ * the thing asked for outside the app — a `cd`, a paste into a terminal, a path in a bug
+ * report — and copying it used to mean opening the Git panel and finding the row. So the
+ * control that already shows the path hands it over, and the tip that names it says `Click
+ * to copy` and then `Copied`: one gesture, one answer, no toast over the conversation. A
+ * finger's tap is left alone (the tap is the way into the tip, and the tip is the only
+ * place a cut path exists); Enter on a focused chip copies, because focus opened the tip
+ * already.
  */
 export function TopbarProjectChip({
   name,
@@ -48,7 +60,22 @@ export function TopbarProjectChip({
   isWorktree?: boolean;
 }) {
   const { t } = useI18n();
-  const { tipId, pop, pos, tipRef, triggerProps } = useTopbarTip<HTMLButtonElement>();
+  // The hint is the pointer's, not the viewport's: a phone's tap opens the tip and copies
+  // nothing, so promising a copy there would be a lie about the gesture the reader has.
+  const finePointer = !useCoarsePointer();
+  const copyPath = useCallback(async () => {
+    if (!path) return false;
+    try {
+      await copyText(path);
+    } catch {
+      // The clipboard refused (no permission, no focus, no API): the tip says nothing rather
+      // than claiming a copy that did not happen.
+      return false;
+    }
+  }, [path]);
+  const { tipId, pop, pos, tipRef, copied, triggerProps } = useTopbarTip<HTMLButtonElement>({
+    activate: copyPath,
+  });
   return (
     <small className="app-topbar-project app-topbar-project--chip">
       {/* A control, not a label: the name is short, the path it stands for is longer than
@@ -67,6 +94,7 @@ export function TopbarProjectChip({
       {pop.mounted && path ? (
         <TopbarTip tipId={tipId} pos={pos} tipRef={tipRef} closing={pop.closing}>
           <TopbarTipRow label={t("chat.projectTipPathLabel")} value={path} />
+          <TopbarTipCopyRow copied={copied} showHint={finePointer} />
         </TopbarTip>
       ) : null}
     </small>

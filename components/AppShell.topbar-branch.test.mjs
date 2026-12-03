@@ -61,7 +61,19 @@ test("the branch is a control that opens a tip, and nothing renders where there 
   assert.match(tip, /onPointerEnter: \(event: React\.PointerEvent\) => \{[\s\S]*?if \(event\.pointerType === "touch"\) return;/,
     "a touch pointer is owned by the click, so a tap does not fight the hover");
   assert.match(tip, /onFocus: \(\) => setFocused\(true\)/, "the keyboard opens it");
-  assert.match(tip, /onClick: \(\) => setPinned\(\(current\) => !current\)/, "a tap opens it on a phone");
+  assert.match(tip, /if \(pointerType === "touch" \|\| !activate\) \{\n\s*setPinned\(\(current\) => !current\);\n\s*return;/,
+    "a finger's tap opens it on a phone, and a pointer that asked for no action keeps the tap's pin");
+  assert.match(tip, /const pointerType = \(event\.nativeEvent as PointerEvent \| undefined\)\?\.pointerType;/,
+    "the pointer is asked of the native event — React types a synthetic click as a plain MouseEvent");
+  assert.match(tip, /void Promise\.resolve\(activate\(\)\)/, "a pointer's click runs the control's own action");
+  assert.match(tip, /if \(ok === false\) return;/,
+    "a copy that did not happen shows no `Copied`: the tip would claim a clipboard it never touched");
+  assert.match(chip, /await copyText\(branch\);/, "the branch label's click copies the branch name — the name, not the folder");
+  assert.match(chip, /useTopbarTip<HTMLButtonElement>\(\{\n\s*activate: copyBranch,\n\s*\}\)/);
+  assert.match(chip, /<TopbarTipCopyRow copied=\{copied\} showHint=\{finePointer\} \/>/,
+    "the tip says what the click does, then says it happened");
+  assert.match(chip, /const finePointer = !useCoarsePointer\(\);/,
+    "the hint is asked of the pointer, not the width: a phone's tap copies nothing");
   assert.match(tip, /if \(event\.key !== "Escape"\) return;/);
   assert.match(tip, /document\.addEventListener\("pointerdown", onPointerDown, true\)/, "a tap elsewhere closes it");
   assert.match(chip, /<TopbarTipRow\n\s*label=\{t\(isWorktree \? "chat\.branchTipWorktreeLabel" : "chat\.branchTipBranchLabel"\)\}\n\s*value=\{branch\}/,
@@ -81,6 +93,12 @@ test("the project label opens the same tip with the folder it points at", () => 
   // The branch tip used to carry the folder line; the user wants it on the project label
   // that names the folder, where it belongs, and the branch tip left with one value.
   assert.match(projectChip, /<TopbarTipRow label=\{t\("chat\.projectTipPathLabel"\)\} value=\{path\} \/>/);
+  assert.match(projectChip, /await copyText\(path\);/, "the project label's click copies the working folder's path");
+  assert.match(projectChip, /useTopbarTip<HTMLButtonElement>\(\{\n\s*activate: copyPath,\n\s*\}\)/);
+  assert.match(projectChip, /<TopbarTipCopyRow copied=\{copied\} showHint=\{finePointer\} \/>/);
+  assert.match(tip, /export function TopbarTipCopyRow\(/, "the copy line is the tip family's, not one chip's");
+  assert.match(css, /\.app-topbar-tip-copied \{[\s\S]*?color: var\(--success\);/,
+    "the answer is styled in the fork sheet, in the app's own success ink");
   assert.match(projectChip, /className="app-topbar-project-hit"/);
   assert.match(projectChip, /aria-label=\{t\("chat\.projectTipTitle", \{ projectRoot: path \}\)\}/, "and says it to a screen reader");
   // No path, no tip; and the tip leaves through the shared exit, so the gate is the
@@ -102,7 +120,8 @@ test("every locale can say what the tip says", () => {
   for (const locale of ["en", "zh-CN", "zh-TW"]) {
     const messages = readFileSync(new URL(`../lib/i18n/messages/${locale}.ts`, import.meta.url), "utf8");
     for (const key of ["chat.gitBranchTitle", "chat.gitWorktreeBranchTitle", "chat.branchTipBranchLabel",
-      "chat.branchTipWorktreeLabel", "chat.projectTipPathLabel", "chat.projectTipTitle"]) {
+      "chat.branchTipWorktreeLabel", "chat.projectTipPathLabel", "chat.projectTipTitle",
+      "chat.tipClickToCopy", "chat.tipCopied"]) {
       assert.match(messages, new RegExp(`"${key}": `), `${locale} has ${key}`);
     }
     assert.match(messages, /"chat\.projectTipPathLabel": "[^"]+"/, `${locale} labels the path row`);

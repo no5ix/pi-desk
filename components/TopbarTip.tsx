@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { popClass, usePopTransition } from "@/hooks/usePopTransition";
+import { useI18n } from "@/hooks/useI18n";
 
 export const TIP_GAP = 6;
 /** The tip never touches the window's edge. */
@@ -33,6 +34,9 @@ export interface TopbarTipPosition {
   /** Placed above its control, because the window ran out under it. */
   above: boolean;
 }
+
+/** The beat a `Copied` notice stays: long enough to read, short enough to leave. */
+const COPIED_NOTICE_MS = 1400;
 
 /**
  * The conversation header's tips, shared by the branch chip and the project chip.
@@ -56,7 +60,24 @@ export interface TopbarTipPosition {
  * content reflows (the context tip's second row appears when the window is known) without
  * moving the edge the tip is anchored to.
  */
-export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
+export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>(
+  options: {
+    /**
+     * What a **pointer's** click on the control does, next to opening the tip: the header's
+     * chips put their value on the clipboard (the folder path, the branch name). A finger's tap
+     * is left alone — on a phone the tip is the only place the cut name exists, so the tap stays
+     * the way in and a copy never replaces it. A keyboard's Enter has no pointer type and is a
+     * click, so a focused chip copies too (focus already opened the tip).
+     *
+     * The action belongs to the control, not to the tip: the tip is the readout, and the app's
+     * rule is that a readout carries no control the pointer has to aim at.
+     *
+     * Return `false` (or reject) when the action did not happen: the tip's `Copied` line is a
+     * claim about the clipboard and is never shown for a copy that failed.
+     */
+    activate?: () => boolean | void | Promise<boolean | void>;
+  } = {},
+) {
   const anchorRef = useRef<T>(null);
   const tipRef = useRef<HTMLSpanElement>(null);
   const tipId = useId();
@@ -66,6 +87,10 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
   // taps it again, taps away, or presses Escape.
   const [pinned, setPinned] = useState(false);
   const [pos, setPos] = useState<TopbarTipPosition | null>(null);
+  // The beat after a click that copied: the tip says `Copied`, so the clipboard gets an answer
+  // without a toast over the conversation. Cleared on its own timer and on unmount.
+  const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
   const open = pinned || hovered || focused;
   // The tip is mounted on hover, focus or a tap and unmounted when all three let go. Held
   // for the shared exit animation (hooks/usePopTransition.ts), it fades the way it came in
@@ -154,6 +179,12 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
     return () => observer.disconnect();
   }, [pop.mounted, place]);
 
+  // The `Copied` beat outlives the tip, not the chip: unmounting (a session switch, a branch
+  // switch that drops the chip) cancels the pending clear.
+  useEffect(() => () => {
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+  }, []);
+
   /** Spread onto the label's `<button>`. */
   const triggerProps = {
     ref: anchorRef,
@@ -170,7 +201,32 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
     },
     onFocus: () => setFocused(true),
     onBlur: () => setFocused(false),
-    onClick: () => setPinned((current) => !current),
+    onClick: (event: React.MouseEvent) => {
+      // A finger taps a tip open. A pointer's click opens it (hover already did) and runs the
+      // control's own action, so the header's labels answer a click with their value in the
+      // clipboard. A fine pointer that never asked for an action keeps the tap's pin: a click is
+      // the way in for a keyboard user and for a pointer that cannot hover.
+      // React types a synthetic click as a plain `MouseEvent`; the native click a pointer
+      // produced carries the pointer type, and that is the whole question — finger or pointer.
+      const pointerType = (event.nativeEvent as PointerEvent | undefined)?.pointerType;
+      const activate = options.activate;
+      if (pointerType === "touch" || !activate) {
+        setPinned((current) => !current);
+        return;
+      }
+      void Promise.resolve(activate()).then((ok) => {
+        // A copy that failed says nothing: the tip would claim a clipboard it did not touch.
+        if (ok === false) return;
+        setCopied(true);
+        if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = window.setTimeout(() => {
+          copiedTimerRef.current = null;
+          setCopied(false);
+        }, COPIED_NOTICE_MS);
+      }, () => {
+        // The action threw: same rule as a refused copy — no claim, no notice.
+      });
+    },
   };
 
   /** Close what a tap opened. A tip that became a list needs it: picking a row
@@ -205,7 +261,7 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
     onBlur: () => setFocused(false),
   };
 
-  return { anchorRef, tipRef, tipId, open, pop, pos, triggerProps, hoverProps, close };
+  return { anchorRef, tipRef, tipId, open, pop, pos, copied, triggerProps, hoverProps, close };
 }
 
 /**
@@ -257,4 +313,22 @@ export function TopbarTipRow({ label, value }: { label: string; value: string })
       <span className="app-topbar-tip-value">{value}</span>
     </>
   );
+}
+
+/**
+ * The tip's copy line, for a control whose click puts its value on the clipboard.
+ *
+ * A header label gives no sign that it copies — an underline is not what a row of words
+ * can wear, and a hidden gesture is a feature nobody finds — so the tip that already
+ * names the value says what the click does, and says `Copied` right after it did. The
+ * two states share the row's slot, so the tip never shows a promise it has just kept.
+ *
+ * `showHint` is the pointer, not the width: a finger's tap only opens the tip, so on a
+ * touch device there is nothing to promise and the row is not rendered at all.
+ */
+export function TopbarTipCopyRow({ copied, showHint }: { copied: boolean; showHint: boolean }) {
+  const { t } = useI18n();
+  if (copied) return <span className="app-topbar-tip-copied">{t("chat.tipCopied")}</span>;
+  if (!showHint) return null;
+  return <span className="app-topbar-tip-hint">{t("chat.tipClickToCopy")}</span>;
 }

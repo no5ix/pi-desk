@@ -4718,12 +4718,11 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * a letter (`p`, `wt/sess…`), and the chips' hit boxes are the width of that cut label — the
  * context ring's is 19px, the project's can be 24px. A row of unlabeled glyphs next to 19px
  * targets is exactly the surface where "I clicked the branch and a menu popped out" happens:
- * the finger lands on the neighbour. So a finger's tier
- *
- * - paints a disclosure caret on the chip that opens a tip, the app's own sign that a label is
- *   pressable (an icon alone is not: the row is a line of glyphs already);
- * - gives every chip in the row a real target — 28px tall, and the ring's 13px glyph centred in
- *   a 28px box — which grows the hit box, never the ink the row shows.
+ * the finger lands on the neighbour. So a finger's tier gives every chip in the row a real
+ * target — 28px tall, and the ring's 13px glyph centred in a 28px box — which grows the hit
+ * box, never the ink the row shows. The row's labels stay plain words: the caret a chip carries
+ * is the composer's, where the name is a switch; a header label that opens a readout gets no
+ * arrow, because an arrow is a promise of a menu.
  *
  * Nothing here changes *which* control is where, at any width: it is the thumb's tier of the
  * same three chips.
@@ -4740,21 +4739,6 @@ html:not(.dark) .session-item.is-selected .session-item-time {
     min-height: 28px;
     padding: 0;
     justify-content: center;
-  }
-
-  .app-topbar-project-hit::after,
-  .app-topbar-branch-hit::after {
-    /* The caret is drawn, not typed: no text node, so the accessible name stays the sentence
-       the chip already carries and the tip's value stays the branch, the path, the numbers. */
-    content: "";
-    flex: 0 0 auto;
-    width: 5px;
-    height: 5px;
-    margin-left: 1px;
-    border-right: 1.2px solid currentColor;
-    border-bottom: 1.2px solid currentColor;
-    opacity: 0.55;
-    transform: rotate(45deg) translateY(-1px);
   }
 }
 
@@ -4785,6 +4769,24 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   font-size: var(--fs-small);
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* The copy line of a chip whose click puts its value on the clipboard. A row of words
+   carries no sign that it copies, and a gesture nobody can see is a feature nobody
+   finds, so the tip that already names the value says what the click does — and then
+   says what happened. It is never a value row: the tip measures its values, and a
+   sentence masquerading as one is a second path in a branch tip. */
+.app-topbar-tip-hint {
+  color: var(--text-dim);
+  font-size: var(--fs-micro);
+}
+
+.app-topbar-tip-copied {
+  /* The clipboard's answer, inside the tip that is already open: no toast over the
+     conversation, no second surface, no notice that outlives the pointer. */
+  color: var(--success);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-medium);
 }
 
 /* The header's project chip is one control on every device: the tap opens the `Path` tip,

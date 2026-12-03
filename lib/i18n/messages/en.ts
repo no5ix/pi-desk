@@ -617,6 +617,8 @@ export const enLocale: LocalePlugin = {
     "chat.branchTipWorktreeLabel": "Worktree branch",
     "chat.projectTipPathLabel": "Path",
     "chat.projectTipTitle": "Project: {projectRoot}",
+    "chat.tipClickToCopy": "Click to copy",
+    "chat.tipCopied": "Copied to the clipboard",
     "chat.subagentsTitle": "{total} subagent runs · {completed} completed · {aborted} aborted · {running} running",
     "chat.subagentsCompleted": "{completed} completed",
     "chat.subagentsAborted": "{aborted} aborted",
