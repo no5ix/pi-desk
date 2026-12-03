@@ -95,6 +95,21 @@ export interface PersistedPanelDocumentTab {
   /** The buffer. The document has no file, so this is its file. */
   text: string;
   persistence: DocumentPersistence;
+  /**
+   * The syntax the header's language menu left this document in.
+   *
+   * A file tab needs no such field: its extension answers the same question on every
+   * open. A pathless document has no extension, so the record is the only place a pick
+   * survives a reload — and a buffer whose text came back in Markdown while its words
+   * were written as Markdown came back uncoloured. Absent means never chosen, and that
+   * reopens on the document's own default (`UNTITLED_DEFAULT_LANGUAGE`).
+   */
+  language?: string | null;
+  /**
+   * Word wrap, as the header's toggle left it. Absent means never chosen, and the
+   * document's kind answers it (a scratch buffer wraps: `resolveInitialWrapLines`).
+   */
+  wrapLines?: boolean;
 }
 
 /**
@@ -274,7 +289,13 @@ function readDocumentTabs(value: unknown): PersistedPanelDocumentTab[] {
     const room = Math.min(text.length, MAX_PANEL_DOCUMENT_TEXT, budget);
     if (text.length > 0 && room <= 0) break;
     if (tabs.some((existing) => existing.id === id)) continue;
-    tabs.push({ id, label, text: text.slice(0, room), persistence });
+    const language = typeof record.language === "string" && record.language.trim()
+      ? record.language.trim()
+      : null;
+    // Only a press of the toggle is a choice; anything else means "ask the document's
+    // kind", which is the rule that opened a wrapped buffer before the record existed.
+    const wrapLines = typeof record.wrapLines === "boolean" ? record.wrapLines : undefined;
+    tabs.push({ id, label, text: text.slice(0, room), persistence, language, wrapLines });
     budget -= room;
     if (tabs.length >= MAX_PANEL_DOCUMENT_TABS) break;
   }

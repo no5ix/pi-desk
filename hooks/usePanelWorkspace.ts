@@ -8,6 +8,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { APP_PREF_KEYS, getPref, setPrefJson } from "@/lib/app-prefs";
 import { wrapsByDefault } from "@/lib/file-viewer-state";
+import { UNTITLED_DEFAULT_LANGUAGE } from "@/lib/untitled-tab";
 import { isPathlessDocument, persistenceForTab } from "@/lib/editor/document-persistence";
 import {
   MAX_PANEL_DOCUMENT_TEXT,
@@ -82,6 +83,12 @@ export function panelWorkspaceRecord(options: UsePanelWorkspaceOptions): PanelWo
         // it on a record the reader would refuse.
         text: (tab.draft ?? "").slice(0, MAX_PANEL_DOCUMENT_TEXT),
         persistence: persistenceForTab(tab),
+        // The document's two switches ride with its words. A file tab re-derives its
+        // language and wrap from its path on the next open; a pathless document has no
+        // path, so a record carrying only the text reopened the reader's Markdown buffer
+        // as plaintext, unwrapped, on every reload.
+        language: tab.languageOverride ?? null,
+        wrapLines: tab.viewerState?.wrapLines,
       })),
     fileTabs: options.fileTabs
       // A terminal, an artifact, a side chat and a pathless document are not file
@@ -133,6 +140,21 @@ function documentTabsFromWorkspace(workspace: PanelWorkspace): Tab[] {
     draft: tab.text,
     dirty: tab.text !== "",
     initialDisplayMode: "edit",
+    // A scratch buffer with no recorded pick reopens in the kind a new temp file opens
+    // in, so a reload answers the same question the `+` menu's row answers. A picked
+    // browser file takes no default: its name is the only hint, and the header's menu is
+    // the one that decides.
+    languageOverride: tab.language ?? (tab.persistence === "scratch" ? UNTITLED_DEFAULT_LANGUAGE : null),
+    // The record's switches, with the document's kind answering what the record does not
+    // carry: `wrapLines: undefined` is "never pressed", and the viewer's prose default
+    // wraps it. `displayMode: "edit"` is this document's only view.
+    viewerState: {
+      displayMode: "edit",
+      wrapLines: tab.wrapLines,
+      scrollTop: 0,
+      scrollLeft: 0,
+      tocOpen: false,
+    },
     viewerRevision: 0,
   }));
 }

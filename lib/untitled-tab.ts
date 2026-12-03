@@ -11,6 +11,24 @@
 
 /** The name's prefix, as the tab shows it. */
 export const UNTITLED_PREFIX = "Untitled-";
+
+/**
+ * The syntax a new temp file opens in.
+ *
+ * A temp file has no path, so there is no extension to read a language from and
+ * `languageForPath("")` answers `plaintext`. The buffer is opened to be **written**,
+ * and what gets written into it is prose: notes, prompts, messages, lists. Markdown
+ * is the mode that reads that well — headings, lists, fenced code and inline text all
+ * colour — and it is the mode the header's Markdown commands (list continuation, the
+ * table formatter, the outline) need a Markdown document to run in at all. Plaintext
+ * left a fresh temp file with no colouring and a Markdown menu whose rows had nothing
+ * to work on.
+ *
+ * This is an opening default, not a lock: the header's language menu writes the tab's
+ * own `languageOverride`, and that wins from the first pick onwards, exactly as a
+ * reader's pick replaces the extension's language for a named file.
+ */
+export const UNTITLED_DEFAULT_LANGUAGE = "markdown";
 /** The tab id's prefix (`untitled:3`), kept out of the `file:<path>` namespace. */
 export const UNTITLED_TAB_PREFIX = "untitled:";
 

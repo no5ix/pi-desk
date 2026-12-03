@@ -1653,7 +1653,15 @@ uninitialized `const`). The toggle also raises a phone's keyboard through
 - **A temp file is a tab with no path** (`lib/untitled-tab.ts`, the `untitled`
   tab kind): numbered past every temp tab *by id* (the label is translated, so
   counting labels would reuse a name), editable at once, no fetch, no watcher, no
-  auto-save. `Cmd/S` goes to the shell, which owns the tabs. Desktop: the OS
+  auto-save. It opens in **Markdown** (`UNTITLED_DEFAULT_LANGUAGE`, carried as the
+  tab's `languageOverride`, because a pathless buffer has no extension for
+  `languageForPath` to read and plaintext left it uncoloured, with a Markdown menu
+  whose rows had nothing to work on) and **wrapped** (the prose rule, answered by the
+  viewer's `untitled` flag — see [files-and-access.md](files-and-access.md), “Which
+  lines wrap”). Both are opening defaults, not locks: the header's language menu and
+  wrap button write the tab's own choice, and the panel's record carries that language
+  and that wrap beside the buffer's text, so a reload reopens the document the reader
+  left. `Cmd/S` goes to the shell, which owns the tabs. Desktop: the OS
   **save** panel, then the native write, then the temp tab becomes the file tab.
   Web (`lib/browser-save.ts`): a handle the panel already gave this tab writes
   with no dialog; `showSaveFilePicker` is the OS panel where the browser has one

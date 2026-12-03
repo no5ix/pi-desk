@@ -100,8 +100,17 @@ export function resolveInitialFileDisplayMode(
 // it puts the next line's timestamp where its message was.
 const PROSE_EXTENSIONS = new Set(["md", "markdown", "mdx", "mdown", "mkd", "rst", "adoc", "txt"]);
 
-export function wrapsByDefault(filePath?: string): boolean {
-  if (!filePath) return false;
+/**
+ * Whether a document wraps by its kind, before the reader ever pressed the button.
+ *
+ * `pathlessWraps` is the answer for a document with **no path at all** — the scratch
+ * buffer (`Untitled-1`) and the file a browser picked, which report a name and no
+ * path. There is no extension to read, so the caller names the kind: a scratch buffer
+ * is opened to write prose, so it wraps like prose; nothing else asks, and nothing
+ * else wraps.
+ */
+export function wrapsByDefault(filePath?: string, pathlessWraps = false): boolean {
+  if (!filePath) return pathlessWraps;
   const base = filePath.replace(/\\/g, "/").split("/").pop() ?? "";
   const ext = base.toLowerCase().split(".").pop() ?? "";
   return PROSE_EXTENSIONS.has(ext);
@@ -110,6 +119,7 @@ export function wrapsByDefault(filePath?: string): boolean {
 export function resolveInitialWrapLines(
   initialState?: { wrapLines?: boolean },
   filePath?: string,
+  pathlessWraps = false,
 ): boolean {
-  return initialState?.wrapLines ?? wrapsByDefault(filePath);
+  return initialState?.wrapLines ?? wrapsByDefault(filePath, pathlessWraps);
 }

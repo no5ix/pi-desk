@@ -205,6 +205,7 @@ import {
   stripFileListParam,
   untitledIndexOfTabId,
   untitledTabId,
+  UNTITLED_DEFAULT_LANGUAGE,
 } from "@/lib/untitled-tab";
 import { chooseProjectDirectory } from "@/lib/project-directory-pick";
 import { AppPopoverMenu, type AppPopoverMenuItem } from "./AppPopoverMenu";
@@ -3725,8 +3726,15 @@ export function AppShell() {
     browserPicked?: boolean;
     /** What a Save may promise for this document (see `lib/editor/document-persistence`). */
     persistence?: DocumentPersistence;
+    /**
+     * The syntax the document opens in. A pathless document has no extension for
+     * `languageForPath` to read, so a caller that knows the kind names it here (the tab
+     * carries it as `languageOverride`); a caller that names nothing leaves the reader's
+     * own pick, or the editor's plaintext, in charge.
+     */
+    language?: string | null;
   }) => {
-    const { id, label, text, browserPicked = false } = options;
+    const { id, label, text, browserPicked = false, language = null } = options;
     const persistence = options.persistence
       ?? (browserPicked ? "browser-file-readonly" as const : "scratch" as const);
     setFileTabs((prev) => {
@@ -3741,13 +3749,26 @@ export function AppShell() {
           dirty: text !== "",
           browserPicked,
           persistence,
+          languageOverride: language,
           initialDisplayMode: "edit" as const,
         }];
       }
       // The same tab asked for again (the same document picked twice): the tab is the
       // document, so its content is replaced and no second copy of the words opens.
       return prev.map((tab) => (tab.id === id
-        ? { ...tab, label, draft: text, dirty: text !== "", browserPicked, persistence, initialDisplayMode: "edit" as const }
+        ? {
+            ...tab,
+            label,
+            draft: text,
+            dirty: text !== "",
+            browserPicked,
+            persistence,
+            initialDisplayMode: "edit" as const,
+            // A re-open replaces the words, not the reader's settings: only a caller that
+            // names a language re-declares the syntax of a document the reader may already
+            // have switched in the header's menu.
+            ...(language ? { languageOverride: language } : null),
+          }
         : tab));
     });
     setActiveFileTabId(id);
@@ -3782,6 +3803,11 @@ export function AppShell() {
       // A scratch buffer: nothing on disk, and Cmd/S+S is the act that gives it a
       // path. Named here, so the record and the header agree from the first keystroke.
       persistence: "scratch",
+      // Markdown, the kind of thing a scratch buffer is opened to write. A buffer with
+      // no path has no extension to be read, and plaintext left it uncoloured with a
+      // Markdown menu that had nothing to work on. Word wrap follows the same rule (see
+      // `resolveInitialWrapLines`).
+      language: UNTITLED_DEFAULT_LANGUAGE,
     });
   }, [nextUntitledDocumentId, openUntitledDocumentTab, translate]);
 

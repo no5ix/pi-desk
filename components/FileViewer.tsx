@@ -1407,7 +1407,10 @@ function TextFileViewer({
     ? "edit"
     : resolveInitialFileDisplayMode(initialState, initialDisplayMode, filePath, host);
   // Prose (Markdown, plain text) wraps by default; code keeps its columns. A saved choice wins.
-  const initialWrapLines = resolveInitialWrapLines(initialState, filePath);
+  // A temp file has no path to read a kind from, and it is a prose buffer (it opens in
+  // Markdown — `UNTITLED_DEFAULT_LANGUAGE`), so it joins the prose side: its long line is
+  // the same sentence going on, and sideways scroll only hides its end.
+  const initialWrapLines = resolveInitialWrapLines(initialState, filePath, untitled);
   const initialScrollTop = initialState?.scrollTop ?? 0;
   const initialScrollLeft = initialState?.scrollLeft ?? 0;
   // The outline's column is the reader's switch as much as word wrap is: the tab's
