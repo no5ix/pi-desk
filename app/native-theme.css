@@ -5475,6 +5475,38 @@ html.dark {
   padding: 0;
 }
 
+/* A menu whose rows do not fit is a scroll box, and it has to say so. The composer's `+`
+   page is capped to the space above the composer (lib/composer-panel-placement.ts), and a
+   capped page with three rows of six read as a list that simply ends: the rest of the rows
+   were unreachable and nothing on the panel told the reader they existed. The bar is
+   painted at rest, thin, in the ink every other scrollable list in the app uses (the
+   folder picker and the overlay group) and a step brighter under the pointer — the
+   appearance lives here, the cap lives in the placement engine.
+   The standard properties are the technology (a thin persistent bar in Chromium and
+   Firefox); the WebKit pseudo-elements are the same bar on WebKit, where the overlay one
+   hides at rest. */
+:is(.app-menu-list, .composer-plus-list) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+:is(.app-menu-list, .composer-plus-list)::-webkit-scrollbar {
+  width: 7px;
+}
+
+:is(.app-menu-list, .composer-plus-list)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:is(.app-menu-list, .composer-plus-list)::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: var(--radius-md);
+}
+
+:is(.app-menu-list, .composer-plus-list)::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+
 .app-menu :is(button[role="menuitem"], button[role="menuitemcheckbox"], button[role="menuitemradio"], button[role="option"]) {
   min-height: var(--menu-row-height);
   border-radius: var(--menu-row-radius) !important;
