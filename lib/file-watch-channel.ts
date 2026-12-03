@@ -55,7 +55,7 @@ export interface FileWatchHandlers {
    * naming any other version is a real outside change, from any writer, the app's own
    * second window included.
    */
-  onChange?: (info: { mtime?: string; size?: number; version?: string; self?: boolean }) => void;
+  onChange?: (info: { mtime?: string; size?: number; version?: string; self?: boolean; selfWriteId?: string }) => void;
   /** The file is gone. */
   onRemoved?: () => void;
   /** The stream dropped: show the disconnected state, the shared stream reconnects. */
@@ -76,7 +76,7 @@ type FileWatchFrame =
         size: number;
       }>;
     }
-  | { type: "change"; filePath: string; sessionId: string | null; mtime: string; size: number; version?: string; self?: boolean; mtimeMs?: number; ctimeMs?: number; ino?: number }
+  | { type: "change"; filePath: string; sessionId: string | null; mtime: string; size: number; version?: string; self?: boolean; selfWriteId?: string; mtimeMs?: number; ctimeMs?: number; ino?: number }
   | { type: "removed"; filePath: string; sessionId: string | null }
   | { type: "error"; message: string };
 
@@ -212,6 +212,7 @@ export function createFileWatchChannel(env: FileWatchChannelEnv = {}): FileWatch
         // asked a question the answer can be given, and not met by two `undefined`s.
         ...(frame.version !== undefined ? { version: frame.version } : {}),
         ...(frame.self !== undefined ? { self: frame.self } : {}),
+        ...(frame.selfWriteId !== undefined ? { selfWriteId: frame.selfWriteId } : {}),
       }));
       return;
     }
