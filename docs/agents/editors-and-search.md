@@ -500,6 +500,20 @@ the reader had not looked at, and the tab's dot is already the mark that says an
 its way to disk. The outline starts closed, because a column that opens by itself takes
 width from the file the reader opened.
 
+**The mode a file opens in is the shell's answer, not the file's** (`lib/file-viewer-state.ts`:
+`defaultFileDisplayModeForPath` / `resolveInitialFileDisplayMode`, keyed on the
+`FileViewerHost` the viewer reads once at mount). The **desktop app** opens a file in
+**`Edit`** — it is an editor over the repository, so the buffer is the first view, and a file
+the editor cannot hold (bytes, a deleted diff) falls back to **`Source`** in the same way a
+preview default falls back for a file with no rendered form (`effectiveDisplayMode` is the one
+place that answers). The **web app** — a browser, a phone, a paired phone — opens a file to be
+**read**: **`Preview`** for the Markdown/HTML/table files the viewer can render, **`Source`**
+for everything else, which has no Preview tab in the strip to open. A restored tab, an open
+hint (a diff row, a search result, "New file" in the explorer, "Open in editor"), and
+`initialState.displayMode` all win over the platform default, as they always did; only a file
+opened with no prior choice follows it. The pins are `lib/file-viewer-state.test.mjs` and
+`components/FileViewer.state.test.mjs`.
+
 **The outline's column is the reader's, and its floor is the header's.** Its width is dragged
 from the column's left edge (`panel-resize-handle` + `hooks/useResizablePanel`, the width kept
 per device in `pi-file-toc-width`, written as `--file-toc-width`, 268px by default) and capped
