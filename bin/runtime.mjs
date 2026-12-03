@@ -619,7 +619,7 @@ export function formatMemoryReport(result) {
   push(`  idempotency     ${report.idempotency.entries} keys of ${report.idempotency.maxKeys}, ${formatBytes(report.idempotency.bytes)} of ${formatBytes(report.idempotency.maxBytes)}; ${report.idempotency.hits} replays answered, ${report.idempotency.oversizedSkipped} answers over ${formatBytes(report.idempotency.maxValueBytes)} not cached, ${report.idempotency.evicted} evicted`);
   const valve = report.idleValve;
   push(`  idle valve      timeout ${formatDuration(valve.idleTimeoutMs)}, byte cap ${formatBytes(valve.capBytes)}, sweep ${formatDuration(valve.sweepIntervalMs)}, released ${valve.totalReleased} in total${valve.lastSweepAt ? `, last sweep ${formatDuration(Date.now() - valve.lastSweepAt)} ago (${valve.lastSweepReleased})` : ""}`);
-  push(`  heap pressure   ${valve.pressureEnabled ? `on: over ${formatBytes(valve.pressureHighWaterBytes)}, recover at ${formatBytes(valve.pressureRecoverBytes)}, released ${valve.pressureReleased}${valve.pressureActive ? " (active now)" : ""}` : "off (PI_RUNTIME_HEAP_PRESSURE_MB)"}`);
+  push(`  heap pressure   ${valve.pressureEnabled ? `on: trigger ${formatBytes(valve.pressureHighWaterBytes)}, clear below ${formatBytes(valve.pressureRecoverBytes)}, released ${valve.pressureReleased}${valve.pressureActive ? " (active now)" : ""}` : "off (PI_RUNTIME_HEAP_PRESSURE_MB)"}`);
   push("");
   if (report.samples.count > 0) {
     push("trend");

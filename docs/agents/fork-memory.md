@@ -118,9 +118,10 @@ Invariants, each of which undoes a regression if dropped:
   run when a session registered or was unwatched, and the periodic valve the web
   process owned was left with no caller in the split, so a runtime whose sessions
   all went idle at once never swept. `PI_RUNTIME_IDLE_SWEEP_MS` (5 minutes) is the
-  beat; `PI_RUNTIME_HEAP_PRESSURE_MB` (off) releases the oldest genuinely idle
-  sessions when the **heap** - never RSS - passes a mark, down to a recovery mark,
-  bounded per sweep. See [runtime.md](runtime.md) (Memory).
+  beat; `PI_RUNTIME_HEAP_PRESSURE_MB` (off) triggers on measured `heapUsed`, never RSS.
+  Each sweep releases a bounded number of oldest eligible idle sessions; the separate
+  recovery mark only clears pressure mode when measured `heapUsed` falls below it.
+  Session-file byte estimates are never compared with heap bytes. See [runtime.md](runtime.md) (Memory).
 - **A live wrapper is never built from slimmed entries.** `lib/session-slim-load.ts`
   is `persist=false` on purpose: pi's `_rewriteFile()` (version migration, session
   replacement) writes the manager's entries over the file, so slimmed entries

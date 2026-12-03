@@ -105,13 +105,13 @@ export const RUNTIME_IDEMPOTENCY_MAX_VALUE_BYTES = 512 * 1024;
 /**
  * The memory sample ring: one bounded history of "what this process was holding when".
  *
- * One snapshot cannot answer "why is this process 4 GB after 32 hours"; a 480-sample ring at a
- * minute is 8 hours of trend, ~100 KB of heap, and costs a `memoryUsage()` call plus the counters
- * the process already keeps. `PI_RUNTIME_MEMORY_SAMPLE_MS` overrides the beat and
+ * One snapshot cannot answer "why is this process 4 GB after 32 hours"; a 2,880-sample ring at a
+ * minute is 48 hours of trend, still only a bounded array of counters, and costs a
+ * `memoryUsage()` call plus the counters the process already keeps. `PI_RUNTIME_MEMORY_SAMPLE_MS` overrides the beat and
  * `PI_RUNTIME_MEMORY_SAMPLES` the depth; `0` for the interval turns sampling off.
  */
 export const RUNTIME_MEMORY_SAMPLE_INTERVAL_MS = 60_000;
-export const RUNTIME_MEMORY_MAX_SAMPLES = 480;
+export const RUNTIME_MEMORY_MAX_SAMPLES = 2_880;
 
 /**
  * Why the runtime's idle-session valve refuses to release a session. Codes, so a report can count

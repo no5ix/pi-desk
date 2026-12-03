@@ -1,4 +1,5 @@
 import { readLiveSessionEntry, requestRuntime } from "./runtime-client";
+import { projectSessionEntryContent, type SessionEntryContentProjection } from "./session-entry-content";
 import { readSessionEntry, resolveSessionPath } from "./session-reader";
 import type { SessionEntry } from "./types";
 
@@ -29,4 +30,30 @@ export async function readSessionEntryById(
   const filePath = held?.sessionFile || await resolveSessionPath(sessionId);
   if (!filePath) return fromRuntime ? { entry: undefined } : null;
   return { entry: await readSessionEntry(filePath, entryId) };
+}
+
+
+/**
+ * Read one deferred block. Live sessions project inside the runtime before IPC serialization;
+ * the disk fallback projects locally after reading the authoritative JSONL entry.
+ */
+export async function readSessionEntryContentById(
+  sessionId: string,
+  entryId: string,
+  blockIndex: number,
+  projection: SessionEntryContentProjection,
+): Promise<{ found: boolean; role: string | null; content: string | { data: string; mime: string } | null } | null> {
+  const fromRuntime = await requestRuntime<{ found: boolean; role: string | null; content: string | { data: string; mime: string } | null }>(
+    "session.entry",
+    { sessionId, entryId, blockIndex, projection },
+    { timeoutMs: 30_000 },
+  ).catch(() => null);
+  // A live wrapper can be behind a second process that appended to the JSONL. A missing
+  // in-memory entry is not authoritative in that case: use the same disk fallback as the
+  // ordinary entry reader rather than turning a valid deferred-content request into a 404.
+  if (fromRuntime?.found) return fromRuntime;
+
+  const read = await readSessionEntryById(sessionId, entryId);
+  if (!read) return null;
+  return projectSessionEntryContent(read.entry, blockIndex, projection);
 }

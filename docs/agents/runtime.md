@@ -402,10 +402,10 @@ The four settings, all of them retention bounds, all of them reported in `limits
 | Variable | Default | Bounds |
 |---|---|---|
 | `PI_RUNTIME_REPLAY_MAX_FRAME_MB` | 2 | One retained event. Past it, delivered and not retained, and the next client across it is told there is a gap. Clamped into the window's own byte budget; `0` removes it. |
-| `PI_RUNTIME_MEMORY_SAMPLE_MS` / `PI_RUNTIME_MEMORY_SAMPLES` | 60 000 / 480 | The trend's beat and depth. Each sample is a handful of numbers the process already keeps; `0` turns sampling off. |
+| `PI_RUNTIME_MEMORY_SAMPLE_MS` / `PI_RUNTIME_MEMORY_SAMPLES` | 60 000 / 2 880 | The trend's beat and depth (48 hours by default). Each sample is a handful of numbers the process already keeps; `0` turns sampling off. |
 | `PI_RUNTIME_IDLE_SWEEP_MS` | 300 000 | The runtime's own clock for the idle byte cap. `0` leaves only the event hooks. |
 | `PI_RUNTIME_IDEMPOTENCY_MAX_MB` / `_MAX_VALUE_MB` / `_MAX_KEYS` | 16 / 0.5 / 500 | The answer cache, in bytes, in the size of one answer, and in keys. `0` for the value bound means no per-answer ceiling. |
-| `PI_RUNTIME_HEAP_PRESSURE_MB` (with `_RECOVER_MB`, `_GRACE_MS`, `_MAX_EVICT`) | **off** | Release idle sessions when the **heap** passes the mark, down to the recovery mark, oldest first, bounded per sweep. Off by default: releasing a session costs a cold reopen, and the runtime cannot prove from inside that it is worth it. Never keyed on RSS. |
+| `PI_RUNTIME_HEAP_PRESSURE_MB` (with `_RECOVER_MB`, `_GRACE_MS`, `_MAX_EVICT`) | **off** | Trigger on measured `heapUsed`; release at most `_MAX_EVICT` eligible idle sessions per sweep, oldest first. The recovery mark only clears pressure mode when measured `heapUsed` falls below it. Session-file bytes are never compared with heap bytes. Off by default because releasing a session costs a cold reopen. Never keyed on RSS. |
 
 ### The 4 GB runtime, and what it was
 

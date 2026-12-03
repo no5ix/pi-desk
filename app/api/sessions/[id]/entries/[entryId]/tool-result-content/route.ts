@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { readSessionEntryById } from "@/lib/session-entry-read";
+import { readSessionEntryContentById } from "@/lib/session-entry-read";
 
 /**
  * The full text of one tool-result content block, for a card whose live copy
@@ -29,23 +29,21 @@ export async function GET(
     return NextResponse.json({ error: "Valid blockIndex is required" }, { status: 400 });
   }
   try {
-    const read = await readSessionEntryById(id, entryId);
+    const read = await readSessionEntryContentById(id, entryId, blockIndex, "tool-result-content");
     if (!read) return NextResponse.json({ error: "Session not found" }, { status: 404 });
-    const { entry } = read;
-    if (!entry || entry.type !== "message" || entry.message.role !== "toolResult") {
+    if (read.role !== "toolResult") {
       return NextResponse.json({ error: "Tool result not found" }, { status: 404 });
     }
-    const block = entry.message.content[blockIndex];
-    if (!block) return NextResponse.json({ error: "Content block not found" }, { status: 404 });
-    const text = block.type === "text" && typeof block.text === "string"
-      ? block.text
-      : JSON.stringify(block, null, 2);
-    if (text === undefined) return NextResponse.json({ error: "Content block is not text" }, { status: 415 });
+    if (typeof read.content !== "string") {
+      return NextResponse.json({ error: "Content block not found" }, { status: 404 });
+    }
+    const text = read.content;
     const truncated = text.length > MAX_SERVED_CHARS;
+    const served = truncated ? text.slice(0, MAX_SERVED_CHARS) : text;
     return NextResponse.json({
-      text: truncated ? text.slice(0, MAX_SERVED_CHARS) : text,
+      text: served,
       truncated,
-      bytes: text.length,
+      bytes: Buffer.byteLength(text, "utf8"),
     });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });

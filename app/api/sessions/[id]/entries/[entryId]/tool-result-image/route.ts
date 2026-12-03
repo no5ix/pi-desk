@@ -1,26 +1,6 @@
 import { NextResponse } from "next/server";
-import { readSessionEntryById } from "@/lib/session-entry-read";
+import { readSessionEntryContentById } from "@/lib/session-entry-read";
 import { MAX_TOOL_RESULT_IMAGE_BYTES, TOOL_RESULT_IMAGE_MIMES } from "@/lib/tool-result-images";
-import { isRecord } from "@/lib/is-record";
-
-function readBase64Image(block: unknown): { data: string; mime: string } | null {
-  if (!isRecord(block) || block.type !== "image") return null;
-
-  if (typeof block.data === "string" && typeof block.mimeType === "string") {
-    return { data: block.data, mime: block.mimeType };
-  }
-
-  if (
-    isRecord(block.source) &&
-    block.source.type === "base64" &&
-    typeof block.source.data === "string" &&
-    typeof block.source.media_type === "string"
-  ) {
-    return { data: block.source.data, mime: block.source.media_type };
-  }
-
-  return null;
-}
 
 function decodeBoundedBase64(data: string): Uint8Array | null {
   // Reject malformed and obviously oversized payloads before allocating.
@@ -50,18 +30,12 @@ export async function GET(
   }
 
   try {
-    const read = await readSessionEntryById(id, entryId);
+    const read = await readSessionEntryContentById(id, entryId, blockIndex, "tool-result-image");
     if (!read) return NextResponse.json({ error: "Session not found" }, { status: 404 });
-
-    const { entry } = read;
-    if (!entry || entry.type !== "message" || (entry.message.role !== "toolResult" && entry.message.role !== "user")) {
-      // A tool result's screenshot and a user message's attachment: the two
-      // message roles whose base64 images the history and live projections turn
-      // into this URL (lib/deferred-message-content.ts).
+    if (read.role !== "toolResult" && read.role !== "user") {
       return NextResponse.json({ error: "Tool result not found" }, { status: 404 });
     }
-
-    const image = readBase64Image(entry.message.content[blockIndex]);
+    const image = read.content && typeof read.content === "object" ? read.content : null;
     if (!image) return NextResponse.json({ error: "Tool result image not found" }, { status: 404 });
     if (!TOOL_RESULT_IMAGE_MIMES.has(image.mime)) {
       return NextResponse.json({ error: "Unsupported image type" }, { status: 415 });

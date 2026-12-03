@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { RuntimeTransport } from "../lib/runtime-ipc.ts";
+import { RuntimeHost } from "./host.ts";
 import { RUNTIME_METHODS, RUNTIME_PROTOCOL_VERSION } from "../lib/runtime-protocol.ts";
 import { readRuntimeEndpoint, runtimeInstanceKey } from "../lib/runtime-endpoint.ts";
 import {
@@ -110,6 +111,61 @@ async function memoryReport(transport, params = {}) {
   return transport.rpc({ method: "runtime.memory", params, protocol: RUNTIME_PROTOCOL_VERSION });
 }
 
+test("RuntimeHost applies the configured replay frame ceiling to live retention", () => {
+  const previous = process.env.PI_RUNTIME_REPLAY_MAX_FRAME_MB;
+  process.env.PI_RUNTIME_REPLAY_MAX_FRAME_MB = "0.5";
+  try {
+    const host = new RuntimeHost({
+      runtimeId: "memory-test",
+      cwd: tmpdir(),
+      agentDir: tmpdir(),
+      appVersion: "test",
+      startedAt: Date.now(),
+      log: () => {},
+      stateDir: tmpdir(),
+      key: "memory-test",
+    });
+    const live = [];
+    host.events.subscribe((frame) => live.push(frame));
+    host.events.publish("session-a", "session_event", { text: "x".repeat(300_000) });
+    assert.equal(host.events.window.events, 0,
+      "the configured 0.5 MB ceiling rejects a frame whose estimated retained size is larger");
+    assert.equal(host.events.counters.unretained, 1);
+    assert.equal(live.length, 1, "oversized events are still delivered to connected subscribers");
+  } finally {
+    if (previous === undefined) delete process.env.PI_RUNTIME_REPLAY_MAX_FRAME_MB;
+    else process.env.PI_RUNTIME_REPLAY_MAX_FRAME_MB = previous;
+  }
+});
+
+test("repeated runtime events and samples stay inside their configured retention bounds", () => {
+  const previousSamples = process.env.PI_RUNTIME_MEMORY_SAMPLES;
+  process.env.PI_RUNTIME_MEMORY_SAMPLES = "16";
+  try {
+    const host = new RuntimeHost({
+      runtimeId: "bounded-workload",
+      cwd: tmpdir(),
+      agentDir: tmpdir(),
+      appVersion: "test",
+      startedAt: Date.now(),
+      log: () => {},
+      stateDir: tmpdir(),
+      key: "bounded-workload",
+    });
+    for (let i = 0; i < 8_000; i += 1) {
+      host.events.publish("session-a", "session_event", { text: "x".repeat(2_048), index: i });
+      host.noteMemorySample(i + 1);
+    }
+    assert.ok(host.events.window.events <= 4_000, "the replay count remains bounded");
+    assert.ok(host.events.window.bytes <= 24 * 1024 * 1024, "the replay byte budget remains bounded");
+    assert.equal(host.memorySampleSeries().length, 16, "the diagnostic history remains count-bounded");
+    assert.equal(host.memorySampleSeries()[0].at, 7_985, "the oldest retained sample advances with the ring");
+  } finally {
+    if (previousSamples === undefined) delete process.env.PI_RUNTIME_MEMORY_SAMPLES;
+    else process.env.PI_RUNTIME_MEMORY_SAMPLES = previousSamples;
+  }
+});
+
 test("runtime.memory is in the contract, and the runtime answers it", async () => {
   assert.ok(RUNTIME_METHODS.includes("runtime.memory"), "the method is part of the wire contract");
   await withRuntime(async ({ transport, endpoint }) => {
@@ -126,6 +182,8 @@ test("runtime.memory is in the contract, and the runtime answers it", async () =
     assert.ok(report.process.heapUsed > 0 && report.process.heapTotal >= report.process.heapUsed, "the heap is reported");
     assert.ok(report.process.heapUtilization >= 0 && report.process.heapUtilization <= 100, "the heap ratio is a percentage");
     assert.equal(typeof report.process.arrayBuffers, "number");
+    assert.ok(report.process.external >= report.process.arrayBuffers,
+      "Node's arrayBuffers counter is included in external memory and must not be added to it");
     assert.equal(report.process.gcAvailable, false, "the runtime is not started with --expose-gc");
 
     // Sessions, resources, replay, idempotency, valve: every block answers, with counters.
@@ -143,6 +201,12 @@ test("runtime.memory is in the contract, and the runtime answers it", async () =
     const sizes = report.largest.map((entry) => entry.bytes);
     assert.deepEqual(sizes, [...sizes].sort((a, b) => b - a), "the categories are ranked");
     assert.ok(report.largest.every((entry) => typeof entry.note === "string" && entry.note.length > 0));
+    const external = report.largest.find((entry) => entry.category === "external memory");
+    const arrayBuffers = report.largest.find((entry) => entry.category === "array buffers (included in external)");
+    assert.equal(external?.bytes, report.process.external);
+    assert.equal(arrayBuffers?.bytes, report.process.arrayBuffers);
+    assert.match(external?.note ?? "", /includes the arrayBuffers counter/i);
+    assert.match(arrayBuffers?.note ?? "", /subset of external/i);
   });
 });
 
@@ -163,6 +227,7 @@ test("the report's limits are the limits the process applies, and the trend is b
     // a few seconds after boot carries samples, and the trend's shape is checkable.
     assert.equal(report.samples.intervalMs, 1000, "the beat the environment asked for is the beat in the report");
     assert.equal(report.samples.maxSamples, DEFAULT_MEMORY_MAX_SAMPLES);
+    assert.equal(DEFAULT_MEMORY_MAX_SAMPLES, 2_880, "the default ring retains 48 hours at one-minute sampling");
     assert.equal(report.samples.count, report.samples.series.length);
     assert.ok(report.samples.count >= 1, `the sampler recorded at least one sample: ${String(report.samples.count)}`);
     const sample = report.samples.series[report.samples.series.length - 1];

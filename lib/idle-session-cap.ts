@@ -144,30 +144,36 @@ export function selectIdleSessionsToEvict(
 }
 
 /**
- * Idle sessions to release when the **heap** is under pressure, oldest first, down to a target.
+ * Idle sessions to release when the **heap** is under pressure, oldest first.
  *
  * This is not a process-memory limit and must never be described as one. RSS is the axis that
  * lies: a process whose live heap is 200 MB and whose RSS is 2 GB is holding allocator pages, and
- * destroying sessions cannot give those pages back - it only destroys work. So a pressure policy
- * acts on the heap the runtime owns (what the sessions are actually in), asks for the **oldest
- * genuinely idle** wrappers first (the cap keeps the newest, because going back to a session is
- * the common case), stops at a recovery target below the trigger, and is bounded per sweep so a
- * mis-set number sheds a few sessions at a time instead of emptying the process.
+ * destroying sessions cannot give those pages back - it only destroys work. The caller triggers
+ * this policy from measured heapUsed and supplies a per-sweep eviction count. Session-file bytes
+ * may optionally be used for a separate idle-retention budget, but they are never compared with
+ * heapUsed. Only genuinely idle wrappers are candidates, and the caller rechecks liveness before
+ * shutdown.
  *
- * The hysteresis is the point of the shape: trigger at the high-water mark, stop at the recovery
- * mark, and the same session is never evicted and reloaded in the next sweep.
+ * Heap hysteresis is separate: the runtime remains in pressure mode until measured heapUsed falls
+ * below its clear mark. A bounded eviction count avoids clearing the warm-session set in one sweep.
  */
 export function selectIdleSessionsUnderPressure(
   candidates: readonly IdleSessionCandidate[],
   options: {
-    /** Release until the kept idle bytes are at or under this. */
-    targetBytes: number;
-    /** Hard bound on one sweep, so a bad target sheds a few, not all. */
+    /**
+     * Optional idle-session file-byte budget. Omit this when process heap pressure is the trigger:
+     * heapUsed and transcript file sizes are different quantities and must never be compared.
+     */
+    targetBytes?: number;
+    /** Hard bound on one sweep, so a bad setting sheds a few, not all. */
     maxEvictions?: number;
   },
 ): string[] {
   const { targetBytes, maxEvictions = 8 } = options;
   const oldestFirst = [...candidates].sort((a, b) => a.idleSince - b.idleSince);
+  if (targetBytes === undefined) {
+    return oldestFirst.slice(0, maxEvictions).map((candidate) => candidate.id);
+  }
   let kept = candidates.reduce((total, candidate) => total + candidate.bytes, 0);
   const evict: string[] = [];
   for (const candidate of oldestFirst) {

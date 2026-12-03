@@ -12,6 +12,7 @@
 //   streaming state, queued messages, run state, or SSE objects.
 
 import type { AgentMessage } from "./types";
+import { estimateEntryBytes } from "./byte-estimate";
 
 export interface SessionViewSnapshot {
 	sessionId: string;
@@ -58,13 +59,9 @@ const snapshotSizes = new WeakMap<SessionViewSnapshot, number>();
 function snapshotBytes(snapshot: SessionViewSnapshot): number {
 	const known = snapshotSizes.get(snapshot);
 	if (known !== undefined) return known;
-	let bytes: number;
-	try {
-		bytes = JSON.stringify(snapshot).length;
-	} catch {
-		// Circular or non-serializable payload — treat as oversize.
-		bytes = Number.MAX_SAFE_INTEGER;
-	}
+	// The shared estimator is UTF-8/V8 aware and bounded by a node budget. JSON.stringify
+	// allocates a second copy and counts UTF-16 code units as bytes, under-accounting CJK/emoji.
+	const bytes = estimateEntryBytes(snapshot);
 	snapshotSizes.set(snapshot, bytes);
 	return bytes;
 }

@@ -105,6 +105,7 @@ import {
 } from "../lib/runtime-protocol.ts";
 import { RuntimeEventLog } from "./events.ts";
 import { estimateEntryBytes } from "../lib/byte-estimate.ts";
+import { projectSessionEntryContent } from "../lib/session-entry-content.ts";
 import { memoryEnvSummary,
   resolveHeapPressureSettings,
   resolveIdempotencyLimits,
@@ -267,7 +268,6 @@ export class RuntimeHost {
       RUNTIME_REPLAY_MAX_BYTES,
       resolveReplayMaxFrameBytes(),
     );
-    this.events = new RuntimeEventLog(options.runtimeId);
     this.statePath = join(options.stateDir, `runtime-state-${options.key}.json`);
     this.stateRecord = {
       version: 1,
@@ -376,7 +376,7 @@ export class RuntimeHost {
       : (this.idleSweepMs > 0 ? this.idleSweepMs : 0);
     if (beatMs <= 0) return;
     // The ring starts at boot. The question this ring exists to answer is "what was this process
-    // holding eight hours ago", and a process that has been up for two minutes needs its own
+    // holding up to 48 hours ago", and a process that has been up for two minutes needs its own
     // baseline the moment it is asked - a report that answers "no samples yet" until the first beat
     // lands is a report that is silent exactly when a runtime is fresh and a person is looking.
     this.noteMemorySample();
@@ -438,9 +438,10 @@ export class RuntimeHost {
    *
    * RSS is the axis that lies about sessions: it carries allocator pages and native memory that no
    * session release can hand back, so a policy that watched RSS would destroy warm work in a process
-   * that had plenty of room. This watches the heap, asks for the oldest genuinely idle sessions
-   * (the same predicate the byte cap uses: nothing running, nothing watching, nothing queued), stops
-   * at a recovery mark below the trigger, and sheds a bounded number per sweep. Off unless
+   * that had plenty of room. This watches heapUsed, asks for the oldest genuinely idle sessions
+   * (the same predicate the byte cap uses: nothing running, nothing watching, nothing queued), sheds
+   * a bounded number per sweep, and stays active until measured heapUsed falls below its clear mark.
+   * Session-file bytes are never compared with heapUsed. Off unless
    * `PI_RUNTIME_HEAP_PRESSURE_MB` is set - the runtime cannot tell from inside whether releasing a
    * session is worth the cold reopen it costs, and a silent default that destroys work is worse than
    * a loud default that does not.
@@ -456,9 +457,9 @@ export class RuntimeHost {
       this.pressureActive = true;
       this.options.log(
         `heap pressure: ${Math.round(heapUsed / 1024 / 1024)} MB used, over the `
-        + `${Math.round(this.heapPressure.highWaterBytes / 1024 / 1024)} MB mark. `
-        + `Idle sessions past a ${this.heapPressure.graceMs} ms grace go down to `
-        + `${Math.round(this.heapPressure.recoverBytes / 1024 / 1024)} MB.`,
+        + `${Math.round(this.heapPressure.highWaterBytes / 1024 / 1024)} MB trigger. `
+        + `The runtime will release at most ${this.heapPressure.maxEvictionsPerSweep} eligible idle session(s) per sweep; `
+        + `pressure clears only when measured heap use falls below ${Math.round(this.heapPressure.recoverBytes / 1024 / 1024)} MB.`,
       );
     }
     if (heapUsed < this.heapPressure.recoverBytes) {
@@ -466,8 +467,9 @@ export class RuntimeHost {
       this.options.log(`heap pressure cleared: ${Math.round(heapUsed / 1024 / 1024)} MB used.`);
       return [];
     }
+    // The recovery mark is a heapUsed hysteresis threshold, not a session-file byte budget.
+    // Session file sizes are only eviction ordering metadata; never compare them to process heap.
     const released = releaseIdleSessionsUnderPressure({
-      targetBytes: this.heapPressure.recoverBytes,
       graceMs: this.heapPressure.graceMs,
       maxEvictions: this.heapPressure.maxEvictionsPerSweep,
       now,
@@ -1036,7 +1038,8 @@ export class RuntimeHost {
         { category: "event replay window", bytes: window.bytes, note: `${window.events} frames kept; ${window.unretained} oversized events delivered and not retained` },
         { category: "idempotency answers", bytes: this.idempotencyBytes, note: `${this.idempotency.size} keys of ${this.idempotencyLimits.maxKeys}` },
         { category: "heap total (V8)", bytes: usage.heapTotal, note: `${usage.heapUsed} in use; RSS ${usage.rss} includes allocator and native memory a session release cannot hand back` },
-        { category: "external + array buffers", bytes: usage.external + (usage.arrayBuffers ?? 0), note: "buffers and native handles; not session transcripts" },
+        { category: "external memory", bytes: usage.external, note: "Node external memory; includes the arrayBuffers counter below" },
+        { category: "array buffers (included in external)", bytes: usage.arrayBuffers ?? 0, note: "subset of external memory; shown separately and must not be added to it" },
       ]
         .sort((a, b) => b.bytes - a.bytes)
         .map((entry) => ({ ...entry, bytes: Math.max(0, entry.bytes) })),
@@ -1697,7 +1700,20 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
         const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
         if (!wrapper?.isAlive()) return null;
         const manager = wrapper.inner.sessionManager as unknown as { getEntry(id: string): unknown };
-        return { entry: manager.getEntry(required(params.entryId, "entryId")) ?? undefined };
+        const entry = manager.getEntry(required(params.entryId, "entryId"));
+        const projection = params.projection;
+        if (projection === "thinking" || projection === "tool-result-content" || projection === "tool-result-image") {
+          if (signal?.aborted) {
+            throw new RuntimeCallError("the caller hung up", runtimeError("cancelled", "the caller hung up"));
+          }
+          // Project before IPC serialization: a tool result can contain a huge image or output
+          // beside the one deferred block being requested. Copying the whole entry over IPC
+          // defeats deferral even when the web route immediately discards those sibling blocks.
+          const blockIndex = number(params.blockIndex, -1);
+          if (!Number.isSafeInteger(blockIndex) || blockIndex < 0) return { found: entry !== undefined && entry !== null, role: null, content: null };
+          return projectSessionEntryContent(entry, blockIndex, projection);
+        }
+        return { entry: entry ?? undefined };
       }
       case "session.hasEntry": {
         const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
