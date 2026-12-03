@@ -53,6 +53,50 @@ describe("BranchDashboardStateStore", () => {
     assert.strictEqual(restored.isFavorite("repo-b", "tag", "main"), false);
   });
 
+  /** The panel's star is drawn from `favoritesFor`, not from `isFavorite`, so a read
+   *  path that disagrees with the write key is a press that does nothing: the menu row
+   *  keeps saying `Mark as favourite` and no star appears. The names are the awkward
+   *  ones — slashes, dots, and a name equal to a default favourite of another kind. */
+  it("answers the panel's favorite list with the stored overrides", async () => {
+    const state = new MemoryState();
+    const store = new BranchDashboardStateStore(state);
+
+    await store.setFavorite("repo-a", "local", "test-merge/test-merge-pi-desk-main", true);
+    await store.setFavorite("repo-a", "local", "feature/dot.name", true);
+    await store.setFavorite("repo-a", "local", "main", false);
+    await store.setFavorite("repo-a", "remote", "origin/release", true);
+    await store.setFavorite("repo-a", "tag", "v1.0.0", true);
+
+    const favorites = new BranchDashboardStateStore(state).favoritesFor("repo-a");
+
+    assert.deepStrictEqual(favorites.local, ["master", "test-merge/test-merge-pi-desk-main", "feature/dot.name"]);
+    assert.deepStrictEqual(favorites.remote, ["origin/main", "origin/master", "origin/release"]);
+    assert.deepStrictEqual(favorites.tag, ["v1.0.0"]);
+    assert.deepStrictEqual(favorites.detached, []);
+    // The panel's own read of the same ref agrees with the list it renders.
+    for (const type of ["local", "remote", "tag"] as const) {
+      for (const name of favorites[type]) {
+        assert.strictEqual(store.isFavorite("repo-a", type, name), true, `${type}:${name}`);
+      }
+    }
+    assert.strictEqual(store.isFavorite("repo-a", "local", "main"), false);
+  });
+
+  it("ignores a favorite key this version never wrote", async () => {
+    const state = new MemoryState();
+    await state.update("branchshift.branchDashboard.v1", {
+      favoriteOverrides: {
+        "repo-a": { "local:invented": true, "noseparator": true, "remote": true, "weird:x": true },
+      },
+    });
+
+    const favorites = new BranchDashboardStateStore(state).favoritesFor("repo-a");
+
+    assert.deepStrictEqual(favorites.local, ["main", "master"]);
+    assert.deepStrictEqual(favorites.remote, ["origin/main", "origin/master"]);
+    assert.deepStrictEqual(favorites.tag, []);
+  });
+
   it("persists workspace-level tag visibility and single-click behavior", async () => {
     const state = new MemoryState();
     const store = new BranchDashboardStateStore(state);
