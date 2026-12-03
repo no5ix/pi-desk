@@ -105,6 +105,7 @@ import {
 } from "../lib/runtime-protocol.ts";
 import { RuntimeEventLog } from "./events.ts";
 import { estimateEntryBytes } from "../lib/byte-estimate.ts";
+import { projectSessionEntryContent } from "../lib/session-entry-content.ts";
 import { memoryEnvSummary,
   resolveHeapPressureSettings,
   resolveIdempotencyLimits,
@@ -1699,7 +1700,20 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
         const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
         if (!wrapper?.isAlive()) return null;
         const manager = wrapper.inner.sessionManager as unknown as { getEntry(id: string): unknown };
-        return { entry: manager.getEntry(required(params.entryId, "entryId")) ?? undefined };
+        const entry = manager.getEntry(required(params.entryId, "entryId"));
+        const projection = params.projection;
+        if (projection === "thinking" || projection === "tool-result-content" || projection === "tool-result-image") {
+          if (signal?.aborted) {
+            throw new RuntimeCallError("the caller hung up", runtimeError("cancelled", "the caller hung up"));
+          }
+          // Project before IPC serialization: a tool result can contain a huge image or output
+          // beside the one deferred block being requested. Copying the whole entry over IPC
+          // defeats deferral even when the web route immediately discards those sibling blocks.
+          const blockIndex = number(params.blockIndex, -1);
+          if (!Number.isSafeInteger(blockIndex) || blockIndex < 0) return { role: null, content: null };
+          return projectSessionEntryContent(entry, blockIndex, projection);
+        }
+        return { entry: entry ?? undefined };
       }
       case "session.hasEntry": {
         const wrapper = getRpcSession(required(params.sessionId, "sessionId"));

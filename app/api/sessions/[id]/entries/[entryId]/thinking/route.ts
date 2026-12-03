@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { readSessionEntryById } from "@/lib/session-entry-read";
+import { readSessionEntryContentById } from "@/lib/session-entry-read";
 
 export async function GET(
   req: Request,
@@ -13,20 +13,15 @@ export async function GET(
   }
 
   try {
-    const read = await readSessionEntryById(id, entryId);
+    const read = await readSessionEntryContentById(id, entryId, blockIndex, "thinking");
     if (!read) return NextResponse.json({ error: "Session not found" }, { status: 404 });
-
-    const { entry } = read;
-    if (!entry || entry.type !== "message" || entry.message.role !== "assistant") {
+    if (read.role !== "assistant") {
       return NextResponse.json({ error: "Assistant message not found" }, { status: 404 });
     }
-
-    const block = entry.message.content[blockIndex];
-    if (!block || block.type !== "thinking") {
+    if (typeof read.content !== "string") {
       return NextResponse.json({ error: "Thinking block not found" }, { status: 404 });
     }
-
-    return NextResponse.json({ thinking: block.thinking });
+    return NextResponse.json({ thinking: read.content });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }
