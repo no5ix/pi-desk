@@ -4211,8 +4211,7 @@ export function releaseIdleSessionsUnderPressure(options: {
 const SUBAGENT_CONTROLLER = createSubagentController({
   getSession: (sessionId) => getRegistry().get(sessionId),
   registerSession: (inner, options) => {
-    let wrapper: AgentSessionWrapper | null = null;
-    wrapper = new AgentSessionWrapper(inner, {
+    const wrapper = new AgentSessionWrapper(inner, {
       ...(options?.exactSystemPrompt !== undefined
         ? { exactSystemPrompt: options.exactSystemPrompt }
         : {}),
