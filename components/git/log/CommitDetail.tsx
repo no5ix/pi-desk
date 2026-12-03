@@ -105,7 +105,7 @@ export function CommitDetail({
   const repositoryRoot = target.cwd;
 
   useEffect(() => {
-    if (commit) return;
+    if (commit?.hash) return;
     // Deselecting a commit must release its patch and invalidate requests that
     // could otherwise repopulate this detail pane after it has become empty.
     filesRequestRef.current += 1;
