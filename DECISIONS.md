@@ -3170,3 +3170,20 @@ pure layer already carries the direction, and `bridge.ts` must not import Monaco
   is counted for diagnostics and notice attachment, and is *not* a page: idle release, the unwatched
   callback and the byte-cap valve ignore it. The background-task feed follows the wrapper's destroy,
   not the stream's close — streams flicker many times a minute; the extension's lease must not.
+
+# Completion sound follows the notification, never a row
+
+- **The report:** "when a background task finishes, don't make a notification sound, which is
+  annoying; the notification sound should always only follow the local/push/ntfy notification."
+  `SessionSidebar` played the completion tone for every run that ended in a *background* session
+  (`onBackgroundTaskDone`), on top of the announcement the app that runs Pi already makes for that
+  run (`lib/task-completion-server.ts`: the macOS row, the phone push, the ntfy message). Same news
+  twice, one copy of it a chime at every background finish. The prop, its call and its dep are
+  deleted; the row's unread mark and its native desktop row stay.
+- **What keeps its tone, and why.** The open session's finished reply (`ChatWindow`'s `onAgentEnd`,
+  never an aborted run), a surfaced extension dialog (the `attention` push), and a scheduled run's
+  own notification (`useScheduledRunNotifications`' `onSound`, the callback renamed
+  `handleScheduledRunDone`): each is the tone belonging to a notification being delivered.
+- **No new switch.** `pi-sound-enabled` (Settings › General) already owns the tone; a
+  background-task-only pref would be a second control for one rule. Pinned by
+  `components/SessionSidebar.test.mjs` (no sound prop, no `playDoneSound`, no `onSound`).

@@ -92,7 +92,11 @@ test("subagent completion stays silent and never becomes unread", () => {
     /completedWithNotifications = completedInBackground\.filter\([\s\S]*?!previousSuppressedCompletionSessionIdsRef\.current\.has\(id\)[\s\S]*?!knownSubagentIds\.has\(id\)/,
   );
   assert.match(source, /completedWithNotifications\.forEach\(\(id\) => next\.add\(id\)\)/);
-  assert.match(source, /if \(completedWithNotifications\.length > 0\) \{\s*onBackgroundTaskDone\?\.\(\)/);
+  // A background completion is an unread mark and a desktop row, never a tone of its own.
+  // The browser's tone follows the announcement the app that runs Pi makes
+  // (lib/task-completion-server.ts: the macOS row, the phone push, the ntfy message), so
+  // the sidebar has no completion-sound prop at all.
+  assert.doesNotMatch(source, /onBackgroundTaskDone|playDoneSound|soundEnabled|onSound\b/);
   assert.match(
     source,
     /filter\(\(session\) => session\.relation\?\.kind !== "subagent"\)[\s\S]*?unreadEligibleIds\.has\(id\)/,
@@ -141,7 +145,7 @@ test("lifecycle refreshes bypass the cache while cross-window polling reuses it"
   assert.match(source, /setTimeout\(\(\) => \{[\s\S]*?void loadSessions\(false, true\)/);
   assert.match(source, /data\.sessionListVersion !== sessionListVersionRef\.current[\s\S]*?await loadSessions\(\)/);
   assert.doesNotMatch(source, /sessionRefreshDone|sessionRefreshTimerRef|title=\{t\("sidebar\.refresh"\)\}/);
-  assert.match(source, /loadSessions\(false, true\);[\s\S]*?onBackgroundTaskDone/);
+  assert.match(source, /loadSessions\(false, true\);[\s\S]*?notifyDesktop\(/);
 });
 
 test("does not expose disk-backed actions for transient sessions", () => {

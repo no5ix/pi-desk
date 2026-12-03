@@ -667,6 +667,15 @@ Single project sessions archive the same way chats do (#200): the session row's 
 ## Completion sound
 - `hooks/useAudio.ts` stores the toggle in `localStorage` as `pi-sound-enabled` and reuses one `AudioContext`. The switch is in Settings › General (`settings.completionSound`), not the composer row.
 - Browser autoplay policy means sound must be unlocked from a user gesture; `ChatInput` calls the unlock hook from interactive controls, and `ChatWindow` plays the tone from `onAgentEnd`.
+- **The tone follows a notification, never a row.** It fires where a notification is delivered:
+  the open session's finished reply (`ChatWindow`'s `onAgentEnd`, never an aborted run), a
+  surfaced extension dialog (the `attention` push), a scheduled run's own notice
+  (`useScheduledRunNotifications`' `onSound`). A session that finishes in a **background** tab
+  plays nothing: the app that runs Pi announces that run (`lib/task-completion-server.ts` — the
+  macOS row, the phone push, the ntfy message), so the page's tone on top of it was the same
+  news twice. `SessionSidebar` keeps the unread mark and its native desktop row and carries no
+  sound prop at all; `components/SessionSidebar.test.mjs` fails if a completion-sound prop, a
+  `playDoneSound` call or an `onSound` prop returns to it.
 
 ## Settings dialog: one tab per concern
 - The sidebar gear opens Settings directly through `openSettingsAtLastSection`, the same entry used by the keyboard shortcut. First use opens General; subsequent visits restore the last available section. Category navigation lives inside Settings; do not restore an intermediate section menu.

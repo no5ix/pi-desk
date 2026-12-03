@@ -318,6 +318,10 @@ conversation the user was waiting on. The rule, all of it in the announcer:
    bridge, on a frame whose counts say nothing is running) opens the quiet window and **sends
    nothing**. Nothing in this app announces the settlement of a task; the pattern test in
    `components/BackgroundTasksPanel.test.mjs` fails if an announce-on-settlement call comes back.
+   The browser's **tone** follows the same rule: a run finishing in a background session plays
+   nothing in the page, because that run is announced by the announcer (item 2) and the tone
+   belongs to a delivered notification, not to a row. `SessionSidebar` has no completion-sound
+   prop, and `components/SessionSidebar.test.mjs` fails if one comes back.
 2. **The conversation finishing is the announcement.** A run that ends while the conversation has
    background work is *kept* (`holdRunEnd`) and said when the conversation goes quiet, with the kept
    run's **start** and the ending run's **end** merged into one sentence — the whole job, once, on
