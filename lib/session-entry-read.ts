@@ -42,13 +42,16 @@ export async function readSessionEntryContentById(
   entryId: string,
   blockIndex: number,
   projection: SessionEntryContentProjection,
-): Promise<{ role: string | null; content: string | { data: string; mime: string } | null } | null> {
-  const fromRuntime = await requestRuntime<{ role: string | null; content: string | { data: string; mime: string } | null }>(
+): Promise<{ found: boolean; role: string | null; content: string | { data: string; mime: string } | null } | null> {
+  const fromRuntime = await requestRuntime<{ found: boolean; role: string | null; content: string | { data: string; mime: string } | null }>(
     "session.entry",
     { sessionId, entryId, blockIndex, projection },
     { timeoutMs: 30_000 },
   ).catch(() => null);
-  if (fromRuntime !== null) return fromRuntime;
+  // A live wrapper can be behind a second process that appended to the JSONL. A missing
+  // in-memory entry is not authoritative in that case: use the same disk fallback as the
+  // ordinary entry reader rather than turning a valid deferred-content request into a 404.
+  if (fromRuntime?.found) return fromRuntime;
 
   const read = await readSessionEntryById(sessionId, entryId);
   if (!read) return null;

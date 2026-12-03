@@ -1710,7 +1710,7 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
           // beside the one deferred block being requested. Copying the whole entry over IPC
           // defeats deferral even when the web route immediately discards those sibling blocks.
           const blockIndex = number(params.blockIndex, -1);
-          if (!Number.isSafeInteger(blockIndex) || blockIndex < 0) return { role: null, content: null };
+          if (!Number.isSafeInteger(blockIndex) || blockIndex < 0) return { found: entry !== undefined && entry !== null, role: null, content: null };
           return projectSessionEntryContent(entry, blockIndex, projection);
         }
         return { entry: entry ?? undefined };
