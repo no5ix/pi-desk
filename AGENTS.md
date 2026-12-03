@@ -609,6 +609,22 @@ Each one undid a real regression; the linked note has the reasoning.
   header, and the chips that cannot shrink (clock, subagent counts, tasks, context ring)
   spilled past the title column and clipped the actions.
 
+- **The Monaco parking lot bounds its documents *and* its parked words.** `MAX_INACTIVE_MODELS = 24`
+  bounds live models; `MAX_PARKED_BYTES = 8 MB` bounds the text kept for the documents whose
+  models were given back, and it is met only by copies the shell has accounted for —
+  `reportEditorDocumentText(key, { dirty, shellHoldsText, diskBacked })`, answered by
+  `AppShell` for every editor tab from `tab.dirty`/`tab.draft`/path. A clean disk-backed
+  file's words belong to the disk and a dirty file's belong to the tab record, so those parks
+  keep **no copy** (a day of reading files costs zero parked text); a document the shell has
+  not accounted for is an **original**, and the budget never buys its bytes by emptying it —
+  the overflow is published as `parkedProtectedBytes`. Text is accounted at 2 bytes per
+  character everywhere (a JS string is UTF-16): counting characters claims half of what a
+  cache holds, in the registry, the listing cache and the thinking cache alike. The directory
+  listing cache gained the same second bound (`MAX_CACHED_LISTING_BYTES = 4 MB`, LRU past it,
+  a folder larger than the whole budget returned to the caller and **not** kept).
+  Pinned by `lib/editor/model-registry.test.mjs`, `lib/file-listing-cache.test.mjs`,
+  `lib/content-retention.test.mjs`, `e2e/editor-model-lifecycle.mjs`.
+  ([fork-memory](docs/agents/fork-memory.md))
 - The editor's **model is the document while the reader types**. A `value` prop whose
   `contentSource` is the one the editor already applied is an older snapshot of text the
   model owns, and it must never write the model (`lib/editor/document-sync.ts`). Writing

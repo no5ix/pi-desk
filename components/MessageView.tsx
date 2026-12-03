@@ -288,8 +288,11 @@ function loadThinkingContent(sessionId: string, entryId: string, blockIndex: num
   };
 
   const request = attempt().then((thinking) => {
-    // The bytes are known now: account for them, so the byte cap can evict.
-    thinkingContentCache.set(key, Promise.resolve(thinking), thinking.length);
+    // The bytes are known now: account for them, so the byte cap can evict. A JS string is
+    // UTF-16, and every other byte budget in this file's neighbourhood (`chat-lazy-load`'s
+    // window, the editor's parked text) counts two bytes per character — counting the
+    // characters here would let the cache claim half of what it holds.
+    thinkingContentCache.set(key, Promise.resolve(thinking), thinking.length * 2);
     return thinking;
   }).catch((error) => {
     // A failed read is not a fact about the entry, only about this moment: drop the key
