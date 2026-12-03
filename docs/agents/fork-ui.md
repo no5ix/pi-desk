@@ -889,6 +889,22 @@ state with truly nothing to say: a conversation that has never run. The `Window`
 second row that appears only with a known window; a row that announces an unknown is a row
 that answers no question.
 
+**A completed conversation has a context reading too.** For a conversation the runtime does not
+hold, `GET /api/sessions/[id]` answers `contextUsage` beside `stats`, rebuilt from the session
+file by `lib/session-context-usage.ts` on pi's own rules — the last trustworthy assistant usage
+(`usage.totalTokens`, else the four parts; an aborted or errored turn measures nothing) plus an
+estimate of everything appended after it, and after a compaction only an assistant that answered
+**after** the latest compaction is trusted, with the size `null` until the next response. The
+window is the one number the file does not carry, so it is resolved from the user's
+`models.json` (its `modelOverrides`, then its custom model entry) and then from pi's built-in
+catalog — the source the live session's registry uses. `hooks/useAgentSession.ts` seeds the ring
+from it, and the live `get_state` read that follows is authoritative, so the file's number never
+overwrites a live one. Where nobody states a window the reading is `null` and the ring shows the
+totals: the percentage is the one number that is never invented. The port is needed because the
+SDK's `estimateProjectedContextTokens` is not exported; keep it in step with
+`core/compaction/compaction.js` and `AgentSession.getContextUsage()` on SDK bumps, which
+`lib/session-context-usage.test.mjs` pins.
+
 **A narrow row cannot push the ring out of the clip.** The chip is the row's last control and
 wears `flex: 0 0 auto`, and the row is clipped by the title column, so a label with a shrink
 floor (the project's `5em` on a phone) drove the ring, the clock and the counts past the clip

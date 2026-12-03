@@ -166,6 +166,19 @@ The body keeps the text's layout, as pi's TUI does (`MarkdownBody`'s `keepTextLa
 ## Transcript system messages, usage entries and context edits (pi >= 0.86)
 - A new session's first request persists a `message` entry with `role: "system"` (prompt sections, tool declarations); prompt or tool changes append more, announced with `message_start` / `message_end`. They are provider input, never conversation: `toClientAgentEvent()` drops them (they carry every tool schema), `handleAgentEvent` skips strays, `entryToUiMessage()` returns null, and `BranchNavigator` / `lib/project-tree.ts` never label or preview a branch with one. They still count toward `messageCount` and `totalMessages`, as in the SDK.
 - `usage` entries (`kind: "cache_warm"`): billed prompt-cache warming outside model context; `computeSessionStats()` adds them like compaction usage so counters match the TUI's `/session`.
+- **The context reading of a conversation the runtime does not hold** is rebuilt from the file by
+  `lib/session-context-usage.ts`, and `GET /api/sessions/[id]` answers it as `contextUsage` beside
+  `stats`: the size is the last trustworthy assistant usage (`usage.totalTokens`, else the four
+  parts; aborted and errored turns measure nothing) plus an estimate of what was appended after it,
+  and after a compaction only an assistant that answered **after** the latest compaction is trusted
+  (`tokens: null` until the next response) — pi's own rules in `AgentSession.getContextUsage()`,
+  ported because `estimateProjectedContextTokens` is not exported. The window is the one number the
+  file does not carry, so it is resolved from the user's `models.json` (its `modelOverrides`, then
+  its custom model entry) and then pi's built-in catalog (`getBuiltinModel`); no window means the
+  answer is `null` and the header shows the conversation's totals rather than a made-up percentage.
+  A live conversation's reading stays the runtime's (`get_state`), which the client reads after the
+  view, so the file's number never overwrites a live one. `lib/session-context-usage.test.mjs` pins
+  the estimate, the compaction gate, the window's precedence, and the wiring.
 - `context_edit` entries omit or replace an earlier entry's model context without changing raw history; the UI ignores them. A retain-none compaction stores its own id in `firstKeptEntryId`.
 - `listSessionsIncremental()` must keep `SessionManager.listAll()`'s order: newest mtime first, then reverse filename, stable for equal activity time.
 
