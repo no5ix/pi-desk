@@ -470,6 +470,24 @@ files and never others, and why a probe whose fraction was .2 did not reproduce 
   version it was read at, and the mirror reads the machine's answer back, never the offer
   it refused), then the buffer.
 
+- The machine's life is **re-opened by the mount that owns it**, not only closed by the
+  cleanup. A React development mount (`StrictMode`, on by default for the App Router) runs
+  each effect's cleanup and setup once more, and that cleanup is `stop()`. A stop is the
+  document going away; the setup that follows is the document still being here, so the
+  seed ends with `activate()` — it clears `stopped` and re-arms the quiet period the stop
+  cleared (the seed's own `setContent` is a no-op for a buffer it already holds, so it
+  cannot arm it). Without that, every write still reached the disk but its answer was
+  dropped as stale: the base never moved, the buffer never cleared, and the watcher's
+  frame for the app's own save raised "the file changed on disk while you were editing"
+  on a file the app had just written. A stop that is still flushing when `activate()` runs
+  leaves the writes it started to the live document and does not land its flag. The same
+  reasoning quiets the watcher's echo by carrying a unique write ID from the editor's PUT
+  through the server's self-write registry into the watcher frame. A viewer ignores only
+  the frame carrying its own in-flight ID: another browser window shares the server
+  process but has a different ID and remains an external change. The viewer also gives
+  external-change notifications a generation; a successful save clears only the
+  generation it observed when it began, never a newer notification.
+
 Files: `lib/file-version-stamp.ts`, `lib/file-write.ts`, `lib/file-self-writes.ts`,
 `lib/editor/auto-save.ts`, `lib/editor/auto-save-settings.ts`, `lib/file-watch-stream.ts`,
 `lib/file-watch-channel.ts`, `app/api/files/[...path]/route.ts`, `components/FileViewer.tsx`,

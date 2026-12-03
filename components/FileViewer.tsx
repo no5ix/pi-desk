@@ -570,7 +570,7 @@ function useFileWatch(
   enabled: boolean,
   handlers: {
     onConnected: (info: { changed: boolean }) => void;
-    onChange: (info: { mtime?: string; size?: number; version?: string; self?: boolean }) => void;
+    onChange: (info: { mtime?: string; size?: number; version?: string; self?: boolean; selfWriteId?: string }) => void;
     onDisconnected: () => void;
   },
 ) {
@@ -1432,6 +1432,11 @@ function TextFileViewer({
   const [saveState, setSaveState] = useState<"clean" | "dirty" | "saving" | "saved" | "conflict" | "error">("clean");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [externalChange, setExternalChange] = useState(false);
+  // A watcher event is attributable to this editor only when its write ID matches
+  // the exact request currently in flight. The generation prevents an older save
+  // response from clearing a newer external-change notification.
+  const externalChangeRevisionRef = useRef(0);
+  const activeWriteRef = useRef<{ id: string; externalChangeRevision: number } | null>(null);
   /**
    * A read of a document that is **already on screen** and failed, in the viewer's
    * own words.
@@ -1633,6 +1638,11 @@ function TextFileViewer({
     base: AutoSaveBase | null,
     overwrite: boolean,
   ): Promise<AutoSaveWriteResult> => {
+    const writeId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    activeWriteRef.current = {
+      id: writeId,
+      externalChangeRevision: externalChangeRevisionRef.current,
+    };
     const response = await fetch(getFileApiUrl(filePath, "read", sourceSessionId), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -1641,6 +1651,7 @@ function TextFileViewer({
         baseVersion: base?.version ?? undefined,
         baseMtime: base && base.mtimeMs > 0 ? new Date(base.mtimeMs).toISOString() : null,
         allowOverwrite: overwrite,
+        writeId,
       }),
     });
     const payload = (await response.json().catch(() => ({}))) as {
@@ -1881,7 +1892,11 @@ function TextFileViewer({
         ? { ...current, content }
         : current));
       setDraftAndDirtyRef.current(null);
-      setExternalChange(false);
+      const completedWrite = activeWriteRef.current;
+      if (completedWrite?.externalChangeRevision === externalChangeRevisionRef.current) {
+        setExternalChange(false);
+      }
+      activeWriteRef.current = null;
       // The write's answer is the disk's newest word, and the machine has moved its
       // base to it. Mirrored here so a machine created later carries it.
       if (settledBase) baseMirrorRef.current = settledBase;
@@ -1912,8 +1927,21 @@ function TextFileViewer({
       // re-based the next write from its own answer, the buffer stays, the unsaved
       // mark stays, and the file is not re-read: the read of a file the machine is
       // about to overwrite is the stale answer that used to arrive with this save.
+      //
+      // A write that succeeded is proof the disk had no outside change after the
+      // version this save went out against — an outside change would have been a
+      // conflict, not a write. So the watcher frame for this very write (which can
+      // arrive before the answer and raise the bar's "changed on disk" offer) is
+      // answered here as well as in `onSettled`: the frame is the app's own save,
+      // and the row must not keep offering a reload for it while the reader types on.
+      const completedWrite = activeWriteRef.current;
+      if (completedWrite?.externalChangeRevision === externalChangeRevisionRef.current) {
+        setExternalChange(false);
+      }
+      activeWriteRef.current = null;
     },
     onPhase: (phase, message) => {
+      if (phase === "conflict" || phase === "error") activeWriteRef.current = null;
       setSaveState(phase);
       setSaveMessage(message);
     },
@@ -1943,6 +1971,14 @@ function TextFileViewer({
   useEffect(() => {
     autoSave.setBase(baseMirrorRef.current, { authoritative: true });
     autoSave.setContent(draftRef.current);
+    // A React development mount runs this setup, then the cleanup below (which
+    // stops the machine), then this setup again. The stop is the document going
+    // away; this setup is the document being here, so the machine is re-opened and
+    // the quiet period the seed cannot arm (an unchanged `setContent` is a no-op)
+    // is armed again. Without it every save's answer was dropped as a stale one:
+    // the disk was written, the base never moved, and the watcher's frame for the
+    // app's own save read as an outside change on every keystroke.
+    autoSave.activate();
   }, [autoSave]);
 
   // The document identity is over: a tab switch, a close, an unmount. Write what
@@ -1968,6 +2004,7 @@ function TextFileViewer({
   }, [autoSave]);
 
   const reloadDraft = useCallback(() => {
+    externalChangeRevisionRef.current += 1;
     setDraftAndDirty(null);
     setExternalChange(false);
     setSaveState("clean");
@@ -2262,19 +2299,27 @@ function TextFileViewer({
       if (changed) synchronize();
     },
     onChange: (info) => {
-      // The watcher is a `fs.watch` on the folder: the editor's own save reports a
-      // change exactly as a stranger's does. The frame names the version on disk, and
-      // the viewer knows the version it wrote — a frame naming that version is the
-      // editor's own save, and answering it with the bar's Reload offer, a re-read, and
-      // a save base moved to the past is the false "changed on disk" the app used to
-      // produce against its own typing.
+      // Ignore a frame already reflected in the save machine's base. If the write
+      // has not settled yet, the request ID check below distinguishes this viewer's
+      // own event from a different window's write through the same server.
       const frameStamp = baseFromStamp({ version: info.version, mtime: info.mtime });
       const known = autoSaveRef.current?.base() ?? null;
       if (frameStamp && known && frameStamp.version === known.version) return;
+      // A frame the server says it wrote itself, arriving while this viewer's own
+      // write is in flight, is that write's echo: the frame is fired from the
+      // folder watcher before the write's answer lands, so the version it names is
+      // not the base yet. The answer is the word that moves the base; raising the
+      // bar's "changed on disk" offer here would answer the app's own save, which is
+      // the false report this whole path exists to quiet.
+      // A server-side self-write flag alone is not enough: another browser window
+      // shares this server process. Ignore only the event carrying this viewer's
+      // exact request ID; another window's write remains an external change.
+      if (info.selfWriteId && info.selfWriteId === activeWriteRef.current?.id) return;
       // Unsaved edits win over a disk write the editor has not seen: the bar
       // offers the reload, and a save against a version the disk left is refused by
       // the route rather than overwriting what arrived.
       if (draftRef.current !== null) {
+        externalChangeRevisionRef.current += 1;
         setExternalChange(true);
         return;
       }

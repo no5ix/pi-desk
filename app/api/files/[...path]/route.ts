@@ -38,7 +38,7 @@ import {
 } from "@/lib/bounded-form-data";
 import { isDesktopApiRequestAllowed } from "@/lib/desktop-api-auth";
 import { mtimeIso, stampFromStat } from "@/lib/file-version-stamp";
-import { isSelfWrite } from "@/lib/file-self-writes";
+import { isSelfWrite, selfWriteIdFor } from "@/lib/file-self-writes";
 import { filePathFromApiSegments, isWindowsAbsolutePath, samePath } from "@/lib/paths";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { registerFileWatch } from "@/lib/file-watch-registry";
@@ -557,10 +557,15 @@ export async function PUT(
     }
 
     const body = await request.json().catch(() => null) as {
-      content?: unknown; baseMtime?: unknown; baseVersion?: unknown; allowOverwrite?: unknown;
+      content?: unknown; baseMtime?: unknown; baseVersion?: unknown; allowOverwrite?: unknown; writeId?: unknown;
     } | null;
     if (typeof body?.content !== "string") {
       return NextResponse.json({ error: "content must be a string" }, { status: 400 });
+    }
+    if (body.writeId !== undefined && (
+      typeof body.writeId !== "string" || body.writeId.length === 0 || body.writeId.length > 128
+    )) {
+      return NextResponse.json({ error: "writeId must be a non-empty string no longer than 128 characters" }, { status: 400 });
     }
     if (Buffer.byteLength(body.content, "utf8") > MAX_WRITE_SIZE) {
       return NextResponse.json(
@@ -576,6 +581,7 @@ export async function PUT(
       baseVersion: typeof body.baseVersion === "string" ? body.baseVersion : undefined,
       baseMtimeMs: Number.isFinite(baseMtimeMs) ? baseMtimeMs : undefined,
       allowOverwrite: body.allowOverwrite === true,
+      writeId: typeof body.writeId === "string" ? body.writeId : undefined,
     });
     if (!result.ok) {
       return NextResponse.json(
@@ -1070,11 +1076,13 @@ export async function GET(
                 // wrote, so it can tell its own save from an outside change; the flag is
                 // the hint, the viewer's comparison is the decision, because a second
                 // window's save is a real outside change to this one.
+                const selfWriteId = selfWriteIdFor(filePath, stamp.version);
                 send("change", {
                   mtime: mtimeIso(s.mtimeMs),
                   size: s.size,
                   version: stamp.version,
                   self: isSelfWrite(filePath, stamp.version),
+                  ...(selfWriteId ? { selfWriteId } : {}),
                 });
               } catch {
                 if (!lastExists) return;
