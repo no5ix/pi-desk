@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { RuntimeTransport } from "../lib/runtime-ipc.ts";
+import { RuntimeHost } from "./host.ts";
 import { RUNTIME_METHODS, RUNTIME_PROTOCOL_VERSION } from "../lib/runtime-protocol.ts";
 import { readRuntimeEndpoint, runtimeInstanceKey } from "../lib/runtime-endpoint.ts";
 import {
@@ -109,6 +110,33 @@ async function withRuntime(run) {
 async function memoryReport(transport, params = {}) {
   return transport.rpc({ method: "runtime.memory", params, protocol: RUNTIME_PROTOCOL_VERSION });
 }
+
+test("RuntimeHost applies the configured replay frame ceiling to live retention", () => {
+  const previous = process.env.PI_RUNTIME_REPLAY_MAX_FRAME_MB;
+  process.env.PI_RUNTIME_REPLAY_MAX_FRAME_MB = "0.5";
+  try {
+    const host = new RuntimeHost({
+      runtimeId: "memory-test",
+      cwd: tmpdir(),
+      agentDir: tmpdir(),
+      appVersion: "test",
+      startedAt: Date.now(),
+      log: () => {},
+      stateDir: tmpdir(),
+      key: "memory-test",
+    });
+    const live = [];
+    host.events.subscribe((frame) => live.push(frame));
+    host.events.publish("session-a", "session_event", { text: "x".repeat(300_000) });
+    assert.equal(host.events.window.events, 0,
+      "the configured 0.5 MB ceiling rejects a frame whose estimated retained size is larger");
+    assert.equal(host.events.counters.unretained, 1);
+    assert.equal(live.length, 1, "oversized events are still delivered to connected subscribers");
+  } finally {
+    if (previous === undefined) delete process.env.PI_RUNTIME_REPLAY_MAX_FRAME_MB;
+    else process.env.PI_RUNTIME_REPLAY_MAX_FRAME_MB = previous;
+  }
+});
 
 test("runtime.memory is in the contract, and the runtime answers it", async () => {
   assert.ok(RUNTIME_METHODS.includes("runtime.memory"), "the method is part of the wire contract");
