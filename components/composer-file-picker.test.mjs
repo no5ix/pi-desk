@@ -10,9 +10,11 @@ const chatInputSource = readFileSync(new URL("./ChatInput.tsx", import.meta.url)
 const chatWindowSource = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 
 test("the desktop composer picker routes all picked files through ChatWindow", () => {
-  assert.match(chatInputSource, /onAttachFiles\?: \(files: File\[\]\) => void;/);
+  assert.match(chatInputSource, /onAttachFiles\?: \(files: File\[\], source: "dock" \| "inline"\) => void;/);
   assert.match(chatInputSource, /accept=\{!onAttachFiles \? "image\/\*" : undefined\}/);
-  assert.match(chatInputSource, /if \(onAttachFiles\) onAttachFiles\(files\);/);
+  // The picker names the composer that opened it: the row's card and the dock's card are two
+  // boxes with two drafts, and an attachment belongs to the box the `+` was tapped in.
+  assert.match(chatInputSource, /if \(onAttachFiles\) onAttachFiles\(files, placement\);/);
   assert.match(chatWindowSource, /<ChatInput[\s\S]*?onAttachFiles=\{onAttachFiles\}/);
 });
 
@@ -22,8 +24,9 @@ test("plus picks split images from project imports in ChatWindow", () => {
     chatWindowSource.indexOf("const { isDragOver, handleDragEnter", chatWindowSource.indexOf("const onAttachFiles = useCallback")),
   );
   assert.match(source, /partitionChatDroppedFiles\(files\)/);
-  assert.match(source, /chatInputRef\?\.current\?\.addImages\(images\)/);
-  assert.match(source, /importProjectFiles\(projectFiles\)/);
+  assert.match(source, /source === "inline" \? editComposerRef : chatInputRef/);
+  assert.match(source, /target\?\.current\?\.addImages\(images\)/);
+  assert.match(source, /importProjectFiles\(projectFiles, target\)/);
 });
 
 test("the add-files label is available in every locale", () => {
@@ -40,6 +43,6 @@ test("chat composers pick any file and read text files into the message", () => 
     chatWindowSource.indexOf("const importProjectFiles = useCallback"),
     chatWindowSource.indexOf("const onDrop = useCallback"),
   );
-  assert.match(attach, /if \(chatOnly\) \{[\s\S]*?chatInputRef\?\.current\?\.addTextFiles\(projectFiles\)/);
+  assert.match(attach, /if \(chatOnly\) \{[\s\S]*?target\?\.current\?\.addTextFiles\(projectFiles\)/);
   assert.doesNotMatch(attach, /chat\.chatOnlyImagesOnly/);
 });

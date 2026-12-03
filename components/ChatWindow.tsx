@@ -1396,12 +1396,18 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
 
   // Documents/other files are copied into the project root and @mentioned so
   // the agent can read them with its normal tools — not inlined into the prompt.
-  const importProjectFiles = useCallback((projectFiles: File[]) => {
+  // `target` is the composer the gesture belongs to: a drop lands in the dock's card, a
+  // picker opened in a prompt's row attaches to that row's card. The mention text is inserted
+  // where the reader is writing, so a rewrite never gets its file mentioned in the dock.
+  const importProjectFiles = useCallback((
+    projectFiles: File[],
+    target: React.RefObject<ChatInputHandle | null> | undefined = chatInputRef,
+  ) => {
     if (projectFiles.length === 0) return;
     if (chatOnly) {
       // A chat has no project to copy into: text files ride inside the message.
       void (async () => {
-        const rejected = await chatInputRef?.current?.addTextFiles(projectFiles) ?? [];
+        const rejected = await target?.current?.addTextFiles(projectFiles) ?? [];
         if (rejected.length === 0) return;
         const detail = rejected.slice(0, 3).map((item) => {
           const limit = item.reason === "too-many"
@@ -1424,8 +1430,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       try {
         const result = await importDroppedProjectFiles(cwd, projectFiles);
         if (result.mentionText) {
-          chatInputRef?.current?.insertText(result.mentionText);
-          chatInputRef?.current?.focus();
+          target?.current?.insertText(result.mentionText);
+          target?.current?.focus();
         }
         if (result.uploaded.length > 0) onProjectFilesImported?.();
 
@@ -1471,11 +1477,16 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // input's `accept`, so any file can come back here: split it like a drop
   // instead of letting non-images vanish on the image-only path. Images may be
   // attached while a run is going, as before (they are sent with the next prompt).
-  const onAttachFiles = useCallback((files: File[]) => {
+  // `source` is the placement of the composer that opened the picker: the conversation has two
+  // cards (the dock's and the one a prompt's row opens with "Edit from here"), and an attachment
+  // belongs to the box the reader picked in. Hard-wiring the dock attached a rewrite's image to
+  // the draft below the row instead of to the prompt being rewritten.
+  const onAttachFiles = useCallback((files: File[], source: "dock" | "inline" = "dock") => {
     const { images, projectFiles } = partitionChatDroppedFiles(files);
-    if (images.length > 0) chatInputRef?.current?.addImages(images);
-    importProjectFiles(projectFiles);
-  }, [chatInputRef, importProjectFiles]);
+    const target = source === "inline" ? editComposerRef : chatInputRef;
+    if (images.length > 0) target?.current?.addImages(images);
+    importProjectFiles(projectFiles, target);
+  }, [chatInputRef, editComposerRef, importProjectFiles]);
 
   const { isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop } = useDragDrop(onDrop);
 
