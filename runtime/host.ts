@@ -375,7 +375,7 @@ export class RuntimeHost {
       : (this.idleSweepMs > 0 ? this.idleSweepMs : 0);
     if (beatMs <= 0) return;
     // The ring starts at boot. The question this ring exists to answer is "what was this process
-    // holding eight hours ago", and a process that has been up for two minutes needs its own
+    // holding up to 48 hours ago", and a process that has been up for two minutes needs its own
     // baseline the moment it is asked - a report that answers "no samples yet" until the first beat
     // lands is a report that is silent exactly when a runtime is fresh and a person is looking.
     this.noteMemorySample();
