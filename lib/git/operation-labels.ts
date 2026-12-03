@@ -291,3 +291,47 @@ export function gitOperationMessageKeys(): string[] {
   keys.add("git.op.unsetFavorite");
   return [...keys].sort();
 }
+
+/** The longest news the foot row is given. CSS ellipsizes the row, so this bound only
+ *  keeps a runaway stderr from becoming the row's whole content. */
+const ERROR_SUMMARY_MAX = 200;
+
+/** The word in git's own answer that says *what* failed. */
+const GIT_ERROR_HEAD = /\b(error|fatal|warning):/i;
+
+/** A line that only tells the reader what to do about it. */
+const GIT_HINT_LINE = /^hint:/i;
+
+/**
+ * The news in git's answer, as one line (2026-12, by request).
+ *
+ * A refused `git rebase --continue` answers with a wall: git's progress token, the
+ * `error:` line, six `hint:` lines about `git add`, `--skip` and `--abort`, and a
+ * restatement at the end. Printed whole in the Git view, it filled the branch column in
+ * red, so the failure was unreadable *and* it covered the branches the reader was at.
+ *
+ * The row prints the line that names the failure; the tip prints the wall. Git glues its
+ * progress token onto the same line as the error (`Rebasing (1/39)error: could not apply
+ * 02cbfce5…`), so the summary starts at the word that says *what* — `error`, `fatal`,
+ * `warning` — and not at the token the banner already says better.
+ */
+export function gitOperationErrorSummary(message: string): string {
+  const lines = message
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return "";
+  const head = lines.find((line) => GIT_ERROR_HEAD.test(line));
+  // No `error:` line: the first line that is not a `hint:` (the hints only say what to do
+  // about a failure git has already named, and its first words are the news when it has
+  // named nothing), and the first line at all when the answer is hints alone.
+  const chosen = head
+    ?? lines.find((line) => !GIT_HINT_LINE.test(line))
+    ?? lines[0];
+  const from = head ? GIT_ERROR_HEAD.exec(chosen)!.index : 0;
+  const summary = chosen.slice(from).replace(/\s+/g, " ").trim();
+  return summary.length > ERROR_SUMMARY_MAX
+    ? `${summary.slice(0, ERROR_SUMMARY_MAX - 1).trimEnd()}…`
+    : summary;
+}

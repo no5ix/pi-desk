@@ -11,10 +11,10 @@ import type { BranchPanelTarget, GitBranchRevealRequest } from "./git/log/branch
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog } from "./git/dialogs/GitDialogs";
 import { fetchGitRepos, gitCommand, GitOperationContext, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitOperationHost, useGitQuery, type GitOperationHost, type GitRepoList, type GitTarget } from "./git/git-api";
-import { describeGitOperation } from "@/lib/git/operation-labels";
+import { describeGitOperation, gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
-import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitState, GitSuccessIcon, GitTabs, GitWarningIcon, type Anchored } from "./git/git-ui";
+import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitState, GitStatusWarningItem, GitSuccessIcon, GitTabs, GitWarningIcon, type Anchored } from "./git/git-ui";
 import { withRunningMark } from "@/lib/git/running-label";
 import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 
@@ -478,6 +478,18 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    *  from the batch's summary because it is the part the reader acts on, and it is the
    *  shorter-lived of the two. */
   const [branchWarning, setBranchWarning] = useState<string | null>(null);
+  /**
+   * git's answer to an operation it refused while the banner held the recovery controls
+   * (2026-12, by request). The banner is the row of presses — continue, skip, abort — and
+   * printing git's wall of stderr there turned the branch column red and pushed the branches
+   * off the screen, so the banner reports its failure here and the foot row says it: the
+   * triangle, the one line that names the failure, and the whole answer in the tip a hover
+   * opens. It belongs to the repository the view reads, so switching repositories drops it.
+   */
+  const [operationError, setOperationError] = useState<string | null>(null);
+  useEffect(() => {
+    setOperationError(null);
+  }, [activeCwd]);
   const fetchInFlightRef = useRef(false);
 
   /**
@@ -947,6 +959,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         rebaseState={rebaseState.data}
         cherryPickState={cherryPickState.data}
         onChanged={refresh}
+        onOperationError={setOperationError}
       />
 
       {branches.error ? (
@@ -1090,6 +1103,17 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             <span className="git-status-item">{branchWarning}</span>
           </span>
         ) : null}
+        {/* An operation git refused is said the way the row says a ref it would not delete
+            (2026-12, by request): the triangle, then git's news, and the whole answer — the
+            `hint:` lines and all — in the tip a hover or a tap opens. One line in the row,
+            because the row is one line; the tip, because the row cannot fit the rest. */}
+        {operationError ? (
+          <GitStatusWarningItem
+            text={gitOperationErrorSummary(operationError)}
+            title={t("git.operationErrorTitle")}
+            fullText={operationError}
+          />
+        ) : null}
         {branchNotice ? <BranchStatusItem message={branchNotice} /> : null}
       </div>
 
@@ -1132,18 +1156,31 @@ function identityOf(branch: BranchInfo): GitRefIdentity {
   return { type: "local", name: branch.name, fullRef: branch.fullRef };
 }
 
+/**
+ * The row of presses that gets a checkout out of a merge, a rebase or a cherry-pick.
+ *
+ * It is the controls and nothing else (2026-12, by request): git's answer to a refused
+ * `continue` used to be printed in this row, and a rebase's answer is a wall — the
+ * progress token, the `error:` line, six `hint:` lines, a restatement — which filled the
+ * branch column in red and pushed the branches the reader was at off the screen. The
+ * refusal goes up to the panel's foot row (`onOperationError`), where the triangle marks
+ * it, one line names it, and a hover opens the whole answer in the app's tip.
+ */
 function GitOperationBanner({
   target,
   mergeState,
   rebaseState,
   cherryPickState,
   onChanged,
+  onOperationError,
 }: {
   target: GitTarget;
   mergeState: MergeState | null;
   rebaseState: { isRebasing: boolean; branchName?: string; step?: number; totalSteps?: number } | null;
   cherryPickState: CherryPickState | null;
   onChanged: () => void;
+  /** git's answer, handed to the panel's foot row. Called with `null` when there is none. */
+  onOperationError?: (message: string | null) => void;
 }) {
   const { t } = useI18n();
   const [failed, setFailed] = useState<string | null>(null);
@@ -1167,7 +1204,23 @@ function GitOperationBanner({
     [target, host, onChanged, t],
   );
 
-  if (!mergeState?.isMerging && !rebaseState?.isRebasing && !cherryPickState?.isCherryPicking) return null;
+  /** Whether git is in one of the operations this row is the controls for. */
+  const operating = Boolean(mergeState?.isMerging || rebaseState?.isRebasing || cherryPickState?.isCherryPicking);
+
+  // The refusal is the panel's news, not this row's: see the note above. The banner keeps the
+  // press that met it, because it is the one that knows git's words, and hands the words down.
+  useEffect(() => {
+    onOperationError?.(failed);
+  }, [failed, onOperationError]);
+
+  // The operation is over — the continue landed, the abort finished, the reader resolved it
+  // in their own terminal. The refusal was about that operation, so it leaves with it: the
+  // foot row does not go on accusing a checkout that is clean again.
+  useEffect(() => {
+    if (!operating) setFailed(null);
+  }, [operating]);
+
+  if (!operating) return null;
 
   const rebase = rebaseState?.isRebasing ? rebaseState : null;
   const cherry = cherryPickState?.isCherryPicking ? cherryPickState : null;
@@ -1184,7 +1237,6 @@ function GitOperationBanner({
   return (
     <div className="git-operation-banner" role="status">
       <span className="git-operation-label">{label}</span>
-      {failed ? <span className="git-operation-error" role="alert">{failed}</span> : null}
       <span className="git-toolbar-spacer" />
       {rebase ? (
         <>

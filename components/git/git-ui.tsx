@@ -8,10 +8,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { scrollMovesAnchor } from "@/lib/menu-placement";
 import { GitRequestError } from "./git-api";
 import { takeEscape } from "@/hooks/useKeyboardShortcuts";
+import { TopbarTip, useTopbarTip } from "../TopbarTip";
 
 /**
  * The panel's shared pieces. Menus use the application's `.app-menu` surface
@@ -444,6 +446,55 @@ export function GitWarningIcon() {
       <path d="M8 2.9 1.9 13.4h12.2L8 2.9Z" />
       <path d="M8 6.6v3.2M8 11.5h.01" />
     </svg>
+  );
+}
+
+/**
+ * The Git view's foot row item for news git refused: the warning triangle, one line of
+ * git's words, and the app's tip for git's whole answer (2026-12, by request).
+ *
+ * The row is one line of words beside a dot and the branch's name, and git's answer is
+ * not one line: a refused `git rebase --continue` prints the progress token, an `error:`
+ * line, six `hint:` lines and a restatement — printed in the row, it filled the whole
+ * side column in red and pushed the branches off the screen. So the row says the news
+ * (`error: could not apply 02cbfce5…`) and the tip says it all.
+ *
+ * The tip is the header's surface, the one the commit row's ref chips already open from
+ * inside this panel: a native `title` never opens on a phone, is slow on the desktop, and
+ * cannot lay out git's line breaks. It is portalled for the same reason RefChips portals
+ * it — the panel sits in a column that transforms and clips — and it is opened by hover
+ * **or a tap** (`useTopbarTip`), which is the only way the full text is reachable there.
+ */
+export function GitStatusWarningItem({
+  text,
+  title,
+  fullText,
+}: {
+  /** The row's one line: git's news, ellipsized by CSS. */
+  text: string;
+  /** The tip's label row: the words naming what the text below is. */
+  title: string;
+  /** What the tip prints. Defaults to `text` — the row's own words, read whole. */
+  fullText?: string;
+}) {
+  const { tipId, pop, pos, tipRef, hoverProps } = useTopbarTip<HTMLSpanElement>();
+  const tipBody = fullText ?? text;
+  return (
+    <>
+      <span className="git-status-warning" role="alert" {...hoverProps}>
+        <GitWarningIcon />
+        <span className="git-status-item">{text}</span>
+      </span>
+      {pop.mounted
+        ? createPortal(
+          <TopbarTip tipId={tipId} pos={pos} tipRef={tipRef} closing={pop.closing}>
+            <span className="app-topbar-tip-label">{title}</span>
+            <span className="app-topbar-tip-value git-operation-tip-value">{tipBody}</span>
+          </TopbarTip>,
+          document.body,
+        )
+        : null}
+    </>
   );
 }
 

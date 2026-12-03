@@ -18211,11 +18211,6 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   font-weight: 600;
 }
 
-.git-operation-error {
-  flex: 1 1 100%;
-  color: var(--danger);
-}
-
 .git-panel-body {
   display: flex;
   flex: 1 1 auto;
@@ -18332,6 +18327,23 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   gap: 5px;
   min-width: 0;
   color: var(--warning);
+}
+
+/* Inside that item the words are the part that gives. A flex item's `min-width: auto` floor
+   is its content size, so git's one line refused to shrink: it ran past the item's box (the
+   box has no `overflow`, and the glyph must not be clipped) and out of the panel's foot.
+   With the floor at zero `.git-status-item` ellipsizes and the triangle stays (2026-12). */
+.git-status-warning > .git-status-item {
+  min-width: 0;
+}
+
+/* The tip a refused operation's row opens prints git's answer whole, and git's answer is
+   many lines: the `error:` line and its `hint:` lines each start on their own. The shared
+   tip value collapses them into one grey river (`.app-topbar-tip-value` is
+   `white-space: normal`), so the line breaks git wrote are kept here. Named on the git row,
+   so the header's tips — a branch name, a path — keep their own wrapping (2026-12). */
+.git-operation-tip-value {
+  white-space: pre-wrap;
 }
 
 /* The same shape one step the other way (2026-12, by request): a batch git finished is said

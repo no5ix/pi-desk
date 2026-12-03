@@ -290,6 +290,25 @@ host, the browser does it here.
   `e2e/git-operation-status.mjs` measures `Pushing the branch <name>…` and
   `Staging all the changes…` mid-flight, in a browser, with the arrow turning and the
   narrow-column ellipsis.
+- **An operation git refused is said in the foot row, never in the merge/rebase/cherry-pick
+  banner** (2026-12, by request: a rebase that stopped at step 1 of 39 filled the branch
+  column in red). The banner is the recovery presses' row — Continue / Skip / Abort — and
+  git's answer to a refused `continue` is a wall: its progress token, the `error:` line, six
+  `hint:` lines and a restatement. Printed in the banner, that wall covered the branches the
+  reader was at. `GitOperationBanner` therefore keeps `failed` as the press's own answer and
+  hands it to the panel with `onOperationError`; the foot row prints it in the shape the
+  row already owns for a refused ref (`GitStatusWarningItem` in `components/git/git-ui.tsx`:
+  `GitWarningIcon` + `.git-status-item` in `--warning`), and a hover, a focus **or a tap**
+  opens the app's own tip (`components/TopbarTip.tsx`, portalled — the same surface the
+  commit row's ref chips open from inside this panel) with git's answer whole, line breaks
+  kept by `.git-operation-tip-value`. The one line is `gitOperationErrorSummary`
+  (`lib/git/operation-labels.ts`): the first line naming the failure, taken from the word
+  `error`/`fatal`/`warning` so git's `Rebasing (1/39)` progress token — which the banner
+  says better — is cut, and a `hint:`-only answer falls back to its first non-`hint:` line.
+  The refusal belongs to the operation, so it leaves when the operation ends (`operating`
+  false clears it) and when the view switches repository. `.git-operation-error` is gone
+  from `app/native-theme.css` with the markup; `.git-status-warning > .git-status-item` is
+  the `min-width: 0` that makes git's long words ellipsize inside the item.
 
 ## When the panel reads, and when it keeps what it read
 
