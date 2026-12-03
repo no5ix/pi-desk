@@ -1076,14 +1076,13 @@ export async function GET(
                 // wrote, so it can tell its own save from an outside change; the flag is
                 // the hint, the viewer's comparison is the decision, because a second
                 // window's save is a real outside change to this one.
+                const selfWriteId = selfWriteIdFor(filePath, stamp.version);
                 send("change", {
                   mtime: mtimeIso(s.mtimeMs),
                   size: s.size,
                   version: stamp.version,
                   self: isSelfWrite(filePath, stamp.version),
-                  ...(selfWriteIdFor(filePath, stamp.version)
-                    ? { selfWriteId: selfWriteIdFor(filePath, stamp.version)! }
-                    : {}),
+                  ...(selfWriteId ? { selfWriteId } : {}),
                 });
               } catch {
                 if (!lastExists) return;
