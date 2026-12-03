@@ -349,8 +349,16 @@ export function sanitizeBranchForDir(branch: string): string {
   return branch.replace(/[\/\\:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
-/** Local branch names for the worktree create UI (newest tip first, capped). */
-export async function listLocalBranches(cwd: string, limit = 40): Promise<string[]> {
+/**
+ * Local branch names for the branch picker, newest tip first.
+ *
+ * Not capped by default. The picker's list is the repository, and a silent cut at forty
+ * names was a picker that showed a dozen of a project's ninety branches — and hid the
+ * worktrees whose branch fell outside the cut, because the row set is built from this
+ * list. The panel has a filter box and a folded tree for exactly the long case. A caller
+ * that wants a short list passes `limit` and gets exactly that many.
+ */
+export async function listLocalBranches(cwd: string, limit?: number): Promise<string[]> {
   const repoRoot = await getRepoRoot(cwd);
   const out = await git(repoRoot, [
     "for-each-ref",
@@ -365,7 +373,7 @@ export async function listLocalBranches(cwd: string, limit = 40): Promise<string
     if (!name || seen.has(name)) continue;
     seen.add(name);
     branches.push(name);
-    if (branches.length >= limit) break;
+    if (limit !== undefined && branches.length >= limit) break;
   }
   return branches;
 }
@@ -434,10 +442,13 @@ async function listRemoteRefs(cwd: string): Promise<string[]> {
   return refs;
 }
 
-/** Remote-tracking branches ("<remote>/<branch>") for the switcher UI (capped). */
-export async function listRemoteBranches(cwd: string, limit = 40): Promise<string[]> {
+/** Remote-tracking branches ("<remote>/<branch>") for the switcher UI.
+ *  Uncapped by default, for the same reason as `listLocalBranches`: the list the
+ *  panel paints is the repository's, and a cut here hides branches whose names are
+ *  one `git fetch` away. `limit` is honored when a caller passes one. */
+export async function listRemoteBranches(cwd: string, limit?: number): Promise<string[]> {
   const refs = await listRemoteRefs(cwd);
-  return refs.slice(0, limit);
+  return limit === undefined ? refs : refs.slice(0, limit);
 }
 
 /**

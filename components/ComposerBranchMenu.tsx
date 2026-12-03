@@ -188,7 +188,6 @@ export function ComposerBranchChip({
       top: Math.max(box.top + 8, Math.min(at.y, box.top + box.height - 16)),
       left: Math.min(Math.max(at.x, bounds.left), Math.max(bounds.left, bounds.right - width)),
     });
-    setPanelMaxHeight(null);
     setPanelWidth(width);
     setAnchor({ top: at.y, bottom: at.y, right: at.x + width });
     setView(next);

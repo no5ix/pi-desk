@@ -220,6 +220,31 @@ export interface WorktreeRemoval {
 
 type Translate = (key: string, params?: TranslationParams) => string;
 
+/** The answer must belong to the checkout that was asked about — a stale response
+ *  for another project must not paint this menu. A linked worktree answers with the
+ *  repository's main root, so the check is "the cwd is that root, or one of the
+ *  worktrees it lists". The old `data.projectRoot === cwd` rejected every worktree,
+ *  and a repository with a dozen branches read as "No other branches".
+ *
+ *  The path compare is the trailing slash, and one more signal settles the rest: the
+ *  server resolved the cwd through realpath and named the checkout it landed on
+ *  (`currentWorktreePath`), so an aliased folder (`/tmp/x` for `/private/tmp/x`, a pick
+ *  the OS hands back in another spelling) is recognised as the folder git named instead of
+ *  throwing the whole answer away — which read as an empty picker over a full repository. */
+export function branchMenuAnswerBelongs(
+  projectRoot: string | null | undefined,
+  cwd: string,
+  worktrees: readonly { path: string }[],
+  currentWorktreePath: string | null,
+): boolean {
+  if (!projectRoot) return false;
+  const strip = (path: string) => path.replace(/\/+$/, "");
+  const asked = strip(cwd);
+  if (strip(projectRoot) === asked) return true;
+  if (worktrees.some((entry) => strip(entry.path) === asked)) return true;
+  return Boolean(currentWorktreePath);
+}
+
 /** A project's local and remote branches plus its worktrees; empty when the read fails. */
 export async function fetchProjectBranchMenu(cwd: string): Promise<ProjectBranchMenuState> {
   try {
@@ -230,15 +255,12 @@ export async function fetchProjectBranchMenu(cwd: string): Promise<ProjectBranch
       branches?: string[];
       remoteBranches?: string[];
       worktrees?: WorktreeEntry[];
+      currentWorktreePath?: string | null;
     };
     const worktrees = Array.isArray(data.worktrees) ? data.worktrees : [];
-    // The answer must belong to the checkout that was asked about — a stale response
-    // for another project must not paint this menu. A linked worktree answers with the
-    // repository's main root, so the check is "the cwd is that root, or one of the
-    // worktrees it lists". The old `data.projectRoot === cwd` rejected every worktree,
-    // and a repository with a dozen branches read as "No other branches".
-    const belongs = Boolean(data.projectRoot)
-      && (data.projectRoot === cwd || worktrees.some((entry) => entry.path === cwd));
+    const belongs = branchMenuAnswerBelongs(
+      data.projectRoot, cwd, worktrees, data.currentWorktreePath ?? null,
+    );
     if (!res.ok || !belongs) throw new Error(`HTTP ${res.status}`);
     return {
       root: cwd,
@@ -1037,7 +1059,7 @@ export function ProjectContextMenuPanel({
       </>
     );
   } else if (view === "branches") {
-    // The list a project can have: 4 branches, or 40. The filter box is what
+    // The list a project can have: 4 branches, or ninety. The filter box is what
     // makes the long case usable, so it appears once the list is long enough to
     // need it (and the menu stays a plain list for a small repository).
     const allRows = branchRows;

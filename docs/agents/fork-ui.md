@@ -1073,6 +1073,22 @@ lose nothing. `lib/worktree-folder.ts` is no longer asked of the chip, and the h
 `WorktreeIcon` lives on the project row, where the folder is the fact
 (`components/AppShell.topbar-branch.test.mjs`, `e2e/topbar-project-row.mjs`).
 
+**The branch page is the repository, not a page of it** (2026-08, by report: a new session's
+picker showed a dozen of ninety branches and lost the worktrees built from the rest).
+`listLocalBranches` and `listRemoteBranches` (`lib/worktree.ts`, mirrored in
+`demo/lib/worktree.ts`) carry **no default cap** — the silent cut at forty names was the
+whole shortage, and because the row set is built from that list it also deleted every
+worktree whose branch fell outside the cut. `buildBranchRows` (`lib/branch-tree.ts`) gives a
+row to **every checkout that holds a branch**, in git's worktree order, named by the branch
+list or not: a folder the session can be moved to is a row the picker owes the reader. What
+makes ninety names readable is the folded tree and the filter box, never a trimmed set. A
+checkout with a detached HEAD names no branch, so it has no branch row — the Worktrees page,
+which maps `data.worktrees` whole, is where it is listed. The answer's `currentWorktreePath`
+is the third belonging signal (`branchMenuAnswerBelongs`): the server resolved the cwd
+through realpath, so an aliased folder (`/tmp/x` for `/private/tmp/x`) is recognised as the
+checkout git named instead of throwing the answer away and painting an empty picker over a
+full repository.
+
 It opens the project
 menu's own pages (`components/ProjectContextMenu.tsx`, driven by
 `hooks/useProjectWorktreeActions.ts`), so the branch list, the fetch, the

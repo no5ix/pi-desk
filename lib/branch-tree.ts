@@ -96,6 +96,17 @@ export function buildBranchRows(options: {
   if (currentRow) rows.push(currentRow);
   const seen = new Set(currentRow ? [currentRow.name] : []);
   const rest: BranchRow[] = [];
+  // A checkout is a row the list owes the reader by itself. The server's branch names are
+  // one input, not the repository: a worktree whose branch the list did not name is still
+  // a folder the session can be moved to, and a picker that leaves it out shows a worktree
+  // list that is not the project's. So every worktree that holds a branch gets its row,
+  // in git's worktree order, straight after the current one.
+  for (const worktree of worktrees) {
+    const name = worktree.branch;
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    rest.push(rowFor(name, false));
+  }
   for (const name of branches) {
     if (seen.has(name)) continue;
     seen.add(name);
