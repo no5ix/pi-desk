@@ -666,13 +666,12 @@
    panel's width, the label never does. The same component draws this page for the
    composer's chip and for the sidebar's "…", so the row is the layout on a phone,
    a tablet and a desktop alike.
-   Its leading glyph is the field's whole label: the words "Filter branches" need
-   the width of three languages, and the field's `aria-label` and `title` carry the
-   sentence where a screen reader asks for it. The glyph sits on the row's own
-   padding — 10px from the panel's edge, 5px above and below — so it stands level
-   with the heading label it replaces, and the text starts at the glyph's edge.
-   Its surface is the chat composer's card (`--composer-bg`): the prompt's box is
-   the field this app has already taught the user to type in, and a field that wears
+   Its leading glyph is the box's leftmost thing, set in from the box's edge by the
+   padding it carries on its **left, top and bottom alike** (5px), so the glyph and the
+   text it precedes stand at one depth and the words "Filter branches" are not needed —
+   the field's `aria-label` and `title` carry the sentence where a screen reader asks
+   for it. Its surface is the chat composer's card (`--composer-bg`): the prompt's box
+   is the field this app has already taught the user to type in, and a field that wears
    its colour reads as the same kind of thing. **No border and no ring**: in a panel
    whose surface is one flat colour a bordered box reads as a form field, and the
    field's colour already separates it from the panel. It is 80% of the row: the row
@@ -686,18 +685,19 @@
   /* 80% of the title row, and the first thing to give way when the panel is narrow. */
   flex: 0 1 80%;
   min-width: 0;
-  gap: 8px;
+  gap: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--composer-bg);
 }
 .sidebar-project-context-menu-filter-icon {
-  /* The row's own padding, so the glyph is level with the heading label's ink. */
+  /* Left, top and bottom carry the same 5px, so the glyph is inset from the box's edge
+     by the depth the text sits at; the right 4px is the gap to the text, not an inset. */
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 5px 0;
+  padding: 5px 4px 5px 5px;
   color: var(--text-dim);
 }
 .sidebar-project-context-menu-filter-icon svg {
@@ -709,7 +709,7 @@
   min-width: 0;
   box-sizing: border-box;
   height: calc(var(--menu-row-height) - 10px);
-  padding: 0 8px 0 0;
+  padding: 0 5px 0 0;
   border: 0;
   background: transparent;
   outline: none;

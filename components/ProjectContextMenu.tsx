@@ -1138,20 +1138,22 @@ export function ProjectContextMenuPanel({
             (the button appears when the read answers), so its height, and therefore the
             panel's placement, never changes under the user. */}
         <div className="sidebar-project-context-menu-heading sidebar-project-context-menu-heading--row">
-          {/* The filter is the row's leftmost element: a search glyph on the row's own
-              padding (10px from the panel's edge, 5px above and below, the heading
-              label's padding), then the text it filters. The glyph replaces the words
-              "Filter branches" — the field's `aria-label` and `title` still say what it
-              is in every language, and a glyph is legible in the width a label needs
-              three times over. It costs the list no row of its own, it is on screen
-              before the first branch name is, and the title row is the one place this
-              panel has spare width (the branch names set the panel's width; the label
-              does not). One component draws this page for the composer's chip and for
-              the sidebar's "…", so the layout is the same on every device.
-              The box carries no border: in a panel whose surface is one flat colour the
-              field's colour — the chat composer's card, the box this app has already
-              taught the user to type in — is what makes it a box, and the caret's ring
-              is the only ink it adds. */}
+          <span>{t("sidebar.switchBranch")}</span>
+          {/* The filter sits in the page's title row, beside the page's own name: it costs
+              the list no row of its own, it is on screen before the first branch name is,
+              and the title row is the one place this panel has spare width (the branch
+              names set the panel's width; the label does not). One component draws this
+              page for the composer's chip and for the sidebar's "…", so the layout is the
+              same on every device — phone, tablet, desktop.
+              The box's leftmost thing is a search glyph, set in from the box's own edge by
+              the padding it carries on its left, top and bottom. The glyph replaces the
+              words "Filter branches": the field's `aria-label` and `title` say what it is
+              in every language, and a glyph is legible in the width a label needs three
+              times over. The box carries no border: in a panel whose surface is one flat
+              colour its colour is what makes it a box, and that colour is the chat
+              composer's card — the box this app has already taught the user to type in. It
+              is 80% of the row, because the row also carries the label and the fetch glyph,
+              and it is the first thing to give way when the panel is narrow. */}
           {loaded && data?.isGit && allRows.length > BRANCH_FILTER_THRESHOLD && (
             <label className="sidebar-project-context-menu-filter">
               <span className="sidebar-project-context-menu-filter-icon" aria-hidden="true">

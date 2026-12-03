@@ -134,7 +134,7 @@ test("the filter box is a glyph and a borderless field, in the fork's theme file
     assert.ok(field.includes(declaration), `the input keeps ${declaration}`);
   }
   const icon = rule(".sidebar-project-context-menu-filter-icon {");
-  assert.match(icon, /padding: 5px 0;/, "the glyph stands on the row's own top and bottom padding, level with the heading label");
+  assert.match(icon, /padding: 5px 4px 5px 5px;/, "the glyph is set in from the box's edge by the same padding on its left, top and bottom");
   assert.match(css, /\.native-popover input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\):not\(\.sidebar-project-context-menu-filter-input\)/,
     "the popover's input wash skips this field: --surface-muted is a white wash on the panel's own white, which paints the box away");
   assert.match(css, /\.sidebar-project-context-menu-filter:focus-within \{[\s\S]*?outline: 2px solid var\(--accent\);/,

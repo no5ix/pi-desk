@@ -1268,14 +1268,17 @@ at the same point only when **both** are null, because a worktree move is a succ
 nothing to report.
 
 Above a list longer than `BRANCH_FILTER_THRESHOLD` (6 branches) the branch page carries a
-filter box as the **title row's leftmost element** (the row is `.sidebar-project-context-menu-heading--row`:
-the search glyph, the page's name, the fetch glyph). Its label is a **search glyph**, not the words
-`sidebar.filterBranches` — those stay as the field's `aria-label` and `title`, in every locale
-(`filterBranchRows`, a case-insensitive substring of the branch name across local and remote rows
-alike, is unit-tested). The box carries **no border and no ring**: its surface is the chat composer's
-card colour (`--composer-bg`) and the accent caret ring is the only ink it adds, and it is **80% of
-the row** (`flex: 0 1 80%`) so the page's name and the fetch always fit. The glyph stands on the
-row's own padding (`5px 0`), level with the heading label. One component renders the page for the
+filter box in the page's title row, beside the "Switch branch" label (the row is
+`.sidebar-project-context-menu-heading--row`: the page's name, the box, the fetch glyph).
+Its leading element is a **search glyph inside the box, at its leftmost**, set in from the box's
+edge by the padding it carries on its **left, top and bottom alike** (`5px 4px 5px 5px` — the right
+4px is the gap to the text), so the glyph and the typing stand at one depth and the words
+`sidebar.filterBranches` are not needed in the box: they are its `aria-label` and `title`, in every
+locale (`filterBranchRows`, a case-insensitive substring of the branch name across local and remote
+rows alike, is unit-tested). The box carries **no border and no ring**: its surface is the chat
+composer's card colour (`--composer-bg`) and the accent caret ring is the only ink it adds, and it
+is **80% of the row** (`flex: 0 1 80%`, the first thing to give way when the panel is narrow) so the
+page's name and the fetch always fit. One component renders the page for the
 composer's chip and the sidebar's "…", so a phone gets the desktop's layout. A hint names the query
 when nothing matches, and a filter is dropped when the page changes — a word typed a page ago must
 not hide branches silently. The box is not a `menuitem`, so the page's arrow
