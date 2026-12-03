@@ -326,7 +326,11 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  flex: 1;
+  /* Not `flex: 1`: the chips are a sibling of this button now (the unread number
+     is a control and a button cannot nest in a button), so the title box takes
+     only the width its folder, name and count need and the chips follow at its
+     tail instead of being pushed to the row's far edge. */
+  flex: 0 1 auto;
   gap: 7px;
   padding: 4px 0;
   border: 0;
@@ -3099,7 +3103,10 @@ html.dark .sidebar-view-switcher-thumb {
   display: flex;
   align-items: center;
   gap: 5px;
-  flex: 1 1 auto;
+  /* `0 1 auto`, as in a project row: the section's chips sit beside the fold
+     button now, and they belong after the count, not at the header's right edge
+     where a filling title would push them. The tools keep their own margin. */
+  flex: 0 1 auto;
   min-width: 0;
   height: 100%;
   padding: 0;
@@ -3372,6 +3379,49 @@ html.dark .sidebar-view-switcher-thumb {
   background: color-mix(in srgb, var(--menu-selection-color) 14%, transparent);
 }
 
+/* The unread number is a control, not a count: one click marks the scope it counts
+   (a project, the Chats section, the Archive) read. It keeps the chip's face — the
+   class paints its colour, plate, radius and size — and adds only what a `button`
+   needs that a `span` never did: no UA border or font, a pointer, no text selection
+   on a fast double click. Then the three states every control gets (hover, press,
+   keyboard focus) and, per WCAG 2.5.8, a hit area larger than the 16px plate: the
+   `::before` box reaches 4px past it, so the target is 24px without the number
+   growing. The plate's `color` is left to the `.is-unread` rule (two classes beat
+   one class and the element). */
+button.sidebar-project-tree-chip {
+  position: relative;
+  --chip-hit-inset: -4px;
+  -webkit-appearance: none;
+  appearance: none;
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
+}
+
+button.sidebar-project-tree-chip::before {
+  content: "";
+  position: absolute;
+  inset: var(--chip-hit-inset);
+}
+
+button.sidebar-project-tree-chip.is-unread:hover {
+  background: color-mix(in srgb, var(--menu-selection-color) 28%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--menu-selection-color) 45%, transparent);
+}
+
+button.sidebar-project-tree-chip.is-unread:active {
+  scale: 0.92;
+}
+
+button.sidebar-project-tree-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
 /* Project header: folder + name at rest; "+" and "…" fade in over the row's
    right end on hover/focus. A folded project also shows its session count. */
 .sidebar-project-tree-row {
@@ -3387,7 +3437,7 @@ html.dark .sidebar-view-switcher-thumb {
 }
 
 /* The session count is the row's first thing to give way. The row is narrow and hovering it
-   spends 52px on the "＋"/"…" plate (below), so at a thin sidebar the deficit had nowhere to go
+   spends 60px on the "＋"/"…" plate (below), so at a thin sidebar the deficit had nowhere to go
    but the project name: "pi-d…" collapsed to nothing under the pointer — the row changed shape
    as you hovered it. `flex-shrink: 100` (against the name's 1) makes the count absorb the
    deficit first and `min-width: 0` + `overflow: hidden` + `white-space: nowrap` let it vanish
@@ -3426,11 +3476,15 @@ html.dark .sidebar-view-switcher-thumb {
 }
 
 /* The overlay has no backdrop of its own, so make room for it instead: a long
-   name truncates earlier while the buttons are showing. */
-.sidebar-project-tree-row:hover .sidebar-project-tree-row-main,
-.sidebar-project-tree-row:has(:focus-visible) .sidebar-project-tree-row-main,
-.sidebar-project-tree-row.is-menu-open .sidebar-project-tree-row-main {
-  padding-right: 52px;
+   name truncates earlier while the buttons are showing. The plate is the **row's**
+   padding now, not the title button's: the chips left that button, and only the
+   row's content box can push them clear of the overlay too. 60px is the 52px the
+   button used plus the row's own 8px inset, so the name truncates at the same
+   column as always. */
+.sidebar-project-tree-row:hover,
+.sidebar-project-tree-row:has(:focus-visible),
+.sidebar-project-tree-row.is-menu-open {
+  padding-right: 60px;
 }
 
 /* A pinned project is marked by its folder icon in pin yellow, and by nothing
@@ -3445,19 +3499,17 @@ html.dark .sidebar-view-switcher-thumb {
 }
 
 /* No hover on touch: keep the actions reachable, and the row a finger-sized
-   target (it is 30px with a pointer). */
+   target (it is 30px with a pointer). The actions are always visible here, so the
+   row carries their plate all the time. */
 @media (hover: none) {
   .sidebar-project-tree-row {
     min-height: 34px;
+    padding-right: 60px;
   }
 
   .sidebar-project-tree-row-actions {
     opacity: 1;
     pointer-events: auto;
-  }
-
-  .sidebar-project-tree-row-main {
-    padding-right: 52px;
   }
 }
 
@@ -3478,8 +3530,16 @@ html.dark .sidebar-view-switcher-thumb {
     width: 44px;
     height: 44px;
   }
-  /* Room for the two 44px project actions that stay visible without hover. */
-  .app-sidebar .sidebar-project-tree-row .sidebar-project-tree-row-main { padding-right: 92px; }
+  /* Room for the two 44px project actions that stay visible without hover. The
+     row carries the plate (100px = the 92px the button used plus its own 8px). */
+  .app-sidebar .sidebar-project-tree-row { padding-right: 100px; }
+  /* A finger gets a real target on the unread number: the plate grows to 24px and
+     its ::before box reaches to the 44px a fingertip needs (WCAG 2.5.5). */
+  .app-sidebar button.sidebar-project-tree-chip {
+    min-width: 24px;
+    height: 24px;
+    --chip-hit-inset: -10px;
+  }
   .app-topbar .native-toolbar-button { min-width: 44px; min-height: 44px; }
   /* The workspace toggle is a topbar control on a phone too, so a finger gets the
      same 44px plate the topbar's other chips get. It is in flow, so the topbar's
