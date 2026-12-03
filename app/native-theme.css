@@ -1682,6 +1682,37 @@
   --editor-line-number: rgba(110, 110, 110, 0.75);
   --editor-line-number-active: rgba(60, 60, 64, 0.9);
   --editor-border: rgba(0, 0, 0, 0.12);
+  /* The completion card. The word list the editor raises over a document is a
+     card that floats on the page, so on paper it is a hair above the editor's own
+     `#f4f4f7` (`#fcfcfd`) with a hairline lighter than the page's (`#f0f0f1`) — the
+     elevation does the separating, not a grey rule. What is chosen inside it is the
+     periwinkle band `#ccd6f8`, the platform's selection ink; that one is Monaco's
+     `editorSuggestWidget.selectedBackground` and the list's own selection keys, set
+     in `scripts/build-ayu-monokai.mjs`, because Monaco writes a row's plate as a
+     literal into a stylesheet it generates at runtime. The two below it paint the
+     card, are read by that same generator, and are painted by the rule at the
+     completion list below, so the card and Monaco's theme are one value. */
+  --editor-suggest-plate: #fcfcfd;
+  --editor-suggest-border: #f0f0f1;
+
+  /* The plate the cursor raises. A bracket pair the caret sits next to, the word the
+     caret is on, the places in the file that match the selection — all three are the
+     same news ("this is the thing your cursor is talking about") and all three are
+     the same ink: the platform's periwinkle, flattened onto the editor's own page
+     `#f4f4f7` into an opaque plate. It is a flat colour and not an alpha wash on
+     purpose: the editor's page moves with the theme, and a wash over it is a value
+     nobody can name. `scripts/build-ayu-monokai.mjs` reads this role for
+     `editorBracketMatch.background`, `editor.wordHighlightBackground` and
+     `editor.selectionHighlightBackground`, and the sheet paints the matched bracket
+     from it, so one number answers the cursor in `Edit`, `Source` and a fenced block. */
+  --editor-highlight-plate: #e1e6f8;
+  /* The plate the reader chose: the completion card's chosen row, and every list row
+     under the keys. One step above the plate the cursor raised, because a chosen row
+     is a decision and not a hint. Monaco writes a row's plate as a literal into the
+     stylesheet it generates for a list at runtime (`listWidget.js`), so this role's
+     value must stay a plain colour and not a `var()`; the generator reads it for the
+     four list keys and `editorSuggestWidget.selectedBackground`. */
+  --editor-plate-selected: #ccd6f8;
 
   /* Typography. "Noto Sans SC" backstops CJK on Linux builds (deb target in
      release.yml), which this stack otherwise has no CJK fallback for once it
@@ -1940,6 +1971,20 @@ html.dark {
   --editor-line-number: #6c738099;
   --editor-line-number-active: #6c7380e6;
   --editor-border: rgba(108, 115, 128, 0.36);
+  /* The completion card, as Ayu Monokai paints it: the widget plate #131721 and
+     its hairline #1c212e. These are the values Monaco's generated theme carries,
+     spelled as the two roles the light page spells as a lifted card, so the pair is
+     declared in both themes and the completion card is painted from one place. */
+  --editor-suggest-plate: #131721;
+  --editor-suggest-border: #1c212e;
+  /* The same two plates as the palette paints them at night: the plate the cursor
+     raises is Ayu Monokai's own selection wash `#409fff21`, spelled as that role so
+     the pair cannot drift apart, and the plate the reader chose is the widget's row
+     the generated theme carries, `#161c28`. Both are declared here so the light page
+     and the dark page carry the same set of roles and the generator answers a bracket
+     pair, a word and a chosen row in either theme. */
+  --editor-highlight-plate: var(--editor-selection-inactive);
+  --editor-plate-selected: #161c28;
   /* The editor surface: the palette's page, current line, selection, cursor,
      gutters and indent guides, published under the names Monaco, the CodeMirror
      panels and the terminal chrome read (components/CodeEditor.tsx). */
@@ -1963,7 +2008,7 @@ html.dark {
   --vscode-editor-hover-background: #0f131a;
   --vscode-editor-hover-border: var(--editor-border);
   --vscode-editor-find-match: #6c5980;
-  --vscode-editor-bracket-match: #6c73804d;
+  --vscode-editor-bracket-match: var(--editor-highlight-plate);
   --vscode-editor-info-foreground: var(--code-type);
   --vscode-editor-warning-foreground: var(--code-function);
   --vscode-editor-error-foreground: var(--code-deleted);
@@ -9927,6 +9972,42 @@ span.linenumber,
 .overflowingContentWidgets .suggest-widget .monaco-list:not(.drop-target):not(.dragging) .monaco-list-row:hover:not(.selected):not(.focused),
 .monaco-editor .overflowingContentWidgets .suggest-widget .monaco-list:not(.drop-target):not(.dragging) .monaco-list-row:hover:not(.selected):not(.focused) {
   background-color: transparent !important;
+}
+
+/* The completion card's plate and hairline, from the palette's roles. Monaco paints
+   the same two properties from its theme with the same selectors
+   (`media/suggest.css`: `.monaco-editor .suggest-widget, .monaco-editor
+   .suggest-details { border-color: var(--vscode-editorSuggestWidget-border);
+   background-color: var(--vscode-editorSuggestWidget-background) }`), and the
+   theme's values are built from these same tokens by
+   `scripts/build-ayu-monokai.mjs` — so this is not a repaint of the card, it is
+   the palette reaching the card on a page where Monaco appends its own sheet to
+   `document.head` after this one. The leading `body` is what wins that order race:
+   specificity `0,2,1` against Monaco's `0,2,0`, so no `!important` is needed and a
+   theme switch repaints the card from the block that declares its plate.
+   `.suggest-details` shares Monaco's rule, so the documentation card that opens
+   beside the list wears the same plate. The chosen row is *not* painted here:
+   Monaco writes a row's plate as a literal into the stylesheet it generates for a
+   list at runtime (`listWidget.js`: `.monaco-list<list-idN> .monaco-list-row
+   .focused { background-color: … }`), so the theme value is the painter there. */
+body .monaco-editor .suggest-widget,
+body .monaco-editor .suggest-details {
+  background-color: var(--editor-suggest-plate);
+  border-color: var(--editor-suggest-border);
+}
+
+/* The plate a bracket pair wears when the caret sits next to it, from the palette's
+   own role. Monaco paints the same property from its theme
+   (`media/editor.css`: `.monaco-editor .bracket-match { background-color:
+   var(--vscode-editorBracketMatch-background) }`), and `scripts/build-ayu-monokai.mjs`
+   builds that theme value out of `--editor-highlight-plate` — so this is the palette
+   reaching the plate on a page where Monaco appends its own sheet to `document.head`
+   after this one, not a repaint of it. The leading `body` is the term that wins that
+   order race on specificity (`0,2,1` against Monaco's `0,2,0`), so no `!important` is
+   needed and a theme switch repaints the plate from the block that declares it. The
+   border is left to the theme: it is the bracket's own accent, not a plate. */
+body .monaco-editor .bracket-match {
+  background-color: var(--editor-highlight-plate);
 }
 
 @keyframes drop-zone-in {

@@ -649,7 +649,7 @@ const lightMonacoRules = [...syntaxRules.values()].map((rule) => ({
 /** The editor surface on paper. The keys are Monaco's, the values are the light
  *  block's tokens — the same page, current line, selection, caret, guides and
  *  gutter the file panel and the `Source` view already paint. Where the light
- *  block names no role (a find match, a widget plate), the value is the paper's
+ *  block names no role (a find match's plate), the value is the paper's
  *  own step and is said so here, because the editor must not be the one place
  *  that keeps a dark plate on a light page. */
 const light = (token) => lightPalette.value(token).trim();
@@ -661,8 +661,11 @@ const lightMonacoColors = {
   "editorCursor.foreground": light("--editor-cursor"),
   "editor.selectionBackground": light("--editor-selection"),
   "editor.inactiveSelectionBackground": light("--editor-selection-inactive"),
-  "editor.selectionHighlightBackground": light("--editor-selection-inactive"),
-  "editor.wordHighlightBackground": light("--editor-selection-inactive"),
+  // The plate the cursor raises: a selection that is only a hint (the places in the
+  // file matching the selection, the word the caret is on) is the plate role, not the
+  // selection role — one ink for "this is the thing your cursor is talking about".
+  "editor.selectionHighlightBackground": light("--editor-highlight-plate"),
+  "editor.wordHighlightBackground": light("--editor-highlight-plate"),
   "editor.lineHighlightBackground": light("--editor-current-line"),
   "editorWhitespace.foreground": light("--editor-whitespace"),
   "editorIndentGuide.background1": `${light("--editor-indent-guide")},${light("--editor-indent-guide")},${light("--editor-indent-active-guide")}`,
@@ -673,7 +676,11 @@ const lightMonacoColors = {
   "editorGutter.addedBackground": light("--diff-added"),
   "editorGutter.modifiedBackground": light("--code-changed"),
   "editorGutter.deletedBackground": light("--diff-deleted"),
-  "editorBracketMatch.background": light("--editor-selection-inactive"),
+  // The plate a bracket pair wears when the caret sits next to it is the same plate
+  // role the words wear, so a bracket, a word and a selection hint answer the cursor
+  // with one colour; `app/native-theme.css` paints the matched bracket from the same
+  // token, so `Edit` and `Source` cannot drift.
+  "editorBracketMatch.background": light("--editor-highlight-plate"),
   "editorBracketMatch.border": light("--code-function"),
   // Find and replace: the keyword's own plate, and the selection blue one step
   // lighter than the selection — the paper has no token for a search hit.
@@ -681,21 +688,39 @@ const lightMonacoColors = {
   "editor.findMatchBorder": light("--code-keyword"),
   "editor.findMatchHighlightBackground": "rgba(59, 108, 246, 0.16)",
   // The widgets are the page's own card: the surface, the page's hairline, a row
-  // pressed one step, the function hue on the matched letters.
+  // pressed one step, the function hue on the matched letters. The completion card is
+  // the widget the palette names by its own roles: `--editor-suggest-plate` is a card
+  // lying a hair above the editor's page, `--editor-suggest-border` the lighter
+  // hairline that goes with that elevation, and the completion rule in
+  // `app/native-theme.css` paints both tokens — the card, Monaco's theme and the page
+  // are one value, in both themes.
   "editorWidget.background": light("--surface"),
   "editorWidget.border": light("--editor-border"),
-  "editorSuggestWidget.background": light("--surface"),
-  "editorSuggestWidget.border": light("--editor-border"),
+  "editorSuggestWidget.background": light("--editor-suggest-plate"),
+  "editorSuggestWidget.border": light("--editor-suggest-border"),
   "editorSuggestWidget.foreground": light("--editor-fg"),
   "editorSuggestWidget.highlightForeground": light("--code-function"),
-  "editorSuggestWidget.selectedBackground": light("--bg-selected"),
+  // The row the reader is choosing, in the platform's periwinkle — the palette's
+  // `--editor-plate-selected`, one step above the plate the cursor raises. The theme
+  // must carry its plain colour and not a `var()` for exactly one reason: Monaco
+  // writes a row's plate as a literal into the stylesheet it generates for a list at
+  // runtime (`listWidget.js`: `.monaco-list<list-idN> … .monaco-list-row.focused
+  // { background-color: … }`), so a row has no painter but this value, and a
+  // stylesheet cannot be pointed at a `var(--…)` there. The card's plate and hairline
+  // are painted by the sheet as tokens; a chosen row is read out of this role here,
+  // pinned by `lib/ayu-palette.test.mjs`.
+  "editorSuggestWidget.selectedBackground": light("--editor-plate-selected"),
   "editorHoverWidget.background": light("--surface"),
   "editorHoverWidget.border": light("--editor-border"),
-  // The completion list's rows, in the app's own selection tones: the list is a
-  // popover of the app, and a row that highlights in a Monaco-only gray is the
-  // widget that reads least like everything else in the window.
-  "list.activeSelectionBackground": light("--bg-selected"),
-  "list.inactiveSelectionBackground": light("--bg-selected"),
+  // The completion list's rows, in the same periwinkle: the list is a popover of the
+  // app, and a row that highlights in a Monaco-only gray is the widget that reads
+  // least like everything else in the window. All four keys are one band on purpose:
+  // `list.focusBackground` is the plate of the row the keys are on while the list
+  // itself has focus, and the two selection keys are a chosen row's plate, so the
+  // highlight does not change colour as focus moves between the editor and the list.
+  "list.activeSelectionBackground": light("--editor-plate-selected"),
+  "list.inactiveSelectionBackground": light("--editor-plate-selected"),
+  "list.focusBackground": light("--editor-plate-selected"),
   "list.hoverBackground": light("--bg-hover"),
   "list.highlightForeground": light("--code-function"),
   "list.foreground": light("--editor-fg"),
