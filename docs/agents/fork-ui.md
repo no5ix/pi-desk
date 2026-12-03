@@ -1341,6 +1341,20 @@ to `.sidebar-project-context-menu--wide`, the panel is `var(--branch-menu-width)
 `min(420px, calc(100vw - 16px))` — the names' width, never the screen's. Placement is asked for
 that widest frame, so the measured width never pushes an edge off the screen.
 
+**The panel opens once, at its final box** (2026-08, by report: "a smaller width panel, then a
+bigger width panel, then it would move slightly down"). Two provisional numbers painted that. The
+width: the list measures itself from its labels, which it can only do once the list has arrived, so
+the panel was born at its `min-width` and widened when the names landed; the phone's chip now hands
+the panel a `minWidth` equal to the width placement was asked for, so the measured
+`--branch-menu-width` grows from the wide frame and never opens a narrow one first. The height: the
+panel is placed for the height its list settles at (`useMenuPlacement`'s cap floor), and the
+measured pass sits the settled box against the chip — a move. The hook now reports which pass it
+was (`settled`), and the phone's panel keeps `data-loading` (hidden) until a settled pass lands;
+`deferLoadingShape` also defers the skeleton's reveal to `MENU_SKELETON_REVEAL_MS_DEFERRED` (500 ms),
+so the fetch that lands in tens of milliseconds shows exactly one rectangle and a fetch that really
+stalls still shows its shape. Focus is owed the first frame the panel is visible, because focusing a
+hidden panel is a no-op.
+
 The composer's **project chip** is a new-session control only: `ChatInput` gates it on
 `showProjectChip`, which `ChatWindow` passes as `!chatOnly && isNew`. A session that has run
 is pinned to its project and the header above names it, so an inert copy under its composer

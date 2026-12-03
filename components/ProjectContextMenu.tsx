@@ -139,6 +139,16 @@ const BRANCH_SKELETON_ROWS = 8;
 /** Exported so a test can assert the reveal is timed in code (a CSS animation a
  *  reduced-motion rule cancels would strand the panel invisible). */
 export const MENU_SKELETON_REVEAL_MS = 120;
+/**
+ * The same reveal, deferred, for a panel whose owner asked for one rectangle
+ * (`deferLoadingShape`): a phone's branch panel is measured for its width only once the list
+ * has arrived, so a shape shown at 120ms is a narrow box the real list widens, and a list
+ * shorter than the shape lifts the panel off the spot it was placed in — the report "it opens
+ * smaller, then bigger, then moves down". The fetch lands in tens of milliseconds, so on a
+ * phone the panel stays hidden through it and paints once, at its settled box. A fetch that
+ * really stalls still gets the shape, just at this later beat.
+ */
+export const MENU_SKELETON_REVEAL_MS_DEFERRED = 500;
 /** Below this many branches, reading the list is faster than typing in a box. */
 const BRANCH_FILTER_THRESHOLD = 6;
 /** One tree level's indent, the same number the rows step in by (the `--branch-depth` the row
@@ -562,6 +572,20 @@ interface ProjectContextMenuProps {
    * says `"above"` and the list stays on the screen. Null lets placement choose (the desktop rule).
    */
   side?: MenuSide | null;
+  /**
+   * The width the panel is born at and never shrinks under. The branch list measures its own width
+   * from its labels, which it can only do once the list has arrived: born pre-fetch, the panel is
+   * its `min-width` (240px) and widens when the list lands — the report "a smaller width panel,
+   * then a bigger one". The phone's owner hands over the width placement was asked for, so the
+   * first frame is the wide panel.
+   */
+  minWidth?: number | null;
+  /**
+   * Keep the panel hidden for the whole branch fetch and reveal the loading shape only on a fetch
+   * that truly stalls (`MENU_SKELETON_REVEAL_MS_DEFERRED`). Used with `minWidth` by a phone's chip:
+   * the shape is a box the list resizes in both directions, so showing it is the two-stage paint.
+   */
+  deferLoadingShape?: boolean;
 }
 
 /** The menu itself; ProjectContextMenu portals it to the document body. */
@@ -578,6 +602,8 @@ export function ProjectContextMenuPanel({
   topBoundary,
   maxWidth = null,
   side = null,
+  minWidth = null,
+  deferLoadingShape = false,
 }: ProjectContextMenuProps) {
   useMenuNavigation(view !== "new-worktree" && !confirmRemove, menuRef, onClose);
   const data = branchMenu?.root === projectRoot ? branchMenu : null;
@@ -599,27 +625,36 @@ export function ProjectContextMenuPanel({
   const position = placed ?? pos;
   const [showLoadingShape, setShowLoadingShape] = useState(false);
   // Hidden only until the shape is shown: the shape is the panel's content on a
-  // slow fetch, and hiding it would make the wait silent.
-  const hiddenPanel = loadingShape && !showLoadingShape;
-  const hiddenPhaseRef = useRef(false);
+  // slow fetch, and hiding it would make the wait silent. A phone's chip (`deferLoadingShape`)
+  // additionally stays hidden until the placement is **settled** — the pass placed from the panel's
+  // measured box. Revealed on the cap-floor pass, the panel paints at the height its list has not
+  // earned and the measured pass then moves it down: "a smaller width panel, then a bigger width
+  // panel, then it would move slightly down".
+  const hiddenPanel = (loadingShape && !showLoadingShape)
+    || (deferLoadingShape && placed !== null && !placed.settled);
+  /** Focus is owed the first time the panel is actually visible: focusing a hidden panel is a no-op. */
+  const focusOnShowRef = useRef(false);
   useEffect(() => {
     if (!loadingShape) {
       setShowLoadingShape(false);
       return;
     }
-    hiddenPhaseRef.current = true;
-    const timer = window.setTimeout(() => setShowLoadingShape(true), MENU_SKELETON_REVEAL_MS);
+    focusOnShowRef.current = true;
+    const timer = window.setTimeout(
+      () => setShowLoadingShape(true),
+      deferLoadingShape ? MENU_SKELETON_REVEAL_MS_DEFERRED : MENU_SKELETON_REVEAL_MS,
+    );
     return () => window.clearTimeout(timer);
-  }, [loadingShape]);
+  }, [loadingShape, deferLoadingShape]);
   useEffect(() => {
-    if (!hiddenPhaseRef.current) return;
-    hiddenPhaseRef.current = false;
+    if (!focusOnShowRef.current || hiddenPanel) return;
+    focusOnShowRef.current = false;
     // Focusing an invisible element is a no-op, so useMenuNavigation's focus on
     // open lands nowhere. Hand focus to the first row as the panel shows.
     const panel = menuRef.current;
     const first = panel?.querySelector<HTMLElement>('button[role="menuitem"]:not(:disabled)');
     (first ?? panel)?.focus({ preventScroll: true });
-  }, [loadingShape, menuRef]);
+  }, [focusOnShowRef, hiddenPanel, loadingShape, menuRef]);
 
   /**
    * Every branch row the project has, built once for the render — the list on screen and the
@@ -1314,6 +1349,7 @@ export function ProjectContextMenuPanel({
           ? `min(${MENU_MAX_HEIGHT_CSS}, ${Math.max(0, Math.floor(placed.maxHeight))}px)`
           : MENU_MAX_HEIGHT_CSS,
         ...(maxWidth ? { maxWidth } : null),
+        ...(minWidth ? { minWidth } : null),
         overflowY: "auto",
       }}
       role="menu"

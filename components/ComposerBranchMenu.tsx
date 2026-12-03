@@ -132,6 +132,12 @@ export function ComposerBranchChip({
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   /** The widest the panel may be: the conversation column's visible box. */
   const [panelWidth, setPanelWidth] = useState<number | null>(null);
+  /**
+   * The width the phone's panel is born at (the width placement was asked for), so the measured
+   * label width can only widen it from there, never open it as a narrower box first. Desktop leaves
+   * it null and the panel keeps its own measured width alone.
+   */
+  const [panelMinWidth, setPanelMinWidth] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<{ top: number; bottom: number; right: number } | null>(null);
 
   const load = useCallback(async () => {
@@ -197,6 +203,7 @@ export function ComposerBranchChip({
       const maxLeft = Math.max(bounds.left, bounds.right - width);
       setPos({ top: placed.top, left: Math.min(Math.max(placed.left, bounds.left), maxLeft) });
       setPanelWidth(isMobile ? null : width);
+      setPanelMinWidth(isMobile ? width : null);
       setAnchor({ top: rect.top, bottom: rect.bottom, right: rect.right });
     }
     setView(next);
@@ -214,6 +221,7 @@ export function ComposerBranchChip({
       left: Math.min(Math.max(at.x, bounds.left), Math.max(bounds.left, bounds.right - width)),
     });
     setPanelWidth(width);
+    setPanelMinWidth(null);
     setAnchor({ top: at.y, bottom: at.y, right: at.x + width });
     setView(next);
     setOpen(true);
@@ -399,7 +407,9 @@ export function ComposerBranchChip({
           projectRevealError={null}
           topBoundary={getTopbarBoundary}
           maxWidth={panelWidth}
+          minWidth={panelMinWidth}
           side={isMobile ? "above" : null}
+          deferLoadingShape={isMobile}
           t={t}
           onShowNewWorktree={() => openWorktreeForm(baseBranch ?? "")}
           onReveal={() => {}}

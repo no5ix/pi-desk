@@ -38,16 +38,24 @@ import {
  *   and its last rows are unreachable — the report "the branch picker should always pop out
  *   upwards". A forced side is kept through every re-place, so the list arriving does not move it.
  *
- * Alongside the position the hook returns `maxHeight`: the room the menu has on the side it
- * sits on, which the owner writes into the panel's `max-height` (the panel's own cap and this,
- * the shorter). A cap the placement does not know about is a panel that runs off the screen.
+ * Alongside the position the hook returns `maxHeight`: the room the menu has on the side it sits
+ * on, which the owner writes into the panel's `max-height` (the panel's own cap and this, the
+ * shorter). A cap the placement does not know about is a panel that runs off the screen.
+ *
+ * It also returns `settled`: whether a placement came from the menu's **measured** box (`true`) or
+ * from the cap floor standing in for a list still in flight (`false`). An owner that wants one
+ * visible rectangle keeps its panel hidden until the placement is settled: a panel revealed on a
+ * cap-floor placement is a panel the measured height then moves — the phone's branch list, "then it
+ * would move slightly down". Every re-run of the placement effect is followed by the
+ * `ResizeObserver`'s own callback, so a settled placement always arrives and a hidden panel cannot
+ * strand itself.
  */
 export function useMenuPlacement(
   anchor: MenuAnchor | null,
   menuRef: RefObject<HTMLElement | null>,
   options: { growing?: boolean; boundary?: (element: HTMLElement) => number; side?: MenuSide } = {},
-): { top: number; left: number; maxHeight: number } | null {
-  const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
+): { top: number; left: number; maxHeight: number; settled: boolean } | null {
+  const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number; settled: boolean } | null>(null);
   const sideRef = useRef<MenuSide | null>(null);
   const firstRef = useRef(true);
 
@@ -72,6 +80,8 @@ export function useMenuPlacement(
       const capFloor = firstRef.current || options.growing
         ? menuExpectedHeight(box.height, MENU_MAX_HEIGHT_PX)
         : 0;
+      // Is this pass placed for a height the content has not earned yet (born, or a list in flight)?
+      const provisional = firstRef.current || options.growing;
       const height = Math.max(rect.height, capFloor);
       const next = placeMenuWithinViewport(
         anchor,
@@ -85,13 +95,17 @@ export function useMenuPlacement(
       const room = menuRoomOnSide(anchor, next.side, box, { topLimit });
       sideRef.current = next.side;
       firstRef.current = false;
+      // `settled`: this placement is the measured box, not the cap floor's guess. The owner that
+      // paints one rectangle stays hidden until a pass reports it.
+      const settled = !provisional;
       setPosition((current) => (
         current
         && current.top === next.top
         && current.left === next.left
         && current.maxHeight === room
+        && current.settled === settled
           ? current
-          : { top: next.top, left: next.left, maxHeight: room }
+          : { top: next.top, left: next.left, maxHeight: room, settled }
       ));
     };
     place();
