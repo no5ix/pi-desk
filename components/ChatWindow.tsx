@@ -734,9 +734,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }, [messages]);
 
   // Fork/navigate stay referentially stable across busy transitions; gating
-  // happens at call time (ref) and visually via the data-session-busy CSS
-  // hook. Toggling these props between undefined and a function would defeat
-  // every MessageView memo twice per agent turn.
+  // happens at call time (ref). Toggling these props between undefined and a
+  // function would defeat every MessageView memo twice per agent turn.
   const sessionBusyRef = useRef(sessionBusy);
   sessionBusyRef.current = sessionBusy;
 
@@ -1624,19 +1623,13 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }, [editingMessage, editComposerSlot]);
 
   const hasStreamingContent = Boolean(streamState.streamingMessage?.content.length);
-  // The newest prompt is editable while its run is still waiting for the model's first token. The
-  // click stops nothing: it opens the row's own composer, prefilled, and the run keeps going —
-  // Stop and Esc stay the reader's own gesture. A rewrite sent while the run is live is refused
-  // back into that box (pi's `navigate_tree` needs an idle server), so the text is never lost.
-  // A run that has produced something (tokens, a tool, a shell, a compaction, a branch summary)
-  // keeps the row disabled with the "press Esc to stop it first" hint: rewriting a prompt whose
-  // answer is already on screen is a branch the reader takes on purpose, not from a stray click.
-  const canEditWaitingPrompt = agentRunning
-    && !bashRunning
-    && !isCompacting
-    && !branchSummaryPending
-    && !hasStreamingContent
-    && agentPhase?.kind === "waiting_model";
+  // "Edit from here" is offered on every prompt, at every moment — while the run is waiting for
+  // the model, while it streams, inside a shell command, on the newest prompt and on the oldest
+  // one. The click is a pure editing gesture that stops nothing: it opens that row's own composer,
+  // prefilled, and the run keeps going; Stop and Esc stay the reader's own gesture. Nothing is
+  // taken hostage by the timing — a rewrite sent before the run is idle is refused back into that
+  // box (pi's `navigate_tree` needs an idle session, hooks/useAgentSession.ts handleSend's running
+  // guard), and the row's tip names when the words can land.
   const messageCwd = chatOnly ? chatFolderCwd : session?.cwd ?? newSessionCwd ?? undefined;
   // Keys that do not change when a sent or streamed message gets its entry id
   // on the post-run reload; keying by the id remounted the sent bubble.
@@ -1983,7 +1976,6 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   return (
     <div
       className="chat-window chat-content relative flex h-full min-w-0 flex-col overflow-hidden"
-      data-session-busy={sessionBusy ? "true" : undefined}
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
@@ -2162,9 +2154,6 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
 
               const renderMessage = (idx: number, options: { attachRef?: boolean; keyPrefix?: string; branchRow?: boolean; messageOverride?: AgentMessage; showTimestamp?: boolean; writtenFiles?: WrittenFile[]; recoverTruncation?: boolean } = {}): ReactNode => {
                 const msg = options.messageOverride ?? messages[idx];
-                // Only the newest prompt — the one this run was asked with — is editable mid-run.
-                // An older row mid-run is a real branch in a conversation the model is inside of.
-                const canEditThisRunningPrompt = canEditWaitingPrompt && idx === lastUserIdx;
                 // C1: a side chat's hidden boundary message is drawn as the line where it starts.
                 if (msg.role === "custom" && msg.customType === SIDE_BOUNDARY_MESSAGE_TYPE) return <SideChatDivider key="side-chat-divider" />;
                 const isVisible = isMessageGroupAnchor(msg) || msg.role === "assistant";
@@ -2214,8 +2203,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                     onEditContent={handleEditContent}
                     // The editing row's box is the composer's second home.
                     onEditSlot={handleEditComposerSlot}
-                    editDisabled={sessionBusy && !canEditThisRunningPrompt}
-                    editDuringRun={canEditThisRunningPrompt}
+                    // The row's rewrite is offered on every prompt, running session included; the
+                    // flag only words the tip for the live run (components/MessageView.tsx).
+                    editDuringRun={sessionBusy}
                     onCancelEdit={cancelEdit}
                     isEditing={editEntryId === entryIds[idx]}
                     showTimestamp={showTimestamp}

@@ -1904,7 +1904,6 @@ export const zhTWLocale: LocalePlugin = {
     "i18n.copyMessage": "複製訊息",
     "i18n.editFromHere": "從此處編輯",
     "i18n.editFromHereTitle": "從此處編輯，並在這個工作階段中建立分支",
-    "i18n.editFromHereBusyTitle": "工作階段執行中不可用 — 請先按 Esc 停止",
     "i18n.branchInNewChat": "在新對話中分支",
     "i18n.branchInNewChatTitle": "在新對話中分支 — 建立新工作階段，從這則回覆繼續",
     "i18n.estimatedTokens": "串流輸出期間的估算 Token 數",

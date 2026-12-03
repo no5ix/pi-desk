@@ -109,8 +109,10 @@ test("Stop stops the turn when there is one, and the runs when the session is id
   // A running turn's Stop already cascades to the children it waits on
   // (lib/subagent-runtime.ts aborts the wait with the parent's signal); only an idle
   // session needs the per-run route the Agents panel uses.
-  assert.match(chatInput, /const showStop = \(isStreaming \|\| Boolean\(subagentsRunning\) \|\| backgroundTasksRunning > 0\) && !canQueueStreamingMessage;/,
-    "a draft in the card keeps the arrow (queue into a run, send into an idle session)");
+  assert.match(chatInput, /const canQueueIntoRun = Boolean\(onSteer \|\| onFollowUp\);/,
+    "queueing needs a queue: only a card handed a steer or follow-up handler can write into the run");
+  assert.match(chatInput, /const showStop = \(isStreaming \|\| Boolean\(subagentsRunning\) \|\| backgroundTasksRunning > 0\)\n\s*&& !\(canQueueStreamingMessage && canQueueIntoRun\);/,
+    "a draft keeps the arrow in a card that can queue; a card that cannot (the prompt row's rewrite, a dock during a shell command) keeps the Stop the run needs");
   // The order is the meaning: a running turn owns the disc, its Stop cascades to the runs it
   // waits on; a session idle with subagent runs stops those; a session idle with background
   // shell tasks stops the tasks, which is the only work the composer can act on then.

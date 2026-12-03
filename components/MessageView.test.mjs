@@ -44,6 +44,24 @@ test("image user messages hide SDK resize hints without mutating history", () =>
   assert.match(renderMessage({ ...message, content: [{ type: "text", text: note }] }), /Multiply coordinates/);
 });
 
+test("a running session never disables a prompt's \"Edit from here\"", () => {
+  // The ask is the moment: the prompt is sent, the run is going, and rewriting that prompt is the
+  // one thing the reader wants. The click opens the row's own composer and leaves the run alone, so
+  // the control is a control — and its tip says when the rewrite can land (pi's `navigate_tree`
+  // needs an idle session, so a send made mid-run is refused back into the row's box).
+  const message = { role: "user", content: [{ type: "text", text: "don't test, just commit and push" }], timestamp: 1 };
+  const props = { entryId: "e1", onEditContent() {} };
+  const running = renderMessage(message, { ...props, editDuringRun: true });
+  assert.match(running, /Edit from here/, "the row carries the action");
+  assert.match(running,
+    /title="Edit from here — the run keeps going; the rewrite branches from this prompt when the run ends"/,
+    "and names when the rewrite can land");
+  assert.doesNotMatch(running, /<button[^>]*\bdisabled\b/, "no row action is disabled by a running session");
+  assert.match(renderMessage(message, { ...props, editDuringRun: false }),
+    /title="Edit from here — branches within this session"/,
+    "the idle session's tip stays the plain branch sentence on the same button");
+});
+
 test("updates a reused message when its written files change", () => {
   const props = { message: { role: "assistant", content: [] } };
   assert.equal(MessageView.compare(props, props), true);

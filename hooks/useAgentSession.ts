@@ -1707,11 +1707,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // The prompt's row opens its own composer, so the conversation's composer is never touched
     // and never has to be "restorable": a draft in the bottom box is no reason to refuse an
     // edit. The row's box prefills itself from this message (components/ChatWindow.tsx).
-    // The click is a pure editing gesture and never stops anything. The chat offers it during a run
-    // on the newest prompt only, while that run is still waiting for the model's first token
-    // (components/ChatWindow.tsx `canEditWaitingPrompt`): the run keeps running, and pi's
-    // `navigate_tree` needs an idle server, so a send made while the run is live is refused and the
-    // rewritten text lands back in the row's box (handleSend's running guard).
+    // The click is a pure editing gesture and never stops anything, on any prompt and at any
+    // moment: the chat offers "Edit from here" while a run is waiting for the model, streaming, in
+    // a shell command, on the newest prompt and on an older one (components/ChatWindow.tsx). The
+    // run keeps running, and pi's `navigate_tree` needs an idle session, so a send made while the
+    // run is live is refused and the rewritten text lands back in the row's box (handleSend's
+    // running guard) — the run never decides whether the rewrite can be written.
     setEdit(entryId);
   }, [session?.id, setEdit]);
 

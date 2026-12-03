@@ -401,13 +401,10 @@ interface Props {
   /** This message's branch request is in flight; the button shows "Creating…". */
   forking?: boolean;
   onEditContent?: (message: UserMessage, entryId: string) => void;
-  /** Shared with MessageView so the disabled reason can travel with the button. */
-  editDisabled?: boolean;
   /**
-   * This row offers "Edit from here" during a run: the newest prompt, its run still waiting for
-   * the model's first token (components/ChatWindow.tsx `canEditWaitingPrompt`). The click stops
-   * nothing — it opens the row's composer and the run keeps going — so the tip says when the
-   * rewrite can land, instead of the busy refusal `editDisabled` explains.
+   * This row offers "Edit from here" while the session is busy. The button is never disabled —
+   * the click stops nothing, it opens the row's own composer and the run keeps going — so the tip
+   * says when the rewrite can land (the send branches when the run ends).
    */
   editDuringRun?: boolean;
   onCancelEdit?: () => void;
@@ -517,7 +514,7 @@ function haveSameRelevantToolResults(
   return true;
 }
 
-export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, cwd, onOpenFile, onOpenFileDiff, onOpenSession, entryId, searchBlock, onBranchInNewChat, forking, onEditContent, editDisabled, editDuringRun, onCancelEdit, isEditing, onEditSlot, showTimestamp, prevTimestamp, sessionId, writtenFiles, onCompact, isCompacting, compactError, onOpenModelSettings, turnDurationMs, expandLatestThinking, onContentToggle }: Props) {
+export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, cwd, onOpenFile, onOpenFileDiff, onOpenSession, entryId, searchBlock, onBranchInNewChat, forking, onEditContent, editDuringRun, onCancelEdit, isEditing, onEditSlot, showTimestamp, prevTimestamp, sessionId, writtenFiles, onCompact, isCompacting, compactError, onOpenModelSettings, turnDurationMs, expandLatestThinking, onContentToggle }: Props) {
   // The row's own entry id rides with the control, so the viewport knows which row is
   // about to grow. The prop from ChatWindow stays a stable reference, which the memo
   // comparator below relies on.
@@ -526,7 +523,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     [onContentToggle, entryId],
   );
   if (message.role === "user") {
-    return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onEditContent={onEditContent} editDisabled={editDisabled} editDuringRun={editDuringRun} onCancelEdit={onCancelEdit} isEditing={isEditing} onEditSlot={onEditSlot} onContentToggle={notifyContentToggle} />;
+    return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onEditContent={onEditContent} editDuringRun={editDuringRun} onCancelEdit={onCancelEdit} isEditing={isEditing} onEditSlot={onEditSlot} onContentToggle={notifyContentToggle} />;
   }
   if (message.role === "assistant") {
     return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} cwd={cwd} onOpenFile={onOpenFile} onOpenFileDiff={onOpenFileDiff} onOpenSession={onOpenSession} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} onBranchInNewChat={onBranchInNewChat} forking={forking} writtenFiles={writtenFiles} onCompact={onCompact} isCompacting={isCompacting} compactError={compactError} onOpenModelSettings={onOpenModelSettings} turnDurationMs={turnDurationMs} expandLatestThinking={expandLatestThinking} />;
@@ -569,10 +566,8 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     && prev.onBranchInNewChat === next.onBranchInNewChat
     && prev.forking === next.forking
     && prev.onEditContent === next.onEditContent
-    // The row's edit affordance moves with the run: the newest prompt becomes editable when its
-    // run reaches `waiting_model`, and every row goes back to disabled when the answer lands.
-    // Left out of this comparator, the button keeps the title and the state of the previous run.
-    && prev.editDisabled === next.editDisabled
+    // The row's edit tip moves with the run: the same button, worded for a live run and for an
+    // idle session. Left out of this comparator, it keeps the title of the previous run.
     && prev.editDuringRun === next.editDuringRun
     && prev.onCancelEdit === next.onCancelEdit
     && prev.isEditing === next.isEditing
@@ -589,14 +584,13 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     && prev.onContentToggle === next.onContentToggle;
 });
 
-function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, editDisabled, editDuringRun, onCancelEdit, isEditing, onEditSlot, onContentToggle }: {
+function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, editDuringRun, onCancelEdit, isEditing, onEditSlot, onContentToggle }: {
   message: UserMessage;
   cwd?: string;
   onOpenFile?: (filePath: string, page?: number) => void;
   entryId?: string;
   onEditContent?: (message: UserMessage, entryId: string) => void;
-  editDisabled?: boolean;
-  /** This row is editable during a run that has not been answered, so the tip says when the rewrite lands. */
+  /** This row offers its rewrite during a run, so the tip says when the rewrite lands. */
   editDuringRun?: boolean;
   onCancelEdit?: () => void;
   isEditing?: boolean;
@@ -676,14 +670,14 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
     </div>
   );
   const canEdit = !!entryId && !!onEditContent;
-  const editBlocked = canEdit && editDisabled;
-  // The row editable during an unanswered run: the click opens the rewrite and the run keeps
-  // going, so the tip names when the send can branch (hooks/useAgentSession.ts `handleEditContent`).
-  const editTitle = editBlocked
-    ? t("i18n.editFromHereBusyTitle")
-    : editDuringRun
-      ? t("i18n.editFromHereRunningTitle")
-      : t("i18n.editFromHereTitle");
+  // "Edit from here" is available on every prompt, at every moment: the click opens the row's own
+  // composer and the run keeps going (hooks/useAgentSession.ts `handleEditContent`), so the button
+  // is never disabled — a run is no reason to refuse an editing gesture. While the session is busy
+  // the tip says when the rewrite can land: pi's `navigate_tree` needs an idle session, so a send
+  // made mid-run is refused back into the row's box (handleSend's running guard).
+  const editTitle = editDuringRun
+    ? t("i18n.editFromHereRunningTitle")
+    : t("i18n.editFromHereTitle");
   const canCancelEdit = !!isEditing && !!onCancelEdit;
 
   const copyContent = () => {
@@ -853,8 +847,6 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
               {canEdit && !canCancelEdit && (
                 <button
                   onClick={() => onEditContent!(editTarget, entryId!)}
-                  disabled={editBlocked}
-                  aria-disabled={editBlocked || undefined}
                   title={editTitle}
                   style={{
                     display: "flex", alignItems: "center", gap: 4,
@@ -862,7 +854,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
                     background: "none", border: "none",
                     borderRadius: "var(--radius-sm)",
                     color: "var(--text-dim)",
-                    cursor: editBlocked ? "not-allowed" : "pointer",
+                    cursor: "pointer",
                     fontSize: "var(--fs-micro)", fontWeight: "var(--fw-regular)",
                     whiteSpace: "nowrap",
                     transition: "color var(--dur-fast) var(--ease-native)",

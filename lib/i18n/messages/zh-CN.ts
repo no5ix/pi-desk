@@ -1904,7 +1904,6 @@ export const zhCNLocale: LocalePlugin = {
     "i18n.copyMessage": "复制消息",
     "i18n.editFromHere": "从此处编辑",
     "i18n.editFromHereTitle": "从此处编辑，此会话内创建分支",
-    "i18n.editFromHereBusyTitle": "会话运行中不可用 — 请先按 Esc 停止",
     "i18n.branchInNewChat": "在新会话中分支",
     "i18n.branchInNewChatTitle": "在新会话中分支 — 新建一个会话，从这条回复继续",
     "i18n.estimatedTokens": "流式输出期间的估算 Token 数",

@@ -1904,7 +1904,6 @@ export const enLocale: LocalePlugin = {
     "i18n.copyMessage": "Copy message",
     "i18n.editFromHere": "Edit from here",
     "i18n.editFromHereTitle": "Edit from here — branches within this session",
-    "i18n.editFromHereBusyTitle": "Unavailable while this session is running — press Esc to stop it first",
     "i18n.branchInNewChat": "Branch in new chat",
     "i18n.branchInNewChatTitle": "Branch in new chat — a new session that continues from this reply",
     "i18n.estimatedTokens": "Estimated token count while streaming",
