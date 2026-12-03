@@ -14191,6 +14191,12 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   width: var(--panel-header-control-h);
   height: var(--panel-header-control-h);
   padding: 0;
+  /* Upstream's button is a text button (`inline-flex`, `align-items: center`, `padding:
+     0 8px`) whose label sits at the row's start. Once the padding is gone and the box is
+     the square --panel-header-control-h, that main-axis start leaves the 14px glyph glued
+     to the left edge of the plate: the reconnect/restart icons read off-centre. Center the
+     main axis so the icon sits in the middle of the square. */
+  justify-content: center;
 }
 .terminal-panel-header button:hover {
   /* A hover state is a layer, not a window: the tint over an opaque base (see
