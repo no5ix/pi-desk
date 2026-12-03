@@ -53,6 +53,7 @@ import { getDesktopPlatform, type DesktopPlatform } from "@/lib/desktop-window";
 import { useWindowDrag } from "./desktop";
 import { ChatConfirmDialog } from "./ChatConfirmDialog";
 import { SessionSearch } from "./SessionSearch";
+import { SidebarUnreadChip } from "./SidebarUnreadChip";
 import { ProjectViewMenu, type ProjectViewMode } from "./ProjectViewMenu";
 import { applySidebarFold, useProjectFold } from "@/lib/sidebar-fold-motion";
 import { ChatsSectionMenu } from "./ChatsSectionMenu";
@@ -947,6 +948,23 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     });
   }, [selectedSessionId]);
 
+  // A chip's click clears the unread marks behind its count — a project's, the
+  // Chats section's, the Archive's. Reading a list of finished background runs
+  // one conversation at a time was the only way to empty it. The set is returned
+  // untouched when nothing matches, so the persist effect does not fire on a
+  // no-op click.
+  const markUnreadRead = useCallback((ids: ReadonlySet<string>) => {
+    setUnreadSessionIds((prev) => {
+      let next: Set<string> | null = null;
+      for (const id of ids) {
+        if (!prev.has(id)) continue;
+        next ??= new Set(prev);
+        next.delete(id);
+      }
+      return next ?? prev;
+    });
+  }, []);
+
   useEffect(() => {
     fetch("/api/home").then((r) => r.json()).then((d: { home?: string }) => {
       if (d.home) setHomeDir(d.home);
@@ -1432,6 +1450,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const projectDisplayNames = getProjectDisplayNames(activeProjectRoots);
   // A search looks inside the archive too, and unfolds it to show the matches.
   const archivedProjects = allProjects.filter((group) => archivedProjectRoots.has(group.projectRoot));
+  // The Archive header counts every archived project's unread sessions, so its
+  // chip's click clears exactly that set.
+  const archivedUnreadIds = new Set<string>();
+  for (const group of archivedProjects) {
+    for (const id of group.unreadIds) archivedUnreadIds.add(id);
+  }
   const archivedDisplayNames = getProjectDisplayNames(archivedProjects.map((group) => group.projectRoot));
   const archiveShown = archiveExpanded || Boolean(trimmedSessionQuery);
   // The fold every consumer reads, derived from the roots the reader unfolded: a root
@@ -1502,6 +1526,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const chatUnreadCount = chatFamilies.filter((family) => (
     familyHasUnreadSession(family, unreadSessionIds)
   )).length;
+  // The count walks families; the click clears ids, so collect the same
+  // membership: a family's root and its side runs.
+  const chatUnreadIds = new Set<string>();
+  for (const family of chatFamilies) {
+    if (unreadSessionIds.has(family.root.id)) chatUnreadIds.add(family.root.id);
+    for (const session of family.subagents) {
+      if (unreadSessionIds.has(session.id)) chatUnreadIds.add(session.id);
+    }
+  }
   const setChatsFolded = (folded: boolean) => {
     writeChatsCollapsed(folded);
     if (folded) setChatSessionPages(0);
@@ -1685,19 +1718,22 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             <span className="sidebar-project-tree-count" title={t("sidebar.sessionCount", { count: groupTree.length })}>
               ({groupTree.length})
             </span>
-            <span className="sidebar-project-tree-meta">
-              {runningCount > 0 && (
-                <span className="sidebar-project-tree-chip is-running" title={t("sidebar.runningCount", { count: runningCount })}>
-                  {runningCount}
-                </span>
-              )}
-              {unreadCount > 0 && (
-                <span className="sidebar-project-tree-chip is-unread" title={t("sidebar.unreadCount", { count: unreadCount })}>
-                  {unreadCount}
-                </span>
-              )}
-            </span>
           </button>
+          {/* The chips sit beside the fold button, never inside it: a button cannot
+              nest in a button, and the unread number is a control of its own — it
+              marks this project's unread conversations read. */}
+          <span className="sidebar-project-tree-meta">
+            {runningCount > 0 && (
+              <span className="sidebar-project-tree-chip is-running" title={t("sidebar.runningCount", { count: runningCount })}>
+                {runningCount}
+              </span>
+            )}
+            <SidebarUnreadChip
+              count={unreadCount}
+              label={t("sidebar.markAllRead", { count: unreadCount })}
+              onMarkRead={() => markUnreadRead(group.unreadIds)}
+            />
+          </span>
           {/* A pinned project is marked by its own folder icon turning orange — no glyph
               to click, no extra column to fit: the row is dense and its trailing edge is
               the hover-only "＋"/"…". Unpinning lives in the "…" menu. */}
@@ -2144,19 +2180,20 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 ({chatFamilies.length})
               </span>
             )}
-            <span className="sidebar-project-tree-meta">
-              {chatRunningCount > 0 && (
-                <span className="sidebar-project-tree-chip is-running" title={t("sidebar.runningCount", { count: chatRunningCount })}>
-                  {chatRunningCount}
-                </span>
-              )}
-              {chatUnreadCount > 0 && (
-                <span className="sidebar-project-tree-chip is-unread" title={t("sidebar.unreadCount", { count: chatUnreadCount })}>
-                  {chatUnreadCount}
-                </span>
-              )}
-            </span>
           </button>
+          {/* Beside the section's fold button, so the unread number is clickable. */}
+          <span className="sidebar-project-tree-meta">
+            {chatRunningCount > 0 && (
+              <span className="sidebar-project-tree-chip is-running" title={t("sidebar.runningCount", { count: chatRunningCount })}>
+                {chatRunningCount}
+              </span>
+            )}
+            <SidebarUnreadChip
+              count={chatUnreadCount}
+              label={t("sidebar.markAllRead", { count: chatUnreadCount })}
+              onMarkRead={() => markUnreadRead(chatUnreadIds)}
+            />
+          </span>
           <div className="sidebar-project-tree-tools">
             <button
               ref={chatsMenuButtonRef}
@@ -2326,7 +2363,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             count={archivedProjects.length}
             expanded={archiveShown}
             runningCount={archivedProjects.reduce((sum, group) => sum + group.runningIds.size, 0)}
-            unreadCount={archivedProjects.reduce((sum, group) => sum + group.unreadIds.size, 0)}
+            unreadCount={archivedUnreadIds.size}
+            onMarkUnreadRead={() => markUnreadRead(archivedUnreadIds)}
             onToggle={() => setArchiveExpanded(!archiveExpanded)}
             t={t}
           >

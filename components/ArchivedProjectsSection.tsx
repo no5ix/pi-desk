@@ -6,6 +6,7 @@
 // SessionSidebar (upstream-owned), which passes them in as children.
 
 import type { ReactNode } from "react";
+import { SidebarUnreadChip } from "./SidebarUnreadChip";
 import type { TranslationParams } from "@/lib/i18n/types";
 
 interface Props {
@@ -14,11 +15,13 @@ interface Props {
   runningCount: number;
   unreadCount: number;
   onToggle: () => void;
+  /** Clears every unread mark inside the archive — the set `unreadCount` counted. */
+  onMarkUnreadRead: () => void;
   t: (key: string, params?: TranslationParams) => string;
   children: ReactNode;
 }
 
-export function ArchivedProjectsSection({ count, expanded, runningCount, unreadCount, onToggle, t, children }: Props) {
+export function ArchivedProjectsSection({ count, expanded, runningCount, unreadCount, onToggle, onMarkUnreadRead, t, children }: Props) {
   return (
     <div className="sidebar-archive-section">
       <div className="sidebar-project-tree-header sidebar-chats-header sidebar-archive-header">
@@ -32,23 +35,25 @@ export function ArchivedProjectsSection({ count, expanded, runningCount, unreadC
         >
           <span className="sidebar-project-tree-title">{t("sidebar.archive")}</span>
           <span className="sidebar-project-tree-count">({count})</span>
-          {/* Folded, the header is the only place a running or unread session
-              inside the archive can still be seen. */}
-          {!expanded && (
-            <span className="sidebar-project-tree-meta">
-              {runningCount > 0 && (
-                <span className="sidebar-project-tree-chip is-running" title={t("sidebar.runningCount", { count: runningCount })}>
-                  {runningCount}
-                </span>
-              )}
-              {unreadCount > 0 && (
-                <span className="sidebar-project-tree-chip is-unread" title={t("sidebar.unreadCount", { count: unreadCount })}>
-                  {unreadCount}
-                </span>
-              )}
-            </span>
-          )}
         </button>
+        {/* Folded, the header is the only place a running or unread session
+            inside the archive can still be seen. The chips sit beside the fold
+            button, never inside it: the unread number is a control of its own
+            and a button cannot nest in a button. */}
+        {!expanded && (
+          <span className="sidebar-project-tree-meta">
+            {runningCount > 0 && (
+              <span className="sidebar-project-tree-chip is-running" title={t("sidebar.runningCount", { count: runningCount })}>
+                {runningCount}
+              </span>
+            )}
+            <SidebarUnreadChip
+              count={unreadCount}
+              label={t("sidebar.markAllRead", { count: unreadCount })}
+              onMarkRead={onMarkUnreadRead}
+            />
+          </span>
+        )}
       </div>
       {expanded && <div className="sidebar-archive-projects">{children}</div>}
     </div>
