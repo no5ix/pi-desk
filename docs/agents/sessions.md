@@ -277,8 +277,12 @@ Archived predicate (`isFamilyArchived()`, `lib/session-tree.ts`):
   and stay changeable. `components/SessionSidebar.project-row.test.mjs`.
 - **A project header carries its numbers in both fold states** (`renderProjectGroup` in
   `components/SessionSidebar.tsx`): the `(<session count>)` and the running / unread chips are
-  unconditional, so an open project states what it holds (the running and unread totals are not
-  something the visible rows add up to) and a folded one keeps them as its only signal. The Chats
+  unconditional, so an open project states what it holds and a folded one keeps them as its only
+  signal. Each chip counts **rows of this group**, answered by the same preview predicates that
+  lead the list — the group's unarchived root nodes through `treeHasRunningSession` /
+  `treeHasUnreadSession`, unread minus live work. A nested run is reachable only through its
+  parent's row and an archived session has no row of its own, so counting the group's raw session
+  ids put a `1` unread on a project whose list showed no unread row at all. The Chats
   header is the same, and so is its count. `components/SessionSidebar.test.mjs`.
 - **An open project leads with its pins, then every unread result, then every running family**
   (`previewOrder` / `previewTier` / `previewRowIsAlwaysVisible` in `lib/chat-groups.ts`,
@@ -289,8 +293,13 @@ Archived predicate (`isFamilyArchived()`, `lib/session-tree.ts`):
   it has no result to read yet. The preview window is
   `max(MAX_VISIBLE_PROJECT_SESSIONS * (pages + 1), rows of tiers 0-2)` and the same tier rule
   answers both questions, so "Show 5 more" can never bury a pin, an unread answer or live work,
-  and the five-row page size is unchanged. The chats list follows the same order and the same
-  floor: `orderChatFamilies(allChatFamilies, { pinnedIds, unreadIds, runningIds })` with
+  and the five-row page size is unchanged. The row the window must show because it is open (the
+  selected session's family) joins it through `appendRescuedRow`, which gives up a row of recency
+  and never a tier 0-2 row — when tiers 0-2 fill the window, the window grows by one. Dropping
+  the window's last row, the shape before, removed the unread row from under the pins in exactly
+  that case: the header kept counting it while the list showed no row for it (measured on the
+  phone's five-row window). The chats list follows the same order, the same floor and the same
+  rescue: `orderChatFamilies(allChatFamilies, { pinnedIds, unreadIds, runningIds })` with
   `chatFamilyPredicates` for the window.
 - A **fork** is marked at the row's end, immediately before the subagent count, not
   before the title: the row's leading glyph stays the plain chat bubble (a fork is a
