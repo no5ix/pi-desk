@@ -3386,13 +3386,23 @@ html.dark .sidebar-view-switcher-thumb {
   color: inherit;
 }
 
+/* The session count is the row's first thing to give way. The row is narrow and hovering it
+   spends 52px on the "＋"/"…" plate (below), so at a thin sidebar the deficit had nowhere to go
+   but the project name: "pi-d…" collapsed to nothing under the pointer — the row changed shape
+   as you hovered it. `flex-shrink: 100` (against the name's 1) makes the count absorb the
+   deficit first and `min-width: 0` + `overflow: hidden` + `white-space: nowrap` let it vanish
+   completely, so a tight row drops the "(256)" and keeps the name readable. The coloured
+   running/unread chips stay — they are the news a folded project cannot show any other way. */
 .sidebar-project-tree-count {
-  flex: 0 0 auto;
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
   margin-left: -2px;
   color: var(--text-dim);
   font-size: var(--fs-small);
   font-weight: var(--fw-regular);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .sidebar-project-tree-row-actions {
