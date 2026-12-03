@@ -140,15 +140,113 @@ test("clearing after an eviction still reports the gap: `evicted` is a fact abou
 
 test("the byte window trims on a payload-real estimate, not on the frame count alone", () => {
   // `estimateFrameBytes` walks the payload (allocation-free, no JSON.stringify per frame). A
-  // multi-megabyte tool payload must move `bytes` by roughly its serialized size, or the byte
-  // cap silently stops bounding anything and one tool result holds the replay window open.
-  const log = new RuntimeEventLog("rt-1", 10_000, 1_000_000);
-  log.publish("session-a", "session_event", { text: "x".repeat(600_000) });
+  // multi-megabyte tool payload must move `bytes` by roughly its serialized size, or the byte cap
+  // silently stops bounding anything and one tool result holds the replay window open.
+  //
+  // The payloads are 300 000 characters of ASCII. The byte measure charges a string over its
+  // sampling window at the two-byte representation the heap uses, so each frame is measured at
+  // about 600 KB: under the 1 MB per-frame ceiling (so it is retained), and two of them over the
+  // 1 MB window budget (so the oldest goes).
+  const log = new RuntimeEventLog("rt-1", 10_000, 1_000_000, 1_000_000);
+  log.publish("session-a", "session_event", { text: "x".repeat(300_000) });
   const afterBig = log.window;
   assert.ok(afterBig.bytes >= 500_000, `the window counts the payload: ${String(afterBig.bytes)} bytes`);
-  assert.ok(afterBig.bytes <= 1_200_000, "the estimate tracks the serialized size, it does not wildly overshoot");
+  assert.ok(afterBig.bytes <= 800_000, `the estimate tracks the payload, it does not wildly overshoot: ${String(afterBig.bytes)}`);
 
-  log.publish("session-a", "session_event", { text: "y".repeat(600_000) });
-  assert.ok(log.window.bytes <= 1_000_000 + 200_000, "crossing the cap trims the oldest frames off the window");
+  log.publish("session-a", "session_event", { text: "y".repeat(300_000) });
+  assert.ok(log.window.bytes <= 1_000_000, `crossing the cap trims the oldest frames off the window: ${String(log.window.bytes)}`);
+  assert.equal(log.window.events, 1, "the newest frame is the one kept");
   assert.equal(log.counters.dropped, 1, "the trim is counted as an eviction: the gap notice is honest");
 });
+
+test("one event larger than the whole window cannot become the window", () => {
+  // The shape the 4 GB runtime was built by: the trim loop stopped at the last frame, so a single
+  // huge event was "the replay window", and the byte measure under-counted it. The per-event ceiling
+  // is the bound that does not depend on the window's size: past it, the event is delivered to every
+  // connected subscriber and then dropped from retention.
+  const log = new RuntimeEventLog("rt-1", 4_000, 24 * 1024 * 1024, 1_000_000);
+  const frames = [];
+  const release = log.subscribe((frame) => frames.push(frame));
+  for (let i = 1; i <= 3; i += 1) log.publish("session-a", "session_event", { text: "x".repeat(900_000) });
+
+  assert.equal(log.window.events, 0, "every oversized frame left the window; the window is allowed to be empty");
+  assert.equal(log.window.bytes, 0, "the retained bytes stayed at zero, which is the bound holding");
+  assert.equal(log.counters.unretained, 3, "the ceiling's drops are counted, and counted separately from evictions");
+  assert.ok(log.counters.unretainedBytes > 3 * 1_000_000, "the report says what the ceiling kept out of the process");
+  assert.equal(log.counters.published, 3, "nothing about the log's own numbering changed: they were published");
+  assert.equal(frames.length, 3, "a connected subscriber is not starved: delivery and retention are separate decisions");
+  release();
+  log.publish("session-a", "session_event", { text: "after" });
+  assert.equal(frames.length, 3, "the release really released");
+});
+
+test("an event the ceiling dropped is a gap, not a quiet hole in the timeline", () => {
+  const log = new RuntimeEventLog("rt-1", 4_000, 24 * 1024 * 1024, 1_000_000);
+  const first = log.publish("session-a", "session_event", { text: "small" });
+  const huge = log.publish("session-a", "session_event", { text: "x".repeat(2_000_000) });
+  const tail = log.publish("session-a", "session_event", { text: "tail" });
+
+  // A client sitting on the small frame is missing the huge event, and the window does not hold it.
+  // The answer is a gap frame that names the sequence the client cannot be caught up to, never the
+  // tail as if it followed. This is the case a count-only design answers with "nothing happened":
+  // the window's front is at the client's own sequence, so the front says nothing.
+  const replayed = log.replay(first.seq);
+  assert.equal(replayed[0].type, "replay_gap", "the unretained event is named as a gap");
+  assert.ok(log.hasGap(first.seq), "the gap test sees an unretained event behind the window's front");
+  assert.equal(log.hasGap(huge.seq), false, "a client at the dropped event's own sequence is not behind it");
+  assert.deepEqual(replayed.map((frame) => frame.seq), [0, tail.seq]);
+  assert.equal(replayed[0].payload.from, huge.seq, "the gap begins at the sequence the client is missing");
+  assert.equal(replayed[0].payload.to, huge.seq, "and ends at it: one event, never retained");
+  assert.equal(replayed[0].payload.unretained, 1);
+  assert.deepEqual(replayed.slice(1).map((frame) => frame.seq), [tail.seq], "what it can be given is the tail");
+});
+
+test("the front gap and the ceiling gap are counted together, and the client is told both", () => {
+  const log = new RuntimeEventLog("rt-1", 2, 24 * 1024 * 1024, 1_000_000);
+  for (let i = 1; i <= 4; i += 1) log.publish("session-a", "session_event", { i });
+  const huge = log.publish("session-a", "session_event", { text: "x".repeat(2_000_000) });
+  const tail = log.publish("session-a", "session_event", { i: 6 });
+
+  const replayed = log.replay(1);
+  assert.equal(replayed[0].type, "replay_gap");
+  // `evicted` is the fact the log admits to a reconnecting client - events are missing from me,
+  // whatever took them - so the ceiling's drop is inside it. `unretained` is the subset the ceiling
+  // made, which is what tells a reader that the window's limits are not what dropped the history.
+  assert.equal(replayed[0].payload.evicted, 4, "three trimmed by the count bound, one rejected by the ceiling");
+  assert.equal(replayed[0].payload.unretained, 1, "the ceiling's share, named");
+  assert.ok(log.hasGap(1));
+  assert.deepEqual(replayed.map((frame) => frame.seq), [3, 4, tail.seq]);
+  assert.equal(huge.seq, 5, "the unretained sequence is the one between the frames the client is given");
+});
+
+test("the count bound is exact, and the window's front is where the gap begins", () => {
+  const log = new RuntimeEventLog("rt-1", 3, 24 * 1024 * 1024);
+  const published = [];
+  for (let i = 1; i <= 10; i += 1) published.push(log.publish("session-a", "session_event", { i }));
+  const window = log.window;
+  assert.equal(window.events, 3, "the count bound is exact");
+  assert.equal(window.oldestSeq, published[published.length - 3].seq, "the front is the oldest frame kept");
+  // A client sitting on the frame just before the front is caught up: it is handed 8, 9, 10 and
+  // nothing between its cursor and the front is missing. One further back is not.
+  assert.equal(log.hasGap(published[published.length - 4].seq), false, "one behind the front is complete");
+  assert.equal(log.hasGap(published[published.length - 5].seq), true, "two behind the front is a hole");
+  assert.equal(log.counters.dropped, 7, "the trim count is the truth about the window");
+  assert.deepEqual(log.replay(published[published.length - 4].seq).map((frame) => frame.seq), [8, 9, 10]);
+  assert.equal(log.replay(published[published.length - 5].seq)[0].type, "replay_gap");
+});
+
+test("the retained window never exceeds its byte budget, including its last frame", () => {
+  // The old loop kept at least one frame, so the budget was a suggestion the moment a frame
+  // exceeded it: a 24 MB window holding one 40 MB event is a budget that does not exist.
+  const log = new RuntimeEventLog("rt-1", 4_000, 1_000_000, 1_000_000);
+  for (const size of [100, 400, 4_000, 20_000]) {
+    log.publish("session-a", "session_event", { text: "x".repeat(size) });
+    assert.ok(log.window.bytes <= 1_000_000, `after a ${size}-character frame: ${String(log.window.bytes)} bytes`);
+  }
+  // A frame over the ceiling is not retained at all, so the budget cannot be crossed by one event.
+  log.publish("session-a", "session_event", { text: "x".repeat(2_000_000) });
+  assert.ok(log.window.bytes <= 1_000_000, `the ceiling holds the window: ${String(log.window.bytes)} bytes`);
+});
+
+
+

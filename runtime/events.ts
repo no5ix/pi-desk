@@ -11,19 +11,43 @@
 // holds is told so with a `replay_gap` frame rather than being fed a partial stream: the page
 // then re-snapshots the session, which is the honest repair. The two mechanisms together mean
 // events are either delivered in order, or the gap is named.
+//
+// Two responsibilities are kept separate here, and conflating them is what made the window
+// unbounded in practice:
+//
+//   * **Delivering** an event to the subscribers that are connected right now. Never bounded: a
+//     connected page gets every event, at any size, in order.
+//   * **Retaining** an event for the clients that reconnect later. Bounded three ways - the count,
+//     the byte budget, and a per-event ceiling (`RUNTIME_REPLAY_MAX_FRAME_BYTES`). A single event
+//     over the ceiling is delivered and then dropped from retention, because one 40 MB tool result
+//     is not allowed to be the reason 4 000 pages of history are gone, and a window that cannot
+//     hold it must say so rather than hold it.
+//
+// Trimming is strict: when the count or the byte budget is exceeded, frames go from the front until
+// both are satisfied, **including the last one**. The old `frames.length > 1` guard left one frame
+// free to exceed the whole byte budget, and the 16 MiB measure ceiling made a large frame look
+// smaller than it was, so "24 MiB of replay" was a nominal number, not a retained one.
 
 import {
   RUNTIME_REPLAY_MAX_BYTES,
   RUNTIME_REPLAY_MAX_EVENTS,
+  RUNTIME_REPLAY_MAX_FRAME_BYTES,
   type RuntimeEventFrame,
   type RuntimeEventType,
 } from "../lib/runtime-protocol.ts";
+import { estimateEntryBytes, stringBytes } from "../lib/byte-estimate.ts";
 
 export interface ReplayWindow {
   oldestSeq: number;
   newestSeq: number;
   events: number;
   bytes: number;
+  /** Events this log delivered but cannot replay, because one event was over the per-event ceiling. */
+  unretained: number;
+  /** Estimated bytes of those unretained events: what the ceiling kept out of the process. */
+  unretainedBytes: number;
+  /** The newest sequence that was not retained, or 0 when every event was. */
+  lastUnretainedSeq: number;
 }
 
 export type EventListener = (frame: RuntimeEventFrame) => void;
@@ -41,18 +65,41 @@ export class RuntimeEventLog {
   private readonly runtimeId: string;
   private readonly maxEvents: number;
   private readonly maxBytes: number;
+  private readonly maxFrameBytes: number;
   private seq = 0;
   private frames: RuntimeEventFrame[] = [];
+  /**
+   * The byte estimate of each retained frame, index-parallel to `frames`.
+   *
+   * It is stored because trimming runs on every publish: re-measuring the frame being dropped is a
+   * full walk of a 12 MB payload on the event loop that is also running every agent, once per
+   * publish, for as long as the window is full.
+   */
+  private frameBytes: number[] = [];
   private bytes = 0;
   private evicted = 0;
+  private unretained = 0;
+  private unretainedBytes = 0;
+  private lastUnretainedSeq = 0;
   private listeners = new Map<EventListener, SubscribeOptions | null>();
   private published = 0;
   private dropped = 0;
 
-  constructor(runtimeId: string, maxEvents = RUNTIME_REPLAY_MAX_EVENTS, maxBytes = RUNTIME_REPLAY_MAX_BYTES) {
+  constructor(
+    runtimeId: string,
+    maxEvents = RUNTIME_REPLAY_MAX_EVENTS,
+    maxBytes = RUNTIME_REPLAY_MAX_BYTES,
+    maxFrameBytes = RUNTIME_REPLAY_MAX_FRAME_BYTES,
+  ) {
     this.runtimeId = runtimeId;
     this.maxEvents = maxEvents;
     this.maxBytes = maxBytes;
+    // A per-event ceiling above the whole budget enforces nothing, so it is clamped into the budget:
+    // a single retained frame can never be the frame that puts the window over its own limit.
+    // A ceiling of 0 (or a negative one) means **no per-event ceiling** - the documented "0 removes
+    // it" - and resolves to the window's own budget, not to "retain nothing". Read literally as a
+    // size, 0 refuses every frame and the window is always empty: every reconnect is a gap.
+    this.maxFrameBytes = maxFrameBytes > 0 ? Math.min(maxFrameBytes, maxBytes) : maxBytes;
   }
 
   get sequence(): number {
@@ -68,19 +115,44 @@ export class RuntimeEventLog {
    * Whether a client asking from `since` can be caught up from the window. The answer goes out as a
    * `replay_gap` frame, and the web process treats it as an order to re-snapshot: a page must never
    * be handed a timeline with holes in it and no notice of the holes.
+   *
+   * Two ways to have a hole: the front of the window moved past `since` (the byte and count budgets
+   * evicted it), or an event inside `(since, newest]` was never retained at all (the per-event
+   * ceiling rejected it). The second is the one a count-only design misses: a client sitting exactly
+   * behind an oversized event is told "you are current" and never learns the event existed.
    */
   hasGap(since: number): boolean {
-    return since + 1 < this.oldestSeq;
+    return since + 1 < this.oldestSeq
+      || (this.lastUnretainedSeq > 0 && since < this.lastUnretainedSeq);
   }
 
-  get counters(): { published: number; dropped: number } {
-    return { published: this.published, dropped: this.dropped };
+  get counters(): {
+    published: number;
+    dropped: number;
+    unretained: number;
+    unretainedBytes: number;
+    retained: number;
+    retainedBytes: number;
+  } {
+    return {
+      published: this.published,
+      dropped: this.dropped,
+      unretained: this.unretained,
+      unretainedBytes: this.unretainedBytes,
+      retained: this.frames.length,
+      retainedBytes: this.bytes,
+    };
   }
 
   /**
    * Append an event and hand it to the live subscribers. The frame is stored before listeners
    * run, so a listener that reads the log sees its own event: an event published while a stream
    * is being opened cannot slip between the snapshot and the subscription.
+   *
+   * An event over the per-event ceiling is the one exception: it is not stored, so a listener that
+   * reads the log during that callback will not find it. It is still delivered - a connected page
+   * is not the client the retention bound is protecting - and its sequence is accounted for in the
+   * gap the next reconnect is told about.
    */
   publish(sessionId: string, type: RuntimeEventType, payload: unknown): RuntimeEventFrame {
     this.seq += 1;
@@ -92,9 +164,20 @@ export class RuntimeEventLog {
       at: Date.now(),
       payload,
     };
-    this.frames.push(frame);
-    this.bytes += estimateFrameBytes(frame);
     this.published += 1;
+    const size = estimateFrameBytes(frame);
+    if (size <= this.maxFrameBytes) {
+      this.frames.push(frame);
+      this.frameBytes.push(size);
+      this.bytes += size;
+    } else {
+      // Delivered, not retained. `evicted` grows because the fact this log must admit to a
+      // reconnecting client is "events are missing from me", whatever took them.
+      this.unretained += 1;
+      this.unretainedBytes += size;
+      this.lastUnretainedSeq = this.seq;
+      this.evicted += 1;
+    }
     this.trim();
     for (const [listener, options] of this.listeners) {
       // A session-scoped subscriber receives the app-wide frames too: the running set,
@@ -134,12 +217,14 @@ export class RuntimeEventLog {
   }
 
   get window(): ReplayWindow {
-    if (this.frames.length === 0) return { oldestSeq: this.seq, newestSeq: this.seq, events: 0, bytes: 0 };
     return {
-      oldestSeq: this.frames[0].seq,
-      newestSeq: this.frames[this.frames.length - 1].seq,
+      oldestSeq: this.frames[0]?.seq ?? this.seq,
+      newestSeq: this.seq,
       events: this.frames.length,
       bytes: this.bytes,
+      unretained: this.unretained,
+      unretainedBytes: this.unretainedBytes,
+      lastUnretainedSeq: this.lastUnretainedSeq,
     };
   }
 
@@ -154,36 +239,63 @@ export class RuntimeEventLog {
    * A gap is reported as a `replay_gap` frame at the front of the answer, because that is the
    * contract the web client reads: it closes the affected browser streams and re-snapshots the
    * session, rather than rendering a partial timeline as a conversation. The frame is emitted only
-   * when this log **dropped** the frames being asked for: a runtime that has published nothing has
-   * no history to be missing, and calling that a gap makes every fresh runtime look broken.
+   * when this log **lost** frames the client is asking for: a runtime that has published nothing
+   * has no history to be missing, and calling that a gap makes every fresh runtime look broken.
+   *
+   * "Lost" covers both ways: trimmed out of the window, and rejected from the window by the
+   * per-event ceiling. The client's repair is the same for both (re-snapshot the session), and
+   * silently answering "nothing happened after your cursor" is the failure mode - the page sits at
+   * an old sequence, its spinner frozen, believing it is current.
    */
   replay(since: number, sessionIds: string[] = []): RuntimeEventFrame[] {
     const matches = (frame: RuntimeEventFrame) => sessionIds.length === 0 || sessionIds.includes(frame.sessionId);
     const frames = this.frames.filter((frame) => frame.seq > since && matches(frame));
     const oldest = this.frames[0]?.seq ?? null;
-    if (this.evicted > 0 && oldest !== null && since + 1 < oldest) {
+    const trimmedGap = this.evicted > 0 && oldest !== null && since + 1 < oldest;
+    const ceilingGap = this.lastUnretainedSeq > 0 && since < this.lastUnretainedSeq;
+    if (trimmedGap || ceilingGap) {
+      const missingTo = Math.min(
+        this.seq,
+        Math.max(oldest !== null ? oldest - 1 : 0, this.lastUnretainedSeq),
+      );
       const gap: RuntimeEventFrame = {
-        seq: oldest - 1,
+        seq: Math.max(0, Math.min(missingTo, oldest !== null ? oldest - 1 : this.seq)),
         runtimeId: this.runtimeId,
         sessionId: "*",
         type: "replay_gap",
         at: Date.now(),
-        payload: { from: since + 1, to: oldest - 1, oldestSeq: oldest, newestSeq: this.seq, evicted: this.evicted },
+        payload: {
+          from: since + 1,
+          to: missingTo,
+          oldestSeq: oldest ?? this.seq,
+          newestSeq: this.seq,
+          evicted: this.evicted,
+          unretained: this.unretained,
+        },
       };
       return [gap, ...frames];
     }
     return frames;
   }
 
+  /**
+   * Enforce the count and the byte budget, front-first, all the way down.
+   *
+   * The loop is allowed to empty the window. It cannot go past that, and it does not need a
+   * one-frame exception: the per-event ceiling is clamped to the byte budget, so a single retained
+   * frame is always inside the budget and the loop stops with it.
+   */
   private trim(): void {
     let removed = 0;
-    while (this.frames.length > this.maxEvents || (this.bytes > this.maxBytes && this.frames.length > 1)) {
+    while (this.frames.length > this.maxEvents || this.bytes > this.maxBytes) {
       const dropped = this.frames.shift();
-      if (dropped) this.evicted += 1;
-      if (!dropped) break;
-      this.bytes -= estimateFrameBytes(dropped);
+      const size = this.frameBytes.shift();
+      if (dropped === undefined) break;
+      this.evicted += 1;
+      this.bytes -= size ?? 0;
       removed += 1;
     }
+    if (this.frames.length === 0) this.bytes = 0;
     if (removed > 0) this.dropped += removed;
   }
 
@@ -196,6 +308,7 @@ export class RuntimeEventLog {
    */
   clear(): void {
     this.frames = [];
+    this.frameBytes = [];
     this.bytes = 0;
   }
 }
@@ -209,39 +322,14 @@ export class RuntimeEventLog {
  * message - tens of MB per large tool result, on the single event loop that is also running
  * every agent. This walks the payload with a node budget and sums string lengths, which is
  * exact for the fields that carry bytes (message content, thinking, tool output) and bounded
- * for everything else.
+ * for everything else. The estimate is UTF-8-aware, so a CJK transcript is not counted at a
+ * third of what it costs, and V8-aware, so a two-byte string is counted at two bytes per char.
  */
-function estimateFrameBytes(frame: RuntimeEventFrame): number {
+export function estimateFrameBytes(frame: RuntimeEventFrame): number {
   const payload = frame.payload;
-  if (typeof payload === "string") return payload.length + 64;
+  if (typeof payload === "string") return stringBytes(payload) + 64;
   if (payload && typeof payload === "object") {
-    return 64 + measureJsonBytes(payload as Record<string, unknown>);
+    return estimateEntryBytes(payload as Record<string, unknown>);
   }
   return 64;
-}
-
-const MEASURE_NODE_BUDGET = 20_000;
-const MEASURE_BYTE_CAP = 1 << 24;
-
-function measureJsonBytes(root: object): number {
-  let bytes = 0;
-  let nodes = 0;
-  const stack: unknown[] = [root];
-  while (stack.length > 0 && nodes < MEASURE_NODE_BUDGET && bytes < MEASURE_BYTE_CAP) {
-    const value = stack.pop();
-    nodes += 1;
-    if (typeof value === "string") {
-      bytes += value.length;
-    } else if (typeof value === "number" || typeof value === "boolean") {
-      bytes += 8;
-    } else if (Array.isArray(value)) {
-      for (const item of value) stack.push(item);
-    } else if (value && typeof value === "object") {
-      for (const key in value) {
-        bytes += key.length + 2;
-        stack.push((value as Record<string, unknown>)[key]);
-      }
-    }
-  }
-  return Math.min(bytes, MEASURE_BYTE_CAP);
 }

@@ -65,7 +65,49 @@ export interface IdleSessionCandidate {
   bytes: number;
   /** True when no prompt ever ran through it: a session only read, not used. */
   viewer?: boolean;
+  /**
+   * Why the wrapper is a candidate. `eligible` is the normal value; `session_file_gone` marks the
+   * one case that is a candidate for a reason a reader should see (the transcript's file is deleted,
+   * so releasing it loses nothing and is the only way it gets released at all).
+   */
+  reason?: IdleRetentionReason;
 }
+
+/**
+ * Every reason the idle valve keeps a session loaded, as a code.
+ *
+ * The valve refuses for several reasons and a report that only says "not evictable" answers nothing:
+ * the question a person with a 4 GB runtime is asking is *which* condition is holding *how many*
+ * sessions. The codes are the predicate's own clauses, in the predicate's own order, so the count
+ * cannot drift from the rule.
+ */
+export const IDLE_RETENTION_REASONS = [
+  /** Nothing keeps it: the valve may release it now. */
+  "eligible",
+  /** Its SDK session is closing or closed: the registry reaper owns it, not the valve. */
+  "not_alive",
+  /** A run is live - prompt, tool call, compaction, steering queue. Never released. */
+  "running",
+  /** The user pressed Stop and the forced cleanup is armed. */
+  "forced_shutdown",
+  /** A page's event stream is attached: a browser is watching this conversation. */
+  "browser_listener",
+  /** An extension dialog is waiting for an answer, and only the page can answer it. */
+  "pending_extension_request",
+  /** An extension widget is drawn in a page. */
+  "active_custom_ui",
+  /** The composer queue holds prompt text (and base64 images) for this session. */
+  "queued_composer",
+  /** Idle, but inside the grace window that keeps a just-left conversation instant. */
+  "grace",
+  /** No session file yet: releasing it would lose the conversation. */
+  "no_session_file",
+  /** Its file is gone from disk: a candidate at zero bytes, reported so the case is visible. */
+  "session_file_gone",
+  /** An extension registered a liveness provider that says the session is alive. */
+  "active_liveness_provider",
+] as const;
+export type IdleRetentionReason = (typeof IDLE_RETENTION_REASONS)[number];
 
 export interface IdleSessionCapLimits {
   maxBytes?: number;
@@ -99,4 +141,39 @@ export function selectIdleSessionsToEvict(
     }
   }
   return evict.reverse();
+}
+
+/**
+ * Idle sessions to release when the **heap** is under pressure, oldest first, down to a target.
+ *
+ * This is not a process-memory limit and must never be described as one. RSS is the axis that
+ * lies: a process whose live heap is 200 MB and whose RSS is 2 GB is holding allocator pages, and
+ * destroying sessions cannot give those pages back - it only destroys work. So a pressure policy
+ * acts on the heap the runtime owns (what the sessions are actually in), asks for the **oldest
+ * genuinely idle** wrappers first (the cap keeps the newest, because going back to a session is
+ * the common case), stops at a recovery target below the trigger, and is bounded per sweep so a
+ * mis-set number sheds a few sessions at a time instead of emptying the process.
+ *
+ * The hysteresis is the point of the shape: trigger at the high-water mark, stop at the recovery
+ * mark, and the same session is never evicted and reloaded in the next sweep.
+ */
+export function selectIdleSessionsUnderPressure(
+  candidates: readonly IdleSessionCandidate[],
+  options: {
+    /** Release until the kept idle bytes are at or under this. */
+    targetBytes: number;
+    /** Hard bound on one sweep, so a bad target sheds a few, not all. */
+    maxEvictions?: number;
+  },
+): string[] {
+  const { targetBytes, maxEvictions = 8 } = options;
+  const oldestFirst = [...candidates].sort((a, b) => a.idleSince - b.idleSince);
+  let kept = candidates.reduce((total, candidate) => total + candidate.bytes, 0);
+  const evict: string[] = [];
+  for (const candidate of oldestFirst) {
+    if (kept <= targetBytes || evict.length >= maxEvictions) break;
+    evict.push(candidate.id);
+    kept -= candidate.bytes;
+  }
+  return evict;
 }

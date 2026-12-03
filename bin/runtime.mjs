@@ -33,6 +33,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { formatInstallStamp, installStampDrift, isInstallDriftActionable, readInstallStamp } from "../lib/runtime-install-stamp.mjs";
+import { formatBytes, formatDuration, memoryEnvSummary } from "../lib/runtime-memory-settings.mjs";
 
 export const RUNTIME_SUBDIR = "pi-desk";
 export const RUNTIME_DIR_NAME = "runtime";
@@ -476,20 +477,169 @@ export async function runtimeStatus(options = {}) {
     };
   }
   const status = await requestRuntime(record, "GET", "/info", null, 3000).catch(() => null);
-  // The one thing a live runtime can hide: `/health` is answered from memory, so a runtime whose
-  // dependencies were replaced answers `ok`. The install fingerprint is what turns "running" into
-  // "running on the tree it booted from, and the tree on disk moved under it" - reported, never
-  // acted on. An install that rewrote the same content reports nothing at all.
+  // The install fingerprint is what turns "running" into "running on the tree it booted from, and
+  // the tree on disk moved under it" - reported, never acted on. `/health` is answered from memory,
+  // so a runtime whose dependencies were replaced answers `ok`; the fingerprint is the fact it cannot
+  // fake. An install that rewrote the same content reports nothing at all.
   const drift = installDriftReason(record, status?.installStamp ? { installStamp: status.installStamp } : probe.info, cwd);
+  // `--json` also asks the runtime for its memory report. The human branch does not: `status` is
+  // polled by scripts and by the launcher, and the memory report is the command you run when you
+  // have a question about this process, which is `npm run runtime:memory`.
+  const memory = options.json
+    ? await requestRuntime(record, "POST", "/rpc", { method: "runtime.memory", params: { limit: 12, samples: 0 } }, 4000)
+      .then((answer) => (answer && answer.ok === false ? null : answer?.value ?? answer))
+      .catch(() => null)
+    : null;
   return {
     running: true,
     ...(drift ? { installDrift: drift } : {}),
     record,
     info: status,
+    ...(memory ? { memory } : {}),
     supervisor: entry,
     logPath: runtimeLogPath(cwd, env),
     endpointPath: runtimeEndpointPath(cwd, env),
   };
+}
+
+/**
+ * Ask the runtime for its memory report, for `npm run runtime:memory`.
+ *
+ * The report is served by the runtime over its authenticated socket, so this command is local by
+ * construction: the token is in the endpoint record, the socket is 0600, and the answer carries no
+ * transcript - counters, one `stat` per session, and the bounded sample ring. `--json` prints the
+ * report verbatim (the file to diff against tomorrow); the human branch prints the four sections a
+ * person reading this at a terminal needs, in the order they ask the question: what is the process
+ * holding, which sessions are loaded, why they are loaded, and what the limits are.
+ */
+export async function runtimeMemory(options = {}) {
+  const cwd = options.cwd ?? process.cwd();
+  const env = options.env ?? process.env;
+  const limit = Number.isFinite(options.limit) ? options.limit : 20;
+  const samples = Number.isFinite(options.samples) ? options.samples : 0;
+  const record = readEndpointRecord(cwd, env);
+  if (!record) {
+    return {
+      available: false,
+      reason: "no runtime endpoint record: no runtime is running for this checkout",
+      cwd,
+      env: memoryEnvSummary(env),
+    };
+  }
+  const probe = await probeEndpoint(record);
+  if (!probe.live) {
+    return {
+      available: false,
+      reason: probe.reason ?? "the runtime is not answering",
+      cwd,
+      record,
+      env: memoryEnvSummary(env),
+    };
+  }
+  const answer = await requestRuntime(record, "POST", "/rpc", { method: "runtime.memory", params: { limit, samples } }, 6000)
+    .catch((error) => ({ ok: false, error: { message: error instanceof Error ? error.message : String(error) } }));
+  if (answer && answer.ok === false) {
+    return {
+      available: false,
+      reason: answer.error?.message ?? "the runtime refused the report",
+      cwd,
+      record,
+      env: memoryEnvSummary(env),
+    };
+  }
+  const report = answer?.value ?? answer;
+  return { available: true, cwd, record, report };
+}
+
+/**
+ * The memory report as a person reads it at a terminal.
+ *
+ * Sizes come first, then the trend, then the sessions with the reason each one is loaded. The
+ * reason codes are the point of the whole diagnostic: "the runtime is 4 GB" is a symptom, and
+ * `retained_by: { browser_listener: 3, pending_extension_request: 1 }` is the sentence that names
+ * what to go and look at.
+ */
+export function formatMemoryReport(result) {
+  if (!result.available) {
+    return `runtime memory: unavailable - ${result.reason}\n`
+      + `  the report is answered by a live runtime over its own socket; start it with \`npm run dev\`\n`;
+  }
+  const report = result.report;
+  const lines = [];
+  const push = (line = "") => lines.push(line);
+  push(`Pi SDK runtime memory - ${report.runtimeId} (pid ${report.pid})`);
+  push(`  cwd           ${result.cwd}`);
+  push(`  uptime        ${formatDuration(report.uptimeMs)}   node ${report.nodeVersion}`);
+  push("");
+  push("process");
+  push(`  rss               ${formatBytes(report.process.rss)}   resident set; includes allocator pages and native memory a session release cannot hand back`);
+  push(`  heap              ${formatBytes(report.process.heapUsed)} of ${formatBytes(report.process.heapTotal)}   ${report.process.heapUtilization}% of the heap V8 is holding`);
+  push(`  external / abuf   ${formatBytes(report.process.external)} / ${formatBytes(report.process.arrayBuffers)}   buffers and native handles, not transcripts`);
+  push("");
+  push("where the bytes are (largest first)");
+  for (const entry of report.largest) {
+    push(`  ${formatBytes(entry.bytes).padStart(10)}  ${entry.category}`);
+    push(`              ${entry.note}`);
+  }
+  push("");
+  push("sessions");
+  const sessions = report.sessions;
+  push(`  ${sessions.total} loaded   ${sessions.running} running   ${sessions.idle} idle   ${sessions.evictable} releasable now   ${sessions.viewerOnly} open in a page`);
+  push(`  transcripts on disk: ${formatBytes(sessions.loadedBytes)}`);
+  const reasons = Object.entries(sessions.retainedBy ?? {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([reason, count]) => `${reason}=${count}`);
+  push(`  retained by     ${reasons.length > 0 ? reasons.join("  ") : "(none)"}`);
+  push("");
+  if (report.retention.sessions.length > 0) {
+    push(`the ${report.retention.sessions.length} largest loaded sessions${report.retention.covered > report.retention.limit ? ` (of ${report.retention.covered})` : ""}`);
+    for (const row of report.retention.sessions) {
+      const flags = [];
+      if (row.state === "running") flags.push("running");
+      if (row.viewer) flags.push("page open");
+      if (row.queuedComposer) flags.push("composer queue");
+      if (row.hasActiveTools) flags.push("tools");
+      if (row.listeners > 0) flags.push(`${row.listeners} listener${row.listeners > 1 ? "s" : ""}`);
+      if (row.pendingExtensionRequests > 0) flags.push(`${row.pendingExtensionRequests} dialog${row.pendingExtensionRequests > 1 ? "s" : ""}`);
+      if (row.activeCustomUis > 0) flags.push(`${row.activeCustomUis} custom UI`);
+      push(`  ${formatBytes(row.bytes).padStart(10)}  ${row.sessionLabel}  ${row.retentionReason}`);
+      push(`              loaded ${formatDuration(row.loadedForMs)}   idle ${row.idleForMs === null ? "-" : formatDuration(row.idleForMs)}${flags.length > 0 ? `   ${flags.join(", ")}` : ""}`);
+    }
+    push("");
+  }
+  push("resources");
+  const resources = report.resources;
+  push(`  streams ${resources.streams}   rpc ${resources.pendingRpc}   tool calls ${resources.toolCalls}   MCP processes ${resources.mcpProcesses}`);
+  push(`  event listeners ${resources.eventListeners}   watched sessions ${resources.watchedSessions}   task feeds ${resources.backgroundTaskFeeds}   composer queues ${resources.composerQueues}`);
+  push("");
+  push("bounds and what they did");
+  const replay = report.replay;
+  push(`  replay window   ${replay.events} events, ${formatBytes(replay.bytes)} of ${formatBytes(replay.maxBytes)}; one event's ceiling is ${formatBytes(replay.maxFrameBytes)}`);
+  push(`                  ${replay.published} published, ${replay.dropped} trimmed, ${replay.unretained} oversized events delivered and not retained (${formatBytes(replay.unretainedBytes)})`);
+  push(`  idempotency     ${report.idempotency.entries} keys of ${report.idempotency.maxKeys}, ${formatBytes(report.idempotency.bytes)} of ${formatBytes(report.idempotency.maxBytes)}; ${report.idempotency.hits} replays answered, ${report.idempotency.oversizedSkipped} answers over ${formatBytes(report.idempotency.maxValueBytes)} not cached, ${report.idempotency.evicted} evicted`);
+  const valve = report.idleValve;
+  push(`  idle valve      timeout ${formatDuration(valve.idleTimeoutMs)}, byte cap ${formatBytes(valve.capBytes)}, sweep ${formatDuration(valve.sweepIntervalMs)}, released ${valve.totalReleased} in total${valve.lastSweepAt ? `, last sweep ${formatDuration(Date.now() - valve.lastSweepAt)} ago (${valve.lastSweepReleased})` : ""}`);
+  push(`  heap pressure   ${valve.pressureEnabled ? `on: over ${formatBytes(valve.pressureHighWaterBytes)}, recover at ${formatBytes(valve.pressureRecoverBytes)}, released ${valve.pressureReleased}${valve.pressureActive ? " (active now)" : ""}` : "off (PI_RUNTIME_HEAP_PRESSURE_MB)"}`);
+  push("");
+  if (report.samples.count > 0) {
+    push("trend");
+    push(`  ${report.samples.count} samples, every ${formatDuration(report.samples.intervalMs)}, from ${formatDuration(Date.now() - report.samples.oldestAt)} ago`);
+    if (report.samples.delta) {
+      const delta = report.samples.delta;
+      const signed = (value, bytes = true) => `${value > 0 ? "+" : ""}${bytes ? formatBytes(value) : value} over ${formatDuration(delta.overMs)}`;
+      push(`  heap ${signed(delta.heapUsed)}   rss ${signed(delta.rss)}   external ${signed(delta.external)}   sessions ${signed(delta.sessions, false)}`);
+    }
+    push("");
+  }
+  push("limits (env)");
+  for (const [name, value] of Object.entries(report.limits.env)) {
+    push(`  ${name.padEnd(34)} ${value}`);
+  }
+  push("");
+  push("RSS is not the target. The heap is what a session release moves; the resident set");
+  push("lags it because the allocator keeps its pages. A large process with a modest heap is");
+  push("not leaking sessions. `--json` writes this report to a file to diff against tomorrow.");
+  return `${lines.join("\n")}\n`;
 }
 
 function sleep(ms) {
@@ -504,6 +654,8 @@ function parseArgs(argv) {
     else if (token === "--foreground") args.foreground = true;
     else if (token === "--json") args.json = true;
     else if (token === "--reason") args.reason = argv[++i];
+    else if (token === "--limit") args.limit = Number(argv[++i]);
+    else if (token === "--samples") args.samples = Number(argv[++i]);
     else args._.push(token);
   }
   return args;
@@ -525,7 +677,13 @@ async function main() {
     return;
   }
   if (command === "status") {
-    report(args, await runtimeStatus({ cwd }));
+    report(args, await runtimeStatus({ cwd, json: args.json }));
+    return;
+  }
+  if (command === "memory") {
+    const result = await runtimeMemory({ cwd, limit: args.limit, samples: args.samples });
+    if (args.json) report(args, result);
+    else process.stdout.write(formatMemoryReport(result));
     return;
   }
   if (command === "restart") {
@@ -534,7 +692,13 @@ async function main() {
     report(args, { stopped, started });
     return;
   }
-  process.stderr.write(`usage: node bin/runtime.mjs <start|stop|status|restart> [--cwd path] [--foreground] [--json]\n`);
+  process.stderr.write(
+    "usage: node bin/runtime.mjs <start|stop|status|memory|restart> [--cwd path] [--foreground] [--json]\n"
+    + "  status   whether the runtime is live, its record, and with --json its memory report\n"
+    + "  memory   the runtime's memory report: heap/RSS, the loaded sessions and why each is\n"
+    + "           retained, the replay window, the idempotency cache, the trend. --limit N rows,\n"
+    + "           --samples N trend rows, --json for the report verbatim\n",
+  );
   process.exit(2);
 }
 

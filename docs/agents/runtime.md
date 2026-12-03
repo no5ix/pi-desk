@@ -28,6 +28,7 @@ routes use).
 ```bash
 npm run runtime          # start one for this checkout, detached
 npm run runtime:status   # state, pid, uptime, sessions, tool calls, MCP children
+npm run runtime:memory   # where its bytes are: sessions, replay, caches, limits, trend
 npm run runtime:stop     # graceful: the runtime records what it was running, then stops
 npm run dev:runtime      # foreground, for reading its output while developing
 npm run ci:safe          # reinstall this checkout's dependencies without breaking its server or its runtime
@@ -267,7 +268,8 @@ the JSON round trip into `projectTreeForResponse`).
 ## Events, sequences, and the replay gap
 
 The runtime numbers every frame it publishes. A browser's SSE stream is fed from that numbering,
-and the runtime keeps a bounded replay window (`RUNTIME_REPLAY_MAX_EVENTS` / `_MAX_BYTES`).
+and the runtime keeps a bounded replay window (`RUNTIME_REPLAY_MAX_EVENTS` / `_MAX_BYTES` /
+`_MAX_FRAME_BYTES`).
 
 - A client reconnects asking for the sequence it last applied and gets the frames after it.
 - A client asking from before the window gets a `replay_gap` frame naming what it missed.
@@ -277,6 +279,29 @@ and the runtime keeps a bounded replay window (`RUNTIME_REPLAY_MAX_EVENTS` / `_M
 
 A page is never handed a timeline with holes in it and no notice of the holes. A page that
 reconnects to a runtime that kept its events sees no interruption at all.
+
+**The window has three bounds, because two of them bound the wrong thing.** The count bounds the
+history and the byte budget bounds the retention; neither bounds **one event**, and the trim loop
+used to stop at the last frame, so a 40 MB tool result was "the window": the byte budget was
+under-counted by the same size, and every event of history a reconnecting page might have wanted
+was gone. `RUNTIME_REPLAY_MAX_FRAME_BYTES` is the bound that does not depend on the window's size:
+past the ceiling an event is **delivered to every connected subscriber and not retained**, and the
+next client that asks across it is told there is a gap - the same repair an eviction is. Delivery
+and retention are separate decisions on purpose: a connected page is not the client the retention
+bound is protecting, and a page that is behind an event the window refused must not be told it is
+current (`hasGap` counts an unretained sequence, and the gap frame's payload names `evicted` and
+`unretained` separately, so a reader can tell a limit that was hit from a payload that was too big).
+
+The byte measure behind all three is `lib/byte-estimate.ts`: it walks a payload with a node budget
+and never allocates the thing it measures (`JSON.stringify` per frame built a second copy of every
+forwarded message, tens of MB per large tool result, on the one event loop running every agent). It
+is UTF-8-aware, so a CJK transcript is not counted at a third of what it costs, and V8-aware, so a
+two-byte string is counted at two bytes per character. Above its sampling window it is deliberately
+conservative - plain ASCII is charged the wide representation - because one CJK character in a
+40 MB tail makes the whole string two-byte on the heap, and a bound that under-counts is a bound
+that lies. `lib/byte-estimate.test.mjs` pins all of that, including the two shapes the first
+version got wrong (a scaled length that squared the input: a 40 MB string answered as 859 GB; and
+scaling container charges that were already complete: 120 MB answered for a 20 MB payload).
 
 ## Connection states, in the UI
 
@@ -326,9 +351,133 @@ the page down.
 A mutating call (`RUNTIME_MUTATING_METHODS`: a prompt, a steer, an abort, a start, a shutdown, a
 task action) carries a client-generated key. The runtime caches an answered key's result for
 `RUNTIME_IDEMPOTENCY_RETENTION_MS`, so a prompt the web process sent, lost its reply to a dropped
-connection, and is retrying does not run twice. `bin/runtime.mjs` locks a start with the same
-rule: a start whose child died without publishing an endpoint leaves a record that says so, and a
-second start refuses to spawn a parallel runtime over it.
+connection, and is retrying does not run twice. A key whose call is **still running** is not a
+second call: the duplicate joins the first execution's promise. `bin/runtime.mjs` locks a start
+with the same rule: a start whose child died without publishing an endpoint leaves a record that
+says so, and a second start refuses to spawn a parallel runtime over it.
+
+The cache is bounded in **bytes** as well as keys, and each bound is reported: `maxKeys`,
+`maxBytes`, `maxValueBytes`. Counting keys was the only bound, and every value is a complete
+`wireSafe` answer - a `session.command` snapshot carries the composer queue, and the composer
+queue carries base64 images - so 500 keys was tens of megabytes of the long-lived heap, bought
+for ten minutes of duplicate-request protection, and it was invisible. An answer over
+`maxValueBytes` is returned and **not** cached (the retry that needs it is a small-command retry;
+a 40 MB answer's duplicate is a re-read, not a re-run), the total is capped oldest-first, and an
+expired entry is dropped on sight **and on the sampler's beat** - a cache that pruned itself only
+when a *new* key arrived kept every answer of a busy hour in a process that had gone quiet.
+
+## Memory: the report, the bounds, and what RSS means
+
+`npm run runtime:memory` asks the running runtime where its bytes are. It is answered by the runtime
+itself (`runtime.memory`) over its own authenticated socket, so it is local by construction: the
+token is in the endpoint record, the socket is 0600, and no route serves it. `npm run runtime:status
+-- --json` carries the same report. `--json` prints it verbatim, which is the file to diff against
+tomorrow.
+
+It reports, in this order: RSS / heap / external + array buffers; the largest categories; the
+sessions with the reason each one is loaded; the streams, RPC calls, tool calls, MCP processes,
+listeners, task feeds and composer queues; the replay window (kept, published, trimmed, oversized
+and unretained); the idempotency cache (keys, bytes, replays answered, answers refused for size);
+the idle valve's own record (last sweep, released totals, the pressure policy's state); the limits
+with the environment resolved; and the trend, from a bounded ring of samples the process took on its
+own beat. The rows are capped (`--limit`, default 20 on the CLI, 40 in the report) largest-first and
+the report says how many it covered.
+
+What it never carries: prompt text, transcript entries, tool output, thinking, credentials,
+environment secrets. Sessions are described by ids, cwds, counters and one `stat` of their file -
+the byte proxy the idle cap already spends. `runtime/runtime-memory.test.mjs` asserts that, and
+asserts the report's limits are the limits the process applies, so a report and a configuration
+cannot drift apart. A diagnostic that walks a transcript is a diagnostic that becomes the largest
+allocation in the process being diagnosed, and this one is not allowed to be that.
+
+**RSS is reported and explained, and it is not the target.** RSS is the axis that lies about
+sessions: it carries allocator pages and native memory that no session release hands back, so a
+large resident set with a modest heap is not a session leak, and a policy keyed on RSS would destroy
+warm work in a process that had room. The heap is the axis a session release moves. **No maximum RSS
+is promised by this code**: the bounds are retention bounds (bytes kept per session, per event, per
+cached answer, per sample), and `--max-old-space-size` belongs to `bin/server-flags.js`, not here.
+
+The four settings, all of them retention bounds, all of them reported in `limits.env`:
+
+| Variable | Default | Bounds |
+|---|---|---|
+| `PI_RUNTIME_REPLAY_MAX_FRAME_MB` | 2 | One retained event. Past it, delivered and not retained, and the next client across it is told there is a gap. Clamped into the window's own byte budget; `0` removes it. |
+| `PI_RUNTIME_MEMORY_SAMPLE_MS` / `PI_RUNTIME_MEMORY_SAMPLES` | 60 000 / 480 | The trend's beat and depth. Each sample is a handful of numbers the process already keeps; `0` turns sampling off. |
+| `PI_RUNTIME_IDLE_SWEEP_MS` | 300 000 | The runtime's own clock for the idle byte cap. `0` leaves only the event hooks. |
+| `PI_RUNTIME_IDEMPOTENCY_MAX_MB` / `_MAX_VALUE_MB` / `_MAX_KEYS` | 16 / 0.5 / 500 | The answer cache, in bytes, in the size of one answer, and in keys. `0` for the value bound means no per-answer ceiling. |
+| `PI_RUNTIME_HEAP_PRESSURE_MB` (with `_RECOVER_MB`, `_GRACE_MS`, `_MAX_EVICT`) | **off** | Release idle sessions when the **heap** passes the mark, down to the recovery mark, oldest first, bounded per sweep. Off by default: releasing a session costs a cold reopen, and the runtime cannot prove from inside that it is worth it. Never keyed on RSS. |
+
+### The 4 GB runtime, and what it was
+
+A `pi-desk-runtime` at ~4 GB after ~32 hours was not a heap-limit problem, and it is not solved by
+a restart, a bigger ceiling, or a watchdog. The cause was one slot:
+
+`AgentSessionWrapper.onDestroy()` kept **one** callback. `registerRpcWrapper` used it to remove the
+wrapper from `globalThis.__piSessions` when it closed. The Pi SDK runtime's `RuntimeHost.watch()`
+registers its own release (the event-feed unsubscribe) a moment later, from the registration
+listener - and in the runtime process that replaced the registry's hook. Every session the process
+ever opened stayed in the registry after it closed: dead, unreferenced by any page, holding its
+parsed transcript, its extensions, its widget lines and its MCP host reference, for the whole life
+of the process. Both memory valves looked away, correctly by their own rules: the idle byte cap
+refuses a wrapper that is not alive, and the idle timer is disarmed at destroy. The web process
+could not help - the sessions are not in its process, and its valve measures its own heap.
+
+The hooks are a list now (`onDestroy` pushes; `fireDestroyCallbacks` runs them in registration
+order, each isolated from the others' failures). `reapDestroyedRpcSessions()` is the second line:
+a sweep that recognises a disposed wrapper **by the wrapper** (`disposeSettledAt`, set when the SDK
+session finishes disposing), needs no hook to have fired, and is safe to run at any time - it runs
+on the sampler's beat. It reaps *disposed* wrappers, never *closing* ones: a closing wrapper still
+owns its session, its extensions may be appending to the JSONL, and a replacement that opens the
+file mid-append branches away from that tail. `lib/idle-session-cap.test.mjs` pins the list
+semantics, the reaper, and the difference between the two states.
+
+Then the second question, which the old code could not answer at all: **why is this session
+loaded?** The idle valve's predicate has several clauses and a boolean return, so the answer was
+"not evictable" for every session, every time. Each clause now has a code (`IdleRetentionReason`:
+`running`, `browser_listener`, `pending_extension_request`, `active_custom_ui`, `queued_composer`,
+`grace`, `no_session_file`, `session_file_gone`, `active_liveness_provider`, `forced_shutdown`,
+`not_alive`, `eligible`), the report counts them (`sessions.retainedBy`), and each session row
+carries its own. A code is a thing you can act on: `browser_listener` means a page is open, and
+`pending_extension_request` means a dialog nobody answered. One case was invisible and unbounded:
+a session whose transcript file was deleted behind it. `statSync` threw, the candidate was `null`,
+and the parsed transcript was kept forever; it is now a candidate at 0 bytes under its own code.
+
+The runtime also keeps the clock now (`PI_RUNTIME_IDLE_SWEEP_MS`): the byte cap used to run only on
+session events, and the periodic valve the web process used to own was left with no caller in the
+split, so a runtime whose sessions all went idle at once never swept.
+
+### The costs that are bounded, and the ones that are not
+
+Bounded, and reported: the replay window (count, bytes, per-event ceiling, gap accounting), the
+idempotency cache (keys, bytes, per-answer ceiling, expiry on the beat), the sample ring (count),
+the memory report (rows, samples), the interrupted-run list (newest 200, with the truncated count
+named), the per-session gated event queue (dropped when the session's stream is released), the
+start bookkeeping maps (`pruneStartBookkeeping`, on the beat and in the start's `finally`).
+
+Not bounded, and stated here so nobody has to rediscover them:
+
+- **A read of a big transcript parses the whole transcript.** `session.view` and `session.manager`
+  go through a live wrapper, and opening a 50 MB session materialises its entry set in the runtime.
+  The response is windowed; the wrapper is not, and it is released by the viewer timer, the idle
+  timeout, or the byte cap. This is the single largest per-session cost in the process, and the
+  report shows it as `bytes` with `viewer: true` and the reason `grace`/`browser_listener`.
+  The clean shape is a read that never cold-starts a wrapper.
+- **A session the page holds is held by the page.** Lease renewals keep a conversation warm on
+  purpose; that is what makes returning to it instant. The runtime's release rule counts *leases*,
+  not one web process's stream count, so a second server on the same runtime cannot arm the idle
+  timer on a conversation the first one is streaming.
+- **Composer queues are global by session id** (`__piComposerQueues`) and hold prompt text plus
+  base64 images. They outlive a wrapper on purpose (a queue is restored when the session reopens),
+  and they are counted - `queuedComposer` in the report, `queued_composer` as a retention reason.
+- **MCP children are released best-effort.** `disposeMcpHost()` is bookkeeping; the runtime's stop
+  races every session shutdown against a deadline and exits when the deadline passes. An MCP server
+  whose process ignores the shutdown can outlive a runtime stop, and nothing in the repo sends it a
+  signal. It is visible as `resources.mcpProcesses` staying above zero after sessions are gone.
+- **The endpoint and supervisor records are edited read-modify-write without a lock.**
+  `lockPathFor()` exists and has no caller; concurrent launchers for different checkouts interleave
+  in `supervisor.json`, whose fields are reporting only (every liveness decision re-reads the
+  endpoint record and probes the socket). The runtime's boot-time duplicate check is a probe-then-
+  spawn race that the socket bind and the post-publish name-check resolve.
 
 ## What a restart does and does not survive
 
@@ -349,14 +498,35 @@ second start refuses to spawn a parallel runtime over it.
 
 ## Development switches
 
-`PI_RUNTIME_STATE_DIR`, `PI_RUNTIME_SOCKET_DIR`, `PI_RUNTIME_INSTANCE_KEY`, `PI_RUNTIME_TRANSPORT`
-(`unix`/`tcp`), `PI_RUNTIME_PORT_MIN`/`PI_RUNTIME_PORT_MAX`, `PI_RUNTIME_CWD`,
-`PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG`, `PI_RUNTIME_NO_REEXEC`.
+`PI_RUNTIME_STATE_DIR`, `PI_RUNTIME_SOCKET_DIR`, `PI_RUNTIME_TRANSPORT`
+(`unix`/`tcp`), `PI_RUNTIME_PORT` (a fixed TCP bind port; the default is 0, "ask the kernel"),
+`PI_RUNTIME_CWD`, `PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG`, and the memory settings in the table
+above (`PI_RUNTIME_REPLAY_MAX_FRAME_MB`, `PI_RUNTIME_MEMORY_SAMPLE_MS`, `PI_RUNTIME_MEMORY_SAMPLES`,
+`PI_RUNTIME_IDLE_SWEEP_MS`, `PI_RUNTIME_IDEMPOTENCY_MAX_MB`, `PI_RUNTIME_IDEMPOTENCY_MAX_VALUE_MB`,
+`PI_RUNTIME_IDEMPOTENCY_MAX_KEYS`, `PI_RUNTIME_HEAP_PRESSURE_MB`, `PI_RUNTIME_HEAP_RECOVER_MB`,
+`PI_RUNTIME_HEAP_PRESSURE_GRACE_MS`, `PI_RUNTIME_HEAP_PRESSURE_MAX_EVICT`).
 `PI_RUNTIME_INSTALL_GUARD_MS` / `PI_RUNTIME_INSTALL_GUARD_CONFIRMATIONS` / `PI_RUNTIME_INSTALL_GUARD_TRANSIENT_MS`
 set the install tree's clock (five seconds, two sightings, three minutes of tolerated absence by
 default): the guard has to be slower than an install's remove-then-write window, and a test that watches
 a drift report happen should not have to wait ten seconds. The guard **only reports** - these numbers
 change how fast the app learns, never whether a runtime survives.
+
+`PI_RUNTIME_INSTANCE_KEY` is read on **both** sides, and the two sides must agree: it replaces the
+project root as the key of the endpoint record, the socket name and the supervisor's entry
+(`lib/runtime-endpoint.ts`). Set it for the runtime process alone and the runtime publishes a record
+nobody looks for - the supervisor polls `endpoint-<key for the cwd>.json`, times out after 45 seconds
+and says "no endpoint record", while the log five lines up says Ready. That asymmetry is the shape of
+a "the runtime starts and the app cannot find it" bug, so a launcher that sets it sets it for the
+child and the parent in the same environment, and a developer who sets it in a shell exports it to
+both.
+
+Three names that used to be listed here are **not read by any production code**: `PI_RUNTIME_PORT_MIN`,
+`PI_RUNTIME_PORT_MAX` and `PI_RUNTIME_NO_REEXEC`. There is no port range the runtime consults - it
+binds the address the endpoint record names, `PI_RUNTIME_PORT` or 0 - and there is no re-exec switch.
+`runtime/process.test.mjs` sets `PI_RUNTIME_PORT_MAX` in the child's environment; it is inert, and
+removing it from that harness was measured to change which port the TCP branch lands on, so the name
+stays set there and the doc is the place the truth is stated. A switch that is documented and not
+read is a switch a person sets and then debugs by.
 
 A launcher honours these from its own environment, which is a trap and not a bug: the Pi desktop app's
 shell exports `PI_RUNTIME_CWD`, `PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG` and
@@ -369,6 +539,15 @@ to. Unset the four variables (or use a normal terminal) to work on a checkout's 
 
 ## Tests
 
+`runtime/replay-pressure.test.mjs` (the window under a long run: twenty thousand frames of the sizes
+a run actually produces, a quarter of them over the per-event ceiling, and the assertions are the
+bounds themselves - bytes, count, `published == retained + trimmed + refused`, a live subscriber
+delivered every frame while the window refused some of them, a cursor behind a refused event answered
+as a gap and a cursor in front of it not, and the same bounds at 200 frames and at 200 000),
+`runtime/runtime-idempotency.test.mjs` (the answer cache in a real host, driven through the dispatch a
+prompt goes through: keys bounded and the overflow counted, a retry answered with the first answer and
+counted as a hit, an unkeyed request adding no entry, expiry on a clock rather than on the arrival of a
+new key, and the limits in the report equal to the limits the process applies),
 `lib/runtime-endpoint.test.mjs` (discovery, staleness, the layout the supervisor and the client
 must compute identically - the endpoint path **and the socket path** - the launcher rules, and that
 `cleanStaleSocket` leaves a socket a live listener answers alone, proved against a real Unix socket),
@@ -383,9 +562,14 @@ second), `lib/runtime-install-stamp.test.mjs` (the fingerprint and the drift rul
 facts: `npm ci` replaces the receipt's inode; the bytes say whether the tree moved - an unchanged
 lockfile is `severity: "none"`; a `node_modules/.cache` write is not drift; the mtime is never compared;
 and the guard, which reports a confirmed change once per tree, adopts an identical rewrite and stays
-armed, and has no power to end a process), `runtime/runtime-install-guard.test.mjs` (the host's
-boundary: reads and mutating calls both answered through a drift, `/health` and `/status` telling the
-truth, `runtime_shutting_down` reserved for a shutdown), and
+armed, and has no power to end a process), `runtime/runtime-memory.test.mjs` (the memory report, asked of a **real** runtime over its own
+socket: `runtime.memory` is in the contract and answered; the process block, the session block, the
+replay, cache, valve and sample blocks all answer with counters; the limits in the report are the
+limits the process applies, in the same numbers; the sample ring is filled by the process's own beat
+and one sample is a handful of numbers; the rows are capped and carry ids, cwds and counters and
+**no conversation content** - no `messages`, `prompt`, `content`, `summary`, `thinking`,
+`toolCallId`, no credential-shaped string; an untokened request is refused; the idle sweep answers
+and is recorded), and
 `scripts/reinstall-deps.test.mjs` (the lock, the refusals, the staged install and the two renames that
 land it with no install between them, a staging failure that leaves this checkout's `node_modules`
 untouched, a swap that cannot land and puts the previous tree back, the source the lifecycle scripts
