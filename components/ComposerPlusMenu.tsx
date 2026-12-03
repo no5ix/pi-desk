@@ -21,7 +21,7 @@
 // ChatInput (upstream-owned) keeps the open state and the ref — its one outside-click
 // handler closes every composer menu — and mounts this.
 
-import { useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { SessionAutomation, SessionAutomationChange } from "@/hooks/useSessionAutomation";
 import {
@@ -29,6 +29,7 @@ import {
   composerPanelAnchoring,
   getUpwardMenuMaxHeight,
   getVisibleTopBoundary,
+  upwardMenuMaxHeightCss,
 } from "@/lib/composer-panel-placement";
 import type { ThinkingLevelChoice } from "@/lib/composer-option-data";
 import type { ToolPreset } from "@/lib/tool-presets";
@@ -41,8 +42,8 @@ import { SideChatPlusIcon } from "./SideChatIcon";
 /** The hub page, or the page a row opened. */
 export type ComposerPlusPage = "root" | "model" | "reasoning" | "tools" | "session";
 
-/** The floor a page is given on a viewport too short for its rows; the list scrolls below it. */
-const PLUS_PAGE_MIN_HEIGHT = 160;
+/** The composer popovers' gap above the control they hang from. */
+const PLUS_MENU_GROW_GAP = 6;
 
 export interface ComposerPlusMenuProps {
   /** ChatInput's outside-click handler and keyboard navigation are keyed on this. */
@@ -127,6 +128,50 @@ export function ComposerPlusMenu({
   const compactingTitle = t("chat.stopCompaction")
     + (summarizationRetry ? ` · ${t("chat.compactingRetry", { attempt: summarizationRetry.attempt, max: summarizationRetry.maxAttempts })}` : "");
 
+  // The room above the `+`, re-measured while the panel is open. Read from the button (not
+  // from the panel), so the height the panel is given never feeds back into the
+  // measurement; the observers re-run it when the row above the composer, the window, the
+  // keyboard, or the chat's scroll moves that room — the composer in a prompt's own row
+  // sits wherever that prompt is in the list, so its room is not known at open alone.
+  const [space, setSpace] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!open) {
+      setSpace(null);
+      return;
+    }
+    const anchor = menuRef.current;
+    if (!anchor) return;
+    let frame: number | null = null;
+    const measure = () => {
+      frame = null;
+      // The panel's bottom edge sits PLUS_MENU_GROW_GAP above the `+`'s top edge.
+      const menuBottom = anchor.getBoundingClientRect().top - PLUS_MENU_GROW_GAP;
+      const next = getUpwardMenuMaxHeight(menuBottom, getVisibleTopBoundary(anchor));
+      setSpace((current) => (current === next ? current : next));
+    };
+    const schedule = () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    observer?.observe(anchor);
+    if (anchor.parentElement) observer?.observe(anchor.parentElement);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("resize", schedule);
+    viewport?.addEventListener("scroll", schedule);
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      observer?.disconnect();
+      viewport?.removeEventListener("resize", schedule);
+      viewport?.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+    };
+  }, [open, menuRef]);
+
   return (
     <div ref={menuRef} className="composer-plus-anchor">
       <button
@@ -155,26 +200,23 @@ export function ComposerPlusMenu({
       {open && (() => {
         const anchor = menuRef.current;
         // The composer's vertical rule, the same one the project chip's list uses: a menu
-        // that grows up is capped to the space above the chip, down to the chat column's
-        // top and the app topbar's bottom. The page's own viewport is the short one on a
-        // phone (`60vh` reads the tall layout viewport), so the measured cap is what keeps
-        // the rows under the header.
-        const cap = anchor
-          ? Math.max(PLUS_PAGE_MIN_HEIGHT, getUpwardMenuMaxHeight(anchor.getBoundingClientRect().top, getVisibleTopBoundary(anchor)))
-          : null;
+        // that grows up is capped to the space above the `+`, down to the chat column's
+        // top and the app topbar's bottom, and that space is a limit and never a floor.
+        // The page's own viewport is the short one on a phone (`60vh` reads the tall layout
+        // viewport), so the measured cap is what keeps every row under the header.
         const anchoring = composerPanelAnchoring(anchor, COMPOSER_PLUS_MENU_WIDTH(window.innerWidth), { alignLeft: true });
         return (
           <div
             className="native-popover app-menu composer-plus-menu"
             style={{
               position: "absolute",
-              bottom: "calc(100% + 6px)",
+              bottom: `calc(100% + ${PLUS_MENU_GROW_GAP}px)`,
               ...(anchoring ? { left: anchoring.left, width: anchoring.width } : { left: 0 }),
               zIndex: 100,
               display: "flex",
               flexDirection: "column",
               overflow: "hidden",
-              maxHeight: cap != null ? `min(60vh, 420px, ${cap}px)` : "min(60vh, 420px)",
+              maxHeight: upwardMenuMaxHeightCss(space),
             }}
           >
             {page === "root" ? (

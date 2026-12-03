@@ -5,7 +5,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { usePopTransition } from "@/hooks/usePopTransition";
 import { isImeComposing } from "@/lib/ime";
-import { COMPOSER_MODEL_MENU_WIDTH, composerPanelAnchoring } from "@/lib/composer-panel-placement";
+import { COMPOSER_MODEL_MENU_WIDTH, composerPanelAnchoring, getUpwardMenuMaxHeight, getVisibleTopBoundary, upwardMenuMaxHeightCss } from "@/lib/composer-panel-placement";
 import { SelectorRow } from "./SelectorRow";
 
 export interface ModelSelectorOption {
@@ -433,10 +433,18 @@ export function ModelSelector({
       {pop.mounted && anchorRect && (() => {
         const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
         const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
-        const spaceAbove = anchorRect.top - 8;
+        // Above the chip the boundary is not the viewport: the panel hangs inside the chat
+        // column, and the conversation header is drawn above it, so the room ends at the
+        // header's bottom edge (`getVisibleTopBoundary`). Below the chip the viewport is the
+        // boundary. Either way the room is a limit and never a floor — a panel forced past
+        // it hides its leading rows behind the chrome, unreachable by scroll.
+        const boundaryEl = rootRef.current ?? panelRef.current;
+        const spaceAbove = boundaryEl
+          ? getUpwardMenuMaxHeight(anchorRect.top - 6, getVisibleTopBoundary(boundaryEl))
+          : anchorRect.top - 8;
         const spaceBelow = viewportHeight - anchorRect.bottom - 8;
         const openAbove = placement === "up" || spaceAbove > spaceBelow;
-        const maxHeight = Math.max(120, Math.min(openAbove ? spaceAbove : spaceBelow, viewportHeight * 0.6));
+        const maxHeight = Math.min(openAbove ? spaceAbove : spaceBelow, viewportHeight * 0.6);
         // In the composer, the panel hangs from its own button and is placed by the
         // shared engine: a number for the width (never shrink-to-fit on the 32px chip)
         // and a box that stops at the sidebar. `composerPanelAnchoring` returns the
@@ -477,7 +485,7 @@ export function ModelSelector({
               zIndex: 500,
               display: "flex",
               flexDirection: "column",
-              maxHeight,
+              maxHeight: upwardMenuMaxHeightCss(maxHeight, "60vh"),
               overflow: "hidden",
               border: "var(--hairline) solid var(--border)",
               borderRadius: "var(--radius-md)",

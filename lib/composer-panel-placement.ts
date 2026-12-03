@@ -20,9 +20,10 @@
  *   decides the left edge is the column itself — a composer menu stops at the sidebar's
  *   edge instead of disappearing under it. The gutter keeps the menu's shadow on the page.
  *
- * Vertically the same rule runs the other way, and lives here too: a composer menu that
- * grows up is capped to the space between its anchor and the boundary above it
- * (`getVisibleTopBoundary` / `getUpwardMenuMaxHeight`, #63).
+ * Vertically the same rule runs the other way, and lives here too: a menu that grows up is
+ * capped to the space between its anchor and the boundary above it
+ * (`getVisibleTopBoundary` / `getUpwardMenuMaxHeight`, #63), and `upwardMenuMaxHeightCss`
+ * turns that measurement into the box's `max-height` — a limit, never a floor.
  */
 
 /** Clear space kept from every edge the menu can be clipped by. */
@@ -165,6 +166,27 @@ export function getUpwardMenuMaxHeight(
   gap = UPWARD_MENU_GAP,
 ): number {
   return Math.max(0, Math.floor(menuBottom - visibleTop - gap));
+}
+/**
+ * The `maxHeight` for a panel that grows up: the panel's own cap and the measured room,
+ * the shorter of the two, so the panel stops at the header instead of running behind it.
+ * With nothing measured (a server render, a detached anchor) the panel keeps its own cap.
+ *
+ * The measured room is a limit, never a floor. What bounds a composer menu from above is
+ * the app's own chrome — the topbar, the chat column's clipping top — painted *above* the
+ * menu, so a panel allowed past the room it has hides its leading rows behind the header,
+ * where no scroll reaches them (the report "the panel is covered by the conversation
+ * header", with the composer in a prompt's own row near the top of the list). A
+ * `Math.max(120, cap)` written to keep a menu from becoming a sliver is exactly that
+ * regression: a floor on a `max-height` only weakens the cap. A menu in a tight box
+ * shrinks and its list scrolls.
+ */
+export function upwardMenuMaxHeightCss(
+  space: number | null,
+  panelCap = "min(60vh, 420px)",
+): string {
+  if (space == null) return panelCap;
+  return `min(${panelCap}, ${Math.max(0, Math.floor(space))}px)`;
 }
 
 /** A box in viewport CSS pixels, as a DOM rectangle reports it. */
