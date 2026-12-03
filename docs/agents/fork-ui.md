@@ -898,26 +898,33 @@ the tip's labels are keys in all three locales now, and `lib/i18n/registry.test.
 the locales in step) and on a phone a native tooltip never opens, so the full name was
 unreachable exactly where the row cuts it.
 
-**A pointer's click copies the value the tip is showing.** The project label's click puts the
-working folder's path on the clipboard and the branch label's click puts the branch name there
-— each chip copies exactly what its own tip names, never the neighbour's value. These are the
-words typed outside the app (`cd`, `git switch`, a PR's base, a path in a bug report), and the
-header cut the branch label first, so it was the worst thing in the row to transcribe by hand.
-`useTopbarTip({ activate })` owns the rule: `event.pointerType === "touch"` keeps the tap's pin
-(opening the tip is the way in on a phone, and a copy there would trade a name the reader
-cannot see for a clipboard they cannot see), and a keyboard's Enter has no pointer type so a
-focused chip copies too — focus already opened the tip. `activate` returns `false` (or throws)
+**A click copies the value the tip is showing, and on a phone a tap is that click.** The project
+label's click puts the working folder's path on the clipboard and the branch label's click puts
+the branch name there — each chip copies exactly what its own tip names, never the neighbour's
+value. These are the words typed outside the app (`cd`, `git switch`, a PR's base, a path in a bug
+report), and the header cut the branch label first, so it was the worst thing in the row to
+transcribe by hand. `useTopbarTip({ activate })` owns the rule and it has no device branch: the
+action runs for a mouse and for a finger alike, and a keyboard's Enter (no pointer type) is a click
+too. The phone used to be exempt — `event.pointerType === "touch"` only toggled the tip's pin, on
+the theory that a copy there would trade a name the reader cannot see for a clipboard they cannot
+see — and that is exactly what reached the user as *"when I click the branch name and the project
+name on my phone, nothing happens"*: a tap spent itself opening a tooltip and answered no gesture.
+A tap on a chip with an action now **pins the tip open** (`setPinned(true)`, never a toggle: the
+`Copied` line is a row of that tip, and a tap that closed it would hide its own answer) and runs
+the copy. A chip with **no** action (the context ring) keeps the tap's toggle — for it a click is
+only the way in. `activate` returns `false` (or throws)
 when the copy did not happen, and then the tip shows **nothing**: `Copied` is a claim about the
 clipboard and is never printed for a copy that failed. The answer is a row of the tip that is
 already open (`.app-topbar-tip-copied`, `--success`, `COPIED_NOTICE_MS`), never a toast over
 the conversation, and the row is not a `.app-topbar-tip-value` — the e2e measures one value row
 per tip, and a sentence dressed as a value would be a second path in a branch tip. The promise
-(`.app-topbar-tip-hint`, `chat.tipClickToCopy`) is asked of the **pointer**, not the viewport:
-`!useCoarsePointer()` renders it, because a finger's tap copies nothing and a phone must not be
-promised a gesture it does not have. The composer's branch chip is a *switch* (the name opens
+(`.app-topbar-tip-hint`, `chat.tipClickToCopy`) is rendered by `showHint`, and a chip that has an
+`activate` passes it unconditionally: after the phone fix the gesture is real on every pointer, so
+the hint is true everywhere (`!useCoarsePointer()` gating it was the old exemption's visible half,
+and a phone rendered no hint for a tap that copied nothing). The composer's branch chip is a *switch* (the name opens
 the branch menu) and keeps that meaning: only the header's labels copy. Pinned by
-`components/AppShell.topbar-branch.test.mjs` (the copy wiring, the refused copy, the phone's
-pin, the keys in all three locales) and measured by `e2e/topbar-project-row.mjs`.
+`components/AppShell.topbar-branch.test.mjs` (the copy wiring, the refused copy, the tap that
+copies on a phone, the keys in all three locales) and measured by `e2e/topbar-project-row.mjs`.
 
 **A worktree is a checkout of its project, not a project of its own.** Working in
 `tab-to-find-worktrees/fix-wt-test-first-click-delayed-scroll`, the header and the composer

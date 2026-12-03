@@ -61,8 +61,12 @@ test("the branch is a control that opens a tip, and nothing renders where there 
   assert.match(tip, /onPointerEnter: \(event: React\.PointerEvent\) => \{[\s\S]*?if \(event\.pointerType === "touch"\) return;/,
     "a touch pointer is owned by the click, so a tap does not fight the hover");
   assert.match(tip, /onFocus: \(\) => setFocused\(true\)/, "the keyboard opens it");
-  assert.match(tip, /if \(pointerType === "touch" \|\| !activate\) \{\n\s*setPinned\(\(current\) => !current\);\n\s*return;/,
-    "a finger's tap opens it on a phone, and a pointer that asked for no action keeps the tap's pin");
+  assert.match(tip, /if \(!activate\) \{\n\s*setPinned\(\(current\) => !current\);\n\s*return;\/,
+    "a control that asked for no action keeps the tap's toggle: for it a click is only the way in");
+  assert.match(tip, /if \(pointerType === "touch"\) setPinned\(true\);/,
+    "a finger's tap pins the tip open, so the copy's own answer is on screen where there is no hover");
+  assert.ok(!/if \(pointerType === "touch" \|\| !activate\)/.test(tip),
+    "a touch tap is no longer exempt from the action: on a phone, clicking the branch and project labels used to do nothing at all");
   assert.match(tip, /const pointerType = \(event\.nativeEvent as PointerEvent \| undefined\)\?\.pointerType;/,
     "the pointer is asked of the native event — React types a synthetic click as a plain MouseEvent");
   assert.match(tip, /void Promise\.resolve\(activate\(\)\)/, "a pointer's click runs the control's own action");
@@ -70,10 +74,10 @@ test("the branch is a control that opens a tip, and nothing renders where there 
     "a copy that did not happen shows no `Copied`: the tip would claim a clipboard it never touched");
   assert.match(chip, /await copyText\(branch\);/, "the branch label's click copies the branch name — the name, not the folder");
   assert.match(chip, /useTopbarTip<HTMLButtonElement>\(\{\n\s*activate: copyBranch,\n\s*\}\)/);
-  assert.match(chip, /<TopbarTipCopyRow copied=\{copied\} showHint=\{finePointer\} \/>/,
-    "the tip says what the click does, then says it happened");
-  assert.match(chip, /const finePointer = !useCoarsePointer\(\);/,
-    "the hint is asked of the pointer, not the width: a phone's tap copies nothing");
+  assert.match(chip, /<TopbarTipCopyRow copied=\{copied\} showHint \/>/,
+    "the tip says what the click does, then says it happened — on a phone exactly as on a desktop");
+  assert.ok(!chip.includes("useCoarsePointer"),
+    "the hint is no longer gated on the pointer: a tap copies, so the promise is true everywhere");
   assert.match(tip, /if \(event\.key !== "Escape"\) return;/);
   assert.match(tip, /document\.addEventListener\("pointerdown", onPointerDown, true\)/, "a tap elsewhere closes it");
   assert.match(chip, /<TopbarTipRow\n\s*label=\{t\(isWorktree \? "chat\.branchTipWorktreeLabel" : "chat\.branchTipBranchLabel"\)\}\n\s*value=\{branch\}/,
@@ -95,7 +99,8 @@ test("the project label opens the same tip with the folder it points at", () => 
   assert.match(projectChip, /<TopbarTipRow label=\{t\("chat\.projectTipPathLabel"\)\} value=\{path\} \/>/);
   assert.match(projectChip, /await copyText\(path\);/, "the project label's click copies the working folder's path");
   assert.match(projectChip, /useTopbarTip<HTMLButtonElement>\(\{\n\s*activate: copyPath,\n\s*\}\)/);
-  assert.match(projectChip, /<TopbarTipCopyRow copied=\{copied\} showHint=\{finePointer\} \/>/);
+  assert.match(projectChip, /<TopbarTipCopyRow copied=\{copied\} showHint \/>/);
+  assert.ok(!projectChip.includes("useCoarsePointer"), "the project chip promises the copy on a phone too");
   assert.match(tip, /export function TopbarTipCopyRow\(/, "the copy line is the tip family's, not one chip's");
   assert.match(css, /\.app-topbar-tip-copied \{[\s\S]*?color: var\(--success\);/,
     "the answer is styled in the fork sheet, in the app's own success ink");

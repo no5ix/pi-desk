@@ -63,11 +63,13 @@ const COPIED_NOTICE_MS = 1400;
 export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>(
   options: {
     /**
-     * What a **pointer's** click on the control does, next to opening the tip: the header's
-     * chips put their value on the clipboard (the folder path, the branch name). A finger's tap
-     * is left alone — on a phone the tip is the only place the cut name exists, so the tap stays
-     * the way in and a copy never replaces it. A keyboard's Enter has no pointer type and is a
-     * click, so a focused chip copies too (focus already opened the tip).
+     * What a click on the control does, next to opening the tip: the header's chips put their
+     * value on the clipboard (the folder path, the branch name). **A finger's tap is the same
+     * gesture** — the report was "I click the branch name and the project name on my phone and
+     * nothing happens", because the phone's tap opened a tip and copied nothing while the
+     * desktop's click copied. A tap now pins the tip open (never toggled shut: the `Copied`
+     * answer lives in the tip, so a tap that closed it would hide its own answer) and runs the
+     * action. A keyboard's Enter has no pointer type and is a click, so a focused chip copies too.
      *
      * The action belongs to the control, not to the tip: the tip is the readout, and the app's
      * rule is that a readout carries no control the pointer has to aim at.
@@ -202,18 +204,22 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>(
     onFocus: () => setFocused(true),
     onBlur: () => setFocused(false),
     onClick: (event: React.MouseEvent) => {
-      // A finger taps a tip open. A pointer's click opens it (hover already did) and runs the
-      // control's own action, so the header's labels answer a click with their value in the
-      // clipboard. A fine pointer that never asked for an action keeps the tap's pin: a click is
-      // the way in for a keyboard user and for a pointer that cannot hover.
+      // One gesture on every device: a click opens the tip (hover already did on a desktop) and
+      // runs the control's own action, so the header's labels answer a pointer **and a finger**
+      // with their value in the clipboard. A control that asked for no action keeps the tap's
+      // toggle: for it, a click is only the way in (the context chip), for a keyboard user and
+      // for a pointer that cannot hover.
       // React types a synthetic click as a plain `MouseEvent`; the native click a pointer
       // produced carries the pointer type, and that is the whole question — finger or pointer.
       const pointerType = (event.nativeEvent as PointerEvent | undefined)?.pointerType;
       const activate = options.activate;
-      if (pointerType === "touch" || !activate) {
+      if (!activate) {
         setPinned((current) => !current);
         return;
       }
+      // A touch has no hover to hold the tip open, and the copy's answer is a row of that tip:
+      // a tap pins it open, so the value the row cut and the `Copied` line are both on screen.
+      if (pointerType === "touch") setPinned(true);
       void Promise.resolve(activate()).then((ok) => {
         // A copy that failed says nothing: the tip would claim a clipboard it did not touch.
         if (ok === false) return;
@@ -323,8 +329,9 @@ export function TopbarTipRow({ label, value }: { label: string; value: string })
  * names the value says what the click does, and says `Copied` right after it did. The
  * two states share the row's slot, so the tip never shows a promise it has just kept.
  *
- * `showHint` is the pointer, not the width: a finger's tap only opens the tip, so on a
- * touch device there is nothing to promise and the row is not rendered at all.
+ * The hint is shown wherever the control's own `activate` runs, which after the phone fix is
+ * on every pointer: a finger's tap copies too, so a phone gets the same promise and the same
+ * answer. A control with no action passes no `showHint` and renders no row.
  */
 export function TopbarTipCopyRow({ copied, showHint }: { copied: boolean; showHint: boolean }) {
   const { t } = useI18n();

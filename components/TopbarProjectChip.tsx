@@ -2,7 +2,6 @@
 
 import { useCallback } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { useCoarsePointer } from "@/hooks/useIsMobile";
 import { copyText } from "@/lib/clipboard";
 import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 import { TopbarTip, TopbarTipCopyRow, TopbarTipRow, useTopbarTip } from "./TopbarTip";
@@ -39,14 +38,14 @@ import { TopbarTip, TopbarTipCopyRow, TopbarTipRow, useTopbarTip } from "./Topba
  * header's own first button opens. Space decides how much of a label shows; it never
  * decides which control is there, and neither does the device.
  *
- * **A pointer's click puts the folder on the clipboard.** The path the label stands for is
- * the thing asked for outside the app — a `cd`, a paste into a terminal, a path in a bug
- * report — and copying it used to mean opening the Git panel and finding the row. So the
- * control that already shows the path hands it over, and the tip that names it says `Click
- * to copy` and then `Copied`: one gesture, one answer, no toast over the conversation. A
- * finger's tap is left alone (the tap is the way into the tip, and the tip is the only
- * place a cut path exists); Enter on a focused chip copies, because focus opened the tip
- * already.
+ * **A click puts the folder on the clipboard, a tap exactly as much as a pointer.** The path the
+ * label stands for is the thing asked for outside the app — a `cd`, a paste into a terminal, a
+ * path in a bug report — and copying it used to mean opening the Git panel and finding the row. So
+ * the control that already shows the path hands it over, and the tip that names it says `Click to
+ * copy` and then `Copied`: one gesture, one answer, no toast over the conversation. The phone was
+ * left out of that ("a finger's tap is the way into the tip"), and the reader tapping the project
+ * label on a phone reported plain nothing happening, so the tap is now the desktop's gesture: it
+ * pins the tip open, copies the path, and the tip says `Copied`. Enter on a focused chip copies too.
  */
 export function TopbarProjectChip({
   name,
@@ -60,9 +59,6 @@ export function TopbarProjectChip({
   isWorktree?: boolean;
 }) {
   const { t } = useI18n();
-  // The hint is the pointer's, not the viewport's: a phone's tap opens the tip and copies
-  // nothing, so promising a copy there would be a lie about the gesture the reader has.
-  const finePointer = !useCoarsePointer();
   const copyPath = useCallback(async () => {
     if (!path) return false;
     try {
@@ -94,7 +90,7 @@ export function TopbarProjectChip({
       {pop.mounted && path ? (
         <TopbarTip tipId={tipId} pos={pos} tipRef={tipRef} closing={pop.closing}>
           <TopbarTipRow label={t("chat.projectTipPathLabel")} value={path} />
-          <TopbarTipCopyRow copied={copied} showHint={finePointer} />
+          <TopbarTipCopyRow copied={copied} showHint />
         </TopbarTip>
       ) : null}
     </small>

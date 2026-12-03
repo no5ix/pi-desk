@@ -2,7 +2,6 @@
 
 import { useCallback } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { useCoarsePointer } from "@/hooks/useIsMobile";
 import { copyText } from "@/lib/clipboard";
 import { BranchIcon } from "./GitIcons";
 import { TopbarTip, TopbarTipCopyRow, TopbarTipRow, useTopbarTip } from "./TopbarTip";
@@ -19,12 +18,14 @@ import { TopbarTip, TopbarTipCopyRow, TopbarTipRow, useTopbarTip } from "./Topba
  * is the only place the complete name exists. The folder is not repeated here: the
  * project label in front of it carries it, as its own tip.
  *
- * **A pointer's click puts the name on the clipboard.** A branch name is typed elsewhere —
- * `git switch`, a PR's base, a message to a colleague — and it is the label the row cuts
- * first, so it was the worst thing in the header to transcribe by hand. The chip that shows
- * it now hands it over, and its tip says `Click to copy`, then `Copied`. The name, never a
+ * **A click puts the name on the clipboard, a tap exactly as much as a pointer.** A branch name
+ * is typed elsewhere — `git switch`, a PR's base, a message to a colleague — and it is the label
+ * the row cuts first, so it was the worst thing in the header to transcribe by hand. The chip that
+ * shows it now hands it over, and its tip says `Click to copy`, then `Copied`. The name, never a
  * `refs/heads/` form and never the folder: the project chip in front of it copies the folder.
- * A finger's tap stays the way into the tip, exactly as on the project chip.
+ * The phone used to be the exception — its tap opened the tip and copied nothing, which reached
+ * the user as "I click the branch name on my phone and nothing happens" — so the tap is now the
+ * same control: it pins the tip open and copies, and the tip answers `Copied`.
  */
 export function TopbarBranchChip({
   branch,
@@ -36,9 +37,6 @@ export function TopbarBranchChip({
   isWorktree: boolean;
 }) {
   const { t } = useI18n();
-  // The hint is the pointer's, not the viewport's: a phone's tap opens the tip and copies
-  // nothing.
-  const finePointer = !useCoarsePointer();
   const copyBranch = useCallback(async () => {
     if (!branch) return false;
     try {
@@ -78,7 +76,7 @@ export function TopbarBranchChip({
             label={t(isWorktree ? "chat.branchTipWorktreeLabel" : "chat.branchTipBranchLabel")}
             value={branch}
           />
-          <TopbarTipCopyRow copied={copied} showHint={finePointer} />
+          <TopbarTipCopyRow copied={copied} showHint />
         </TopbarTip>
       ) : null}
     </span>
