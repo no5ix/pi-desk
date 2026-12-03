@@ -1,4 +1,5 @@
 import type { GitExecutor } from "../core/git-executor";
+import { readWorktreeBranchCheckouts, type WorktreeBranchCheckout } from "../worktree-head-branch";
 import type { BranchInfo } from "../types";
 import { resolveDefaultBranchName } from "./default-branch";
 import { parseGitRef } from "./ref-parser";
@@ -20,10 +21,11 @@ export class RefService {
       "%(upstream:remotename)",
       "%(upstream:remoteref)",
     ].join(REF_FMT_FIELD_SEP);
-    const worktreeCheckouts = parseWorktreeCheckouts(
+    const worktreeCheckouts = await readWorktreeCheckouts(
       await this.executor
         .text(["worktree", "list", "--porcelain"])
         .catch(() => ""),
+      this.executor,
     );
     const localOutput = await this.executor.text([
       "branch",
@@ -248,10 +250,7 @@ function parseTrack(track: string): { ahead: number; behind: number } {
 }
 
 /** A checkout that holds a branch: where it is, and whether it is the repository's **main** one. */
-interface WorktreeCheckout {
-  path: string;
-  isMain: boolean;
-}
+type WorktreeCheckout = WorktreeBranchCheckout;
 
 /**
  * `branch ref` -> the checkout that holds it, read from `worktree list --porcelain`.
@@ -261,20 +260,35 @@ interface WorktreeCheckout {
  * to a delete: a linked worktree is a checkout the app can remove, so the branch it
  * holds is deletable — while the main checkout is the project's own folder, which is
  * never removable, so a branch it holds stays where it is.
+ *
+ * A checkout **mid-rebase** prints `detached` and no `branch` line: git detaches HEAD for
+ * the whole rebase, so the naive read drops the branch's checkout for the length of the
+ * operation the panel is showing a "Rebasing …" bar for. This map is where the branch row's
+ * worktree glyph, its "checked out in <folder>" affordance and its delete guard come from,
+ * so the branch is recovered from the checkout's own rebase record — the shared rule in
+ * `lib/git/worktree-head-branch.ts`, the same files behind the panel's label.
  */
-function parseWorktreeCheckouts(output: string): Map<string, WorktreeCheckout> {
-  const result = new Map<string, WorktreeCheckout>();
-  let worktreePath: string | undefined;
-  let block = -1;
-  for (const line of output.split("\n")) {
-    if (line.startsWith("worktree ")) {
-      block += 1;
-      worktreePath = line.slice("worktree ".length);
-    } else if (line.startsWith("branch ") && worktreePath) {
-      result.set(line.slice("branch ".length), { path: worktreePath, isMain: block === 0 });
-    } else if (!line.trim()) {
-      worktreePath = undefined;
-    }
+async function readWorktreeCheckouts(
+  output: string,
+  executor: GitExecutor,
+): Promise<Map<string, WorktreeCheckout>> {
+  return readWorktreeBranchCheckouts(output, (worktreePath) => detachedWorktreeGitDir(executor, worktreePath));
+}
+
+/**
+ * The gitdir of a detached worktree, for its rebase record. git omits the `gitdir` line
+ * for the standard layout, so it is asked of the checkout itself. A detached checkout is
+ * rare and usually one, so this costs a process only in that case, and a folder git
+ * cannot answer for is answered with no branch.
+ */
+async function detachedWorktreeGitDir(
+  executor: GitExecutor,
+  worktreePath: string,
+): Promise<string | null> {
+  if (!worktreePath) return null;
+  try {
+    return (await executor.text(["-C", worktreePath, "rev-parse", "--absolute-git-dir"])).trim() || null;
+  } catch {
+    return null;
   }
-  return result;
 }

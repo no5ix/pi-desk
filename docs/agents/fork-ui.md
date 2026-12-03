@@ -1436,6 +1436,35 @@ the chat. The branch name is polled (`hooks/useProjectBranch.ts`: 3s on the chea
 `GET /api/worktrees/branch`, refresh on tab focus, 60s client cache, `setBranch` only
 on a change) — a checkout made in a terminal shows up without a reload.
 
+### A rebase in progress keeps the branch its worktree holds
+
+`git worktree list --porcelain` names a checkout's branch with a `branch refs/heads/…` line
+and prints `detached` with **no branch line** while its HEAD is detached — and a rebase
+detaches HEAD for its whole duration, so a worktree stopped on a conflict reported no
+branch at all. Every reader of that output lost the same fact at once: the composer's
+picker painted the branch as a plain name with no worktree glyph and let its current row
+fall back to the same-named `origin/…` row; the Git panel's branch rows lost their
+checkout (`checkedOutWorktreePath`, and with it the glyph, the "work in that folder"
+affordance and the delete guard); the branch-shift guard stopped refusing a branch git is
+busy with; and `readCurrentBranch` answered null, which hides the composer's branch chip
+altogether — the user watching `Rebasing wt/x — step 1 of 6` had no branch picker to open.
+
+The rule is one module, `lib/git/worktree-head-branch.ts`: parse the porcelain blocks
+(git's **first block** is the main checkout, never "the first block that survived a
+filter"), and for a detached block read the branch git records in that checkout's own
+gitdir — `rebase-merge/head-name` (the merge backend, the default) or
+`rebase-apply/head-name` (`--apply`), the same two files `GitService.getRebaseState()`
+reads for the "Rebasing …" label, so the label and the pickers name one branch. git omits
+the `gitdir` line for the standard layout, so a detached block is asked for its gitdir with
+one short `rev-parse` on that checkout — no call at all when nothing is detached. Detached
+is not rebasing: a bare detached HEAD, a cherry-pick and a bisect record no branch, and the
+recovery says nothing for them rather than guessing at the user's HEAD.
+`lib/git/worktree-head-branch.test.mjs` pins the parse and the recovery against git 2.54's
+own output; `lib/worktree.ts` (the picker's list, `resolveProject`, `readCurrentBranch`),
+`lib/git/refs/ref-service.ts` (the panel's rows), `lib/git/git-service.ts` (the branch-shift
+guard) and `lib/project-branches.ts` (the project rows) all read through it, so a fourth
+parser cannot drift back.
+
 ## Composer drafts: one copy per device
 
 A composer's content is saved **per device**, never on one shared surface: the

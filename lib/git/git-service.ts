@@ -8,6 +8,7 @@ import { IndexTransaction } from "./commit/index-transaction";
 import type { CommitPathSelection } from "./commit/types";
 import { GIT_NETWORK_TIMEOUT_MS, GitCommandError, GitExecutor } from "./core/git-executor";
 import type { GitRunOptions } from "./core/git-executor";
+import { readWorktreeBranchCheckouts } from "./worktree-head-branch";
 import type { GitOperationResult } from "./core/operation-result";
 import { BranchShiftError, BranchShiftErrorCode } from "./errors";
 import { computeGraphLayout } from "./graph-layout";
@@ -1224,9 +1225,12 @@ export class GitService {
       return;
     }
 
-    const checkedOutPath = parseWorktreeCheckouts(
-      await this.execGit(["worktree", "list", "--porcelain"]),
-    ).get(localRef);
+    const checkedOutPath = (
+      await readWorktreeBranchCheckouts(
+        await this.execGit(["worktree", "list", "--porcelain"]),
+        (worktreePath) => detachedWorktreeGitDir(this.executor, worktreePath),
+      )
+    ).get(localRef)?.path;
     if (checkedOutPath) {
       throw new BranchShiftError(
         BranchShiftErrorCode.BRANCH_CHECKED_OUT_IN_WORKTREE,
@@ -2003,19 +2007,19 @@ function gitErrorText(error: unknown): string {
   return String(error);
 }
 
-function parseWorktreeCheckouts(output: string): Map<string, string> {
-  const result = new Map<string, string>();
-  let worktreePath: string | null = null;
-  for (const line of output.split("\n")) {
-    if (line.startsWith("worktree ")) {
-      worktreePath = line.slice("worktree ".length);
-    } else if (line.startsWith("branch ") && worktreePath) {
-      result.set(line.slice("branch ".length), worktreePath);
-    } else if (!line.trim()) {
-      worktreePath = null;
-    }
+/**
+ * The gitdir of a detached worktree, so the branch its rebase is running on can be read
+ * from that checkout's own record (git detaches HEAD for the whole rebase and prints no
+ * `branch` line for it). A detached checkout is rare and usually one, so this runs only
+ * then, and a folder git cannot answer for has no record to read.
+ */
+async function detachedWorktreeGitDir(executor: GitExecutor, worktreePath: string): Promise<string | null> {
+  if (!worktreePath) return null;
+  try {
+    return (await executor.text(["-C", worktreePath, "rev-parse", "--absolute-git-dir"])).trim() || null;
+  } catch {
+    return null;
   }
-  return result;
 }
 
 function parseLogOutput(output: string): CommitNode[] {

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { isCwdAllowed } from "./file-access";
 import { inspectGitRepo } from "./git/repo-discovery";
+import { readRebaseBranchName } from "./git/worktree-head-branch";
 
 /**
  * The branch of every project folder the app lists.
@@ -76,8 +77,11 @@ async function probeProjectBranch(resolved: string): Promise<ProjectBranch> {
       { env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat" } },
     );
     const name = stdout.trim();
-    // A detached HEAD answers "HEAD"; the list shows it as detached, not as a branch called HEAD.
-    branch = name && name !== "HEAD" ? name : null;
+    // A detached HEAD answers "HEAD"; the list shows it as detached, not as a branch called HEAD
+    // — except mid-rebase, where the checkout is detached for the whole operation and git keeps
+    // the branch it is rebasing in that checkout's own gitdir. Naming it is what keeps the
+    // project row and the branch picker on the branch the rebase is running on.
+    branch = name && name !== "HEAD" ? name : readRebaseBranchName(paths.gitDir);
   } catch {
     branch = null;
   }

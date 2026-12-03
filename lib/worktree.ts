@@ -4,6 +4,7 @@ import { access, lstat } from "fs/promises";
 import { basename, dirname, join, resolve, sep } from "path";
 import { promisify } from "util";
 import { allowFileRoot } from "./allowed-roots";
+import { parseWorktreeBlocks, readRebaseBranchName } from "./git/worktree-head-branch";
 import { samePath, toNativePath } from "./paths";
 import { errorMessage } from "./errors.ts";
 import { userHome } from "./user-home";
@@ -263,9 +264,15 @@ async function resolveProjectUncached(cwd: string): Promise<ProjectInfo> {
     const isTopLevel = samePath(toplevel, realCwd);
     const isWorktreeTopLevel = !samePath(gitDir, commonDir) && isTopLevel;
     const topLevelProjectRoot = isWorktreeTopLevel ? repoRootFromCommonDir(commonDir) : toplevel;
+    // A detached HEAD answers the bare "HEAD", and a checkout mid-rebase is detached for
+    // the length of the rebase. git records the branch it is rebasing in that checkout's
+    // own gitdir, so the identity keeps naming it through a conflict — the same branch
+    // the Git panel's "Rebasing …" label names, and the branch the composer's chip and
+    // the picker need in order to be shown at all.
+    const branch = ref && ref !== "HEAD" ? ref : readRebaseBranchName(gitDir);
     info = {
       projectRoot: isTopLevel ? await realPathOrSelfAsync(topLevelProjectRoot) : cwd,
-      branch: ref && ref !== "HEAD" ? ref : null,
+      branch,
       isWorktree: isWorktreeTopLevel,
       isTopLevel,
     };
@@ -293,37 +300,39 @@ async function getRepoRoot(cwd: string): Promise<string> {
   return realPathOrSelf(repoRootFromCommonDir(toNativePath(commonDir)));
 }
 
-/** Every worktree git has registered, `missing` when it is prunable or its folder is gone. */
-async function listRegisteredWorktrees(cwd: string): Promise<{ path: string; branch: string | null; missing: boolean }[]> {
+/**
+ * Every worktree git has registered, `missing` when it is prunable or its folder is gone.
+ *
+ * `branch` is git's `branch` line — and when HEAD is detached, the branch a rebase in
+ * that checkout is operating on. git detaches HEAD for the whole duration of a rebase,
+ * prints `detached` with no branch line, and does not print the worktree's gitdir for a
+ * standard layout, so the branch is recovered from a short `rev-parse` on that checkout
+ * plus git's own rebase record (`lib/git/worktree-head-branch.ts`). Without it a
+ * worktree mid-rebase reports no branch, and every picker that reads this list paints
+ * its branch as a plain branch with no worktree glyph, loses the current row, and lets
+ * `git worktree add` be asked for a branch git is busy with.
+ */
+async function listRegisteredWorktrees(cwd: string): Promise<{ path: string; branch: string | null; isMain: boolean; missing: boolean }[]> {
   const out = await git(cwd, ["worktree", "list", "--porcelain"]);
-  const worktrees: { path: string; branch: string | null; missing: boolean }[] = [];
-  let current: { path: string; branch?: string; prunable?: boolean } | null = null;
-
-  const flush = () => {
-    if (current?.path) {
-      worktrees.push({
-        path: current.path,
-        branch: current.branch ?? null,
-        missing: current.prunable === true || !existsSync(current.path),
-      });
+  return Promise.all(parseWorktreeBlocks(out).map(async (block) => {
+    const path = toNativePath(block.path);
+    const missing = block.prunable || !existsSync(path);
+    let branch = block.branch;
+    if (!branch && !missing) {
+      branch = readRebaseBranchName(block.gitdir ?? await registeredWorktreeGitDir(path));
     }
-    current = null;
-  };
+    return { path, branch, isMain: block.isMain, missing };
+  }));
+}
 
-  for (const line of out.split("\n")) {
-    if (line.startsWith("worktree ")) {
-      flush();
-      current = { path: toNativePath(line.slice("worktree ".length).trim()) };
-    } else if (line.startsWith("branch ") && current) {
-      current.branch = line.slice("branch ".length).trim().replace(/^refs\/heads\//, "");
-    } else if (line.startsWith("prunable") && current) {
-      current.prunable = true;
-    } else if (line.trim() === "") {
-      flush();
-    }
+/** The gitdir of one listed worktree, for the detached blocks' rebase record. */
+async function registeredWorktreeGitDir(path: string): Promise<string | null> {
+  try {
+    return (await git(path, ["rev-parse", "--absolute-git-dir"], 10_000)).trim() || null;
+  } catch {
+    // A folder git cannot answer for has no rebase record to read.
+    return null;
   }
-  flush();
-  return worktrees;
 }
 
 export async function listWorktrees(cwd: string): Promise<WorktreeInfo[]> {
@@ -332,7 +341,7 @@ export async function listWorktrees(cwd: string): Promise<WorktreeInfo[]> {
   // them prunable yet.
   return (await listRegisteredWorktrees(cwd))
     .filter((worktree) => !worktree.missing)
-    .map(({ path, branch }, index) => ({ path, branch, isMain: index === 0 }));
+    .map(({ path, branch, isMain }) => ({ path, branch, isMain }));
 }
 
 function findWorktreeByPath(worktrees: readonly WorktreeInfo[], candidate: string): WorktreeInfo | undefined {
@@ -502,13 +511,20 @@ export async function switchBranch(cwd: string, branch: string): Promise<{ branc
  * 60-second cache, which is far too stale for a label the user watches.
  *
  * Null for a detached HEAD, a non-git folder, or a read that failed; the header
- * shows nothing in every case.
+ * shows nothing in every case — except mid-rebase, where the branch under rebase is
+ * named from git's own record: a conflicted rebase detaches HEAD, and a composer with no
+ * branch has no branch chip, which leaves the user with no branch picker to open at all
+ * while the rebase they are watching is the reason the row exists.
  */
 export async function readCurrentBranch(cwd: string): Promise<string | null> {
   try {
-    const name = (await git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "HEAD"], 5_000)).trim();
+    const out = await git(cwd, [
+      "rev-parse", "--absolute-git-dir",
+      "--abbrev-ref", "--symbolic-full-name", "HEAD",
+    ], 5_000);
+    const [gitDir, ref] = out.split("\n").map((line) => line.trim());
     // `--abbrev-ref` answers the bare "HEAD" for a detached checkout.
-    return name && name !== "HEAD" ? name : null;
+    return ref && ref !== "HEAD" ? ref : readRebaseBranchName(gitDir);
   } catch {
     return null;
   }
