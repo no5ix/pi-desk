@@ -4169,7 +4169,8 @@ export function getRetentionSummary(now: number = Date.now()): {
  * session is not evicted and reloaded on the next beat.
  */
 export function releaseIdleSessionsUnderPressure(options: {
-  targetBytes: number;
+  /** Optional session-file budget; omit for heap pressure, which uses an eviction count instead. */
+  targetBytes?: number;
   graceMs?: number;
   maxEvictions?: number;
   now?: number;
@@ -4187,11 +4188,13 @@ export function releaseIdleSessionsUnderPressure(options: {
   }
   const evicted: string[] = [];
   for (const id of selectIdleSessionsUnderPressure(candidates, {
-    targetBytes: options.targetBytes,
+    ...(options.targetBytes !== undefined ? { targetBytes: options.targetBytes } : {}),
     maxEvictions: options.maxEvictions,
   })) {
     const wrapper = wrappers.get(id);
-    if (!wrapper) continue;
+    // Re-check the complete liveness predicate immediately before shutdown. A page, tool, queued
+    // prompt, or extension interaction may have made the candidate active since the first pass.
+    if (!wrapper || !wrapper.idleCapCandidate(now, options.graceMs ?? 0)) continue;
     evicted.push(id);
     void wrapper.shutdown().catch((error) => {
       console.error("[pi-web] failed to release a session under memory pressure:", error instanceof Error ? error.message : error);
