@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * The project fold in the sidebar, animated in both directions.
@@ -38,46 +38,79 @@ export interface SidebarFold {
   settle: (root: string) => void;
 }
 
+export interface SidebarFoldState {
+  /** The collapsed set this state was computed from — the previous render's value. */
+  from: Set<string>;
+  closing: Set<string>;
+  opening: Set<string>;
+}
+
+/**
+ * The fold's next state, read off the collapsed set the sidebar rendered last time.
+ *
+ * Pure, and answered in **one step**: a collapse and an expansion of the same click are
+ * the two halves of one answer, never two renders. That is the whole point — see
+ * `useProjectFold`.
+ */
+export function projectFoldTransition(
+  from: Set<string>,
+  collapsed: Set<string>,
+  closing: Set<string>,
+): SidebarFoldState {
+  const opening = new Set<string>();
+  for (const root of from) {
+    if (!collapsed.has(root)) opening.add(root);
+  }
+  const nextClosing = new Set(closing);
+  for (const root of collapsed) {
+    if (!from.has(root)) nextClosing.add(root);
+  }
+  return { from: collapsed, closing: nextClosing, opening };
+}
+
 export function useProjectFold(collapsed: Set<string>, safetyMs = SIDEBAR_FOLD_SETTLE_MS): SidebarFold {
-  const previousClosing = useRef(collapsed);
-  const lastRendered = useRef(collapsed);
-  const [closing, setClosing] = useState<Set<string>>(() => new Set());
+  const [fold, setFold] = useState<SidebarFoldState>(() => ({
+    from: collapsed,
+    closing: new Set<string>(),
+    opening: new Set<string>(),
+  }));
   const mounted = useRef(true);
 
-  // Which roots are opening is decided **during render**: the rows mount in this same
-  // render and the element's `ref` runs before any effect, so an effect-computed answer
-  // arrives too late — the opening list would be treated as a list that mounted open (a
-  // page load) and never play.
-  const opening = useMemo(() => {
-    const before = lastRendered.current;
-    if (before === collapsed) return new Set<string>();
-    return new Set([...before].filter((root) => !collapsed.has(root)));
-  }, [collapsed]);
+  // Both directions are decided **during render**, in one step, from the set this hook
+  // last saw. An effect-computed answer lands a frame late, and that frame is the
+  // reported jitter: React commits the collapsed render with nothing keeping the rows
+  // mounted, the browser paints a project whose sessions vanished at once, the effect
+  // then adds the root to `closing`, the rows mount again at full height, and the
+  // project collapses a second time. A render-phase update re-renders the component
+  // before anything is committed, so the closing rows are mounted in the same commit
+  // that collapsed them and the `ref` starts the transition from the full height.
+  //
+  // The same render has to know which roots open: an element's `ref` runs before any
+  // effect, so a late answer is a list that "mounted open" (a page load, a project
+  // added) and never plays.
+  if (fold.from !== collapsed) {
+    setFold(projectFoldTransition(fold.from, collapsed, fold.closing));
+  }
 
-  useEffect(() => {
-    lastRendered.current = collapsed;
-  }, [collapsed]);
+  const { closing, opening } = fold;
 
+  // The safety net: a transition that never reports (reduced motion, a hidden tab) must
+  // not pin the closing rows forever. It is keyed to `closing`, so every root that is
+  // closing owns a timer — keyed to `collapsed`, one project's click cancelled the
+  // previous project's net and left its rows mounted.
   useEffect(() => {
-    const before = previousClosing.current;
-    previousClosing.current = collapsed;
-    const justClosed = [...collapsed].filter((root) => !before.has(root));
-    if (justClosed.length === 0) return;
-    setClosing((prev) => {
-      const next = new Set(prev);
-      for (const root of justClosed) next.add(root);
-      return next;
-    });
+    if (closing.size === 0) return;
+    const roots = [...closing];
     const timer = setTimeout(() => {
       if (!mounted.current) return;
-      setClosing((prev) => {
-        const next = new Set(prev);
-        for (const root of justClosed) next.delete(root);
-        return next;
+      setFold((prev) => {
+        const next = new Set(prev.closing);
+        for (const root of roots) next.delete(root);
+        return next.size === prev.closing.size ? prev : { ...prev, closing: next };
       });
     }, safetyMs);
     return () => clearTimeout(timer);
-  }, [collapsed, safetyMs]);
+  }, [closing, safetyMs]);
 
   useEffect(() => {
     mounted.current = true;
@@ -87,11 +120,11 @@ export function useProjectFold(collapsed: Set<string>, safetyMs = SIDEBAR_FOLD_S
   }, []);
 
   const settle = (root: string) => {
-    setClosing((prev) => {
-      if (!prev.has(root)) return prev;
-      const next = new Set(prev);
+    setFold((prev) => {
+      if (!prev.closing.has(root)) return prev;
+      const next = new Set(prev.closing);
       next.delete(root);
-      return next;
+      return { ...prev, closing: next };
     });
   };
 

@@ -63,14 +63,20 @@ const TRIGGER = `${FIRST} .sidebar-project-tree-row`;
  * @returns {{series: {t:number, top:number}[], clickIndex: number, height: number}}
  */
 async function foldSample(trigger, target) {
-  return page.evaluate(async ({ trigger, target }) => {
+  return page.evaluate(async ({ trigger, target, first }) => {
     const below = document.querySelector(target);
     const children = document.querySelector(`${trigger.split(" .")[0]} .sidebar-project-tree-children`);
     const height = children ? children.getBoundingClientRect().height : 0;
     const series = [];
     let stop = false;
     const tick = (now) => {
-      series.push({ t: now, top: below.getBoundingClientRect().top });
+      series.push({
+        t: now,
+        top: below.getBoundingClientRect().top,
+        // The closing rows are mounted for the whole fold. A frame without them is the
+        // collapse-twice jitter: the sessions paint gone, then mount again and fold.
+        rows: document.querySelectorAll(`${first} .session-item`).length,
+      });
       if (!stop) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -80,7 +86,7 @@ async function foldSample(trigger, target) {
     await new Promise((resolve) => setTimeout(resolve, 700));
     stop = true;
     return { series, clickIndex, height, startTop: series[0]?.top ?? 0 };
-  }, { trigger, target });
+  }, { trigger, target, first: FIRST });
 }
 
 /** The frames of movement that follow the click. */
@@ -120,6 +126,15 @@ assert.ok(collapseMoves.movingFrames >= 8,
 assert.ok(collapseMoves.largest < collapseMoves.total * 0.35,
   `no single frame carries a third of the distance (largest ${collapseMoves.largest.toFixed(1)}px of ${collapseMoves.total.toFixed(1)}px)`);
 assert.ok(collapseMoves.monotonic, "the group below moves in one continuous direction");
+
+// The jitter the user reported: it reads as collapsing twice. One commit whose rows are
+// already unmounted, one paint of that, then the closing set lands and the rows mount at
+// full height and fold again. `useProjectFold` answers `closing` during render, so there
+// is no frame in which a collapsed project has no sessions mounted.
+const collapseFrames = collapse.series.slice(collapse.clickIndex);
+const rowsGoneAt = collapseFrames.findIndex((frame) => frame.rows === 0);
+assert.ok(rowsGoneAt >= 0 && rowsGoneAt >= collapseMoves.movingFrames,
+  `the sessions stay mounted for the whole fold (they vanished at frame ${rowsGoneAt} of ${collapseMoves.movingFrames} moving frames)`);
 
 const collapsedDom = await page.evaluate((first) => ({
   children: document.querySelectorAll(`${first} .sidebar-project-tree-children`).length,
