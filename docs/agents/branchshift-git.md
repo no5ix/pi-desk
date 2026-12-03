@@ -405,6 +405,24 @@ overlap, the subject readable, the indent equal to the graph's width, the graph
 within its cap and budget, no sideways page scroll — before and after picking a
 branch, which is how the breakage was reported.
 
+## A row's press and the detail's box: the log scrolls to what was clicked
+
+`.git-log-scroll` is `flex: 1 1 55%` and `.git-commit-detail` is `flex: 0 1 45%` with the
+`border-top` seam, and an empty detail is `display: none` — so the **first** selection is a
+layout change, not a paint: the log's viewport collapses from the whole column to just over
+half of it. A row pressed in the band the detail takes is left under the commit message, and
+the panel answered a click with a list that no longer shows the clicked row (2026-12, by
+request). `pressCenterRef` + its `useLayoutEffect` in `components/git/log/LogPanel.tsx` is the
+rule: the press records the row's index, the effect runs after React wrote the DOM of the same
+commit (so `clientHeight` is the **shorter** log, measured, not the full-height box the click
+happened in), and a row that is not wholly inside that box is centred in it. Three edges of it
+are the point: only a **covered** row moves (a row inside the shorter box stays where the
+finger left it, so the list never jumps under a press that asked for nothing); a press that
+**closes** the detail records nothing and never scrolls (the log grows back and keeps the
+reader's offset); and the centring arithmetic is `centeredScrollTop` — the same one
+implementation `Locate` uses, `index * ROW_HEIGHT` minus half the viewport, clamped to the list
+because the first and last rows have no room to centre.
+
 ## The view's scrollbars answer the wheel, not the eye
 
 **No Git scroll box carries a bar at rest.** The thumb is painted while the box moves and

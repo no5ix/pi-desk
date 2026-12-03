@@ -85,6 +85,26 @@ const OVERSCAN_ROWS = 8;
 const logScrollMemory = new Map<string, number>();
 const LOG_SCROLL_MEMORY_MAX = 24;
 
+/**
+ * The scroll offset that puts a row in the middle of the log's viewport.
+ *
+ * The rows sit at `index * ROW_HEIGHT` inside a container the panel made as tall as the
+ * whole list, so the middle is arithmetic, not a measurement of a row the virtualizer
+ * may not have rendered. Clamped to the list, because the first and the last rows have
+ * no room above or below them to centre into.
+ */
+function centeredScrollTop(element: HTMLDivElement, index: number): number {
+  const middle = index * ROW_HEIGHT - (element.clientHeight - ROW_HEIGHT) / 2;
+  const max = Math.max(0, element.scrollHeight - element.clientHeight);
+  return Math.max(0, Math.min(middle, max));
+}
+
+/** Is a row wholly inside the visible box, top edge and bottom seam alike? */
+function rowFitsInView(element: HTMLDivElement, index: number): boolean {
+  const top = index * ROW_HEIGHT;
+  return top >= element.scrollTop && top + ROW_HEIGHT <= element.scrollTop + element.clientHeight;
+}
+
 function rememberLogScroll(key: string, top: number): void {
   if (top <= 0) {
     logScrollMemory.delete(key);
@@ -353,6 +373,18 @@ export function LogPanel({
   const locateTokenRef = useRef(0);
   const locatePendingRef = useRef<GitLocateRequest | null>(null);
   const locateScrollRef = useRef<number | null>(null);
+  /**
+   * The row a press picked, kept until the panel has re-laid-out.
+   *
+   * A row's press opens the detail box, and the detail takes 45% of the column: the log
+   * is `flex: 1 1 55%`, so the very first selection shrinks the log's own viewport from
+   * the whole column to just over half of it. A row pressed in the band the detail now
+   * covers is left under the commit message, out of sight — the reader clicked a row and the
+   * panel answered with a list that no longer shows it (2026-12, by request). The press
+   * records the row; the layout effect below reads the box that exists **after** the
+   * detail mounted and centres the row in that shorter box.
+   */
+  const pressCenterRef = useRef<{ index: number; behavior: ScrollBehavior } | null>(null);
   useEffect(() => { commitsRef.current = commits; }, [commits]);
   useEffect(() => { lanesRef.current = lanes; }, [lanes]);
   useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
@@ -638,9 +670,26 @@ export function LogPanel({
     locateScrollRef.current = null;
     const element = scrollRef.current;
     if (!element) return;
-    const top = Math.max(0, index * ROW_HEIGHT - (element.clientHeight - ROW_HEIGHT) / 2);
-    element.scrollTo({ top, behavior: "smooth" });
+    element.scrollTo({ top: centeredScrollTop(element, index), behavior: "smooth" });
   }, [commits, located]);
+
+  // Land a pressed row in the middle of the log the selection left behind. This runs
+  // after React has written the DOM of the same commit, so the detail box is already on
+  // the column and `clientHeight` is the shorter log, not the full-height one the click
+  // happened in.
+  //
+  // Only a row the detail covers moves. One pressed inside the shorter box stays exactly
+  // where the finger left it, so the list never jumps under a press that asked for nothing.
+  // A press that closes the detail (the same row again) records nothing and never scrolls:
+  // the log grows back to the whole column and keeps the reader's offset.
+  useLayoutEffect(() => {
+    const request = pressCenterRef.current;
+    if (request == null) return;
+    pressCenterRef.current = null;
+    const element = scrollRef.current;
+    if (!element || rowFitsInView(element, request.index)) return;
+    element.scrollTo({ top: centeredScrollTop(element, request.index), behavior: request.behavior });
+  }, [selectedHash]);
 
   // The notice is a sentence about one press, not a banner to dismiss.
   useEffect(() => {
@@ -823,19 +872,23 @@ export function LogPanel({
    *  release: the selection goes, so the row's highlight goes with it and the detail — the
    *  commit's message and its changed files — closes and hands the whole column back to the
    *  log (2026-12, by request). */
-  const selectCommit = (commit: CommitNode) => {
+  const selectCommit = (commit: CommitNode, index: number) => {
     setMulti([]);
+    // The detail opens only for a press that **takes** a selection: the same row pressed
+    // again releases it and the box closes. Only an opening press has a covering box to
+    // escape, so only that press records the row to centre.
+    if (selectedHash !== commit.hash) pressCenterRef.current = { index, behavior: "smooth" };
     setSelectedHash((current) => (current === commit.hash ? null : commit.hash));
   };
 
-  const selectRow = (commit: CommitNode, event: React.MouseEvent) => {
+  const selectRow = (commit: CommitNode, index: number, event: React.MouseEvent) => {
     if (event.metaKey || event.ctrlKey) {
       setMulti((current) =>
         current.includes(commit.hash) ? current.filter((hash) => hash !== commit.hash) : [...current, commit.hash],
       );
       return;
     }
-    selectCommit(commit);
+    selectCommit(commit, index);
   };
 
   return (
@@ -1035,11 +1088,11 @@ export function LogPanel({
                    detail here as it does there, and the keyboard can reach a commit too. */
                 tabIndex={0}
                 style={{ transform: `translateY(${item.start}px)` }}
-                onClick={(event) => selectRow(commit, event)}
+                onClick={(event) => selectRow(commit, item.index, event)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
-                    selectCommit(commit);
+                    selectCommit(commit, item.index);
                   }
                 }}
                 onDoubleClick={() => onOpenFileAtRevision(commit.hash, "")}
@@ -1054,6 +1107,10 @@ export function LogPanel({
                   event.preventDefault();
                   event.stopPropagation();
                   setSelectedHash(commit.hash);
+                  // The same covered-row rule as a press. Instant here: the menu is anchored
+                  // to the pointer, so a list that glides under an open menu is a second
+                  // movement the reader did not ask for.
+                  pressCenterRef.current = { index: item.index, behavior: "auto" };
                   open(event.currentTarget, commitMenu(commit), pointerFrom(event));
                 }}
               >
