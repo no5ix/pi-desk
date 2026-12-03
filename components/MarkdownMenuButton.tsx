@@ -66,6 +66,9 @@ const ICONS: Record<string, readonly string[]> = {
   "pi.markdown.list.toggleNumbered": ["M10 6h11", "M10 12h11", "M10 18h11", "M4 6h1v4", "M4 10h2l-2 4h2", "M4 16h2v2H4v2h2"],
   "pi.markdown.task.toggle": ["m3 5 2 2 4-4", "M11 6h10", "m3 17 2 2 4-4", "M11 18h10"],
   "pi.markdown.list.indent": ["M3 6h18", "M9 12h12", "M9 18h12", "m3 15 3-3-3-3"],
+  // The item's own prefix, carried onto a line of its own: a line broken inside a row,
+  // drawn as the row with a line of its own under it.
+  "pi.markdown.list.insertLine": ["M3 6h18", "M3 12h18", "M3 18h12", "m17 15 3 3 3-3"],
   "pi.markdown.list.outdent": ["M3 6h18", "M9 12h12", "M9 18h12", "m6 12-3 3 3 3"],
   "pi.markdown.link": [
     "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
@@ -86,7 +89,7 @@ const ICONS: Record<string, readonly string[]> = {
 const SECTIONS: readonly (readonly string[])[] = [
   ["pi.markdown.toggleBold", "pi.markdown.toggleItalic", "pi.markdown.toggleStrikethrough", "pi.markdown.toggleCodeSpan", "pi.markdown.toggleCodeBlock"],
   ["pi.markdown.heading.cycle", "pi.markdown.blockquote", "pi.markdown.horizontalRule", "pi.markdown.math"],
-  ["pi.markdown.list.toggleBulleted", "pi.markdown.list.toggleNumbered", "pi.markdown.task.toggle", "pi.markdown.list.indent", "pi.markdown.list.outdent"],
+  ["pi.markdown.list.toggleBulleted", "pi.markdown.list.toggleNumbered", "pi.markdown.task.toggle", "pi.markdown.list.insertLine", "pi.markdown.list.indent", "pi.markdown.list.outdent"],
   ["pi.markdown.link", "pi.markdown.image"],
   ["pi.markdown.table.format", "pi.markdown.toc.create", "pi.markdown.toc.update"],
 ];

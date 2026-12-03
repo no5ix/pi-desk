@@ -72,6 +72,16 @@ export function MarkdownEditingSection() {
           t("settings.markdownEnabledHint"),
         )}
         {toggle(t("settings.markdownListContinuation"), settings.listContinuation, (enabled) => update({ listContinuation: enabled }))}
+        {/* A phone's thumb hits Enter in the middle of a line, where a desktop's hand
+            hits it at the end of one. Off by default, the phone writes the item's own
+            prefix on a new line (the desktop's Shift+Enter) and never a new item; a
+            precise pointer is never asked about this switch and always continues. */}
+        {toggle(
+          t("settings.markdownPhoneListContinuation"),
+          settings.phoneListContinuation,
+          (enabled) => update({ phoneListContinuation: enabled }),
+          t("settings.markdownPhoneListContinuationHint"),
+        )}
         {toggle(t("settings.markdownAutoRenumber"), settings.autoRenumber, (enabled) => update({ autoRenumber: enabled }))}
         {toggle(t("settings.markdownPasteAsLink"), settings.pasteAsLink, (enabled) => update({ pasteAsLink: enabled }), t("settings.markdownPasteAsLinkHint"))}
         {toggle(t("settings.markdownTableFormatter"), settings.tableFormatterEnabled, (enabled) => update({ tableFormatterEnabled: enabled }))}

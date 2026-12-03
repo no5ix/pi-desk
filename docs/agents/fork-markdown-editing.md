@@ -107,6 +107,22 @@ editor boundary is one small file with a structural interface.
   `{ text: "\n" }`, so a bare `type` swallows the key and Enter stops working
   outside a list — the command carries `{ id, args }` for exactly that. A palette
   command (`edit(...)`) never falls back — the reader asked for it by name.
+- **A phone's Enter is a switch of its own, and its default is off.**
+  `config.ts` `enterMode(settings, isPhone)` answers what Enter does in a Markdown
+  buffer: `"continuation"` (the list's Enter — every precise pointer, and a phone
+  with `phoneListContinuation` on), `"insertLine"` (a phone with it off, the default:
+  a line that carries the **item's own prefix** — the checkbox included, and the
+  editor's own newline off an item, so Enter never starts a list a thumb did not ask
+  for), `"plain"` (the master `listContinuation` off, which outranks the phone's
+  switch everywhere). The routing is in `runMarkdownCommand` alone: when the tier
+  says `insertLine`, `pi.markdown.list.newline` runs
+  `pi.markdown.list.newlinePhone` — a registered command (the palette reaches it) with
+  no chord of its own and no menu row, because it *is* Enter. The list's other keys —
+  Tab, Backspace, Shift+Enter, Cmd+Enter — keep working on a phone either way, and the
+  carried line is a row of the command menu (`pi.markdown.list.insertLine`,
+  `Cmd+Shift+O`) so it is reachable by key on every device. Pinned by
+  `lib/editor/markdown/commands.test.mjs` and the wiring assertions in
+  `components/MarkdownEditorIntegration.test.mjs`.
 - **The chords were read off the installed editor, not copied from the reference.**
   See the table below: `Cmd+K` is Monaco's chord prefix, `Cmd+Shift+K` is replace
   all, `Cmd+`` is macOS window cycling, `Cmd+Shift+-` is the browser's zoom, `Alt+C`
@@ -235,7 +251,9 @@ stored value falls back to its default and the rest of the record survives.
 Defaults follow the reference extension where the app has the same concept
 (`listContinuation`, `autoRenumber`, `orderedListMarker: "ordered"`,
 `listIndentationSize: "adaptive"`, `**`/`*`, `pasteAsLink`, `tocSlugifyMode:
-"github"`, the table formatter on).
+"github"`, the table formatter on) — with one fork rule that is not the reference's,
+`phoneListContinuation: false`: the phone's Enter (see the rule above), asked of a
+touch device alone. A desktop never sees that switch and always continues the list.
 
 `saveMarkdownSettings` dispatches `MARKDOWN_SETTINGS_CHANGED`; `useMarkdownSettings`
 listens to it and to the `storage` event, so a switch flipped in one tab is applied
@@ -261,7 +279,7 @@ the reference extension's chords were moved where they collide.
 | Indent / Outdent | `Cmd+]` / `Cmd+[` |
 | Link / Image / Table | `Cmd+Shift+A` / `Cmd+Shift+D` / `Cmd+Alt+G` |
 | TOC create / Section numbers | `Cmd+Alt+T` / `Cmd+Alt+N` |
-| Inside a list | Enter continues, Shift+Enter a line inside the item, Cmd+Enter an item above, Backspace outdents then leaves |
+| Inside a list | Enter continues, Shift+Enter or `Cmd+Shift+O` a line inside the item, Cmd+Enter an item above, Backspace outdents then leaves. **On a phone, Enter carries the item's prefix and starts no item** until `Continue lists on Enter on a phone` is turned on |
 | Paste | a single URL over a selection becomes a link (the paths that dispatch a `paste` event: the menu, the middle click, the desktop Paste item) |
 
 What moved, and why: `Cmd+K` is Monaco's chord prefix (the folding and

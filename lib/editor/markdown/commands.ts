@@ -16,6 +16,7 @@
 import type { CommandResult, CursorState, MarkdownDocument, TextRange } from "./document.ts";
 import { applyEdits, caret, createDocument, range } from "./document.ts";
 import type { MarkdownEditingSettings } from "./config.ts";
+import { enterMode, isPhonePointer, LIST_ENTER_COMMAND, LIST_ENTER_INSERT_COMMAND } from "./config.ts";
 import {
   backspaceOnListLine,
   continuationOnEnter,
@@ -194,7 +195,14 @@ const primaryRange = (selections: readonly CursorState[]): TextRange =>
 export const MARKDOWN_COMMANDS: MarkdownCommand[] = [
   keystroke("pi.markdown.list.newline", "markdown.command.listNewline", ["enter"], { id: "type", args: { text: "\n" } },
     (doc, selections, bridge, settings) => continuationOnEnter(doc, selections[0]?.active ?? { line: 0, column: 0 }, selections, settings, bridge.tabSize())),
-  keystroke("pi.markdown.list.insertLine", "markdown.command.listInsertLine", [], "editor.action.insertLineAfter",
+  keystroke("pi.markdown.list.insertLine", "markdown.command.listInsertLine", ["cmd+shift+o"], "editor.action.insertLineAfter",
+    (doc, selections, _bridge, settings) => insertLineInsideItem(doc, selections[0]?.active ?? caret(0, 0), settings)),
+  // A phone's Enter, with the phone switch off (`lib/editor/markdown/config.ts`
+  // `enterMode`): the item's own prefix on a line of its own, never a new item. It
+  // runs the pure rule the desktop's Shift+Enter already runs, so the two keys write
+  // the same line, and off an item the key is the editor's own newline. It takes no
+  // chord of its own and no menu row: it *is* Enter, on the one tier that asked for it.
+  keystroke("pi.markdown.list.newlinePhone", "markdown.command.listNewlinePhone", [], { id: "type", args: { text: "\n" } },
     (doc, selections, _bridge, settings) => insertLineInsideItem(doc, selections[0]?.active ?? caret(0, 0), settings)),
   keystroke("pi.markdown.list.insertBelow", "markdown.command.listInsertBelow", ["cmd+enter"], "editor.action.insertLineAfter",
     (doc, selections, _bridge, settings) => insertItemBelow(doc, selections[0]?.active ?? caret(0, 0), settings)),
@@ -327,9 +335,21 @@ export function runMarkdownCommand(
   bridge: MarkdownEditorBridge,
   settings: MarkdownEditingSettings,
   options: MarkdownCommandRunOptions = {},
+  /**
+   * The device's pointer tier: a phone's finger, or a precise pointer. A test names
+   * it; the app asks the browser (`pointer: coarse`), so a desktop never learns that
+   * the phone's switch exists.
+   */
+  isPhone: boolean = isPhonePointer(),
 ): string | null | undefined {
   if (!settings.enabled) return undefined;
-  const command = markdownCommand(id);
+  // Enter is the one key whose answer depends on the tier: a phone with its switch
+  // off gets the line that carries the item's prefix, not a new item. Every other
+  // command is the same command on every device.
+  const runId = id === LIST_ENTER_COMMAND && enterMode(settings, isPhone) === "insertLine"
+    ? LIST_ENTER_INSERT_COMMAND
+    : id;
+  const command = markdownCommand(runId);
   if (!command) return undefined;
   return command.run(bridge, settings, options);
 }

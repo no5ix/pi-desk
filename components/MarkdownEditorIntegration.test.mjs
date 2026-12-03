@@ -173,6 +173,19 @@ test("the menu draws its labels and chords from the command list, never its own 
   assert.match(menu, /if \(!settings\.enabled\) return null;/);
 });
 
+test("a phone's Enter is a switch of its own, and a desktop never sees it", () => {
+  const configSource = readFileSync(new URL("../lib/editor/markdown/config.ts", import.meta.url), "utf8");
+  const commandSource = readFileSync(new URL("../lib/editor/markdown/commands.ts", import.meta.url), "utf8");
+  assert.match(configSource, /phoneListContinuation: false,/, "off by default: a phone's Enter writes no item the thumb did not ask for");
+  assert.match(configSource, /export function enterMode\(/, "one function answers what Enter does, on this device, with these switches");
+  assert.ok(configSource.includes('window.matchMedia("(pointer: coarse)")'), "a phone is the app's own test for a touch pointer");
+  assert.match(settingsSection, /update\(\{ phoneListContinuation: enabled \}\)/, "the switch lives in Settings › General › Markdown");
+  assert.match(settingsSection, /t\("settings\.markdownPhoneListContinuation"\)/, "with words of its own, in every locale");
+  assert.match(commandSource, /enterMode\(settings, isPhone\) === "insertLine"/, "the wiring routes the one key, in one place");
+  assert.match(menu, /"pi\.markdown\.list\.insertLine"/, "the menu carries the row, so the behaviour is reachable by key");
+  assert.ok(commandSource.includes('keystroke("pi.markdown.list.newlinePhone"'), "the phone's Enter is a registered command, so the palette reaches it");
+});
+
 test("the switches live in Settings, and the editor hears about them", () => {
   assert.match(settingsPanel, /<MarkdownEditingSection \/>/);
   assert.match(settingsSection, /saveMarkdownSettings\(patch\)/);

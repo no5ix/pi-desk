@@ -29,6 +29,15 @@ export interface MarkdownEditingSettings {
   enabled: boolean;
   /** Enter continues a list, a task list, a block quote, and ends an empty item. */
   listContinuation: boolean;
+  /**
+   * The same rule, asked of a **phone** (a touch device, `pointer: coarse`) alone.
+   * Off by default: a thumb hitting Enter in the middle of a list item gets a
+   * newline, not a marker it did not ask for, and every precise-pointer device
+   * (desktop, laptop, a desktop browser window on a tablet-sized screen) keeps the
+   * VS Code behaviour the reader expects. The list's other keys — Tab, Shift+Enter,
+   * Cmd+Enter, Backspace — keep working on a phone either way.
+   */
+  phoneListContinuation: boolean;
   /** Renumber the ordered items below the caret after Enter, Tab, and a line move. */
   autoRenumber: boolean;
   /** `ordered` numbers the next item after the previous; `one` always writes `1.`. */
@@ -66,6 +75,7 @@ export interface MarkdownEditingSettings {
 export const MARKDOWN_DEFAULT_SETTINGS: MarkdownEditingSettings = {
   enabled: true,
   listContinuation: true,
+  phoneListContinuation: false,
   autoRenumber: true,
   orderedListMarker: "ordered",
   listIndentationSize: "adaptive",
@@ -103,7 +113,7 @@ export function mergeMarkdownSettings(raw: unknown): MarkdownEditingSettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return merged;
   const source = raw as Record<string, unknown>;
   const flags: (keyof MarkdownEditingSettings)[] = [
-    "enabled", "listContinuation", "autoRenumber", "tocUpdateOnSave",
+    "enabled", "listContinuation", "phoneListContinuation", "autoRenumber", "tocUpdateOnSave",
     "tableFormatterEnabled", "tableDelimiterRowNoPadding", "shortcutsEnabled", "pasteAsLink",
     "tocOrderedList", "tocPlaintext",
   ];
@@ -142,6 +152,41 @@ export function mergeMarkdownSettings(raw: unknown): MarkdownEditingSettings {
   return merged;
 }
 
+/** True on a touch device: the finger is the pointer. SSR-safe — no window, no phone. */
+export function isPhonePointer(): boolean {
+  if (typeof window === "undefined" || !window.matchMedia) return false;
+  return window.matchMedia("(pointer: coarse)").matches;
+}
+/**
+ * The Enter of a Markdown buffer, on this device, with these switches:
+ *
+ *  - `"continuation"` — the list's Enter: Enter writes the next item, and an empty
+ *    item ends the list. Every precise pointer gets this, and a phone gets it when
+ *    its own switch is on.
+ *  - `"insertLine"` — a phone's Enter with its switch off (the default): Enter writes
+ *    a line that carries the item's own prefix, exactly the line the desktop's
+ *    Shift+Enter writes, and never starts an item the thumb did not ask for. Off an
+ *    item the key is the editor's own newline. The list's other keys — Tab, Backspace,
+ *    Shift+Enter, Cmd+Enter — keep working on a phone either way.
+ *  - `"plain"` — the editor's newline everywhere: the master `listContinuation`
+ *    switch is off, and it outranks the phone's switch on every device.
+ */
+export type EnterMode = "continuation" | "insertLine" | "plain";
+export function enterMode(
+  settings: MarkdownEditingSettings,
+  isPhone: boolean = isPhonePointer(),
+): EnterMode {
+  if (!settings.listContinuation) return "plain";
+  if (!isPhone) return "continuation";
+  return settings.phoneListContinuation ? "continuation" : "insertLine";
+}
+/**
+ * The two command ids Enter can run, named here because the switch that chooses
+ * between them lives in this file and the wiring that reads it lives in
+ * `commands.ts`, which this file must never import.
+ */
+export const LIST_ENTER_COMMAND = "pi.markdown.list.newline";
+export const LIST_ENTER_INSERT_COMMAND = "pi.markdown.list.newlinePhone";
 export function loadMarkdownSettings(): MarkdownEditingSettings {
   return mergeMarkdownSettings(getPrefJson(APP_PREF_KEYS.markdownEditing));
 }
