@@ -214,26 +214,33 @@ test("forking stays available during a run while in-session branch switches wait
   // Branching out copies finished entries into a new file, so only a shell command
   // blocks it; the in-session edit still waits because pi refuses navigate_tree mid-run —
   // except on the newest prompt while its run is still waiting for the model's first token,
-  // where the click stops the run and the row's box keeps the rewritten text.
+  // where the row's box opens and the run is left alone.
   assert.match(chatWindowSource, /onBranchInNewChat=\{options\.branchRow && !bashRunning && !isNew \? handleBranchInNewChat : undefined\}/,
     "the turn's last row is offered its Branch in new chat during a run, and hidden only with no file to copy");
   assert.match(branchSource, /if \(bashRunningRef\.current\) return;/, "the shell guard, as Fork's");
   assert.match(chatWindowSource, /onEditContent=\{handleEditContent\}/);
-  assert.match(chatWindowSource, /editDisabled=\{sessionBusy && !canRewritePrompt\}/);
-  assert.match(chatWindowSource, /const canRewritePrompt = canRewriteWaitingPrompt && idx === lastUserIdx;/,
-    "only the newest prompt is rewritable mid-run");
+  assert.match(chatWindowSource, /editDisabled=\{sessionBusy && !canEditThisRunningPrompt\}/);
+  assert.match(chatWindowSource, /const canEditThisRunningPrompt = canEditWaitingPrompt && idx === lastUserIdx;/,
+    "only the newest prompt is editable mid-run");
   assert.match(chatWindowSource, /&& !hasStreamingContent\n\s*&& agentPhase\?\.kind === "waiting_model";/,
     "a run that has produced tokens, tools, a shell, a compaction or a branch summary keeps the edit disabled");
-  assert.match(source, /const handleEditFromPromptRow = useCallback/);
-  assert.match(source, /if \(agentRunningRef\.current && !bashRunningRef\.current\) void handleAbort\(\);/,
-    "the rewrite stops the run the prompt started, the same way Esc does");
-  assert.match(source, /handleEditContent: handleEditFromPromptRow,/,
-    "the row's handler is the one wired to the button");
+  assert.match(chatWindowSource, /editDuringRun=\{canEditThisRunningPrompt\}/);
+  // Opening the row's rewrite is a pure editing gesture: it stops nothing. pi refuses navigate_tree
+  // mid-run, so a send that beats the run is refused and the rewritten text goes back to the row's
+  // box (handleSend's running guard); Stop and Esc stay the reader's own gesture.
+  assert.ok(source.includes("const handleEditContent = useCallback"), "the row's edit handler exists");
+  const editClickSource = source.slice(
+    source.indexOf("const handleEditContent = useCallback"),
+    source.indexOf("const { branchSummarySessionIdRef"),
+  );
+  assert.ok(editClickSource.length > 0 && editClickSource.length < 2000, "the edit handler is a small block");
+  assert.doesNotMatch(editClickSource, /handleAbort|abort/, "the edit click never touches the running session");
+  assert.doesNotMatch(source, /handleEditContent: handleEditFromPromptRow,/);
   assert.match(messageViewSource, /disabled=\{editBlocked\}/);
   assert.match(messageViewSource, /t\("i18n\.editFromHereBusyTitle"\)/);
-  assert.match(messageViewSource, /t\("i18n\.editFromHereStopTitle"\)/,
-    "the rewritable row's tip names the stop the click performs");
-  assert.match(messageViewSource, /&& prev\.editDisabled === next\.editDisabled\n\s*&& prev\.editStopsRun === next\.editStopsRun/,
+  assert.match(messageViewSource, /t\("i18n\.editFromHereRunningTitle"\)/,
+    "the editable row's tip says when the rewrite can land");
+  assert.match(messageViewSource, /&& prev\.editDisabled === next\.editDisabled\n\s*&& prev\.editDuringRun === next\.editDuringRun/,
     "the memo comparator repaints the row when the run moves the affordance");
   // The selection's side chat (C1) copies what is on disk, so a run does not block it either.
   assert.match(chatWindowSource, /\{onSideSession && !isHiddenRelation\(session\?\.relation\) && \(/);

@@ -404,11 +404,12 @@ interface Props {
   /** Shared with MessageView so the disabled reason can travel with the button. */
   editDisabled?: boolean;
   /**
-   * This row's "Edit from here" stops the run: the newest prompt, its run still waiting for
-   * the model's first token (components/ChatWindow.tsx `canRewriteWaitingPrompt`). The button is
-   * enabled and says what the click does, instead of the busy refusal `editDisabled` explains.
+   * This row offers "Edit from here" during a run: the newest prompt, its run still waiting for
+   * the model's first token (components/ChatWindow.tsx `canEditWaitingPrompt`). The click stops
+   * nothing — it opens the row's composer and the run keeps going — so the tip says when the
+   * rewrite can land, instead of the busy refusal `editDisabled` explains.
    */
-  editStopsRun?: boolean;
+  editDuringRun?: boolean;
   onCancelEdit?: () => void;
   isEditing?: boolean;
   /**
@@ -516,7 +517,7 @@ function haveSameRelevantToolResults(
   return true;
 }
 
-export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, cwd, onOpenFile, onOpenFileDiff, onOpenSession, entryId, searchBlock, onBranchInNewChat, forking, onEditContent, editDisabled, editStopsRun, onCancelEdit, isEditing, onEditSlot, showTimestamp, prevTimestamp, sessionId, writtenFiles, onCompact, isCompacting, compactError, onOpenModelSettings, turnDurationMs, expandLatestThinking, onContentToggle }: Props) {
+export const MessageView = memo(function MessageView({ message, isStreaming, toolResults, cwd, onOpenFile, onOpenFileDiff, onOpenSession, entryId, searchBlock, onBranchInNewChat, forking, onEditContent, editDisabled, editDuringRun, onCancelEdit, isEditing, onEditSlot, showTimestamp, prevTimestamp, sessionId, writtenFiles, onCompact, isCompacting, compactError, onOpenModelSettings, turnDurationMs, expandLatestThinking, onContentToggle }: Props) {
   // The row's own entry id rides with the control, so the viewport knows which row is
   // about to grow. The prop from ChatWindow stays a stable reference, which the memo
   // comparator below relies on.
@@ -525,7 +526,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     [onContentToggle, entryId],
   );
   if (message.role === "user") {
-    return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onEditContent={onEditContent} editDisabled={editDisabled} editStopsRun={editStopsRun} onCancelEdit={onCancelEdit} isEditing={isEditing} onEditSlot={onEditSlot} onContentToggle={notifyContentToggle} />;
+    return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onEditContent={onEditContent} editDisabled={editDisabled} editDuringRun={editDuringRun} onCancelEdit={onCancelEdit} isEditing={isEditing} onEditSlot={onEditSlot} onContentToggle={notifyContentToggle} />;
   }
   if (message.role === "assistant") {
     return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} toolResults={toolResults} cwd={cwd} onOpenFile={onOpenFile} onOpenFileDiff={onOpenFileDiff} onOpenSession={onOpenSession} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} onBranchInNewChat={onBranchInNewChat} forking={forking} writtenFiles={writtenFiles} onCompact={onCompact} isCompacting={isCompacting} compactError={compactError} onOpenModelSettings={onOpenModelSettings} turnDurationMs={turnDurationMs} expandLatestThinking={expandLatestThinking} />;
@@ -568,11 +569,11 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     && prev.onBranchInNewChat === next.onBranchInNewChat
     && prev.forking === next.forking
     && prev.onEditContent === next.onEditContent
-    // The row's edit affordance moves with the run: the newest prompt becomes rewritable when its
-    // run reaches `waiting_model`, and every other row goes back to disabled when the run starts.
+    // The row's edit affordance moves with the run: the newest prompt becomes editable when its
+    // run reaches `waiting_model`, and every row goes back to disabled when the answer lands.
     // Left out of this comparator, the button keeps the title and the state of the previous run.
     && prev.editDisabled === next.editDisabled
-    && prev.editStopsRun === next.editStopsRun
+    && prev.editDuringRun === next.editDuringRun
     && prev.onCancelEdit === next.onCancelEdit
     && prev.isEditing === next.isEditing
     && prev.onEditSlot === next.onEditSlot
@@ -588,15 +589,15 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     && prev.onContentToggle === next.onContentToggle;
 });
 
-function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, editDisabled, editStopsRun, onCancelEdit, isEditing, onEditSlot, onContentToggle }: {
+function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, editDisabled, editDuringRun, onCancelEdit, isEditing, onEditSlot, onContentToggle }: {
   message: UserMessage;
   cwd?: string;
   onOpenFile?: (filePath: string, page?: number) => void;
   entryId?: string;
   onEditContent?: (message: UserMessage, entryId: string) => void;
   editDisabled?: boolean;
-  /** This row's edit stops the run its prompt started, so the tip names that instead of the refusal. */
-  editStopsRun?: boolean;
+  /** This row is editable during a run that has not been answered, so the tip says when the rewrite lands. */
+  editDuringRun?: boolean;
   onCancelEdit?: () => void;
   isEditing?: boolean;
   /** This row is the editing one: the box its composer is moved into. */
@@ -676,12 +677,12 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
   );
   const canEdit = !!entryId && !!onEditContent;
   const editBlocked = canEdit && editDisabled;
-  // The row that can rewrite its own running prompt: the click stops the run
-  // (hooks/useAgentSession.ts `handleEditFromPromptRow`), so the tip says that out loud.
+  // The row editable during an unanswered run: the click opens the rewrite and the run keeps
+  // going, so the tip names when the send can branch (hooks/useAgentSession.ts `handleEditContent`).
   const editTitle = editBlocked
     ? t("i18n.editFromHereBusyTitle")
-    : editStopsRun
-      ? t("i18n.editFromHereStopTitle")
+    : editDuringRun
+      ? t("i18n.editFromHereRunningTitle")
       : t("i18n.editFromHereTitle");
   const canCancelEdit = !!isEditing && !!onCancelEdit;
 

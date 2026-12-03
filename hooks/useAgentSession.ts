@@ -1707,6 +1707,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // The prompt's row opens its own composer, so the conversation's composer is never touched
     // and never has to be "restorable": a draft in the bottom box is no reason to refuse an
     // edit. The row's box prefills itself from this message (components/ChatWindow.tsx).
+    // The click is a pure editing gesture and never stops anything. The chat offers it during a run
+    // on the newest prompt only, while that run is still waiting for the model's first token
+    // (components/ChatWindow.tsx `canEditWaitingPrompt`): the run keeps running, and pi's
+    // `navigate_tree` needs an idle server, so a send made while the run is live is refused and the
+    // rewritten text lands back in the row's box (handleSend's running guard).
     setEdit(entryId);
   }, [session?.id, setEdit]);
 
@@ -2654,22 +2659,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       });
     }
   }, [addNotice, t]);
-
-  /**
-   * "Edit from here" on a prompt's row: open that row's composer, and stop the run when the row
-   * is the one the app offered the edit for during a run.
-   *
-   * The chat only offers the affordance on the newest prompt while its run is still waiting for
-   * the model's first token (components/ChatWindow.tsx `canRewriteWaitingPrompt`): the rewrite
-   * makes that run pointless, so the click stops it exactly as Esc does. The stop is not awaited —
-   * a run the provider is holding can take minutes to unwind, and the reader's words sitting in the
-   * row's box is the point of the click. `navigate_tree` needs a server that is idle, so a send
-   * that lands before the stop settles is refused and handed straight back to the same box.
-   */
-  const handleEditFromPromptRow = useCallback((message: UserMessage, entryId: string) => {
-    handleEditContent(message, entryId);
-    if (agentRunningRef.current && !bashRunningRef.current) void handleAbort();
-  }, [handleEditContent, handleAbort]);
 
   const { handleAbortRetry, handleSetAutomation } = useSessionAutomationActions<AgentStateResponse>({
     sessionIdRef, setAutomation, addNotice, resync: syncLiveModel,
@@ -3774,7 +3763,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     handleRecallQueue,
     handleBuiltinSlashCommand,
-    handleEditContent: handleEditFromPromptRow,
+    handleEditContent,
     // Present only while a history edit is pending.
     cancelEdit: editEntryId ? cancelEdit : undefined,
     setNoticePaused: setPausedNoticeId,
