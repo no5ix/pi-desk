@@ -1268,7 +1268,13 @@ at the same point only when **both** are null, because a worktree move is a succ
 nothing to report.
 
 Above a list longer than `BRANCH_FILTER_THRESHOLD` (6 branches) the branch page carries a
-filter box (`sidebar.filterBranches`): a case-insensitive substring of the branch name across
+filter box (`sidebar.filterBranches`) **in the page's title row, beside the "Switch branch"
+label** (the row is `.sidebar-project-context-menu-heading--row`: label, box, fetch glyph) —
+it costs the list no row, it is on screen before the first branch name is, and one component
+renders the page for the composer's chip and the sidebar's "…", so a phone gets the desktop's
+layout. Its surface is the chat composer's card colour, `--composer-bg`, with the composer's
+hairline as an inset ring and no `border`; the caret is the accent outline, never a tint.
+a case-insensitive substring of the branch name across
 local and remote rows alike (`filterBranchRows`, exported and unit-tested), a hint that names
 the query when nothing matches, and a filter dropped when the page changes — a word typed a
 page ago must not hide branches silently. The box is not a `menuitem`, so the page's arrow

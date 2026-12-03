@@ -453,6 +453,17 @@
   gap: 6px;
   padding-right: 5px;
 }
+/* The row's label is the page's name, not the thing that gives way, and it is never
+   the thing that pushes the panel wider: it keeps its words on one line and loses
+   them only when the window is the width where the fetch glyph and the filter box
+   cannot both fit. */
+.sidebar-project-context-menu-heading--row > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .sidebar-project-context-menu button[role="menuitem"]:has(.sidebar-project-context-menu-branch-mark) {
   display: flex;
   align-items: center;
@@ -649,34 +660,41 @@
 }
 
 /* A project can carry forty branches, and the list is only usable if it can be
-   narrowed. The box is a quiet field, not a control that asks for an answer: no
-   border (in a panel whose surface is one flat colour a bordered box reads as a
-   form), and the mono face of the names it filters.
-   Its background is the menu's own selection hue over the panel, not the ink
-   gray a row puts behind itself: the panel's first row is the branch this folder
-   is on, painted with `--bg-selected` right under the box, and in the gray field
-   the two read as one block — the box disappeared into the list it filters.
-   The blue is the panel's colour for "this is the live thing", and nothing in the
-   list wears it, so the field you type in is the field you can see — and the panel's
-   `native-popover` wash is excluded for this one input above, which is the other
-   way this box stopped being a box. */
+   narrowed. The box lives in the page's title row, beside the page's own name: it
+   costs the list no row, it is on screen before the first branch name is, and the
+   title row is the one place this panel has spare width — the branch names set the
+   panel's width, the label never does. The same component draws this page for the
+   composer's chip and for the sidebar's "…", so the row is the layout on a phone,
+   a tablet and a desktop alike.
+   Its surface is the chat composer's card (`--composer-bg`): the prompt's box is the
+   field this app has already taught the user to type in, and a field that wears its
+   colour reads as the same kind of thing. It takes the composer's hairline as an
+   inset ring, so the fixed height stays exact and the field separates from the panel
+   on a light theme where the composer's surface is a hair off white. No real border:
+   in a panel whose surface is one flat colour a bordered box reads as a form. The
+   mono face is the face of the names it filters, and the panel's `native-popover`
+   input wash is excluded for this one input above, which is the other way this box
+   stopped being a box. */
 .sidebar-project-context-menu-filter {
-  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   box-sizing: border-box;
-  width: calc(100% - 12px);
-  margin: 2px 6px 16px 6px;
-  padding: 5px 8px;
+  height: calc(var(--menu-row-height) - 10px);
+  min-height: 24px;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--radius-sm);
   outline: none;
-  background: color-mix(in srgb, var(--menu-selection-color) 14%, var(--surface-elevated));
+  background: var(--composer-bg);
+  box-shadow: inset 0 0 0 1px var(--border);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--fs-small);
 }
 .sidebar-project-context-menu-filter:focus {
-  /* The caret's colour, so the tint deepens only while the box has it. */
-  background: color-mix(in srgb, var(--menu-selection-color) 22%, var(--surface-elevated));
+  /* The accent ring says "this field has the caret"; the composer's surface is the
+     field's own and does not shift under the caret. */
+  background: var(--composer-bg);
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

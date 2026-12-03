@@ -111,16 +111,18 @@ test("the filter box is styled from the menu tokens, in the fork's theme file", 
     "font-family: var(--font-mono);",
     "border: 0;",
     "border-radius: var(--radius-sm);",
-    "background: color-mix(in srgb, var(--menu-selection-color) 14%, var(--surface-elevated));",
+    "background: var(--composer-bg);",
   ]) {
     assert.ok(rule.includes(declaration), `the filter box keeps ${declaration}`);
   }
   assert.ok(!rule.includes("background: var(--bg-selected)"),
     "the field is not the ink gray the current-branch row paints behind itself: in that gray the box and the list's first row read as one block");
+  assert.ok(!rule.includes("background: color-mix(in srgb, var(--menu-selection-color)"),
+    "the field wears the composer's surface, not the menu's selection blue: the box you type in is the same kind of box as the prompt");
   assert.match(css, /\.native-popover input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\):not\(\.sidebar-project-context-menu-filter\)/,
     "the popover's input wash skips this field: --surface-muted is a white wash on the panel's own white, which paints the box away");
-  assert.match(css, /\.sidebar-project-context-menu-filter:focus \{[\s\S]*?background: color-mix\(in srgb, var\(--menu-selection-color\) 22%, var\(--surface-elevated\)\);/,
-    "the focused field deepens its own tint");
+  assert.match(css, /\.sidebar-project-context-menu-filter:focus \{[\s\S]*?background: var\(--composer-bg\);/,
+    "the focused field keeps the composer's surface: the caret is shown by the ring, not by a tint");
   assert.ok(!rule.includes("border: var(--hairline)"), "the box carries no border: in a flat panel a bordered box reads as a form field");
   assert.match(css, /\.sidebar-project-context-menu-filter:focus \{[\s\S]*?outline: 2px solid var\(--accent\);/,
     "the box shows the accent only while it has the caret");

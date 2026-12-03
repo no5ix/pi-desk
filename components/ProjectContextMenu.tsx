@@ -1139,6 +1139,25 @@ export function ProjectContextMenuPanel({
             panel's placement, never changes under the user. */}
         <div className="sidebar-project-context-menu-heading sidebar-project-context-menu-heading--row">
           <span>{t("sidebar.switchBranch")}</span>
+          {/* The filter sits in the title row, beside the page's own name: it costs the
+              list no row of its own, it is on screen before the first branch name is, and
+              the title row is the one place this panel has spare width (the branch names
+              set the panel's width; the label does not). One component draws this page for
+              the composer's chip and for the sidebar's "…", so the layout is the same on
+              every device — phone, tablet, desktop. Its surface is the chat composer's
+              card colour, because that is the box this app has already taught the user to
+              type in. */}
+          {loaded && data?.isGit && allRows.length > BRANCH_FILTER_THRESHOLD && (
+            <input
+              className="sidebar-project-context-menu-filter"
+              type="text"
+              value={branchFilter}
+              placeholder={t("sidebar.filterBranches")}
+              aria-label={t("sidebar.filterBranches")}
+              title={t("sidebar.filterBranchesTitle")}
+              onChange={(event) => setBranchFilter(event.target.value)}
+            />
+          )}
           {data?.isGit && (
             <button
               type="button"
@@ -1170,17 +1189,6 @@ export function ProjectContextMenuPanel({
         )}
         {loaded && data && (
           <>
-            {data.isGit && allRows.length > BRANCH_FILTER_THRESHOLD && (
-              <input
-                className="sidebar-project-context-menu-filter"
-                type="text"
-                value={branchFilter}
-                placeholder={t("sidebar.filterBranches")}
-                aria-label={t("sidebar.filterBranches")}
-                title={t("sidebar.filterBranchesTitle")}
-                onChange={(event) => setBranchFilter(event.target.value)}
-              />
-            )}
             {topRows.map((row) => branchLine(row, row.name, 0))}
             {treeItems.map((item) => item.type === "group"
               ? branchGroupLine(item)
