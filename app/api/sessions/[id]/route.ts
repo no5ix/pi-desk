@@ -20,6 +20,8 @@ import { runtimeFailureResponse } from "@/lib/runtime-http";
 import { projectTreeForResponse, toSummaryTree } from "@/lib/project-tree";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
 import { computeSessionStats, type SessionFileStats } from "@/lib/session-stats";
+import { readSessionContextUsage } from "@/lib/session-context-usage";
+import type { ContextUsage } from "@/lib/pi-types";
 import { startServerPerf } from "@/lib/perf";
 import { computeSessionRevision } from "@/lib/session-revision";
 import type { SessionEntry } from "@/lib/types";
@@ -81,6 +83,10 @@ export async function GET(
     let tree: unknown = [];
     let context: unknown;
     let stats: SessionFileStats;
+    // The context reading of a conversation the runtime does not hold. A live one answers
+    // through `get_state`, which is authoritative; a completed session answers here, from its
+    // file, so the header's context chip has a real percentage on it too.
+    let contextUsage: ContextUsage | null = null;
     let totalActiveMs = 0;
     let entryCount = 0;
     let latestEntryId: string | null = null;
@@ -141,6 +147,11 @@ export async function GET(
       // counters across compaction and page reloads.
       stats = computeSessionStats(entries as unknown as SessionEntry[]);
       perf?.span("stats");
+      // The window is the one number the file does not carry (pi resolves it from its model
+      // registry, which the live session owns), so it is resolved from pi's built-in catalog
+      // and the user's models.json inside the helper, which never throws.
+      contextUsage = readSessionContextUsage(sm.getBranch() as SessionEntry[], leafId);
+      perf?.span("context usage");
       entryCount = entries.length;
       const latestEntry = entries[entries.length - 1] as { id?: string } | undefined;
       latestEntryId = typeof latestEntry?.id === "string" ? latestEntry?.id : null;
@@ -209,6 +220,7 @@ export async function GET(
         context,
         stats,
         totalActiveMs,
+        ...(contextUsage ? { contextUsage } : {}),
         ...(toolNames !== undefined ? { toolNames } : {}),
         ...(wrapperRebuilt ? { wrapperRebuilt: true } : {}),
       },
@@ -225,6 +237,7 @@ export async function GET(
         context,
         stats,
         totalActiveMs,
+        ...(contextUsage ? { contextUsage } : {}),
         ...(toolNames !== undefined ? { toolNames } : {}),
         ...(wrapperRebuilt ? { wrapperRebuilt: true } : {}),
       },
