@@ -94,6 +94,52 @@ hand-written theme misses:
 The gutter's ink is set in CSS as well (`.monaco-editor .line-numbers`): the
 generated theme alone does not win that element.
 
+The completion card is a declared pair for the same reason:
+`--editor-suggest-plate` and `--editor-suggest-border`. On paper the card is
+`#fcfcfd` with a `#f0f0f1` hairline — a card lying a hair **above** the editor's
+own `#f4f4f7`, so the elevation separates it from the page and not a grey rule;
+on night it is Ayu Monokai's `#131721` with its `#1c212e`. Monaco paints the card
+from its theme (`.monaco-editor .suggest-widget, .monaco-editor
+.suggest-details { background-color: var(--vscode-editorSuggestWidget-background);
+border-color: …-border }` in `media/suggest.css`), and the generator builds those
+two keys from the same tokens, so the CSS rule that sits with the list's hover
+rule is not a repaint — it is the palette's claim on the card. Its leading `body`
+is what wins against Monaco's runtime sheet, which is appended to `document.head`
+after this one: specificity `0,2,1` over Monaco's `0,2,0`, so no `!important` is
+spent and a theme switch repaints the card. A `!important` there, or a value
+written in only one of the two places, is the drift `lib/ayu-palette.test.mjs`
+pins: it checks the pair in the token, in the generated theme of both themes, and
+in the rule.
+
+**The chosen row is a different mechanism and cannot follow that pattern.** The
+band the reader is choosing is the platform's periwinkle `#ccd6f8`, and it is set
+in the **theme** — `editorSuggestWidget.selectedBackground` plus
+`list.activeSelectionBackground`, `list.inactiveSelectionBackground` and
+`list.focusBackground`, all four, so the band does not change colour when focus
+moves between the editor and the list. Monaco writes a row's plate as a **literal**
+into the stylesheet it generates per list at runtime (`listWidget.js`:
+`.monaco-list<list-idN>:focus .monaco-list-row.focused { background-color: … }`),
+so a row has no painter but the theme value: no `var(--…)` is in play, and a
+stylesheet override would need `!important` against nine generated classes. The
+hover rule above is the one row style CSS does own, and it takes `!important` for
+exactly that reason.
+
+**The plate the cursor raises is one role: `--editor-highlight-plate`.** On paper it
+is `#e1e6f8` — the platform's periwinkle flattened onto the editor's own `#f4f4f7`, an
+opaque plate and not an alpha wash laid over a page that moves with the theme; at night
+it is Ayu Monokai's `#409fff21`, spelled `var(--editor-selection-inactive)` so the two
+cannot drift. One role answers the three Monaco keys that carry the same news —
+`editorBracketMatch.background` (the pair the caret sits next to),
+`editor.wordHighlightBackground` (the word the caret is on) and
+`editor.selectionHighlightBackground` (the selection's other copies) — and the sheet's
+`body .monaco-editor .bracket-match` rule paints the same token on the bracket, the
+`body` term answering Monaco's later sheet exactly as the completion card's rule does.
+The plate the reader **chose** is its one-step-stronger sibling,
+`--editor-plate-selected` (`#ccd6f8` on paper, `#161c28` at night): the palette names it
+and the generator reads it into the four list keys, because a row's plate is a literal
+in Monaco's runtime stylesheet and cannot be a `var(--…)` there — which is why
+`lib/ayu-palette.test.mjs` counts a role the generator reads as a painted role.
+
 Regenerate after touching the script:
 `node scripts/build-ayu-monokai.mjs`.
 
@@ -270,6 +316,16 @@ token class that moves between builds.
   to open; and the **`Source` view's colouring window** on a 4200-line file, which
   reads the coloured top, the strip naming the line the colour stops at, and the
   plain rows beginning at 4001.
+- `node e2e/editor-suggest-plate.mjs` — the completion card, painted. A standalone
+  harness (it builds its own Monaco bundle and serves its own page, so it is not in
+  `npm run test:e2e`, and it drives the popup with a provider it registers itself —
+  the worker word-completion path is the open blocker in `BLOCKERS.md`). It loads the
+  app's sheets **before** Monaco's, the order the app produces, opens the list, and
+  asserts the card's `backgroundColor`, its `borderTopColor` and the focused row's
+  `backgroundColor` in both themes; then it moves `--editor-suggest-plate` and
+  requires the widget to follow, which is the proof that the app's rule — and not
+  Monaco's later sheet — is the painter, so the `body` term is load-bearing. Light
+  measures `#fcfcfd` / `#f0f0f1` / `#ccd6f8`; dark is recorded, unchanged.
 - `node --experimental-strip-types --test lib/editor/app-grammars.test.mjs` — the
   grammars' contract with the palette: every scope they emit has a rule in the
   generated theme, the JSON key/value/number/constant inks equal the dark
@@ -318,5 +374,6 @@ components/code-editor-language-loading.test.mjs  every language the editor colo
 lib/editor/markdown-headings.test.mjs     the ladder's reader
 e2e/markdown-editor-ink.mjs / .fixture.jsx  the ladder and inline code, painted
 e2e/ayu-theme.mjs / e2e/ayu-theme.fixture.jsx  the palette as a picture
+e2e/editor-suggest-plate.mjs / .fixture.mjs  the completion card and its chosen row, painted
 e2e/code-header-icons.mjs / .fixture.jsx  the fence header's two glyphs and the copy's second
 ```
