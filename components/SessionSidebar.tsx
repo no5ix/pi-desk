@@ -442,12 +442,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   // Ticked by the poll/focus effect below so the worktree row reflects
   // branches checked out outside pi (terminal, IDE) without a manual reload.
   const [wtPollTick, setWtPollTick] = useState(0);
-  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => {
-    const stored = getPrefJson<unknown>(APP_PREF_KEYS.collapsedProjects);
-    return Array.isArray(stored)
-      ? new Set(stored.filter((root): root is string => typeof root === "string"))
-      : new Set();
-  });
+  // A project is folded by default: the tree shows a project's sessions only for the
+  // roots the reader unfolded, and that choice is what is persisted — never the fold
+  // of a project nobody touched, which would pin the old all-open default in place.
+  const [expandedProjectFolds, setExpandedProjectFolds] = useState<Set<string>>(
+    () => readIdSetPref(APP_PREF_KEYS.expandedProjectFolds),
+  );
   const [projectSessionPages, setProjectSessionPages] = useState<Record<string, number>>(() => {
     const stored = getPrefJson<unknown>(APP_PREF_KEYS.expandedProjects);
     if (Array.isArray(stored)) {
@@ -702,15 +702,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }, [unreadSessionIds]);
 
   useEffect(() => {
-    if (collapsedProjects.size === 0) removePref(APP_PREF_KEYS.collapsedProjects);
-    else setPrefJson(APP_PREF_KEYS.collapsedProjects, [...collapsedProjects]);
-  }, [collapsedProjects]);
+    if (expandedProjectFolds.size === 0) removePref(APP_PREF_KEYS.expandedProjectFolds);
+    else setPrefJson(APP_PREF_KEYS.expandedProjectFolds, [...expandedProjectFolds]);
+  }, [expandedProjectFolds]);
 
-  // A fold animates in both directions, and a closing one needs its rows mounted for the
-  // length of the animation. lib/sidebar-fold-motion.ts keeps them mounted for exactly
-  // that: the keyboard row walk, the project counts and the flat-list virtualization all
-  // treat a folded project as having no rows, so nothing longer may stay mounted.
-  const projectFold = useProjectFold(collapsedProjects);
+  // The record of the roots an older build's reader **folded** is meaningless under the
+  // folded-by-default rule (an absent root now means folded, not open), so drop it.
+  useEffect(() => {
+    removePref(APP_PREF_KEYS.collapsedProjects);
+  }, []);
 
   useEffect(() => {
     if (archivedChats.size === 0) removePref(APP_PREF_KEYS.archivedChats);
@@ -1434,6 +1434,18 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const archivedProjects = allProjects.filter((group) => archivedProjectRoots.has(group.projectRoot));
   const archivedDisplayNames = getProjectDisplayNames(archivedProjects.map((group) => group.projectRoot));
   const archiveShown = archiveExpanded || Boolean(trimmedSessionQuery);
+  // The fold every consumer reads, derived from the roots the reader unfolded: a root
+  // with no entry is folded. A content-stable roots list keeps this set, and the fold
+  // hook below, from churning on the project list the sidebar rebuilds every render.
+  const collapsedProjects = useMemo(
+    () => new Set(activeProjectRoots.filter((root) => !expandedProjectFolds.has(root))),
+    [activeProjectRoots, expandedProjectFolds],
+  );
+  // A fold animates in both directions, and a closing one needs its rows mounted for the
+  // length of the animation. lib/sidebar-fold-motion.ts keeps them mounted for exactly
+  // that: the keyboard row walk, the project counts and the flat-list virtualization all
+  // treat a folded project as having no rows, so nothing longer may stay mounted.
+  const projectFold = useProjectFold(collapsedProjects);
   const canCollapseAllProjects = activeProjects.some((group) => !collapsedProjects.has(group.projectRoot));
   const canExpandAllProjects = activeProjects.some((group) => collapsedProjects.has(group.projectRoot));
   const timelineFamilies = projectViewMode === "timeline"
@@ -1604,12 +1616,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         setExpandedArchivedProjects((prev) => toggleId(prev, group.projectRoot));
         return;
       }
-      setCollapsedProjects((prev) => {
-        const next = new Set(prev);
-        if (next.has(group.projectRoot)) next.delete(group.projectRoot);
-        else next.add(group.projectRoot);
-        return next;
-      });
+      setExpandedProjectFolds((prev) => toggleId(prev, group.projectRoot));
       setProjectSessionPages((prev) => {
         if (!(group.projectRoot in prev)) return prev;
         const next = { ...prev };
@@ -1879,13 +1886,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   };
 
   const collapseAllProjects = () => {
-    setCollapsedProjects(new Set(activeProjectRoots));
+    setExpandedProjectFolds(new Set());
     setProjectSessionPages({});
     closeProjectViewMenu();
   };
 
   const expandAllProjects = () => {
-    setCollapsedProjects(new Set());
+    setExpandedProjectFolds(new Set(activeProjectRoots));
     closeProjectViewMenu();
   };
 
