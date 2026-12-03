@@ -7923,8 +7923,12 @@ html.dark {
   }
 
   .app-topbar-project {
-    /* A phone's row is short: the project keeps its icon and ~5 characters. */
-    min-width: 5em;
+    /* The row is clipped by the title column, and the ring is the row's last control with a
+       floor of its own (`flex: 0 0 auto`): a label that insists on ~5 characters here is what
+       pushes the context ring, the clock and the counts past the clip, and the header reads as
+       having lost them. A narrow row lets both labels give way to their icons — the tip on tap
+       carries the full name and path — so the controls that cannot shrink always stay in view. */
+    min-width: 0;
   }
 
   .app-topbar-elapsed {
@@ -7969,8 +7973,9 @@ html.dark {
 }
 
 .app-topbar[data-compact="true"] .app-topbar-project {
-  /* The project keeps its icon and a few characters, so the branch is what gets cut. */
-  min-width: 5em;
+  /* Same rule as the phone's: a narrow header lets the two labels shrink to their icons, so
+     the row's last control — the context ring — is never pushed out of the clipped column. */
+  min-width: 0;
 }
 
 .app-topbar[data-compact="true"] .app-topbar-elapsed {
