@@ -25,6 +25,7 @@ const SELF_WRITE_CAP = 512;
 
 interface SelfWrite {
   version: string;
+  writeId?: string;
   at: number;
 }
 
@@ -63,14 +64,30 @@ function keysFor(filePath: string): string[] {
 }
 
 /** The server wrote these bytes at this path. Called by every writer of a project file. */
-export function noteSelfWrite(filePath: string, version: string): void {
+export function noteSelfWrite(filePath: string, version: string, writeId?: string): void {
   const key = keyFor(filePath);
-  store.writes.set(key, { version, at: Date.now() });
+  store.writes.set(key, { version, ...(writeId ? { writeId } : {}), at: Date.now() });
   // Insertion order is the age order: the oldest entry leaves when the cap is reached.
   if (store.writes.size > SELF_WRITE_CAP) {
     const oldest = store.writes.keys().next();
     if (!oldest.done) store.writes.delete(oldest.value);
   }
+}
+
+/** The exact originating editor request, when a recent server write matches this version. */
+export function selfWriteIdFor(filePath: string, version: string | null | undefined): string | null {
+  if (!version) return null;
+  const now = Date.now();
+  for (const key of keysFor(filePath)) {
+    const entry = store.writes.get(key);
+    if (!entry) continue;
+    if (now - entry.at > SELF_WRITE_TTL_MS) {
+      store.writes.delete(key);
+      continue;
+    }
+    if (entry.version === version) return entry.writeId ?? null;
+  }
+  return null;
 }
 
 /** Whether `version` at `filePath` is a write this server performed moments ago. */
