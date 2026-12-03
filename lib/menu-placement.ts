@@ -84,12 +84,20 @@ export function visibleViewportBox(): ViewportBox {
 /**
  * Place a menu next to its anchor: below it when there is room, above it when
  * there is not, and always fully inside the viewport.
+ *
+ * `pinToTop` is the phone's rule. A control at the bottom of a phone's screen has no room
+ * under it, so its panel opens upward; placed at the anchor, the panel's *bottom* edge is the
+ * locked one and its top travels with the content — and on a phone that content is a page that
+ * changes (a branch list, then a form whose field raises the keyboard), so the panel jumps and
+ * the keyboard takes its rows away. Pinned, the panel's top edge sits on the chrome above it
+ * (`topLimit`: the conversation header) and its height is capped to the room the visible box
+ * leaves, so the panel is a sheet under the header: one rectangle, the keyboard never in it.
  */
 export function placeMenuWithinViewport(
   anchor: MenuAnchor,
   menu: MenuSize,
   viewport: { width: number; height: number } & Partial<ViewportBox>,
-  options: { gap?: number; margin?: number; side?: MenuSide; topLimit?: number } = {},
+  options: { gap?: number; margin?: number; side?: MenuSide; topLimit?: number; pinToTop?: boolean } = {},
 ): { top: number; left: number; side: MenuSide } {
   const gap = options.gap ?? MENU_GAP;
   const margin = options.margin ?? MENU_MARGIN;
@@ -99,12 +107,13 @@ export function placeMenuWithinViewport(
   // app's chrome drawn above it (the conversation header). A menu whose top edge is under the
   // header has rows the reader cannot reach.
   const floor = Math.max(originY + margin, options.topLimit ?? Number.NEGATIVE_INFINITY);
+  const boxBottom = originY + viewport.height - margin;
   const maxLeft = Math.max(originX + margin, originX + viewport.width - menu.width - margin);
   const left = Math.min(Math.max(anchor.right - menu.width, originX + margin), maxLeft);
 
   const below = anchor.bottom + gap;
   const above = anchor.top - gap - menu.height;
-  const fitsBelow = below + menu.height <= originY + viewport.height - margin;
+  const fitsBelow = below + menu.height <= boxBottom;
   const fitsAbove = above >= floor;
   // The side is chosen once and kept. A menu's height is not final when it opens
   // (a list arrives a moment later), and a side recomputed from each measured
@@ -114,9 +123,19 @@ export function placeMenuWithinViewport(
 
   // Clamped into the visible box on its own side, so a menu that outgrows the space
   // scrolls internally instead of running off the screen.
+  //
+  // The clamp runs on the upward side too, and that is the keyboard case: a phone's composer
+  // chip is a control whose own box is *under* the keyboard, so `above` — the anchor's edge,
+  // a full layout-viewport height above the visible box — puts the panel's top past the visible
+  // box's bottom edge. The panel is then a box the screen cannot show, with the field being
+  // typed in and the buttons under the keys: "this panel should show up below the conversation
+  // header, don't overlap with the keyboard".
+  const lowestTop = Math.max(floor, boxBottom - menu.height);
   const top = side === "below"
-    ? Math.min(below, Math.max(floor, originY + viewport.height - margin - menu.height))
-    : Math.max(floor, above);
+    ? Math.min(below, lowestTop)
+    : options.pinToTop
+      ? floor
+      : Math.max(floor, Math.min(above, lowestTop));
   return { top, left, side };
 }
 
@@ -137,9 +156,14 @@ export function menuRoomOnSide(
   const margin = options.margin ?? MENU_MARGIN;
   const originY = viewport.top ?? 0;
   const floor = Math.max(originY + margin, options.topLimit ?? Number.NEGATIVE_INFINITY);
+  const boxBottom = originY + viewport.height - margin;
+  // Both edges of the room are inside the visible box. A control under the keyboard is a
+  // control the panel cannot be anchored to, and a room measured from it to the header is a
+  // `max-height` taller than the screen: the panel gets the cap, grows to it, and its rows
+  // land under the keys. The cap that keeps a list reachable is the shorter number.
   const room = side === "below"
-    ? (originY + viewport.height - margin) - (anchor.bottom + gap)
-    : (anchor.top - gap) - floor;
+    ? boxBottom - Math.max(anchor.bottom + gap, originY + margin)
+    : Math.min(anchor.top - gap, boxBottom) - floor;
   return Math.max(0, Math.floor(room));
 }
 

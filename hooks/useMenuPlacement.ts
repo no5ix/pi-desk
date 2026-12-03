@@ -37,6 +37,13 @@ import {
  *   bottom of the screen, so a panel placed by the room alone lands under the browser's chrome
  *   and its last rows are unreachable — the report "the branch picker should always pop out
  *   upwards". A forced side is kept through every re-place, so the list arriving does not move it.
+ * - an upward menu may be **pinned** to the top (`pinToTop: true`): on a phone the chip is at the
+ *   bottom of the screen and the software keyboard takes the band under it, so a panel anchored to
+ *   the chip is a panel whose field and its buttons sit under the keys. Pinned, the panel's top
+ *   edge is the chrome above it (the conversation header) and its cap is the room the visible box
+ *   leaves — a sheet under the header, in one rectangle, with the keyboard never in it. That is
+ *   the phone's branch and worktree panel: "this panel should show up below the conversation
+ *   header, don't overlap with the keyboard below".
  *
  * Alongside the position the hook returns `maxHeight`: the room the menu has on the side it sits
  * on, which the owner writes into the panel's `max-height` (the panel's own cap and this, the
@@ -53,7 +60,7 @@ import {
 export function useMenuPlacement(
   anchor: MenuAnchor | null,
   menuRef: RefObject<HTMLElement | null>,
-  options: { growing?: boolean; boundary?: (element: HTMLElement) => number; side?: MenuSide } = {},
+  options: { growing?: boolean; boundary?: (element: HTMLElement) => number; side?: MenuSide; pinToTop?: boolean } = {},
 ): { top: number; left: number; maxHeight: number; settled: boolean } | null {
   const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number; settled: boolean } | null>(null);
   const sideRef = useRef<MenuSide | null>(null);
@@ -87,7 +94,7 @@ export function useMenuPlacement(
         anchor,
         { width: rect.width, height },
         box,
-        { side: sideRef.current ?? options.side, topLimit },
+        { side: sideRef.current ?? options.side, topLimit, pinToTop: options.pinToTop },
       );
       // The room the panel has on the side it chose. Written into its `max-height`, this is
       // what keeps a long list inside the visible box: a panel placed for 420px in a phone's
@@ -124,7 +131,7 @@ export function useMenuPlacement(
       visual?.removeEventListener("resize", place);
       visual?.removeEventListener("scroll", place);
     };
-  }, [anchor, menuRef, options.growing, options.boundary, options.side]);
+  }, [anchor, menuRef, options.growing, options.boundary, options.side, options.pinToTop]);
 
   return position;
 }

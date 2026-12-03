@@ -181,14 +181,20 @@ export function ComposerBranchChip({
         ? Math.min(MOBILE_MENU_MAX_WIDTH_PX, Math.max(0, box.width - 2 * MENU_MARGIN))
         : Math.min(MENU_WIDTH, Math.max(0, bounds.right - bounds.left) || MENU_WIDTH);
       // The composer sits at the bottom of a phone's screen: below its chip is the browser's own
-      // chrome, and the panel's last rows land under it. On a phone the panel always opens upward.
+      // chrome, and the panel's last rows land under it. On a phone the panel always opens upward,
+      // and it opens **pinned under the conversation header** — see `pinToTop` in
+      // hooks/useMenuPlacement.ts. The chip is not a place to hang a panel from on a phone: the
+      // software keyboard covers the band under it, and the pages this panel runs through (a branch
+      // list, then the new-worktree form, whose field raises that keyboard) have different heights,
+      // so a panel anchored to the chip moves and the keys take its field and its Create row.
       const side: MenuSide | undefined = isMobile ? "above" : undefined;
+      const pinToTop = isMobile;
       const height = Math.min(menuExpectedHeightForViewport(), Math.max(0, rect.top - MENU_GAP - topLimit));
       const placed = placeMenuWithinViewport(
         { top: rect.top, bottom: rect.bottom, right: rect.right },
         { width, height: height > 0 ? height : menuExpectedHeightForViewport() },
         box,
-        { gap: MENU_GAP, topLimit, side },
+        { gap: MENU_GAP, topLimit, side, pinToTop },
       );
       const room = menuRoomOnSide(
         { top: rect.top, bottom: rect.bottom, right: rect.right },
@@ -409,6 +415,7 @@ export function ComposerBranchChip({
           maxWidth={panelWidth}
           minWidth={panelMinWidth}
           side={isMobile ? "above" : null}
+          pinToTop={isMobile}
           deferLoadingShape={isMobile}
           t={t}
           onShowNewWorktree={() => openWorktreeForm(baseBranch ?? "")}

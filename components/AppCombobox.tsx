@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { isImeComposing } from "@/lib/ime";
-import { scrollMovesAnchor } from "@/lib/menu-placement";
+import { scrollMovesAnchor, visibleViewportBox, MENU_MARGIN } from "@/lib/menu-placement";
 import { usePopTransition } from "@/hooks/usePopTransition";
 
 type AppComboboxProps = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "list" | "role"> & {
@@ -79,8 +79,17 @@ export function AppCombobox({ value, onValueChange, options, openOnAutoFocus = t
   }, [active]);
 
   const select = (next: string) => { setOpen(false); setActive(-1); onValueChange(next); };
-  const width = anchor ? Math.min(Math.max(anchor.width, 240), window.innerWidth - 16) : 0;
-  const above = anchor ? window.innerHeight - anchor.bottom < 170 && anchor.top > window.innerHeight - anchor.bottom : false;
+  // The box the popup may occupy is the **visual** viewport, not the layout one: on a phone the
+  // layout viewport keeps its full height while the software keyboard covers half the screen, and a
+  // suggestions list placed by that height is a list under the keys. The branch field of the
+  // new-worktree form is exactly that field — the keyboard is open the moment the panel opens.
+  // `lib/menu-placement.ts`'s `visibleViewportBox` is the app's one answer for it, and
+  // `components/ComposerBranchMenu.test.mjs` keeps a layout-viewport read out of this file.
+  const box = visibleViewportBox();
+  const boxRight = box.left + box.width;
+  const boxBottom = box.top + box.height;
+  const width = anchor ? Math.min(Math.max(anchor.width, 240), box.width - 2 * MENU_MARGIN) : 0;
+  const above = anchor ? boxBottom - anchor.bottom < 170 && anchor.top > boxBottom - anchor.bottom : false;
 
   return (
     <>
@@ -112,12 +121,12 @@ export function AppCombobox({ value, onValueChange, options, openOnAutoFocus = t
         <div ref={panelRef} id={id} role="listbox" aria-label={props["aria-label"]} className={`native-popover app-menu app-combobox-menu${pop.className}`}
           style={{
             width,
-            left: Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8)),
+            left: Math.max(box.left + MENU_MARGIN, Math.min(anchor.left, boxRight - width - MENU_MARGIN)),
             // One side or the other, named, so the object keeps a single type. The custom
             // property is the edge the shared pop animation grows from.
             top: above ? undefined : anchor.bottom + 6,
-            bottom: above ? window.innerHeight - anchor.top + 6 : undefined,
-            maxHeight: Math.max(48, Math.min(240, (above ? anchor.top : window.innerHeight - anchor.bottom) - 14)),
+            bottom: above ? boxBottom - anchor.top + 6 : undefined,
+            maxHeight: Math.max(48, Math.min(240, (above ? anchor.top - box.top : boxBottom - anchor.bottom) - 14)),
             ["--pop-origin"]: above ? "bottom center" : "top center",
           } as CSSProperties}>
           {shownMatches.current.map((option, index) => <button key={option} id={`${id}-${index}`} type="button" role="option" tabIndex={-1}

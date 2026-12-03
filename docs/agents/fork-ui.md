@@ -1362,6 +1362,38 @@ to `.sidebar-project-context-menu--wide`, the panel is `var(--branch-menu-width)
 `min(420px, calc(100vw - 16px))` — the names' width, never the screen's. Placement is asked for
 that widest frame, so the measured width never pushes an edge off the screen.
 
+**On a phone the panel is a sheet under the conversation header, not a box over the composer**
+(2026-08, by report, with an iPhone screenshot: the new-worktree form opened above the composer
+with its field, its `Create` row and the software keyboard sharing the screen — "this panel should
+show up below the conversation header, don't overlap with the keyboard below"). The phone's
+geometry is the cause: iOS keeps the **layout** viewport at the screen's full height while the
+keyboard covers it, so the composer's chip — the control the panel hangs from — sits *under* the
+keyboard, at y≈667 of a visible box that ends at 400. `placeMenuWithinViewport` was free to place
+the panel at the anchor, and did. Two rules in `lib/menu-placement.ts` answer it, one general and
+one the phone asks for:
+
+- **the clamp (every upward menu, everywhere)** — a menu's top edge is clamped into the visible box
+  on its own side, and `menuRoomOnSide` measures the room between the **visible box's** bottom edge
+  and the header, never the distance from a control the keyboard covers. A `max-height` measured
+  from a control under the keys is a panel taller than the screen, whose rows cannot be scrolled to.
+- **`pinToTop` (the phone's, `components/ComposerBranchMenu.tsx` passes `isMobile`)** — the panel's
+  top edge goes to the boundary above it (`getTopbarBoundary`, the conversation header) and its cap
+  is that room. The chip is not a place to hang a panel from on a phone: the pages this panel runs
+  through have different heights (a branch list, then the form whose field *raises* the keyboard),
+  so a panel anchored to the chip travels between them and the keys take its field and its buttons.
+  Pinned, all its pages are one rectangle in the one band the keyboard can never reach.
+
+`e2e/branch-panel-keyboard.mjs` measures it in a real browser: the real panel, the app's real chrome
+and stylesheet, the chip's opening mirrored from its source, the keyboard scripted on
+`window.visualViewport` (the only news iOS sends a page). Pinned: top edge = the header's bottom at
+rest **and** with the keyboard up (0px of travel), tail above the keys, sentence, field and both
+buttons above them. The control passes show what the check can see: the placement that shipped puts
+the panel at 610 with its tail at 810 in a box that ends at 400, and `?pin=0` leaves its top 40px+
+below the header. A desktop panel is untouched: `pinToTop` is off, the clamp never bites, and the
+edge at the chip stays locked. The form's own suggestions list follows the same rule —
+`components/AppCombobox.tsx` places its popup in `visibleViewportBox()`, never `window.innerHeight`,
+and the branch field is the field the keyboard is open for.
+
 **The panel opens once, at its final box** (2026-08, by report: "a smaller width panel, then a
 bigger width panel, then it would move slightly down"). Two provisional numbers painted that. The
 width: the list measures itself from its labels, which it can only do once the list has arrived, so

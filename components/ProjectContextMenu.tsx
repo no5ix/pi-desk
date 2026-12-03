@@ -573,6 +573,15 @@ interface ProjectContextMenuProps {
    */
   side?: MenuSide | null;
   /**
+   * Pin an upward panel's top edge to the chrome above it (`topBoundary`) instead of to the control
+   * that opened it. The phone's rule for a control at the bottom of the screen: the software
+   * keyboard takes the band under the composer, so a panel anchored to the composer is a panel
+   * whose field and its buttons sit under the keys, and its top travels every time the page changes
+   * (a branch list, then the form that raises the keyboard). Pinned, it is a sheet under the
+   * conversation header: one rectangle, and the keyboard never in it.
+   */
+  pinToTop?: boolean | null;
+  /**
    * The width the panel is born at and never shrinks under. The branch list measures its own width
    * from its labels, which it can only do once the list has arrived: born pre-fetch, the panel is
    * its `min-width` (240px) and widens when the list lands — the report "a smaller width panel,
@@ -602,6 +611,7 @@ export function ProjectContextMenuPanel({
   topBoundary,
   maxWidth = null,
   side = null,
+  pinToTop = null,
   minWidth = null,
   deferLoadingShape = false,
 }: ProjectContextMenuProps) {
@@ -621,7 +631,12 @@ export function ProjectContextMenuPanel({
   // measured after rendering: a row near the bottom of the window flips the menu
   // upward instead of letting it run off the screen. `growing` tells the hook the
   // list is in flight, so the panel is placed for the height it settles at.
-  const placed = useMenuPlacement(anchor, menuRef, { growing: loadingShape, boundary: topBoundary, side: side ?? undefined });
+  const placed = useMenuPlacement(anchor, menuRef, {
+    growing: loadingShape,
+    boundary: topBoundary,
+    side: side ?? undefined,
+    pinToTop: pinToTop ?? undefined,
+  });
   const position = placed ?? pos;
   const [showLoadingShape, setShowLoadingShape] = useState(false);
   // Hidden only until the shape is shown: the shape is the panel's content on a

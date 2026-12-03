@@ -202,3 +202,33 @@ test("a row's clear removes that branch's worktree, confirmed first, and both li
   assert.match(after[0], /onWorktreeRemoved\?\.\(path, standingHere \? main : null\);/, "and the composer leaves a folder that is gone");
   assert.match(hookSource, /invalidateProjectBranch\(removal\.path\);/, "the removed folder's branch cache is dropped");
 });
+
+test("on a phone the panel is a sheet under the conversation header, not a box under the keyboard", async () => {
+  // The report, from an iPhone: the new-worktree form opened over the composer, its field and its
+  // Create row under the software keyboard — "on mobile devices, this panel should show up below
+  // the conversation header, don't overlap with the keyboard below".
+  const placementHookSource = await readFile(new URL("../hooks/useMenuPlacement.ts", import.meta.url), "utf8");
+  const placementSource = await readFile(new URL("../lib/menu-placement.ts", import.meta.url), "utf8");
+
+  // The chip asks for the pin twice: for the panel it places itself, and for the hook that
+  // re-places the panel when the page changes (a branch list, then the form that raises the keyboard).
+  assert.match(chipSource, /const side: MenuSide \| undefined = isMobile \? "above" : undefined;\n\s*const pinToTop = isMobile;/,
+    "the phone's panel opens upward and pinned, in the same decision");
+  assert.match(chipSource, /\{ gap: MENU_GAP, topLimit, side, pinToTop \}/,
+    "the chip's own first-paint placement is the pinned one, so the first rectangle is the final one");
+  assert.match(chipSource, /side=\{isMobile \? "above" : null\}\n\s*pinToTop=\{isMobile\}/,
+    "and the panel is handed the same rule");
+
+  // One implementation: the panel forwards to the hook, and the hook asks placement.
+  assert.match(pickerSource, /pinToTop: pinToTop \?\? undefined,/, "the panel forwards the pin");
+  assert.match(placementHookSource, /pinToTop: options\.pinToTop/, "the hook passes it to placement");
+  assert.match(placementSource, /options\.pinToTop\s*\?\s*floor\s*:\s*Math\.max\(floor, Math\.min\(above, lowestTop\)\)/,
+    "pinned, the panel's top edge is the chrome above it; unpinned, it is clamped into the visible box");
+
+  // The keyboard rule reaches the form's own suggestions list too: it is `position: fixed` and was
+  // placed by `window.innerHeight`, which an iOS keyboard leaves at the screen's full height.
+  const comboboxSource = await readFile(new URL("./AppCombobox.tsx", import.meta.url), "utf8");
+  assert.match(comboboxSource, /const box = visibleViewportBox\(\);/, "the suggestions read the visual viewport");
+  assert.doesNotMatch(comboboxSource, /window\.innerHeight/,
+    "and never the layout viewport, keyboard included (the phrase is kept out of this file's comments so the rule is enforceable)");
+});
