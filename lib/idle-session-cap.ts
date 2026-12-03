@@ -160,14 +160,20 @@ export function selectIdleSessionsToEvict(
 export function selectIdleSessionsUnderPressure(
   candidates: readonly IdleSessionCandidate[],
   options: {
-    /** Release until the kept idle bytes are at or under this. */
-    targetBytes: number;
-    /** Hard bound on one sweep, so a bad target sheds a few, not all. */
+    /**
+     * Optional idle-session file-byte budget. Omit this when process heap pressure is the trigger:
+     * heapUsed and transcript file sizes are different quantities and must never be compared.
+     */
+    targetBytes?: number;
+    /** Hard bound on one sweep, so a bad setting sheds a few, not all. */
     maxEvictions?: number;
   },
 ): string[] {
   const { targetBytes, maxEvictions = 8 } = options;
   const oldestFirst = [...candidates].sort((a, b) => a.idleSince - b.idleSince);
+  if (targetBytes === undefined) {
+    return oldestFirst.slice(0, maxEvictions).map((candidate) => candidate.id);
+  }
   let kept = candidates.reduce((total, candidate) => total + candidate.bytes, 0);
   const evict: string[] = [];
   for (const candidate of oldestFirst) {
