@@ -2299,12 +2299,9 @@ function TextFileViewer({
       if (changed) synchronize();
     },
     onChange: (info) => {
-      // The watcher is a `fs.watch` on the folder: the editor's own save reports a
-      // change exactly as a stranger's does. The frame names the version on disk, and
-      // the viewer knows the version it wrote — a frame naming that version is the
-      // editor's own save, and answering it with the bar's Reload offer, a re-read, and
-      // a save base moved to the past is the false "changed on disk" the app used to
-      // produce against its own typing.
+      // Ignore a frame already reflected in the save machine's base. If the write
+      // has not settled yet, the request ID check below distinguishes this viewer's
+      // own event from a different window's write through the same server.
       const frameStamp = baseFromStamp({ version: info.version, mtime: info.mtime });
       const known = autoSaveRef.current?.base() ?? null;
       if (frameStamp && known && frameStamp.version === known.version) return;
