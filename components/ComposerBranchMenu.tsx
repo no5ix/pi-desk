@@ -30,17 +30,20 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { useProjectBranch } from "@/hooks/useProjectBranch";
 import { useProjectWorktreeActions } from "@/hooks/useProjectWorktreeActions";
 import { usePopTransition } from "@/hooks/usePopTransition";
 import { canUseNativeMenu, menuPointBelow, type NativeMenuPoint } from "@/lib/desktop-menu";
 import {
   MENU_GAP,
+  MENU_MARGIN,
   MENU_MAX_HEIGHT_PX,
   menuExpectedHeight,
   menuRoomOnSide,
   placeMenuWithinViewport,
   visibleViewportBox,
+  type MenuSide,
 } from "@/lib/menu-placement";
 import {
   getTopbarBoundary,
@@ -60,6 +63,16 @@ const BRANCHES_VIEW: ProjectMenuView = "branches";
 const WORKTREES_VIEW: ProjectMenuView = "worktrees";
 const NEW_WORKTREE_VIEW: ProjectMenuView = "new-worktree";
 const MENU_WIDTH = 240;
+/**
+ * The widest the phone's panel may be, the number `.sidebar-project-context-menu--wide` caps it
+ * at (`max-width: min(420px, calc(100vw - 16px))`). On a phone the panel is not the desktop's
+ * fixed 240px box: it is as wide as its branch names (the list's own measured `--branch-menu-width`)
+ * and no wider than the screen, so a name like `test-merge/test-merge-pi-desk-main` reads on one
+ * line instead of three. Placement is asked for this widest frame — the panel's own cap, narrowed
+ * by the visible box — so it lands where the panel it settles at fits, and the measured width
+ * never pushes an edge off the screen.
+ */
+const MOBILE_MENU_MAX_WIDTH_PX = 420;
 /**
  * The height to place the menu for: the cap the panel carries, narrowed to the room the
  * menu has above (or below) its chip — the panel's cap, the visible box, and the conversation
@@ -99,6 +112,9 @@ export function ComposerBranchChip({
 }: ComposerBranchChipProps) {
   const { t } = useI18n();
   const branch = useProjectBranch(cwd);
+  // A phone's screen has no room under the composer, and its column is the screen. The chip reads
+  // the same breakpoint the app's phone layout uses, so the panel's side and width answer the device.
+  const isMobile = useIsMobile();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   /** A native popup closed when it was picked; the DOM menu that takes over
@@ -151,13 +167,22 @@ export function ComposerBranchChip({
       const box = visibleViewportBox();
       const topLimit = getTopbarBoundary(button);
       const bounds = portalledMenuBounds(button) ?? { left: box.left, right: box.left + box.width };
-      const width = Math.min(MENU_WIDTH, Math.max(0, bounds.right - bounds.left) || MENU_WIDTH);
+      // On a phone the panel keeps its own width: the branch names the list measures, capped by
+      // the screen (the panel's `--wide` rule). Placement is asked for the widest that rule can
+      // produce, and the inline `maxWidth` — the desktop column's 240px cap — is not written, so a
+      // long branch name reads on one line instead of wrapping into three inside a 240px box.
+      const width = isMobile
+        ? Math.min(MOBILE_MENU_MAX_WIDTH_PX, Math.max(0, box.width - 2 * MENU_MARGIN))
+        : Math.min(MENU_WIDTH, Math.max(0, bounds.right - bounds.left) || MENU_WIDTH);
+      // The composer sits at the bottom of a phone's screen: below its chip is the browser's own
+      // chrome, and the panel's last rows land under it. On a phone the panel always opens upward.
+      const side: MenuSide | undefined = isMobile ? "above" : undefined;
       const height = Math.min(menuExpectedHeightForViewport(), Math.max(0, rect.top - MENU_GAP - topLimit));
       const placed = placeMenuWithinViewport(
         { top: rect.top, bottom: rect.bottom, right: rect.right },
         { width, height: height > 0 ? height : menuExpectedHeightForViewport() },
         box,
-        { gap: MENU_GAP, topLimit },
+        { gap: MENU_GAP, topLimit, side },
       );
       const room = menuRoomOnSide(
         { top: rect.top, bottom: rect.bottom, right: rect.right },
@@ -171,13 +196,13 @@ export function ComposerBranchChip({
       // reader sees, so the menu's left edge is clamped into that too.
       const maxLeft = Math.max(bounds.left, bounds.right - width);
       setPos({ top: placed.top, left: Math.min(Math.max(placed.left, bounds.left), maxLeft) });
-      setPanelWidth(width);
+      setPanelWidth(isMobile ? null : width);
       setAnchor({ top: rect.top, bottom: rect.bottom, right: rect.right });
     }
     setView(next);
     setOpen(true);
     void load();
-  }, [load]);
+  }, [isMobile, load]);
 
   /** Opens the DOM menu at a native popup's point (the sidebar's own rule). */
   const openMenuAt = useCallback((next: ProjectMenuView, at: NativeMenuPoint) => {
@@ -374,6 +399,7 @@ export function ComposerBranchChip({
           projectRevealError={null}
           topBoundary={getTopbarBoundary}
           maxWidth={panelWidth}
+          side={isMobile ? "above" : null}
           t={t}
           onShowNewWorktree={() => openWorktreeForm(baseBranch ?? "")}
           onReveal={() => {}}

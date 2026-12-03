@@ -35,7 +35,7 @@ import { isImeComposing } from "@/lib/ime";
 import { MENU_MAX_HEIGHT_CSS } from "@/lib/menu-placement";
 import { useMenuNavigation } from "@/hooks/useMenuNavigation";
 import { useMenuPlacement } from "@/hooks/useMenuPlacement";
-import type { MenuAnchor } from "@/lib/menu-placement";
+import type { MenuAnchor, MenuSide } from "@/lib/menu-placement";
 import { showNativeMenu, type NativeMenuEntry, type NativeMenuPoint } from "@/lib/desktop-menu";
 import type { TranslationParams } from "@/lib/i18n/types";
 
@@ -556,6 +556,12 @@ interface ProjectContextMenuProps {
    * DOM, so the column's edge is a number its owner measures and hands over.
    */
   maxWidth?: number | null;
+  /**
+   * Force the side the panel sits on. A phone's composer chip is at the bottom of the screen, so
+   * the room-based side picks "below" and the panel runs under the browser's chrome: the owner
+   * says `"above"` and the list stays on the screen. Null lets placement choose (the desktop rule).
+   */
+  side?: MenuSide | null;
 }
 
 /** The menu itself; ProjectContextMenu portals it to the document body. */
@@ -571,6 +577,7 @@ export function ProjectContextMenuPanel({
   closing = false,
   topBoundary,
   maxWidth = null,
+  side = null,
 }: ProjectContextMenuProps) {
   useMenuNavigation(view !== "new-worktree" && !confirmRemove, menuRef, onClose);
   const data = branchMenu?.root === projectRoot ? branchMenu : null;
@@ -588,7 +595,7 @@ export function ProjectContextMenuPanel({
   // measured after rendering: a row near the bottom of the window flips the menu
   // upward instead of letting it run off the screen. `growing` tells the hook the
   // list is in flight, so the panel is placed for the height it settles at.
-  const placed = useMenuPlacement(anchor, menuRef, { growing: loadingShape, boundary: topBoundary });
+  const placed = useMenuPlacement(anchor, menuRef, { growing: loadingShape, boundary: topBoundary, side: side ?? undefined });
   const position = placed ?? pos;
   const [showLoadingShape, setShowLoadingShape] = useState(false);
   // Hidden only until the shape is shown: the shape is the panel's content on a

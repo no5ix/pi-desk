@@ -1317,6 +1317,20 @@ movement of the visible rectangle: **0px** (38 frames, top and bottom both locke
 `?flash=1` puts the fixture back on the pre-fix flow and shows **342px** — the check cannot
 pass by being blind. Measured live in the app: `visible tops 38..38 → drift 0px`.
 
+**On a phone the panel always opens upward, and it is as wide as its names** (2026-08, by report:
+the new session's picker popped out *below* the composer and ran under Safari's toolbar, and its
+240px box wrapped `test-merge/test-merge-pi-desk-main` over three lines). `useIsMobile` (the app's
+640px breakpoint, `hooks/useIsMobile.ts`) drives both answers. The side: the chip passes
+`side: "above"` through `ProjectContextMenu` into `useMenuPlacement`, which forces it into
+`placeMenuWithinViewport` on the first placement **and** on every `ResizeObserver` re-place — the
+room-based rule picks "below" for a composer at the bottom of a phone, and below is the browser's
+chrome. The width: on a phone the chip writes **no** inline `maxWidth`. That inline cap is the
+desktop's conversation column (240px in a narrow column), and it pinned the panel narrower than
+the width the branch list measures for itself, so the names wrapped inside their rows; handed back
+to `.sidebar-project-context-menu--wide`, the panel is `var(--branch-menu-width)` capped at
+`min(420px, calc(100vw - 16px))` — the names' width, never the screen's. Placement is asked for
+that widest frame, so the measured width never pushes an edge off the screen.
+
 The composer's **project chip** is a new-session control only: `ChatInput` gates it on
 `showProjectChip`, which `ChatWindow` passes as `!chatOnly && isNew`. A session that has run
 is pinned to its project and the header above names it, so an inert copy under its composer

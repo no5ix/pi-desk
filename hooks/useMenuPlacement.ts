@@ -32,7 +32,11 @@ import {
  *   the flash the user saw on the composer's branch chip.
  * - the **side** is remembered for the menu's whole life. A height change may
  *   move the far edge (the list growing away from its anchor, as a native menu
- *   does); it must never flip the panel to the other side mid-flight.
+ *   does); it must never flip the panel to the other side mid-flight. A caller may
+ *   **force** the side (`side: "above"`): the composer's branch chip on a phone sits at the
+ *   bottom of the screen, so a panel placed by the room alone lands under the browser's chrome
+ *   and its last rows are unreachable — the report "the branch picker should always pop out
+ *   upwards". A forced side is kept through every re-place, so the list arriving does not move it.
  *
  * Alongside the position the hook returns `maxHeight`: the room the menu has on the side it
  * sits on, which the owner writes into the panel's `max-height` (the panel's own cap and this,
@@ -41,7 +45,7 @@ import {
 export function useMenuPlacement(
   anchor: MenuAnchor | null,
   menuRef: RefObject<HTMLElement | null>,
-  options: { growing?: boolean; boundary?: (element: HTMLElement) => number } = {},
+  options: { growing?: boolean; boundary?: (element: HTMLElement) => number; side?: MenuSide } = {},
 ): { top: number; left: number; maxHeight: number } | null {
   const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const sideRef = useRef<MenuSide | null>(null);
@@ -73,7 +77,7 @@ export function useMenuPlacement(
         anchor,
         { width: rect.width, height },
         box,
-        { side: sideRef.current ?? undefined, topLimit },
+        { side: sideRef.current ?? options.side, topLimit },
       );
       // The room the panel has on the side it chose. Written into its `max-height`, this is
       // what keeps a long list inside the visible box: a panel placed for 420px in a phone's
@@ -106,7 +110,7 @@ export function useMenuPlacement(
       visual?.removeEventListener("resize", place);
       visual?.removeEventListener("scroll", place);
     };
-  }, [anchor, menuRef, options.growing, options.boundary]);
+  }, [anchor, menuRef, options.growing, options.boundary, options.side]);
 
   return position;
 }
