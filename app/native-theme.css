@@ -3410,6 +3410,29 @@ html.dark .sidebar-view-switcher-thumb {
 .sidebar-project-tree-chip.is-running {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
+  /* The project's live-work number breathes with the Tasks row's: one motion in the
+     sidebar says "work is running here", at the row's count and at the app's entry.
+     The plate and its halo carry the breath and the ink never moves, so the number
+     does not twitch under the rows around it. */
+  animation: sidebar-running-chip-breathe 1.6s var(--ease-native) infinite;
+}
+
+@keyframes sidebar-running-chip-breathe {
+  0%, 100% {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  50% {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-project-tree-chip.is-running {
+    animation: none;
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
+  }
 }
 
 .sidebar-project-tree-chip.is-unread {
@@ -11542,6 +11565,35 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   font-weight: var(--fw-semibold);
   line-height: 18px;
   text-align: center;
+}
+
+/* The Tasks row's number counts conversations with work running **right now**, so it
+   breathes: in this app the promise that work is arriving is movement (the task chip's
+   head, the subagents' glyph, the running dots), and the halo is the part the eye catches
+   in the corner of a phone screen. The Scheduled row's number is a count of unread runs —
+   news, not live work — and keeps the still plate above: a number that pulses with nothing
+   running is the report the task chip already wrote down. `is-running` is the marker, so
+   the shared face stays one class. */
+.sidebar-scheduled-badge.is-running {
+  animation: sidebar-running-badge-breathe 1.6s var(--ease-native) infinite;
+}
+
+@keyframes sidebar-running-badge-breathe {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  50% {
+    transform: scale(1.12);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-scheduled-badge.is-running {
+    animation: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
 }
 
 .sidebar-scheduled-dot {

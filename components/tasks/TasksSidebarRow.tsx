@@ -24,7 +24,7 @@ export function TasksSidebarRow({ active, runningCount, onOpen }: Props) {
       </svg>
       <span className="sidebar-scheduled-label">{t("sidebar.tasks")}</span>
       {runningCount > 0 && (
-        <span className="sidebar-scheduled-badge" aria-label={t("sidebar.tasksRunning", { count: runningCount })}>
+        <span className="sidebar-scheduled-badge is-running" aria-label={t("sidebar.tasksRunning", { count: runningCount })}>
           {runningCount > 99 ? "99+" : runningCount}
         </span>
       )}

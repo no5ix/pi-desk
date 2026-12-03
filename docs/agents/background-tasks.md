@@ -251,6 +251,11 @@ sidebar's running mark. They read an index of the extension's counts, not a task
 - `components/BackgroundTasksRunningContext.tsx` hands the map to the sidebar's rows — the row is
   five layers under the sidebar, and a row asks for its own conversation. A row with running tasks
   and no live run wears the task glyph in the running green; a live run keeps its spinner.
+  The sidebar's **numbers** breathe with the same rule: `.sidebar-scheduled-badge.is-running`
+  (the Tasks row's count of conversations running now) and `.sidebar-project-tree-chip.is-running`
+  (a project's, the Chats section's, the Archive's) pulse on a 1.6s breath, the app's one promise
+  that work is arriving. An unread count never pulses — the movement is the state, and a number
+  that breathes with nothing running reads as work that is not there.
 - `components/ChatInput.tsx` / `components/ChatWindow.tsx`: a session idle with running tasks shows
   the **stop** disc (the square), not the send arrow, and its Stop and Escape stop the
   conversation's running set (`allRunning: true`), the same work the disc names. A running turn
