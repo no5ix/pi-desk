@@ -61,12 +61,14 @@ import { FileSaveIcon, FileViewModeIcon, type FileViewModeGlyph } from "./FileVi
 import { useI18n } from "@/hooks/useI18n";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { getDesktopPlatform } from "@/lib/desktop-window";
+import { isTauriDesktop } from "@/lib/desktop-updater";
 import { revealLabelKey } from "@/lib/file-context-menu";
 import { appNotify } from "@/lib/notification-store";
 import {
   resolveInitialFileDisplayMode,
   resolveInitialWrapLines,
   type FileViewerDisplayMode as DisplayMode,
+  type FileViewerHost,
   type FileViewerState,
 } from "@/lib/file-viewer-state";
 import { errorMessage } from "@/lib/errors";
@@ -1385,6 +1387,17 @@ function TextFileViewer({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * The shell this viewer runs in, read once at mount. The desktop app is an editor
+   * over the repository, so a file opens in `Edit`; the web app — a browser, a phone,
+   * a paired phone — opens a file to be **read**, so `Preview` where the file has a
+   * rendered form and `Source` where it does not. A restored tab and an explicit hint
+   * (a diff row, a search result, "Open in editor") win over this, as they always did.
+   *
+   * State, not a bare call, so a server render (no `window`) and the client's first
+   * render answer the same question the same way.
+   */
+  const [host] = useState<FileViewerHost>(() => (isTauriDesktop() ? "desktop" : "web"));
   // The path default is resolved here, before the first fetch, so a markdown or
   // HTML file renders its preview as the first thing painted. Deciding it after
   // the contents load painted the source view for a frame first.
@@ -1392,7 +1405,7 @@ function TextFileViewer({
     // A buffer with no path has no source, preview, or diff to read: it is a
     // document being written, so the editor is the view it opens in.
     ? "edit"
-    : resolveInitialFileDisplayMode(initialState, initialDisplayMode, filePath);
+    : resolveInitialFileDisplayMode(initialState, initialDisplayMode, filePath, host);
   // Prose (Markdown, plain text) wraps by default; code keeps its columns. A saved choice wins.
   const initialWrapLines = resolveInitialWrapLines(initialState, filePath);
   const initialScrollTop = initialState?.scrollTop ?? 0;
@@ -2494,15 +2507,25 @@ function TextFileViewer({
   const htmlPreviewUrl = getFileApiUrl(filePath, "serve", sourceSessionId, { v: htmlPreviewRevision });
   // A CSV/TSV table renders from its first chunk too (DelimitedTable marks it incomplete).
   const hasPreview = isDelimitedTable || (!data?.truncated && (isHtml || isMarkdown));
+  /**
+   * What the editor can hold, read **here** because the mode below is decided from
+   * it: the desktop app opens a file in `Edit`, and a file the editor cannot hold
+   * (bytes, a deleted file) must not open in a tab with no editor. Above the
+   * loading, error and empty returns below, as every hook is.
+   */
+  const canEdit = untitled || (!isBinary && !isDeletedDiff && isEditableExtension(filePath));
   // Only the first chunk of a large file is loaded, so preview is unavailable
   // until the rest arrives; a preview default falls back to source instead of
   // rendering a partial document. The mode returns to preview once the whole
-  // file is loaded, and the switch keeps showing source as active meanwhile.
+  // file is loaded, and the switch keeps showing source as active meanwhile. The
+  // editor falls back the same way when the file has none of it.
   const effectiveDisplayMode = isDeletedDiff
     ? "diff"
     : displayMode === "preview" && !hasPreview
       ? "source"
-      : displayMode;
+      : displayMode === "edit" && !canEdit
+        ? "source"
+        : displayMode;
 
   /**
    * The document's language and indentation, as the header shows them.
@@ -2821,7 +2844,6 @@ function TextFileViewer({
   // React throws, and the blank panel that follows points at nothing. The viewer's
   // first render is the loading card, so this is not a corner case — it is the opening
   // of every file.
-  const canEdit = untitled || (!isBinary && !isDeletedDiff && isEditableExtension(filePath));
 
   /**
    * One Markdown command, run in this document's editor.

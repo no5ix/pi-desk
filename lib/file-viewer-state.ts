@@ -1,4 +1,5 @@
 import { getFileExt } from "./file-types.ts";
+import { isEditableExtension } from "./editor/language.ts";
 
 /**
  * `edit` is the buffer: Monaco over the file, with the save against the disk
@@ -48,10 +49,34 @@ export interface FileViewerCommands {
 const PREVIEW_FIRST_EXTENSIONS = new Set(["md", "mdx", "html", "htm", "csv", "tsv"]);
 
 /**
- * Rendered-first default for a file that has no restored mode and no open hint.
- * Files without a renderable form stay on source.
+ * The shell the viewer is running in.
+ *
+ * `"desktop"` is the packaged desktop app, whose whole job is work over the
+ * repository; `"web"` is every other way in — a browser tab, an installed web app,
+ * a phone, a paired phone — where a file is opened to be **read**.
  */
-export function defaultFileDisplayModeForPath(filePath?: string): FileViewerDisplayMode {
+export type FileViewerHost = "desktop" | "web";
+
+/**
+ * The mode a file opens in when the reader has no restored mode and gave no open
+ * hint (a diff row, "Open in editor"). The two shells open a file differently, and
+ * the difference is the app's, not the file's:
+ *
+ * - **desktop** → `edit`. The desktop app is an editor, so the first thing a file
+ *   opens in is the buffer, ready to type and to save. A file the editor cannot
+ *   hold (a binary) falls back to source, where the read view's own card renders it.
+ * - **web** → `preview` for a file the viewer can render (Markdown, HTML, a CSV/TSV
+ *   table), because that is the document the reader wanted; `source` for everything
+ *   else, which has no rendered form — the mode strip has no Preview tab for a `.ts`
+ *   file, so `source` is the only read view there.
+ */
+export function defaultFileDisplayModeForPath(
+  filePath?: string,
+  host: FileViewerHost = "web",
+): FileViewerDisplayMode {
+  if (host === "desktop") {
+    return filePath && isEditableExtension(filePath) ? "edit" : "source";
+  }
   return filePath && PREVIEW_FIRST_EXTENSIONS.has(getFileExt(filePath)) ? "preview" : "source";
 }
 
@@ -59,8 +84,11 @@ export function resolveInitialFileDisplayMode(
   initialState?: FileViewerState,
   initialDisplayMode?: FileViewerDisplayMode,
   filePath?: string,
+  host: FileViewerHost = "web",
 ): FileViewerDisplayMode {
-  return initialState?.displayMode ?? initialDisplayMode ?? defaultFileDisplayModeForPath(filePath);
+  return initialState?.displayMode
+    ?? initialDisplayMode
+    ?? defaultFileDisplayModeForPath(filePath, host);
 }
 
 // Prose: a long line is the same sentence going on, so the wrap button's job is

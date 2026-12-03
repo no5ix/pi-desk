@@ -84,9 +84,22 @@ test("TextFileViewer resolves the preview default before the first content rende
   // The path is part of the initial-mode resolution, so a markdown file's very
   // first render after the fetch is already the preview. Deciding the default
   // after the contents arrived painted the source view for a frame first.
-  assert.match(block, /resolveInitialFileDisplayMode\(initialState, initialDisplayMode, filePath\)/);
+  assert.match(block, /resolveInitialFileDisplayMode\(initialState, initialDisplayMode, filePath, host\)/);
   assert.match(block, /useState<DisplayMode>\(requestedInitialDisplayMode\)/);
   assert.doesNotMatch(block, /updateDisplayMode\("preview"\)/);
+});
+
+test("the shell decides the mode a file opens in", () => {
+  const block = functionBlock("TextFileViewer", null);
+  // The desktop app is an editor, so a file opens in `Edit`; the web app — a browser,
+  // a phone, a paired phone — opens a file to be read. The answer is taken once, at
+  // mount, and handed to the same resolution the path default goes through.
+  assert.match(block, /useState<FileViewerHost>\(\(\) => \(isTauriDesktop\(\) \? "desktop" : "web"\)\)/);
+  // An editor default never opens a tab with no editor: the mode falls back to source
+  // for a file the editor cannot hold, exactly as a preview default does for a file
+  // with no rendered form.
+  assert.match(block, /const canEdit = untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\);/);
+  assert.match(block, /displayMode === "edit" && !canEdit\s*\? "source"/);
 });
 
 test("TextFileViewer falls back to source while the preview is unavailable", () => {
