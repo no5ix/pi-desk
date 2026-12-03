@@ -2031,10 +2031,10 @@ function TextFileViewer({
    *    and never runs this handler;
    *  - this handler owns it when the press is aimed at **this** viewer: the event's
    *    target inside its `.file-viewer-shell`, or the focus this viewer holds — the
-   *    toolbar, the read view, the status row, and the editor of a webview that hands
-   *    the event to the document. A viewer mounted in a hidden column, and a viewer in
-   *    the other column, are not asked: the listener sits on the document and the gate
-   *    is focus, never capture.
+   *    toolbar, the read view, the status row, and the editor whose chord Monaco answers
+   *    with nothing. A viewer mounted in a hidden column, and a viewer in the other
+   *    column, are not asked: the listener is on the window in **capture**, and the gate
+   *    is ownership, never a broadcast.
    *
    * When both answer the same press, the machine serializes the write and the buffer's
    * clean version makes the second press a no-op, so the doubling stays silent. The
@@ -2070,10 +2070,19 @@ function TextFileViewer({
 
   const viewerRowRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    // The listener is on the document, the answer is scoped by focus (above): the panel
-    // keeps open files' viewers mounted, and only the viewer the key is aimed at speaks.
-    document.addEventListener("keydown", saveFromGesture);
-    return () => document.removeEventListener("keydown", saveFromGesture);
+    // **Capture, on `window`.** The key has to reach the viewer before the editor
+    // resolves its own chord: the Keyboard Shortcuts record gives `pi.editor.save` its
+    // `mod+s`, and a registered chord that answers nothing (a precondition the focused
+    // element does not satisfy, a webview that hands the event to the document) leaves
+    // the reader's press consumed and no write — the exact report behind a Command-S
+    // that does nothing while the row's Save chip writes. Capture on `window` runs in
+    // every viewer the panel keeps mounted, so the answer is gated by **ownership**:
+    // only the viewer that holds the focused element, or owns the event's target, acts.
+    // The ownership gate is the whole point — the window capture listener this family
+    // replaced saved every open file at once and opened the OS panel for every scratch
+    // buffer in the strip.
+    window.addEventListener("keydown", saveFromGesture, true);
+    return () => window.removeEventListener("keydown", saveFromGesture, true);
   }, [saveFromGesture]);
 
   // The editor saves itself, one second after the typing stops. A Save button in a
