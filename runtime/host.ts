@@ -437,9 +437,10 @@ export class RuntimeHost {
    *
    * RSS is the axis that lies about sessions: it carries allocator pages and native memory that no
    * session release can hand back, so a policy that watched RSS would destroy warm work in a process
-   * that had plenty of room. This watches the heap, asks for the oldest genuinely idle sessions
-   * (the same predicate the byte cap uses: nothing running, nothing watching, nothing queued), stops
-   * at a recovery mark below the trigger, and sheds a bounded number per sweep. Off unless
+   * that had plenty of room. This watches heapUsed, asks for the oldest genuinely idle sessions
+   * (the same predicate the byte cap uses: nothing running, nothing watching, nothing queued), sheds
+   * a bounded number per sweep, and stays active until measured heapUsed falls below its clear mark.
+   * Session-file bytes are never compared with heapUsed. Off unless
    * `PI_RUNTIME_HEAP_PRESSURE_MB` is set - the runtime cannot tell from inside whether releasing a
    * session is worth the cold reopen it costs, and a silent default that destroys work is worse than
    * a loud default that does not.
