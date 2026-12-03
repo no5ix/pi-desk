@@ -16335,6 +16335,20 @@ a:focus-visible {
   background: var(--bg-selected) !important;
 }
 
+/* A turn cut short — a stopped session, an aborted tool call, an interrupted reply — has
+   no report, and a report's footer is the only place a finished turn's Edited files card
+   lives, so that card had no row to sit on. It gets one, exactly where the report's card
+   sits: under the turn's blocks, above its chip. The card carries its own 10px top margin,
+   and the conversation's 16px row gap appears only when a row really follows. */
+.chat-turn-files-tail {
+  display: block;
+  min-width: 0;
+}
+
+.chat-turn-files-tail:has(+ *) {
+  margin-bottom: 16px;
+}
+
 /* A code fence's chips sit on the header's tinted strip, so their fill is a step
    off that strip in both themes: lighter at rest, an accent mix while the option
    is on. `--bg` is the fence body, `--text` mixes toward the page's ink. */

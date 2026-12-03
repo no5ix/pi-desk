@@ -202,6 +202,16 @@ card goes empty and the turn's own card takes over, so a running turn shows one 
 finished turn shows one. The card sits inside the composer overlay, which the
 `--chat-composer-inset` ResizeObserver measures, so the scroll spacer grows with it.
 
+**A stopped session keeps its card.** The live card is the list only while the turn runs, and a
+finished turn's card lives in the **report's footer** — so a turn cut short (Stop pressed, an
+aborted tool call, an interrupted reply: `getFinalSplit` answers `answerMessage: null`, no report
+row at all) had no footer to carry it and lost the list the moment the session stopped. Such a turn
+renders the card as its own row, `.chat-turn-files-tail`, under the turn's blocks and above the
+"Branch in new chat" chip — the same spot a report's card sits — built from the same
+`turnWrittenFiles` the report uses, opened by default, and reading its diffs through
+`historySessionId` like the live card does. A phone hides the chip row (`.chat-branch-tail`) but
+never this one: a stopped turn's file list is worth a row on every width.
+
 A row opens the file's **diff**, not its content: `onOpenFile(filePath, sessionId)` carries the
 session that wrote it. `TurnWrittenFiles` passes its `sessionId`; `AppShell.handleOpenSessionFileDiff`
 opens the tab with `modeHint: "diff"` and `diffSessionId` (in `components/file-tab-state.ts`,

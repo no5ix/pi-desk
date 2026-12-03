@@ -2330,19 +2330,25 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                   rendered.push(renderProcessView(processIndexes[index], index));
                 }
 
+                // Each tool call is stored as its own assistant entry, so the
+                // final answer alone carries no record of what the turn wrote.
+                // Gather the turn's assistant blocks and derive the file list
+                // from the write/edit calls among them. While the turn is still
+                // running the composer's live card is that list, so the reply
+                // shows none and the finished turn shows exactly one.
+                // A STOPPED session counts as a finished turn: the live card goes away the
+                // moment the turn stops, so the list has to live on the turn itself — including
+                // a turn cut short with no report row, which carries the card in its own row
+                // below (see the tail row under the turn's blocks).
+                const turnWrittenFiles = liveTail
+                  ? EMPTY_WRITTEN_FILES
+                  : getTurnWrittenFiles(finalAssistant, messages.slice(userIdx + 1, finalAssistantIdx + 1), toolResultsMap, messageCwd);
                 if (finalAnswerMessage) {
-                  // Each tool call is stored as its own assistant entry, so the
-                  // final answer alone carries no record of what the turn wrote.
-                  // Gather the turn's assistant blocks and derive the file list
-                  // from the write/edit calls among them. While the turn is still
-                  // running the composer's live card is that list, so the reply
-                  // shows none and the finished turn shows exactly one.
-                  const writtenFiles = liveTail ? undefined : getTurnWrittenFiles(finalAssistant, messages.slice(userIdx + 1, finalAssistantIdx + 1), toolResultsMap, messageCwd);
                   rendered.push(renderMessage(finalAssistantIdx, {
                     messageOverride: finalAnswerMessage,
                     // The chip belongs to the row that ENDS the turn: the report.
                     branchRow: true,
-                    writtenFiles,
+                    writtenFiles: turnWrittenFiles,
                     recoverTruncation: endIdx === messages.length && !streamState.isStreaming && !hasAssistantAnswer(finalAnswerMessage),
                   }));
                 }
@@ -2358,6 +2364,27 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 // where it stopped: the copy runs through the newest entry of that turn.
                 // A shell command holds the session file and a not-yet-saved chat has no
                 // file to copy: no chip in either case.
+                //
+                // The same cut-short turn has no report, and a report's footer is the only
+                // place a finished turn's Edited files card lives, so the list of what the
+                // agent wrote vanished with the composer's live card the moment the reader
+                // stopped the session. The card gets a row of its own, in the same place a
+                // report's card sits: under the turn's blocks, above its chip.
+                if (!finalAnswerMessage && turnWrittenFiles.length > 0) {
+                  rendered.push(
+                    <div className="chat-turn-files-tail" key={`turn-files-${messageKeys[finalAssistantIdx] ?? finalAssistantIdx}`}>
+                      <TurnWrittenFiles
+                        files={turnWrittenFiles}
+                        // The conversation that wrote these files is the one whose rows are on
+                        // screen, not the id the shell has moved to (the live card's rule).
+                        sessionId={historySessionId ?? undefined}
+                        onOpenFile={onOpenFileDiff
+                          ? (filePath: string, writtenIn?: string) => { onOpenFileDiff(filePath, writtenIn ?? session?.id ?? sessionIdRef.current ?? undefined); }
+                          : undefined}
+                      />
+                    </div>,
+                  );
+                }
                 const turnBranchEntryId = finalAnswerMessage || isNew || bashRunning
                   ? null
                   : (entryIds[finalAssistantIdx] ?? null);

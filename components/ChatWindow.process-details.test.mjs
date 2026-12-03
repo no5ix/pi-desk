@@ -49,10 +49,22 @@ test("a running turn has one Edited files card, above the composer", () => {
   assert.match(source, /const liveWrittenFiles = useMemo\(/);
   assert.match(source, /if \(!sessionBusy && !streamState\.isStreaming\) return EMPTY_WRITTEN_FILES;/);
   assert.match(source, /<TurnWrittenFiles\s+files=\{liveWrittenFiles\}\s+defaultExpanded=\{false\}/);
-  assert.match(source, /const writtenFiles = liveTail \? undefined : getTurnWrittenFiles\(/);
+  assert.match(source, /const turnWrittenFiles = liveTail\s*\?\s*EMPTY_WRITTEN_FILES\s*:\s*getTurnWrittenFiles\(/);
   // The card sits in the composer overlay, whose height the spacers already track. The dock's
   // card is rendered there directly; a prompt being rewritten opens its own card in its row.
   const composerIndex = source.indexOf("{chatInputElement}");
   const liveCardIndex = source.indexOf('className="chat-live-files"');
   assert.ok(liveCardIndex > 0 && liveCardIndex < composerIndex);
+});
+
+test("a stopped session keeps its Edited files card", () => {
+  // The composer's live card is the list only while the turn runs. A turn cut short — a
+  // stopped session, an aborted tool call — has no report row, and the report's footer is
+  // the only other place the card lives, so stopping hid what the agent wrote. The card
+  // gets its own row, in the transcript (not the composer band), under the turn's blocks.
+  assert.match(source, /if \(!finalAnswerMessage && turnWrittenFiles\.length > 0\)/);
+  assert.match(source, /<div className="chat-turn-files-tail"[^>]*>[\s\S]*?<TurnWrittenFiles\s+files=\{turnWrittenFiles\}/);
+  const tailCardIndex = source.indexOf('className="chat-turn-files-tail"');
+  const composerIndex = source.indexOf("{chatInputElement}");
+  assert.ok(tailCardIndex > 0 && tailCardIndex < composerIndex);
 });
