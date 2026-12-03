@@ -267,7 +267,6 @@ export class RuntimeHost {
       RUNTIME_REPLAY_MAX_BYTES,
       resolveReplayMaxFrameBytes(),
     );
-    this.events = new RuntimeEventLog(options.runtimeId);
     this.statePath = join(options.stateDir, `runtime-state-${options.key}.json`);
     this.stateRecord = {
       version: 1,
@@ -456,9 +455,9 @@ export class RuntimeHost {
       this.pressureActive = true;
       this.options.log(
         `heap pressure: ${Math.round(heapUsed / 1024 / 1024)} MB used, over the `
-        + `${Math.round(this.heapPressure.highWaterBytes / 1024 / 1024)} MB mark. `
-        + `Idle sessions past a ${this.heapPressure.graceMs} ms grace go down to `
-        + `${Math.round(this.heapPressure.recoverBytes / 1024 / 1024)} MB.`,
+        + `${Math.round(this.heapPressure.highWaterBytes / 1024 / 1024)} MB trigger. `
+        + `The runtime will release at most ${this.heapPressure.maxEvictionsPerSweep} eligible idle session(s) per sweep; `
+        + `pressure clears only when measured heap use falls below ${Math.round(this.heapPressure.recoverBytes / 1024 / 1024)} MB.`,
       );
     }
     if (heapUsed < this.heapPressure.recoverBytes) {
@@ -466,8 +465,10 @@ export class RuntimeHost {
       this.options.log(`heap pressure cleared: ${Math.round(heapUsed / 1024 / 1024)} MB used.`);
       return [];
     }
+    // The recovery mark is a heapUsed hysteresis threshold, not a session-file byte budget.
+    // Session file sizes are only eviction ordering metadata; never compare them to process heap.
     const released = releaseIdleSessionsUnderPressure({
-      targetBytes: this.heapPressure.recoverBytes,
+      targetBytes: 0,
       graceMs: this.heapPressure.graceMs,
       maxEvictions: this.heapPressure.maxEvictionsPerSweep,
       now,
@@ -1036,7 +1037,8 @@ export class RuntimeHost {
         { category: "event replay window", bytes: window.bytes, note: `${window.events} frames kept; ${window.unretained} oversized events delivered and not retained` },
         { category: "idempotency answers", bytes: this.idempotencyBytes, note: `${this.idempotency.size} keys of ${this.idempotencyLimits.maxKeys}` },
         { category: "heap total (V8)", bytes: usage.heapTotal, note: `${usage.heapUsed} in use; RSS ${usage.rss} includes allocator and native memory a session release cannot hand back` },
-        { category: "external + array buffers", bytes: usage.external + (usage.arrayBuffers ?? 0), note: "buffers and native handles; not session transcripts" },
+        { category: "external memory", bytes: usage.external, note: "Node external memory; includes the arrayBuffers counter below" },
+        { category: "array buffers (included in external)", bytes: usage.arrayBuffers ?? 0, note: "subset of external memory; shown separately and must not be added to it" },
       ]
         .sort((a, b) => b.bytes - a.bytes)
         .map((entry) => ({ ...entry, bytes: Math.max(0, entry.bytes) })),
