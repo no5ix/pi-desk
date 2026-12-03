@@ -777,7 +777,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         nextEntryIds = trimmed.entryIds;
         if (trimmed.oldestEntryId) {
           nextCursor = trimmed.oldestEntryId;
-          setHistoryCursor(trimmed.oldestEntryId);
         }
       }
     }
@@ -793,11 +792,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         nextEntryIds = byBytes.entryIds;
         if (byBytes.oldestEntryId) {
           nextCursor = byBytes.oldestEntryId;
-          setHistoryCursor(byBytes.oldestEntryId);
         }
       }
     }
     if (evicted === 0) return;
+    // Publish the cursor once, after both count- and byte-based trimming have
+    // finished. It must describe the final retained window, never an intermediate one.
+    if (nextCursor) setHistoryCursor(nextCursor);
     setMessages(nextMessages);
     setEntryIds(nextEntryIds);
     // Older history still exists: the sentinel stays, and it fetches from the

@@ -1,5 +1,7 @@
 "use client";
 
+import { announceContentPressure } from "./content-retention";
+
 // What this page is holding, so a report of "the tab ate 2 GB" names something.
 //
 // The page keeps the loaded window of a session in React state, renders one row
@@ -41,6 +43,40 @@ export interface ClientMemorySample extends ClientMemoryCounters {
   nodesPerRow: number;
 }
 
+/** Pressure thresholds are deliberately conservative; this is reclamation, not a hard limit. */
+const HEAP_PRESSURE_RATIO = 0.82;
+const HEAP_PRESSURE_RESET_RATIO = 0.68;
+const DOM_PRESSURE_NODES = 80_000;
+const MESSAGE_PRESSURE_COUNT = 1_500;
+const QUEUED_PROMPT_PRESSURE_COUNT = 100;
+let pressureLatched = false;
+let lastPressureAt = 0;
+const PRESSURE_COOLDOWN_MS = 60_000;
+
+function maybeReleaseRetainedContent(sample: ClientMemorySample): void {
+  const heapLimit = (performance as PerformanceWithMemory).memory?.jsHeapSizeLimit ?? 0;
+  const heapRatio = heapLimit > 0 && sample.jsHeapBytes !== null
+    ? sample.jsHeapBytes / heapLimit
+    : null;
+  const fallbackPressure = sample.domNodes >= DOM_PRESSURE_NODES
+    || (sample.messages ?? 0) >= MESSAGE_PRESSURE_COUNT
+    || (sample.queuedPrompts ?? 0) >= QUEUED_PROMPT_PRESSURE_COUNT;
+  const underResetThreshold = heapRatio !== null
+    ? heapRatio < HEAP_PRESSURE_RESET_RATIO
+    : !fallbackPressure;
+
+  if (underResetThreshold) {
+    pressureLatched = false;
+    return;
+  }
+  const pressured = heapRatio !== null ? heapRatio >= HEAP_PRESSURE_RATIO : fallbackPressure;
+  if (!pressured || pressureLatched || Date.now() - lastPressureAt < PRESSURE_COOLDOWN_MS) return;
+
+  pressureLatched = true;
+  lastPressureAt = Date.now();
+  announceContentPressure();
+}
+
 /** The rows of the chat, counted by the attribute the scroll code already uses. */
 export function countRenderedRows(root: ParentNode | null = document): number {
   if (!root) return 0;
@@ -56,7 +92,7 @@ export function sampleClientMemory(counters: ClientMemoryCounters = {}): ClientM
   const memory = (performance as PerformanceWithMemory).memory;
   const domNodes = document.getElementsByTagName("*").length;
   const renderedRows = counters.renderedRows ?? countRenderedRows();
-  return {
+  const sample: ClientMemorySample = {
     jsHeapBytes: memory?.usedJSHeapSize ?? null,
     heapTotalBytes: memory?.totalJSHeapSize ?? null,
     domNodes,
@@ -65,4 +101,6 @@ export function sampleClientMemory(counters: ClientMemoryCounters = {}): ClientM
     renderedRows,
     queuedPrompts: counters.queuedPrompts ?? 0,
   };
+  maybeReleaseRetainedContent(sample);
+  return sample;
 }

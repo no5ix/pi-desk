@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { patchForFile } from "@/lib/patch";
 import { joinFilePath } from "@/lib/file-paths";
@@ -73,20 +73,29 @@ export function CommitDetail({
   const [patchKey, setPatchKey] = useState<string | null>(null);
   const [patchState, setPatchState] = useState<"idle" | "loading" | "too-large" | "error">("idle");
   const [patchError, setPatchError] = useState<string | null>(null);
+  const filesRequestRef = useRef(0);
+  const patchRequestRef = useRef(0);
+  const selectionKeyRef = useRef("");
+  selectionKeyRef.current = `${target.cwd}\u0000${commit?.hash ?? ""}`;
 
   // The files arrive with the commit; the patch arrives when a file is picked,
   // so a wide commit's megabytes are not read for someone who only wanted the
   // message.
   const loadFiles = async (hash: string) => {
-    if (filesKey === hash) return;
-    setFilesKey(hash);
+    const key = `${target.cwd}\u0000${hash}`;
+    if (filesKey === key) return;
+    const requestId = ++filesRequestRef.current;
+    setFilesKey(key);
     setSelectedFile(null);
     setPatch(null);
+    setPatchKey(null);
     setPatchState("idle");
     try {
-      setFiles(await gitCommand<DiffFile[]>(target, "getCommitFiles", { hash }));
+      const result = await gitCommand<DiffFile[]>(target, "getCommitFiles", { hash });
+      if (filesRequestRef.current !== requestId || selectionKeyRef.current !== key) return;
+      setFiles(result);
     } catch {
-      setFiles([]);
+      if (filesRequestRef.current === requestId && selectionKeyRef.current === key) setFiles([]);
     }
   };
 
@@ -94,6 +103,21 @@ export function CommitDetail({
   // it would change the hook count between "no commit" and "a commit".
   const groups = useMemo(() => groupFiles(files ?? []), [files]);
   const repositoryRoot = target.cwd;
+
+  useEffect(() => {
+    if (commit?.hash) return;
+    // Deselecting a commit must release its patch and invalidate requests that
+    // could otherwise repopulate this detail pane after it has become empty.
+    filesRequestRef.current += 1;
+    patchRequestRef.current += 1;
+    setFiles(null);
+    setFilesKey(null);
+    setSelectedFile(null);
+    setPatch(null);
+    setPatchKey(null);
+    setPatchState("idle");
+    setPatchError(null);
+  }, [commit?.hash, target.cwd]);
 
   if (!commit) {
     return (
@@ -103,12 +127,15 @@ export function CommitDetail({
     );
   }
 
-  if (filesKey !== commit.hash) void loadFiles(commit.hash);
+  const commitFilesKey = `${target.cwd}\u0000${commit.hash}`;
+  if (filesKey !== commitFilesKey) void loadFiles(commit.hash);
 
   const loadPatch = async (file: DiffFile) => {
-    const key = `${commit.hash}\u0000${file.newPath}`;
+    const selectionKey = selectionKeyRef.current;
+    const key = `${target.cwd}\u0000${commit.hash}\u0000${file.newPath}`;
     setSelectedFile(file.newPath);
     if (patchKey === key) return;
+    const requestId = ++patchRequestRef.current;
     setPatchKey(key);
     setPatchState("loading");
     setPatch(null);
@@ -117,6 +144,7 @@ export function CommitDetail({
       const query = new URLSearchParams({ cwd: target.cwd, sha: commit.hash });
       const response = await fetch(`/api/git/commit-diff?${query}`, { cache: "no-store" });
       const data = (await response.json()) as CommitDiffResponse;
+      if (patchRequestRef.current !== requestId || selectionKeyRef.current !== selectionKey) return;
       if (!response.ok || !data.isGitRepository) {
         setPatchState("error");
         setPatchError(data.reason ?? `HTTP ${response.status}`);
@@ -130,6 +158,7 @@ export function CommitDetail({
       setPatch(section);
       setPatchState("idle");
     } catch (fetchError) {
+      if (patchRequestRef.current !== requestId || selectionKeyRef.current !== selectionKey) return;
       setPatchState("error");
       setPatchError((fetchError as Error).message);
     }
