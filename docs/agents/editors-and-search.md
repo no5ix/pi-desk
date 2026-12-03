@@ -470,6 +470,23 @@ files and never others, and why a probe whose fraction was .2 did not reproduce 
   version it was read at, and the mirror reads the machine's answer back, never the offer
   it refused), then the buffer.
 
+- The machine's life is **re-opened by the mount that owns it**, not only closed by the
+  cleanup. A React development mount (`StrictMode`, on by default for the App Router) runs
+  each effect's cleanup and setup once more, and that cleanup is `stop()`. A stop is the
+  document going away; the setup that follows is the document still being here, so the
+  seed ends with `activate()` — it clears `stopped` and re-arms the quiet period the stop
+  cleared (the seed's own `setContent` is a no-op for a buffer it already holds, so it
+  cannot arm it). Without that, every write still reached the disk but its answer was
+  dropped as stale: the base never moved, the buffer never cleared, and the watcher's
+  frame for the app's own save raised "the file changed on disk while you were editing"
+  on a file the app had just written. A stop that is still flushing when `activate()` runs
+  leaves the writes it started to the live document and does not land its flag. The same
+  reasoning quieted the watcher's echo: a `self` frame that arrives while a write is in
+  flight is that write's own folder event (the frame precedes the answer, so its version
+  is not the base yet), and a successful write — settled or stale — clears the bar's
+  outside-change offer, because a write that succeeded proves the disk had no outside
+  change after the version it went out against (that would have been a conflict).
+
 Files: `lib/file-version-stamp.ts`, `lib/file-write.ts`, `lib/file-self-writes.ts`,
 `lib/editor/auto-save.ts`, `lib/editor/auto-save-settings.ts`, `lib/file-watch-stream.ts`,
 `lib/file-watch-channel.ts`, `app/api/files/[...path]/route.ts`, `components/FileViewer.tsx`,

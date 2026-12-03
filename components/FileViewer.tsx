@@ -1912,6 +1912,14 @@ function TextFileViewer({
       // re-based the next write from its own answer, the buffer stays, the unsaved
       // mark stays, and the file is not re-read: the read of a file the machine is
       // about to overwrite is the stale answer that used to arrive with this save.
+      //
+      // A write that succeeded is proof the disk had no outside change after the
+      // version this save went out against — an outside change would have been a
+      // conflict, not a write. So the watcher frame for this very write (which can
+      // arrive before the answer and raise the bar's "changed on disk" offer) is
+      // answered here as well as in `onSettled`: the frame is the app's own save,
+      // and the row must not keep offering a reload for it while the reader types on.
+      setExternalChange(false);
     },
     onPhase: (phase, message) => {
       setSaveState(phase);
@@ -1943,6 +1951,14 @@ function TextFileViewer({
   useEffect(() => {
     autoSave.setBase(baseMirrorRef.current, { authoritative: true });
     autoSave.setContent(draftRef.current);
+    // A React development mount runs this setup, then the cleanup below (which
+    // stops the machine), then this setup again. The stop is the document going
+    // away; this setup is the document being here, so the machine is re-opened and
+    // the quiet period the seed cannot arm (an unchanged `setContent` is a no-op)
+    // is armed again. Without it every save's answer was dropped as a stale one:
+    // the disk was written, the base never moved, and the watcher's frame for the
+    // app's own save read as an outside change on every keystroke.
+    autoSave.activate();
   }, [autoSave]);
 
   // The document identity is over: a tab switch, a close, an unmount. Write what
@@ -2271,6 +2287,13 @@ function TextFileViewer({
       const frameStamp = baseFromStamp({ version: info.version, mtime: info.mtime });
       const known = autoSaveRef.current?.base() ?? null;
       if (frameStamp && known && frameStamp.version === known.version) return;
+      // A frame the server says it wrote itself, arriving while this viewer's own
+      // write is in flight, is that write's echo: the frame is fired from the
+      // folder watcher before the write's answer lands, so the version it names is
+      // not the base yet. The answer is the word that moves the base; raising the
+      // bar's "changed on disk" offer here would answer the app's own save, which is
+      // the false report this whole path exists to quiet.
+      if (info.self && autoSaveRef.current?.phase() === "saving") return;
       // Unsaved edits win over a disk write the editor has not seen: the bar
       // offers the reload, and a save against a version the disk left is refused by
       // the route rather than overwriting what arrived.

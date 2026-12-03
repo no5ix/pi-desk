@@ -174,6 +174,20 @@ export interface AutoSaveDocument {
    * still on its way is dropped.
    */
   stop(opts?: { flush?: boolean }): Promise<void>;
+  /**
+   * The document is alive again under the same machine.
+   *
+   * A React development mount runs every effect's cleanup and setup once more
+   * (`StrictMode`), and the cleanup is `stop()`. Without this, the machine a mount
+   * had just created was permanently stopped: every write still reached the disk,
+   * but its answer was dropped, so the base never moved, the buffer was never
+   * cleared, and the file watcher's frame for the app's own save read as an outside
+   * change — "the file changed on disk while you were editing", on a file the app
+   * had written itself. `activate()` is the setup half: it re-opens the machine and
+   * re-arms the quiet period the stop cleared, so a buffer the seed could not
+   * schedule (an unchanged `setContent` is a no-op) is written by itself again.
+   */
+  activate(): void;
   phase(): AutoSavePhase;
   /** True when the buffer holds something the disk does not. */
   isPending(): boolean;
@@ -226,6 +240,13 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
   /** True while `onSettled` runs, so the viewer clearing the buffer is not read as new typing. */
   let settling = false;
   let stopped = false;
+  /**
+   * Which life this machine is in. `stop()` names the life it is ending; `activate()`
+   * starts a new one. A stop whose life is no longer the current one is a cleanup
+   * React re-ran on a mount that stayed alive (`StrictMode`), and it must not land
+   * the `stopped` flag over the setup that followed it.
+   */
+  let lifetime = 0;
 
   const stats: AutoSaveStats = {
     writes: 0, staleDropped: 0, followUps: 0, queued: 0,
@@ -257,6 +278,10 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
   };
 
   const start = (overwrite: boolean): Promise<boolean> => {
+    // A stopped document writes nothing. `stop()` is the document going away, and
+    // the only thing that re-opens it is `activate()` — a cleanup React re-ran on a
+    // mount that stayed alive never gets to write for a document nobody is reading.
+    if (stopped) return Promise.resolve(false);
     if (content === null) return Promise.resolve(false);
     if (inFlight) {
       // One write per file. The queued request is not a snapshot: when it runs it
@@ -408,6 +433,11 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
       // and typing does not restart a save against a file the server refused.
       if (currentPhase === "conflict" || currentPhase === "error") return;
       phase("dirty", null);
+      // A stopped machine keeps the buffer it is holding (a cleanup React re-ran on a
+      // live mount may be followed by `activate()`), but it arms no quiet period: the
+      // write would be dropped at its own settle and the disk would carry bytes the
+      // machine never learned it wrote.
+      if (stopped) return;
       if (!autoEnabled()) {
         // Auto save is off: the buffer is the reader's, not the disk's. The phase
         // above already says unsaved, the tab keeps its dot, and the viewer keeps the
@@ -464,6 +494,7 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     },
 
     async stop(opts = {}) {
+      const life = ++lifetime;
       unschedule();
       const pending = () => content !== null && savedRevision !== revision;
       if (opts.flush && pending()) {
@@ -471,6 +502,10 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
         // write: the running one, then the buffer it left behind, until the disk
         // and the buffer agree. Nothing here overlaps — the machine serializes.
         for (let round = 0; round < 8 && pending(); round += 1) {
+          // The document came back to life while this flush ran (React re-ran the
+          // mount's cleanup and setup, `StrictMode`): the stop is over, and the
+          // writes it started are the live document's to settle.
+          if (lifetime !== life) return;
           if (inFlightPromise) {
             // The running write is for an older buffer. Note the intent; its
             // settle re-bases the document and starts the write that follows.
@@ -484,12 +519,30 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
           await start(queued?.overwrite === true).catch(() => false);
         }
       }
+      if (lifetime !== life) return;
       queued = null;
       // Anything still on its way is no longer this document's business.
       token += 1;
       inFlight = null;
       inFlightPromise = null;
       stopped = true;
+    },
+
+    activate() {
+      // The document is alive under this machine again. Start a new life, so a stop
+      // still waiting on a write cannot land its flag over this setup, and re-arm
+      // what the seed could not: `setContent` is a no-op for a buffer it already
+      // holds, so the quiet period the stop cleared would never come back.
+      lifetime += 1;
+      stopped = false;
+      if (content === null || savedRevision === revision) return;
+      if (currentPhase === "conflict" || currentPhase === "error") return;
+      if (inFlight) {
+        queued = queued ?? { overwrite: false };
+        return;
+      }
+      if (!enabled() || !autoEnabled()) return;
+      schedule();
     },
 
     phase() {
