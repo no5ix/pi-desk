@@ -1,3 +1,5 @@
+import { estimateValueBytes } from "./byte-estimate";
+
 export const VISIBLE_PAGE_SIZE = 50;
 export const CHAT_SCROLL_TAIL_TOLERANCE = 8;
 export const CHAT_SCROLL_REATTACH_TOLERANCE = 96;
@@ -179,30 +181,6 @@ export const LOADED_WINDOW_NAVIGATED_MAX_BYTES = 12 * 1024 * 1024;
  */
 export const PAYLOAD_ESTIMATE_NODE_BUDGET = 400;
 
-interface WalkBudget {
-  nodes: number;
-}
-
-function walkValue(value: unknown, budget: WalkBudget): number {
-  if (value === null || value === undefined) return 8;
-  if (typeof value === "string") return value.length;
-  if (typeof value === "number" || typeof value === "boolean") return 8;
-  if (budget.nodes <= 0) return 0;
-  budget.nodes -= 1;
-  if (Array.isArray(value)) {
-    let total = 0;
-    for (const item of value) total += walkValue(item, budget);
-    return total;
-  }
-  if (typeof value === "object") {
-    let total = 0;
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      total += key.length + walkValue(item, budget);
-    }
-    return total;
-  }
-  return 8;
-}
 
 /**
  * A message's payload, estimated by walking the shapes the app renders.
@@ -213,7 +191,7 @@ function walkValue(value: unknown, budget: WalkBudget): number {
  * is noise next to a screenshot.
  */
 export function estimateMessageBytes(message: unknown): number {
-  return walkValue(message, { nodes: PAYLOAD_ESTIMATE_NODE_BUDGET });
+  return estimateValueBytes(message, { nodeBudget: PAYLOAD_ESTIMATE_NODE_BUDGET });
 }
 
 /**
