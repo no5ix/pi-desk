@@ -164,9 +164,17 @@ test("the composer's caret is armed by the finger and repainted after the lift (
   assert.ok(chatInput.includes('import { useComposerCaret } from "@/hooks/useComposerCaret";'), "the composer owns the caret's recovery");
   assert.ok(chatInput.includes("useComposerCaret(textareaRef)"), "…on its text area");
   const arms = chatInput.match(/armComposerCaret\(textareaRef\.current\)/g) ?? [];
-  assert.ok(arms.length >= 2, "the text area and the card both arm the caret inside the gesture");
+  assert.equal(arms.length, 1, "only the card arms the caret inside the gesture; a press on the text is the browser's");
   const gestures = chatInput.match(/isTouchPointer\(event\.nativeEvent\)/g) ?? [];
-  assert.ok(gestures.length >= 2, "…and only a finger's tap does it, never a mouse click");
+  assert.ok(gestures.length >= 3, "…and only a finger's tap does it, never a mouse click");
+  // The phone's drag-select: a press on the prompt's text moves no caret, because the
+  // same press is the first move of a drag the browser owns. The caret is asked for on
+  // the release of a tap, at the place the browser put it.
+  const field = chatInput.slice(chatInput.indexOf('className="chat-input-textarea"'));
+  const press = field.slice(0, field.indexOf("onPointerUp"));
+  assert.ok(field.includes("onPointerUp"), "the text area sees the release of its own tap");
+  assert.doesNotMatch(press, /armComposerCaret|setSelectionRange/, "the press on the text writes no selection — that is the drag-select the phone lost");
+  assert.match(field, /onPointerUp=\{[\s\S]*?repaintComposerCaret\(textareaRef\.current\)/, "the released tap repaints the caret where the browser put it");
 });
 
 test("the sidebar's search box is a label, not a sentence (pic: Search titles… · Enter for full te)", async () => {

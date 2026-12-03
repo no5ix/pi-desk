@@ -76,7 +76,7 @@ import { AgentRunningIcon } from "./TopbarSubagents";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
 import { useSessionMentionPalette } from "@/hooks/useSessionMentionPalette";
 import { useComposerCaret } from "@/hooks/useComposerCaret";
-import { armComposerCaret, isTouchPointer } from "@/lib/composer-caret";
+import { armComposerCaret, isTouchPointer, repaintComposerCaret } from "@/lib/composer-caret";
 
 
 export interface AttachedImage {
@@ -959,6 +959,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // The phone's keyboard lifts the composer by shrinking the app, and WebKit paints
   // the caret where the field stood before the travel: this puts it back.
   useComposerCaret(textareaRef);
+  // The finger's pointer id while it is down on the prompt's text, so the release can
+  // tell its own tap from a drag that ended elsewhere (see the text area's handlers).
+  const caretGesturePointerIdRef = useRef<number | null>(null);
 
   // The corner's fold needs the box's own autosize to run again. The composer sizes the
   // textarea when its text changes; the tall editor is a class, and a class change that
@@ -3358,21 +3361,32 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             ref={textareaRef}
             className="chat-input-textarea"
             onPointerDown={(event) => {
-              // iOS raises its keyboard for a tap that MOVES focus onto this field, and a
-              // programmatic focus + setSelectionRange inside the same gesture is what
-              // cancels it: the keyboard slides up for ~0.1s and leaves, on every tap,
-              // which is the phone's "the keyboard just couldn't pop out, so I couldn't
-              // type" (the same rule the phone terminal writes down: one gesture cannot
-              // blur-then-focus). So a field that is not focused yet is left to the
-              // browser's own tap — which also puts the caret under the finger instead of
-              // at the end of the draft. Only a field the page already focused needs
-              // arming: a tap on a field WebKit counts as focused is no focus event at
-              // all, and the selection change is what makes WebKit paint the caret
-              // (lib/composer-caret.ts).
+              // A finger's press on the prompt is the start of a gesture the app cannot
+              // classify yet: a tap, which owes the keyboard a caret, or a press-and-drag,
+              // which belongs to the browser from wherever the finger landed. Writing the
+              // selection on the way down is what took the drag away — the caret moved to
+              // the end of the text before the drag had a first move, so every drag on the
+              // phone selected from the end of the draft (the report: "i couldn't drag to
+              // select text in the chat composer, every time i drag, the cursor would go
+              // to the end of the text"). On the way down the field is left entirely to
+              // the browser; the caret is asked for on the way up, once the tap is known
+              // to be a tap (lib/composer-caret.ts).
               if (!isTouchPointer(event.nativeEvent)) return;
-              if (typeof document !== "undefined" && document.activeElement === event.currentTarget) {
-                armComposerCaret(textareaRef.current);
-              }
+              caretGesturePointerIdRef.current = event.pointerId;
+            }}
+            onPointerUp={(event) => {
+              // The tap on a field WebKit counts as already focused is no focus event at
+              // all, and the caret it paints is the selection's: set the selection to
+              // itself and WebKit draws the cursor at the place the browser chose — under
+              // the finger, not at the end of the draft. Releasing a pointer the press did
+              // not start (a drag handed to the scroller) is not this field's news.
+              if (!isTouchPointer(event.nativeEvent)) return;
+              if (caretGesturePointerIdRef.current !== event.pointerId) return;
+              caretGesturePointerIdRef.current = null;
+              repaintComposerCaret(textareaRef.current);
+            }}
+            onPointerCancel={(event) => {
+              if (caretGesturePointerIdRef.current === event.pointerId) caretGesturePointerIdRef.current = null;
             }}
             aria-label={compact ? t("chat.quoteQuestion") : undefined}
             value={value}
