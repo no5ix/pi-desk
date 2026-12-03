@@ -38,7 +38,7 @@ import {
 } from "@/lib/bounded-form-data";
 import { isDesktopApiRequestAllowed } from "@/lib/desktop-api-auth";
 import { mtimeIso, stampFromStat } from "@/lib/file-version-stamp";
-import { isSelfWrite } from "@/lib/file-self-writes";
+import { isSelfWrite, selfWriteIdFor } from "@/lib/file-self-writes";
 import { filePathFromApiSegments, isWindowsAbsolutePath, samePath } from "@/lib/paths";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { registerFileWatch } from "@/lib/file-watch-registry";
@@ -1081,6 +1081,9 @@ export async function GET(
                   size: s.size,
                   version: stamp.version,
                   self: isSelfWrite(filePath, stamp.version),
+                  ...(selfWriteIdFor(filePath, stamp.version)
+                    ? { selfWriteId: selfWriteIdFor(filePath, stamp.version)! }
+                    : {}),
                 });
               } catch {
                 if (!lastExists) return;
