@@ -521,6 +521,8 @@ test("the branch page's fetch is the title row's corner icon, and shows its prog
   const idle = render({ view: "branches" });
   assert.match(idle, /class="sidebar-project-context-menu-heading sidebar-project-context-menu-heading--row"[^>]*>\s*<span>sidebar\.switchBranch<\/span>/,
     "the title row is a row, and its label is its own element");
+  assert.equal((idle.match(/sidebar\.switchBranch/g) ?? []).length, 1,
+    "the row names this page once: it used to paint the same words at both ends, the second copy a placeholder for a label the row later drew as a glyph");
   assert.match(idle, /class="sidebar-project-context-menu-fetch"[^>]*aria-label="sidebar\.fetchBranches"/,
     "the corner icon names the action it performs");
   assert.ok(!idle.includes(">sidebar.fetchBranches<"), "icon only: the row carries no words");
@@ -532,6 +534,31 @@ test("the branch page's fetch is the title row's corner icon, and shows its prog
   assert.ok(busy.includes("sidebar.fetchingBranches"), "while it runs the icon says so");
   assert.match(busy, /sidebar-project-context-menu-fetch"[^>]*disabled/);
   assert.match(busy, /class="sidebar-project-context-menu-branch-spinner"/);
+});
+
+test("the filter box and the fetch glyph share the title row's trailing edge", () => {
+  const many = {
+    root: ROOT, isGit: true,
+    branches: ["main", "feature", "dev", "claude/settings-layout-review-8265af", "fix/a", "fix/b", "fix/c"],
+    remoteBranches: ["origin/only"],
+    worktrees: [MAIN, FEATURE],
+    loaded: true,
+  };
+  const html = render({ view: "branches", branchMenu: many, onCreateWorktreeFromBranch: () => {} });
+  const row = html.slice(html.indexOf("heading--row"), html.indexOf("</div>"));
+  const label = row.indexOf("sidebar.switchBranch");
+  const box = row.indexOf("sidebar-project-context-menu-filter");
+  const fetch = row.indexOf("sidebar-project-context-menu-fetch");
+  assert.ok(label >= 0 && box > label && fetch > box,
+    "the row reads left to right as name, field, refresh — so the box sits beside the refresh button");
+  const at = cssSource.indexOf(".sidebar-project-context-menu-filter {");
+  assert.ok(at >= 0, "the box's own rule is in the theme file");
+  const filterRule = cssSource.slice(at, cssSource.indexOf("}", at));
+  assert.match(filterRule, /margin-inline-start: auto;/,
+    "the row's spare width goes between the page's name and the box, which keeps the box at the trailing edge beside the fetch glyph as the panel widens");
+  assert.match(cssSource,
+    /\.sidebar-project-context-menu-heading--row:has\(\.sidebar-project-context-menu-filter\) \.sidebar-project-context-menu-fetch \{\s*margin-inline-start: 0;/,
+    "the glyph's own auto margin is off beside the box: two auto margins split the spare width and the field would float into the row's middle");
 });
 
 test("the new-worktree page suggests local branches and only creates with a name", () => {

@@ -1268,8 +1268,17 @@ at the same point only when **both** are null, because a worktree move is a succ
 nothing to report.
 
 Above a list longer than `BRANCH_FILTER_THRESHOLD` (6 branches) the branch page carries a
-filter box in the page's title row, beside the "Switch branch" label (the row is
-`.sidebar-project-context-menu-heading--row`: the page's name, the box, the fetch glyph).
+filter box in the page's title row (`.sidebar-project-context-menu-heading--row`): the page's
+name at the row's **leading** edge, then the box and the fetch glyph together at its
+**trailing** edge, the box hard against the glyph. The name is painted **once** — the row
+used to repeat it at both ends, which pushed the field into the row's middle and made the
+panel say "Switch branch" twice. The box's `margin-inline-start: auto` takes the row's spare
+width (an auto margin takes positive free space before flex-shrink, so the name keeps its
+words while there is room), and the glyph's own `margin-left: auto` is switched off in a row
+that has the box (`:has(.sidebar-project-context-menu-filter)`, a logical
+`margin-inline-start: 0` outranking it) — two auto margins split the space and the field
+floats away from the glyph. Without the box (a short list, the loading shape) the glyph keeps
+its corner push on its own.
 Its leading element is a **search glyph inside the box, at its leftmost**, set in from the box's
 edge by the padding it carries on its **left, top and bottom alike** (`5px 4px 5px 5px` — the right
 4px is the gap to the text), so the glyph and the typing stand at one depth and the words
@@ -1286,7 +1295,8 @@ keys keep walking the branches, it never takes the caret on open, and Escape sta
 (it closes the page, as it closes every menu: `useMenuNavigation` stops the key before the
 box can see it, so a keydown handler on the input would never run). `e2e/branch-menu-filter.mjs`
 types into a twelve-branch fixture and reads the rows back (its selectors are
-`.sidebar-project-context-menu-filter-input`); its `?short=1` pass requires the box to be **absent**
+`.sidebar-project-context-menu-filter-input`; it also measures the box's right edge against
+the glyph's left, so the pair cannot drift apart); its `?short=1` pass requires the box to be **absent**
 for three branches, so the check cannot pass by always having a box.
 
 The box paints its own field: `--menu-selection-color` over `--surface-elevated`, never

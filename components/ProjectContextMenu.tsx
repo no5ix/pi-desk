@@ -1139,7 +1139,8 @@ export function ProjectContextMenuPanel({
             panel's placement, never changes under the user. */}
         <div className="sidebar-project-context-menu-heading sidebar-project-context-menu-heading--row">
           <span>{t("sidebar.switchBranch")}</span>
-          {/* The filter sits in the page's title row, beside the page's own name: it costs
+          {/* The filter sits in the page's title row at its trailing edge, beside the fetch
+              glyph, with the page's name keeping the leading edge: it costs
               the list no row of its own, it is on screen before the first branch name is,
               and the title row is the one place this panel has spare width (the branch
               names set the panel's width; the label does not). One component draws this
@@ -1175,7 +1176,6 @@ export function ProjectContextMenuPanel({
               />
             </label>
           )}
-          <span>{t("sidebar.switchBranch")}</span>
           {data?.isGit && (
             <button
               type="button"

@@ -676,14 +676,23 @@
    whose surface is one flat colour a bordered box reads as a form field, and the
    field's colour already separates it from the panel. It is 80% of the row: the row
    also carries the page's name and the fetch glyph, and a field that took the whole
-   row pushed them out. The mono face is the face of the names it filters, and the
-   panel's `native-popover` input wash is excluded for this input above, which is
-   the other way this box stopped being a box. */
+   row pushed them out. It sits at the row's trailing edge, beside the fetch glyph, by
+   the auto margin in this rule. The mono face is the face of the
+   names it filters, and the panel's `native-popover` input wash is excluded for this
+   input above, which is the other way this box stopped being a box. */
 .sidebar-project-context-menu-filter {
   display: flex;
   align-items: center;
   /* 80% of the title row, and the first thing to give way when the panel is narrow. */
   flex: 0 1 80%;
+  /* The row's trailing edge, beside the fetch glyph: the auto margin takes the spare
+     width between the page's name and this box. An auto margin takes positive free space
+     before flex-shrink, so the name keeps its words while there is room, this box keeps
+     its 80%, and the pair does not drift apart as the panel widens. The fetch glyph's own
+     auto margin is switched off beside it, below, because two auto margins split the
+     space and the field would float into the row's middle. A second copy of the
+     label once filled that space, so the box read as a field wedged between headings. */
+  margin-inline-start: auto;
   min-width: 0;
   gap: 0;
   border: 0;
@@ -841,6 +850,15 @@
    row's trailing edge the way it is in a list row. */
 .sidebar-project-context-menu .sidebar-project-context-menu-fetch .sidebar-project-context-menu-branch-spinner {
   margin-left: 0;
+}
+/* When the filter box is in the title row the two controls are neighbours at the row's
+   trailing edge, so the glyph's own auto margin is switched off: the box's auto margin
+   already takes the row's spare width, and a second one would split that space and leave
+   the field in the row's middle, away from the glyph. Without the box (a short branch
+   list, and the loading shape) the rule above still pushes the glyph to the corner. The
+   logical property is what outranks the physical `margin-left: auto` above. */
+.sidebar-project-context-menu-heading--row:has(.sidebar-project-context-menu-filter) .sidebar-project-context-menu-fetch {
+  margin-inline-start: 0;
 }
 .sidebar-project-context-menu-confirm {
   display: flex;

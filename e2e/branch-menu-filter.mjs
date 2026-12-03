@@ -217,6 +217,24 @@ assert.equal((await page.locator(".sidebar-project-context-menu-fetch").textCont
 assert.equal(await page.locator(".sidebar-project-context-menu-row:not(.sidebar-project-context-menu-row--branch):not(.sidebar-project-context-menu-row--fetch)").count(), 0,
   "the fetch row and the tree are the whole menu");
 
+// The title row's controls are neighbours at its trailing edge: the page's name at the
+// leading edge, then the search box hard against the refresh glyph. The row used to
+// paint the same name a second time on the glyph's left, so the field sat in the row's
+// middle and the panel said "Switch branch" twice.
+const nameRect = await page.locator(".sidebar-project-context-menu-heading > span").first().boundingBox();
+const fieldRect = await page.locator(".sidebar-project-context-menu-filter").boundingBox();
+const fetchRect = await page.locator(".sidebar-project-context-menu-fetch").boundingBox();
+const rowRect = await page.locator(".sidebar-project-context-menu-heading").first().boundingBox();
+assert.ok(nameRect && fieldRect && fetchRect && rowRect, "the row, its name, the field and the glyph are on screen");
+assert.ok(fieldRect.x > nameRect.x + nameRect.width, "the page's name keeps the row's leading edge, ahead of the field");
+const gap = fetchRect.x - (fieldRect.x + fieldRect.width);
+assert.ok(gap >= 0 && gap <= 12,
+  `the search box sits beside the refresh button, not in the row's middle (gap ${gap.toFixed(1)}px in a ${rowRect.width.toFixed(0)}px row)`);
+const headingWords = (await page.locator(".sidebar-project-context-menu-heading").first().innerText()).replace(/\s+/g, " ").trim();
+assert.equal(headingWords.split("Switch branch").length - 1, 1, `the row names this page once (${headingWords})`);
+// The row on its own, so the picture shows what the numbers above measured.
+await page.locator(".sidebar-project-context-menu-heading").first().screenshot({ path: `${out}/heading.png` });
+
 // Typing narrows the list, in any case.
 await page.click(".sidebar-project-context-menu-fetch");
 await page.fill(".sidebar-project-context-menu-filter-input", "fix/");
