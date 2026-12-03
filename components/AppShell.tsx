@@ -949,6 +949,16 @@ export function AppShell() {
   const extensionStatusLines = useMemo(() => visibleExtensionStatuses(extensionStatuses), [extensionStatuses]);
   const sessionPanelHasContent = Boolean(sessionStats) || Boolean(contextUsage) || extensionStatusLines.length > 0;
 
+  // The header's context chip reads the live reading when there is one and the conversation's
+  // own numbers when there is not. `contextUsage` comes only from the runtime's `get_state`, so
+  // it is null for every conversation the runtime does not hold (a completed session opened from
+  // the sidebar, a subagent run, a side chat, anything after the runtime restarted) and for a
+  // model whose limits the registry does not know. The stats the chat reports to the shell are
+  // read from the session file on every read, live or not, so they are the fallback: the ring
+  // shows what is known instead of vanishing. The Session stats card's `Context` row already
+  // reads it in this order; the chip must not be the one place that depends on the live read.
+  const headerContextUsage = contextUsage ?? sessionStats?.contextUsage ?? null;
+
   useEffect(() => {
     if (!sessionHasBranches) {
       setActiveTopPanel((panel) => panel === "branches" ? null : panel);
@@ -4713,7 +4723,7 @@ export function AppShell() {
                     app's tip (hover, focus or a tap), never in a native tooltip. */}
                 {showChat && !pageOpen && (
                   <TopbarContextChip
-                    contextUsage={contextUsage}
+                    contextUsage={headerContextUsage}
                     sessionStats={sessionStats}
                   />
                 )}

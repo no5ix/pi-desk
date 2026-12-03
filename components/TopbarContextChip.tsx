@@ -29,9 +29,12 @@ interface TopbarContextChipProps {
  * (`37.6% ctx · 161.8M tok`) is read complete instead of cut.
  *
  * The arc is the value: a ring filled to the percent, gray at rest and accent under the
- * pointer, red at the high-risk threshold (red always, pointer or not).
- * With nothing to report — a session that has never run — the chip renders nothing, so
- * an empty ring never reads as a spinner.
+ * pointer, red at the high-risk threshold (red always, pointer or not). A percent that is
+ * not known — no live reading, a model with no recorded window, the moment after a
+ * compaction — paints the ring as the neutral outline it is and keeps the chip in the row
+ * with the numbers that are known (the conversation's tokens and cost, read off its file).
+ * With nothing to report at all — a conversation that has never run — the chip renders
+ * nothing, so an empty ring never reads as a spinner.
  *
  * The tip is the numbers and nothing else. The full session-stats panel is a command
  * (`/stats` in the composer, `onSessionStatsPanelOpen` in hooks/useAgentSession.ts),
@@ -42,8 +45,11 @@ export function TopbarContextChip({ contextUsage, sessionStats }: TopbarContextC
   const { t } = useI18n();
   const { tipId, pop, pos, tipRef, triggerProps } = useTopbarTip<HTMLButtonElement>();
   const summary = contextUsageSummary(contextUsage, sessionStats);
-  if (!contextUsage || summary === null) return null;
-  const percent = contextUsage.percent;
+  // The gate is the sentence, never the live reading: `contextUsage` is null for every
+  // conversation the runtime does not hold on a model with known limits, and a header whose
+  // context info appears only on some conversations is read as a bug.
+  if (summary === null) return null;
+  const percent = contextUsage?.percent ?? null;
   const pct = contextPercent(percent);
   // The ring is gray at rest and lights up under the pointer (app/native-theme.css owns
   // `--ctx-ring`: rest `--text-dim`, hover / focus / open tip `--accent`). The arc's fill
@@ -53,7 +59,8 @@ export function TopbarContextChip({ contextUsage, sessionStats }: TopbarContextC
   const danger = pct >= CTX_DANGER_PCT;
   const ringStyle = danger ? ({ "--ctx-ring": "var(--danger)" } as CSSProperties) : undefined;
   const filled = RING_CIRCUMFERENCE * (pct / 100);
-  const inWindow = contextUsage.tokens;
+  const inWindow = contextUsage?.tokens ?? null;
+  const windowSize = contextUsage?.contextWindow ?? 0;
   return (
     <small className="app-topbar-context">
       <button
@@ -81,10 +88,10 @@ export function TopbarContextChip({ contextUsage, sessionStats }: TopbarContextC
       {pop.mounted ? (
         <TopbarTip tipId={tipId} pos={pos} tipRef={tipRef} closing={pop.closing}>
           <TopbarTipRow label={t("chat.ctxUsage")} value={summary} />
-          {inWindow !== null && inWindow !== undefined && contextUsage.contextWindow > 0 ? (
+          {inWindow !== null && windowSize > 0 ? (
             <TopbarTipRow
               label={t("chat.contextTipWindowLabel")}
-              value={`${formatTokenWindow(inWindow)} / ${formatTokenWindow(contextUsage.contextWindow)}`}
+              value={`${formatTokenWindow(inWindow)} / ${formatTokenWindow(windowSize)}`}
             />
           ) : null}
         </TopbarTip>

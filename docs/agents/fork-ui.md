@@ -873,6 +873,32 @@ turns a label into a target the pointer has to aim at, and the panel already has
 through the chat's usage command (`onSessionStatsPanelOpen`, `hooks/useAgentSession.ts`).
 With nothing to report the chip renders nothing, so an empty ring never reads as a spinner.
 
+**The chip is never gated on the live reading.** `contextUsage` comes from the runtime's
+`get_state`, so it is `null` for every conversation the runtime does not hold — a completed
+session opened from the sidebar, a subagent run, a side chat, anything after the runtime
+restarted — and for a model whose limits the registry does not know. Gating the ring on it
+made the header's context info appear on one conversation and vanish on the next, which is
+read as a lost feature, not as an unknown. `components/AppShell.tsx` therefore hands the chip
+`headerContextUsage`: the live reading, else `sessionStats.contextUsage`, whose token and cost
+totals are read from the session file on every read, live or not (the same order the Session
+stats card's `Context` row has always used). `contextUsageSummary` builds the sentence from
+what is known — `37.6% ctx · 161.8M tok` with the fullness, `161.8M tok · $0.123` with only
+the totals — and while no percent is known the ring is the neutral outline it is (unfilled,
+35% opacity), never a spinner and never a zero. `null`, and so no chip, is left for the one
+state with truly nothing to say: a conversation that has never run. The `Window` row stays a
+second row that appears only with a known window; a row that announces an unknown is a row
+that answers no question.
+
+**A narrow row cannot push the ring out of the clip.** The chip is the row's last control and
+wears `flex: 0 0 auto`, and the row is clipped by the title column, so a label with a shrink
+floor (the project's `5em` on a phone) drove the ring, the clock and the counts past the clip
+— the context info "disappeared" exactly on the narrow headers. The phone tier
+(`max-width: 640px`) and `data-compact` give the project and the branch floors of `0`: the
+labels ellipsize down to their icons, the tip on tap carries the whole name and path, and the
+controls that cannot shrink always stay in view. `components/AppShell.topbar-context.test.mjs`
+pins the fallback, the summary-only gate and both floors; `lib/context-usage-summary.test.mjs`
+pins the sentence built from totals alone.
+
 **The row's order is `[folder] project  [branch] branch  [robot] ✓2 ⚠1 ↻3  [side] 2 ↻1
 [clock] 11m5s  [context]`.** The counts of the family's runs come right behind the branch —
 they are the state of the work — and the clock is the tail of that state, with the context

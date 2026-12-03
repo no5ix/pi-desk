@@ -34,8 +34,10 @@ test("the header renders the chip last, on a conversation only", () => {
   assert.ok(at("<TopbarProjectChip") < at("<TopbarBranchChip"), "project, then branch");
   assert.ok(at("<TopbarBranchChip") < at("<TopbarSubagents"), "then the runs");
   assert.ok(at("<TopbarSubagents") < at("<TopbarContextChip"), "and the context is the row's last control");
-  assert.match(appShell, /<TopbarContextChip\n\s*contextUsage=\{contextUsage\}\n\s*sessionStats=\{sessionStats\}\n\s*\/>/,
-    "it reads the state the chat already reports to the shell");
+  assert.match(appShell, /<TopbarContextChip\n\s*contextUsage=\{headerContextUsage\}\n\s*sessionStats=\{sessionStats\}\n\s*\/>/,
+    "it reads the live state the chat reports, with the conversation's own numbers behind it");
+  assert.match(appShell, /const headerContextUsage = contextUsage \?\? sessionStats\?\.contextUsage \?\? null;/,
+    "a conversation the runtime does not hold keeps its context info: the file's numbers are the fallback");
   const gate = appShell.match(/\{showChat && !pageOpen && \(\s*<TopbarContextChip/);
   assert.ok(gate, "a page (Tasks, Scheduled, Artifacts) has no conversation to measure");
 });
@@ -61,8 +63,12 @@ test("the chip is a control whose tip carries the sentence, not a native tooltip
 });
 
 test("nothing is shown when there is nothing to report", () => {
-  assert.match(chip, /if \(!contextUsage || summary === null\) return null;/,
-    "a session that has never run gets no ring: an empty one reads as a spinner");
+  assert.match(chip, /if \(summary === null\) return null;/,
+    "a conversation that has never run gets no ring: an empty one reads as a spinner");
+  assert.doesNotMatch(chip, /!contextUsage \|\| summary === null/,
+    "the gate is the sentence, not the live reading: no `contextUsage` (a session the runtime does not hold, a model with no recorded window) must not empty the header");
+  assert.match(chip, /const percent = contextUsage\?\.percent \?\? null;/, "an unknown percent is a neutral ring, not a crash");
+  assert.match(chip, /const windowSize = contextUsage\?\.contextWindow \?\? 0;/, "and no window means no `Window` row, not a division");
   assert.match(chip, /const CTX_DANGER_PCT = 90;/);
   // The arc's colour is a token the stylesheet owns, so the row's states live in one
   // place; the one colour painted here is the high-risk red, which is never gated on the
@@ -81,6 +87,14 @@ test("the chip is styled with the row's other controls", () => {
     assert.ok(css.includes(selector), `the row's control rule covers the context chip (${selector.split("\n")[0]}…)`);
   }
   assert.match(css, /\.app-topbar-context \{[^}]*flex: 0 0 auto;/, "the ring never shrinks: the project name is what gives way");
+  // …and at the narrow tiers the labels must be allowed to give way all the way to their
+  // icons. With a 5em floor on the project and the ring pinned at `0 0 auto`, a long name
+  // pushed the row's last controls past the title column's clip: the ring, the clock and the
+  // counts vanished from the header on a phone. That is the report these two rules pin.
+  assert.match(css, /max-width: 640px\) \{[\s\S]*?\.app-topbar-project \{\s*\/\*[\s\S]*?\*\/\s*min-width: 0;/,
+    "a phone's row lets the labels shrink, so the ring is never clipped out of the row");
+  assert.match(css, /\.app-topbar\[data-compact="true"\] \.app-topbar-project \{\s*\/\*[\s\S]*?\*\/\s*min-width: 0;/,
+    "and so does a desktop header the panel squeezed");
   // Gray at rest, lit under the pointer: a permanent accent dot at the end of the row
   // pulls the eye off the branch, and the arc's fill — not its hue — is the value.
   const ringRest = css.match(/\.app-topbar-context-hit \{\s*--ctx-ring: var\(--text-dim\);\s*\}/);
