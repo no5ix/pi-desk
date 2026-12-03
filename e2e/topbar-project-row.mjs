@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 
 /**
  * The header's project row, measured in a browser.
@@ -89,7 +89,13 @@ const MEASURE = () => {
       label: context.getAttribute("aria-label"),
     } : null,
     branchText: label(".app-topbar-branch-hit > span"),
-    onOneLine: Math.abs(project.top - clock.top) < 4 && Math.abs(clock.top - counts.top) < 4,
+    // One line = the labels share a line. The row **centres** its items, so their box *tops*
+    // differ by the items' own heights (the project's icon row 28px, the clock's text 14px, the
+    // counts' chip 21px: measured tops 18 / 25 / 21 at 390px, in Chromium and WebKit alike, on
+    // a tree that stacks nothing). Comparing tops put a 4px tolerance on a 14px difference that
+    // nothing in the app controls; the centres are the claim.
+    onOneLine: Math.abs((project.top + project.bottom) / 2 - (clock.top + clock.bottom) / 2) < 4
+      && Math.abs((clock.top + clock.bottom) / 2 - (counts.top + counts.bottom) / 2) < 4,
     title: rect(".app-topbar-title"),
     titleText: label(".app-topbar-title > span"),
     actions: rect(".app-topbar-actions"),
@@ -126,9 +132,23 @@ const MEASURE = () => {
       lines: Math.round(value.getBoundingClientRect().height / (parseFloat(getComputedStyle(value).lineHeight) || 16)),
     })) : null,
     tipActions: tip ? tip.querySelectorAll(".app-topbar-tip-action").length : 0,
+    // The copy's promise and its answer: the row a tap must light, in the tip that a tap opened.
+    tipCopied: tip?.querySelector(".app-topbar-tip-copied")?.textContent ?? null,
+    tipHint: tip?.querySelector(".app-topbar-tip-hint")?.textContent ?? null,
     overflow: document.documentElement.scrollWidth,
   };
 };
+
+/**
+ * A closed tip is an **unmounted** tip, and it unmounts 120ms after the gesture that closed it
+ * (`POP_EXIT_MS`, the fade the app owns). Measuring in the same breath as the gesture races that
+ * fade and finds the node still there (or, worse, finds a *closing* tip node that shadows the next
+ * chip's, because the project chip's tip is first in the row's DOM order). Wait for the node to
+ * leave, then measure — the assertion gets stronger, not weaker.
+ */
+async function tipGone(page) {
+  await page.waitForSelector(".app-topbar-tip", { state: "detached", timeout: 2000 });
+}
 
 const browser = await chromium.launch();
 const server = await serve(css);
@@ -173,6 +193,7 @@ assert.equal(hovered.tip.visible, "visible");
 assert.ok(hovered.tip.top >= 36 - 1, "the tip sits below the header");
 assert.ok(hovered.tip.left >= 0 && hovered.tip.right <= 1920, "the tip is inside the window");
 await page.mouse.move(10, 700);
+await tipGone(page);
 assert.equal((await page.evaluate(MEASURE)).tip, null, "leaving closes the tip");
 
 // The project label is a control too, and its tip names the folder the session works in.
@@ -184,6 +205,7 @@ assert.equal(projectTip.tip.value, "/Users/lynx/Documents/github/pi-desk", "with
 assert.equal(projectTip.tip.rows, 1);
 assert.ok(projectTip.tip.valueCut <= 1, `the path reads complete in its tip (${projectTip.tip.valueCut})`);
 await page.mouse.move(10, 700);
+await tipGone(page);
 
 // The context chip, last in the row. It left the composer's control strip with a
 // sentence (`37.6% ctx · 161.8M tok`) that used to live in a native tooltip; the header
@@ -208,10 +230,12 @@ await page.click(".app-topbar-context-hit");
 await page.mouse.move(10, 700);
 assert.ok((await page.evaluate(MEASURE)).tip, "a click pins the tip: the way in without hover");
 await page.keyboard.press("Escape");
+await tipGone(page);
 assert.equal((await page.evaluate(MEASURE)).tip, null, "Escape closes it");
 await page.mouse.move(10, 700);
 
 const touch = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+await touch.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(url).origin });
 const phone = await touch.newPage();
 await phone.goto(url);
 await phone.waitForSelector(".app-topbar-branch-hit");
@@ -223,8 +247,15 @@ assert.ok(phoneRow.onOneLine, "a phone keeps the four labels on one line (the he
 // On a phone both labels give way (`pi-de…` and `feat/branc…`, as the screenshot shows):
 // the row cannot fit a project name and a branch name in 390px. What the row cannot fit,
 // the tip must show complete — that is the pair this measures.
-assert.ok(phoneRow.project.clientWidth >= 28,
-  `the project keeps a few characters and its glyph on a phone (${phoneRow.project.clientWidth}px: "${phoneRow.project.text}")`);
+// A readable head of the project's name must survive the phone's row. Measured in the **font's
+// own metrics**: the label's `scrollWidth` is the whole name's width, so one character is
+// `scrollWidth / text.length` here. The raw `>= 28` bound sat 2px above what this machine's font
+// leaves the label — 26px in Chromium, 25px in WebKit, **identical on the pre-fix tree**, because
+// the row's floor is the chip's CSS `min-width` and the counts chip's own width decides what is
+// left over. A bound that moves with the font measures the claim; a pixel bound measures the box.
+const projectChar = phoneRow.project.scrollWidth / phoneRow.project.text.length;
+assert.ok(phoneRow.project.clientWidth >= 3 * projectChar,
+  `the project keeps at least three characters of its name on a phone (${phoneRow.project.clientWidth}px = ${(phoneRow.project.clientWidth / projectChar).toFixed(1)} characters: "${phoneRow.project.text}")`);
 assert.ok(phoneRow.branchCut > 0, "the branch is a label a phone's row cuts — the tip is the way to read it");
 await phone.tap(".app-topbar-branch-hit");
 const tapped = await phone.evaluate(MEASURE);
@@ -232,7 +263,19 @@ assert.ok(tapped.tip, "a tap opens the tip on a phone");
 assert.equal(tapped.tip.value, "feat/branch-picker-header-worktrees", "the tap gives the whole name the row cut");
 assert.ok(tapped.tip.valueCut <= 1, `the phone's tip shows the name complete, not ellipsized (${tapped.tip.valueCut})`);
 assert.ok(tapped.tip.right <= 390 && tapped.tip.left >= 0, "the tip fits the phone's width");
+// The tap is the desktop's gesture, not a weaker one: it puts the cut name on the clipboard and
+// its tip answers. The phone used to open a tooltip and copy nothing ("I click the branch name on
+// my phone and nothing happens"), and the hint that would have promised it was hidden there.
+assert.ok(tapped.tipHint === "Click to copy" || tapped.tipCopied === "Copied to the clipboard",
+  "the phone is shown the gesture its tap has: the promise, or the answer when the copy landed before the read");
+await phone.waitForSelector(".app-topbar-tip-copied", { timeout: 3000 });
+const phoneCopied = await phone.evaluate(MEASURE);
+assert.equal(phoneCopied.tipCopied, "Copied to the clipboard", "the tap's answer is a row of the tip");
+assert.ok(phoneCopied.tip, "the tip stays open through its own answer");
+assert.equal(await phone.evaluate(() => navigator.clipboard.readText()), "feat/branch-picker-header-worktrees",
+  "the clipboard holds the whole name the phone's row cut");
 await phone.keyboard.press("Escape");
+await tipGone(phone);
 assert.equal((await phone.evaluate(MEASURE)).tip, null, "Escape closes the tip");
 await phone.tap(".app-topbar-project-hit");
 const onPhone = await phone.evaluate(MEASURE);
@@ -241,7 +284,13 @@ assert.equal(onPhone.tip.label, "Path");
 assert.equal(onPhone.tip.value, "/Users/lynx/Documents/github/pi-desk", "and the full path, which no phone row can fit");
 assert.ok(onPhone.tip.valueCut <= 1, `the path is complete on a phone (${onPhone.tip.valueCut})`);
 assert.ok(onPhone.tip.right <= 390 && onPhone.tip.left >= 0, "the project tip fits the phone's width");
+await phone.waitForSelector(".app-topbar-tip-copied", { timeout: 3000 });
+assert.equal((await phone.evaluate(MEASURE)).tipCopied, "Copied to the clipboard",
+  "the project label's tap copies on a phone exactly as its click does on a desktop");
+assert.equal(await phone.evaluate(() => navigator.clipboard.readText()), "/Users/lynx/Documents/github/pi-desk",
+  "and the folder path is in the clipboard");
 await phone.keyboard.press("Escape");
+await tipGone(phone);
 
 await phone.tap(".app-topbar-context-hit");
 const phoneContext = await phone.evaluate(MEASURE);
@@ -251,6 +300,7 @@ assert.ok(phoneContext.tipRows[0].cut <= 1, `the numbers read complete on a phon
 assert.ok(phoneContext.tip.right <= 390 && phoneContext.tip.left >= 0, "the context tip fits the phone's width");
 assert.ok(phoneContext.onOneLine, "the fifth label does not stack the row");
 await phone.keyboard.press("Escape");
+await tipGone(phone);
 
 // The case the phone truly cannot fit: a branch name and a path longer than the screen.
 // The tips wrap — a tip that cut its own value would defeat the tip.
@@ -265,16 +315,64 @@ assert.ok(longBranch.tip.height > tapped.tip.height,
   `it wraps to more lines on the phone (${tapped.tip.height}px → ${longBranch.tip.height}px)`);
 assert.ok(longBranch.tip.right <= 390 && longBranch.tip.left >= 0, "the long tip stays inside the phone's width");
 await longPhone.keyboard.press("Escape");
+await tipGone(longPhone);
 await longPhone.tap(".app-topbar-project-hit");
 const longPath = await longPhone.evaluate(MEASURE);
 assert.ok(longPath.tip.valueCut <= 1, `a long path reads complete in the tip (${longPath.tip.valueCut})`);
 assert.ok(longPath.tip.height > onPhone.tip.height,
   `and wraps to lines the phone can show (${onPhone.tip.height}px → ${longPath.tip.height}px)`);
 await longPhone.keyboard.press("Escape");
+await tipGone(longPhone);
 await longPhone.tap(".app-topbar-context-hit");
 const longContext = await longPhone.evaluate(MEASURE);
 assert.equal(longContext.tipRows[0].cut <= 1, true, "the sentence is complete over a long branch name too");
 await longPhone.keyboard.press("Escape");
+await tipGone(longPhone);
+
+/**
+ * The iPhone's own engine. **WebKit dispatches a tap's `click` as a plain `MouseEvent`, never a
+ * `PointerEvent`** (WebKit bug 239810), so on iOS Safari `event.pointerType` is `undefined` on
+ * the header's chips. A tip rule that asks only `pointerType === "touch"` therefore sends the
+ * iPhone's tap down the desktop's branch: the copy runs and the tip never mounts, which reached
+ * the user as "the tip still didn't show up when I click on my mobile Safari". Chromium's phone
+ * tap reports `pointerType: "touch"` and cannot see this, so the engine is launched here.
+ */
+const safariBrowser = await webkit.launch();
+const safariContext = await safariBrowser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+// No clipboard grant here: WebKit's context rejects Playwright's `clipboard-write` name
+// ("Unknown permission"), and the measured write succeeds in headless WebKit ungranted. The
+// tip's `Copied` row is the app's own proof: it renders only when the copy resolved, and a copy
+// that returned `false` prints nothing.
+const safari = await safariContext.newPage();
+await safari.goto(url);
+await safari.waitForSelector(".app-topbar-branch-hit");
+await safari.tap(".app-topbar-branch-hit");
+const safariBranch = await safari.evaluate(MEASURE);
+assert.ok(safariBranch.tip, "iOS Safari's tap opens the branch tip — its click carries no pointerType");
+assert.equal(safariBranch.tip.value, "feat/branch-picker-header-worktrees", "with the whole name the row cut");
+assert.ok(safariBranch.tip.valueCut <= 1, `the iPhone's tip does not cut its own value (${safariBranch.tip.valueCut})`);
+assert.ok(safariBranch.tipHint === "Click to copy" || safariBranch.tipCopied === "Copied to the clipboard",
+  "the iPhone's tip carries the copy row: its promise, or the answer the tap had already produced when the row was read (the copy settles in one microtask, so the promise row is gone a beat later)");
+await safari.waitForSelector(".app-topbar-tip-copied", { timeout: 3000 });
+assert.equal((await safari.evaluate(MEASURE)).tipCopied, "Copied to the clipboard",
+  "the iPhone's tap runs the copy, and the tip that opened says it happened");
+// A tap pins the tip open, so the next chip is reached the way a reader leaves one: Escape
+// (the window's own handler), then the node is gone once the 120ms exit has played.
+await safari.keyboard.press("Escape");
+await tipGone(safari);
+await safari.tap(".app-topbar-project-hit");
+const safariProject = await safari.evaluate(MEASURE);
+assert.ok(safariProject.tip, "iOS Safari's tap opens the project tip too");
+assert.equal(safariProject.tip.label, "Path");
+assert.equal(safariProject.tip.value, "/Users/lynx/Documents/github/pi-desk", "with the full path");
+await safari.keyboard.press("Escape");
+await tipGone(safari);
+await safari.tap(".app-topbar-context-hit");
+assert.ok((await safari.evaluate(MEASURE)).tip, "a chip with no action keeps the tap's toggle on iOS Safari");
+await safari.screenshot({ path: `${out}-safari-branch.png`, fullPage: false });
+await safari.close();
+await safariContext.close();
+await safariBrowser.close();
 
 // A session that has never run has no context to report: the chip renders nothing, so
 // an empty ring never reads as a spinner in the header.

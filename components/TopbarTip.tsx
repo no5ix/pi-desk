@@ -39,6 +39,20 @@ export interface TopbarTipPosition {
 const COPIED_NOTICE_MS = 1400;
 
 /**
+ * Can this device hover at all? `(hover: none)` is the phone, and the question is asked of
+ * the device, not of the gesture, because the gesture cannot be trusted on WebKit: **iOS
+ * Safari dispatches a tap's `click` as a plain `MouseEvent`, never a `PointerEvent`** (WebKit
+ * bug 239810), so `event.pointerType` is `undefined` on an iPhone. A rule that asks only
+ * `pointerType === "touch"` sends the iPhone's tap down the desktop's branch: the action runs
+ * and the tip never mounts, which is the report "the tip still didn't show up when I click on
+ * my mobile Safari".
+ */
+function deviceCanHover(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia("(hover: hover)").matches;
+}
+
+/**
  * The conversation header's tips, shared by the branch chip and the project chip.
  *
  * Both labels get cut in a narrow window, and a native `title` cannot carry them:
@@ -67,9 +81,10 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>(
      * value on the clipboard (the folder path, the branch name). **A finger's tap is the same
      * gesture** — the report was "I click the branch name and the project name on my phone and
      * nothing happens", because the phone's tap opened a tip and copied nothing while the
-     * desktop's click copied. A tap now pins the tip open (never toggled shut: the `Copied`
-     * answer lives in the tip, so a tap that closed it would hide its own answer) and runs the
-     * action. A keyboard's Enter has no pointer type and is a click, so a focused chip copies too.
+     * desktop's click copied. A tap runs the action and pins the tip open (never toggled shut:
+     * the `Copied` answer lives in the tip, so a tap that closed it would hide its own answer).
+     * The iPhone's click names no pointer type at all, so the pin is also asked of the device
+     * (`deviceCanHover`), and a keyboard's Enter is a click, so a focused chip copies too.
      *
      * The action belongs to the control, not to the tip: the tip is the readout, and the app's
      * rule is that a readout carries no control the pointer has to aim at.
@@ -217,9 +232,11 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>(
         setPinned((current) => !current);
         return;
       }
-      // A touch has no hover to hold the tip open, and the copy's answer is a row of that tip:
-      // a tap pins it open, so the value the row cut and the `Copied` line are both on screen.
-      if (pointerType === "touch") setPinned(true);
+      // Pin the tip for a gesture that has no hover to open it with, and the pointer type is
+      // only half the question: iOS Safari's tap has no `pointerType` at all (see `deviceCanHover`).
+      // A tip pinned by a desktop's click is no harm — the pointer is on the chip and hover owns
+      // it afterwards — while a phone's tap that mounts nothing shows the reader no answer.
+      if (pointerType === "touch" || !deviceCanHover()) setPinned(true);
       void Promise.resolve(activate()).then((ok) => {
         // A copy that failed says nothing: the tip would claim a clipboard it did not touch.
         if (ok === false) return;

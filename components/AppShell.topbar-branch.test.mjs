@@ -61,10 +61,12 @@ test("the branch is a control that opens a tip, and nothing renders where there 
   assert.match(tip, /onPointerEnter: \(event: React\.PointerEvent\) => \{[\s\S]*?if \(event\.pointerType === "touch"\) return;/,
     "a touch pointer is owned by the click, so a tap does not fight the hover");
   assert.match(tip, /onFocus: \(\) => setFocused\(true\)/, "the keyboard opens it");
-  assert.match(tip, /if \(!activate\) \{\n\s*setPinned\(\(current\) => !current\);\n\s*return;\/,
+  assert.match(tip, /if \(!activate\) \{\n\s*setPinned\(\(current\) => !current\);\n\s*return;/,
     "a control that asked for no action keeps the tap's toggle: for it a click is only the way in");
-  assert.match(tip, /if \(pointerType === "touch"\) setPinned\(true\);/,
-    "a finger's tap pins the tip open, so the copy's own answer is on screen where there is no hover");
+  assert.match(tip, /if \(pointerType === "touch" \|\| !deviceCanHover\(\)\) setPinned\(true\);/,
+    "a tap pins the tip open, and the pointer type is only half the question: iOS Safari's tap has none");
+  assert.match(tip, /window\.matchMedia\("\(hover: hover\)"\)\.matches/,
+    "the pin is asked of the device too: WebKit 239810 dispatches a tap's click as a plain MouseEvent, so an iPhone's click has no pointerType and the tip never mounted");
   assert.ok(!/if \(pointerType === "touch" \|\| !activate\)/.test(tip),
     "a touch tap is no longer exempt from the action: on a phone, clicking the branch and project labels used to do nothing at all");
   assert.match(tip, /const pointerType = \(event\.nativeEvent as PointerEvent \| undefined\)\?\.pointerType;/,

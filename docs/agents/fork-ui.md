@@ -911,8 +911,16 @@ see — and that is exactly what reached the user as *"when I click the branch n
 name on my phone, nothing happens"*: a tap spent itself opening a tooltip and answered no gesture.
 A tap on a chip with an action now **pins the tip open** (`setPinned(true)`, never a toggle: the
 `Copied` line is a row of that tip, and a tap that closed it would hide its own answer) and runs
-the copy. A chip with **no** action (the context ring) keeps the tap's toggle — for it a click is
-only the way in. `activate` returns `false` (or throws)
+the copy — and the pin is asked of the **device**, not only of the pointer: **WebKit dispatches a
+tap's `click` as a plain `MouseEvent`, never a `PointerEvent`** ([WebKit bug 239810](https://bugs.webkit.org/show_bug.cgi?id=239810)),
+so on iOS Safari `event.pointerType` is `undefined`. A rule that asked only `pointerType === "touch"`
+sent the iPhone's tap down the desktop's branch: the copy ran, the tip never mounted, and the report
+was *"the tip still didn't show up when I click on my mobile Safari"*. `deviceCanHover()` asks
+`matchMedia("(hover: hover)")`; a device that cannot hover has no way into a tip except the tap, so
+the tap pins it, and a touch pointer pins it on a device that can. Chromium's phone tap reports
+`pointerType: "touch"` and cannot see the WebKit case, so `e2e/topbar-project-row.mjs` launches
+**WebKit** as well as Chromium on a 390px touch viewport. A chip with **no** action (the context
+ring) keeps the tap's toggle — for it a click is only the way in. `activate` returns `false` (or throws)
 when the copy did not happen, and then the tip shows **nothing**: `Copied` is a claim about the
 clipboard and is never printed for a copy that failed. The answer is a row of the tip that is
 already open (`.app-topbar-tip-copied`, `--success`, `COPIED_NOTICE_MS`), never a toast over
@@ -924,7 +932,9 @@ the hint is true everywhere (`!useCoarsePointer()` gating it was the old exempti
 and a phone rendered no hint for a tap that copied nothing). The composer's branch chip is a *switch* (the name opens
 the branch menu) and keeps that meaning: only the header's labels copy. Pinned by
 `components/AppShell.topbar-branch.test.mjs` (the copy wiring, the refused copy, the tap that
-copies on a phone, the keys in all three locales) and measured by `e2e/topbar-project-row.mjs`.
+copies on a phone, the `(hover: hover)` pin, the keys in all three locales) and measured by
+`e2e/topbar-project-row.mjs` (Chromium **and WebKit** on a 390px phone: the tip opens, the value
+reads complete, the `Copied` row lights, the clipboard holds the name).
 
 **A worktree is a checkout of its project, not a project of its own.** Working in
 `tab-to-find-worktrees/fix-wt-test-first-click-delayed-scroll`, the header and the composer
