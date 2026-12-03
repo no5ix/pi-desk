@@ -138,6 +138,34 @@ test("RuntimeHost applies the configured replay frame ceiling to live retention"
   }
 });
 
+test("repeated runtime events and samples stay inside their configured retention bounds", () => {
+  const previousSamples = process.env.PI_RUNTIME_MEMORY_SAMPLES;
+  process.env.PI_RUNTIME_MEMORY_SAMPLES = "16";
+  try {
+    const host = new RuntimeHost({
+      runtimeId: "bounded-workload",
+      cwd: tmpdir(),
+      agentDir: tmpdir(),
+      appVersion: "test",
+      startedAt: Date.now(),
+      log: () => {},
+      stateDir: tmpdir(),
+      key: "bounded-workload",
+    });
+    for (let i = 0; i < 8_000; i += 1) {
+      host.events.publish("session-a", "session_event", { text: "x".repeat(2_048), index: i });
+      host.noteMemorySample(i + 1);
+    }
+    assert.ok(host.events.window.events <= 4_000, "the replay count remains bounded");
+    assert.ok(host.events.window.bytes <= 24 * 1024 * 1024, "the replay byte budget remains bounded");
+    assert.equal(host.memorySampleSeries().length, 16, "the diagnostic history remains count-bounded");
+    assert.equal(host.memorySampleSeries()[0].at, 7_985, "the oldest retained sample advances with the ring");
+  } finally {
+    if (previousSamples === undefined) delete process.env.PI_RUNTIME_MEMORY_SAMPLES;
+    else process.env.PI_RUNTIME_MEMORY_SAMPLES = previousSamples;
+  }
+});
+
 test("runtime.memory is in the contract, and the runtime answers it", async () => {
   assert.ok(RUNTIME_METHODS.includes("runtime.memory"), "the method is part of the wire contract");
   await withRuntime(async ({ transport, endpoint }) => {
