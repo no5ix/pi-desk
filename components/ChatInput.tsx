@@ -87,8 +87,11 @@ export interface AttachedImage {
 
 interface Props {
   onSend: (message: string, images?: AttachedImage[]) => void;
-  /** Files picked with "+": images and other files. Without it the picker takes images only. */
-  onAttachFiles?: (files: File[]) => void;
+  /** Files picked with "+": images and other files. Without it the picker takes images only.
+   *  The second argument is this composer's own `placement`: the conversation has two cards with
+   *  two drafts (the dock's and the one a prompt's row opens with "Edit from here"), and files
+   *  belong to the box whose `+` opened the picker — not to the dock by default. */
+  onAttachFiles?: (files: File[], source: "dock" | "inline") => void;
   onAbort: () => void;
   /** A subagent run of this conversation is live while the main session is idle (a
    *  background run, a queued one). The disc is Stop, not the send arrow: the run is
@@ -2618,7 +2621,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         style={{ display: "none" }}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
-          if (onAttachFiles) onAttachFiles(files);
+          // Name the box the picker was opened in, so ChatWindow attaches to this composer and
+          // not to the dock's card that happens to sit below the row.
+          if (onAttachFiles) onAttachFiles(files, placement);
           else processImageFiles(files);
           e.target.value = "";
         }}
