@@ -80,3 +80,10 @@ e2e_*.mjs
 
 # idea
 .idea/
+
+# scratch: one-off measurement probes and stray editor buffers, never checks
+# (the checks live under e2e/ with the names npm run test:e2e and the docs name)
+e2e/tmp-*.mjs
+e2e/*.tmp.mjs
+/Untitled-*.txt
+*.drx
