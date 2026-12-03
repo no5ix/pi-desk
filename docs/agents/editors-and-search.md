@@ -481,11 +481,12 @@ files and never others, and why a probe whose fraction was .2 did not reproduce 
   frame for the app's own save raised "the file changed on disk while you were editing"
   on a file the app had just written. A stop that is still flushing when `activate()` runs
   leaves the writes it started to the live document and does not land its flag. The same
-  reasoning quieted the watcher's echo: a `self` frame that arrives while a write is in
-  flight is that write's own folder event (the frame precedes the answer, so its version
-  is not the base yet), and a successful write — settled or stale — clears the bar's
-  outside-change offer, because a write that succeeded proves the disk had no outside
-  change after the version it went out against (that would have been a conflict).
+  reasoning quiets the watcher's echo by carrying a unique write ID from the editor's PUT
+  through the server's self-write registry into the watcher frame. A viewer ignores only
+  the frame carrying its own in-flight ID: another browser window shares the server
+  process but has a different ID and remains an external change. The viewer also gives
+  external-change notifications a generation; a successful save clears only the
+  generation it observed when it began, never a newer notification.
 
 Files: `lib/file-version-stamp.ts`, `lib/file-write.ts`, `lib/file-self-writes.ts`,
 `lib/editor/auto-save.ts`, `lib/editor/auto-save-settings.ts`, `lib/file-watch-stream.ts`,
