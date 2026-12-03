@@ -41,6 +41,7 @@ const MUTATION_SCOPES: Record<string, "all" | "branches" | "status" | "mergeStat
   renameBranch: "branches",
   mergeBranch: "all",
   mergeBranchForAgent: "all",
+  rebaseBranchForAgent: "all",
   mergeAction: "all",
   rebaseBranch: "all",
   rebaseAction: "all",
@@ -613,6 +614,15 @@ const COMMANDS: Record<string, CommandHandler> = {
   async rebaseBranch(params, context) {
     await context.git.rebase(requiredString(params, "onto"));
     return null;
+  },
+  async rebaseBranchForAgent(params, context) {
+    // `AI Rebase the current branch onto it` from the branch menu: git's own rebase
+    // first. When git stops on a conflict the repository is left mid-rebase and the
+    // conflicted paths come back, because the reader that finishes the sequence is an
+    // agent session the client starts — nothing here knows about sessions. The plain
+    // `rebaseBranch` pulls the upstream afterwards; this one does not, and it never
+    // pushes: a rebase rewrote history, and `--force-with-lease` is the user's call.
+    return context.git.rebaseWithAgentHandoff(refName(params, "branch"));
   },
   async checkoutAndRebase(params, context) {
     await context.git.checkoutAndRebase(refName(params, "branch"), requiredString(params, "onto"));

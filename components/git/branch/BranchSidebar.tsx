@@ -5,9 +5,10 @@ import { useI18n } from "@/hooks/useI18n";
 import { invalidateProjectBranch } from "@/hooks/useProjectBranch";
 import { buildBranchTree, ancestorGroupPrefixes, defaultCollapsedGroups, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
 import { AI_MERGE_LEVELS, AI_MERGE_LEVEL_KEYS, type AiMergeRiskLevel } from "@/lib/ai-merge";
+import { AI_REBASE_LEVEL_KEYS } from "@/lib/ai-rebase";
 import { describeGitOperation } from "@/lib/git/operation-labels";
 import { BranchShiftErrorCode } from "@/lib/git/errors";
-import type { AgentMergeOutcome } from "@/lib/git/types";
+import type { AgentMergeOutcome, AgentRebaseOutcome } from "@/lib/git/types";
 import { filterBranchRows, removeProjectWorktree } from "../../ProjectContextMenu";
 import { branchPanelRowKey, type BranchPanelSection, type GitBranchRevealRequest } from "../log/branch-panel-targets";
 import { branchRemoteName } from "./branch-remote";
@@ -127,6 +128,16 @@ interface Props {
    * commits and pushes (`components/AppShell.tsx`).
    */
   onAiMerge?: (outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel) => void;
+  /**
+   * `AI Rebase the current branch onto it` finished its git half: the branch is
+   * replayed, the checkout is **mid-rebase**, or git refused. The shell owns what
+   * follows — a stopped rebase becomes a new session in this project that resolves
+   * the conflicts, verifies, and runs `git rebase --continue` to the end of the
+   * sequence (`components/AppShell.tsx`). One row, not three: the verification level
+   * is fixed to the repository's L2 Significant in `lib/ai-rebase.ts`, so the row
+   * cannot offer a level the prompt does not ask for.
+   */
+  onAiRebase?: (outcome: AgentRebaseOutcome, displayRef: string) => void;
   /**
    * The Git view's bottom status row, spoken in the tree's own words for the
    * **bulk delete** (2026-08, by request).
@@ -279,6 +290,7 @@ export function BranchSidebar({
   onOpenWorktree,
   worktreePaths = [],
   onAiMerge,
+  onAiRebase,
   onStatusNotice,
   onStatusWarning,
 }: Props) {
@@ -990,6 +1002,38 @@ export function BranchSidebar({
       verify: t(AI_MERGE_LEVEL_KEYS[level].verify),
     });
 
+  /**
+   * `AI Rebase the current branch onto it`: git's own rebase first, and when git
+   * stops on a conflict the checkout is left **mid-rebase** and handed to the shell,
+   * which starts the session that finishes it. A remote row rebases onto its
+   * remote-tracking ref (`refs/remotes/origin/feature`) — as with `AI Merge`, naming
+   * a *branch* by its short name would let git's DWIM invent a local one, and
+   * rebasing onto a ref that is not there is not the question that was asked.
+   */
+  const aiRebase = async (row: GitBranchRow) => {
+    const branch = row.remote ? row.info.fullRef : row.name;
+    const displayRef = row.remote
+      ? row.info.fullRef.replace(/^refs\/remotes\//, "")
+      : row.name;
+    const outcome = await run<AgentRebaseOutcome>("rebaseBranchForAgent", { branch }, {
+      key: "git.op.rebaseBranchForAgent",
+      params: { branch: displayRef },
+    });
+    await gitCommand(target, "refreshGitState").catch(() => null);
+    refreshAll();
+    onChanged();
+    if (outcome) onAiRebase?.(outcome, displayRef);
+  };
+
+  /** The rebase's tooltip: both sides, the level the reader verifies at, and the push the app will not make. */
+  const aiRebaseTitle = (row: GitBranchRow) =>
+    t("git.branchAiRebaseTitle", {
+      branch: row.remote ? row.info.fullRef.replace(/^refs\/remotes\//, "") : row.name,
+      current: currentBranchName ?? "HEAD",
+      level: t(AI_REBASE_LEVEL_KEYS.short),
+      verify: t(AI_REBASE_LEVEL_KEYS.verify),
+    });
+
   const branchMenu = (row: GitBranchRow, anchor: Element): GitMenuItem[] => {
     const current = row.info.isCurrent;
     // The remote this row belongs to. The two rows that reach the network name it, in
@@ -1100,6 +1144,16 @@ export function BranchSidebar({
         label: t("git.branchRebaseOnto"),
         disabled: current || row.remote || !row.info.lastCommitHash || Boolean(busy),
         onSelect: () => void act("rebaseBranch", { onto: row.name }),
+      },
+      {
+        // The rebase git cannot finish is finished by a session, so a remote branch
+        // is a target here too (the row rebases onto the remote-tracking ref), and a
+        // row with no listed last commit is still a ref git can rebase onto.
+        id: "ai-rebase",
+        label: t("git.branchAiRebaseOnto"),
+        title: aiRebaseTitle(row),
+        disabled: current || Boolean(busy),
+        onSelect: () => void aiRebase(row),
       },
       {
         id: "checkout-rebase",

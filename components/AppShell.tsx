@@ -163,7 +163,14 @@ import {
 } from "@/lib/editor/document-persistence";
 import type { ToolEntry } from "@/lib/tool-presets";
 import { planAiMerge, planAiMergePush, type AiMergeRiskLevel } from "@/lib/ai-merge";
-import { createAiMergeSession, pushMergedBranch, sendAiMergePrompt } from "@/lib/ai-merge-session";
+import { planAiRebase } from "@/lib/ai-rebase";
+import {
+  createAgentHandoffSession,
+  createAiMergeSession,
+  pushMergedBranch,
+  sendAgentHandoffPrompt,
+  sendAiMergePrompt,
+} from "@/lib/ai-merge-session";
 import {
   forgetWebSaveHandle,
   pickNativeSaveTarget,
@@ -190,7 +197,7 @@ import {
   upsertAddedProject,
   writeAddedProjects,
 } from "@/lib/added-projects";
-import type { AgentMergeOutcome } from "@/lib/git/types";
+import type { AgentMergeOutcome, AgentRebaseOutcome } from "@/lib/git/types";
 import {
   buildProjectTabUrl,
   nextUntitledIndex,
@@ -3639,6 +3646,66 @@ export function AppShell() {
     appNotify.info({ message: translate("git.aiMergeStarted", { branch: displayRef }) });
   }, [handleOpenSession, translate]);
 
+  /**
+   * `AI Rebase the current branch onto it` from a branch row
+   * (components/git/branch/BranchSidebar.tsx). The shape is `handleAiMerge`'s, and
+   * for the same reason: git has already run, the plan is pure
+   * (`lib/ai-rebase.ts`), and a checkout git stopped **mid-rebase** becomes a new
+   * session in the same project whose prompt names the conflicted paths, the level
+   * it verifies at, and the rules for finishing the sequence — resolve both sides,
+   * verify, `git rebase --continue`, repeat to the end of the rebase.
+   *
+   * One difference, and it is deliberate: **nothing is pushed here.** A rebase
+   * rewrites the branch's commits, so the only push that fits is
+   * `--force-with-lease` over history the remote still holds, and the app never
+   * makes that call for the user (`AGENTS.md`: never force-push a branch you did
+   * not create). A clean rebase is therefore reported as what it is — in the tree,
+   * on this computer, unpushed — and a conflicted one is finished by the session
+   * without a push. A session that cannot start is said with the mid-rebase state it
+   * leaves behind, because the repository is left in a state with no owner.
+   */
+  const handleAiRebase = useCallback(async (cwd: string, outcome: AgentRebaseOutcome, displayRef: string) => {
+    const plan = planAiRebase({ outcome, displayRef, cwd, t: translate });
+    // The rebase's own notice: a clean rebase is a notice, a refusal is git's own
+    // words, and a stopped rebase is the notice that names the session coming next.
+    const notify = (notice: { kind: "success" | "info" | "warning"; key: string; params: Record<string, string | number> }) => {
+      const message = translate(notice.key, notice.params);
+      if (notice.kind === "success") appNotify.success({ message });
+      else if (notice.kind === "warning") appNotify.warning({ message });
+      else appNotify.info({ message });
+    };
+    notify(plan.notice);
+
+    if (!plan.session) return;
+    const created = await createAgentHandoffSession(plan.session.cwd);
+    if (!created.ok) {
+      // The repository is mid-rebase and the reader did not arrive. Say the state and
+      // the way out; never leave "a session is finishing it" on screen next to a
+      // session that does not exist.
+      appNotify.warning({
+        message: translate("git.aiRebaseSessionFailed", {
+          branch: displayRef,
+          current: outcome.currentBranch ?? "HEAD",
+          message: created.message,
+        }),
+      });
+      return;
+    }
+    // The session is the operation's surface: open it, so the rebase is watched
+    // where the work is happening and not only announced in a notice.
+    void handleOpenSession(created.sessionId);
+    void sendAgentHandoffPrompt(created.sessionId, plan.session.prompt, (message) => {
+      appNotify.warning({
+        message: translate("git.aiRebaseSessionFailed", {
+          branch: displayRef,
+          current: outcome.currentBranch ?? "HEAD",
+          message,
+        }),
+      });
+    });
+    appNotify.info({ message: translate("git.aiRebaseStarted", { branch: displayRef }) });
+  }, [handleOpenSession, translate]);
+
   // ── the tab bar's `+`: a terminal, a file, a folder, a temp file ─────────
 
   /**
@@ -5913,6 +5980,7 @@ export function AppShell() {
                 onChangesCountChange={setGitViewChangesCount}
                 onRepositoryChanged={handleGitRepositoryChanged}
                 onAiMerge={handleAiMerge}
+                onAiRebase={handleAiRebase}
               />
             </div>
           ) : null}

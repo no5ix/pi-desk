@@ -728,3 +728,77 @@ project list.
   the empty conflict list pointing at `git status`),
   `components/git/branch/BranchSidebar.ai-merge.test.mjs` (the row, the chain up,
   the pre-flight, the mid-merge rule, the prompt's rules in every pack).
+
+### AI Rebase (`git.branchAiRebaseOnto`) — the rebase git cannot finish on its own
+
+- **Where it lives.** One row in the same menu, directly under the plain
+  `Rebase the current branch onto it`, and the same three-layer shape as `AI Merge`:
+  `rebaseWithAgentHandoff` (`lib/git/git-service.ts`) runs git, `lib/ai-rebase.ts` is
+  the pure seam that turns git's answer into a notice and a session, the row hands the
+  outcome up (`BranchSidebar` → `GitPanel` adds the repository → `handleAiRebase` in
+  `components/AppShell.tsx`). The command is `rebaseBranchForAgent`
+  (`lib/git/commands.ts`, scope `all`), and its running row is
+  `git.op.rebaseBranchForAgent`.
+- **It is one row, not three.** `AI Merge` offers the three verification levels
+  because a merge is graded by what it carries. The rebase row makes no such choice, so
+  `AI_REBASE_LEVEL` is fixed to the repository's **L2 Significant** and
+  `AI_REBASE_LEVEL_KEYS` is `AI_MERGE_LEVEL_KEYS.significant` — the level's words and
+  its checks come from the merge's own key set, so the two items cannot drift, and a
+  row cannot promise a level the prompt does not ask for. The level is in the tooltip
+  and in the notice, so what the reader is told to check is on screen.
+- **The states are refused *before* git runs, by name.** `AgentRebaseFailureReason`
+  **is** `AgentMergeFailureReason` (one union, on purpose): `mergeInProgress`,
+  `rebaseInProgress`, `cherryPickInProgress`, `detachedHead`, `sameBranch`, `refGone`,
+  `uncommittedChanges`, `other`. The order of the probes is the merge's: a stopped
+  rebase is detached by design, so the sequence checks come before the detached HEAD.
+  A rebase is long-lived state that outlives the request — a sequence the user started
+  an hour ago answers `isRebasing`, so running git and reading its exit code would
+  report it as "the rebase this row started" and open a session told to finish it. The
+  rebase directory (`.git/rebase-merge` / `.git/rebase-apply`) is the classifier, and
+  only for the rebase this call started and lost.
+- **A clean rebase is never pushed.** This is the one real difference from a merge, and
+  the reason `AiRebasePlan` has **no `push` field at all**: a rebase rewrites the
+  branch's commits, so the only push that fits is `--force-with-lease` over history the
+  remote still holds, and the app never makes that call for the user. `git.aiRebaseRebased(Commit)`
+  therefore says both facts — the rewrite is in the tree, on this computer, unpushed —
+  and the prompt's step 5 forbids the session from pushing. The menu's plain `rebase`
+  keeps its own behaviour (`rebase()` pulls the upstream afterwards); the AI path does
+  not pull and does not push.
+- **A stopped rebase is left mid-rebase, and the handoff is by session id.** Exactly
+  the merge's rule: `createAgentHandoffSession` / `sendAgentHandoffPrompt`
+  (`lib/ai-merge-session.ts`, one implementation for both verbs — the merge keeps
+  `createAiMergeSession` / `sendAiMergePrompt` as names for them) create the session
+  with `type: "ensure_session"` and `toolNames: PRESET_FULL`, open it, and send the
+  prompt to that id. A session that cannot start, and a prompt the server refuses, each
+  raise `git.aiRebaseSessionFailed`, which names the mid-rebase state left behind. The
+  app never runs `git rebase --abort`, a `reset --hard`, or a discard.
+- **Remote rows are first-class,** as with AI Merge: a remote row rebases onto
+  `refs/remotes/origin/feature` (the row's `fullRef`), never a short name git's DWIM
+  would invent as a local branch — which is why the plain `rebase` row is disabled for a
+  remote row and this one is not.
+- **The prompt is a contract, not a sentence** (`git.aiRebasePrompt`, in all three
+  locale packs): read the state (`git status --short`, `git diff --diff-filter=U`,
+  `git log --oneline -1 REBASE_HEAD`, and `head-name`/`msgnum`/`end` under
+  `.git/rebase-merge/` so the reader knows how many commits are left), resolve all three
+  sides (never one side wholesale, never a surviving conflict marker), verify at the
+  level, then `git add` + `git rebase --continue` and **repeat to the end of the
+  sequence** — a rebase is a loop, so one `--continue` is not the whole job; no
+  `--no-verify`, and no `--skip` for a commit not provably already in the target.
+  `git rebase --abort` and the push appear only as the things the reader must never do.
+- **The notice distinguishes "nothing to do" from a rewrite.** git exits 0 for a branch
+  that is already based on the target and says "up to date"; `isRebaseUpToDate` reads
+  that, so the app says "{current} is already based on {branch}" instead of claiming it
+  replayed commits, and `headShortHash()` (never git's own stdout) supplies the new HEAD
+  for the real rebase.
+- **Tests.** The words are covered by the gates every Git message passes: `lib/i18n/registry.test.mjs`
+  (all three packs carry the same key set), `lib/i18n/usage.test.mjs` (every
+  `t("git.aiRebase…")` call site resolves and supplies each placeholder),
+  `lib/git/operation-labels.test.mjs` (every mutating command in `MUTATION_SCOPES`
+  names itself, in all three locales, with the same placeholders — so
+  `rebaseBranchForAgent` cannot ship with English-only words). The row and the chain up
+  sit inside the slices `components/git/branch/BranchSidebar.ai-merge.test.mjs` reads, so
+  the menu's shape and the merge's rules are pinned around it.
+  **The rebase's own git half has no dedicated suite yet** —
+  `lib/git/tests/git-service-ai-merge.test.ts` (real repository: every refusal with the
+  working tree, index and refs unchanged) is the model for one, and writing it is the
+  follow-up this change deliberately left open.

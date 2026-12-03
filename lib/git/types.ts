@@ -258,3 +258,50 @@ export type AgentMergeFailureReason =
   | "detachedHead"
   | "sameBranch"
   | "other";
+
+/**
+ * The answer the branch menu's `AI Rebase the current branch onto it` gets back
+ * from git. The shape is `AI Merge`'s, because the two questions are the same
+ * question asked of a different git command: run it, and when it stops on a
+ * conflict hand the half-finished sequence to a reader.
+ *
+ * `rebased` is a branch whose commits git replayed cleanly. `conflicts` is a
+ * repository left **mid-rebase** (`.git/rebase-merge` or `.git/rebase-apply`
+ * present) with the conflicted paths listed — the state an agent session is
+ * started to finish. `failed` is git refusing to rebase at all, with its own
+ * words in `message` and nothing left behind to finish.
+ *
+ * The refusals are checked **before** git runs, for the same reason `AI Merge`
+ * checks them: git exits non-zero for a conflicted rebase, for a rebase it
+ * refused, **and** for a rebase that was already in progress when the row was
+ * clicked. Reading the exit code is what would open a session told to finish
+ * "the rebase the app just started" inside a rebase the user started an hour ago.
+ */
+export interface AgentRebaseOutcome {
+  status: "rebased" | "conflicts" | "failed";
+  /** The branch that was rebased (the one checked out when the row was pressed). */
+  currentBranch: string | null;
+  /** The ref the branch was replayed onto. */
+  targetBranch: string;
+  /** The conflicted paths, repository-relative. Empty unless `conflicts`. */
+  conflicts: string[];
+  /** git's own words, when it had any. */
+  message: string;
+  /** Why the rebase was refused. Only present on `status: "failed"`. */
+  reason?: AgentRebaseFailureReason;
+  /**
+   * The short hash of HEAD after a clean rebase, read from the repository rather
+   * than parsed out of git's output. Null when git would not answer.
+   */
+  headCommit?: string | null;
+  /** The branch's upstream (`origin/feature`), when it has one. */
+  upstream?: string | null;
+}
+
+/**
+ * The refusals `AI Rebase` distinguishes. Identical to the merge's list — the
+ * states a rebase must not enter are the states a merge must not enter, and one
+ * list means the two items can never drift apart on which repository states they
+ * refuse to touch.
+ */
+export type AgentRebaseFailureReason = AgentMergeFailureReason;

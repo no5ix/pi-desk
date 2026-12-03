@@ -1,0 +1,161 @@
+/**
+ * What to do with git's answer to the branch menu's
+ * **AI Rebase the current branch onto it**.
+ *
+ * The shape is `lib/ai-merge.ts`'s, because the two menu items ask the same
+ * question of a different git command: run git first, and when git cannot finish
+ * the job alone, hand the half-finished state to a reader. This is the seam
+ * between the Git panel (which runs git and knows nothing about sessions) and the
+ * shell (which starts sessions and knows nothing about git), kept pure so every
+ * outcome is testable without a repository, a browser, or a model.
+ *
+ * - git finished (the commits replayed cleanly, or the branch was already based on
+ *   the target) → a notice, no session, and **no push**.
+ * - git stopped on conflicts and left the checkout **mid-rebase** → a session in
+ *   the same project, prompted with the conflicted paths and the rules it must
+ *   finish the rebase by: resolve both sides, verify, `git rebase --continue`,
+ *   repeat to the end of the sequence.
+ * - git refused (or the pre-flight refused) → git's/the app's own words, no
+ *   session, because there is no rebase in progress to finish and nothing was
+ *   touched.
+ *
+ * The one real difference from a merge is the push. `AI Merge` pushes a clean
+ * merge: the repository's workflow ends with the branch on the remote, and a
+ * merge commit is a normal fast-forward-free push. A rebase **rewrites** the
+ * branch's commits, so the only push after one is `--force-with-lease` over
+ * history the remote still holds — a decision the app never makes on the user's
+ * behalf, and the reason this plan has no `push` field at all. The notice says the
+ * rebase is local and the push is the reader's.
+ *
+ * The verification level is not a menu choice here (the row is one item, not
+ * three), so it is fixed to the repository's **L2 Significant** — the level
+ * `docs/merge-verification.md` gives work that touched more than one file and
+ * whose full diff must be read, which is what a rebased branch is. It travels in
+ * the prompt and the notice, so what the reader is told to check is on screen when
+ * the session is started.
+ */
+import { AI_MERGE_LEVEL_KEYS, formatConflictList, type AiMergeRiskLevel } from "./ai-merge";
+import type { AgentRebaseOutcome } from "./git/types";
+import type { Translate } from "./i18n/types";
+
+/** The shapes of git's answer, in the app's words. */
+export type AiRebasePlanKind = "rebased" | "upToDate" | "conflicts" | "failed";
+
+/**
+ * The level a conflicted rebase is verified at, and the key set it is said with.
+ * Shared with `AI Merge` on purpose: the repository has one list of verification
+ * levels (`docs/merge-verification.md`), and a rebase that conflicts is verified
+ * the same way a significant merge is — so the words come from the same place and
+ * cannot drift.
+ */
+export const AI_REBASE_LEVEL: AiMergeRiskLevel = "significant";
+export const AI_REBASE_LEVEL_KEYS = AI_MERGE_LEVEL_KEYS[AI_REBASE_LEVEL];
+
+export type AiRebasePlan = {
+  kind: AiRebasePlanKind;
+  /** The level a conflicted rebase's reader works at, echoed for notices and tests. */
+  level: AiMergeRiskLevel;
+  /** The notice the shell shows. */
+  notice: { kind: "success" | "info" | "warning"; key: string; params: Record<string, string | number> };
+  /** The session to start, when one is needed. */
+  session: { cwd: string; prompt: string } | null;
+};
+
+/**
+ * git's own sentence for a rebase that had nothing to replay; its exit code is 0.
+ * `git rebase` says "Current branch `x` is up to date." — the branch is already
+ * based on the target, which is news, not a rebase that rewrote commits.
+ */
+export function isRebaseUpToDate(message: string): boolean {
+  return /up to date/i.test(message);
+}
+
+/**
+ * The conflicted paths, as the prompt's list, come from `AI Merge`'s
+ * `formatConflictList`: an empty list still points the reader at `git status`,
+ * because a rename/delete conflict leaves `git diff --diff-filter=U` with paths
+ * that are not both sides of a file.
+ */
+
+export function planAiRebase(args: {
+  outcome: AgentRebaseOutcome;
+  /** The name the row showed: `feature/x`, or `origin/feature` for a remote row. */
+  displayRef: string;
+  /** The repository the rebase ran in — the session's project. */
+  cwd: string;
+  t: Translate;
+}): AiRebasePlan {
+  const { outcome, displayRef, cwd, t } = args;
+  const current = outcome.currentBranch ?? "HEAD";
+  const count = outcome.conflicts.length;
+  const levelName = t(AI_REBASE_LEVEL_KEYS.short);
+
+  if (outcome.status === "failed") {
+    // A pre-flight refusal already carries the app's sentence (a merge, rebase or
+    // cherry-pick in progress, a detached HEAD, uncommitted changes, a ref that is
+    // gone), so the plan puts it in `{message}` rather than paraphrasing it into
+    // vagueness. Without a message the notice is the shorter sentence, not this key
+    // with `{message}` left in it.
+    const reason = outcome.message.trim();
+    return {
+      kind: "failed",
+      level: AI_REBASE_LEVEL,
+      notice: reason
+        ? {
+            kind: "warning",
+            key: "git.aiRebaseFailed",
+            params: { branch: displayRef, current, message: reason },
+          }
+        : { kind: "warning", key: "git.aiRebaseFailedNoReason", params: { branch: displayRef, current } },
+      session: null,
+    };
+  }
+
+  if (outcome.status === "rebased") {
+    if (isRebaseUpToDate(outcome.message)) {
+      return {
+        kind: "upToDate",
+        level: AI_REBASE_LEVEL,
+        notice: { kind: "info", key: "git.aiRebaseUpToDate", params: { branch: displayRef, current } },
+        session: null,
+      };
+    }
+    // git replayed the commits. What it did **not** do is push them: a rebased
+    // branch and its upstream have diverged by design, and the push that fits is
+    // `--force-with-lease` over history the remote still holds. The notice keeps the
+    // two facts apart: the rebase is in the tree, on this computer, and unpushed.
+    const commit = outcome.headCommit ?? null;
+    return {
+      kind: "rebased",
+      level: AI_REBASE_LEVEL,
+      notice: commit
+        ? { kind: "success", key: "git.aiRebaseRebasedCommit", params: { branch: displayRef, current, commit } }
+        : { kind: "success", key: "git.aiRebaseRebased", params: { branch: displayRef, current } },
+      session: null,
+    };
+  }
+
+  // `conflicts`: the checkout is mid-rebase, so the work moves to a session. The
+  // prompt carries the level's own verification block, so what the row promised is
+  // what the reader is told to run — and the notice says the level, because "a
+  // session is finishing the rebase" alone does not say how hard it will check.
+  const prompt = t("git.aiRebasePrompt", {
+    branch: displayRef,
+    current,
+    cwd,
+    count,
+    conflicts: formatConflictList(outcome.conflicts),
+    level: levelName,
+    verify: t(AI_REBASE_LEVEL_KEYS.verify),
+  });
+  return {
+    kind: "conflicts",
+    level: AI_REBASE_LEVEL,
+    notice: {
+      kind: "info",
+      key: "git.aiRebaseConflicts",
+      params: { branch: displayRef, current, count, level: levelName },
+    },
+    session: { cwd, prompt },
+  };
+}

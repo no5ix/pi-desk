@@ -1,10 +1,15 @@
 /**
- * Starting the session that finishes an `AI Merge`.
+ * Starting the session that finishes a Git sequence the app started and git could
+ * not: `AI Merge` (the checkout is mid-merge) and `AI Rebase` (the checkout is
+ * mid-rebase). Both leave a repository in a state that has an owner, and the two
+ * calls below are the whole handoff — create the session in the project, hand it
+ * the prompt that names the state and the rules for finishing it.
  *
  * The merge is in the working tree when this runs: `MERGE_HEAD` is on disk and
- * the conflicted paths are unstaged. So the session is not a nicety — the
- * repository is in a state that has an owner, and the one thing that must never
- * happen is the user being told a session started when none did.
+ * the conflicted paths are unstaged (a stopped rebase is the same story with
+ * `.git/rebase-merge`). So the session is not a nicety — the repository is in a
+ * state that has an owner, and the one thing that must never happen is the user
+ * being told a session started when none did.
  *
  * The composer's auto-prompt was that thing. It set a pending prompt on a
  * *hypothetical* new session and handed it to the composer, and everything that
@@ -36,14 +41,19 @@ const ENSURE_SESSION_TIMEOUT_MS = 20_000;
 /** A push crosses a network: a hung remote is a refused push, not a page that waits. */
 const GIT_PUSH_TIMEOUT_MS = 120_000;
 
-export type AiMergeSessionResult =
+/** A session created for a Git handoff, or the reason it could not be created. */
+export type AgentHandoffSessionResult =
   | { ok: true; sessionId: string }
   | { ok: false; message: string };
 
 /** `prompt_rejected` and friends: the session exists, the prompt did not start. */
-export type AiMergePromptResult =
+export type AgentHandoffPromptResult =
   | { ok: true }
   | { ok: false; message: string };
+
+/** The names the `AI Merge` handler and its tests use for the two shapes above. */
+export type AiMergeSessionResult = AgentHandoffSessionResult;
+export type AiMergePromptResult = AgentHandoffPromptResult;
 
 interface NewSessionResponse {
   sessionId?: string;
@@ -55,8 +65,12 @@ interface NewSessionResponse {
  * Create the session in `cwd` and return pi's id. Never throws: the caller is a
  * notice, and a notice is written in the app's words with the repository state
  * that goes with it.
+ *
+ * Named for the operation, not for git's verb: the same two calls finish a
+ * conflicted merge and a conflicted rebase, and both leave the repository in a
+ * state with an owner.
  */
-export async function createAiMergeSession(cwd: string): Promise<AiMergeSessionResult> {
+export async function createAgentHandoffSession(cwd: string): Promise<AgentHandoffSessionResult> {
   try {
     const response = await fetchWithDeadline(
       "/api/agent/new",
@@ -113,13 +127,14 @@ export async function pushMergedBranch(cwd: string, branch: string): Promise<str
 /**
  * Hand the merge prompt to a session. Resolves when the **server accepts** it;
  * the run itself is watched in the session's own view, so this is not awaited to
- * the end of the merge.
+ * the end of the merge — nor to the end of a rebase, which is what the same call
+ * is used for now.
  */
-export async function sendAiMergePrompt(
+export async function sendAgentHandoffPrompt(
   sessionId: string,
   prompt: string,
   onRejected: (message: string) => void = () => {},
-): Promise<AiMergePromptResult> {
+): Promise<AgentHandoffPromptResult> {
   try {
     const response = await fetch(`/api/agent/${encodeURIComponent(sessionId)}`, {
       method: "POST",
@@ -146,3 +161,12 @@ export async function sendAiMergePrompt(
     return { ok: false, message };
   }
 }
+
+/**
+ * The `AI Merge` names for the two calls above. One implementation: the merge and
+ * the rebase differ in the **prompt** and in the notice that follows, never in how
+ * a session is created in a project or how a prompt is handed to it. The merge
+ * handler keeps its own words, so the code that reads it says what it runs.
+ */
+export const createAiMergeSession = createAgentHandoffSession;
+export const sendAiMergePrompt = sendAgentHandoffPrompt;

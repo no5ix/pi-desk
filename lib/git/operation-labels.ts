@@ -127,6 +127,13 @@ const RULES: Record<string, GitOperationRule> = {
     variants: ["continue", "abort"],
   },
   rebaseBranch: { key: "git.op.rebaseBranch", params: (p) => ({ onto: stringOf(p, "onto") }) },
+  // `AI Rebase the current branch onto it`: the same git command, and the row's words
+  // are the reader's ("onto it" is meaningless once the row is gone), so the branch is
+  // named from the params the view passes as its hint.
+  rebaseBranchForAgent: {
+    key: "git.op.rebaseBranchForAgent",
+    params: (p) => ({ branch: stringOf(p, "branch") }),
+  },
   rebaseAction: {
     key: "git.op.rebaseAction",
     variant: "action",
@@ -272,6 +279,7 @@ export function describeGitOperation(
 export const GIT_OPERATION_HINT_KEYS: readonly string[] = [
   "git.op.deleteTag",
   "git.op.mergeBranchForAgent",
+  "git.op.rebaseBranchForAgent",
   "git.op.removeWorktree",
 ];
 

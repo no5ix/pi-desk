@@ -15,6 +15,8 @@ import { computeGraphLayout } from "./graph-layout";
 import type {
   AgentMergeFailureReason,
   AgentMergeOutcome,
+  AgentRebaseFailureReason,
+  AgentRebaseOutcome,
   BranchInfo,
   CherryPickState,
   CommitNode,
@@ -1045,6 +1047,109 @@ export class GitService {
   }
 
   /**
+   * The rebase the branch menu's **AI Rebase the current branch onto it** asks
+   * for: git's own rebase first, and when git stops on a conflict the repository
+   * is **left mid-rebase** (`.git/rebase-merge` on disk, the conflicted paths
+   * unstaged) and the state is handed back, because the reader who finishes the
+   * sequence is an agent session, not this request.
+   *
+   * The rules are `mergeWithAgentHandoff`'s, and for the same reason: every
+   * refusal is checked **before** git runs and names its reason. A rebase is
+   * long-lived state that survives the request — a sequence the user started
+   * themselves answers `isRebasing`, so asking git and reading its exit code
+   * would report somebody else's stopped rebase as "the rebase this row started"
+   * and open a session told to finish it. Nothing is touched, so nothing is left
+   * to finish, when the pre-flight refuses.
+   *
+   * A clean rebase is **not** pushed and the branch's upstream is not pulled:
+   * `rebase()` (the menu's plain item) pulls the upstream afterwards, which is a
+   * choice for the reader who is watching git in a terminal, and a rebase that
+   * rewrote history cannot be pushed without `--force-with-lease` — a decision
+   * the app never makes on its own.
+   */
+  async rebaseWithAgentHandoff(branchName: string): Promise<AgentRebaseOutcome> {
+    const currentBranch = await this.getCurrentBranch();
+    const refused = (reason: AgentRebaseFailureReason, message: string): AgentRebaseOutcome => ({
+      status: "failed",
+      currentBranch,
+      targetBranch: branchName,
+      conflicts: [],
+      message,
+      reason,
+    });
+    if (branchName === currentBranch || branchName.endsWith(`/${currentBranch}`)) {
+      return refused("sameBranch", "This is the branch that is checked out — a branch is rebased onto another branch.");
+    }
+
+    // A sequence already in progress owns the index, the checkout and HEAD. A
+    // stopped rebase is detached by design, so these checks come **before** the
+    // detached HEAD, exactly as they do for a merge.
+    const mergeState = await this.getMergeState().catch(() => ({ isMerging: false } as MergeState));
+    if (mergeState.isMerging) {
+      return refused("mergeInProgress", "A merge is already in progress. Finish it, or run Git → Abort merge, then ask for AI Rebase.");
+    }
+    const rebaseState = await this.getRebaseState().catch(() => ({ isRebasing: false }));
+    if (rebaseState.isRebasing) {
+      return refused("rebaseInProgress", "A rebase is already in progress and owns the checkout. Finish it in the Git panel, or run Git → Abort rebase, then ask for AI Rebase.");
+    }
+    const cherryPick = await this.getCherryPickState().catch(() => ({ isCherryPicking: false }));
+    if (cherryPick.isCherryPicking) {
+      return refused("cherryPickInProgress", "A cherry-pick is in progress. Finish it, or run Git → Abort cherry-pick, then ask for AI Rebase.");
+    }
+    // `git rebase` moves the checked-out branch's own commits, so a detached HEAD
+    // has nothing to move.
+    if (!currentBranch) {
+      return refused("detachedHead", "A detached HEAD has no branch to rebase. Check out a branch first.");
+    }
+
+    const refExists = await this.execGit(["rev-parse", "--verify", "--quiet", `${branchName}^{object}`])
+      .then(() => true)
+      .catch(() => false);
+    if (!refExists) {
+      return refused("refGone", `There is no ${branchName} in this repository — it was deleted, or it has not been fetched.`);
+    }
+
+    // git refuses to rebase over tracked modifications, and it is right to: the
+    // rewrites land on a tree that already differs from the commit it is standing
+    // on. The count is the news, and nothing has been touched.
+    const dirty = await this.hasTrackedChanges();
+    if (dirty) {
+      return refused("uncommittedChanges", "The working tree has uncommitted changes. Commit or stash them first — a rebase never discards them.");
+    }
+
+    try {
+      // git's own rebase, the same one the menu's plain item runs. A
+      // non-interactive rebase opens no editor, so there is nothing to suppress.
+      const output = await this.execGit(["rebase", branchName]);
+      this.invalidateCache();
+      const headCommit = await this.headShortHash().catch(() => null);
+      const upstream = await this.getUpstreamBranch().catch(() => null);
+      return {
+        status: "rebased",
+        currentBranch,
+        targetBranch: branchName,
+        conflicts: [],
+        message: output.trim(),
+        headCommit,
+        upstream,
+      };
+    } catch (error) {
+      const message = error instanceof GitCommandError
+        ? (error.stderr.trim() || error.message)
+        : (error instanceof Error ? error.message : String(error));
+      // git exits non-zero for a stopped rebase *and* for a rebase it refused, and
+      // the rebase directory is what separates them: it exists only while a rebase
+      // is in progress, so the conflicted answer is the one worth handing over.
+      const rebasing = await this.getRebaseState().catch(() => ({ isRebasing: false }));
+      if (!rebasing.isRebasing) {
+        return refused("other", message);
+      }
+      const conflicts = await this.getConflictFiles().catch(() => []);
+      return { status: "conflicts", currentBranch, targetBranch: branchName, conflicts, message };
+    }
+  }
+
+  /**
    * True when the index or the working tree carries tracked changes. Untracked
    * files are not counted: git merges around them, and refusing on every new
    * scratch file would make the item useless.
@@ -1068,6 +1173,11 @@ export class GitService {
   private async headMergeCommit(): Promise<string | null> {
     const parents = (await this.execGit(["rev-list", "--parents", "-n", "1", "HEAD"])).trim().split(/\s+/);
     if (parents.length < 3) return null;
+    return (await this.execGit(["rev-parse", "--short", "HEAD"])).trim() || null;
+  }
+
+  /** HEAD's short hash, read from the repository — never parsed out of command output. */
+  private async headShortHash(): Promise<string | null> {
     return (await this.execGit(["rev-parse", "--short", "HEAD"])).trim() || null;
   }
 

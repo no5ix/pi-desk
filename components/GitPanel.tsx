@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
-import type { AgentMergeOutcome, BranchInfo, CherryPickState, MergeState } from "@/lib/git/types";
+import type { AgentMergeOutcome, AgentRebaseOutcome, BranchInfo, CherryPickState, MergeState } from "@/lib/git/types";
 import type { AiMergeRiskLevel } from "@/lib/ai-merge";
 import { BranchSidebar, type GitRefIdentity, type GitStatusMessage } from "./git/branch/BranchSidebar";
 import { LogPanel, type GitLocateRequest } from "./git/log/LogPanel";
@@ -83,6 +83,12 @@ interface Props {
    */
   onAiMerge?: (cwd: string, outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel) => void;
   /**
+   * A branch's `AI Rebase the current branch onto it`: git has run (or tried) the
+   * rebase in `cwd`. A clean rebase is news; a checkout git stopped on conflicts is
+   * handed to the shell, which starts the session that finishes the sequence.
+   */
+  onAiRebase?: (cwd: string, outcome: AgentRebaseOutcome, displayRef: string) => void;
+  /**
    * The number of changed files in the working tree, reported for the badge the
    * shell wears on the button that opens this view.
    *
@@ -161,7 +167,7 @@ const SPLIT_MAX = 420;
  */
 const LOCATE_REF_MARK_MS = 3000;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onChangesCountChange, onRepositoryChanged }: Props) {
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   // The phone opens on the branch tree (the list it shows first), and the split opens
@@ -915,6 +921,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       onStatusWarning={setBranchWarning}
       onCompare={(ref) => current && setDialog({ kind: "compare", from: ref, to: identityOf(current) })}
       onAiMerge={onAiMerge ? (outcome, displayRef, level) => onAiMerge(activeCwd, outcome, displayRef, level) : undefined}
+      onAiRebase={onAiRebase ? (outcome, displayRef) => onAiRebase(activeCwd, outcome, displayRef) : undefined}
       onOpenWorktree={(path) => {
         setActiveCwd(path);
         onSwitchRepository?.(path);
