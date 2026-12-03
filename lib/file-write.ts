@@ -177,7 +177,7 @@ async function resolveWriteTarget(absolutePath: string): Promise<string | null> 
 export async function writeProjectFile(
   filePath: string,
   content: string,
-  options: { baseVersion?: string; baseMtimeMs?: number; allowOverwrite?: boolean } = {},
+  options: { baseVersion?: string; baseMtimeMs?: number; allowOverwrite?: boolean; writeId?: string } = {},
 ): Promise<FileWriteResult> {
   const target = path.resolve(filePath);
   const allowedRoots = await getAllowedFileRoots();
@@ -256,7 +256,7 @@ export async function writeProjectFile(
   // This server wrote these bytes. The folder watcher is about to report the change,
   // and the frame says so (lib/file-self-writes.ts) — the editor's own save is not news
   // about somebody else.
-  noteSelfWrite(real, stamp.version);
+  noteSelfWrite(real, stamp.version, options.writeId);
   // The repository's view of this folder changed: the explorer's change marks and
   // the panel's status must not be answered from a memo of the world before the
   // write. Every writer of a project file goes through here — the editor's save,
