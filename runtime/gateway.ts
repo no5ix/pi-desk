@@ -84,7 +84,8 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
   const nextPort = Number(process.env.PI_WEB_GATEWAY_NEXT_PORT) || DEFAULT_NEXT_PORT;
   const timeoutMs = idleTimeoutMs();
   const packageRoot = resolve(options.cwd);
-  const launcher = join(packageRoot, "scripts", "dev-server.mjs");
+  const nextMode = process.env.PI_WEB_GATEWAY_NEXT_MODE === "start" ? "start" : "dev";
+  const launcher = join(packageRoot, "scripts", nextMode === "start" ? "start-server.mjs" : "dev-server.mjs");
 
   let nextChild: ChildProcess | null = null;
   let nextOwned = false;
