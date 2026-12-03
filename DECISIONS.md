@@ -1328,6 +1328,14 @@ strokes reference them. One palette, in the fork's stylesheet, per both themes.
   replaces the `/` handler, so the next `npm run dev/start` on 30141 repaired the
   hijacked mapping by itself; deleting "stale" mappings the code did not write
   (paths the user configured by hand) is not ours to do.
+- **The default port is the only port the startup may claim** (`isDefaultServePort`,
+  the `not_default` outcome). The range rule alone was not enough: `npm run dev` walks
+  off 30141 to the first free port, so a second checkout's server on **30142** is a
+  live, stable, registered-range port — and its boot moved the machine's one `/`
+  handler off the Pi the user opens (`[tailscale] tailscale serve status (port 30142)`
+  → `/ proxy http://127.0.0.1:30142`). It returns before the first CLI call, so it
+  reads and writes nothing and prints no green status block; a deliberate `--port` and
+  the packaged app's 38471 register with the command Settings › Remote access copies.
 - **A deliberate `PORT=<ephemeral>` launch is the user's call.** Settings ›
   Remote access keeps copying `tailscale serve --bg <the page's port>`; that
   remains the way to register a port the app refuses to register for you.
@@ -2326,6 +2334,14 @@ strokes reference them. One palette, in the fork's stylesheet, per both themes.
   replaces the `/` handler, so the next `npm run dev/start` on 30141 repaired the
   hijacked mapping by itself; deleting "stale" mappings the code did not write
   (paths the user configured by hand) is not ours to do.
+- **The default port is the only port the startup may claim** (`isDefaultServePort`,
+  the `not_default` outcome). The range rule alone was not enough: `npm run dev` walks
+  off 30141 to the first free port, so a second checkout's server on **30142** is a
+  live, stable, registered-range port — and its boot moved the machine's one `/`
+  handler off the Pi the user opens (`[tailscale] tailscale serve status (port 30142)`
+  → `/ proxy http://127.0.0.1:30142`). It returns before the first CLI call, so it
+  reads and writes nothing and prints no green status block; a deliberate `--port` and
+  the packaged app's 38471 register with the command Settings › Remote access copies.
 - **A deliberate `PORT=<ephemeral>` launch is the user's call.** Settings ›
   Remote access keeps copying `tailscale serve --bg <the page's port>`; that
   remains the way to register a port the app refuses to register for you.

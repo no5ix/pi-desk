@@ -20,11 +20,17 @@ import { errorMessage } from "./errors.ts";
  * `register()` must stay fast (lib/browser-open.js waits for Next's `Ready` line), so
  * every caller here is fire-and-forget: startTailscaleServeAtStartup() never awaits.
  *
- * Only a port the user launched Pi on is registered. `tailscale serve` keeps one `/`
- * handler per machine, so a server started on an OS-assigned port (the packaged app's
- * last-resort `choose_port`, `scripts/verify-packaged-codemode.mjs`, any `PORT=<free
- * port>` launch) must leave the config alone: writing it moves the tailnet URL onto a
- * port that stops listening the moment that process exits.
+ * Only Pi's default port is registered. `tailscale serve` keeps one `/` handler per
+ * machine, so the startup write belongs to the one server the user opens by name, and
+ * every other launch must leave the config alone:
+ * - an OS-assigned port (the packaged app's last-resort `choose_port`,
+ *   `scripts/verify-packaged-codemode.mjs`, any `PORT=<free port>` launch) stops
+ *   listening the moment that process exits;
+ * - a second Pi on a walked port (`npm run dev` takes 30142 when 30141 is taken — a
+ *   concurrent checkout, a stray server) is live, but the phone opens the machine's
+ *   name, and the write moved that name off the Pi the user actually runs.
+ * Any other port — a deliberate `--port`, the packaged app's 38471 — is registered by
+ * hand; Settings › Remote access copies exactly that command for the page's own port.
  *
  * macOS only (the Tailscale app is what the fork supports, and the packaged app runs
  * the same server). `PI_WEB_DISABLE_TAILSCALE_SERVE=1` turns it off; the e2e harness
@@ -59,10 +65,21 @@ export function isAutoServePort(port: number): boolean {
   return Number.isInteger(port) && port > 0 && port < 65_536 && port < EPHEMERAL_PORT_MIN;
 }
 
+/**
+ * The port the startup registration is allowed to claim: Pi's default, the address the
+ * tailnet name is used to reach. Every launcher asks for it, and `scripts/dev-server.mjs`
+ * only moves off it when the port is taken, so a server not on it is a second server —
+ * and registering it moves `https://<machine>.ts.net` off the Pi the user opens.
+ */
+export function isDefaultServePort(port: number): boolean {
+  return port === DEFAULT_SERVE_PORT;
+}
+
 export type TailscaleServeState =
   | "served"
   | "added"
   | "ephemeral"
+  | "not_default"
   | "missing"
   | "stopped"
   | "failed";
@@ -185,6 +202,19 @@ export async function ensureTailscaleServe(port = resolveServePort()): Promise<T
         + `Run \`tailscale serve --bg ${port}\` yourself if this launch is the one you open.`,
     };
   }
+  if (!isDefaultServePort(port)) {
+    // Same rule as the ephemeral port, one level up: a live port, and still not this
+    // process's to publish. It is the port a *second* Pi got (30142 when 30141 was
+    // taken), and the machine's one `/` handler can only point at one server.
+    return {
+      state: "not_default",
+      port,
+      status: "",
+      detail:
+        `${port} is not Pi's default port ${DEFAULT_SERVE_PORT}, so the tailnet config is left as it is. `
+        + `Run \`tailscale serve --bg ${port}\` yourself if this launch is the one you open.`,
+    };
+  }
   const binaries = serveBinaryCandidates();
   const binary = binaries[0];
   if (!binary) return { state: "missing", port, status: "", detail: statusDetail({ state: "missing" }) };
@@ -226,7 +256,8 @@ export async function ensureTailscaleServe(port = resolveServePort()): Promise<T
 
 /**
  * Startup entry: called unawaited from registerNodeInstrumentation(), which keeps
- * Next's `Ready` line fast. macOS only, and off under PI_WEB_DISABLE_TAILSCALE_SERVE.
+ * Next's `Ready` line fast. macOS only, off under PI_WEB_DISABLE_TAILSCALE_SERVE, and
+ * it registers nothing for a server that is not on the default port (isDefaultServePort).
  */
 export function startTailscaleServeAtStartup(
   env: NodeJS.ProcessEnv = process.env,
@@ -239,7 +270,7 @@ export function startTailscaleServeAtStartup(
       if (outcome.status) {
         log(`[tailscale] tailscale serve status (port ${outcome.port})\n${formatServeLog(outcome.status)}`);
       }
-      if (outcome.state === "ephemeral" || outcome.state === "stopped" || outcome.state === "missing" || outcome.state === "failed") {
+      if (outcome.state === "ephemeral" || outcome.state === "not_default" || outcome.state === "stopped" || outcome.state === "missing" || outcome.state === "failed") {
         log(`${ANSI_DIM}[tailscale] not serving ${outcome.port}: ${outcome.detail ?? outcome.state}${ANSI_RESET}`);
       }
     })
