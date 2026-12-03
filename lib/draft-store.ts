@@ -4,6 +4,7 @@ import {
 } from "./image-attachments";
 import { CHAT_ATTACHMENT_MAX_FILES, splitMessageForComposer } from "./chat-attachments";
 import { getBrowserStorage } from "./browser-storage";
+import { estimateEntryBytes } from "./byte-estimate";
 import {
   clearDraftAttachments,
   loadDraftAttachments,
@@ -37,6 +38,64 @@ export interface ChatDraft {
 }
 
 const drafts = new Map<string, ChatDraft>();
+
+/** Inactive drafts are a cache; active composers and held submissions remain protected. */
+export const MAX_IN_MEMORY_DRAFTS = 64;
+export const MAX_IN_MEMORY_DRAFT_BYTES = 24 * 1024 * 1024;
+const draftSizes = new Map<string, number>();
+let inMemoryDraftBytes = 0;
+
+function protectedDraftKeys(): Set<string> {
+  const protectedKeys = new Set<string>(storeHolds.keys());
+  for (const [key, mirror] of draftMirrors) {
+    protectedKeys.add(key);
+    protectedKeys.add(mirror);
+  }
+  return protectedKeys;
+}
+
+function pruneDraftMemory(): void {
+  const protectedKeys = protectedDraftKeys();
+  while (drafts.size > MAX_IN_MEMORY_DRAFTS || inMemoryDraftBytes > MAX_IN_MEMORY_DRAFT_BYTES) {
+    let evicted = false;
+    for (const key of drafts.keys()) {
+      if (protectedKeys.has(key)) continue;
+      const bytes = draftSizes.get(key) ?? 0;
+      deleteMemoryDraft(key);
+      draftSizes.delete(key);
+      inMemoryDraftBytes = Math.max(0, inMemoryDraftBytes - bytes);
+      evicted = true;
+      break;
+    }
+    if (!evicted) break;
+  }
+}
+
+function setMemoryDraft(key: string, draft: ChatDraft): void {
+  const previousBytes = draftSizes.get(key) ?? 0;
+  const stored = cloneDraft(draft);
+  const bytes = estimateEntryBytes(stored);
+  drafts.delete(key);
+  drafts.set(key, stored);
+  draftSizes.set(key, bytes);
+  inMemoryDraftBytes = Math.max(0, inMemoryDraftBytes - previousBytes) + bytes;
+  pruneDraftMemory();
+}
+
+function touchMemoryDraft(key: string): ChatDraft | undefined {
+  const draft = drafts.get(key);
+  if (!draft) return undefined;
+  drafts.delete(key);
+  setMemoryDraft(key, draft);
+  return draft;
+}
+
+function deleteMemoryDraft(key: string): void {
+  const bytes = draftSizes.get(key) ?? 0;
+  drafts.delete(key);
+  draftSizes.delete(key);
+  inMemoryDraftBytes = Math.max(0, inMemoryDraftBytes - bytes);
+}
 
 const PARKED_NEW_SESSION_PREFIX = "parked-new:";
 /** AppShell's fresh composer key: `new:<draftId>:<cwd>`. */
@@ -130,7 +189,7 @@ export function registerDraftMirror(key: string, mirrorKey: string): () => void 
     // reload does not lose the prompt. Registration never clears the durable copy: an empty
     // composer has nothing to say about it.
     const durable = getDraft(mirrorKey);
-    if (durable) drafts.set(key, cloneDraft(durable));
+    if (durable) setMemoryDraft(key, durable);
   }
   return () => {
     if (draftMirrors.get(key) === mirrorKey) draftMirrors.delete(key);
@@ -249,7 +308,7 @@ export async function loadStoredDraftAttachments(key: string): Promise<ChatDraft
     images: stored.images,
     ...(stored.files.length ? { files: stored.files } : {}),
   };
-  drafts.set(key, cloneDraft(merged));
+  setMemoryDraft(key, merged);
   return cloneDraft(merged);
 }
 
@@ -282,7 +341,7 @@ function persistDraftAttachments(
 function writeMirroredDraft(mirror: string, draft: ChatDraft): void {
   seededKeys.add(mirror);
   const previous = drafts.get(mirror);
-  drafts.set(mirror, cloneDraft(draft));
+  setMemoryDraft(mirror, draft);
   if (!draft.value) removeStoredDraft(mirror);
   else if (previous?.value !== draft.value) scheduleStoredDraft(mirror);
 }
@@ -445,7 +504,7 @@ function isEmptyDraft(draft: ChatDraft): boolean {
 }
 
 export function getDraft(key: string): ChatDraft | null {
-  const draft = drafts.get(key) ?? readStoredDraft(key);
+  const draft = touchMemoryDraft(key) ?? readStoredDraft(key);
   return draft ? cloneDraft(draft) : null;
 }
 
@@ -467,7 +526,7 @@ export function setDraft(key: string, draft: ChatDraft, options: DraftWriteOptio
   }
   seededKeys.add(key);
   const previous = drafts.get(key);
-  drafts.set(key, cloneDraft(draft));
+  setMemoryDraft(key, draft);
   if (!draft.value) removeStoredDraft(key);
   else if (previous?.value !== draft.value) scheduleStoredDraft(key);
   const mirror = mirrorKeyFor(key);
@@ -520,7 +579,7 @@ function clearDraftWithMirror(key: string, mode: ClearOptions = {}): void {
   dropDurableRecord(durableAttachmentsKeyForWrite(key), mode);
   const mirror = mirrorKeyFor(key);
   if (!mirror) return;
-  drafts.delete(mirror);
+  deleteMemoryDraft(mirror);
   removeStoredDraft(mirror);
   // The project's parked copy of a New Session draft holds the composer's pictures, and the
   // composer's key no longer points at it once the mirror is released, so this is where they go.
