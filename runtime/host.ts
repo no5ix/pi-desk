@@ -468,7 +468,6 @@ export class RuntimeHost {
     // The recovery mark is a heapUsed hysteresis threshold, not a session-file byte budget.
     // Session file sizes are only eviction ordering metadata; never compare them to process heap.
     const released = releaseIdleSessionsUnderPressure({
-      targetBytes: 0,
       graceMs: this.heapPressure.graceMs,
       maxEvictions: this.heapPressure.maxEvictionsPerSweep,
       now,
