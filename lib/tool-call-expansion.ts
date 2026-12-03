@@ -10,16 +10,37 @@
  * outside React lets the remounted card start expanded without threading state
  * through every message component.
  */
-const expandedToolCalls = new Set<string>();
+/** A bounded history of expanded cards; expansion state is cheap, but must not grow forever. */
+export const MAX_REMEMBERED_EXPANDED_TOOL_CALLS = 4_096;
+const expandedToolCalls = new Map<string, true>();
+
+function touchExpandedToolCall(toolCallId: string): void {
+  expandedToolCalls.delete(toolCallId);
+  expandedToolCalls.set(toolCallId, true);
+}
+
+function evictOldExpandedToolCalls(): void {
+  while (expandedToolCalls.size > MAX_REMEMBERED_EXPANDED_TOOL_CALLS) {
+    const oldest = expandedToolCalls.keys().next();
+    if (oldest.done) return;
+    expandedToolCalls.delete(oldest.value);
+  }
+}
 
 export function isToolCallExpanded(toolCallId: string | undefined): boolean {
-  return toolCallId !== undefined && expandedToolCalls.has(toolCallId);
+  if (toolCallId === undefined || !expandedToolCalls.has(toolCallId)) return false;
+  touchExpandedToolCall(toolCallId);
+  return true;
 }
 
 export function setToolCallExpanded(toolCallId: string | undefined, expanded: boolean): void {
   if (!toolCallId) return;
-  if (expanded) expandedToolCalls.add(toolCallId);
-  else expandedToolCalls.delete(toolCallId);
+  if (!expanded) {
+    expandedToolCalls.delete(toolCallId);
+    return;
+  }
+  touchExpandedToolCall(toolCallId);
+  evictOldExpandedToolCalls();
 }
 
 export function clearExpandedToolCalls(): void {
