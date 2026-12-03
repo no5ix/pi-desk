@@ -99,6 +99,21 @@ test("the settled answer clears the buffer; the stale one does not", () => {
   assert.match(viewer, /autoSaveRef\.current\?\.setBase\(/, "the base moves through the machine's setter, from one place");
 });
 
+test("watcher echoes are correlated to the exact editor write, not merely the server process", () => {
+  assert.match(viewer, /writeId,/, "each PUT carries its unique write identity");
+  assert.match(viewer, /selfWriteId === activeWriteRef\.current\?\.id/,
+    "only this viewer's matching request is treated as its own watcher echo");
+  assert.doesNotMatch(viewer, /if \(info\.self && autoSaveRef\.current\?\.phase\(\) === "saving"\)/,
+    "another window's server-side write must not be hidden by this viewer's saving phase");
+});
+
+test("an older successful save cannot clear a newer external-change notification", () => {
+  assert.match(viewer, /externalChangeRevisionRef\.current \+= 1;/,
+    "every real external-change event advances the notification generation");
+  assert.match(viewer, /completedWrite\?\.externalChangeRevision === externalChangeRevisionRef\.current/,
+    "a save clears the warning only if no newer external event arrived after it began");
+});
+
 test("a document that goes away writes what it is holding", () => {
   // A tab switch keeps the buffer in the tab's state; the disk must not lag behind it.
   // The machine's flush is ungated (a flush that was asked for is a demand), so the
