@@ -59,6 +59,27 @@ export function pinnedFirst<T>(items: readonly T[], isPinned: (item: T) => boole
   return [...items.filter(isPinned), ...items.filter((item) => !isPinned(item))];
 }
 
+/**
+ * Add the row the window must show even though its rules did not place it (the session the
+ * user has open), giving up a row of recency to make room.
+ *
+ * The window used to drop its **last** row, which is the lowest-priority row it holds. When
+ * pins, unread results and live work already fill the window, that last row is one of them:
+ * an open project's unread row vanished from under the pins while the project's header kept
+ * counting it, so the sidebar showed a chip with no row behind it. A recency row is given up
+ * first, and when every row in the window is always-visible the window grows by one — a
+ * rescue never buries what the user pinned, left unread, or is waiting on.
+ *
+ * `alwaysVisibleInWindow` is how many of `rows` are tier < {@link PREVIEW_TIER_PLAIN}.
+ */
+export function appendRescuedRow<T>(rows: readonly T[], row: T, alwaysVisibleInWindow: number): T[] {
+  const keep = Math.max(
+    rows.length - 1,
+    Math.min(Math.max(alwaysVisibleInWindow, 0), rows.length),
+  );
+  return [...rows.slice(0, keep), row];
+}
+
 /** A family is live when its own session, or a run under it, is running. */
 export function familyHasRunningSession(
   family: { root: { id: string }; subagents: readonly { id: string }[] },

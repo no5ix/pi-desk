@@ -62,6 +62,7 @@ import {
   pinnedFirst,
   previewOrder,
   previewRowIsAlwaysVisible,
+  appendRescuedRow,
   chatFamilyPredicates,
   familyHasRunningSession,
   familyHasUnreadSession,
@@ -1476,7 +1477,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       || family.subagents.some((session) => session.id === selectedSessionId)
     ));
     if (selectedFamily && !visibleChatFamilies.includes(selectedFamily)) {
-      visibleChatFamilies = [...visibleChatFamilies.slice(0, -1), selectedFamily];
+      // Give up a row of recency, never one the window always shows: dropping the window's
+      // last row removed an always-visible chat whenever the pins, the unread chats and the
+      // live chats already filled it, leaving the section's chip counting a chat with no row.
+      visibleChatFamilies = appendRescuedRow(visibleChatFamilies, selectedFamily, alwaysVisibleChatFamilies);
     }
   }
   const hiddenChatFamilyCount = chatFamilies.length - visibleChatFamilies.length;
@@ -1534,8 +1538,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       ? !expandedArchivedProjects.has(group.projectRoot)
       : collapsedProjects.has(group.projectRoot));
     const isActive = group.projectRoot === projectRootFor(selectedCwd);
-    const runningCount = group.runningIds.size;
-    const unreadCount = group.unreadIds.size;
     const fullGroupTree = buildSessionTree(group.sessions);
     const archivedGroupTree = trimmedSessionQuery
       ? []
@@ -1550,6 +1552,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       isUnread: (node) => treeHasUnreadSession(node, group.unreadIds),
       isRunning: (node) => treeHasRunningSession(node, group.runningIds),
     };
+    // The header's chips count the group's **rows**, answered by the same predicates that put
+    // those rows on top. Counting the group's raw session ids did not: a nested run is only
+    // reachable through its parent's row and an archived session has no row at all, so the
+    // project wore a "1 unread" chip while no row it points at was in the list (the phone's
+    // five-row window made that obvious). A chip's number is now a row the list shows,
+    // leading under the pins.
+    const runningCount = unarchivedGroupTree.filter((node) => treeHasRunningSession(node, group.runningIds)).length;
+    const unreadCount = unarchivedGroupTree.filter((node) => (
+      treeHasUnreadSession(node, group.unreadIds) && !treeHasRunningSession(node, group.runningIds)
+    )).length;
     const groupTree = previewOrder(unarchivedGroupTree, previewPredicates);
     const showingArchived = projectsShowingArchived.has(group.projectRoot);
     const extraPages = projectSessionPages[group.projectRoot] ?? 0;
@@ -1568,7 +1580,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     if (!trimmedSessionQuery && selectedSessionId) {
       const selectedRoot = groupTree.find((node) => treeContainsSession(node, selectedSessionId));
       if (selectedRoot && !visibleGroupTree.includes(selectedRoot)) {
-        visibleGroupTree = [...visibleGroupTree.slice(0, -1), selectedRoot];
+        // The rescue gives up a row of recency, never one of the rows the window always
+        // shows: dropping the window's last row removed the unread row from under the pins
+        // whenever the pins, unread and running rows filled the window, so the project's chip
+        // kept saying "1 unread" over a list with no unread row in it.
+        visibleGroupTree = appendRescuedRow(visibleGroupTree, selectedRoot, alwaysVisibleRoots);
       }
     }
     const hiddenSessionCount = groupTree.length - visibleGroupTree.length;
@@ -1655,8 +1671,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               {displayName}
             </span>
             {/* The header carries the group's numbers all the time: a folded project hides
-                its rows, and an open one keeps the running and unread counts — which the
-                rows alone do not add up to — readable in one place. */}
+                its rows, and an open one keeps the running and unread counts readable in one
+                place. Each number is a **row** of this group — a pin, a result to read, live
+                work — answered by the preview predicates, so a chip never counts a session the
+                list cannot show (a run folded inside its parent, an archived row). */}
             <span className="sidebar-project-tree-count" title={t("sidebar.sessionCount", { count: groupTree.length })}>
               ({groupTree.length})
             </span>
@@ -2560,7 +2578,10 @@ function SessionFamilyItem({
           isRunning={familySessions
             ? familySessions.some((session) => runningSessionIds.has(session.id))
             : runningSessionIds.has(node.session.id)}
-          isUnread={unreadSessionIds.has(node.session.id)}
+          // A result to read: this row's session, or a run nested under it. The group leads
+          // with this row for the same reason, so the row the header's unread chip counts
+          // wears the unread mark and is reachable in one tap.
+          isUnread={treeHasUnreadSession(node, unreadSessionIds)}
           onClick={() => onSelectSession(node.session)}
           onRenamed={onRenamed}
           onDeleted={(id) => onSessionDeleted?.(id)}
