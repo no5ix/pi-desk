@@ -143,6 +143,31 @@ action, and a plain module keeps the import free of xterm) keeps serving the
 pointers where the caret belongs; on a phone the keyboard comes from the taps
 inside the panel and from the command line.
 
+Opening a shell **activates** it on a phone, so the reader types without hunting
+for the panel: "open the terminal tab" is the request, not "open the tab, then
+tap it". Three pieces, in the places that already own the gesture:
+
+- `TerminalTab.activate` (`components/terminal-tab-state.ts`) is the token. The
+  tab bar's `+` / the project row's terminal action (`handleOpenTerminal`) sets
+  it on a new tab and bumps it on a shell that already exists, and the panel's
+  own flip from closed to open with that shell shown bumps it too. It is **not**
+  persisted and the panel-open bump fires only on the flip, so a shell a page
+  load restored never raises a keyboard on its own.
+- `components/TerminalPanel.tsx` consumes it: on `(pointer: coarse)` the panel
+  raises the command line (`activate` on `TerminalComposer`), and the tab
+  becoming the shown tab raises it the same way. A mouse-driven device keeps the
+  old behaviour and focuses xterm's field.
+- For a shell already mounted, the *tap* focuses the row inside the gesture
+  (`focusTerminalComposerFromTouch()`, the composer half of the registry in
+  `lib/terminal-focus.ts`), because iOS counts only a focus raised by the touch.
+  The row is eligible where the helper field is not: it is never `readOnly`, so
+  the keyboard follows the focus.
+
+Because that focus leaves the row the active element, the row wears the same
+two-gesture rule as the terminal surface: its `pointerdown` / `touchstart`
+release blurs the field and `touchend` / `pointerup` focus it, so a later tap on
+the row is a focus that moves and not the no-op that made this panel infamous.
+
 ## Verification
 
 Run the terminal's own test files for native PTY, lease, output cursor, input

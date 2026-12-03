@@ -84,3 +84,39 @@ export function focusTerminalInputFromTouch(tabId?: string): boolean {
   field.focus();
   return true;
 }
+
+/**
+ * The phone command line's fields (`components/TerminalComposer.tsx`), keyed by tab.
+ *
+ * The row is the phone's way into a shell, so it is the field a *tap that opens the tab* may
+ * focus: unlike xterm's helper textarea it is never `readOnly`, so focusing it inside the
+ * gesture is a focus that moves onto an editable field — the one thing iOS demands before it
+ * raises a keyboard. The terminal's own field stays untouched here, for the reason above.
+ */
+const composerFields = new Map<string, HTMLInputElement>();
+
+/** Publish (or with `null`, retire) one tab's command-line field. */
+export function registerTerminalComposerField(id: string, field: HTMLInputElement | null): void {
+  if (field) composerFields.set(id, field);
+  else composerFields.delete(id);
+}
+
+/**
+ * Raise the phone's keyboard from the tap that opens a terminal tab, by focusing that tab's
+ * command line. Only the row is eligible: it is editable while the shell connects, so the
+ * focus lands on a field the keyboard follows, and the row releases it on finger-down and
+ * takes it back on finger-up — so a field left active by this call never swallows the tap
+ * that follows it (the trap the terminal's own field falls into).
+ *
+ * Returns whether the field took the focus. A field already active is declined: that focus
+ * fires no focus event and opens no keyboard, and the panel's own activation
+ * (`TerminalTab.activate`, consumed by the row) is the path that reaches that case.
+ */
+export function focusTerminalComposerFromTouch(tabId: string): boolean {
+  if (!isTouchFocusDevice()) return false;
+  const field = composerFields.get(tabId);
+  if (!field || !field.isConnected) return false;
+  if (field.ownerDocument.activeElement === field) return false;
+  field.focus();
+  return true;
+}

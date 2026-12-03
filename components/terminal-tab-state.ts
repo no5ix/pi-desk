@@ -3,6 +3,13 @@ export interface TerminalTab {
   cwd: string;
   restored?: boolean;
   closing?: "close" | "restart";
+  /**
+   * Bumped by the gesture that opens (or reopens) this shell for the reader, so the panel
+   * activates it — on a phone that means the command line takes the focus and the keyboard is
+   * up without a second tap. It is **not** persisted: a tab a page load restored was not
+   * opened by a tap, and a keyboard that pops at cold start is not what the reader asked for.
+   */
+  activate?: number;
 }
 
 export const TERMINAL_TABS_KEY = "pi-web:terminal-tabs";

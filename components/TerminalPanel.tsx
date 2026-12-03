@@ -16,7 +16,7 @@ import {
   type TerminalModifiers,
 } from "@/lib/terminal-extra-keys";
 import { macOptionSequence } from "@/lib/terminal-input";
-import { isTouchFocusDevice, registerTerminalInputField } from "@/lib/terminal-focus";
+import { isTouchFocusDevice, registerTerminalComposerField, registerTerminalInputField } from "@/lib/terminal-focus";
 import type { TerminalEvent } from "@/lib/terminal-manager";
 import { TerminalComposer, useTerminalComposerVisible } from "./TerminalComposer";
 import { TerminalExtraKeys, useTerminalExtraKeysVisible } from "./TerminalExtraKeys";
@@ -56,6 +56,11 @@ export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }
   const [error, setError] = useState<string | null>(null);
   const [exitCode, setExitCode] = useState<number | null>(null);
   const [reconnectKey, setReconnectKey] = useState(0);
+  // A phone's keyboard way in is the command line, so it is what gets activated: the token is
+  // bumped when the panel starts showing this tab and when the gesture that opened the shell
+  // asks for it (`TerminalTab.activate`). The terminal's own field is never focused here — a
+  // phone that inherits a focused helper field inherits a panel whose taps open nothing.
+  const [composerActivation, setComposerActivation] = useState(0);
   // F6: a phone held upright gets Termux-style extra keys; CTRL / ALT latch
   // for the next key, typed or tapped.
   const [modifiers, setModifiers] = useState<TerminalModifiers>(NO_TERMINAL_MODIFIERS);
@@ -354,9 +359,21 @@ export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }
 
   useEffect(() => {
     // A phone keeps the field unfocused, so the tap that opens the keyboard is a real focus
-    // move (see the touch handlers above and lib/terminal-focus.ts).
-    if (active && !isTouchFocusDevice()) terminalRef.current?.focus();
+    // move (see the touch handlers above and lib/terminal-focus.ts). On a phone, opening this
+    // tab activates the shell by raising the command line instead.
+    if (active && isTouchFocusDevice()) setComposerActivation((token) => token + 1);
+    else if (active) terminalRef.current?.focus();
   }, [active]);
+
+  // The gesture that opened (or reopened) the shell: the reader asked for this terminal, so it
+  // is activated, not merely mounted.
+  useEffect(() => {
+    if (tab.activate) setComposerActivation((token) => token + 1);
+  }, [tab.activate]);
+
+  const registerComposerField = useCallback((field: HTMLInputElement | null) => {
+    registerTerminalComposerField(id, field);
+  }, [id]);
 
   useEffect(() => {
     if (!tab.closing) return;
@@ -401,7 +418,7 @@ export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }
         {status === "exited" && <div className="terminal-panel-exit" role="status">{exitCode === null ? t("terminal.exited") : t("terminal.exitCode", { code: exitCode })}</div>}
       </div>
       <div className="terminal-xterm"><div ref={containerRef} className="terminal-xterm-host" /></div>
-      {showComposer && <TerminalComposer onSend={sendComposerText} />}
+      {showComposer && <TerminalComposer onSend={sendComposerText} activate={composerActivation} onField={registerComposerField} />}
       {showExtraKeys && <TerminalExtraKeys modifiers={modifiers} onKey={sendExtraKey} onToggleModifier={toggleModifier} />}
     </section>
   );
