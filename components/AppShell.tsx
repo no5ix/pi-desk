@@ -104,7 +104,7 @@ import { ExtensionStatusList, visibleExtensionStatuses } from "./ExtensionStatus
 import { AgentSessionPanel } from "./AgentSessionPanel";
 import { SessionChatPanel } from "./SessionChatPanel";
 import { newTerminalTab, type TerminalTab } from "./terminal-tab-state";
-import { focusTerminalInputFromTouch } from "@/lib/terminal-focus";
+import { focusTerminalComposerFromTouch, focusTerminalInputFromTouch } from "@/lib/terminal-focus";
 import { artifactPanelTab, artifactTabId, upsertArtifactTab, type ArtifactTab } from "./artifact-tabs";
 import { ArtifactPanel } from "./ArtifactPanel";
 import { ArtifactsView } from "./artifacts/ArtifactsView";
@@ -2626,14 +2626,24 @@ export function AppShell() {
     // the other case, and it keeps the project's existing shell.
     const existing = options?.newTab ? undefined : terminalTabs.find((tab) => tab.cwd === cwd);
     const tab = existing ?? newTerminalTab(cwd);
-    if (!existing) setTerminalTabs((tabs) => [...tabs, tab]);
+    // The reader asked for this shell, so it is activated when it lands: the tab carries the
+    // token its panel consumes (`TerminalTab.activate`), and reopening a mounted shell re-raises
+    // it by bumping that token.
+    if (existing) {
+      setTerminalTabs((tabs) => tabs.map((item) => (item.id === tab.id ? { ...item, activate: (item.activate ?? 0) + 1 } : item)));
+    } else {
+      tab.activate = 1;
+      setTerminalTabs((tabs) => [...tabs, tab]);
+    }
     setActiveFileTabId(tab.id);
     setRightPanelOpen(true);
     if (isMobile) setSidebarOpen(false);
-    // A tab that is already mounted has an input field to take the focus, and
-    // this tap is the gesture iOS demands for the phone's keyboard. A tab created
-    // here has none yet: its panel mounts after the gesture ended.
-    if (existing) focusTerminalInputFromTouch(existing.id);
+    // A tab that is already mounted has a field to take the focus, and this tap is the gesture
+    // iOS demands for the phone's keyboard: on a phone that field is the command line (editable
+    // while the shell connects, so the keyboard follows it), on a mouse-driven device it is
+    // xterm's own helper field. A tab created here has neither yet: its panel mounts after the
+    // gesture ended, and its `activate` token is what activates it then.
+    if (existing && !focusTerminalComposerFromTouch(existing.id)) focusTerminalInputFromTouch(existing.id);
   }, [terminalTabs, isMobile]);
   // Opening the panel opens the panel, and nothing else: it does not switch the
   // folder the file list, the Git view or a shell is on, it does not create a shell,
@@ -2658,8 +2668,21 @@ export function AppShell() {
     // is not the shown tab gets nothing: opening a panel is not a request to move
     // into a shell.
     const shownTerminal = terminalTabs.find((tab) => tab.id === activeFileTabId && !tab.closing);
-    if (shownTerminal) focusTerminalInputFromTouch(shownTerminal.id);
+    if (shownTerminal && !focusTerminalComposerFromTouch(shownTerminal.id)) focusTerminalInputFromTouch(shownTerminal.id);
   }, [activeFileTabId, fileTreeOpen, isMobile, panelTabs, rightPanelOpen, terminalTabs]);
+
+  // Opening the panel with a shell shown activates that shell on a phone: the tap opened the
+  // panel in order to type, and the command line is the field the phone's keyboard follows. The
+  // guard is the flip, not the state: a panel a page load restored open, with a shell restored
+  // from the record, never raises a keyboard by itself.
+  const panelOpenRef = useRef(rightPanelOpen);
+  useEffect(() => {
+    const wasOpen = panelOpenRef.current;
+    panelOpenRef.current = rightPanelOpen;
+    if (wasOpen || !rightPanelOpen) return;
+    const shown = terminalTabs.find((tab) => tab.id === activeFileTabId && !tab.closing);
+    if (shown) setTerminalTabs((tabs) => tabs.map((item) => (item.id === shown.id ? { ...item, activate: (item.activate ?? 0) + 1 } : item)));
+  }, [activeFileTabId, rightPanelOpen, terminalTabs]);
 
   // Message cards open artifacts through lib/artifact-store. An automatic open
   // (a streamed artifact just finished) is skipped on mobile, where the panel

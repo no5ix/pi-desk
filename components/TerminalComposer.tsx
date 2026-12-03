@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent } from "react";
 import { useI18n } from "@/hooks/useI18n";
 
 /**
@@ -41,13 +41,83 @@ export function useTerminalComposerVisible(): boolean {
 interface Props {
   /** Handled by the panel: the text goes to the shell as typed, plus Enter. False = not sent. */
   onSend: (text: string) => boolean;
+  /**
+   * Bumped by the panel when the shell's tab is opened for the reader (`TerminalTab.activate`,
+   * and the moment the panel starts showing the tab). On a phone that is the whole ask: the
+   * terminal tab opens and the command line is already the field the keyboard belongs to.
+   * Any value above 0 that differs from the last one seen focuses the row.
+   */
+  activate?: number;
+  /** Publishes this row's field to the shell's tab, for the tap that opens it (see the registry). */
+  onField?: (field: HTMLInputElement | null) => void;
 }
 
-export function TerminalComposer({ onSend }: Props) {
+// The module imports React's `PointerEvent` type for the Send button's handlers, so the DOM
+// event types the touch listeners receive are named apart from it.
+type NativePointerEvent = globalThis.PointerEvent;
+type NativeTouchEvent = globalThis.TouchEvent;
+
+export function TerminalComposer({ onSend, activate, onField }: Props) {
   const { t } = useI18n();
   const fieldId = useId();
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // The row's field is what the shell's tab publishes, so the tap that opens the tab can
+  // focus it *inside* the gesture — the only way iOS raises a keyboard.
+  useEffect(() => {
+    const field = inputRef.current;
+    if (!field) return;
+    onField?.(field);
+    return () => onField?.(null);
+  }, [onField]);
+
+  // iOS opens a keyboard for a focus that **moves** to an editable field and opens nothing for
+  // a field that is already the active element. The auto-activation below makes this row the
+  // active element, so the tap that follows it needs the same two-gesture dance the terminal
+  // surface uses (`components/TerminalPanel.tsx`): the finger-down lets the field go and the
+  // finger-up takes it back, and the lift is a real focus move. Without this, activating the
+  // tab on open would leave the row focused-with-no-keyboard and every later tap on it inert —
+  // the exact regression the phone terminal was rebuilt to escape.
+  useEffect(() => {
+    const form = formRef.current;
+    const field = inputRef.current;
+    if (!form || !field) return;
+    const isTouch = (event: NativePointerEvent | NativeTouchEvent) =>
+      !(event instanceof globalThis.PointerEvent) || event.pointerType === "touch";
+    const release = (event: NativePointerEvent | NativeTouchEvent) => {
+      if (!isTouch(event)) return;
+      if (field.ownerDocument.activeElement === field) field.blur();
+    };
+    const raise = (event: NativePointerEvent | NativeTouchEvent) => {
+      if (isTouch(event)) field.focus();
+    };
+    // The capture phase, because the button's own `pointerdown` is prevented and the row must
+    // see the finger before its children do.
+    form.addEventListener("pointerdown", release, true);
+    form.addEventListener("touchstart", release, true);
+    form.addEventListener("touchend", raise, true);
+    form.addEventListener("pointerup", raise, true);
+    return () => {
+      form.removeEventListener("pointerdown", release, true);
+      form.removeEventListener("touchstart", release, true);
+      form.removeEventListener("touchend", raise, true);
+      form.removeEventListener("pointerup", raise, true);
+    };
+  }, []);
+
+  // Opening the tab activates the shell for the reader. Chrome raises its keyboard for this
+  // programmatic focus; iOS puts the caret in the row and the finger's next lift raises the
+  // keyboard (the listeners above), which is why the row stays tappable rather than inert.
+  const activatedRef = useRef(0);
+  useEffect(() => {
+    const token = activate ?? 0;
+    if (activatedRef.current === token) return;
+    activatedRef.current = token;
+    if (token === 0) return;
+    inputRef.current?.focus();
+  }, [activate]);
 
   const send = useCallback(() => {
     const value = text;
@@ -72,7 +142,7 @@ export function TerminalComposer({ onSend }: Props) {
   };
 
   return (
-    <form className="terminal-composer" onSubmit={submit}>
+    <form className="terminal-composer" ref={formRef} onSubmit={submit}>
       <label className="terminal-composer-label" htmlFor={fieldId}>
         {t("terminal.commandLabel")}
       </label>
