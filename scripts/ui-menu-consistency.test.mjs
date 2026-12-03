@@ -59,8 +59,11 @@ test("a menu yields to a scroll only when that scroll moves its own control", as
   // A capture-phase scroll listener sees every scroller in the app. Menus that closed for
   // any of them shut themselves on the chat's auto-scroll while a session streams.
   // A component with such a listener must ask `scrollMovesAnchor` first; a file that only
-  // re-places what it anchors (no closing) is listed here as the exception.
-  const REPOSIZES_INSTEAD = ["ChatInput.tsx", "ChatWindow.tsx", "TopbarTip.tsx", "ComposerProjectChip.tsx"];
+  // re-places what it anchors (no closing) is listed here as the exception. The composer's
+  // two panels (the project chip's list and the `+` hub) re-measure the room above their
+  // control on a scroll — the panel is absolutely positioned inside the composer, so it
+  // travels with the row and nothing about a scroll closes it.
+  const REPOSIZES_INSTEAD = ["ChatInput.tsx", "ChatWindow.tsx", "TopbarTip.tsx", "ComposerProjectChip.tsx", "ComposerPlusMenu.tsx"];
   const offenders = [];
   let guarded = 0;
   for (const path of await components()) {
