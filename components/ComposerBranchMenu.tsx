@@ -38,8 +38,14 @@ import {
   MENU_GAP,
   MENU_MAX_HEIGHT_PX,
   menuExpectedHeight,
+  menuRoomOnSide,
   placeMenuWithinViewport,
+  visibleViewportBox,
 } from "@/lib/menu-placement";
+import {
+  getTopbarBoundary,
+  portalledMenuBounds,
+} from "@/lib/composer-panel-placement";
 import {
   fetchProjectBranchMenu,
   ProjectContextMenu,
@@ -55,15 +61,21 @@ const WORKTREES_VIEW: ProjectMenuView = "worktrees";
 const NEW_WORKTREE_VIEW: ProjectMenuView = "new-worktree";
 const MENU_WIDTH = 240;
 /**
- * The height to place the menu for: the cap the panel carries, not the shape it
- * opens at. `hooks/useMenuPlacement.ts` starts from the same number, and
- * `ProjectContextMenuPanel` sizes itself by the same constant
- * (`MENU_MAX_HEIGHT_CSS`), so the first paint, the measured placement, and the
- * panel's own cap all agree. Placed from anything smaller, the panel lands on a
- * side and at a top the branch list does not fit, and jumps when it arrives.
+ * The height to place the menu for: the cap the panel carries, narrowed to the room the
+ * menu has above (or below) its chip — the panel's cap, the visible box, and the conversation
+ * header, all three, not the window alone.
+ *
+ * `hooks/useMenuPlacement.ts` starts from the same numbers, and `ProjectContextMenuPanel`
+ * sizes itself by the same pair (`MENU_MAX_HEIGHT_CSS` and the room the placement measured),
+ * so the first paint, the measured placement, and the panel's own cap all agree. Placed from
+ * anything bigger, the panel lands on a side and at a top the branch list does not fit, and
+ * jumps when it arrives — and on a phone, where the visible box is the screen above the
+ * keyboard and not `window.innerHeight`, a 420px placement is a panel half of which is under
+ * the keyboard: "the panel pops out outside of the window". Placed from anything smaller, the
+ * panel is a sliver that scrolls.
  */
 function menuExpectedHeightForViewport(): number {
-  return typeof window === "undefined" ? MENU_MAX_HEIGHT_PX : menuExpectedHeight(window.innerHeight);
+  return typeof window === "undefined" ? MENU_MAX_HEIGHT_PX : menuExpectedHeight(visibleViewportBox().height);
 }
 
 interface ComposerBranchChipProps {
@@ -102,6 +114,8 @@ export function ComposerBranchChip({
   const [loading, setLoading] = useState(false);
   const [baseBranch, setBaseBranch] = useState<string | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  /** The widest the panel may be: the conversation column's visible box. */
+  const [panelWidth, setPanelWidth] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<{ top: number; bottom: number; right: number } | null>(null);
 
   const load = useCallback(async () => {
@@ -122,19 +136,42 @@ export function ComposerBranchChip({
 
   /** Opens the DOM menu under the chip. */
   const openMenu = useCallback((next: ProjectMenuView = BRANCHES_VIEW) => {
-    const rect = buttonRef.current?.getBoundingClientRect();
-    if (rect) {
+    const button = buttonRef.current;
+    const rect = button?.getBoundingClientRect();
+    if (rect && button) {
       // Place for the size the menu ends at, not the size it is born at: the
       // composer is at the bottom of the window, and a menu placed below the
       // loading shape flips above when the branch list arrives. That flip is the
       // flash the user saw, so the first paint already sits above.
+      //
+      // The box is the visible viewport (a phone's keyboard is part of the screen the menu
+      // cannot be under) narrowed by the conversation header and the conversation column: the
+      // menu is portalled to `document.body`, so nothing in its own ancestry tells it where the
+      // column ends and the numbers are asked of the chip it belongs to.
+      const box = visibleViewportBox();
+      const topLimit = getTopbarBoundary(button);
+      const bounds = portalledMenuBounds(button) ?? { left: box.left, right: box.left + box.width };
+      const width = Math.min(MENU_WIDTH, Math.max(0, bounds.right - bounds.left) || MENU_WIDTH);
+      const height = Math.min(menuExpectedHeightForViewport(), Math.max(0, rect.top - MENU_GAP - topLimit));
       const placed = placeMenuWithinViewport(
         { top: rect.top, bottom: rect.bottom, right: rect.right },
-        { width: MENU_WIDTH, height: menuExpectedHeightForViewport() },
-        { width: window.innerWidth, height: window.innerHeight },
-        { gap: MENU_GAP },
+        { width, height: height > 0 ? height : menuExpectedHeightForViewport() },
+        box,
+        { gap: MENU_GAP, topLimit },
       );
-      setPos(placed);
+      const room = menuRoomOnSide(
+        { top: rect.top, bottom: rect.bottom, right: rect.right },
+        placed.side,
+        box,
+        { gap: MENU_GAP, topLimit },
+      );
+      // The room is the panel's first-paint cap, before `useMenuPlacement` measures the box.
+      void room;
+      // `placeMenuWithinViewport` keeps the menu inside the window; the column is the box the
+      // reader sees, so the menu's left edge is clamped into that too.
+      const maxLeft = Math.max(bounds.left, bounds.right - width);
+      setPos({ top: placed.top, left: Math.min(Math.max(placed.left, bounds.left), maxLeft) });
+      setPanelWidth(width);
       setAnchor({ top: rect.top, bottom: rect.bottom, right: rect.right });
     }
     setView(next);
@@ -144,11 +181,16 @@ export function ComposerBranchChip({
 
   /** Opens the DOM menu at a native popup's point (the sidebar's own rule). */
   const openMenuAt = useCallback((next: ProjectMenuView, at: NativeMenuPoint) => {
+    const box = visibleViewportBox();
+    const bounds = portalledMenuBounds(buttonRef.current) ?? { left: box.left, right: box.left + box.width };
+    const width = Math.min(MENU_WIDTH, Math.max(0, bounds.right - bounds.left) || MENU_WIDTH);
     setPos({
-      top: Math.max(8, Math.min(at.y, window.innerHeight - 160)),
-      left: Math.max(8, Math.min(at.x, window.innerWidth - MENU_WIDTH - 8)),
+      top: Math.max(box.top + 8, Math.min(at.y, box.top + box.height - 16)),
+      left: Math.min(Math.max(at.x, bounds.left), Math.max(bounds.left, bounds.right - width)),
     });
-    setAnchor({ top: at.y, bottom: at.y, right: at.x + MENU_WIDTH });
+    setPanelMaxHeight(null);
+    setPanelWidth(width);
+    setAnchor({ top: at.y, bottom: at.y, right: at.x + width });
     setView(next);
     setOpen(true);
   }, []);
@@ -331,6 +373,8 @@ export function ComposerBranchChip({
           canReveal={false}
           revealLabel=""
           projectRevealError={null}
+          topBoundary={getTopbarBoundary}
+          maxWidth={panelWidth}
           t={t}
           onShowNewWorktree={() => openWorktreeForm(baseBranch ?? "")}
           onReveal={() => {}}

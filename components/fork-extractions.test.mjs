@@ -303,7 +303,7 @@ const FORK_FEATURES = [
       "const panelFolder = panelListedCwd;",
       "usePanelWorkspace({",
       "const headerCompactMode = isMobile || headerCompact;",
-      "const topbarProjects = isMobile && appProjectList.length ? appProjectList : null;",
+      "const appProjectList = useMemo(",
     ],
     forbiddenMarkers: ["const workbenchCwd =", "const resetPanel = () => {"],
   },

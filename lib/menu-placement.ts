@@ -51,6 +51,36 @@ export type MenuSide = "above" | "below";
 /** Minimum distance kept between the menu and the viewport edge. */
 export const MENU_MARGIN = 8;
 
+/** A box in viewport CSS pixels, with the origin the box starts at. */
+export interface ViewportBox {
+  width: number;
+  height: number;
+  left: number;
+  top: number;
+}
+
+/**
+ * The box a fixed-position menu must stay inside: the **visual** viewport when the browser
+ * reports one, the layout viewport otherwise.
+ *
+ * A phone's `window.innerWidth/innerHeight` keep their full size while the software keyboard
+ * covers half the screen — on iOS the layout viewport does not shrink, only the visual one — so
+ * a menu placed by `window.innerHeight` can be positioned in the band under the keyboard: the
+ * report "on mobile, clicking the name pops a panel outside of the window". The composer's own
+ * menus already read `window.visualViewport` (`lib/composer-panel-placement.ts`); every fixed
+ * menu of the app reads it from here, so no menu is placed where the screen cannot show it.
+ */
+export function visibleViewportBox(): ViewportBox {
+  if (typeof window === "undefined") return { width: 0, height: 0, left: 0, top: 0 };
+  const visual = window.visualViewport;
+  if (visual && visual.width > 0 && visual.height > 0) {
+    const left = visual.offsetLeft;
+    const top = visual.offsetTop;
+    return { width: visual.width, height: visual.height, left, top: top };
+  }
+  return { width: window.innerWidth, height: window.innerHeight, left: 0, top: 0 };
+}
+
 /**
  * Place a menu next to its anchor: below it when there is room, above it when
  * there is not, and always fully inside the viewport.
@@ -58,30 +88,59 @@ export const MENU_MARGIN = 8;
 export function placeMenuWithinViewport(
   anchor: MenuAnchor,
   menu: MenuSize,
-  viewport: { width: number; height: number },
-  options: { gap?: number; margin?: number; side?: MenuSide } = {},
+  viewport: { width: number; height: number } & Partial<ViewportBox>,
+  options: { gap?: number; margin?: number; side?: MenuSide; topLimit?: number } = {},
 ): { top: number; left: number; side: MenuSide } {
   const gap = options.gap ?? MENU_GAP;
   const margin = options.margin ?? MENU_MARGIN;
-  const maxLeft = Math.max(margin, viewport.width - menu.width - margin);
-  const left = Math.min(Math.max(anchor.right - menu.width, margin), maxLeft);
+  const originX = viewport.left ?? 0;
+  const originY = viewport.top ?? 0;
+  // The lowest y a menu's top edge may sit at: the box's own edge, and the bottom of the
+  // app's chrome drawn above it (the conversation header). A menu whose top edge is under the
+  // header has rows the reader cannot reach.
+  const floor = Math.max(originY + margin, options.topLimit ?? Number.NEGATIVE_INFINITY);
+  const maxLeft = Math.max(originX + margin, originX + viewport.width - menu.width - margin);
+  const left = Math.min(Math.max(anchor.right - menu.width, originX + margin), maxLeft);
 
   const below = anchor.bottom + gap;
   const above = anchor.top - gap - menu.height;
-  const fitsBelow = below + menu.height <= viewport.height - margin;
-  const fitsAbove = above >= margin;
+  const fitsBelow = below + menu.height <= originY + viewport.height - margin;
+  const fitsAbove = above >= floor;
   // The side is chosen once and kept. A menu's height is not final when it opens
   // (a list arrives a moment later), and a side recomputed from each measured
   // height flips the panel from below the anchor to above it mid-flight.
   const side: MenuSide = options.side
     ?? (fitsBelow ? "below" : fitsAbove ? "above" : menu.height >= viewport.height - 2 * margin ? "above" : "below");
 
-  // Clamped into the window on its own side, so a menu that outgrows the space
+  // Clamped into the visible box on its own side, so a menu that outgrows the space
   // scrolls internally instead of running off the screen.
   const top = side === "below"
-    ? Math.min(below, Math.max(margin, viewport.height - margin - menu.height))
-    : Math.max(margin, above);
+    ? Math.min(below, Math.max(floor, originY + viewport.height - margin - menu.height))
+    : Math.max(floor, above);
   return { top, left, side };
+}
+
+/**
+ * The height a menu has on the side it sits on: from the anchor's edge, past the gap, down
+ * to the visible box's far edge (or to the chrome at the top). The panel's cap and this room,
+ * the shorter of the two, is the `max-height` that keeps a long list inside the screen: a menu
+ * placed for 420px in a phone's 400px-tall visible box is a menu whose rows the keyboard
+ * covers, and no scroll reaches them.
+ */
+export function menuRoomOnSide(
+  anchor: MenuAnchor,
+  side: MenuSide,
+  viewport: { width: number; height: number } & Partial<ViewportBox>,
+  options: { gap?: number; margin?: number; topLimit?: number } = {},
+): number {
+  const gap = options.gap ?? MENU_GAP;
+  const margin = options.margin ?? MENU_MARGIN;
+  const originY = viewport.top ?? 0;
+  const floor = Math.max(originY + margin, options.topLimit ?? Number.NEGATIVE_INFINITY);
+  const room = side === "below"
+    ? (originY + viewport.height - margin) - (anchor.bottom + gap)
+    : (anchor.top - gap) - floor;
+  return Math.max(0, Math.floor(room));
 }
 
 /** A node that answers `contains`, as a DOM node does. */

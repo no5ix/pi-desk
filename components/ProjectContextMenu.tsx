@@ -521,6 +521,19 @@ interface ProjectContextMenuProps {
    *  (hooks/usePopTransition.ts). `is-closing` plays it, and a closing menu never shows
    *  the loading skeleton: it animates the rows it was showing, not an empty panel. */
   closing?: boolean;
+  /**
+   * The lowest y the panel's top edge may sit at, asked of the panel itself (the shape of
+   * the app's `getTopbarBoundary`). The composer's chip passes the conversation header: a
+   * branch list whose leading rows are under the header is a list whose first branches nobody
+   * can reach, and the room this produces is what shrinks the panel's cap.
+   */
+  topBoundary?: (element: HTMLElement) => number;
+  /**
+   * The widest the panel may be: the visible box of the surface it belongs to (the conversation
+   * column), not the window. A menu portalled to `document.body` sits outside that column in the
+   * DOM, so the column's edge is a number its owner measures and hands over.
+   */
+  maxWidth?: number | null;
 }
 
 /** The menu itself; ProjectContextMenu portals it to the document body. */
@@ -534,6 +547,8 @@ export function ProjectContextMenuPanel({
   onNewBranchChange = () => {}, onCreateWorktree = () => {}, onCreateWorktreeFromBranch, worktreeBaseBranch = null,
   onClose = () => {},
   closing = false,
+  topBoundary,
+  maxWidth = null,
 }: ProjectContextMenuProps) {
   useMenuNavigation(view !== "new-worktree" && !confirmRemove, menuRef, onClose);
   const data = branchMenu?.root === projectRoot ? branchMenu : null;
@@ -551,7 +566,7 @@ export function ProjectContextMenuPanel({
   // measured after rendering: a row near the bottom of the window flips the menu
   // upward instead of letting it run off the screen. `growing` tells the hook the
   // list is in flight, so the panel is placed for the height it settles at.
-  const placed = useMenuPlacement(anchor, menuRef, { growing: loadingShape });
+  const placed = useMenuPlacement(anchor, menuRef, { growing: loadingShape, boundary: topBoundary });
   const position = placed ?? pos;
   const [showLoadingShape, setShowLoadingShape] = useState(false);
   // Hidden only until the shape is shown: the shape is the panel's content on a
@@ -1255,7 +1270,18 @@ export function ProjectContextMenuPanel({
       ref={menuRef}
       className={`sidebar-project-context-menu native-popover app-menu${closing ? " is-closing" : ""}${view === "actions" ? "" : " sidebar-project-context-menu--wide"}`}
       data-loading={hiddenPanel && !closing ? "true" : undefined}
-      style={{ top: position.top, left: position.left, maxHeight: MENU_MAX_HEIGHT_CSS, overflowY: "auto" }}
+      style={{
+        top: position.top,
+        left: position.left,
+        // The panel's own cap, and the room the placement measured on the side it chose — the
+        // shorter of the two, so a long branch list stays inside the visible box (under a
+        // keyboard, under the header), where its rows can be scrolled to.
+        maxHeight: placed
+          ? `min(${MENU_MAX_HEIGHT_CSS}, ${Math.max(0, Math.floor(placed.maxHeight))}px)`
+          : MENU_MAX_HEIGHT_CSS,
+        ...(maxWidth ? { maxWidth } : null),
+        overflowY: "auto",
+      }}
       role="menu"
     >
       {body}

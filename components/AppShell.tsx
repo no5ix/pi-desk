@@ -4323,16 +4323,14 @@ export function AppShell() {
     })),
     [availableProjectRoots],
   );
-  // The phone's header carries the project list, because on a phone the header is the
-  // only place the projects appear. A desktop header that the panel and the sidebar
-  // squeezed keeps its own behaviour: the chip stays the chip, the list is the sidebar's,
-  // and the compact rule is about space (the CSS on `data-compact`), never about
-  // replacing a control with a different one.
+  // What is narrow, and where the projects are switched. `headerCompact` is measured off
+  // the bar itself (ResizeObserver), so a desktop header the panel and the sidebar squeezed
+  // gets the phone's *spacing* and nothing else: the chip stays the chip, the branch stays
+  // the branch, the clicks and the tips stay the same. The header carries no project list on
+  // any device — the projects are switched in the sidebar the header's own first button
+  // opens, and the app's project list (`appProjectList`, the sidebar's roots) is the Git
+  // panel's switcher, not a popup under a label the row cut to one letter.
   const headerCompactMode = isMobile || headerCompact;
-  const topbarProjects = isMobile && appProjectList.length ? appProjectList : null;
-  const handleTopbarProjectSelect = useCallback((projectRoot: string) => {
-    handleNewSession(`project-${Date.now()}`, projectRoot, "project");
-  }, [handleNewSession]);
   // The git branch beside the project name. The chip says what the checkout is on **now**, so
   // it is asked of the folder the conversation works in — including for a selected session: the
   // branch its row carries (`SessionInfo.branch`, lib/session-reader.ts) was read off the
@@ -4718,9 +4716,6 @@ export function AppShell() {
                     name={topBarSubtitle}
                     path={visibleProjectCwd ?? ""}
                     isWorktree={headerProjectIsWorktree}
-                    projects={topbarProjects ?? undefined}
-                    currentPath={visibleProjectCwd ?? undefined}
-                    onSelectProject={topbarProjects ? handleTopbarProjectSelect : undefined}
                   />
                 ) : (
                   <small className="app-topbar-project">

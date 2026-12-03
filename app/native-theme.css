@@ -4620,6 +4620,18 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   padding: 0;
 }
 
+/* The chip's branch is the label that gives, and the project's name is the one that stays.
+   Both are `flex: 0 1 auto` with a floor of `min-width: 0`, so a row that runs out takes the
+   shrink from each label in proportion to its own width — measured on a 390px phone: the
+   project collapsed to `p` (one letter beside a checkout glyph) while the branch kept nine,
+   and a row whose first chip reads `p` teaches the reader nothing about which is which. The
+   weight is `flex-shrink` alone, so the row's intrinsic size and its overflow floor do not
+   change at all: the branch ellipsizes first, the project gives way only when the branch is
+   down to its glyph, and the tip on tap carries the rest of both names. */
+.app-topbar-branch--chip {
+  flex-shrink: 4;
+}
+
 .app-topbar-context {
   /* A 13px ring in a row of text: it sits on the label's baseline band, and it is the
      one chip that never shrinks — the project name is the thing that gives way. */
@@ -4699,6 +4711,53 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   outline-offset: 1px;
 }
 
+/*
+ * The phone's affordance and the phone's target.
+ *
+ * Two facts about the header's row at 390px, both measured: the labels are cut to a glyph and
+ * a letter (`p`, `wt/sess…`), and the chips' hit boxes are the width of that cut label — the
+ * context ring's is 19px, the project's can be 24px. A row of unlabeled glyphs next to 19px
+ * targets is exactly the surface where "I clicked the branch and a menu popped out" happens:
+ * the finger lands on the neighbour. So a finger's tier
+ *
+ * - paints a disclosure caret on the chip that opens a tip, the app's own sign that a label is
+ *   pressable (an icon alone is not: the row is a line of glyphs already);
+ * - gives every chip in the row a real target — 28px tall, and the ring's 13px glyph centred in
+ *   a 28px box — which grows the hit box, never the ink the row shows.
+ *
+ * Nothing here changes *which* control is where, at any width: it is the thumb's tier of the
+ * same three chips.
+ */
+@media (pointer: coarse) {
+  .app-topbar-project-hit,
+  .app-topbar-branch-hit {
+    min-height: 28px;
+    padding: 2px 7px;
+  }
+
+  .app-topbar-context-hit {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .app-topbar-project-hit::after,
+  .app-topbar-branch-hit::after {
+    /* The caret is drawn, not typed: no text node, so the accessible name stays the sentence
+       the chip already carries and the tip's value stays the branch, the path, the numbers. */
+    content: "";
+    flex: 0 0 auto;
+    width: 5px;
+    height: 5px;
+    margin-left: 1px;
+    border-right: 1.2px solid currentColor;
+    border-bottom: 1.2px solid currentColor;
+    opacity: 0.55;
+    transform: rotate(45deg) translateY(-1px);
+  }
+}
+
 .app-topbar-tip {
   position: fixed;
   z-index: var(--z-popover);
@@ -4728,46 +4787,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   overflow-wrap: anywhere;
 }
 
-/* The header's project switcher, on a phone: the sidebar's rows, in the tip the
-   chip already opens. Rows are 36px for a thumb, the name truncates because the
-   row's job is to be picked, and the current project is marked the way the
-   sidebar marks it. */
-.app-topbar-project-list {
-  display: grid;
-  gap: 2px;
-  min-width: 168px;
-  max-width: min(340px, calc(100vw - 24px));
-}
-
-.app-topbar-project-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 36px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text);
-  font-size: var(--fs-small);
-  text-align: left;
-}
-
-.app-topbar-project-row:hover {
-  background: var(--bg-hover);
-}
-
-.app-topbar-project-row.is-current {
-  background: var(--bg-selected);
-  color: var(--accent);
-}
-
-.app-topbar-project-row-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* The header's project chip is one control on every device: the tap opens the `Path` tip,
+   exactly as on a desktop. It used to open the sidebar's whole project list on a phone — a
+   column of ~22 folders (measured: the phone's list is taller than the screen) hung under a
+   label the row cut to one letter, which read as a menu the tap did not ask for. Projects are
+   switched in the sidebar the header's first button opens, and the Git panel has its own
+   repository switcher; the header's row keeps labels and tips. */
 
 /* The branch is the header's label on a phone exactly as on the desktop — the same
    element, the same chip, the same tap. It is the only thing in the row the reader
@@ -5227,16 +5252,48 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * The header's tips (Path, Branch, Context usage) are a `role=tooltip`, not a menu, so they
  * wear neither shared class. They appear on hover, focus or a tap and unmount when all
  * three let go; components/TopbarTip.tsx holds the closing one for the length of the exit.
- * Growing from the top edge keeps the tip under its chip while it fades.
+ *
+ * The shared `app-pop-in` is not used here: it scales (`scale(0.985) → 1`) from `top center`,
+ * so the tip's own edges swept outward as it grew — the context tip, the row's last control
+ * on a phone, appeared and then slid sideways: "the small context panel pops out and then
+ * moves left slightly, which is weird". A tip is placed at a fixed spot under the label it
+ * explains, so it rises and fades and never grows: `--tip-origin-x` and `--tip-shift` say
+ * which edge it belongs to and which way it comes from (components/TopbarTip.tsx sets them
+ * from the placement), and with no scale in the entrance the box the user sees is the box
+ * that stays.
  */
 .app-topbar-tip {
-  transform-origin: top center;
-  animation: app-pop-in var(--dur-fast) var(--ease-native) both;
+  --tip-origin-x: 0%;
+  --tip-shift: 4px;
+  transform-origin: var(--tip-origin-x) top;
+  animation: app-topbar-tip-in var(--dur-fast) var(--ease-native) both;
 }
 
 .app-topbar-tip.is-closing {
-  animation: app-pop-out var(--dur-fast) var(--ease-native) both;
+  animation: app-topbar-tip-out var(--dur-fast) var(--ease-native) both;
   pointer-events: none;
+}
+
+@keyframes app-topbar-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--tip-shift));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes app-topbar-tip-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(var(--tip-shift));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -8089,12 +8146,13 @@ html.dark {
  * tall cannot show a third), the clock's gap tightens and the action chips slim
  * down.
  *
- * What does **not** change is what the controls are and what they do. A phone's
- * header swaps the project chip for the project list because it is the only place
- * a phone shows projects; a desktop header that is merely narrow keeps the chip it
- * has when it is wide, the branch it has when it is wide, and the same clicks and
- * tips — the compact rule is about space, and a control that is cut is ellipsized,
- * never removed. (The JSX keeps the phone's list on `isMobile` alone.) */
+ * What does **not** change is what the controls are and what they do. Every header — a phone's,
+ * and a desktop's that the panel and the sidebar squeezed — carries the same controls with the
+ * same clicks and the same tips: the project chip opens its `Path` tip and the branch chip opens
+ * the branch's, and projects are switched in the sidebar (the header's first button) and in the
+ * Git panel's repository switcher, never in a list hung under a label the row cut. The compact
+ * rule is about space: a control that is cut is ellipsized, never removed and never replaced
+ * with a bigger popup. */
 .app-topbar[data-compact="true"] .app-topbar-title {
   max-width: min(78%, 420px);
 }

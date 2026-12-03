@@ -85,7 +85,13 @@ await test("1c. the remote branches start folded, and the fold opens for what th
     "and the write is a no-op when the section is already open");
 });
 
-await test("2. the phone's header names the project and opens the app's projects", () => {
+await test("2. the phone's header names the project with the control a desktop has", () => {
+  // The header's project chip is the same control on every device: a label, a glyph, and a
+  // tap that opens the app's `Path` tip. It used to turn into the sidebar's project list on
+  // a phone, and a tap on the label the row cut to one letter opened a column of folders
+  // taller than the screen — the report was "I click the branch and a menu pops out".
+  // Projects are switched in the sidebar (the header's first button) and in the Git panel's
+  // repository switcher; the header's row keeps its labels and its tips.
   // The branch is the header's label on a phone exactly as on the desktop: one element,
   // one chip, one tap. It is the first thing the phone's row cuts, so it is the label
   // that shrinks (`flex: 0 1 auto`, `min-width: 0`) and the tip on tap carries the whole
@@ -102,23 +108,39 @@ await test("2. the phone's header names the project and opens the app's projects
   assert.match(css, /\.app-topbar-branch \{[\s\S]*?flex: 0 1 auto;[\s\S]*?min-width: 0;/,
     "the branch takes its own width and is the row's first label to shrink");
 
-  assert.match(chip, /projects\?: \{ name: string; path: string \}\[\]/, "the chip can be given the project list");
-  assert.match(chip, /t\("chat\.projectListTitle"\)/, "the tip is titled, in the app's words");
-  assert.match(chip, /className=\{`app-topbar-project-row\$\{project\.path === currentPath \? " is-current" : ""\}\`\}/,
-    "the project this session works in is marked");
-  assert.match(chip, /onSelectProject\?\.\(project\.path\);\s*\n\s*close\(\);/, "picking a row switches, and closes the tip");
-  assert.match(tip, /const close = useCallback\(/, "the shared tip knows how to close, for a tip that became a list");
+  assert.match(chip, /label=\{t\("chat\.projectTipPathLabel"\)}/,
+    "the chip's tip is the Path tip, titled in the app's words");
+  assert.doesNotMatch(chip, /app-topbar-project-list|app-topbar-project-row/,
+    "the chip opens no project list: on a phone exactly as on a desktop, one tap, one tip");
+  assert.doesNotMatch(chip, /onSelectProject|projects\?:/,
+    "and it switches nothing — the header's row is labels and tips, not a menu");
+  assert.doesNotMatch(css, /\.app-topbar-project-(list|row)\s*\{/,
+    "the phone's screen-tall folder list is gone from the stylesheet with the control");
+  assert.match(tip, /const close = useCallback\(/, "the shared tip knows how to close, for a tip a tap opened");
+  // A tip sits at a fixed spot under the label it explains, so its entrance rises and fades;
+  // a scale sweeps its edges sideways and the panel reads as sliding ("moves left slightly").
+  assert.match(css, /@keyframes app-topbar-tip-in \{[\s\S]*?transform: translateY\(var\(--tip-shift\)\);/,
+    "the tips have their own entrance: a rise, no scale");
+  assert.match(css, /\.app-topbar-tip \{[\s\S]*?transform-origin: var\(--tip-origin-x\) top;/,
+    "and it grows from the edge the tip is anchored to");
+  const tipEntrance = css.match(/@keyframes app-topbar-tip-in \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.ok(tipEntrance.length > 0, "the tips have their own entrance keyframes");
+  assert.ok(!/scale\(/.test(tipEntrance),
+    "no scale in the tip's entrance: the box the user sees is the box that stays");
+  assert.match(tip, /tipRef\.current\?\.offsetWidth/, "placement is asked of the layout box, never the animated rect");
 
   assert.match(appShell, /const appProjectList = useMemo\(/, "the shell builds the app's project list — the sidebar's own project roots");
-  assert.match(appShell, /const topbarProjects = isMobile && appProjectList\.length \? appProjectList : null;/,
-    "the phone's header is the surface that takes the project list; a desktop header that is merely narrow keeps the chip it has when it is wide, with the same click and the same tip");
+  assert.match(appShell, /projects=\{appProjectList\.length \? appProjectList : undefined\}/,
+    "the list is handed to the Git panel's repository switcher, where projects are chosen");
+  assert.doesNotMatch(appShell, /topbarProjects|handleTopbarProjectSelect/,
+    "the header never takes the list on any device: a phone's tap gets the desktop's tip");
   assert.match(appShell, /const headerCompactMode = isMobile \|\| headerCompact;/, "narrow is measured off the bar itself (ResizeObserver), and it drives spacing, never which control is there");
   assert.match(appShell, /getProjectDisplayName\(root, availableProjectRoots\)/, "with the sidebar's names");
-  assert.match(appShell, /onSelectProject=\{topbarProjects \? handleTopbarProjectSelect : undefined\}/, "and it is wired, only when there is a list");
-  assert.match(appShell, /handleNewSession\(`project-\$\{Date\.now\(\)\}`, projectRoot, "project"\)/, "picking one opens a session in that project");
+  assert.match(appShell, /handleNewSession\(`project-\$\{Date\.now\(\)\}`, projectRoot, "project"\)/, "opening a project from the sidebar's list opens a session in it");
 
   for (const [name, source] of [["en", locale], ["zh-CN", localeSource], ["zh-TW", localeTw]]) {
-    assert.match(source, /"chat\.projectListTitle":/, `${name} names the list`);
+    assert.match(source, /"chat\.projectTipPathLabel":/, `${name} titles the tip's row`);
+    assert.ok(!/"chat\.projectListTitle":/.test(source), `${name} keeps no words for the list that is gone`);
   }
 });
 

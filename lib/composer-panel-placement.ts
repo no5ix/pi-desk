@@ -152,6 +152,28 @@ export function composerPanelAnchoring(
 export const UPWARD_MENU_GAP = 8;
 
 /**
+ * The horizontal box a **portalled** menu (one in `document.body`, `position: fixed`) may
+ * occupy, measured from the control it belongs to: the visual viewport intersected with every
+ * ancestor of that control that clips horizontally, less the gutter.
+ *
+ * A portalled menu is outside the conversation column in the DOM, so its own ancestors say
+ * nothing about the column; the column is what the reader sees, and a menu wider than it (or
+ * placed past its edge) paints over the chrome and past the window. The composer's menus that
+ * live inside the column get this from `composerPanelAnchoring`, which returns a `left` for
+ * the anchor's containing block; a fixed menu needs the viewport coordinates, so the same
+ * intersection is handed back un-shifted.
+ */
+export function portalledMenuBounds(
+  anchorEl: HTMLElement | null,
+  gutter: number = COMPOSER_PANEL_EDGE_GUTTER,
+): HorizontalBox | null {
+  if (typeof window === "undefined" || !anchorEl?.isConnected) return null;
+  const viewport = viewportBox();
+  if (!viewport) return null;
+  return composerPanelBounds([viewport, ...clipBoxesOfAncestors(anchorEl)], gutter);
+}
+
+/**
  * The height a menu that grows up from `menuBottom` may take: the distance down to
  * `visibleTop`, less the gap.
  *

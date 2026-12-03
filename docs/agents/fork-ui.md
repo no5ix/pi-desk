@@ -861,10 +861,34 @@ Path
 /Users/lynx/Documents/github/pi-desk
 ```
 
-so the folder the session works in is one tap from the label that names it. Both share the
+so the folder the session works in is one tap from the label that names it. **This pair is
+one control on every device.** The project chip used to change shape on a phone: given the
+app's projects, its tip became the sidebar's whole project list — on the user's machine 22
+folders, a column taller than the phone, hung under a label the row had cut to one letter
+(`p`, wearing the checkout glyph). A tap in that crowded row answered with a screen-covering
+menu, and the report was "I click the branch and a menu pops out". The phone now gets what
+the desktop gets: the same tap, the same `Path` tip, the same size. Projects are switched in
+the **sidebar** (the header's own first button opens it on a phone) and in the **Git panel's**
+repository switcher; the header's row is labels and tips. The row's labels give way in order —
+`.app-topbar-branch--chip { flex-shrink: 4 }` makes the branch the first to ellipsize so the
+project keeps a readable name beside it (a shrink weight, never an intrinsic size: the row's
+overflow floor is unchanged, which is what the `min-width: 0` floors exist to protect). Pinned
+by `components/git/panel-reports-2.test.mjs` (2) and `components/AppShell.worktree-project.test.mjs`.
+Both share the
 plumbing in `components/TopbarTip.tsx`: `role="tooltip"`, `--z-popover`, repositioned on
 reflow, closed by Escape or a tap elsewhere, and a touch pointer is ignored by the hover
-handlers so a tap does not fight it. **The tip's value never ellipsizes** — the surface is
+handlers so a tap does not fight it. A tip is placed at a fixed spot under the label it
+explains, so its entrance **rises and fades and never scales**: it has its own
+`app-topbar-tip-in` / `app-topbar-tip-out` keyframes (a `translateY` with `--tip-shift`, from
+`--tip-origin-x`) and must not adopt the shared `app-pop-in`, whose `scale(0.985) → 1` from
+`top center` swept the tip's own edges outward as it grew — the context tip, the row's last
+control on a phone, "popped out and then moved left slightly". `place()` is asked of the tip's
+**layout box** (`offsetWidth`/`offsetHeight`), never of `getBoundingClientRect()`: a rect taken
+mid-animation is a narrower box than the tip is, and the viewport clamp computed from it lands
+the tip in the wrong place the moment the animation ends. The placement follows the tip on a
+`ResizeObserver` (the context tip's `Window` row appears with the reading), and `origin:
+"left" | "right"` names the edge that belongs to the control — the edge a width change keeps
+where it is. **The tip's value never ellipsizes** — the surface is
 `min(70vw, 420px)` and its text wraps (`white-space: normal; overflow-wrap: anywhere`), so
 a long branch name and a long path read complete on a 390px phone; the tip exists to carry
 what the row could not fit, so cutting it in the tip defeats it. The native tooltip this

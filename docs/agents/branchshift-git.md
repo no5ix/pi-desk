@@ -517,11 +517,16 @@ the Git panel is the view that wants the whole screen, and the top-right corner 
 the mobile panel was empty: **expanded** is the full viewport, **not expanded**
 leaves the chat's topbar above it, so the button changes what you see.
 
-The header's project chip is a **project switcher on the phone**: it lists the
-projects the sidebar lists (`availableProjectRoots`, named by
-`getProjectDisplayName`), marks the one this session works in, and opens a session
-in the one you tap (`components/TopbarProjectChip.tsx`, wired in
-`components/AppShell.tsx`). The desktop keeps the path tip — its sidebar is open.
+The header's project chip is **the same control on every device**: a label, its glyph, and a
+tap that opens the app's `Path` tip (`components/TopbarProjectChip.tsx`). It used to be a
+**project switcher on the phone** — it listed every project the sidebar lists, marked the one
+this session works in, and opened a session in the one you tapped. On the user's machine that
+list is 22 folders, a column taller than the phone, and it hung under a label the row had cut
+to one letter (`p`), beside the branch: a tap in that row produced a screen-covering menu the
+tap did not ask for. Projects are switched in the **sidebar** (on a phone the header's first
+button opens it) and in the **Git panel's** repository switcher, which has the room for the
+list; the header keeps its labels and its tips. The desktop always kept the path tip — its
+sidebar is open.
 The branch chip is desktop-only: on a phone it is the first thing cut and the last
 thing a reader needs, with the Git panel one tap away.
 
@@ -590,8 +595,8 @@ project list.
   `getProjectDisplayName`) and hands it to `GitPanel` as `projects`. The panel's
   `?projects=1` answer is the same list read on the server
   (`listProjectRepos()` in `lib/git/workspace.ts`) and stays as the fallback for a
-  surface with no sidebar to ask. The two must not drift: the phone's project chip
-  (`topbarProjects`) is built from the same memo.
+  surface with no sidebar to ask. The two must not drift: `appProjectList` is the one
+  memo the app's project list is read from (the sidebar's rows, the Git panel's picker).
 - **A project row carries its name and nothing else** — no branch, no worktree
   tag. The group answers *which project*; the branch is the header chip's job for
   the project that is open. With a second column, the names were cut to four

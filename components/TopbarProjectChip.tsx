@@ -24,36 +24,35 @@ import { TopbarTip, TopbarTipRow, useTopbarTip } from "./TopbarTip";
  * branch read as a plain folder. The person working in `auto-toc-worktrees/main-bak3-test-wt`
  * on `main-bak` read that as a lie: the folder is a worktree, and the glyph is where they
  * check which folder a prompt runs in.
+ *
+ * **One control, on a phone exactly as on a desktop.** This chip used to change shape on a
+ * phone: given the app's projects, its tip turned into the sidebar's whole project list —
+ * a screen-tall column of folders the tap did not ask for, opened by the label that reads
+ * `p` in a 390px row (the row cuts it, and the tip is where its name is finished). The
+ * report was "I click the branch and a menu pops out": the chip beside the branch is the
+ * one the row squeezes to one letter, and its popup is a list of folders that reads as
+ * branches. A phone now gets the control a desktop gets — the same tap, the same `Path`
+ * tip, the same size — and switches projects where projects are switched: the sidebar the
+ * header's own first button opens. Space decides how much of a label shows; it never
+ * decides which control is there, and neither does the device.
  */
 export function TopbarProjectChip({
   name,
   path,
   isWorktree = false,
-  projects,
-  currentPath,
-  onSelectProject,
 }: {
   name: string;
   path: string;
   /** The folder the session works in is a linked worktree checkout. The glyph is asked of
    *  the folder alone: see the note above. */
   isWorktree?: boolean;
-  /** Every project the app knows, in the sidebar's order. Where they are given — a
-   *  phone, where the sidebar is a drawer and this is the only project list in reach —
-   *  the tip becomes the switcher: the same rows as the sidebar's, and tapping one opens
-   *  a session in that project. */
-  projects?: { name: string; path: string }[];
-  /** The project this session works in, marked in the list. */
-  currentPath?: string;
-  onSelectProject?: (projectRoot: string) => void;
 }) {
   const { t } = useI18n();
-  const { tipId, pop, pos, tipRef, triggerProps, close } = useTopbarTip<HTMLButtonElement>();
-  const list = projects && onSelectProject && projects.length > 0 ? projects : null;
+  const { tipId, pop, pos, tipRef, triggerProps } = useTopbarTip<HTMLButtonElement>();
   return (
     <small className="app-topbar-project app-topbar-project--chip">
-      {/* The chip names the folder it stands for, in both shapes: the tip that shows
-          the path, and the tip that lists the projects, are both about that folder. */}
+      {/* A control, not a label: the name is short, the path it stands for is longer than
+          a phone, and nothing else in the header says where the session works. */}
       <button
         {...triggerProps}
         className="app-topbar-project-hit"
@@ -66,31 +65,9 @@ export function TopbarProjectChip({
         <span>{name}</span>
       </button>
       {pop.mounted && path ? (
-        list ? (
-          <TopbarTip tipId={tipId} pos={pos} tipRef={tipRef} closing={pop.closing}>
-            <span className="app-topbar-project-list">
-              <span className="app-topbar-tip-label">{t("chat.projectListTitle")}</span>
-              {list.map((project) => (
-                <button
-                  key={project.path}
-                  type="button"
-                  className={`app-topbar-project-row${project.path === currentPath ? " is-current" : ""}`}
-                  onClick={() => {
-                    onSelectProject?.(project.path);
-                    close();
-                  }}
-                >
-                  <ProjectFolderIcon size={13} />
-                  <span className="app-topbar-project-row-name">{project.name}</span>
-                </button>
-              ))}
-            </span>
-          </TopbarTip>
-        ) : (
-          <TopbarTip tipId={tipId} pos={pos} tipRef={tipRef} closing={pop.closing}>
-            <TopbarTipRow label={t("chat.projectTipPathLabel")} value={path} />
-          </TopbarTip>
-        )
+        <TopbarTip tipId={tipId} pos={pos} tipRef={tipRef} closing={pop.closing}>
+          <TopbarTipRow label={t("chat.projectTipPathLabel")} value={path} />
+        </TopbarTip>
       ) : null}
     </small>
   );

@@ -604,11 +604,30 @@ Each one undid a real regression; the linked note has the reasoning.
   (the row stays on one line inside the 48px bar, the title cap and the action padding
   tighten, the labels ellipsize). Narrow changes the space and never which controls are
   there: the branch, the project chip and every action stay in the header with the same
-  click and the same tip, and the phone's project list is `isMobile` alone — a desktop
-  header squeezed by the panel that swapped the chip for a project list was the complaint.
+  click and the same tip. **The header has no project list on any device** — the phone's
+  project chip used to open the sidebar's whole list (measured: 22 folders, taller than the
+  screen) under a label the row had cut to one letter, and a tap beside the branch name
+  produced a screen-covering menu; projects are switched in the sidebar and in the Git
+  panel's repository switcher, and the header's chips are the `Path`/`Branch` tips on a phone
+  exactly as on a desktop. The row's labels give way in order — the **branch** absorbs the
+  shrink first (`.app-topbar-branch--chip { flex-shrink: 4 }`, shrink weighting never
+  intrinsic size, so the row cannot overflow) and the project keeps its name; a label cut to
+  one letter is what made the two chips unreadable next to each other. Pinned by
+  `components/git/panel-reports-2.test.mjs` and `components/AppShell.worktree-project.test.mjs`.
   The window is not the header: an open right panel leaves a 1500px window with a ~500px
   header, and the chips that cannot shrink (clock, subagent counts, tasks, context ring)
   spilled past the title column and clipped the actions.
+- A header **tip** sits at a fixed spot under the label it explains, so its entrance rises and
+  fades and never scales: `.app-topbar-tip` has its own `app-topbar-tip-in` / `-out` keyframes
+  (a `translateY`, `--tip-origin-x`, `--tip-shift`) and must not adopt the shared `app-pop-in`,
+  which scales from `top center` — the tip's own edges swept outward as it grew and the context
+  panel, the row's last control on a phone, "pops out and then moves left slightly". Placement
+  is asked of the tip's **layout box** (`offsetWidth`/`offsetHeight` in `components/TopbarTip.tsx`),
+  never of `getBoundingClientRect()`: a rect taken mid-animation is a narrower box than the tip
+  is, so the viewport clamp is computed from the wrong width and the panel slides when the
+  animation finishes. The placement follows the tip on a `ResizeObserver` (its `Window` row can
+  arrive after the open) and the anchored edge — `origin: "left" | "right"` — is what a width
+  change keeps in place. Pinned by `components/git/panel-reports-2.test.mjs`.
 
 - **The Monaco parking lot bounds its documents *and* its parked words.** `MAX_INACTIVE_MODELS = 24`
   bounds live models; `MAX_PARKED_BYTES = 8 MB` bounds the text kept for the documents whose

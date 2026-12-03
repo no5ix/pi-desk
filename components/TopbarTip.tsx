@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -17,6 +18,21 @@ export const TIP_GAP = 6;
 export const TIP_MARGIN = 8;
 /** A tip wider than this is clamped; long names and paths wrap instead of cutting. */
 export const TIP_MAX_WIDTH = 420;
+/** The width assumed before the tip has been laid out, so the first placement is a
+ *  viewport-safe guess and never a jump. */
+const TIP_FALLBACK_WIDTH = 240;
+
+/** The edge of the tip that belongs to the control it explains: the edge the entrance grows
+ *  from, and the edge a width change keeps where it is. */
+export type TopbarTipOrigin = "left" | "right";
+
+export interface TopbarTipPosition {
+  top: number;
+  left: number;
+  origin: TopbarTipOrigin;
+  /** Placed above its control, because the window ran out under it. */
+  above: boolean;
+}
 
 /**
  * The conversation header's tips, shared by the branch chip and the project chip.
@@ -30,6 +46,15 @@ export const TIP_MAX_WIDTH = 420;
  * Its value never ellipsizes: the surface is `min(70vw, 420px)` and the text wraps, so
  * a long branch name and a long path read complete on a 390px phone too. The tip exists
  * to carry what the row could not fit — cutting it in the tip defeats the point.
+ *
+ * Placement is asked of the tip's **layout** box (`offsetWidth`/`offsetHeight`), never of
+ * `getBoundingClientRect()`: the tip grows into view, and a rect taken mid-animation is a
+ * narrower box than the tip is, so the viewport clamp was computed from the wrong width and
+ * the panel slid sideways as the animation finished — the context tip, last control on a
+ * phone's row, "pops out and then moves left slightly". The layout box is transform-free, so
+ * the first placement is the final one, and the placement follows the tip whenever its
+ * content reflows (the context tip's second row appears when the window is known) without
+ * moving the edge the tip is anchored to.
  */
 export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
   const anchorRef = useRef<T>(null);
@@ -40,7 +65,7 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
   // A phone has no hover: the tap is what opens the tip, and it stays until the user
   // taps it again, taps away, or presses Escape.
   const [pinned, setPinned] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const [pos, setPos] = useState<TopbarTipPosition | null>(null);
   const open = pinned || hovered || focused;
   // The tip is mounted on hover, focus or a tap and unmounted when all three let go. Held
   // for the shared exit animation (hooks/usePopTransition.ts), it fades the way it came in
@@ -51,8 +76,9 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
     const anchor = anchorRef.current;
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
-    const width = tipRef.current?.getBoundingClientRect().width ?? 240;
-    const height = tipRef.current?.getBoundingClientRect().height ?? 0;
+    // The layout box, not the animated rect: see the note above.
+    const width = tipRef.current?.offsetWidth ?? TIP_FALLBACK_WIDTH;
+    const height = tipRef.current?.offsetHeight ?? 0;
     const left = Math.min(
       Math.max(TIP_MARGIN, rect.left),
       Math.max(TIP_MARGIN, window.innerWidth - width - TIP_MARGIN),
@@ -62,7 +88,19 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
     // tip is wanted most. Above is the same tip, placed the other way.
     const fitsBelow = rect.bottom + TIP_GAP + height <= window.innerHeight - TIP_MARGIN;
     const top = fitsBelow ? rect.bottom + TIP_GAP : Math.max(TIP_MARGIN, rect.top - TIP_GAP - height);
-    setPos({ top, left });
+    // Clamped off the right edge, the tip's right side is the side under the control, so
+    // that is the side its entrance grows from and the side a later width change keeps in
+    // place. Under the control (not clamped), the left side is.
+    const origin: TopbarTipOrigin = left < rect.left - 0.5 ? "right" : "left";
+    setPos((current) => (
+      current
+      && current.top === top
+      && current.left === left
+      && current.origin === origin
+      && current.above === !fitsBelow
+        ? current
+        : { top, left, origin, above: !fitsBelow }
+    ));
   }, []);
 
   useLayoutEffect(() => {
@@ -101,6 +139,20 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>() {
       window.removeEventListener("scroll", onReflow, true);
     };
   }, [open, place]);
+
+  // Follow the tip's own box. Its rows can appear after the open (the context tip's
+  // `Window` row arrives with the reading), and a tip whose placement was taken from the
+  // first frame's box then hangs out of the viewport with nothing re-asking. The placement
+  // is a pure function of the anchor and the layout box, so this re-place is a no-op for a
+  // tip that has not changed size — it is not the sideways slide the animation caused.
+  useLayoutEffect(() => {
+    if (!pop.mounted) return;
+    const tip = tipRef.current;
+    if (!tip || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => place());
+    observer.observe(tip);
+    return () => observer.disconnect();
+  }, [pop.mounted, place]);
 
   /** Spread onto the label's `<button>`. */
   const triggerProps = {
@@ -168,7 +220,7 @@ export function TopbarTip({
   children,
 }: {
   tipId: string;
-  pos: { top: number; left: number } | null;
+  pos: TopbarTipPosition | null;
   tipRef: RefObject<HTMLSpanElement | null>;
   /** The tip animates away: `is-closing` plays the shared exit (app/native-theme.css). */
   closing?: boolean;
@@ -185,7 +237,12 @@ export function TopbarTip({
         left: pos?.left ?? -9999,
         maxWidth: `min(70vw, ${TIP_MAX_WIDTH}px)`,
         visibility: pos ? "visible" : "hidden",
-      }}
+        // The tip's entrance: the edge it is anchored to, and the side it rises from. A
+        // fade and a 4px rise, never a scale — a tip that scales sweeps its own edges
+        // sideways and reads as a panel that will not sit still.
+        "--tip-origin-x": pos?.origin === "right" ? "100%" : "0%",
+        "--tip-shift": pos?.above ? "-4px" : "4px",
+      } as CSSProperties}
     >
       {children}
     </span>
