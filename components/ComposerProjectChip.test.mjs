@@ -27,10 +27,12 @@ test("the project list is capped to the measured space above the chip", () => {
   assert.match(source, /getUpwardMenuMaxHeight\(/, "the chip asks for the space above it");
   assert.match(source, /getVisibleTopBoundary\(/, "the space stops at the header, not at the window");
   const block = panelBlock();
-  assert.match(block, /min\(60vh, 420px, \$\{cap\}px\)/,
+  assert.match(block, /maxHeight: upwardMenuMaxHeightCss\(maxHeight\)/,
     "the list's own cap, and the measured space: the shorter one wins");
   assert.equal(block.includes('maxHeight: "min(60vh, 420px)"'), false,
     "the old cap alone was the whole height of a phone screen, header included");
+  assert.equal(/Math\.max\(\s*UPWARD_MENU_MIN_HEIGHT/.test(source), false,
+    "a floor on a max-height only weakens the cap: the panel grows behind the conversation header");
 });
 
 test("the cap is measured from the chip, so it cannot feed back into itself", () => {

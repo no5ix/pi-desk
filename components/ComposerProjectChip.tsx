@@ -23,6 +23,7 @@ import {
   composerPanelAnchoring,
   getUpwardMenuMaxHeight,
   getVisibleTopBoundary,
+  upwardMenuMaxHeightCss,
 } from "@/lib/composer-panel-placement";
 import { canUseNativeMenu, menuPointBelow, showNativeMenu } from "@/lib/desktop-menu";
 import { getProjectDisplayName } from "@/lib/project-display";
@@ -40,8 +41,6 @@ const PROJECT_MENU_MIN_WIDTH = 220;
 const PROJECT_MENU_MAX_WIDTH = 320;
 /** The composer menus' gap above their control. */
 const MENU_GROW_GAP = 6;
-/** Never a sliver: the composer menus keep this much list when the space is tight. */
-const UPWARD_MENU_MIN_HEIGHT = 120;
 /** The composer popovers' layer (`--z-dropdown`), under the chrome and the menus above it. */
 const COMPOSER_MENU_Z_INDEX = 100;
 
@@ -172,7 +171,6 @@ export function ComposerProjectChip({
         // A number for the width and a box that stops at the sidebar, like the composer's
         // other menus; a phone hangs the panel from the chip's left edge.
         const anchoring = composerPanelAnchoring(menuRef.current, PROJECT_MENU_WIDTH, { alignLeft: isMobile });
-        const cap = maxHeight === null ? null : Math.max(UPWARD_MENU_MIN_HEIGHT, maxHeight);
         return (
         <div
           ref={panelRef}
@@ -188,7 +186,7 @@ export function ComposerProjectChip({
             flexDirection: "column",
             // The list's own cap, and the measured space above the chip: the shorter of
             // the two, so the panel stops at the header instead of running behind it.
-            maxHeight: cap === null ? "min(60vh, 420px)" : `min(60vh, 420px, ${cap}px)`,
+            maxHeight: upwardMenuMaxHeightCss(maxHeight),
             // The panel grows up out of the chip it hangs from. React's CSSProperties has
             // no slot for a custom property, so it joins in as its own typed object.
             ...POP_ORIGIN_STYLE,
