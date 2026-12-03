@@ -1855,8 +1855,15 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // Stop covers the family's live runs, not only this session's turn: a background
   // subagent leaves the main session idle, and an idle composer answered an empty card
   // with a send arrow while a run was going. With a draft in the card the arrow keeps
-  // its meaning (queue into a run, send into an idle session).
-  const showStop = (isStreaming || Boolean(subagentsRunning) || backgroundTasksRunning > 0) && !canQueueStreamingMessage;
+  // its meaning (queue into a run, send into an idle session) — but only for a card that
+  // can queue. A card with no steer/follow-up handler has no queue to write into, so it
+  // never wears the queue arrow: the prompt row's composer ("Edit from here", which rewrites
+  // one prompt and never the end of the conversation) and a dock holding a shell command are
+  // exactly those cards, and the disc stays the Stop it already is, in the Stop's own words,
+  // instead of a send arrow that is disabled and labelled "Send after completion".
+  const canQueueIntoRun = Boolean(onSteer || onFollowUp);
+  const showStop = (isStreaming || Boolean(subagentsRunning) || backgroundTasksRunning > 0)
+    && !(canQueueStreamingMessage && canQueueIntoRun);
   // What the Stop is stopping, in its own words: a turn, a subagent run, or the conversation's
   // background tasks. The disc is one button; the name says which work it acts on.
   const stopLabel = backgroundTasksRunning > 0 && !isStreaming && !subagentsRunning

@@ -18,15 +18,20 @@ test("message actions stay reachable for keyboard and touch users", () => {
   assert.doesNotMatch(messageSource, /opacity: hovered/);
 });
 
-test("busy sessions disable in-session edits without hiding the action", () => {
+test("a running session keeps \"Edit from here\" available on every prompt", () => {
   const chatWindowSource = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
   assert.match(chatWindowSource, /onEditContent=\{handleEditContent\}/);
-  assert.match(chatWindowSource, /editDisabled=\{sessionBusy && !canEditThisRunningPrompt\}/,
-    "a busy session disables the edit, except on the newest prompt its run has not been answered on");
-  assert.match(chatWindowSource, /editDuringRun=\{canEditThisRunningPrompt\}/);
-  assert.match(messageSource, /disabled=\{editBlocked\}/);
-  assert.match(messageSource, /t\("i18n\.editFromHereBusyTitle"\)/);
-  assert.match(messageSource, /t\("i18n\.editFromHereRunningTitle"\)/);
+  assert.match(chatWindowSource, /editDuringRun=\{sessionBusy\}/,
+    "the tip is worded for a live run, on every row; the button is the same button");
+  assert.doesNotMatch(chatWindowSource, /editDisabled=/, "no row is offered a disabled edit");
+  assert.doesNotMatch(chatWindowSource, /canEditWaitingPrompt|canEditThisRunningPrompt/,
+    "no run phase and no row position gates the affordance any more");
+  assert.doesNotMatch(messageSource, /editBlocked|editFromHereBusyTitle/,
+    "the edit is never disabled by a running session, so its busy refusal is gone");
+  assert.match(messageSource, /onClick=\{\(\) => onEditContent!\(editTarget, entryId!\)\}\n\s*title=\{editTitle\}/,
+    "the button is enabled and carries its tip");
+  assert.match(messageSource, /t\("i18n\.editFromHereRunningTitle"\)/,
+    "during a run the tip names when the rewrite can land");
 });
 
 test("rename and delete failures surface an error instead of being swallowed", () => {

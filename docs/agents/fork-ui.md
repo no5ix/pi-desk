@@ -118,15 +118,14 @@ next "Edit from here" starts from the prompt, not from a rewrite that was abando
 card is never prefilled into, cleared by, or refused by the dock's box: `handleEditContent` only
 marks the entry as editing.
 
-**A prompt whose run is still waiting for the model is editable, and the click stops nothing.** The
+**"Edit from here" is available on every prompt, at every moment, and the click stops nothing.** The
 ask is exact: the prompt is sent, the status line reads "Waiting for model…", "Edit from here" is
-greyed out — the one moment a rewrite costs nothing — and clicking it must not end the run. The chat
-enables that single row: `canEditWaitingPrompt` in `components/ChatWindow.tsx` is a run in the
-`waiting_model` phase with no streamed content, no shell, no compaction, no branch summary, and
-`canEditThisRunningPrompt` adds `idx === lastUserIdx` — only the newest prompt, the one this run was
-asked with. An older row mid-run is a real branch inside a conversation the model is working on, and
-a run that has produced tokens, a tool, a shell or a summary keeps the visible-disabled row with the
-Esc hint, because rewriting it is a branch the reader should take on purpose.
+greyed out — the one moment a rewrite costs nothing — and it must be usable. The chat enables the
+button on **every** prompt and in **every** phase: waiting for the model, streaming, inside a shell
+command, during a compaction, the newest prompt and the oldest one. `editDuringRun={sessionBusy}` in
+`components/ChatWindow.tsx` only words the tip; there is no `editDisabled`, no `canEditWaitingPrompt`,
+no row position and no run phase that gates the affordance, and `i18n.editFromHereBusyTitle` ("press
+Esc to stop it first") is gone with the state that needed it.
 
 `handleEditContent` is a pure editing gesture: it marks the entry as editing and opens the row's
 composer prefilled with the prompt. No abort, no navigation, no request — Stop and Esc stay the
@@ -134,10 +133,13 @@ reader's own gesture, and the run answers while the rewrite is being typed. pi's
 refuses mid-run ("Wait for the current response to finish…"), so the timing shows at the send:
 `handleSend`'s running guard refuses and `restoreSubmission` puts the rewritten text back in the
 row's box, and the same words branch from the prompt the moment the run is idle. The row's card is
-the composer's running shape, so its round button is the session's Stop, and its tip names when the
-rewrite can land (`i18n.editFromHereRunningTitle`, in the fork's locale patch, never in the upstream
-message files). The `MessageView` memo comparator compares `editDisabled` and `editDuringRun`: leave
-them out and the row keeps the previous run's button, state and title.
+the composer's running shape, so its round button is the session's Stop **with a draft in it too**:
+a card with no steer/follow-up handler has no queue to write into, and `canQueueIntoRun` in
+`components/ChatInput.tsx` keeps such a card off the queue arrow — a rewrite-in-progress whose disc
+is a disabled send labelled "Send after completion" is a dead control with a lie on its tooltip.
+While the run lives the tip says when the rewrite can land (`i18n.editFromHereRunningTitle`, in the
+fork's locale patch, never in the upstream message files). The `MessageView` memo comparator compares
+`editDuringRun`: leave it out and the row keeps the previous run's title.
 
 **One box per news.** The dock's card owns what belongs to the conversation, not to one prompt:
 the outbox tray and its recall, a running turn's steer and follow-up, the side chat, the project
@@ -585,9 +587,9 @@ with an 8px gap. Menu and Delete-key entry points share this confirmation, inclu
 the optional chat-folder checkbox; Shift+click retains its existing bypass. Keep the
 dialog open while deleting, with local errors and retry, and restore row focus on cancel.
 
-Session rows render the "…" action menu when `(hovered || touchMode)` — `touchMode` is a post-mount `matchMedia("(hover: none)")` check, so hover styling is untouched on desktop and rename/delete stay reachable on touch. The composer's single circular action shows Stop while a run is active and the draft is empty; typing switches it to queued Send, including on narrow screens. A live subagent run counts as a run: a background run leaves the main session idle, and an empty card that offered a send arrow while the header read `↻1` sent the user into the Agents panel for the only Stop in the app — so `subagentsRunning` (the family's running set, `components/AppShell.tsx`) puts the square back, and `stopRuns` calls the session's abort for a live turn (its signal already ends the children it waits on) or the per-run `POST /api/subagents/[id] {action:"abort"}` when the session is idle. Escape follows the same order. Side chats are conversations the user drives, never runs to stop, so they stay out of the set. Escape remains available to stop while drafting. Rename/delete failures use the global shell notice shelf (`appNotify.error` with `sidebar.renameFailed` / `sidebar.deleteFailed`) instead of being swallowed.
+Session rows render the "…" action menu when `(hovered || touchMode)` — `touchMode` is a post-mount `matchMedia("(hover: none)")` check, so hover styling is untouched on desktop and rename/delete stay reachable on touch. The composer's single circular action shows Stop while a run is active and the draft is empty; typing switches it to queued Send, including on narrow screens — in a card that can queue: the prompt row's rewrite card has no steer/follow-up handler, so its disc stays the Stop (`canQueueIntoRun`). A live subagent run counts as a run: a background run leaves the main session idle, and an empty card that offered a send arrow while the header read `↻1` sent the user into the Agents panel for the only Stop in the app — so `subagentsRunning` (the family's running set, `components/AppShell.tsx`) puts the square back, and `stopRuns` calls the session's abort for a live turn (its signal already ends the children it waits on) or the per-run `POST /api/subagents/[id] {action:"abort"}` when the session is idle. Escape follows the same order. Side chats are conversations the user drives, never runs to stop, so they stay out of the set. Escape remains available to stop while drafting. Rename/delete failures use the global shell notice shelf (`appNotify.error` with `sidebar.renameFailed` / `sidebar.deleteFailed`) instead of being swallowed.
 Message-row copy/edit actions and a reply's footer chips (Copy, "Branch in new chat") use CSS hover/focus-within reveal instead of JS hover state, and are always visible under `(hover: none)`. They must remain pointer-enabled when focused so keyboard tabbing does not land on invisible controls. The footer's chips share the `.message-assistant-action` class (the Copy chip carries both it and `.message-copy-action`), so one reveal and one fill rule covers the row; the row wraps (`flex-wrap`) because Copy plus "Branch in new chat" plus the duration and the time is wider than a phone, and its labels are `.message-action-label` spans, dropped under 380px where the glyph and the title carry the action.
-While a session runs, in-session "Edit from here" stays visible but disabled with the Esc hint — the one exception is the newest prompt of a run still waiting for the model, whose row opens its rewrite while the run keeps going (see "A prompt whose run is still waiting for the model is editable, and the click stops nothing"); the newest reply's "Branch in new chat" stays available, because `fork_branch` copies the finished entries to an independent file and never touches the running session.
+A running session never disables in-session "Edit from here": every prompt opens its own rewrite while the run keeps going (see "\"Edit from here\" is available on every prompt, at every moment, and the click stops nothing"); the newest reply's "Branch in new chat" stays available, because `fork_branch` copies the finished entries to an independent file and never touches the running session.
 
 **One chip per turn, below the blocks that turn produced.** The rule the user set is the shape of the chat: `[thinking] / [tool call] / [message] / [report] / [any block, interrupted or aborted]` → **`Branch in new chat`** → `[next prompt]`. `components/ChatWindow.tsx` hands `onBranchInNewChat` to one row per turn — `options.branchRow`, set only on the row the turn ends on, the report. A turn that ends **without a report** — an aborted tool call, an interrupted reply, an `Error:` line — has all of its rows folded inside the Process details card, so nothing below carries a footer: the same component (`components/message-branch-action.tsx`) is drawn in a row of its own, `.chat-branch-tail`, pushed under the card and forking at `entryIds[finalAssistantIdx]` — the copy runs through the entry the turn stopped at, so a turn cut short is continuable exactly where it stopped. What is **not** allowed is a chip per step: the old gate let every step of a turn (folded in the card, and the running turn's unfolded tail) answer the same callback, and a long task became a column of identical buttons that all fork the same conversation. The gate keeps its other terms — during a shell command, and for a not-yet-saved chat with no file to copy, no row is handed the callback.
 
