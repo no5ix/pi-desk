@@ -4163,10 +4163,9 @@ export function getRetentionSummary(now: number = Date.now()): {
  *
  * This is not a process-memory ceiling and must not be described as one: RSS includes allocator
  * pages and native memory that no session release can hand back, so a policy keyed on RSS would
- * destroy work while the process was fine. The pressure axis is the heap, the candidates are the
- * same ones the byte cap uses (nothing running, nothing watching, nothing queued), the order is
- * oldest first, one sweep is bounded, and the recovery target is below the trigger so the same
- * session is not evicted and reloaded on the next beat.
+ * destroy work while the process was fine. The caller triggers on measured heapUsed; this function
+ * selects the oldest eligible idle wrappers by count, not by comparing session-file bytes to heap.
+ * It rechecks the liveness predicate immediately before shutdown, and each sweep is bounded.
  */
 export function releaseIdleSessionsUnderPressure(options: {
   /** Optional session-file budget; omit for heap pressure, which uses an eviction count instead. */
