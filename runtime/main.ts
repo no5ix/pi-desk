@@ -54,6 +54,7 @@ import {
   startInstallGuard,
 } from "../lib/runtime-install-stamp.mjs";
 import { RuntimeHost, type RuntimeCallError } from "./host.ts";
+import { startRemoteGateway } from "./gateway.ts";
 
 const require = createRequire(import.meta.url);
 const { version: APP_VERSION } = require("../package.json") as { version: string };
@@ -316,6 +317,7 @@ export async function main(): Promise<void> {
   );
 
   let stopping = false;
+  let closeGateway: (() => Promise<void>) | null = null;
   let releaseInstallGuard: () => void = () => undefined;
   const stop = async (reason: string, code: number, endpoint: "own" | "keep" = "own"): Promise<void> => {
     if (stopping) return;
@@ -327,6 +329,11 @@ export async function main(): Promise<void> {
       process.exit(code);
     }, 20_000);
     deadline.unref?.();
+    try {
+      await closeGateway?.();
+    } catch (error) {
+      log("gateway shutdown reported: " + (error instanceof Error ? error.message : String(error)));
+    }
     try {
       await host.shutdown(reason);
     } catch (error) {
@@ -350,6 +357,17 @@ export async function main(): Promise<void> {
   // The `/shutdown` method and the `runtime.shutdown` RPC both end the process through here, so
   // there is one stop path: record what is running, shut the sessions down, close the listener.
   host.onRequestStop(() => { void stop("runtime.shutdown request", 0); });
+
+  // The gateway belongs to the persistent runtime, not Next.js. It keeps the Tailscale
+  // entry point alive while Next is stopped to release memory.
+  if (process.env.PI_WEB_DISABLE_GATEWAY !== "1") {
+    try {
+      const gateway = await startRemoteGateway({ cwd, runtimeStatus: () => host.health(), log });
+      closeGateway = gateway.close;
+    } catch (error) {
+      log("remote gateway could not start: " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
 
   // The install guard: one `stat` of npm's install receipt on a clock, plus its bytes. It **never
   // ends this process.** The runtime is the user's daemon: it outlives a `next dev` restart, a

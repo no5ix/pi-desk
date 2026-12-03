@@ -5,7 +5,6 @@ import { startScheduler } from "@/lib/scheduled-tasks";
 import { restartRelayFromConfig } from "@/lib/relay/runtime";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
 import { startServerMemorySampler } from "@/lib/server-memory";
-import { startTailscaleServeAtStartup } from "@/lib/tailscale-serve";
 
 export function registerNodeInstrumentation(): void {
   // Meter the process from the start. The server holds a loaded session's whole
@@ -47,11 +46,7 @@ export function registerNodeInstrumentation(): void {
     });
   }
 
-  // Tailscale Serve for this port (Settings › Remote access). Unawaited: the
-  // CLI calls take seconds and register() must not delay Next's `Ready` line,
-  // which bin/browser-opener.js waits for. Off with PI_WEB_DISABLE_TAILSCALE_SERVE=1;
-  // macOS only. Prints `tailscale serve status` in green when it lands.
-  startTailscaleServeAtStartup();
+  // Tailscale Serve is owned by the persistent runtime gateway, not this disposable Next process.
 
   // In production Next 16 answers SIGINT/SIGTERM with server.close() and waits
   // for every connection to end, without a timeout. SSE streams only end when

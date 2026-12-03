@@ -18,6 +18,7 @@ import {
   createProjectCommandBashOperations,
   preferUserBashExtension,
 } from "./project-command-env";
+import { buildSupervisorPrompt, decideSupervision, lastAssistantText, supervisorEnabled, supervisorMaxAttempts } from "./agent-supervisor";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -4210,7 +4211,8 @@ export function releaseIdleSessionsUnderPressure(options: {
 const SUBAGENT_CONTROLLER = createSubagentController({
   getSession: (sessionId) => getRegistry().get(sessionId),
   registerSession: (inner, options) => {
-    const wrapper = new AgentSessionWrapper(inner, {
+    let wrapper: AgentSessionWrapper | null = null;
+    wrapper = new AgentSessionWrapper(inner, {
       ...(options?.exactSystemPrompt !== undefined
         ? { exactSystemPrompt: options.exactSystemPrompt }
         : {}),
@@ -5429,6 +5431,39 @@ export async function startRpcSession(
         void announceRunEnd({ sessionId: completedSessionId, sessionName, outcome, requestedAt, backgroundWorkStarted }).catch((error) => {
           console.error("[pi-web] failed to announce the finished run:", error instanceof Error ? error.message : error);
         });
+
+        // Same-session supervision is deliberately lightweight: no second AgentSession or
+        // model is loaded. The latest transcript is already owned by this runtime.
+        if (!supervisorEnabled() || subagentResources || chatOnly || isSideChat || backgroundWorkStarted) return;
+        let assistantText = "";
+        try {
+          assistantText = lastAssistantText(inner.sessionManager.getEntries() as unknown[]);
+        } catch (error) {
+          console.warn("[supervisor] could not inspect the latest session entry:", error instanceof Error ? error.message : error);
+        }
+        const decision = decideSupervision(completedSessionId, outcome.status, assistantText, supervisorMaxAttempts());
+        if (decision.kind === "continue") {
+          const activeWrapper = wrapper;
+          const timer = setTimeout(() => {
+            if (!activeWrapper || activeWrapper.isRunning() || activeWrapper.isAwaitingInput()) return;
+            void activeWrapper.send({
+              type: "prompt",
+              message: buildSupervisorPrompt(decision.attempt, supervisorMaxAttempts()),
+            }).catch((error: unknown) => {
+              console.error("[supervisor] continuation prompt failed:", error instanceof Error ? error.message : String(error));
+            });
+          }, 1_000);
+          timer.unref?.();
+          console.info("[supervisor] session " + completedSessionId + " will be checked (attempt "
+            + String(decision.attempt) + "/" + String(supervisorMaxAttempts()) + ").");
+        } else if (decision.kind === "complete") {
+          console.info("[supervisor] session " + completedSessionId + " reported verified completion.");
+        } else if (decision.kind === "blocked") {
+          console.info("[supervisor] session " + completedSessionId + " is blocked and needs attention.");
+        } else if (decision.kind === "exhausted") {
+          console.warn("[supervisor] session " + completedSessionId + " reached the recovery limit ("
+            + String(decision.attempts) + ").");
+        }
       },
       onAttentionNeeded: (waitingSessionId, prompt, requestId) => {
         const sessionName = getRpcSessionNotificationTitle(inner);
