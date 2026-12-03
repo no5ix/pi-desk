@@ -1197,9 +1197,32 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     if (loadingRef.current) {
       // The file's text has not arrived: `value` is the viewer's placeholder, not the
       // file. Monaco's model keeps what it has — usually nothing, because the model was
-      // made from the same placeholder — and the read's answer re-runs this effect.
+      // made from the same placeholder — and this effect is re-run when the read lands.
+      //
+      // The read's answer and the `loading` flag are two React passes, not one: a read
+      // that lands while the flag is still true is accounted for by this branch, which
+      // marks nothing (the placeholder is not a document the editor applied), so the
+      // pass that clears the flag has to re-run this effect — hence `loading` in the
+      // deps below. Without it, the read's bytes were never given to a model built from
+      // the placeholder, and the buffer the reader then typed into (and auto save then
+      // wrote) was the placeholder plus their keystrokes: the file's own text gone.
       return;
     }
+    // The keystroke's own shape, answered without touching the document.
+    //
+    // The parent is presenting bytes under the source this editor has already accounted
+    // for, and every answer the rule has for that shape writes nothing: the model already
+    // carries the text (`none`), the text is the editor's own report coming back (`echo`),
+    // the bytes are an older snapshot of it (`stale`). Reading the whole document to learn
+    // that is a full copy of the file on every keystroke, in the middle of typing, for a
+    // sentence that is already known — and the copy is the same one the change listener
+    // just made on the way out. `lib/editor/document-sync.test.mjs` pins the lemma: under
+    // an accounted-for source, no answer is a write.
+    //
+    // A source the editor has NOT accounted for — the file's bytes arriving after the
+    // placeholder, a reload, a watcher's change — still pays the full evaluation, because
+    // only the document's own text can tell those shapes apart.
+    if (contentSource != null && contentSource === appliedSourceRef.current) return;
     const current = model.getValue();
     const sync = documentValueSyncOf({
       value,
@@ -1228,7 +1251,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     model.applyEdits([{ range: model.getFullModelRange(), text: value }]);
     if (position) editor.setPosition(position);
     editor.setScrollTop(scrollTop);
-  }, [value, documentId, contentSource]);
+  }, [value, documentId, contentSource, loading]);
 
   // The syntax the document is shown in, applied to its model. The language is a
   // property of one document, and it changes when the reader picks one in the header's

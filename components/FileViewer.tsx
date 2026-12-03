@@ -30,7 +30,7 @@ import {
   type AutoSaveWriteResult,
 } from "@/lib/editor/auto-save";
 import { readEditorAutoSave, subscribeEditorAutoSave } from "@/lib/editor/auto-save-settings";
-import { stampIsNotOlderThan } from "@/lib/file-version-stamp";
+import { readOutcomeOf, type ReadReason } from "@/lib/editor/document-sync";
 import { SOURCE_HIGHLIGHT_MAX_LINES, sourceHighlightWindow } from "@/lib/source-highlight-window";
 import { perf } from "@/lib/perf-marks";
 import ReactMarkdown from "react-markdown";
@@ -1433,6 +1433,31 @@ function TextFileViewer({
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [externalChange, setExternalChange] = useState(false);
   /**
+   * A read of a document that is **already on screen** and failed, in the viewer's
+   * own words.
+   *
+   * The document's `error` state is for a document that never arrived: nothing is on
+   * screen, so the viewer's tree is replaced by the card that says so. That tree owns
+   * the Monaco surface — its textarea, its caret, its undo stack — so the card cannot
+   * stand in for a failure of a read of a document the reader is typing in: every key
+   * pressed while the card is up is typed into the page and is gone from the document,
+   * and auto save then writes the file without it. Auto save's confirmation read after
+   * a clean save is exactly that read, and its failure is exactly that failure, which
+   * is why the "typing quickly loses characters, only with auto save on" report was
+   * never in the keyboard path at all. A failure with bytes on screen is news in the
+   * row; the card is only ever the first paint.
+   */
+  const [readFailure, setReadFailure] = useState<string | null>(null);
+  /**
+   * Whether this document's bytes are on screen, read by the read's answer.
+   *
+   * The answer arrives long after the render that asked for it, and `fetchContent` is
+   * built once per document, so the decision "is this news about a document on screen,
+   * or about one not yet opened" is read from a ref — never from the closure, which
+   * holds the render where the document had no bytes at all.
+   */
+  const hasBytesRef = useRef(false);
+  /**
    * Settings › Editor › Auto save, for the one fact this component renders from it:
    * the row's Save button.
    *
@@ -1536,6 +1561,9 @@ function TextFileViewer({
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);
+  useEffect(() => {
+    hasBytesRef.current = data !== null;
+  }, [data]);
   useEffect(() => {
     onDirtyChangeRef.current?.(dirty);
   }, [dirty]);
@@ -1695,18 +1723,40 @@ function TextFileViewer({
   /**
    * Read the file.
    *
-   * `authoritative` says what this read is for: a deliberate read of the document (the
-   * first one, a reload, a watcher that reported a change to a clean buffer) is the
-   * disk's word and moves the save base. A confirmation read after a save is not: the
-   * server stats the file when it answers, and a save issued in the meantime has already
-   * moved the disk past that answer. Applying it set the base behind the disk, and the
-   * next save was refused as an outside modification — the report this whole path exists
-   * to kill. An answer older than the version already known is dropped here, bytes and
-   * base together, so a late letter cannot repaint the editor either.
+   * `reason` says **what this read is**, and everything else follows from it
+   * (`lib/editor/document-sync.ts` is the rule):
+   *
+   * - A deliberate read of the document (`open`, `reload`, `watcher`, `page`) is the disk's
+   *   word: its bytes go on screen and its stamp moves the save base, in both directions —
+   *   a `git checkout` that took the file backwards is the disk, and refusing it left the
+   *   editor showing bytes the disk no longer held.
+   * - The read a **completed save** asks for is not a request for the disk: the app wrote
+   *   that disk a second ago. Its stamp moves the base only when the write's answer left
+   *   the machine nothing (`diskIsUnversioned`); it is dropped whole when the disk has
+   *   already moved past it (that is the false "changed on disk" this path exists to kill);
+   *   and it never writes the editor's bytes while the reader is typing.
+   *
+   * A failure of any of them is news about the read, not about the document: with bytes on
+   * screen it is said in the header's row, never by the card that takes the editor away.
    */
-  const fetchContent = useCallback((targetPath: string, options: { offset?: number; authoritative?: boolean } = {}) => {
+  const fetchContent = useCallback((targetPath: string, options: {
+    offset?: number;
+    reason?: ReadReason;
+    /** The write's answer carried no version, so this read is the only word on the disk. */
+    diskIsUnversioned?: boolean;
+  } = {}) => {
     const offset = options.offset ?? 0;
+    const reason: ReadReason = options.reason ?? "open";
+    const diskIsUnversioned = options.diskIsUnversioned === true;
+    /** Whether this read may move the machine's base: the disk's word may, a save's own
+     *  confirmation may not, and an unversioned disk makes the confirmation the only word. */
+    const baseIsAuthoritative = reason !== "save-confirmation" || diskIsUnversioned;
     const requestId = ++contentRequestRef.current;
+    /** A read that failed, said where the reader can see it and act on it. */
+    const fail = (message: string) => {
+      if (hasBytesRef.current) setReadFailure(message);
+      else setError(message);
+    };
     // The half of "opening a file" that is the app's own read: the bytes, not the
     // editor. `editor.monaco.load` and `editor.create` in `CodeEditor.tsx` are the
     // other halves, and `__piPerf.summary()` puts the three side by side.
@@ -1717,21 +1767,51 @@ function TextFileViewer({
         done({ bytes: d.size ?? d.content?.length ?? 0, ok: !d.error });
         if (requestId !== contentRequestRef.current) return null;
         if (d.error) {
-          setError(d.error);
+          fail(d.error);
           return null;
         }
         const stamp = baseFromStamp({ version: d.version, mtime: d.mtime, mtimeMs: d.mtimeMs });
-        const authoritative = options.authoritative === true;
-        if (!authoritative && stamp && !stampIsNotOlderThan(stamp, autoSaveRef.current?.base() ?? null)) {
+        const outcome = readOutcomeOf({
+          reason,
+          diskIsUnversioned,
+          bufferIsTheReader: draftRef.current !== null,
+          stamp,
+          base: autoSaveRef.current?.base() ?? null,
+        });
+        if (outcome === "drop") {
           // Older than the bytes on screen: the answer of a read the disk left behind.
           // Only a read that is not the disk's word is dropped — a reload, a watcher's
           // change, and the first read of a file are taken as they arrive, even when the
           // file went **backwards** (a `git checkout` of an older commit, a restore from
           // a backup). Dropping those left the editor showing bytes the disk no longer
           // held, which is the same bug wearing the opposite sign.
+          //
+          // The row's sentence about a read that failed goes with it: the read answered.
+          setReadFailure(null);
           return null;
         }
+        if (outcome === "base") {
+          /**
+           * The confirmation read of a file whose buffer has moved past the bytes it now
+           * holds — the read that lands **in the middle of typing**. Its stamp is the
+           * save machine's business and goes to it (the machine keeps the newest version
+           * it knows and refuses a base older than that); its **bytes** are not news for
+           * the buffer at all. Taking them is what put an older snapshot of the document
+           * in front of the editor wearing a fresh `contentSource` name, and cost a
+           * whole-document `getValue()`, a viewer re-render and a rule the editor has to
+           * refuse every time. `lib/editor/document-sync.ts` is the decision.
+           *
+           * A deliberate read of the document (an open, a Reload, a watcher's change) is
+           * never gated here: the watcher's own rule already refuses to re-read a buffer
+           * with the reader's words in it, and a Reload is the reader asking for the disk.
+           */
+          setReadFailure(null);
+          applyBase(stamp, { authoritative: baseIsAuthoritative });
+          return d;
+        }
         setError(null);
+        setReadFailure(null);
+        hasBytesRef.current = true;
         setData((current) => offset && current
           ? { ...d, content: current.content + d.content }
           : d);
@@ -1741,14 +1821,17 @@ function TextFileViewer({
         // nobody touched), and a continuation read that answers with the stamp of the
         // page it extends.
         setContentSourceSeq((source) => source + 1);
-        applyBase(stamp, { authoritative });
+        applyBase(stamp, { authoritative: baseIsAuthoritative });
         setExternalChange((current) => (draftRef.current === null ? false : current));
         return d;
       })
       .catch((e) => {
         done({ ok: false });
         if (requestId !== contentRequestRef.current) return null;
-        setError(String(e));
+        // The transport failing (a dev server that restarted, a connection pool the
+        // page's long-lived streams already hold, an aborted request) says the same
+        // thing the route's own error says: this read did not answer.
+        fail(String(e));
         return null;
       });
   }, [sourceSessionId, applyBase]);
@@ -1819,7 +1902,10 @@ function TextFileViewer({
       // file was written through its handle, the bytes the write put there *are* the
       // document, and a read of the empty path answers with an error and paints it over
       // the words the reader just saved.
-      if (filePath) void fetchContent(filePath, { authoritative: !settledBase?.version });
+      if (filePath) void fetchContent(filePath, {
+        reason: "save-confirmation",
+        diskIsUnversioned: !settledBase?.version,
+      });
     },
     onStaleSave: () => {
       // The disk has the text that was written; the buffer is newer. The machine
@@ -1885,7 +1971,7 @@ function TextFileViewer({
     setDraftAndDirty(null);
     setExternalChange(false);
     setSaveState("clean");
-    void fetchContent(filePath, { authoritative: true });
+    void fetchContent(filePath, { reason: "reload" });
   }, [filePath, fetchContent, setDraftAndDirty]);
 
   /**
@@ -2135,6 +2221,7 @@ function TextFileViewer({
     let active = true;
     setLoading(true);
     setError(null);
+    setReadFailure(null);
     setData(null);
     setGitDiff(null);
     setGitDiffResolved(false);
@@ -2144,7 +2231,7 @@ function TextFileViewer({
     setPreferGitDiff(false);
     setWatching(false);
 
-    fetchContent(filePath, { authoritative: true }).finally(() => {
+    fetchContent(filePath, { reason: "open" }).finally(() => {
       if (active) setLoading(false);
     });
 
@@ -2156,7 +2243,7 @@ function TextFileViewer({
   const synchronize = () => {
     // The watcher reported a disk the editor has not seen, for a buffer with nothing of
     // ours in it: this read is the disk's word, and it moves the base.
-    void fetchContent(filePath, { authoritative: true });
+    void fetchContent(filePath, { reason: "watcher" });
     void fetchGitDiff(filePath);
     if (diffSessionId) void fetchSessionDiff(filePath, diffSessionId);
   };
@@ -2549,7 +2636,7 @@ function TextFileViewer({
     if (data.truncated && revealLine > data.content.split("\n").length) {
       if (revealChunkRef.current === request) return;
       revealChunkRef.current = request;
-      void fetchContent(filePath, { offset: data.nextOffset, authoritative: true });
+      void fetchContent(filePath, { offset: data.nextOffset, reason: "page" });
       return;
     }
     const line = revealLine;
@@ -2785,7 +2872,63 @@ function TextFileViewer({
   }, [t]);
   const markdownMenuShown = isMarkdown && canEdit && effectiveDisplayMode === "edit";
 
-  if (loading || (requestedInitialDisplayMode === "diff" && diffLoading && !data)) {
+  /**
+   * The header row's two status shapes, named once.
+   *
+   * `saveNews` is the row with a decision in it — a file that moved on disk, a write the
+   * server refused — and it is the one the reader has to act on, so it owns the row when
+   * it has something to say. `bufferNews` is the row that carries the buffer's own
+   * controls (the scratch buffer's Save As, the Save chip's row when auto save is off).
+   * A read that failed joins whichever of the two is on the row, and takes the row only
+   * when neither has anything more urgent to say.
+   */
+  const saveNews = effectiveDisplayMode === "edit"
+    && (externalChange || saveState === "conflict" || saveState === "error");
+  const bufferNews = effectiveDisplayMode === "edit" && (untitled || !autoSaveOn);
+
+  /**
+   * The row's sentence about a read of this document that failed, and the one gesture
+   * that answers it.
+   *
+   * Rendered inside the row's status span, in every shape that span takes (the Save
+   * chip's row, the conflict row, the row of a file with nothing else to say), so the
+   * sentence is said whichever controls are on the row. It is never a card: a card
+   * replaces the tree, and the tree is the surface the reader is typing into.
+   */
+  const readFailureNotice = readFailure === null ? null : (
+    <>
+      <span className="file-editor-status-text">
+        {t("files.editorReadFailed", { message: readFailure })}
+      </span>
+      <button
+        type="button"
+        className="file-viewer-mode-button"
+        // The read, asked for again. Not the conflict row's Reload: that one hands the
+        // buffer to the disk, and this failure says nothing about the reader's words.
+        onClick={() => void fetchContent(filePath, { reason: "reload" })}
+      >
+        {t("files.editorReload")}
+      </button>
+    </>
+  );
+
+  /**
+   * The two cards below replace the viewer's whole tree — and that tree owns the
+   * Monaco surface the reader types in: its textarea, its caret, its undo stack. They
+   * are therefore for a document with **nothing on screen yet**.
+   *
+   * Once the bytes are showing, the tree is the document's home, and a card put in its
+   * place is a typing surface taken away: every key pressed while the card is up is
+   * typed into the page, never into the model, and auto save then writes the file
+   * without those characters. That is the mechanism behind "typing quickly loses
+   * characters, and only with auto save on": auto save's confirmation read is the read
+   * in the middle of typing, and its failure — the route's 500, a dev server that
+   * restarted, a connection pool the page's long-lived streams already hold — used to
+   * be the document's `error`, and the card. The first paint keeps its cards; a
+   * failure after that is said in the header's row, where the bytes and the caret stay.
+   */
+  const firstPaint = !data && !isDeletedDiff;
+  if ((loading && firstPaint) || (requestedInitialDisplayMode === "diff" && diffLoading && !data)) {
     return (
       <div className="file-viewer-loading">
         {t("i18n.loading")}
@@ -2793,7 +2936,7 @@ function TextFileViewer({
     );
   }
 
-  if (error && !isDeletedDiff) {
+  if (error && firstPaint) {
     return (
       <div className="file-viewer-loading is-error">
         {describeFileError(error, t)}
@@ -2801,7 +2944,7 @@ function TextFileViewer({
     );
   }
 
-  if (!data && !isDeletedDiff) return null;
+  if (firstPaint) return null;
 
   const content = viewerContent;
   /**
@@ -2920,8 +3063,8 @@ function TextFileViewer({
               queued undid typing the reader had not looked at yet. The tab's dot is
               the unsaved mark. What stays in reach is the decision that has no safe
               default: a file that changed under us. */}
-          {effectiveDisplayMode === "edit" && (untitled || !autoSaveOn) ? (
-            <span className="file-editor-status" role="status" aria-live="polite">
+          {bufferNews || (readFailure !== null && !saveNews) ? (
+            <span className={`file-editor-status${readFailure !== null ? " is-error" : ""}`} role="status" aria-live="polite">
               {/* The buffer's own words — "Saving…", "Saved" — are gone from the row. It
                   saves itself, so the sentence reports a machine doing its job in a
                   place the reader watches for a problem; the tab's dot is the unsaved
@@ -2947,8 +3090,9 @@ function TextFileViewer({
                   {t(saveLabelKey ?? "files.saveAs")}
                 </button>
               ) : null}
+              {readFailureNotice}
             </span>
-          ) : effectiveDisplayMode === "edit" && (externalChange || saveState === "conflict" || saveState === "error") ? (
+          ) : saveNews ? (
             <span
               className={`file-editor-status${saveState === "conflict" || saveState === "error" ? " is-error" : ""}`}
               role="status"
@@ -2984,6 +3128,10 @@ function TextFileViewer({
                   </button>
                 </>
               ) : null}
+              {/* The read's failure is said on this row too: a file that moved on disk
+                  and a read that could not be made are two pieces of news, and the
+                  reader has to be able to act on both. */}
+              {readFailureNotice}
             </span>
           ) : null}
           {/* The diff's layout (Split / Unified) is not this row's news: it is the app's
@@ -3183,7 +3331,7 @@ function TextFileViewer({
             disabled={loadingMore}
             onClick={() => {
               setLoadingMore(true);
-              void fetchContent(filePath, { offset: data.nextOffset, authoritative: true }).finally(() => setLoadingMore(false));
+              void fetchContent(filePath, { offset: data.nextOffset, reason: "page" }).finally(() => setLoadingMore(false));
             }}
           >
             {loadingMore ? t("i18n.loading") : t("i18n.loadMore")}

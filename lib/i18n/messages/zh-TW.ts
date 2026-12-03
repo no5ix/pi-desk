@@ -803,6 +803,7 @@ export const zhTWLocale: LocalePlugin = {
     "files.editorOverwrite": "覆蓋儲存",
     "files.editorConflict": "檔案自開啟後在磁碟上被變更過，因此儲存被拒絕。",
     "files.editorSaveFailed": "儲存失敗：{message}",
+    "files.editorReadFailed": "讀取檔案失敗：{message}。畫面上的文字是你的，並未遺失。",
     "files.editorNoSaveTarget": "瀏覽器已不再持有所選檔案的控制代碼，這次儲存無處可寫。請透過「另存新檔」重新指定檔案。",
     "files.editorShortcutHint": "儲存（Cmd/Ctrl+S）",
     "files.editorCloseUnsaved": "這個檔案有未儲存的變更。仍要關閉這個分頁嗎？",
