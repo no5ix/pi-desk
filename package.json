@@ -42,6 +42,7 @@
     "runtime": "node bin/runtime.mjs start --mode dev",
     "runtime:dev": "node bin/runtime.mjs start --mode dev --foreground",
     "runtime:prod": "node bin/runtime.mjs start --mode prod --foreground",
+    "ns:stop": "node bin/runtime.mjs ns-stop",
     "runtime:status": "node bin/runtime.mjs status",
     "runtime:memory": "node bin/runtime.mjs memory",
     "runtime:stop": "node bin/runtime.mjs stop",
