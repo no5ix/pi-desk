@@ -730,10 +730,10 @@ async function main() {
     try {
       const result = await stopNextServer();
       process.stdout.write(result.stopped
-        ? "Next.js server: stopped; Pi runtime and gateway are still running.\\n"
-        : "Next.js server: already stopped; Pi runtime and gateway are still running.\\n");
+        ? "Next.js server: stopped; Pi runtime and gateway are still running.\n"
+        : "Next.js server: already stopped; Pi runtime and gateway are still running.\n");
     } catch (error) {
-      process.stderr.write("Next.js server: " + (error instanceof Error ? error.message : String(error)) + "\\n");
+      process.stderr.write("Next.js server: " + (error instanceof Error ? error.message : String(error)) + "\n");
       process.exitCode = 1;
     }
     return;
