@@ -4,10 +4,18 @@ import test from "node:test";
 
 test("offers compact quoting controls and sends questions to a side chat", async () => {
   const chatSource = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+  const toolbarSource = await readFile(new URL("../hooks/useSelectionToolbar.ts", import.meta.url), "utf8");
   const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 
   assert.match(chatSource, /onPointerUp=\{captureQuotedSelection\}/);
-  assert.match(chatSource, /closest<HTMLElement>\("\[data-message-role=/);
+  // The strip is wired through the hook that owns the phone's gestures, so the
+  // capture cannot be quietly re-inlined beside the transcript.
+  assert.match(chatSource, /useSelectionToolbar\(\{/);
+  assert.match(toolbarSource, /captureFromPointerUp/);
+  // The selection's assistant entry is read where the capture lives, and the
+  // capture moved to the hook with the rest of the gesture rules. The marker
+  // follows the behaviour; deleting the check is the wrong repair.
+  assert.match(toolbarSource, /closest<HTMLElement>\("\[data-message-role=/);
   // Quote (C3): a plain Markdown quote at the composer caret, in a paragraph of its own.
   assert.match(chatSource, /chatInputRef\?\.current\?\.insertQuote\(buildQuotedSelection\(quotedSelection\.text\)\)/);
   // "Ask in side chat" (C1) replaced "Ask in new chat": a side chat named after the selection.

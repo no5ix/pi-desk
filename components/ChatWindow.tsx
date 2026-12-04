@@ -64,6 +64,7 @@ import {
 import { sessionVisibleCounts } from "@/lib/scroll-memory";
 import { isImeComposing } from "@/lib/ime";
 import { useChatAccess } from "@/hooks/useChatAccess";
+import { useSelectionToolbar } from "@/hooks/useSelectionToolbar";
 import { ChatShellPrompt } from "./ChatShellPrompt";
 import { lastTurnHitChatShellBlock, lastTurnNamesUnavailableTool } from "@/lib/chat-shell-block";
 import { SideChatIcon } from "./SideChatIcon";
@@ -166,15 +167,6 @@ interface Props {
 // the overlay keeps the name with zero width so the toast column spans full width.
 const CHAT_MINIMAP_WIDTH = 0;
 const CHAT_COLUMN_PADDING = 16;
-// The selected-text toolbar's own clock, last resort only. iOS Safari can swallow
-// the tap that closes its own selection callout (the page gets no pointer event at
-// all), so a strip that only waits for an outside gesture can sit on the screen
-// for the rest of the session. This is the bound, cancelled while the small
-// composer is open, where the reader is typing a question.
-const QUOTE_TOOLBAR_AUTOHIDE_MS = 8000;
-// How long the gesture that dismissed the toolbar is ignored by the capture, so
-// the release of that same tap cannot reopen it on the selection it just cleared.
-const QUOTE_RECAPTURE_SUPPRESS_MS = 400;
 
 function hasFinalAssistantAnswer(message: AgentMessage): boolean {
   if (message.role !== "assistant") return false;
@@ -521,25 +513,38 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // The desktop window stays hidden until the conversation it opens on is
   // loaded (or its load failed and the error is what the user will see).
   useReportDesktopReady(!loading, "chat");
-  const [quotedSelection, setQuotedSelection] = useState<{
-    text: string;
-    top: number;
-    left: number;
-    sourceEntryId?: string;
-  } | null>(null);
   const [quoteInputOpen, setQuoteInputOpen] = useState(false);
   const [quoteSubmitting, setQuoteSubmitting] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const quotePopoverRef = useRef<HTMLDivElement | null>(null);
-  // `quoteInputOpen` for listeners that must know it inside the same gesture:
-  // "Ask in side chat" clears the page selection in its own click handler, and
-  // the state has not landed when the resulting `selectionchange` fires.
-  const quoteInputOpenRef = useRef(false);
-  // The moment a dismissal cleared the page's selection. iOS Safari keeps a
-  // selection alive under a tap, and that tap's own `pointerup` lands on the
-  // transcript: without this, the strip closes and reopens in the same gesture,
-  // which is the report that clicking elsewhere does nothing.
-  const quoteDismissedAtRef = useRef(0);
+  const messageContentRef = useRef<HTMLDivElement | null>(null);
+  // Every close, from any cause, resets the strip's own panels. The hook owns the
+  // captured selection and the page's selection; the small composer and the error
+  // line are ChatWindow's.
+  const resetQuotePanels = useCallback(() => {
+    setQuoteInputOpen(false);
+    setQuoteError(null);
+  }, []);
+  // The strip's capture and every dismissal live in one place, with the phone's
+  // gestures pinned beside them: a strip that outlived a tap, a strip that
+  // reopened on the tap's own `pointerup`, and a strip that wiped the reader's
+  // drag-select are all three the same control seen from three sides.
+  const {
+    selection: quotedSelection,
+    captureFromPointerUp: captureQuotedSelection,
+    close: closeQuotedSelection,
+    setInputOpen: setQuoteToolbarInputOpen,
+    setSubmitting: setQuoteToolbarSubmitting,
+  } = useSelectionToolbar({
+    enabled: quoteSelectionEnabled,
+    rootRef: messageContentRef,
+    toolbarRef: quotePopoverRef,
+    onClose: resetQuotePanels,
+  });
+  const setQuoteSubmittingRun = useCallback((submitting: boolean) => {
+    setQuoteSubmitting(submitting);
+    setQuoteToolbarSubmitting(submitting);
+  }, [setQuoteToolbarSubmitting]);
   // The composer's corner. A long prompt is written in a tall editor, not in a
   // two-hundred-pixel box that scrolls, and on a phone the corner is the only way to
   // reach it. Remembered per device: it is a way of writing, not a per-session fact.
@@ -550,67 +555,22 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }, []);
 
   const quoteChatInputRef = useRef<ChatInputHandle | null>(null);
-  const closeQuotedSelection = useCallback(() => {
-    quoteInputOpenRef.current = false;
-    setQuotedSelection(null);
-    setQuoteInputOpen(false);
-    setQuoteError(null);
-  }, []);
-
-  // Dismissal from a gesture that was not the toolbar's. Clearing the page's
-  // selection is part of it, not a tidy-up: on a phone the highlight and the
-  // native callout are what the reader sees, and an outside tap that left them
-  // behind left the strip looking like it refused to close.
-  // "Quote" never calls this: it must not `removeAllRanges()`, because inserting
-  // the quote focuses the composer, which already collapses the page selection,
-  // and clearing afterwards also clears the composer's selection and drops its
-  // caret to offset 0 (upstream #1319).
-  const dismissQuotedSelection = useCallback((clearPageSelection: boolean) => {
-    closeQuotedSelection();
-    if (!clearPageSelection) return;
-    quoteDismissedAtRef.current = Date.now();
-    window.getSelection()?.removeAllRanges();
-  }, [closeQuotedSelection]);
 
   useEffect(() => {
     if (!quoteSelectionEnabled) closeQuotedSelection();
   }, [quoteSelectionEnabled, closeQuotedSelection]);
 
-  const captureQuotedSelection = useCallback(() => {
-    if (!quoteSelectionEnabled || quoteInputOpen) return;
-    if (Date.now() - quoteDismissedAtRef.current < QUOTE_RECAPTURE_SUPPRESS_MS) return;
-    const selection = window.getSelection();
-    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-    const root = messageContentRef.current;
-    if (!selection || selection.isCollapsed || !range || !root || !root.contains(range.commonAncestorContainer)) {
-      setQuotedSelection(null);
-      return;
-    }
-    const text = selection.toString().trim();
-    if (!text) {
-      setQuotedSelection(null);
-      return;
-    }
-    const rect = range.getBoundingClientRect();
-    const ancestor = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
-      ? range.commonAncestorContainer as Element
-      : range.commonAncestorContainer.parentElement;
-    const start = range.startContainer.nodeType === Node.ELEMENT_NODE
-      ? range.startContainer as Element
-      : range.startContainer.parentElement;
-    const end = range.endContainer.nodeType === Node.ELEMENT_NODE
-      ? range.endContainer as Element
-      : range.endContainer.parentElement;
-    const sourceEntryId = [ancestor, start, end]
-      .map((element) => element?.closest<HTMLElement>("[data-message-role=\"assistant\"]")?.dataset.entryId)
-      .find((entryId): entryId is string => Boolean(entryId));
-    setQuotedSelection({
-      text,
-      top: Math.min(window.innerHeight - 44, rect.bottom + 8),
-      left: Math.max(64, Math.min(window.innerWidth - 64, rect.left + rect.width / 2)),
-      sourceEntryId,
-    });
-  }, [quoteSelectionEnabled, quoteInputOpen]);
+  // "Ask in side chat" opens the strip's small composer with the quote in it.
+  // The toolbar's own ref is written first, in the same gesture, because the
+  // click clears the page selection and the `selectionchange` that follows must
+  // not read as the strip's reason for existing having gone away. The quote text
+  // itself lands in the composer from the effect below, once it is mounted.
+  const openQuoteInput = useCallback(() => {
+    setQuoteToolbarInputOpen(true);
+    setQuoteInputOpen(true);
+    setQuoteError(null);
+    window.getSelection()?.removeAllRanges();
+  }, [setQuoteToolbarInputOpen]);
 
   useEffect(() => {
     if (!quoteInputOpen || !quotedSelection) return;
@@ -642,62 +602,6 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     };
   }, [quotedSelection, quoteInputOpen, quoteError]);
 
-  // The strip lives while the page has a selection to quote, so every way that
-  // selection ends ends it, and it never outlives a gesture not meant for it.
-  // `pointerdown` alone is not enough on iOS Safari: the tap that closes its
-  // native selection callout is taken by the selection gesture, and it leaves the
-  // page's selection in place, so the tap's own `pointerup` re-captured the same
-  // text and the strip reopened in the same gesture. An outside tap therefore
-  // clears the selection and stamps the gesture; a transcript scroll closes the
-  // strip too (a flick is the one gesture WebKit never swallows, and a strip fixed
-  // to the viewport is stale once its text moved); `selectionchange` answers the
-  // selection collapsing on its own; the auto-hide bounds the worst case.
-  // Pointer listeners are capture-phase, so a control that stops propagation
-  // cannot swallow a dismissal.
-  useEffect(() => {
-    if (!quotedSelection) return;
-    const pageSelectionGone = () => {
-      const selection = window.getSelection();
-      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-      const root = messageContentRef.current;
-      return !selection || selection.isCollapsed || !range || !root?.contains(range.commonAncestorContainer) || !selection.toString().trim();
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (!quoteInputOpenRef.current && !quotePopoverRef.current?.contains(event.target as Node)) dismissQuotedSelection(true);
-    };
-    const onPointerCancel = () => {
-      if (!quoteInputOpenRef.current) dismissQuotedSelection(true);
-    };
-    const onSelectionChange = () => {
-      if (!quoteInputOpenRef.current && pageSelectionGone()) dismissQuotedSelection(false);
-    };
-    const onScroll = (event: Event) => {
-      if (quoteInputOpenRef.current || quotePopoverRef.current?.contains(event.target as Node)) return;
-      dismissQuotedSelection(true);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || isImeComposing(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!quoteSubmitting) closeQuotedSelection();
-    };
-    const autoHide = window.setTimeout(() => {
-      if (!quoteInputOpenRef.current) dismissQuotedSelection(true);
-    }, QUOTE_TOOLBAR_AUTOHIDE_MS);
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("pointercancel", onPointerCancel, true);
-    document.addEventListener("selectionchange", onSelectionChange);
-    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.clearTimeout(autoHide);
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("pointercancel", onPointerCancel, true);
-      document.removeEventListener("selectionchange", onSelectionChange);
-      document.removeEventListener("scroll", onScroll, true);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [quotedSelection, quoteSubmitting, closeQuotedSelection, dismissQuotedSelection]);
 
   // C3 (upstream): the selection goes into the composer as a Markdown quote at
   // the caret, in a paragraph of its own, with a blank line to type after.
@@ -715,7 +619,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // sends the quote and question there; the main chat stays where it is.
   const askSelectionInSideChat = useCallback(async (prompt: string) => {
     if (quoteSubmitting || !prompt.trim() || !quotedSelection) return;
-    setQuoteSubmitting(true);
+    setQuoteSubmittingRun(true);
     setQuoteError(null);
     unlockAudio?.();
     try {
@@ -730,9 +634,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       quoteChatInputRef.current?.restoreSubmission(prompt);
       setQuoteError(errorMessage(error));
     } finally {
-      setQuoteSubmitting(false);
+      setQuoteSubmittingRun(false);
     }
-  }, [quotedSelection, quoteSubmitting, closeQuotedSelection, startSideChat, unlockAudio]);
+  }, [quotedSelection, quoteSubmitting, closeQuotedSelection, setQuoteSubmittingRun, startSideChat, unlockAudio]);
 
   // C1: the composer's Side chat button while a run streams sends the draft there.
   const askInSideChat = useCallback(async (message: string) => {
@@ -849,7 +753,6 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // Rows the page holds above the rendered window. The sentinel offers them, so asking
   // must reveal them — not ask the server for a page already in hand.
   const hiddenRowsAboveRef = useRef(0);
-  const messageContentRef = useRef<HTMLDivElement | null>(null);
   const prevScrollDistanceRef = useRef<number | null>(null);
   // The row the viewport was standing on when an older page started loading.
   // Kept for a short window so content that grows after the prepend (deferred
@@ -2641,7 +2544,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
               title={t("chat.askInSideChat")}
               aria-label={t("chat.askInSideChat")}
               onPointerDown={(event) => event.preventDefault()}
-              onClick={() => { quoteInputOpenRef.current = true; setQuoteInputOpen(true); window.getSelection()?.removeAllRanges(); }}
+              onClick={openQuoteInput}
               style={{ width: "auto", height: 35, flex: "0 0 auto", gap: 5, padding: "0 10px", border: "none", fontSize: "var(--fs-caption)", fontWeight: "var(--fw-medium)" }}
             >
               <SideChatIcon size={14} strokeWidth={1.75} />
