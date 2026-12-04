@@ -300,7 +300,7 @@ export function BranchSidebar({
   const [filter, setFilter] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({ ...DEFAULT_SECTION_COLLAPSED });
-  const [dialog, setDialog] = useState<null | { kind: "create"; from: string } | { kind: "rename"; name: string } | { kind: "tag"; from: string }>(null);
+  const [dialog, setDialog] = useState<null | { kind: "create"; from: string; push: boolean } | { kind: "rename"; name: string } | { kind: "tag"; from: string }>(null);
 
   /* The bulk delete (2026-08, by request).
    *
@@ -1170,9 +1170,13 @@ export function BranchSidebar({
       },
       { id: "sep3", label: "", separator: true },
       {
+        // `New branch and Push` (2026-07, by request): the row names the whole press, because
+        // the press is a pair — a branch cut from this row, then the push that **sets its
+        // upstream**. The dialog keeps the switch, so the reader can stop at the branch.
         id: "new-branch",
-        label: t("git.branchNew"),
-        onSelect: () => setDialog({ kind: "create", from: row.name }),
+        label: t("git.branchNewAndPush"),
+        title: t("git.branchNewAndPushTitle", { branch: row.name }),
+        onSelect: () => setDialog({ kind: "create", from: row.name, push: true }),
       },
       {
         id: "new-tag",
@@ -1378,7 +1382,7 @@ export function BranchSidebar({
           </GitIconButton>
           <GitIconButton
             label={t("git.branchNew")}
-            onClick={() => setDialog({ kind: "create", from: (branches.data?.find((branch) => branch.isCurrent)?.name) ?? "HEAD" })}
+            onClick={() => setDialog({ kind: "create", from: (branches.data?.find((branch) => branch.isCurrent)?.name) ?? "HEAD", push: false })}
           >
             <PlusIcon />
           </GitIconButton>
@@ -1635,7 +1639,7 @@ export function BranchSidebar({
 
       {dialog ? (
         <GitDialog
-          title={dialog.kind === "rename" ? t("git.branchRename") : dialog.kind === "tag" ? t("git.tagNew") : t("git.branchNew")}
+          title={dialog.kind === "rename" ? t("git.branchRename") : dialog.kind === "tag" ? t("git.tagNew") : dialog.push ? t("git.branchNewAndPush") : t("git.branchNew")}
           onClose={() => setDialog(null)}
           width={420}
         >
@@ -1644,7 +1648,14 @@ export function BranchSidebar({
             onCancel={() => setDialog(null)}
             onSubmit={async (values) => {
               if (dialog.kind === "create") {
-                await act("createBranch", { name: values.name, startPoint: dialog.from, checkout: values.checkout });
+                // The pair is **one** command on the server, so the branch and its push share
+                // one running line and one refresh; two `act` calls would re-read the panel
+                // between them and show a branch that is not yet on the remote as the news.
+                if (values.push) {
+                  await act("createBranchAndPush", { name: values.name, startPoint: dialog.from, checkout: values.checkout });
+                } else {
+                  await act("createBranch", { name: values.name, startPoint: dialog.from, checkout: values.checkout });
+                }
               } else if (dialog.kind === "rename") {
                 await act("renameBranch", { oldName: dialog.name, newName: values.name });
               } else {
@@ -1871,14 +1882,18 @@ function BranchDialog({
   onCancel,
   busy,
 }: {
-  dialog: { kind: "create"; from: string } | { kind: "rename"; name: string } | { kind: "tag"; from: string };
-  onSubmit: (values: { name: string; checkout: boolean; message: string }) => void;
+  dialog: { kind: "create"; from: string; push: boolean } | { kind: "rename"; name: string } | { kind: "tag"; from: string };
+  onSubmit: (values: { name: string; checkout: boolean; push: boolean; message: string }) => void;
   onCancel: () => void;
   busy: boolean;
 }) {
   const { t } = useI18n();
   const [name, setName] = useState("");
   const [checkout, setCheckout] = useState(dialog.kind === "create");
+  // The row menu opens the box with the push already on (it is the row the reader pressed);
+  // the panel's `+` opens it with the push off. Either way it stays a switch, so the press that
+  // says "and Push" can be stopped at the branch without closing the box.
+  const [push, setPush] = useState(dialog.kind === "create" && dialog.push);
   const [message, setMessage] = useState("");
   const valid = name.trim().length > 0 && !name.trim().startsWith("-") && !/\s/.test(name.trim());
   return (
@@ -1886,7 +1901,7 @@ function BranchDialog({
       className="git-dialog-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (valid && !busy) onSubmit({ name: name.trim(), checkout, message });
+        if (valid && !busy) onSubmit({ name: name.trim(), checkout, push, message });
       }}
     >
       <GitTextInput
@@ -1909,13 +1924,19 @@ function BranchDialog({
           <span>{t("git.branchCheckoutAfter")}</span>
         </label>
       ) : null}
+      {dialog.kind === "create" ? (
+        <label className="git-check-row">
+          <GitCheckbox label={t("git.branchPushAfter")} checked={push} onChange={setPush} />
+          <span>{t("git.branchPushAfter")}</span>
+        </label>
+      ) : null}
       {dialog.kind === "tag" ? (
         <GitTextInput label={t("git.tagMessage")} value={message} onChange={setMessage} />
       ) : null}
       <div className="git-dialog-actions">
         <button type="button" className="git-inline-button" onClick={onCancel}>{t("git.cancel")}</button>
         <button type="submit" className="git-inline-button is-primary" disabled={!valid || busy}>
-          {dialog.kind === "rename" ? t("git.branchRename") : dialog.kind === "tag" ? t("git.tagNew") : t("git.branchNew")}
+          {dialog.kind === "rename" ? t("git.branchRename") : dialog.kind === "tag" ? t("git.tagNew") : push ? t("git.branchNewAndPush") : t("git.branchNew")}
         </button>
       </div>
     </form>
