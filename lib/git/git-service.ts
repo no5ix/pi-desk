@@ -8,7 +8,7 @@ import { IndexTransaction } from "./commit/index-transaction";
 import type { CommitPathSelection } from "./commit/types";
 import { GIT_NETWORK_TIMEOUT_MS, GitCommandError, GitExecutor } from "./core/git-executor";
 import type { GitRunOptions } from "./core/git-executor";
-import { readWorktreeBranchCheckouts } from "./worktree-head-branch";
+import { branchRef, readWorktreeBranchCheckouts } from "./worktree-head-branch";
 import type { GitOperationResult } from "./core/operation-result";
 import { BranchShiftError, BranchShiftErrorCode } from "./errors";
 import { computeGraphLayout } from "./graph-layout";
@@ -1194,13 +1194,30 @@ export class GitService {
   }
 
   async rebase(onto: string): Promise<void> {
+    await this.runRebase(onto, { pullUpstream: true });
+  }
+
+  /**
+   * `git rebase <onto>` over this checkout's current branch, with git's own output
+   * returned so the caller can tell "up to date" from a replay.
+   *
+   * `pullUpstream` is the menu's **plain** rebase only. It pulls the rebased
+   * branch's upstream after the replay, which is the news the reader watching git
+   * wants for the branch they are standing on. It is the wrong thing for the pair
+   * `Checkout and rebase onto the current branch` runs: there the branch was just
+   * rewritten on top of a *sibling* branch, and `git pull` merges its upstream —
+   * the **pre-rebase** branch — straight back in, so the merge commit undoes the
+   * replay the row asked for. Same reason `AI Rebase` never pulls.
+   */
+  private async runRebase(onto: string, options: { pullUpstream: boolean }): Promise<string> {
     const branch = (await this.execGit(["branch", "--show-current"])).trim();
     if (!branch) {
       throw new Error("Rebase requires a checked-out local branch.");
     }
 
-    await this.execGit(["rebase", onto]);
+    const output = await this.execGit(["rebase", onto]);
     this.invalidateCache();
+    if (!options.pullUpstream) return output;
 
     // Rebase rewrites branch A; pull its upstream so the local branch is
     // synchronized before returning to the UI. Only when it has one: a local
@@ -1215,6 +1232,7 @@ export class GitService {
       .then(() => true)
       .catch(() => false);
     if (hasUpstream) await this.pull(branch);
+    return output;
   }
 
   async rebaseAction(action: "continue" | "abort" | "skip"): Promise<void> {
@@ -1238,12 +1256,263 @@ export class GitService {
     this.invalidateCache();
   }
 
-  async checkoutAndRebase(
+  /**
+   * The branch menu's `Checkout and rebase onto the current branch`, the plain row:
+   * the pair runs, and anything that is not a clean rebase comes back as git's own
+   * words in the panel's error row.
+   *
+   * A stopped rebase is reported **as** a stopped rebase. The plain row has no
+   * session to hand it to (only `AI Checkout and rebase` does), so the sentence has
+   * to name the state the reader is now standing in — a checkout that moved and a
+   * sequence that did not finish — rather than a bare exit code.
+   */
+  async checkoutAndRebase(branchToCheckout: string, requestedBase = ""): Promise<AgentRebaseOutcome> {
+    const outcome = await this.runCheckoutAndRebase(branchToCheckout, requestedBase);
+    if (outcome.status !== "rebased") {
+      const moved = outcome.currentBranch ?? branchToCheckout;
+      const state = outcome.status === "conflicts"
+        ? `${moved} is checked out and left mid-rebase onto ${outcome.targetBranch}: finish it in the Git panel, or run Git → Abort rebase.`
+        : `${moved} is checked out, and the rebase onto ${outcome.targetBranch} did not run.`;
+      const reason = outcome.message.trim();
+      throw new Error(reason ? `${state}\n${reason}` : state);
+    }
+    // The clean answer comes back so the command can publish the checkout the pair
+    // moved — a worktree branch is rebased in its own checkout, and that checkout's
+    // panels have to redraw as much as the one the row was pressed in.
+    return outcome;
+  }
+
+  /**
+   * The branch menu's `AI Checkout and rebase onto the current branch`: the same
+   * pair, and git's answer handed back untouched, because a rebase it stopped on a
+   * conflict is finished by an agent session the client starts. The rules are
+   * `rebaseWithAgentHandoff`'s for the same reason — every refusal is decided
+   * **before** anything moves and names its reason — plus the two this pair adds:
+   * the base is read before the checkout, and the checkout that owns the branch
+   * runs the sequence.
+   */
+  async checkoutAndRebaseWithAgentHandoff(
     branchToCheckout: string,
-    rebaseOnto: string,
-  ): Promise<void> {
-    await this.execGit(["checkout", branchToCheckout]);
-    await this.rebase(rebaseOnto);
+    requestedBase = "",
+  ): Promise<AgentRebaseOutcome> {
+    return this.runCheckoutAndRebase(branchToCheckout, requestedBase);
+  }
+
+  /**
+   * The pair the two rows run: check out `branchToCheckout`, then rebase **it** onto
+   * the branch this checkout stood on at the press.
+   *
+   * **The base is resolved before the checkout**, and that is the whole bug this row
+   * had: it passed git the literal `HEAD` as the base, and by the time
+   * `git rebase HEAD` ran the checkout had already moved, so `HEAD` named the branch
+   * that had just been checked out. git answered "already up to date", the row
+   * reported success, and the reader was left on a branch that had been checked out
+   * and never rebased. `HEAD` and an empty string therefore mean "the branch current
+   * at the press", which only this method can still know at that point; a caller that
+   * names a real base is honoured.
+   *
+   * **The worktree rule.** A branch checked out in a linked worktree cannot be
+   * checked out a second time here — git refuses with "already checked out at …" —
+   * and it does not need to be: the branch is already current **in its own folder**.
+   * So the pair runs in the checkout that owns it, and the answer names that folder
+   * (`cwd`, `inLinkedWorktree`): the session that finishes a conflicted rebase
+   * belongs to the project the rebase is standing in, and a session opened in the
+   * folder the row was pressed in would be told to finish a rebase its own checkout
+   * is not in.
+   */
+  private async runCheckoutAndRebase(
+    branchToCheckout: string,
+    requestedBase: string,
+  ): Promise<AgentRebaseOutcome> {
+    const currentBranch = (await this.execGit(["branch", "--show-current"])).trim();
+    const named = requestedBase.trim();
+    const base = named && named !== "HEAD" ? named : currentBranch;
+    const refused = (reason: AgentRebaseFailureReason, message: string, cwd = this.rootPath): AgentRebaseOutcome => ({
+      status: "failed",
+      currentBranch,
+      targetBranch: base,
+      conflicts: [],
+      message,
+      reason,
+      cwd,
+      baseBranch: base || null,
+    });
+
+    // A sequence already in progress owns the index, the checkout and HEAD, and it is
+    // checked **before** the base is read: a stopped rebase detaches HEAD by design, so
+    // asking for the current branch first would answer "check out a branch" to a
+    // repository sitting in the middle of a rebase the user started themselves.
+    const selfRefusal = await this.sequenceRefusal(this);
+    if (selfRefusal) return refused(selfRefusal.reason, selfRefusal.message);
+
+    // The pair has no meaning without a base branch, and a detached HEAD has none: the
+    // base is the branch this checkout stands on, and it is the branch the row means.
+    if (!base) {
+      return refused("detachedHead", "This checkout has no branch to rebase onto — its HEAD is detached. Check out a branch first.");
+    }
+    if (branchToCheckout === base) {
+      return refused("sameBranch", "This is the branch that is checked out — the row rebases the branch you click onto the branch you are on.");
+    }
+    // Both sides must be **local branches**. A remote-tracking ref passed to
+    // `git checkout` lands the reader on a detached HEAD, and a rebase there has no
+    // branch to move; the menu's row is a local row, and the pre-flight keeps an API
+    // call from becoming that.
+    const isLocalBranch = async (branch: string) => this.execGit(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{object}`])
+      .then(() => true)
+      .catch(() => false);
+    if (!(await isLocalBranch(base))) {
+      return refused("refGone", `There is no local branch ${base} to rebase onto — it was deleted, or this checkout is not standing on it.`);
+    }
+    if (!(await isLocalBranch(branchToCheckout))) {
+      return refused("refGone", `There is no local branch ${branchToCheckout} in this repository — it was deleted, or the row names a remote branch.`);
+    }
+
+    const target = await this.checkoutOwningBranch(branchToCheckout);
+    const cwd = target.service.rootPath;
+
+    // The same rules read **in the checkout that will run the rebase**: a rebase stopped
+    // in a linked worktree is invisible from here, and it is somebody else's state — the
+    // reason `rebaseWithAgentHandoff` refuses a rebase already in progress at all.
+    if (target.service !== this) {
+      const targetRefusal = await this.sequenceRefusal(target.service);
+      if (targetRefusal) return refused(targetRefusal.reason, targetRefusal.message, cwd);
+    }
+
+    if (target.needsCheckout) {
+      try {
+        await target.service.checkout(branchToCheckout);
+      } catch (error) {
+        // The checkout is the pair's only step that has run, so the words say what
+        // moved and that nothing else did.
+        const message = gitErrorText(error).trim();
+        return refused("other", `Checking out ${branchToCheckout} failed: ${message}`, cwd);
+      }
+    }
+
+    try {
+      const output = await target.service.runRebase(base, { pullUpstream: false });
+      target.service.invalidateCache();
+      this.invalidateCache();
+      const headCommit = await target.service.headShortHash().catch(() => null);
+      const upstream = await target.service.getUpstreamBranch().catch(() => null);
+      return {
+        status: "rebased",
+        currentBranch: branchToCheckout,
+        targetBranch: base,
+        conflicts: [],
+        message: output.trim(),
+        headCommit,
+        upstream,
+        cwd,
+        baseBranch: base,
+        inLinkedWorktree: target.linked,
+      };
+    } catch (error) {
+      const message = error instanceof GitCommandError
+        ? (error.stderr.trim() || error.message)
+        : gitErrorText(error);
+      // git exits non-zero for a stopped rebase *and* for a rebase it refused. The
+      // rebase directory of **the checkout that ran it** separates them: it exists
+      // only while a rebase is in progress, so the conflicted answer is the one
+      // worth handing to a session.
+      const rebasing = await target.service.getRebaseState().catch(() => ({ isRebasing: false }));
+      if (!rebasing.isRebasing) {
+        // The checkout moved, so the sentence says so: a reader told only "the
+        // rebase failed" would look at a checkout that is not where they started.
+        return {
+          status: "failed",
+          currentBranch: branchToCheckout,
+          targetBranch: base,
+          conflicts: [],
+          message: `${branchToCheckout} is checked out, and the rebase onto ${base} did not run: ${message}`.trim(),
+          reason: "other",
+          cwd,
+          baseBranch: base,
+          inLinkedWorktree: target.linked,
+        };
+      }
+      const conflicts = await target.service.getConflictFiles().catch(() => []);
+      return {
+        status: "conflicts",
+        currentBranch: branchToCheckout,
+        targetBranch: base,
+        conflicts,
+        message,
+        cwd,
+        baseBranch: base,
+        inLinkedWorktree: target.linked,
+      };
+    }
+  }
+
+  /**
+   * The states of one checkout that mean "somebody else is working here", in the app's
+   * own words, or null when the checkout is idle. A stopped rebase is detached HEAD by
+   * design, so its refusal names the rebase and never "check out a branch".
+   *
+   * Called for the panel's checkout and, when the branch lives elsewhere, for the
+   * worktree that holds it: the pair must not start a rebase inside another checkout's
+   * sequence, and only that checkout can answer for its own index and HEAD.
+   */
+  private async sequenceRefusal(
+    checkout: GitService,
+  ): Promise<{ reason: AgentRebaseFailureReason; message: string } | null> {
+    const where = checkout === this ? "" : ` in ${path.basename(checkout.rootPath)}`;
+    const mergeState = await checkout.getMergeState().catch(() => ({ isMerging: false } as MergeState));
+    if (mergeState.isMerging) {
+      return { reason: "mergeInProgress", message: `A merge is already in progress${where}. Finish it, or run Git → Abort merge, then ask again.` };
+    }
+    const rebaseState = await checkout.getRebaseState().catch(() => ({ isRebasing: false }));
+    if (rebaseState.isRebasing) {
+      return { reason: "rebaseInProgress", message: `A rebase is already in progress${where} and owns the checkout. Finish it in the Git panel, or run Git → Abort rebase, then ask again.` };
+    }
+    const cherryPick = await checkout.getCherryPickState().catch(() => ({ isCherryPicking: false }));
+    if (cherryPick.isCherryPicking) {
+      return { reason: "cherryPickInProgress", message: `A cherry-pick is in progress${where}. Finish it, or run Git → Abort cherry-pick, then ask again.` };
+    }
+    // git refuses to move a checkout with tracked modifications, and it is right to: the
+    // rewrites would land on a tree that already differs from its commit. Untracked
+    // files do not count — git moves around those.
+    if (await checkout.hasTrackedChanges()) {
+      return { reason: "uncommittedChanges", message: `The working tree${where} has uncommitted changes. Commit or stash them first — a rebase never discards them.` };
+    }
+    return null;
+  }
+
+  /**
+   * The checkout that can run a rebase of `branchName`, and what it has to do first.
+   *
+   * `needsCheckout` is false only for a checkout that is **already standing on** the
+   * branch: a linked worktree that holds it. `linked` says whether that folder is a
+   * linked worktree, which is what the session's prompt is told — the worktree's
+   * rebase state lives under `.git/worktrees/<name>/`, not the path the prompt's
+   * general sentence names.
+   */
+  private async checkoutOwningBranch(
+    branchName: string,
+  ): Promise<{ service: GitService; linked: boolean; needsCheckout: boolean }> {
+    const checkouts = await readWorktreeBranchCheckouts(
+      await this.execGit(["worktree", "list", "--porcelain"]),
+      (worktreePath) => detachedWorktreeGitDir(this.executor, worktreePath),
+    ).catch(() => null);
+    const holder = checkouts?.get(branchRef(branchName));
+    if (!holder || holder.path === this.rootPath) {
+      return { service: this, linked: false, needsCheckout: true };
+    }
+    const gitDir = await detachedWorktreeGitDir(this.executor, holder.path);
+    if (!gitDir) {
+      // Without that checkout's own gitdir there is no service for it — no rebase
+      // state to read, no index to check. Run here and let git say the refusal in
+      // its own words; inventing a target would be a guess at a checkout.
+      return { service: this, linked: false, needsCheckout: true };
+    }
+    return {
+      // A worktree is its own checkout: its own index, HEAD and operation state,
+      // sharing the object database (and so every branch, including the base).
+      service: new GitService({ workTreeRoot: holder.path, gitDir, commonDir: this.paths.commonDir }),
+      linked: !holder.isMain,
+      needsCheckout: false,
+    };
   }
 
   async push(

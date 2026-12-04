@@ -1,6 +1,16 @@
 /**
  * What to do with git's answer to the branch menu's
- * **AI Rebase the current branch onto it**.
+ * **AI Rebase the current branch onto it** and **AI Checkout and rebase onto the
+ * current branch**.
+ *
+ * One plan for both rows, because the answers are the same four and the sentences
+ * are written in the same shape — "rebased {the branch that moved} onto {the base}"
+ * — and the only difference is which side of that pair the row moved. The pair's
+ * extra fact is *where* it ran: a branch checked out in a linked worktree is
+ * rebased in that worktree, so `cwd` is the folder the session opens in and
+ * `outcome.inLinkedWorktree` says to name it. That is the whole reason the plan
+ * takes a checkout at all: a session opened in the folder the rebase is not in
+ * would be handed a sequence its own checkout cannot see.
  *
  * The shape is `lib/ai-merge.ts`'s, because the two menu items ask the same
  * question of a different git command: run git first, and when git cannot finish
@@ -81,7 +91,13 @@ export function planAiRebase(args: {
   outcome: AgentRebaseOutcome;
   /** The name the row showed: `feature/x`, or `origin/feature` for a remote row. */
   displayRef: string;
-  /** The repository the rebase ran in — the session's project. */
+  /**
+   * The checkout the rebase belongs to — **the folder the session opens in**. For
+   * `AI Checkout and rebase onto the current branch` that is the linked worktree
+   * holding the branch, not the checkout the row was pressed in
+   * (`outcome.cwd`, which the caller resolves); a session opened in the folder the
+   * rebase is *not* in would be told to finish a sequence it cannot see.
+   */
   cwd: string;
   t: Translate;
 }): AiRebasePlan {
@@ -89,6 +105,12 @@ export function planAiRebase(args: {
   const current = outcome.currentBranch ?? "HEAD";
   const count = outcome.conflicts.length;
   const levelName = t(AI_REBASE_LEVEL_KEYS.short);
+  // The worktree the rebase is standing in, in the folder's own name. `AI Checkout
+  // and rebase` runs in the checkout that holds the branch, and that checkout's
+  // rebase state lives under `.git/worktrees/<name>/` — so the notice, and the
+  // prompt, say the folder, and the reader is not left looking for a rebase in the
+  // project's own checkout.
+  const folder = outcome.inLinkedWorktree ? folderName(cwd) : null;
 
   if (outcome.status === "failed") {
     // A pre-flight refusal already carries the app's sentence (a merge, rebase or
@@ -147,15 +169,31 @@ export function planAiRebase(args: {
     conflicts: formatConflictList(outcome.conflicts),
     level: levelName,
     verify: t(AI_REBASE_LEVEL_KEYS.verify),
-  });
+  })
+    // The worktree's own sentence, appended only when the rebase is in a worktree:
+    // the general prompt names `.git/rebase-merge`, and a linked checkout keeps that
+    // record one directory deeper.
+    + (folder ? `\n\n${t("git.aiRebasePromptWorktree", { folder, cwd })}` : "");
   return {
     kind: "conflicts",
     level: AI_REBASE_LEVEL,
-    notice: {
-      kind: "info",
-      key: "git.aiRebaseConflicts",
-      params: { branch: displayRef, current, count, level: levelName },
-    },
+    notice: folder
+      ? {
+          kind: "info",
+          key: "git.aiRebaseConflictsWorktree",
+          params: { branch: displayRef, current, count, level: levelName, folder },
+        }
+      : {
+          kind: "info",
+          key: "git.aiRebaseConflicts",
+          params: { branch: displayRef, current, count, level: levelName },
+        },
     session: { cwd, prompt },
   };
+}
+
+/** The folder's own name, for a sentence that names a checkout in one word. */
+function folderName(path: string): string {
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
 }
