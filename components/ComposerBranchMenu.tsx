@@ -23,9 +23,9 @@
 //
 // A click opens the app's menu, not the OS popup: the row carries buttons, and
 // a long branch list is narrowable from its filter box. The desktop shell keeps
-// the native popup on right-click. The label carries a small down arrow
+// the native popup on right-click. The label carries a small up arrow
 // (components/PickerChevronIcon.tsx): the chip is flat text and wears no plate, so the arrow
-// beside the name is what says the name opens a list.
+// beside the name is what says the name opens a list, and it points the way the list opens — up.
 //
 // ChatInput (upstream-owned) mounts this and nothing else: the branch name, the
 // git calls and the menu state all live here.

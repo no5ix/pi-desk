@@ -1,4 +1,5 @@
-// Fork-owned: the small down arrow that says a chip's label opens a picker (2026-07, by request).
+// Fork-owned: the small up arrow that says a chip's label opens a picker (2026-07, by request;
+// the arrow was turned up the same month, also by request, because these pickers open **upward**).
 //
 // The composer's project and branch chips in the row under the card are **flat text**, never plates
 // (their own rule in app/native-theme.css): the row sits under the composer card and two fills there
@@ -7,11 +8,17 @@
 // is that answer, and the arrow alone — it wears the chip's ink, steps forward with the label's
 // hover, and takes the accent while the chip's own list is open.
 //
+// It points **up** because the list it opens opens upward: the row is at the foot of the
+// conversation, and both panels are capped to the space between the chip and the header
+// (`getUpwardMenuMaxHeight` in lib/composer-panel-placement.ts), and on a phone the branch panel
+// always opens above. A down arrow promised a list below the composer, where the page has none.
+//
 // It is one glyph shared by every chip that opens a picker (components/ComposerProjectChip.tsx and
 // components/ComposerBranchMenu.tsx), so the two pickers in the row read as the same kind of control.
 
 /**
- * The picker's arrow: a shallow chevron drawn in the chip's own ink (`currentColor`).
+ * The picker's arrow: a shallow chevron pointing up (the direction its list opens), drawn in the
+ * chip's own ink (`currentColor`).
  *
  * `className` carries the chip's styling (`.chat-project-context-chevron` in app/native-theme.css),
  * which is where its dimmed rest colour and its states live; the glyph itself never carries a colour.
@@ -30,7 +37,7 @@ export function PickerChevronIcon({ size = 11, className }: { size?: number; cla
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="m6 10 6 6 6-6" />
+      <path d="m6 14 6-6 6 6" />
     </svg>
   );
 }

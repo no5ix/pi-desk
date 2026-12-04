@@ -13,7 +13,7 @@
 //   The number is the conversation column's own width (`composerPanelAvailableWidth`): the
 //   surface the reader is looking at is the widest this list may be, so a long project name
 //   reads complete instead of ending in "…" at 260px.
-// - the label carries a small down arrow (components/PickerChevronIcon.tsx): the chip wears no
+// - the label carries a small up arrow (components/PickerChevronIcon.tsx): the chip wears no
 //   plate, so the arrow beside the name is what says the name opens a list.
 // - upwards: a height cap from the chip to the boundary above it — the chat column's
 //   clipping edge and, over that, the app topbar (#63). The project list is the composer's
