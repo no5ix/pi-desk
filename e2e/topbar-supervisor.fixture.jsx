@@ -11,7 +11,9 @@ import { createRoot } from "react-dom/client";
  * rendered from the same markup, so the comparison is between two elements on one page, not
  * between a measurement and a remembered hex.
  *
- * `?off=1` renders the switch's off state, `?pending=1` the state before the server has answered.
+ * `?off=1` renders the switch's off state, `?pending=1` the state before the server has answered,
+ * `?saving=1` a flip the server has not answered, `?failed=1` a flip that never reached it (rendered
+ * with `aria-pressed="true"`, because that is the case that matters: the dot must not stay green).
  */
 function readFlag(name) {
   return new URLSearchParams(window.location.search).has(name);
@@ -20,6 +22,8 @@ function readFlag(name) {
 function App() {
   const off = readFlag("off");
   const pending = readFlag("pending");
+  const saving = readFlag("saving");
+  const failed = readFlag("failed");
   const compact = readFlag("compact");
   return (
     <>
@@ -34,9 +38,12 @@ function App() {
               type="button"
               className="app-topbar-supervisor"
               data-pending={pending ? "true" : undefined}
+              data-saving={saving ? "true" : undefined}
+              data-failed={failed ? "true" : undefined}
               aria-pressed={!off}
+              aria-busy={saving ? true : undefined}
               aria-label="Supervisor"
-              title={off ? "Supervisor off" : "Supervisor on"}
+              title={failed ? "The switch did not reach the app" : saving ? "Switching the supervisor" : off ? "Supervisor off" : "Supervisor on"}
             />
             <span title="Fix the parser">Fix the parser</span>
           </span>
@@ -64,6 +71,7 @@ function App() {
           computed colour, so the measurement never parses a token by hand. */}
       <span data-role="token-border" style={{ position: "absolute", width: 1, height: 1, opacity: 0, background: "var(--border)" }} />
       <span data-role="token-text-dim" style={{ position: "absolute", width: 1, height: 1, opacity: 0, background: "var(--text-dim)" }} />
+      <span data-role="token-warning" style={{ position: "absolute", width: 1, height: 1, opacity: 0, background: "var(--warning)" }} />
     </>
   );
 }

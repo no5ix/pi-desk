@@ -4917,6 +4917,36 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   box-shadow: none;
 }
 
+/* A flip in flight: the write left this tab and the server has not answered, so the ink a reader
+   trusts is not painted yet. The dot breathes in the neutral ink and settles to the state the
+   supervisor will read — this is the same "waiting on an answer" breath the running marks use. */
+.app-topbar-supervisor[data-saving="true"]::before {
+  background: var(--border);
+  box-shadow: none;
+  animation: supervisor-dot-save-pulse 1.2s var(--ease-native) infinite;
+}
+
+/* The flip never reached the server: the request ran out its deadline (queued behind the page's
+   long-lived streams, a runtime that restarted under it). The dot shows the state the server really
+   holds, in the app's "this did not go through" ink, and the tip says so. The switch decides what the
+   **runtime** does at a run's end, so a dot lighting green on a write the runtime never received is a
+   switch that lies — and "the supervisor is on, why did nothing come out?" becomes unanswerable. */
+.app-topbar-supervisor[data-failed="true"]::before {
+  background: var(--warning);
+  box-shadow: none;
+}
+
+@keyframes supervisor-dot-save-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-topbar-supervisor[data-saving="true"]::before {
+    animation: none;
+  }
+}
+
 .app-topbar-supervisor:hover,
 .app-topbar-supervisor:focus-visible {
   /* The row's own wash: every tappable chip in this band lights the plate it stands on. */

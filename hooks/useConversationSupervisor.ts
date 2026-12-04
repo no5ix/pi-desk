@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { lastAppEventFrame, subscribeAppEvent } from "@/lib/app-events/bus";
 import { conversationSupervisorEnabled, type SessionUiStateRequest } from "@/lib/session-ui-state-shared";
 import { useSessionUiState } from "./useSessionUiState";
@@ -16,6 +16,18 @@ export interface ConversationSupervisorApi {
   enabled: boolean;
   /** True once the server's state has been adopted, so the dot is not painted from an empty state. */
   synced: boolean;
+  /**
+   * True while a flip the server has not answered is in flight. The dot is moving, not settled: the
+   * value on screen is this tab's request, and the server has not confirmed it. A write that hangs
+   * behind the page's streams ends at its deadline, so this never sticks.
+   */
+  saving: boolean;
+  /**
+   * True when the last flip did not reach the server. The dot then shows the server's real state, and
+   * says the flip was not confirmed — the switch never quietly claims a supervision the process that
+   * supervises never received.
+   */
+  failed: boolean;
   /** Flip the switch: applied locally at once, then POSTed. Resolves to whether the server accepted it. */
   toggle(): Promise<boolean>;
 }
@@ -35,9 +47,17 @@ export interface ConversationSupervisorApi {
  * a page's long-lived streams are the browser's whole connection budget. The last frame is read
  * at mount too, because a subscriber that mounts after the stream's leader opened receives no
  * snapshot of its own.
+ *
+ * The dot's two in-between states come from the same store: `saving` while a flip is unanswered,
+ * `failed` when one was not. What this switch controls is the **runtime's** decision at a run's end, so
+ * a dot that lights green on a write that never landed is a switch that lies: the conversation gets no
+ * supervision and no notice, and the log says nothing. The write is bounded
+ * (`SESSION_UI_STATE_REQUEST_TIMEOUT_MS`), the dot shows the server's answer, and a flip that did not
+ * land says so.
  */
 export function useConversationSupervisor(sessionId: string | null): ConversationSupervisorApi {
-  const { state, apply, noteRevision, refresh, synced } = useSessionUiState();
+  const { state, apply, noteRevision, refresh, synced, saving } = useSessionUiState();
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const frame = lastAppEventFrame("running") as RunningFrame | null;
@@ -55,13 +75,20 @@ export function useConversationSupervisor(sessionId: string | null): Conversatio
 
   const toggle = useCallback(() => {
     if (sessionId === null) return Promise.resolve(false);
+    setFailed(false);
     const request: SessionUiStateRequest = {
       action: "set-supervisor",
       ids: [sessionId],
       supervisor: !enabled,
     };
-    return apply(request);
+    return apply(request).then((ok) => {
+      // The store rolled the local state back to the server's answer, so `enabled` is already what
+      // the process that supervises will read. `failed` is the sentence that says the flip was the
+      // reader's gesture, not the app's answer.
+      setFailed(!ok);
+      return ok;
+    });
   }, [apply, enabled, sessionId]);
 
-  return useMemo(() => ({ enabled, synced, toggle }), [enabled, synced, toggle]);
+  return useMemo(() => ({ enabled, synced, saving, failed, toggle }), [enabled, synced, saving, failed, toggle]);
 }

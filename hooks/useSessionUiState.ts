@@ -11,8 +11,26 @@ import {
   type SessionUiStateRequest,
 } from "@/lib/session-ui-state-shared";
 import { errorMessage } from "@/lib/errors";
+import { fetchWithDeadline, readJsonWithDeadline } from "@/lib/fetch-timeout";
 
 const SESSION_UI_STATE_URL = "/api/sessions/ui-state";
+
+/**
+ * How long one request to the state route may take before the hook calls it lost.
+ *
+ * The requests are a small JSON read and a small JSON write, and a page here spends its browser
+ * connection pool on long-lived SSE streams (the session's events, a terminal, the file watchers,
+ * the app-wide bus). Over HTTP/1.1 a state request can therefore sit **queued inside the browser**
+ * with no server able to time it out, and the dot this state drives keeps whatever the optimistic
+ * write painted. `lib/fetch-timeout.ts` exists for exactly that case; a switch that lights a
+ * conversation's supervision must not be able to hang green.
+ */
+export const SESSION_UI_STATE_REQUEST_TIMEOUT_MS = 10_000;
+
+export interface SessionUiStateOptions {
+  /** Override the deadline (a test's short clock); the production default by default. */
+  requestTimeoutMs?: number;
+}
 
 export interface SessionUiStateApi {
   state: SessionUiState;
@@ -38,6 +56,8 @@ export interface SessionUiStateApi {
   noteRevision(revision: number | null | undefined): void;
   /** Optimistic: applied locally at once, then POSTed; resolves to whether the server accepted it. */
   apply(request: SessionUiStateRequest): Promise<boolean>;
+  /** True while a write the server has not answered is queued: the optimistic state is not settled. */
+  saving: boolean;
   /** Flags of `ids` in the current local state, for undo. */
   snapshot(ids: readonly string[]): SessionUiFlagsSnapshot[];
 }
@@ -48,21 +68,21 @@ interface PendingWrite {
   now: number;
 }
 
-async function responseError(response: Response): Promise<string> {
+async function responseError(response: Response, timeoutMs: number): Promise<string> {
   try {
-    const data: unknown = await response.json();
+    const data: unknown = await readJsonWithDeadline(response, timeoutMs);
     if (data && typeof data === "object" && typeof (data as { error?: unknown }).error === "string") {
       return (data as { error: string }).error;
     }
   } catch {
-    // Not JSON: fall back to the status.
+    // Not JSON, or a body that never arrived: fall back to the status.
   }
   return `HTTP ${response.status}`;
 }
 
-async function readState(response: Response): Promise<SessionUiState> {
-  if (!response.ok) throw new Error(await responseError(response));
-  const data: unknown = await response.json();
+async function readState(response: Response, timeoutMs: number): Promise<SessionUiState> {
+  if (!response.ok) throw new Error(await responseError(response, timeoutMs));
+  const data: unknown = await readJsonWithDeadline(response, timeoutMs);
   const state = data && typeof data === "object" ? normalizeSessionUiState((data as { state?: unknown }).state) : null;
   if (!state) throw new Error("Invalid session UI state response");
   return state;
@@ -71,15 +91,23 @@ async function readState(response: Response): Promise<SessionUiState> {
 /**
  * Pin, archive and project order state of the sidebar (`/api/sessions/ui-state`).
  *
- * The local state is always the last server state with every queued write
- * replayed on top, so a GET or a write response that lands while other writes
- * are queued never drops their optimistic effect. Writes run one at a time in
- * call order (archive, then undo, stays ordered on the server).
+ * The local state is always the last server state with every queued write replayed on top, so a GET
+ * or a write response that lands while other writes are queued never drops their optimistic effect.
+ * Writes run one at a time in call order (archive, then undo, stays ordered on the server).
+ *
+ * Every request is bounded (`SESSION_UI_STATE_REQUEST_TIMEOUT_MS`), and `saving` says when the local
+ * state is still carrying an unanswered write. Both are the point: the supervisor dot in the
+ * conversation header is driven by this state, and a write that hangs behind the page's streams would
+ * otherwise leave the dot claiming a switch the server never received — while `noteRevision` refuses
+ * to re-read, because a write is in flight. A bounded request settles, the optimistic replay is
+ * dropped, and the rollback GET reads the truth.
  */
-export function useSessionUiState(): SessionUiStateApi {
+export function useSessionUiState(options: SessionUiStateOptions = {}): SessionUiStateApi {
+  const timeoutMs = options.requestTimeoutMs ?? SESSION_UI_STATE_REQUEST_TIMEOUT_MS;
   const [state, setState] = useState<SessionUiState>(emptySessionUiState);
   const [loaded, setLoaded] = useState(false);
   const [synced, setSynced] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lastErrorRef = useRef<string | null>(null);
 
@@ -112,6 +140,7 @@ export function useSessionUiState(): SessionUiStateApi {
     }
     localStateRef.current = next;
     setState(next);
+    setSaving(pendingRef.current.length > 0);
   }, []);
 
   /** Adopt one server state: it is the newest read, and it may settle the news. */
@@ -127,8 +156,8 @@ export function useSessionUiState(): SessionUiStateApi {
     const loadId = ++loadIdRef.current;
     refreshInFlightRef.current = loadId;
     try {
-      const response = await fetch(SESSION_UI_STATE_URL, { cache: "no-store" });
-      const next = await readState(response);
+      const response = await fetchWithDeadline(SESSION_UI_STATE_URL, timeoutMs, { cache: "no-store" });
+      const next = await readState(response, timeoutMs);
       if (loadId !== loadIdRef.current) return;
       adopt(next);
       if (!keepError) clearError();
@@ -147,7 +176,7 @@ export function useSessionUiState(): SessionUiStateApi {
     } finally {
       if (refreshInFlightRef.current === loadId) refreshInFlightRef.current = null;
     }
-  }, [adopt, clearError, reportError]);
+  }, [adopt, clearError, reportError, timeoutMs]);
 
   const refresh = useCallback(() => load(false), [load]);
 
@@ -170,13 +199,13 @@ export function useSessionUiState(): SessionUiStateApi {
     const run = async (): Promise<boolean> => {
       let ok = false;
       try {
-        const response = await fetch(SESSION_UI_STATE_URL, {
+        const response = await fetchWithDeadline(SESSION_UI_STATE_URL, timeoutMs, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(request),
           cache: "no-store",
         });
-        const next = await readState(response);
+        const next = await readState(response, timeoutMs);
         // Any GET started before this response may predate the write.
         loadIdRef.current++;
         adopt(next);
@@ -197,7 +226,7 @@ export function useSessionUiState(): SessionUiStateApi {
     const result = writeChainRef.current.then(run, run);
     writeChainRef.current = result;
     return result;
-  }, [adopt, clearError, load, publish, reportError]);
+  }, [adopt, clearError, load, publish, reportError, timeoutMs]);
 
   const snapshot = useCallback(
     (ids: readonly string[]) => snapshotSessionUiFlags(localStateRef.current, ids),
@@ -209,7 +238,7 @@ export function useSessionUiState(): SessionUiStateApi {
   }, [refresh]);
 
   return useMemo(
-    () => ({ state, loaded, synced, error, lastErrorRef, refresh, noteRevision, apply, snapshot }),
-    [state, loaded, synced, error, refresh, noteRevision, apply, snapshot],
+    () => ({ state, loaded, synced, saving, error, lastErrorRef, refresh, noteRevision, apply, snapshot }),
+    [state, loaded, synced, saving, error, refresh, noteRevision, apply, snapshot],
   );
 }

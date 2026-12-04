@@ -873,6 +873,28 @@ its next supervision round, including a check already scheduled for the run in f
 supervising it again. A value captured at session start, or at run start, is the bug — the switch would
 answer for a moment that had already passed.
 
+**The ink a reader trusts is the state the runtime has, so the dot is settled only when the server
+answered.** The switch decides what the **runtime** process does at a run's end, and the browser only
+asks for that. A flip is applied at once and marked as a request (`saving`): the dot stays in the
+neutral ink and breathes (`data-saving`, `aria-busy`, the `supervisor-dot-save-pulse` keyframes, off
+under `prefers-reduced-motion`) until the answer lands. A flip the server never answered rolls back to
+the server's record and wears the app's `--warning` ink (`data-failed`, painted **over**
+`aria-pressed="true"` — the case that would lie), and the tip says so. Both requests are bounded by
+`SESSION_UI_STATE_REQUEST_TIMEOUT_MS` (`lib/fetch-timeout.ts`): the page spends its browser connection
+pool on long-lived SSE streams, so over HTTP/1.1 this small JSON read/write can sit **queued inside the
+browser** with no server to time it out, and an unbounded write leaves the dot green over a record the
+runtime never received — while `noteRevision` refuses to re-read, because a write is in flight. That
+combination is the report "the supervisor is on, why didn't the supervisor come out?", and a hung read
+is the same trap for the news from another window. `hooks/useConversationSupervisor.test.mjs` and
+`hooks/useSessionUiState.test.mjs` measure the flip, the rollback and both deadlines.
+
+**The runtime's log answers the same question at a run's end.** A finished run of a conversation whose
+switch is off prints `[supervisor] <id>: the switch is off, a finished run asks for nothing.`; a run
+that ends with the conversation at work prints what it is waiting for, with the counts the decision
+read. Silence was the bug: the dot, the record and the runtime's log had to agree, and the log named
+nothing. The extension's frames, which arrive continuously, keep a check owed **quietly** — the log is
+the size of a conversation's runs, not of its frames.
+
 **The supervisor never comes out in the middle of work.** A run that ends while the conversation's
 subagents are unsettled (`hasUnsettledSubagentRun`), while the extension says its background tasks are
 running (`background-tasks/running-index.ts`), or that called the task tool of its own, has reached the
@@ -888,11 +910,14 @@ announcer's quiet window in the same shape (`docs/agents/background-tasks.md` it
 
 Pinned by `components/AppShell.supervisor.test.mjs` (position on the title's own row and before its
 text, never a child of the bar's row, the dot button's
-attributes, the ink and size tokens, the state's path to the announcer) and measured in Chromium and
+attributes, the ink and size tokens, the state's path to the announcer, the bounded request that
+carries the flip) and measured in Chromium and
 WebKit by `e2e/topbar-supervisor.mjs`: the dot's box equals the title's font-size, its computed
 colour equals the file header's live dot, it sits before the title and rides the **title's** line and
 not the band's centre, and
-the target is 24px/40px at the two tiers — with a demoted pass (a 6px dot in a literal green) that
+the target is 24px/40px at the two tiers, and the two in-between states are the neutral breathing ink
+and the warning ink over the pressed state — with a demoted pass (a 6px dot in a literal green, and a
+literal green painted over the unconfirmed flip) that
 must break, so the measurement cannot pass by being blind.
 
 The header is **one band with the right panel's tab strip**. `--app-topbar-h` (declared

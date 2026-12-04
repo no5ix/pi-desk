@@ -16,8 +16,14 @@ import { chromium, webkit } from "playwright";
  * order in a real page, in Chromium and in WebKit, and takes the hit box's target size with a
  * thumb's tier.
  *
- * The last pass puts the old shape back — a 6px dot in a literal colour — and expects the
- * measurement to break, so the check cannot pass by being blind.
+ * The last pass puts the old shape back — a 6px dot in a literal colour, and a literal green painted
+ * over the unconfirmed flip — and expects the measurement to break, so the check cannot pass by being
+ * blind.
+ *
+ * The dot's in-between states are measured too, and they are the states that keep the switch honest:
+ * an unanswered flip is neutral ink and breathing (`?saving=1`), and a flip the server never answered
+ * wears the warning ink **over** `aria-pressed="true"` (`?failed=1`) — a green dot over a record the
+ * runtime never received is what makes "the supervisor is on, why did nothing come out?" unanswerable.
  */
 const out = "test-results/topbar-supervisor";
 await mkdir(out, { recursive: true });
@@ -68,6 +74,9 @@ const MEASURE = () => {
     dotRadius: dot.borderRadius,
     dotBackground: dot.backgroundColor,
     dotShadow: dot.boxShadow,
+    dotAnimation: dot.animationName,
+    ariaPressed: button.getAttribute("aria-pressed"),
+    ariaBusy: button.getAttribute("aria-busy"),
     buttonWidth: buttonBox.width,
     buttonHeight: buttonBox.height,
     buttonCenterY: buttonBox.top + buttonBox.height / 2,
@@ -80,6 +89,7 @@ const MEASURE = () => {
     liveWidth: Number.parseFloat(getComputedStyle(live).width),
     borderInk: getComputedStyle(document.querySelector('[data-role="token-border"]')).backgroundColor,
     textDimInk: getComputedStyle(document.querySelector('[data-role="token-text-dim"]')).backgroundColor,
+    warningInk: getComputedStyle(document.querySelector('[data-role="token-warning"]')).backgroundColor,
     success: root.getPropertyValue("--success").trim(),
     textDim: root.getPropertyValue("--text-dim").trim(),
     border: root.getPropertyValue("--border").trim(),
@@ -135,6 +145,31 @@ await page.waitForSelector(".app-topbar-supervisor");
 const pending = await page.evaluate(MEASURE);
 assert.equal(pending.dotBackground, pending.borderInk, "a state not yet read is neutral ink, so a silenced conversation never flashes green on reload");
 
+// A flip in flight: the write left this tab and the server has not answered, so the ink a reader
+// trusts is not painted yet. The dot is the state the **runtime's** supervisor will read, and the
+// runtime has not been told anything, so the dot breathes in the neutral ink instead of lighting green.
+await page.goto(`${url}/?saving=1`);
+await page.waitForSelector(".app-topbar-supervisor");
+const saving = await page.evaluate(MEASURE);
+assert.equal(saving.dotBackground, saving.borderInk, "an unanswered flip is neutral ink, not the live-sync green");
+assert.equal(saving.dotAnimation, "supervisor-dot-save-pulse", "and it breathes, so the dot reads as moving");
+assert.equal(saving.ariaPressed, "true", "the flip's target is announced to a screen reader…");
+assert.equal(saving.ariaBusy, "true", "…with the state that it is not settled");
+assert.equal(saving.dotWidth, on.dotWidth, "the state changes the ink, never the size");
+await page.screenshot({ path: `${out}/saving.png`, clip: { x: 0, y: 0, width: 720, height: 96 } });
+
+// A flip the server never answered, painted **over** `aria-pressed="true"` — the case that would
+// lie: a green dot over a record the runtime never received is the "the switch is on, why did nothing
+// come out?" report, so the unconfirmed state must win the layer.
+await page.goto(`${url}/?failed=1`);
+await page.waitForSelector(".app-topbar-supervisor");
+const failed = await page.evaluate(MEASURE);
+assert.equal(failed.dotBackground, failed.warningInk, "a flip that did not reach the app wears the app's --warning ink");
+assert.equal(failed.ariaPressed, "true", "…over the pressed state");
+assert.equal(failed.dotShadow, "none", "no halo: nothing is being watched");
+assert.equal(failed.dotWidth, on.dotWidth, "the state changes the ink, never the size");
+await page.screenshot({ path: `${out}/failed.png`, clip: { x: 0, y: 0, width: 720, height: 96 } });
+
 // A thumb, and a header the panel squeezed to the phone's width.
 const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 const phone = await touch.newPage();
@@ -166,17 +201,24 @@ await webkitPage.screenshot({ path: `${out}/webkit.png`, clip: { x: 0, y: 0, wid
 await safari.close();
 
 // The shape the request rules out, pushed back in: the live dot's own 6px box in a literal
-// colour. Both measurements must notice.
-const demoted = await serve(`${css}\n.app-topbar-supervisor::before { width: 6px !important; height: 6px !important; background: #7fd17f !important; }\n`);
+// colour, and a literal green painted over the unconfirmed flip. Every measurement must notice.
+const demoted = await serve(`${css}\n.app-topbar-supervisor::before { width: 6px !important; height: 6px !important; background: #7fd17f !important; }\n.app-topbar-supervisor[data-failed="true"]::before { background: #7fd17f !important; }\n`);
 const bad = await page.context().newPage();
 await bad.goto(`http://127.0.0.1:${demoted.address().port}/`);
 await bad.waitForSelector(".app-topbar-supervisor");
 const wrong = await bad.evaluate(MEASURE);
+const badFailed = await bad.context().newPage();
+await badFailed.goto(`http://127.0.0.1:${demoted.address().port}/?failed=1`);
+await badFailed.waitForSelector(".app-topbar-supervisor");
+const wrongFailed = await badFailed.evaluate(MEASURE);
 demoted.close();
+await badFailed.close();
 await bad.close();
 assert.ok(Math.abs(wrong.dotWidth - wrong.titleFontSize) > 1, `a 6px dot is not the title's height (${wrong.dotWidth}px / ${wrong.titleFontSize}px)`);
 assert.notEqual(wrong.dotBackground, wrong.liveBackground, "a literal green is not the live-sync token");
+assert.notEqual(wrongFailed.dotBackground, wrongFailed.warningInk,
+  "the unconfirmed flip's ink is a real rule the measurement can see, not a value it assumes");
 
 await browser.close();
 server.close();
-console.log(`supervisor dot: ${on.dotWidth}×${on.dotHeight}px = the session title's ${on.titleFontSize}px, in the live-sync ink ${on.dotBackground} (the file header's own dot answers the same), ${on.buttonWidth}×${on.buttonHeight}px target on a pointer and ${thumb.buttonWidth}×${thumb.buttonHeight}px under a thumb, off state ${off.dotBackground}, reading state ${pending.dotBackground}, WebKit agrees at ${safariMeasure.dotWidth}px`);
+console.log(`supervisor dot: ${on.dotWidth}×${on.dotHeight}px = the session title's ${on.titleFontSize}px, in the live-sync ink ${on.dotBackground} (the file header's own dot answers the same), ${on.buttonWidth}×${on.buttonHeight}px target on a pointer and ${thumb.buttonWidth}×${thumb.buttonHeight}px under a thumb, off state ${off.dotBackground}, reading state ${pending.dotBackground}, a flip in flight ${saving.dotBackground} breathing ${saving.dotAnimation}, an unconfirmed flip ${failed.dotBackground}, WebKit agrees at ${safariMeasure.dotWidth}px`);

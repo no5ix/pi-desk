@@ -37,21 +37,39 @@ import { useI18n } from "@/hooks/useI18n";
  * conversation's subagents are unsettled, or its background tasks are running, owes a check that is
  * taken when that work settles — the same question the announcer's quiet window answers, in the same
  * shape (`docs/agents/background-tasks.md` item 6).
+ *
+ * The dot is **settled only when the server answered**. A flip is applied at once, so the dot breathes
+ * in the neutral ink while the write is in flight (`data-saving`, `aria-busy`); when the answer lands
+ * it takes the real state's ink. A flip the server never answered — the request queued behind the
+ * page's long-lived streams, a runtime that restarted under it — rolls back to the server's state and
+ * wears `data-failed`, because the switch controls a decision made in the **runtime** process: a dot
+ * that lights green on a write that never landed is a switch that lies, and "the supervisor is on, why
+ * did nothing come out?" becomes unanswerable.
  */
 export function TopbarSupervisorSwitch({ sessionId }: { sessionId: string }) {
   const { t } = useI18n();
-  const { enabled, synced, toggle } = useConversationSupervisor(sessionId);
+  const { enabled, synced, saving, failed, toggle } = useConversationSupervisor(sessionId);
   // Until the server's state is read, an absent record is not an answer: a conversation the
   // reader silenced would flash green on every reload. A pending dot wears the neutral ink.
   const on = enabled && synced;
+  // A flip in flight is a request, not a state: the dot stays neutral and breathes until the server
+  // answers, so the ink a reader trusts is always the ink the supervisor will read.
+  const pending = !synced || saving;
   return (
     <button
       type="button"
       className="app-topbar-supervisor"
-      data-pending={synced ? undefined : "true"}
+      data-pending={pending ? "true" : undefined}
+      data-saving={saving ? "true" : undefined}
+      data-failed={failed ? "true" : undefined}
       aria-pressed={on}
+      aria-busy={saving || undefined}
       aria-label={t("topbar.supervisor")}
-      title={t(on ? "topbar.supervisorOn" : "topbar.supervisorOff")}
+      title={t(saving
+        ? "topbar.supervisorSaving"
+        : failed
+          ? "topbar.supervisorFailed"
+          : on ? "topbar.supervisorOn" : "topbar.supervisorOff")}
       onClick={() => {
         void toggle();
       }}

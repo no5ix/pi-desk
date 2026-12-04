@@ -45,6 +45,62 @@ function render() {
   return hook;
 }
 
+/** The same hook with a short deadline, so a test measures the deadline rather than waiting for it. */
+function renderWithDeadline(requestTimeoutMs) {
+  const hook = renderHook(useSessionUiState, { requestTimeoutMs });
+  mounted.push(hook);
+  return hook;
+}
+
+test("a write that never answers dies at its deadline: the optimistic state cannot stick", async () => {
+  // The conversation header's supervisor dot is driven by this store, and a page here spends its
+  // browser connection pool on long-lived SSE streams. Over HTTP/1.1 a small POST can therefore sit
+  // queued *inside the browser* with no server to time it out, and an unbounded write leaves the dot
+  // claiming a switch the server never received — while noteRevision refuses to re-read, because a
+  // write is in flight. That is "the supervisor is on, why did nothing come out?".
+  answers.push(served(uiState(1)));
+  const hook = renderWithDeadline(20);
+  await settle(hook);
+
+  const never = () => new Promise(() => undefined);
+  answers.push(never);
+  const write = hook.result.apply({ action: "set-supervisor", ids: ["s"], supervisor: false });
+  hook.flush();
+  assert.equal(hook.result.saving, true, "the write is in flight, and the hook says so");
+
+  answers.push(served(uiState(1)));
+  assert.equal(await write, false, "the deadline ends the write");
+  hook.flush();
+  assert.equal(hook.result.saving, false, "and nothing is claimed as settled that the server never answered");
+  assert.match(hook.result.error, /timed out/i, "the failure is named, not silent");
+  assert.deepEqual(requests.map(({ method }) => method), ["GET", "POST", "GET"], "the server's real state is re-read");
+});
+
+test("a read that never answers dies at its deadline and releases the read that is 'already on its way'", async () => {
+  answers.push(served(uiState(1)));
+  const hook = renderWithDeadline(20);
+  await settle(hook);
+
+  // A read that hangs would hold the hook's "a GET is already on its way" gate forever, so news of a
+  // pin, an archive or a supervisor flip in another window would stop arriving for the rest of the
+  // session. The deadline gives the gate back.
+  answers.push(() => new Promise(() => undefined));
+  hook.result.noteRevision(2);
+  hook.flush();
+  assert.deepEqual(requests.map(({ method }) => method), ["GET", "GET"], "the news asked for one read");
+
+  // The deadline is a wall clock, so the test waits past it (the hook's own deadline is 20 ms here).
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  hook.flush();
+  assert.match(hook.result.error, /timed out/i);
+
+  answers.push(served(uiState(4)));
+  hook.result.noteRevision(4);
+  await settle(hook);
+  assert.deepEqual(requests.map(({ method }) => method), ["GET", "GET", "GET"], "a later revision is chased again");
+  assert.equal(hook.result.state.revision, 4);
+});
+
 test("a failed first GET settles loaded but not synced; a write response syncs it for good", async () => {
   answers.push(refused(500, "disk on fire"));
   const hook = render();

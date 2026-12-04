@@ -326,7 +326,12 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
     return;
   }
   if (!supervisorOn(run.host)) {
-    finishSupervision(entry, env, "the supervisor is off for this conversation");
+    // Say it even when nothing was owed: this is the whole reason a conversation gets no check, and a
+    // silent no-op is how "why didn't the supervisor come out?" became unauditable. The announcer
+    // (`lib/task-completion-server.ts`) logs its own `supervisor-off` skip for the same reason.
+    cancelFollowUp(entry);
+    entry.owed = null;
+    env.log(`[supervisor] ${shortSession(run.host.sessionId)}: the switch is off, a finished run asks for nothing.`);
     return;
   }
   entry.owed = { outcome: run.outcome, at: env.now() };
@@ -338,7 +343,7 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
     env.log(`[supervisor] ${shortSession(run.host.sessionId)} started background work, the check waits for it.`);
     return;
   }
-  evaluateSupervision(entry, env);
+  evaluateSupervision(entry, env, "the run just ended");
 }
 
 /**
@@ -418,8 +423,12 @@ export function clearAllSupervision(): number {
  * Every part of the decision is read at this instant: the switch, what is running, the latest reply.
  * A conversation that is at work, or in the middle of a run, keeps what it owes and asks again at the
  * next checkpoint — a background task's frame, the last subagent report, the next run's end.
+ *
+ * `why` names the checkpoint that asked, and only the checkpoints that a reader can be waiting on pass
+ * it: a run's end says "at work, the check waits" so the log answers why nothing came out, while the
+ * extension's frames — which arrive continuously — stay quiet and just keep the check owed.
  */
-function evaluateSupervision(entry: SupervisionEntry, env: SupervisorEnv): void {
+function evaluateSupervision(entry: SupervisionEntry, env: SupervisorEnv, why?: string): void {
   const owed = entry.owed;
   if (!owed) return;
   if (!env.enabled()) return;
@@ -432,8 +441,16 @@ function evaluateSupervision(entry: SupervisionEntry, env: SupervisorEnv): void 
     finishSupervision(entry, env, "the wait for the conversation to finish ran out");
     return;
   }
-  if (conversationAtWork(host)) return;
-  if (!canSend(host)) return;
+  if (conversationAtWork(host)) {
+    if (why) {
+      env.log(`[supervisor] ${shortSession(host.sessionId)} is at work (${String(backgroundTasksRunning(host))} background task(s), subagents ${subagentsRunning(host) ? "running" : "quiet"}) after ${why}, the check stays owed.`);
+    }
+    return;
+  }
+  if (!canSend(host)) {
+    if (why) env.log(`[supervisor] ${shortSession(host.sessionId)} cannot take a prompt after ${why}, the check stays owed.`);
+    return;
+  }
   entry.owed = null;
   const decision = decideSupervision(host.sessionId, owed.outcome, readAssistantText(host), env.maxAttempts());
   if (decision.kind === "continue") {

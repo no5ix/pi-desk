@@ -429,6 +429,19 @@ conversation the user was waiting on. The rule, all of it in the announcer:
    above; a conversation found at work again keeps what it owes, and `SUPERVISION_MAX_WAIT_MS` bounds a
    check owed to work that never settles. Pinned by the coordinator cases in `lib/agent-supervisor.test.mjs`.
 
+The flip that carries the switch into that file is a **bounded** request (`SESSION_UI_STATE_REQUEST_TIMEOUT_MS`,
+`lib/fetch-timeout.ts`), because a page's long-lived SSE streams are the browser's whole connection pool and a
+small JSON write can sit queued *inside the browser* with no server to time it out. The dot breathes in the
+neutral ink while the write is open (`data-saving`, `aria-busy`) and wears the `--warning` ink (`data-failed`,
+painted over `aria-pressed="true"`) when the write died — the switch decides what the **runtime** does at a run's
+end, so a green dot over a record the runtime never received is a switch that lies, and an unbounded write also
+freezes it, because `noteRevision` will not re-read while a write is in flight. And the runtime's log answers
+"why did nothing come out?": a finished run of a muted conversation logs `the switch is off, a finished run asks
+for nothing`, and a check deferred by work in flight logs what it is waiting for with the counts it read; the
+extension's frames, which arrive continuously, stay quiet, so the log stays the size of a conversation's runs.
+Pinned by `hooks/useConversationSupervisor.test.mjs`, `hooks/useSessionUiState.test.mjs` and the log cases in
+`lib/agent-supervisor.test.mjs`.
+
 The seam is pinned end to end by `lib/background-tasks/integration.test.mjs`: a real pi session, the
 real `pi-background-tasks` extension, the app's bridge and the app's announcer, three tasks and the
 turns they wake — exactly one notice per channel, its span the whole job, and silence at the

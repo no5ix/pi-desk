@@ -12,11 +12,15 @@ import test from "node:test";
 //   - its box is the **session title's own height** (`--fs-small`, the token the title's
 //     `font-size` uses), while the **hit box** stays a target a thumb can hit;
 //   - the state is the server's and per conversation, and it reaches the announcer
-//     (`lib/task-completion-server.ts`) that it controls.
+//     (`lib/task-completion-server.ts`) that it controls;
+//   - the dot is **settled only when the server answered**: a flip breathes in the neutral ink while
+//     the write is open, and a flip that never reached the server rolls back to the server's record
+//     and wears `data-failed` — the ink must be the state the runtime's supervisor will read.
 
 const appShell = readFileSync(new URL("./AppShell.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const switchSource = readFileSync(new URL("./TopbarSupervisorSwitch.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const hookSource = readFileSync(new URL("../hooks/useConversationSupervisor.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const storeSource = readFileSync(new URL("../hooks/useSessionUiState.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const sharedSource = readFileSync(new URL("../lib/session-ui-state-shared.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const announcer = readFileSync(new URL("../lib/task-completion-server.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -49,14 +53,38 @@ test("the switch is a dot button whose default is on", () => {
   assert.match(switchSource, /<button\n\s*type="button"\n\s*className="app-topbar-supervisor"/, "a real <button>, styled by a class");
   assert.match(switchSource, /aria-pressed=\{on\}/, "a toggle announces its state; the accessible name does not repeat it");
   assert.match(switchSource, /aria-label=\{t\("topbar\.supervisor"\)\}/, "an icon-only control names itself");
-  assert.match(switchSource, /title=\{t\(on \? "topbar\.supervisorOn" : "topbar\.supervisorOff"\)\}/);
+  assert.match(switchSource, /title=\{t\(saving\s*\? "topbar\.supervisorSaving"\s*:\s*failed\s*\? "topbar\.supervisorFailed"\s*:\s*on \? "topbar\.supervisorOn" : "topbar\.supervisorOff"\)\}/,
+    "the tip says which of the four states the dot is in, including the two in-between ones");
   assert.ok(!/style=\{\{/.test(switchSource), "no inline style: the sheet owns the dot");
   // On is the absence of a record, and the dot says so before the server has answered.
   assert.match(switchSource, /const on = enabled && synced;/);
   assert.match(hookSource, /conversationSupervisorEnabled\(state, sessionId\)/);
   assert.match(sharedSource, /return entry\?\.supervisor !== false;/, "a session nobody switched off is supervised");
-  assert.match(switchSource, /data-pending=\{synced \? undefined : "true"\}/,
+  assert.match(switchSource, /const pending = !synced \|\| saving;/,
+    "a state not yet read, and a flip not yet answered, are both 'not settled': the dot is neutral");
+  assert.match(switchSource, /data-pending=\{pending \? "true" : undefined\}/,
     "before the state is read the dot is neutral, so a silenced conversation never flashes green on reload");
+  assert.match(switchSource, /data-saving=\{saving \? "true" : undefined\}/);
+  assert.match(switchSource, /data-failed=\{failed \? "true" : undefined\}/);
+  assert.match(switchSource, /aria-busy=\{saving \|\| undefined\}/, "the in-flight flip is announced to a screen reader too");
+});
+
+test("the dot's ink is the state the supervisor reads: pending, saving and failed are all named", () => {
+  // The switch decides what the **runtime** does at a run's end, so a green dot is a claim about the
+  // server's record. The three not-settled states must paint something other than the live-sync ink.
+  const pending = block(".app-topbar-supervisor[data-pending=\"true\"]::before");
+  assert.match(pending, /background: var\(--border\);/, "a state not yet read is neutral");
+  const saving = block(".app-topbar-supervisor[data-saving=\"true\"]::before");
+  assert.match(saving, /background: var\(--border\);/, "a flip the server has not answered is neutral");
+  assert.match(saving, /animation: supervisor-dot-save-pulse/, "and breathes, so it reads as moving");
+  const failed = block(".app-topbar-supervisor[data-failed=\"true\"]::before");
+  assert.match(failed, /background: var\(--warning\);/, "a flip that did not land is the app's 'this did not go through' ink");
+  assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(saving + failed), "no literal colour in the dot's rules");
+  assert.match(css, /@keyframes supervisor-dot-save-pulse \{[\s\S]*?opacity: 0\.35;/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\n\s*\.app-topbar-supervisor\[data-saving="true"\]::before \{\n\s*animation: none;/,
+    "a reduced-motion reader gets the same information without the breath");
+  assert.ok(css.indexOf('.app-topbar-supervisor[data-failed="true"]::before {') > css.indexOf('.app-topbar-supervisor[aria-pressed="true"]::before {'),
+    "a failed flip is painted over the pressed state: the dot cannot claim a supervision the server refused");
 });
 
 test("the dot's ink is the live-sync dot's ink", () => {
@@ -97,19 +125,27 @@ test("the dot is the session title's height, and the button stays a target", () 
   assert.match(thumb[0], /margin: -13px 0;/, "the thumb's 40px box stays on the title's line, so the header stays two lines tall");
 });
 
-test("the state is the server's, per conversation, and one stream carries its news", () => {
+test("the state is the server's, per conversation, one stream carries its news, and every request is bounded", () => {
   assert.match(hookSource, /useSessionUiState\(\)/, "the sidebar's own state store: pins and the supervisor dot are one implementation");
   assert.match(hookSource, /action: "set-supervisor"/);
   assert.match(hookSource, /subscribeAppEvent\("running"/, "a new panel's news is a topic on the browser's one shared stream");
   assert.ok(!/new EventSource|openSharedEventStream/.test(hookSource), "never a stream of this dot's own");
+  assert.match(hookSource, /setFailed\(!ok\)/, "a flip the server did not accept is reported, not swallowed");
   assert.match(sharedSource, /\| \{ action: "set-supervisor"; ids: string\[\]; supervisor: boolean \}/);
   // The switch reaches the thing it controls: the server's own announcer.
   assert.match(announcer, /if \(!env\.supervisorEnabled\(sessionId\)\) \{\n\s*return \{ skipped: "supervisor-off"/);
   assert.equal(announcer.split('skipped: "supervisor-off"').length - 1, 2, "a finished run and an attention push are both gated");
+  // And the write that carries the flip is bounded: a request queued behind the page's long-lived
+  // streams inside the browser has no server to time it out, and an unbounded one leaves the dot green
+  // over a record the runtime never received.
+  assert.match(storeSource, /export const SESSION_UI_STATE_REQUEST_TIMEOUT_MS = [\d_]+;/);
+  assert.match(storeSource, /fetchWithDeadline\(SESSION_UI_STATE_URL, timeoutMs, \{ cache: "no-store" \}\)/, "the read is bounded");
+  assert.match(storeSource, /fetchWithDeadline\(SESSION_UI_STATE_URL, timeoutMs, \{\n\s*method: "POST"/, "the write is bounded");
+  assert.match(storeSource, /readJsonWithDeadline\(response, timeoutMs\)/, "and so is the body: headers-then-silence is the same starved pool");
 });
 
 test("every locale names the switch and says what each state does", () => {
-  for (const key of ["topbar.supervisor", "topbar.supervisorOn", "topbar.supervisorOff"]) {
+  for (const key of ["topbar.supervisor", "topbar.supervisorOn", "topbar.supervisorOff", "topbar.supervisorSaving", "topbar.supervisorFailed"]) {
     assert.equal(locales.split(`"${key}"`).length - 1, 3, `${key} exists in en, zh-CN and zh-TW`);
   }
 });
