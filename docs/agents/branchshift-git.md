@@ -309,6 +309,28 @@ host, the browser does it here.
   false clears it) and when the view switches repository. `.git-operation-error` is gone
   from `app/native-theme.css` with the markup; `.git-status-warning > .git-status-item` is
   the `min-width: 0` that makes git's long words ellipsize inside the item.
+- **Every git refusal in the Git view rides that one foot row** (2026-12, by request: a
+  `fatal: 'wt/simple-load-easy-top-pi' is already used by worktree at '…'` printed as a red
+  block with a `Read again` box, over the branches it covered). The rule the banner started is
+  now the panel's: a view paints **no** failure row of its own — not the panel body (one failed
+  slice of the opening snapshot used to replace every column), not the branch tree, the commit
+  page, its Shelf tabs, the commits log, nor the commit detail's diff box, and `GitErrorLine`
+  and the hidden `clear` buttons are gone from them.
+  The funnel is `GitStatusContext` / `useGitStatusNotice` (`components/git/git-api.ts`): a
+  **keyed** notice per surface, newest worn by the row, the rest counted by
+  `git.statusMoreNotices`; `useGitMutation` reports its own `error` (so no call site can skip
+  it, exactly as it reports the running label), and `useGitReadStatusNotice` carries a failed
+  read. The press the red block owned moves with the sentence — `.git-status-action` in the row
+  reads the failed read again (`gitPanel.reload`), clears a refused command
+  (`git.statusDismiss`), and re-reads a commit's patch through the pane's own ref, because the
+  hook runs above the pane's early return and `loadPatch` is written below it. Reports compare
+  the **words**, never the object's identity, and the press is read through a ref: a view that
+  builds its notice inline re-creates it every render, and a host keyed on identity re-renders
+  the panel forever (`components/SessionSidebar.projects-report.test.mjs` is the same loop).
+  A notice is cleared by the surface that wrote it (its settle, its unmount) and by a repository
+  switch. **Dialogs are the exception**: `BlameDialog` / `CompareDialog` / the conflict dialog
+  are rendered outside the panel's `GitStatusContext.Provider`, so they keep their own
+  `GitState`/`GitErrorLine` — a modal's message cannot go to a row behind its own backdrop.
 
 ## When the panel reads, and when it keeps what it read
 

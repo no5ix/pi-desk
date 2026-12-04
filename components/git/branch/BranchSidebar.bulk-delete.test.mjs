@@ -305,7 +305,7 @@ test("the batch states its force switch, per batch", () => {
   assert.match(plan, /params: \{ branch: branch\.name, force: bulkForce \}/, "the switch is the local delete's flag");
   assert.match(plan, /params: \{ branch: tag\.name, force: true \}/, "a tag is forced as the tag menu forces it");
 
-  const strip = slice(sidebar, '{bulkMode ? (\n        <div className="git-bulk-strip">', "{branches.error", "the picking list's strip");
+  const strip = slice(sidebar, '{bulkMode ? (\n        <div className="git-bulk-strip">', "{/* A read git refused is not a line in the tree", "the picking list's strip");
   // The "N selected" line is gone (2026-12, by request): mounted the moment the bin opens, it read
   // "0 selected" at the reader who has picked nothing, and the number it counted is on the check
   // mark's own label at the press that is about to delete them.
@@ -342,7 +342,7 @@ test("Both couples a branch's two rows, one press per name", () => {
   // under a section that starts folded. Asked for (2026-12): a `Both` box after `Force` that
   // makes one box answer both halves, in both directions, and takes both back on the uncheck.
   assert.match(sidebar, /const \[bulkBoth, setBulkBoth\] = useState\(false\);/, "off by default");
-  const strip = slice(sidebar, '{bulkMode ? (\n        <div className="git-bulk-strip">', "{branches.error", "the picking list's strip");
+  const strip = slice(sidebar, '{bulkMode ? (\n        <div className="git-bulk-strip">', "{/* A read git refused is not a line in the tree", "the picking list's strip");
   assert.ok(strip.indexOf("git.bulkDeleteForce") < strip.indexOf("git.bulkDeleteBoth"), "Both sits after Force");
   assert.match(strip, /label=\{t\("git\.bulkDeleteBoth"\)\}[\s\S]*checked=\{bulkBoth\}/, "and the box is the switch itself");
   assert.match(strip, /title=\{t\("git\.bulkDeleteBothTitle"\)\}/, "with the sentence naming what it couples");

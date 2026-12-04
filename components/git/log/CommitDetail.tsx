@@ -7,9 +7,9 @@ import { joinFilePath } from "@/lib/file-paths";
 import type { CommitNode, DiffFile } from "@/lib/git/types";
 import { DiffView } from "../../DiffView";
 import { CommitRefChips } from "./RefChips";
-import { gitCommand, useGitMutation, type GitTarget } from "../git-api";
+import { gitCommand, useGitMutation, useGitStatusNotice, type GitTarget } from "../git-api";
+import { gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import {
-  GitErrorLine,
   GitIconButton,
   GitRowMenuButton,
   GitState,
@@ -65,7 +65,9 @@ export function CommitDetail({
 }: Props) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
-  const { run, error, clearError } = useGitMutation(target);
+  // git's answer to a press here is reported to the panel's foot row by the hook that ran it
+  // (2026-12, by request), so this pane destructures no `error` and prints no failure line.
+  const { run } = useGitMutation(target);
   const [files, setFiles] = useState<DiffFile[] | null>(null);
   const [filesKey, setFilesKey] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -103,6 +105,32 @@ export function CommitDetail({
   // it would change the hook count between "no commit" and "a commit".
   const groups = useMemo(() => groupFiles(files ?? []), [files]);
   const repositoryRoot = target.cwd;
+  /**
+   * The foot row's read-again press for a patch git would not read.
+   *
+   * The press lives in the panel's foot row and the patch belongs to a file picked in this
+   * pane, so the press reaches the read through a ref: the hook has to run above the pane's
+   * early return (hooks before it, always), and `loadPatch` is written below it. The
+   * assignment below is the pane's own, made when a commit is on screen.
+   */
+  const patchRetryRef = useRef<() => void>(() => undefined);
+  patchRetryRef.current = () => undefined;
+  /** A patch git would not read is said in the panel's foot row (2026-12, by request): the
+   *  triangle, git's news on one line, the whole answer in the tip, the press that reads it
+   *  again. The diff area keeps its box — a refusal about one file used to push the file list
+   *  the reader is picking from off the pane. */
+  useGitStatusNotice(
+    "commit-detail-patch",
+    patchError
+      ? {
+        text: gitOperationErrorSummary(patchError),
+        fullText: t("gitPanel.diffError", { message: patchError }),
+        title: t("git.readErrorTitle"),
+        actionLabel: t("gitPanel.reload"),
+      }
+      : null,
+    () => patchRetryRef.current(),
+  );
 
   useEffect(() => {
     if (commit?.hash) return;
@@ -162,6 +190,12 @@ export function CommitDetail({
       setPatchState("error");
       setPatchError((fetchError as Error).message);
     }
+  };
+
+  // The foot row's read-again press is armed here, where the read and the picked file are known.
+  patchRetryRef.current = () => {
+    const file = (files ?? []).find((entry) => entry.newPath === selectedFile);
+    if (file) void loadPatch(file);
   };
 
   /* The operation is named in the panel's status row by `useGitMutation` (the words
@@ -347,12 +381,10 @@ export function CommitDetail({
       <div className="git-commit-diff">
         {patchState === "loading" ? <GitState kind="loading" text={t("gitPanel.loadingDiff")} /> : null}
         {patchState === "too-large" ? <GitState kind="empty" text={t("gitPanel.diffTooLarge")} /> : null}
-        {patchState === "error" ? (
-          <GitState kind="error" text={t("gitPanel.diffError", { message: patchError ?? "" })} onRetry={() => {
-            const file = (files ?? []).find((entry) => entry.newPath === selectedFile);
-            if (file) void loadPatch(file);
-          }} />
-        ) : null}
+        {/* A patch git would not read is named in the panel's foot row, with the warning glyph
+            and the press that reads it again (2026-12, by request): the red line used to sit in
+            this box and push the file list — the list the reader picks the next file from — up
+            and out of the pane. */}
         {patch && patchState === "idle" ? (
           <div className="git-commit-diff-body">
             <DiffView patch={patch} />
@@ -365,8 +397,9 @@ export function CommitDetail({
         ) : null}
       </div>
 
-      <GitErrorLine error={error} />
-      <button type="button" className="git-hidden-clear" onClick={clearError} hidden aria-hidden="true">clear</button>
+      {/* A press git refused is said in the panel's foot row by `useGitMutation` itself, with the
+          warning glyph and the press that clears it (2026-12, by request) — no line here, and no
+          hidden dismiss button, which is what the foot row's own press replaced. */}
       {menu ? <GitMenu menu={menu} onDone={close} /> : null}
     </div>
   );

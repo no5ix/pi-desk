@@ -3,12 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { IdeaShelfEntry, ShelveEntry, WorkingTreeFile } from "@/lib/git/types";
-import { gitCommand, useGitMutation, useGitQuery, type GitTarget } from "../git-api";
+import { gitCommand, useGitMutation, useGitQuery, useGitReadStatusNotice, type GitTarget } from "../git-api";
 import {
   GitCheckbox,
   GitCommitIcon,
   GitDialog,
-  GitErrorLine,
   GitIdeaShelfIcon,
   GitIconButton,
   GitMenu,
@@ -134,8 +133,13 @@ function CommitTab({
 }: Omit<Props, "tab">) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
-  const { run, busy, error, clearError } = useGitMutation(target);
+  // A press git refused is reported to the panel's foot row by the hook that ran it (2026-12, by
+  // request), so this page destructures no `error` and prints no failure line over its file rows.
+  const { run, busy } = useGitMutation(target);
   const changes = useGitQuery<WorkingTreeFile[]>(target, "getWorkingTreeChanges", {}, { deps: [refreshToken], seed: changesSeed });
+  /** The working tree git would not read is said in the panel's foot row, with the warning
+   *  triangle, git's whole answer in the tip, and the press that asks for the read again. */
+  useGitReadStatusNotice("commit-changes", changes.error, changes.reload);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState("");
   const [amend, setAmend] = useState(false);
@@ -364,13 +368,12 @@ function CommitTab({
         </GitIconButton>
       </div>
 
-      <GitErrorLine error={error} />
-      <button type="button" onClick={clearError} hidden aria-hidden="true">clear</button>
+      {/* A refused press and a failed read are in the panel's foot row now, behind the warning
+          glyph — this page keeps no failure line of its own (2026-12, by request). */}
 
       <div className="git-change-list" role="tree" aria-label={t("git.changesTitle")}>
         {changes.loading && !changes.data ? <GitState kind="loading" text={t("git.changesLoading")} /> : null}
         {!changes.loading && files.length === 0 ? <GitState kind="empty" text={t("git.changesEmpty")} /> : null}
-        {changes.error ? <GitState kind="error" text={changes.error.message} onRetry={changes.reload} /> : null}
 
         {([
           ["staged", t("git.groupStaged"), groups.staged],
@@ -565,7 +568,8 @@ function ShelfTab({
 }: Pick<Props, "target" | "refreshToken" | "onChanged">) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
-  const { run, busy, error } = useGitMutation(target);
+  // git's answer to a shelve, an apply, a drop: the hook reports it to the panel's foot row.
+  const { run, busy } = useGitMutation(target);
   const shelves = useGitQuery<ShelveEntry[]>(target, "getShelves", {}, { deps: [refreshToken] });
 
   const act = async (command: string, params: Record<string, unknown> = {}) => {
@@ -652,7 +656,7 @@ function ShelfTab({
   // menu; a file row keeps its own menu for its diff and its single-file unshelve.
   return (
     <div className="git-shelf-tab">
-      <GitErrorLine error={error} />
+      {/* A refusal git answered for this tab is said in the panel's foot row, not over its rows. */}
       {shelves.loading && !shelves.data ? <GitState kind="loading" text={t("git.shelfLoading")} /> : null}
       {!shelves.loading && (shelves.data?.length ?? 0) === 0 ? (
         <GitState kind="empty" text={t("git.shelfEmpty")} />
@@ -725,7 +729,8 @@ function IdeaShelfTab({
   onChanged,
 }: Pick<Props, "target" | "refreshToken" | "onChanged">) {
   const { t } = useI18n();
-  const { run, busy, error, clearError } = useGitMutation(target);
+  // git's answer to an idea shelve, an apply, a drop: the hook reports it to the panel's foot row.
+  const { run, busy } = useGitMutation(target);
   const shelves = useGitQuery<IdeaShelfEntry[]>(target, "getIdeaShelves", {}, { deps: [refreshToken] });
   const [importOpen, setImportOpen] = useState(false);
   const [patchName, setPatchName] = useState("");
@@ -749,8 +754,7 @@ function IdeaShelfTab({
           <ImportIcon />
         </GitIconButton>
       </div>
-      <GitErrorLine error={error} />
-      <button type="button" onClick={clearError} hidden aria-hidden="true">clear</button>
+      {/* A refusal git answered for this tab is said in the panel's foot row, not over its rows. */}
       {shelves.loading && !shelves.data ? <GitState kind="loading" text={t("git.ideaLoading")} /> : null}
       {!shelves.loading && (shelves.data?.length ?? 0) === 0 ? (
         <GitState kind="empty" text={t("git.ideaEmpty")} />

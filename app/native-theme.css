@@ -18552,6 +18552,26 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   min-width: 0;
 }
 
+/* The move a refusal offers, in the foot row beside the words (2026-12, by request). The
+   failure rows that used to print under the rows carried their own `Read again` plate; when
+   the sentence moved down to the foot row the press moved with it, and a warning with no way
+   out is a complaint. It is the row's own size (`--fs-micro`), the app's hover step, and
+   `flex: 0 0 auto` — the words ellipsize, the press never gets cut. */
+.git-status-action {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 2px 7px;
+  background: var(--bg-hover);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.git-status-action:hover {
+  background: var(--bg-selected);
+}
+
 /* The tip a refused operation's row opens prints git's answer whole, and git's answer is
    many lines: the `error:` line and its `hint:` lines each start on their own. The shared
    tip value collapses them into one grey river (`.app-topbar-tip-value` is

@@ -4,9 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n } from "@/hooks/useI18n";
 import type { CommitNode, GraphData, GraphLayoutResult } from "@/lib/git/types";
-import { gitCommand, useGitActive, useGitMutation, useGitQuery, type GitTarget } from "../git-api";
+import { gitCommand, useGitActive, useGitMutation, useGitQuery, useGitStatusNotice, type GitTarget } from "../git-api";
+import { gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import {
-  GitErrorLine,
   GitIconButton,
   GitRowMenuButton,
   GitState,
@@ -342,7 +342,9 @@ export function LogPanel({
 }: Props) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
-  const { run, busy, error, clearError } = useGitMutation(target);
+  // A press git refused is reported to the panel's foot row by the hook itself (2026-12, by
+  // request), so this view destructures no `error` and prints no failure line of its own.
+  const { run, busy } = useGitMutation(target);
   const [filters, setFilters] = useState<LogCommitFilter>({ search: "", author: "", since: "", until: "" });
   const [showFilters, setShowFilters] = useState(false);
   const [commits, setCommits] = useState<CommitNode[]>([]);
@@ -355,6 +357,21 @@ export function LogPanel({
   // and show "No commit matches this filter." for a branch with hundreds of
   // commits, which sent the reader to look for a filter they had not set.
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** A commit list git would not answer is said in the panel's foot row (2026-12, by request):
+   *  the triangle, git's news on one line, the whole answer in the tip, and the read-again press
+   *  that re-runs the read. The graph column keeps its rows. */
+  useGitStatusNotice(
+    "log-read",
+    loadError
+      ? {
+        text: gitOperationErrorSummary(loadError),
+        fullText: t("git.logFailed", { reason: loadError }),
+        title: t("git.readErrorTitle"),
+        actionLabel: t("gitPanel.reload"),
+      }
+      : null,
+    onChanged,
+  );
   const [unavailableRef, setUnavailableRef] = useState<string | null>(null);
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
   const [multi, setMulti] = useState<string[]>([]);
@@ -1010,12 +1027,10 @@ export function LogPanel({
         </div>
       ) : null}
 
-      <GitErrorLine error={error} />
+      {/* A refused press and a failed read are both said in the panel's foot row now, with the
+          warning glyph; the log keeps no failure line of its own (2026-12, by request). */}
       {unavailableRef ? <GitState kind="empty" text={t("git.refUnavailable", { ref: unavailableRef })} /> : null}
       {loading ? <GitState kind="loading" text={t("git.logLoading")} /> : null}
-      {!loading && loadError ? (
-        <GitState kind="error" text={t("git.logFailed", { reason: loadError })} onRetry={() => onChanged()} />
-      ) : null}
       {!loading && !commits.length && !unavailableRef && !loadError ? <GitState kind="empty" text={t("git.logEmpty")} /> : null}
       {/* `Locate` that found no row for the ref says which ref it looked for. A jump
           that answered nothing reads as a menu row that is not wired up. */}

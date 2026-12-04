@@ -62,16 +62,17 @@ test("the snapshot is one command, local git, with the panel's deadline", () => 
     "opening the panel asks for nothing over the network");
 });
 
-test("a slice that failed is that view's failure row, with the panel's retry", () => {
+test("a slice that failed is said in the panel's foot row, with the panel's retry", () => {
   // Six requests had six error rows. The snapshot has slices, and each keeps its
   // own: one unreadable read must not turn the panel into a blank box.
   assert.match(gitApi, /error: new GitRequestError\(slice\.error\.code, slice\.error\.message, slice\.error\.recovery\)/,
     "the slice carries git's own words");
   assert.match(gitApi, /\/\*\* The panel's own refresh; a slice has no request of its own to retry\. \*\/\n\s*reload: \(\) => void;/,
     "and every slice carries the panel's reload as its retry");
-  assert.match(panel, /branches\.error/, "the panel still gates its body on the branch list's failure");
-  assert.match(panel, /<GitState kind="error" text=\{branches\.error\.message\} onRetry=\{branches\.reload\}/,
-    "in the same row, in the same words");
+  assert.match(panel, /useGitReadStatusNotice\("panel-branches", branches\.error, branches\.reload\)/,
+    "a failed read is said in the panel's foot row — the warning glyph, git's news on one line, the read-again press (2026-12, by request)");
+  assert.ok(!/\{branches\.error \?/.test(panel),
+    "the panel no longer replaces every column with one slice's red block: the columns it can read stay on screen");
 });
 
 test("the expensive reads stay with the view that asks for them", () => {

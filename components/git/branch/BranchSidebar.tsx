@@ -35,6 +35,7 @@ import {
   useGitMutation,
   useGitOperationHost,
   useGitQuery,
+  useGitReadStatusNotice,
   type GitOperationHint,
   type GitTarget,
 } from "../git-api";
@@ -353,7 +354,8 @@ export function BranchSidebar({
    */
   const [bulkRefusal, setBulkRefusal] = useState<string | null>(null);
 
-  const { run, busy, error, clearError, setError } = useGitMutation(target);
+  // `error` is not this view's to print: the hook reports git's answer to the panel's foot row.
+  const { run, busy, setError } = useGitMutation(target);
   /** The panel's "git is running" row, for the batch: the tree runs the loop, so it reports each branch. */
   const operations = useGitOperationHost();
   const branches = useGitQuery<import("@/lib/git/types").BranchInfo[]>(target, "getBranches", {}, { deps: [refreshToken], seed: branchesSeed });
@@ -362,6 +364,11 @@ export function BranchSidebar({
   // groups directly leaves `name` undefined and the branch tree crashes on it.
   const remoteBranches = useGitQuery<import("@/lib/git/types").RemoteBranchGroup[]>(target, "getRemoteBranches", {}, { deps: [refreshToken], seed: remoteBranchesSeed });
   const tags = useGitQuery<import("@/lib/git/types").TagInfo[]>(target, "getTags", {}, { deps: [refreshToken] });
+  /** A branch list git would not answer is said in the panel's foot row (2026-12, by request).
+   *  The red row used to sit **in** the tree, above the sections, and `Read again` under it: the
+   *  refusal is one sentence, the tree is the reader's working surface, and the foot row is where
+   *  the panel already says what git did and what it refused. The row's press is the same reload. */
+  useGitReadStatusNotice("branches-read", branches.error, branches.reload);
   const dashboard = useGitQuery<BranchDashboardState>(target, "getBranchDashboardPreferences", {}, { deps: [refreshToken] });
 
   const favorites = dashboard.data?.favorites ?? {};
@@ -1449,7 +1456,8 @@ export function BranchSidebar({
         </div>
       ) : null}
 
-      {branches.error ? <GitState kind="error" text={branches.error.message} onRetry={branches.reload} /> : null}
+      {/* A read git refused is not a line in the tree: it rides the panel's foot row with the
+          warning triangle and the read-again press (`useGitReadStatusNotice`, 2026-12, by request). */}
       {/* A read that has been sitting for `GIT_SLOW_READ_MS` is a connection queue, not a
           disk: say so, and give the reader the move (the deadline ends it with a retry). */}
       {loading ? (
@@ -1460,7 +1468,10 @@ export function BranchSidebar({
         />
       ) : null}
       {isEmpty ? <GitState kind="empty" text={t("git.branchesEmpty")} /> : null}
-      {error ? <GitState kind="error" text={error.message} onRetry={clearError} /> : null}
+      {/* A press git refused (`fatal: 'wt/x' is already used by worktree at '…'`) is not printed
+          under the rows it was pressed on: `useGitMutation` reports it to the panel's foot row —
+          the triangle, git's news on one line, the whole answer in the tip, the press that clears
+          it (2026-12, by request). The branch column keeps showing branches. */}
       {/* A reveal that found no row says which ref it looked for, in the same voice the
           log's `Locate` uses: a menu row that answered nothing reads as one not wired up. */}
       {revealNotice ? <div className="git-locate-notice" role="status" aria-live="polite">{revealNotice}</div> : null}

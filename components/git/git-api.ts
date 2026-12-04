@@ -5,7 +5,7 @@ import { openSharedEventStream } from "@/lib/scheduled-tasks/shared-stream";
 import { fetchWithDeadline, isRequestTimeout } from "@/lib/fetch-timeout";
 import { perf } from "@/lib/perf-marks";
 import { useI18n } from "@/hooks/useI18n";
-import { describeGitOperation, type GitOperationHint } from "@/lib/git/operation-labels";
+import { describeGitOperation, gitOperationErrorSummary, type GitOperationHint } from "@/lib/git/operation-labels";
 
 /**
  * The caller's own words for a running operation, re-exported so a Git view can
@@ -314,6 +314,123 @@ export function useGitOperationHost(): GitOperationHost {
 }
 
 /**
+ * The panel's foot row, as a funnel (2026-12, by request).
+ *
+ * A read git refused, or an operation git refused, used to be printed **where it happened**:
+ * a red block in the branch column that unwrapped git's answer over six lines, said the thing
+ * the reader acts on, and buried the rows they were reading. The view's foot row is already
+ * where the panel says what it is doing (the running operation, the fetch's answer, a ref git
+ * would not delete), so it is where the refusal belongs too: the warning triangle, git's news
+ * on one line, the whole answer in the tip a hover or a tap opens, and the read-again press
+ * beside it.
+ *
+ * Reports are **keyed**, one per surface, so the branch tree's failed read and the commit
+ * page's failed read do not overwrite each other; the newest is the one the row wears. A
+ * notice lives exactly as long as the surface that reported it — the hook clears its key on
+ * every settle and on unmount, so the foot row never goes on accusing a repository that has
+ * answered again.
+ *
+ * A surface that names no host — a dialog, a test — reports nothing and keeps its own failure
+ * row: a dialog's message cannot go to a row behind its own backdrop.
+ */
+export interface GitStatusNotice {
+  /** The row's one line: git's news, ellipsized by CSS. */
+  text: string;
+  /** What the tip prints. Defaults to `text` — the row's own words, read whole. */
+  fullText?: string;
+  /** The tip's label row: the words naming what the text below is. */
+  title?: string;
+  /** The press the row offers beside the words (read again, dismiss). */
+  actionLabel?: string;
+}
+
+export interface GitStatusHost {
+  /** Show `notice` under `id`, or take that notice away with `null`. */
+  report(id: string, notice: GitStatusNotice | null, onAction?: () => void): void;
+}
+
+const NOOP_GIT_STATUS_HOST: GitStatusHost = {
+  report: () => undefined,
+};
+
+export const GitStatusContext = createContext<GitStatusHost>(NOOP_GIT_STATUS_HOST);
+
+export function useGitStatusHost(): GitStatusHost {
+  return useContext(GitStatusContext);
+}
+
+/**
+ * Report one surface's news to the panel's foot row, for exactly as long as it stands.
+ *
+ * The notice is compared on its **words**, never on the object's identity: a view builds the
+ * notice inline, so a host keyed on identity would write the panel's state, re-render the
+ * view, and be asked for the same sentence forever — the render loop every panel's status row
+ * has to refuse. The press is read through a ref, so a new arrow per render moves no report.
+ */
+export function useGitStatusNotice(
+  id: string,
+  notice: GitStatusNotice | null,
+  onAction?: () => void,
+): void {
+  const host = useGitStatusHost();
+  const actionRef = useRef(onAction);
+  useEffect(() => {
+    actionRef.current = onAction;
+  }, [onAction]);
+  const { text, fullText, title, actionLabel } = notice ?? {};
+  useEffect(() => {
+    host.report(
+      id,
+      text ? { text, fullText, title, actionLabel } : null,
+      () => actionRef.current?.(),
+    );
+    return () => host.report(id, null);
+  }, [host, id, text, fullText, title, actionLabel]);
+}
+
+/** The words the foot row prints for a refusal, and the words its tip prints. */
+export function gitStatusNoticeFromMessage(message: string, title: string, actionLabel: string): GitStatusNotice {
+  return {
+    text: gitOperationErrorSummary(message),
+    fullText: message,
+    title,
+    actionLabel,
+  };
+}
+
+/** The same, from a request's error: the row says git's news, the tip says it all, recovery included. */
+export function gitStatusNoticeFromError(
+  error: GitRequestError,
+  title: string,
+  actionLabel: string,
+): GitStatusNotice {
+  return gitStatusNoticeFromMessage(
+    error.recovery ? `${error.message}\n${error.recovery}` : error.message,
+    title,
+    actionLabel,
+  );
+}
+
+/**
+ * A read git refused, said in the panel's foot row (2026-12, by request).
+ *
+ * Kept apart from an operation's refusal because the row's press is a different move: this one
+ * asks for the read again.
+ */
+export function useGitReadStatusNotice(
+  id: string,
+  error: GitRequestError | null,
+  reload: () => void,
+): void {
+  const { t } = useI18n();
+  useGitStatusNotice(
+    id,
+    error ? gitStatusNoticeFromError(error, t("git.readErrorTitle"), t("gitPanel.reload")) : null,
+    reload,
+  );
+}
+
+/**
  * A read, with the panel's rules: one request in flight per key, a stale answer
  * dropped, no polling (the app's rule for this panel — the refresh comes from the event
  * stream and from an explicit reload), a deadline on the request, and one timer: the
@@ -590,6 +707,9 @@ export function useGitInitialState(
   };
 }
 
+/** Keys the foot row's mutation notices apart per hook instance (the tree, the commit page, the log). */
+let gitMutationStatusSeq = 0;
+
 /**
  * A mutation: the running operation named in the view's status row, the command
  * as this hook's own `busy` flag, and git's own words on failure.
@@ -599,6 +719,10 @@ export function useGitInitialState(
  * cannot forget them or name the work with its menu item's label. A caller that
  * knows more than the command name says — a `deleteBranch` press on a **tag**, an AI
  * merge at some verification level — passes a `hint`.
+ *
+ * git's answer on failure is reported to the same row (2026-12, by request): the foot row is
+ * the one place the Git view says what git did, and a refusal printed over the rows it was
+ * pressed on hid those rows.
  */
 export function useGitMutation(target: GitTarget | null) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -643,6 +767,28 @@ export function useGitMutation(target: GitTarget | null) {
     [target, host],
   );
   const clearError = useCallback(() => setError(null), []);
+  /**
+   * git's answer to the press, in the panel's foot row (2026-12, by request).
+   *
+   * The refusal used to be printed under the rows that ran it — in the branch tree that is a
+   * red wall (`fatal: 'wt/…' is already used by worktree at '…'`) over the branches, with the
+   * read-again press under it. The tree's rows are what the reader is looking at, so the
+   * sentence goes to the row the panel already owns: the triangle, git's news on one line, the
+   * whole answer in the tip, and the press that clears it. Reported by **this** hook — the one
+   * funnel — so a call site cannot skip it, exactly as the running label is reported.
+   *
+   * The key is this hook's own, so the tree's refusal and the commit page's are two notices
+   * and the newest is what the row wears.
+   */
+  const statusKeyRef = useRef<string | null>(null);
+  if (!statusKeyRef.current) statusKeyRef.current = `git-mutation-${++gitMutationStatusSeq}`;
+  useGitStatusNotice(
+    statusKeyRef.current,
+    error
+      ? gitStatusNoticeFromError(error, t("git.operationErrorTitle"), t("git.statusDismiss"))
+      : null,
+    clearError,
+  );
   return { busy, error, run, clearError, setError };
 }
 

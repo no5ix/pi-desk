@@ -10,11 +10,11 @@ import { LogPanel, type GitLocateRequest } from "./git/log/LogPanel";
 import type { BranchPanelTarget, GitBranchRevealRequest } from "./git/log/branch-panel-targets";
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog } from "./git/dialogs/GitDialogs";
-import { fetchGitRepos, gitCommand, GitOperationContext, GitPanelActiveContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitOperationHost, useGitQuery, type GitOperationHost, type GitRepoList, type GitTarget } from "./git/git-api";
+import { fetchGitRepos, gitCommand, GitOperationContext, GitPanelActiveContext, GitStatusContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitOperationHost, useGitQuery, useGitReadStatusNotice, type GitOperationHost, type GitRepoList, type GitStatusHost, type GitStatusNotice, type GitTarget } from "./git/git-api";
 import { describeGitOperation, gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
-import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitState, GitStatusWarningItem, GitSuccessIcon, GitTabs, GitWarningIcon, type Anchored } from "./git/git-ui";
+import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitStatusWarningItem, GitSuccessIcon, GitTabs, GitWarningIcon, type Anchored } from "./git/git-ui";
 import { withRunningMark } from "@/lib/git/running-label";
 import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 
@@ -496,6 +496,49 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   useEffect(() => {
     setOperationError(null);
   }, [activeCwd]);
+  /**
+   * What the panel's views report git refused (2026-12, by request).
+   *
+   * A read git would not answer, a worktree name git has already taken, a shelve git would
+   * not apply: each used to be printed **where it happened**, a red block over the rows the
+   * reader was reading — the screenshot case is `fatal: 'wt/simple-load-easy-top-pi' is
+   * already used by worktree at '…'` sitting in the branch column with a `Read again` box
+   * beside it, above the branches it covered. Every one of them now rides the foot row: the
+   * warning triangle, git's news on one line, the whole answer in the tip, and the read-again
+   * (or dismiss) press that the red block used to own.
+   *
+   * Keyed per surface, newest worn, and cleared by the surface that wrote it (its own settle,
+   * its own unmount) — the row never keeps accusing a repository that answered. The words,
+   * not the object, are what the report compares, so a view that builds its notice inline
+   * cannot re-render the panel forever.
+   */
+  const [statusNotices, setStatusNotices] = useState<{
+    id: string;
+    notice: GitStatusNotice;
+    onAction?: () => void;
+  }[]>([]);
+  const reportStatusNotice = useCallback((
+    id: string,
+    notice: GitStatusNotice | null,
+    onAction?: () => void,
+  ) => {
+    setStatusNotices((current) => {
+      const kept = current.filter((entry) => entry.id !== id);
+      if (!notice) return kept.length === current.length ? current : kept;
+      return [...kept, { id, notice, onAction }];
+    });
+  }, []);
+  const statusHost = useMemo<GitStatusHost>(() => ({ report: reportStatusNotice }), [reportStatusNotice]);
+  // The words belong to the checkout they were read for, and switching is a new repository.
+  useEffect(() => {
+    setStatusNotices([]);
+  }, [activeCwd]);
+  /** The newest refusal: the row is one line, so it wears the last thing git refused. */
+  const statusNotice = statusNotices.length ? statusNotices[statusNotices.length - 1] : null;
+  const hiddenStatusNotices = statusNotices.length > 1 ? statusNotices.length - 1 : 0;
+  // The panel's own read (the opening snapshot) is a view like any other: its failure is
+  // said in the foot row, and the panel keeps showing what it can read.
+  useGitReadStatusNotice("panel-branches", branches.error, branches.reload);
   const fetchInFlightRef = useRef(false);
 
   /**
@@ -969,11 +1012,12 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         onOperationError={setOperationError}
       />
 
-      {branches.error ? (
-        <div className="git-panel-body">
-          <GitState kind="error" text={branches.error.message} onRetry={branches.reload} />
-        </div>
-      ) : (
+      {/* A read git refused is no longer the panel's whole body (2026-12, by request). It used
+          to replace every column with a red block and a `Read again` box, so one unreadable
+          read — and the opening snapshot has five slices — hid the branches, the log and the
+          working tree that had been read. The panel keeps its layout; git's sentence goes down
+          to the foot row with the triangle, and the row's press asks for the read again. */}
+      <GitStatusContext.Provider value={statusHost}>
         <div className="git-panel-body" ref={bodyRef}>
           {/* The body carries both columns on **both** tabs. `git-panel-tab-pane` is
               `display: contents`, so the columns stay the body's own flex items. The Commit
@@ -1053,7 +1097,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             )}
           </div>
         </div>
-      )}
+      </GitStatusContext.Provider>
 
       <div className="git-panel-status" role="status">
         {/* The watcher says itself, and it leads the row: the file header's live dot, the
@@ -1120,6 +1164,26 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             title={t("git.operationErrorTitle")}
             fullText={operationError}
           />
+        ) : null}
+        {/* What a view reported git refused: the same shape as the two above, because it is the
+            same kind of news — the triangle, one line of git's words, the whole answer in the
+            tip — and it carries the press the red block used to own (2026-12, by request). */}
+        {statusNotice ? (
+          <GitStatusWarningItem
+            text={statusNotice.notice.text}
+            title={statusNotice.notice.title ?? t("git.readErrorTitle")}
+            fullText={statusNotice.notice.fullText}
+            actionLabel={statusNotice.notice.actionLabel}
+            onAction={statusNotice.onAction}
+          />
+        ) : null}
+        {/* More than one surface refused at once (the tree's read and the commit page's): the row
+            wears the newest and says how many it is not showing, because a silent count is how a
+            second failure hides. */}
+        {hiddenStatusNotices ? (
+          <span className="git-status-item git-status-dim">
+            {t("git.statusMoreNotices", { count: hiddenStatusNotices })}
+          </span>
         ) : null}
         {branchNotice ? <BranchStatusItem message={branchNotice} /> : null}
       </div>

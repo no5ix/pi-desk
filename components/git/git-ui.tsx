@@ -464,11 +464,18 @@ export function GitWarningIcon() {
  * cannot lay out git's line breaks. It is portalled for the same reason RefChips portals
  * it — the panel sits in a column that transforms and clips — and it is opened by hover
  * **or a tap** (`useTopbarTip`), which is the only way the full text is reachable there.
+ *
+ * The press beside the words is the move the refusal offers: a failed read's "Read again",
+ * a refused command's dismissal (2026-12, by request). The failure rows that used to print
+ * under the rows carried that press in the red block; moving the sentence down to the foot
+ * row moves the press with it, or the reader is left with a complaint and no way out.
  */
 export function GitStatusWarningItem({
   text,
   title,
   fullText,
+  actionLabel,
+  onAction,
 }: {
   /** The row's one line: git's news, ellipsized by CSS. */
   text: string;
@@ -476,6 +483,9 @@ export function GitStatusWarningItem({
   title: string;
   /** What the tip prints. Defaults to `text` — the row's own words, read whole. */
   fullText?: string;
+  /** The press's word, shown only with `onAction`. */
+  actionLabel?: string;
+  onAction?: () => void;
 }) {
   const { tipId, pop, pos, tipRef, hoverProps } = useTopbarTip<HTMLSpanElement>();
   const tipBody = fullText ?? text;
@@ -484,6 +494,11 @@ export function GitStatusWarningItem({
       <span className="git-status-warning" role="alert" {...hoverProps}>
         <GitWarningIcon />
         <span className="git-status-item">{text}</span>
+        {onAction && actionLabel ? (
+          <button type="button" className="git-status-action" onClick={onAction}>
+            {actionLabel}
+          </button>
+        ) : null}
       </span>
       {pop.mounted
         ? createPortal(
