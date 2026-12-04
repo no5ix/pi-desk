@@ -1345,6 +1345,10 @@ export class AgentSessionWrapper {
       if (event.type === "compaction_end") {
         // Prompts parked while compaction ran go out now, FIFO, whatever its outcome (as the TUI).
         this.flushParkedPrompts();
+        // A compaction is the last phase of the post-run pipeline. When it ends and nothing was
+        // parked behind it, the conversation is genuinely over — and that is the moment a check
+        // owed by the run becomes due (lib/agent-supervisor.ts).
+        if (!this.isRunning()) this.noteConversationQuiet();
       }
       this.emit(event.type === "agent_settled" ? this.withSubagentsActive(event) : event);
       // `agent_end` fires before the post-run pipeline (compaction, branch
@@ -1481,11 +1485,7 @@ export class AgentSessionWrapper {
       // The supervisor is asked by the same moment. A run that ended while this conversation's
       // background tasks worked owes a check, and this turn's end is the conversation going quiet
       // (lib/agent-supervisor.ts).
-      try {
-        this.onConversationQuiet?.(this.sessionId);
-      } catch (error) {
-        console.error("[pi-web] the supervisor's quiet checkpoint failed:", error instanceof Error ? error.message : error);
-      }
+      this.noteConversationQuiet();
       return;
     }
     // A subagent of this session is still at work: each report starts a run here, and the run
@@ -1503,6 +1503,29 @@ export class AgentSessionWrapper {
       );
     } catch (error) {
       console.error("[pi-web] completion listener failed:", error instanceof Error ? error.message : error);
+    }
+  }
+
+  /**
+   * The conversation reached a moment where it can answer for itself: ask the supervisor whether a
+   * finished run owes a check (lib/agent-supervisor.ts).
+   *
+   * Every moment the conversation becomes able to take a prompt must ask, because the coordinator
+   * never re-asks on a timer of its own — it keeps what is owed and waits for the next checkpoint,
+   * by design, so that a check is never taken in the middle of work. The checkpoints are this
+   * wrapper's, and the SDK's `agent_settled` is NOT one of them: the RPC prompt that started the run
+   * settles only after the settle broadcast, and its admission keeps `isRunning()` (and so the
+   * supervisor's `canSend`) true at that instant. A conversation with subagents or background tasks
+   * is asked again by their frames; a plain conversation has no frame that will ever arrive for it,
+   * and its owed check was simply left owed forever — the report "the supervisor's switch is on, the
+   * session finished, and the supervisor never came out". The prompt's release, the end of a
+   * compaction, and the end of the turn a finished task woke are the moments that know it.
+   */
+  private noteConversationQuiet(): void {
+    try {
+      this.onConversationQuiet?.(this.sessionId);
+    } catch (error) {
+      console.error("[pi-web] the supervisor's quiet checkpoint failed:", error instanceof Error ? error.message : error);
     }
   }
 
@@ -2455,6 +2478,17 @@ export class AgentSessionWrapper {
             // The run announced itself at `agent_settled`; this is the safety net for a run
             // whose settle event arrived while this prompt's admission was still held.
             this.notifyAgentRunComplete();
+            // The prompt's admission is released only here — AFTER the SDK broadcast
+            // `agent_settled` — and it kept `isRunning()` true through that whole broadcast. So
+            // this, not `agent_settled`, is the first moment the conversation can take a prompt,
+            // and for a conversation with no subagents and no background tasks it is the only
+            // checkpoint that will ever ask again: the extension's frames never arrive for a
+            // session that has no tasks, so a check owed at `agent_settled` (refused there as
+            // "cannot take a prompt") had no next appointment and the supervisor never came out
+            // (lib/agent-supervisor.ts). Asked after the queue woke on purpose: a queued prompt
+            // admitted just now keeps the conversation at work, and its own release is the next
+            // appointment.
+            if (this.pendingPromptCount === 0) this.noteConversationQuiet();
           };
 
           this.pendingPromptCount += 1;
@@ -5482,6 +5516,24 @@ export async function startRpcSession(
       chatFolder,
       chatUnlocked,
       onAgentRunComplete: (completedSessionId, outcome, requestedAt, backgroundWorkStarted) => {
+        // Supervision is asked BEFORE the announcement's exclusions, because a report run is a real
+        // turn of this conversation: the completion of the work its subagents were doing. Skipping
+        // this call for a report run left a conversation whose job was done by subagents owing no
+        // check at all — the switch on, the last report in, the session finished, and the supervisor
+        // never came out. The coordinator's own rule is what keeps it out of the middle of work:
+        // `subagentsRunning` (unsettled runs) keeps the check owed for every report before the last.
+        // Same-session supervision is deliberately lightweight: no second AgentSession or model is
+        // loaded, and the latest transcript is already owned by this runtime. The decision is the
+        // coordinator's (lib/agent-supervisor.ts), because two things about this conversation are only
+        // true at the instant of the decision: the reader's switch, and whether the conversation is
+        // over.
+        if (!subagentResources && !chatOnly && !isSideChat) {
+          noteSupervisedRunEnd({
+            host: supervisorHost,
+            outcome: outcome.status,
+            backgroundWorkStarted,
+          });
+        }
         // The live session knows its own name, and a nameless session titles itself by its
         // first prompt, straight out of its own entries (the sidebar's rule).
         const sessionName = getRpcSessionNotificationTitle(inner);
@@ -5498,24 +5550,11 @@ export async function startRpcSession(
         void announceRunEnd({ sessionId: completedSessionId, sessionName, outcome, requestedAt, backgroundWorkStarted }).catch((error) => {
           console.error("[pi-web] failed to announce the finished run:", error instanceof Error ? error.message : error);
         });
-
-        // Same-session supervision is deliberately lightweight: no second AgentSession or model is
-        // loaded, and the latest transcript is already owned by this runtime. The decision is the
-        // coordinator's (lib/agent-supervisor.ts), because two things about this conversation are only
-        // true at the instant of the decision: the reader's switch, and whether the conversation is
-        // over. A run that ends while its subagents or background tasks are at work has not finished
-        // the job, so the check is **owed** and taken when that work settles.
-        if (!subagentResources && !chatOnly && !isSideChat) {
-          noteSupervisedRunEnd({
-            host: supervisorHost,
-            outcome: outcome.status,
-            backgroundWorkStarted,
-          });
-        }
       },
       onConversationQuiet: () => {
-        // The turn a finished task woke has ended and started nothing: the conversation is over, and a
-        // check owed by an earlier run's end falls due here.
+        // The conversation reached a moment where it can take a prompt: the prompt's admission
+        // released, a compaction ended, or the turn a finished task woke ended and started nothing
+        // (the wrapper's `noteConversationQuiet`). A check owed by an earlier run's end falls due here.
         noteSupervisedConversationQuiet(supervisedSessionId);
       },
       onAttentionNeeded: (waitingSessionId, prompt, requestId) => {

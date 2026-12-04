@@ -486,6 +486,20 @@ Each one undid a real regression; the linked note has the reasoning.
   card reports it — and `startsTurn()` in `lib/session-reader.ts` walks an older page back to the notice,
   never below it. Pinned by `lib/message-display.test.mjs`, `lib/session-reader.pagination.test.mjs`,
   `components/ChatWindow.process-details.test.mjs`. ([background-tasks](docs/agents/background-tasks.md), [sessions](docs/agents/sessions.md))
+- **A finished conversation asks the supervisor, and the checkpoint is the prompt's release, never
+  `agent_settled`.** The coordinator (`lib/agent-supervisor.ts`) never re-asks on a timer of its own —
+  a run's end records an **owed** check and waits for the next checkpoint, which is what keeps the
+  supervisor out of the middle of work. So the wrapper must ask at every moment the conversation becomes
+  able to take a prompt, through `noteConversationQuiet()` (`onConversationQuiet`): `finishPrompt` when
+  `pendingPromptCount` hits 0, `compaction_end` with nothing parked, and the end of the turn a finished
+  task woke. `agent_settled` fires **before** the RPC prompt that started the run settles, and that
+  prompt's admission keeps `isRunning()` — and so the supervisor's `canSend` — true through the whole
+  settle broadcast; the check is refused there as "cannot take a prompt". A session with subagents or
+  background tasks gets asked again by their frames, a plain session has no frame that will ever arrive,
+  and its owed check stayed owed for the rest of the session: "the supervisor is on, the session
+  finished, and the supervisor didn't come out". And `noteSupervisedRunEnd` is asked **before**
+  `takeSubagentReportRun`'s early return, because a report run is a real turn of the parent conversation
+  — skipping the call for it left a subagent-driven conversation owing no check at all. ([fork-ui](docs/agents/fork-ui.md))
 - A page's long-lived SSE streams are the browser's whole connection pool (six per origin over
   HTTP/1.1). App-wide news rides the one `pi-web:app-events` stream (`lib/app-events/bus.ts`,
   `app/api/app-events/route.ts`) and one repository's Git watchers share

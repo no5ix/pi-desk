@@ -908,6 +908,24 @@ announcer's quiet window in the same shape (`docs/agents/background-tasks.md` it
 "is this the end of what the user asked for?". Pinned by the coordinator cases in
 `lib/agent-supervisor.test.mjs`.
 
+**A check that is owed needs a checkpoint that can reach it, and the SDK's `agent_settled` is not one.**
+The coordinator never re-asks on a timer of its own — that is the point of the owed check — so the
+conversation's wrapper owns the moments that ask, and it asks at every moment the conversation becomes
+able to take a prompt: the RPC prompt's **release** (`finishPrompt`, when `pendingPromptCount` reaches
+0), the **end of a compaction** with nothing parked behind it, and the end of the turn a finished task
+woke. All of them go through one method, `noteConversationQuiet()` → `onConversationQuiet` →
+`noteSupervisedConversationQuiet`. `agent_settled` fires **before** the prompt that started the run
+settles, and that prompt's admission keeps `isRunning()` — and so the supervisor's `canSend` — true
+through the whole settle broadcast, so the check that run's end records is refused there as "cannot
+take a prompt". A conversation with subagents or background tasks is asked again by their frames; a
+plain conversation has no frame that will ever arrive for it, so with only the settle as its checkpoint
+its check stayed owed for the rest of the session and **the supervisor never came out** for the common
+case the switch exists for ("the session finished, the supervisor's on, nothing happened"). The same
+rule applies to a conversation whose work was done by subagents: the supervisor's `noteSupervisedRunEnd`
+is asked **before** the report-run exclusion that mutes the announcer (`takeSubagentReportRun`), because
+a report run is a real turn of this conversation — the completion of what its subagents were doing — and
+`subagentsRunning` keeps the check owed for every report before the last one.
+
 Pinned by `components/AppShell.supervisor.test.mjs` (position on the title's own row and before its
 text, never a child of the bar's row, the dot button's
 attributes, the ink and size tokens, the state's path to the announcer, the bounded request that
