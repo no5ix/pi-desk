@@ -1,14 +1,3 @@
-# nosix - how to open it
-
-- Create a hardlink for custom.css to `/Users/lynx/.pi/agent/desktop`: run this command on the project root path `ln ./custom.css /Users/lynx/.pi/agent/desktop/custom.css`
-- web version (he AI agent will keep going even if you close the webpage, as long as the server is still up):
-    - prod: `npm run build` then  `npm start`, if you encounter some errors, run `npm run ci:safe` first
-    - dev: `npm run dev`, if you encounter some errors, run `npm run ci:safe` first
-      (`npm run ci:safe` stops this checkout's server and its Pi SDK runtime before reinstalling; plain `npm ci` stops nothing and can fail or wedge the runtime - see [Reinstalling Dependencies](#reinstalling-dependencies))
-- desktop version (he AI agent will stop if you close the desktop app): 
-    - dev: `npm run desktop:dev`
-
-
 # Pi Agent
 
 **English** | [简体中文](./README.zh-CN.md)
@@ -259,6 +248,26 @@ instrumentation.ts     Next.js server-side HTTP proxy initialization
 - [Desktop updates and releases](./docs/desktop-updates.md)
 - [Git worktrees](./docs/worktrees.md)
 - [Pi session and project architecture](./AGENTS.md)
+
+
+# nosix - how to open it
+
+<!-- - Create a hardlink for custom.css to `/Users/lynx/.pi/agent/desktop`: run this command on the project root path `ln ./custom.css /Users/lynx/.pi/agent/desktop/custom.css` -->
+- web version (the AI agent will keep going even if you close the webpage, as long as the server is still up):
+    - prod: 
+        - clear first: run `npm run ci:safe` first; (`npm run ci:safe` stops this checkout's server and its Pi SDK runtime before reinstalling; plain `npm ci` stops nothing and can fail or wedge the runtime - see [Reinstalling Dependencies](#reinstalling-dependencies))
+        - start: `npm run build` first;  then `npm run runtime:prod` or `npm run runtime:prod --bg`
+            - `npm run start -- --no-runtime`
+        - stop: after `Ctrl + C`, just `npm run runtime:stop`
+    - dev: 
+        - run `npm run ci:safe` first
+        - `npm run runtime:dev` or `npm run runtime:dev --bg`,
+            - `npm run dev -- --no-runtime`
+        - after `Ctrl + C`, just `npm run runtime:stop`
+      
+- desktop version (the AI agent will stop if you close the desktop app): 
+    - dev: `npm run desktop:dev`
+
 
 ## Credits And License
 
