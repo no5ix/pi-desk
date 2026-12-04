@@ -729,8 +729,11 @@ async function main() {
   if (command === "ns-stop") {
     try {
       const result = await stopNextServer();
+      const interrupted = Number(result.interruptedRequests) || 0;
       process.stdout.write(result.stopped
-        ? "Next.js server: stopped; Pi runtime and gateway are still running.\n"
+        ? "Next.js server: stopped; Pi runtime and gateway are still running."
+          + (interrupted > 0 ? " Interrupted " + String(interrupted) + " active request(s)/stream(s)." : "")
+          + "\n"
         : "Next.js server: already stopped; Pi runtime and gateway are still running.\n");
     } catch (error) {
       process.stderr.write("Next.js server: " + (error instanceof Error ? error.message : String(error)) + "\n");
