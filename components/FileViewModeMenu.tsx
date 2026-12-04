@@ -4,10 +4,15 @@
 //
 // The header used to close with a strip of four glyph tabs — Source, Preview, Diff, Edit —
 // and a narrow panel paid for them by losing the controls in front of the strip. The four
-// are now one button at the row's rightmost spot: the current view's **glyph** in front,
-// the words `File Mode` beside it, a small caret after them, and the list of the views this
-// file has in a menu under the button. Choosing a row moves the button's glyph to that
-// view, so the row says what is on screen without the four boxes.
+// are now one button at the row's rightmost spot: the current view's **glyph**, a small caret
+// beside it, and the list of the views this file has in a menu under the button. Choosing a
+// row moves the button's glyph to that view, so the row says what is on screen without the
+// four boxes.
+//
+// The button paints **no words** (2026-12, by request): `File Mode` is its accessible name
+// and `File view mode` its tooltip, and the list's rows carry the words of every view. The
+// word is kept in the DOM and painted nowhere, the way the row's other glyph controls keep
+// theirs (`.file-viewer-mode-label`).
 //
 // The button wears no plate of its own (`.file-viewer-mode-menu` in the theme sheet): the
 // strip filled every tab, and a row of four filled boxes read as four controls. Its ground
@@ -25,7 +30,7 @@ import { useAnchoredMenu } from "@/hooks/useAnchoredMenu";
 import { AppPopoverMenu, type AppPopoverMenuItem } from "./AppPopoverMenu";
 import { FileViewModeIcon, type FileViewModeGlyph } from "./FileViewModeIcons";
 
-/** The caret after the words: this button opens a list (2026-12, by request). */
+/** The caret beside the glyph: this button opens a list (2026-12, by request). */
 function CaretDownIcon() {
   return (
     <svg
@@ -60,7 +65,7 @@ interface Props {
   /** The view on screen. The button's leading glyph is this view's mark. */
   current: FileViewModeGlyph;
   onSelect: (mode: FileViewModeGlyph) => void;
-  /** The button's painted words. */
+  /** The button's accessible name, kept in the DOM and never painted (`File Mode`). */
   label: string;
   /** The button's tooltip and the list's accessible name. */
   title: string;
@@ -99,12 +104,13 @@ export function FileViewModeMenu({ modes, current, onSelect, label, title }: Pro
         title={title}
         aria-label={title}
       >
-        {/* The current view's glyph, so the button says what is on screen; the words name
-            the control; the caret says it opens. The glyph is `aria-hidden` and the button
-            is named by its `aria-label`, so the row is read as one control, never as a
-            shape, a word and a shape. */}
+        {/* The current view's glyph, so the button says what is on screen, and the caret that
+            says it opens. No word is painted (2026-12, by request): the glyph is `aria-hidden`,
+            the button is named by `aria-label`, and the word lives on in
+            `.file-viewer-mode-label` — present for the screen reader, clipped to a box, drawn
+            nowhere, exactly as the row's other glyph controls keep theirs. */}
         <FileViewModeIcon mode={current} />
-        <span className="file-viewer-mode-menu-label">{label}</span>
+        <span className="file-viewer-mode-label">{label}</span>
         <CaretDownIcon />
       </button>
       {menu.mounted && menu.pos ? (

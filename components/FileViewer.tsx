@@ -3325,9 +3325,10 @@ function TextFileViewer({
               Markdown commands, the language, the indent) stay ahead of the cluster, because
               they change the file and not the view.
 
-              The four views are **one button** (2026-12, by request): `File Mode`, the current
-              view's glyph in front, a caret after the words, at the row's rightmost spot and
-              wearing no plate. The strip of four tabs took ~120px of a row that spends it
+              The four views are **one button** (2026-12, by request): the current view's glyph
+              and a caret, at the row's rightmost spot and wearing no plate, with no word painted
+              — `File Mode` is its accessible name and the tooltip says "File view mode". The
+              strip of four tabs took ~120px of a row that spends it
               better on the controls in front of it, and four filled boxes read as four
               controls. The list under the button holds the views this file has, and picking a
               row moves the button's glyph to that view. */}

@@ -11415,12 +11415,13 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   border: 0;
 }
 
-/* **One `File Mode` button, not a strip of four** (2026-12, by request). The header closes
-   with one control: the current view's glyph, the words `File Mode`, a caret after them, and
-   the list of this file's views in a menu under the button. Picking a row moves the button's
-   glyph to that view, so the row still says what is on screen — in one box, at the row's
-   rightmost spot, and with the width the four tabs took given back to the controls in front
-   of them.
+/* **One view button, not a strip of four** (2026-12, by request). The header closes with one
+   control at its rightmost spot: the current view's glyph and a caret, opening the list of this
+   file's views under the button. **No words are painted** (by request) — `File Mode` is the
+   button's accessible name and the clipped `.file-viewer-mode-label` text, and the list's rows
+   say the views. Picking a row moves the button's glyph to that view, so the row still names
+   what is on screen, in one box, with the width the four tabs took given back to the controls in
+   front of them.
 
    It wears **no background at rest**. The strip filled every tab (`--tab-plate`), and four
    filled boxes read as four controls; the row's own language for a control that opens
@@ -11471,15 +11472,11 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 .file-viewer-mode-switch > .file-viewer-mode-button > .file-viewer-mode-menu-caret {
   /* One step under the view's glyph: the caret is a hint, not the mark. Named through the
      strip's prefix because `.file-viewer-mode-switch > .file-viewer-mode-button > svg` sizes
-     every glyph in the row at 14px, and a caret of the view's size outweighs the words. */
+     every glyph in the row at 14px, and a caret of the view's size outweighs the mark. */
   width: 12px;
   height: 12px;
   flex: 0 0 auto;
   opacity: 0.7;
-}
-
-.file-viewer-mode-menu-label {
-  white-space: nowrap;
 }
 
 /* The desktop topbar's panel toggle shares the sidebar chrome-button language:

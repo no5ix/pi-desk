@@ -102,7 +102,7 @@ const READ = () => {
     muted: token("--text-muted"),
     mode: mode ? {
       view: mode.getAttribute("data-mode"),
-      label: (mode.querySelector(".file-viewer-mode-menu-label")?.textContent ?? "").trim(),
+      label: (mode.querySelector(".file-viewer-mode-label")?.textContent ?? "").trim(),
       open: mode.getAttribute("aria-expanded"),
       background: paint(mode),
       color: ink(mode),

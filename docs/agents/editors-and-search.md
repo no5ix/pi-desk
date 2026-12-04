@@ -532,10 +532,12 @@ hint (a diff row, a search result, "New file" in the explorer, "Open in editor")
 opened with no prior choice follows it. The pins are `lib/file-viewer-state.test.mjs` and
 `components/FileViewer.state.test.mjs`.
 
-**The view is one `File Mode` button, not a strip of four tabs** (2026-12, by request). A
-file's header closes with `components/FileViewModeMenu.tsx`: the current view's glyph
-(`FileViewModeIcon`), the words `files.fileMode` ("File Mode"), a caret after them, and the
-file's own views in a menu under the button — `AppPopoverMenu` rows, portalled, with
+**The view is one button, not a strip of four tabs** (2026-12, by request). A file's header
+closes with `components/FileViewModeMenu.tsx`: the current view's glyph (`FileViewModeIcon`) and
+a caret — **no word painted** (by request): `files.fileMode` ("File Mode") is the button's
+accessible name, kept in the clipped `.file-viewer-mode-label`, and `i18n.fileViewMode` ("File
+view mode") is its tooltip — and the file's own views, named in words, in a menu under the
+button: `AppPopoverMenu` rows, portalled, with
 `useAnchoredMenu`'s placement/outside-click/Escape and `useMenuNavigation`'s arrows. The four
 glyph tabs cost the row ~120px and read as four controls; picking a row moves the button's
 glyph to that view, and the button carries `data-mode={current}` so the view is readable
