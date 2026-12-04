@@ -108,9 +108,11 @@ const measure = async () => {
     const start = rows.findIndex((row) => /^Paragraph 3 is /.test(row.text));
     const next = rows.findIndex((row) => /^Paragraph 4 is /.test(row.text));
     const wrapButton = document.querySelector('button[aria-label*="word wrap"]');
-    const active = [...document.querySelectorAll('.file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"]')].map((b) => (b.textContent ?? "").trim());
+    // The header's one File Mode button names the view it shows in `data-mode`; the four
+    // tabs are a menu under it now, so the view is read off the button, not off a lit tab.
+    const modeButton = document.querySelector('.file-viewer-mode-switch > .file-viewer-mode-menu');
     return {
-      mode: active.join(","),
+      mode: modeButton?.getAttribute("data-mode") ?? "",
       pressed: wrapButton?.getAttribute("aria-pressed") ?? null,
       label: wrapButton?.getAttribute("aria-label") ?? null,
       editorWidth: monaco ? Math.round(monaco.getBoundingClientRect().width) : 0,
@@ -150,7 +152,7 @@ await page.waitForSelector(".monaco-editor", { timeout: 30_000 });
 
 // ---------------------------------------------------------------- the Edit tab, opened
 const opened = await settle("true");
-assert.equal(opened.mode, "Edit", "the viewer is in the Edit tab, where Monaco owns the text");
+assert.equal(opened.mode, "edit", "the viewer is in the Edit view, where Monaco owns the text");
 assert.ok(opened.editorWidth > 300, `the editor took the panel's width (${opened.editorWidth}px)`);
 assert.ok(opened.pressed !== null, "the header carries the word-wrap button in the Edit tab, not only in Source");
 assert.equal(opened.pressed, "true", "prose opens wrapped, and the button says so");
@@ -186,7 +188,7 @@ await page.goto(`${base}/?mode=edit&record=on`, { waitUntil: "domcontentloaded" 
 await page.waitForSelector(".monaco-editor", { timeout: 30_000 });
 
 const forced = await settle("true");
-assert.equal(forced.mode, "Edit", "the viewer is in the Edit tab over the wrapping record");
+assert.equal(forced.mode, "edit", "the viewer is in the Edit view over the wrapping record");
 assert.equal(forced.pressed, "true", "the button opens pressed on prose");
 assert.ok(wrapped(forced), `the record's wrap is applied at the opening (${forced.widestRow} vs ${forced.editorWidth})`);
 assert.ok((forced.paragraphRows ?? 0) > 1, `the long paragraph opens as ${forced.paragraphRows} rows`);

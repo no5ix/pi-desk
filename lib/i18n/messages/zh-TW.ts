@@ -793,6 +793,7 @@ export const zhTWLocale: LocalePlugin = {
     "files.editorAutoSave": "未儲存的變更 — 停止輸入一秒後自動儲存",
     "files.tocTitle": "大綱",
     "files.tocToggle": "目錄",
+    "files.fileMode": "檔案模式",
     "files.tocCollapse": "收起大綱",
     "files.tocCollapseHeadings": "收起大綱標題",
     "files.tocExpandHeadings": "展開大綱標題",

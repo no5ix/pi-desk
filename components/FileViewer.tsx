@@ -57,7 +57,8 @@ import { DiffView } from "./DiffView";
 import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
-import { FileSaveIcon, FileViewModeIcon, type FileViewModeGlyph } from "./FileViewModeIcons";
+import { FileSaveIcon, type FileViewModeGlyph } from "./FileViewModeIcons";
+import { FileViewModeMenu } from "./FileViewModeMenu";
 import { useI18n } from "@/hooks/useI18n";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { getDesktopPlatform } from "@/lib/desktop-window";
@@ -329,10 +330,9 @@ const TOC_DEFAULT_WIDTH = 268;
 const TOC_MIN_WIDTH = 160;
 const TOC_MAX_WIDTH = 520;
 const TOC_MAX_ROW_SHARE = 0.45;
-/** The strip's tabs speak as glyphs (`./FileViewModeIcons`), and these are the words behind
- *  them: the tab's tooltip, its accessible name, and the text `.file-viewer-mode-label`
- *  keeps in the tab for the screen reader and for the tab's own text measurement. The tab
- *  paints none of them. */
+/** The views' glyphs speak (`./FileViewModeIcons`), and these are the words behind them: the
+ *  words of the `File Mode` button's list, each row's tooltip, and its accessible name. The
+ *  button itself paints only the label `files.fileMode` and the current view's glyph. */
 const DISPLAY_MODE_LABEL_KEYS: Record<DisplayMode, string> = {
   source: "i18n.source",
   preview: "i18n.preview",
@@ -3315,36 +3315,37 @@ function TextFileViewer({
               </svg>
             </button>
           ) : null}
-          {/* The display mode is the row's last thing, and the cluster it picks between
-              sits directly in front of it: the watcher's dot, the mention, the wrap, the
+          {/* The view is the row's last thing, and the cluster it picks between sits
+              directly in front of it: the watcher's dot, the mention, the wrap, the
               outline — every control that answers for the text on screen, read left to
-              right in the order the strip's tabs are asked about. Taking the file out of
+              right in the order the views are asked about. Taking the file out of
               the app is not one of those: the tree's row menu carries Download, a binary
               file's own view carries its button, and the preview views carry theirs, so the
               header row asks about the view and nothing else. The document's own menus (the
               Markdown commands, the language, the indent) stay ahead of the cluster, because
-              they change the file and not the view. The strip closes the row, and its lit
-              tab's base line meets the header's rule. */}
+              they change the file and not the view.
+
+              The four views are **one button** (2026-12, by request): `File Mode`, the current
+              view's glyph in front, a caret after the words, at the row's rightmost spot and
+              wearing no plate. The strip of four tabs took ~120px of a row that spends it
+              better on the controls in front of it, and four filled boxes read as four
+              controls. The list under the button holds the views this file has, and picking a
+              row moves the button's glyph to that view. */}
           {displayModes.length > 1 && (
-            <div ref={modeStripRef} className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
-              {displayModes.map((mode) => {
-                const active = effectiveDisplayMode === mode;
-                const label = t(DISPLAY_MODE_LABEL_KEYS[mode]);
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => updateDisplayMode(mode)}
-                    title={mode === "diff" ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead") : label}
-                    aria-label={label}
-                    aria-pressed={active}
-                    className="file-viewer-mode-button"
-                  >
-                    <FileViewModeIcon mode={DISPLAY_MODE_GLYPHS[mode]} />
-                    <span className="file-viewer-mode-label">{label}</span>
-                  </button>
-                );
-              })}
+            <div ref={modeStripRef} className="file-viewer-mode-switch">
+              <FileViewModeMenu
+                modes={displayModes.map((mode) => ({
+                  mode: DISPLAY_MODE_GLYPHS[mode],
+                  label: t(DISPLAY_MODE_LABEL_KEYS[mode]),
+                  title: mode === "diff"
+                    ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead")
+                    : t(DISPLAY_MODE_LABEL_KEYS[mode]),
+                }))}
+                current={DISPLAY_MODE_GLYPHS[effectiveDisplayMode]}
+                onSelect={updateDisplayMode}
+                label={t("files.fileMode")}
+                title={t("i18n.fileViewMode")}
+              />
             </div>
           )}
         </div>

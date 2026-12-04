@@ -387,6 +387,7 @@ components/
   FileExplorer.tsx    file tree inside sidebar
   FileIcons.tsx       file icon helpers
   FileViewer.tsx      file content in a tab
+  FileViewModeMenu.tsx  a file header's one `File Mode` button: the current view's glyph, the words, a caret, and the file's views in a menu
   TabBar.tsx          tab bar (Chat + open file tabs)
 
 hooks/

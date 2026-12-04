@@ -7691,6 +7691,21 @@ html.dark {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The small down arrow that names the chip a picker (2026-07, by request). The two pickers in the
+   row under the composer card carry no plate, so a bare label read as a page label and nothing on
+   the chip said the name opens a list. The arrow rides the chip's ink a step behind the label —
+   dimmed at rest, the label's own colour under the pointer, the accent while its list is open. It
+   is decorative: the chip's `aria-label` already names what the control opens. */
+.chat-project-context .chat-project-context-chevron {
+  color: var(--text-dim);
+  transition: color var(--dur-fast) var(--ease-native);
+}
+.chat-project-context:hover:not(:disabled) .chat-project-context-chevron {
+  color: var(--text-muted);
+}
+.composer-context-row .chat-project-context[aria-expanded="true"] .chat-project-context-chevron {
+  color: var(--accent);
+}
 
 /* The two pickers in the row under the card are **flat text with a chevron**, never plates
    (2026-12, by request): the row sits under the composer card, and two fills there compete with
@@ -11210,7 +11225,12 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
    reader is on is the tab whose glyph is lit, not a box filled deeper than its neighbours —
    the same language as the row's other switches, where "the plate is the pointer's, never
    the control's". The tokens are declared on the row, so the states mix the same colour at
-   two strengths: rest and pointer. */
+   two strengths: rest and pointer.
+
+   **2026-12, third pass:** the file header no longer carries the four tabs — its views are
+   one `File Mode` button (`.file-viewer-mode-menu`, written below), which opts out of every
+   plate in this section. The strip rules stay for the row that still has a strip: the artifact
+   panel's Source/Preview pair, followed by Copy and Download. */
 .file-viewer-toolbar .file-viewer-mode-switch,
 .artifact-panel-toolbar .file-viewer-mode-switch {
   /* The plate at rest is the header's ink at its weakest, not `--surface` mixed over
@@ -11393,6 +11413,73 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* **One `File Mode` button, not a strip of four** (2026-12, by request). The header closes
+   with one control: the current view's glyph, the words `File Mode`, a caret after them, and
+   the list of this file's views in a menu under the button. Picking a row moves the button's
+   glyph to that view, so the row still says what is on screen — in one box, at the row's
+   rightmost spot, and with the width the four tabs took given back to the controls in front
+   of them.
+
+   It wears **no background at rest**. The strip filled every tab (`--tab-plate`), and four
+   filled boxes read as four controls; the row's own language for a control that opens
+   something is the header's page at rest, the chip's hover plate under the pointer, the
+   press plate on the squeeze, and accent **ink** while its menu is open — exactly the family
+   rule the mention, the wrap, the outline and the two document menus follow.
+
+   The selectors repeat the strip's prefix and add the button's own class, so they tie with
+   the strip's tab rules at equal weight and take them by source order; the backgrounds carry
+   `!important` as the chip family's states do. The artifact viewer keeps the strip: its row
+   is a two-tab Source/Preview pair with Copy and Download after it, not this row. */
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button.file-viewer-mode-menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  flex: 0 0 auto;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  background: transparent !important;
+  color: var(--text-muted);
+}
+
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button.file-viewer-mode-menu:hover:not(:disabled) {
+  background: var(--file-header-chip-plate-hover) !important;
+  color: var(--text);
+}
+
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button.file-viewer-mode-menu.is-active {
+  background: transparent !important;
+  color: var(--accent);
+  box-shadow: none;
+}
+
+/* The open list keeps its accent glyph under the pointer, as every other switch in the row does. */
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button.file-viewer-mode-menu.is-active:hover:not(:disabled) {
+  background: var(--file-header-chip-plate-hover) !important;
+  color: var(--accent);
+}
+
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button.file-viewer-mode-menu:active:not(:disabled) {
+  background: var(--file-header-chip-plate-press) !important;
+  color: var(--accent);
+  transform: scale(0.94);
+}
+
+.file-viewer-mode-switch > .file-viewer-mode-button > .file-viewer-mode-menu-caret {
+  /* One step under the view's glyph: the caret is a hint, not the mark. Named through the
+     strip's prefix because `.file-viewer-mode-switch > .file-viewer-mode-button > svg` sizes
+     every glyph in the row at 14px, and a caret of the view's size outweighs the words. */
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
+.file-viewer-mode-menu-label {
+  white-space: nowrap;
 }
 
 /* The desktop topbar's panel toggle shares the sidebar chrome-button language:

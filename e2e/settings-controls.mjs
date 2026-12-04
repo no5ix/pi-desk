@@ -148,9 +148,31 @@ try {
       results.push({theme,width,section});
     }
     await page.goto(base+'/?panel=file');
-    const modes=page.locator('.file-viewer-mode-switch');await modes.waitFor();
-    await segments(page,modes);
-    await modes.locator('button[aria-pressed="false"]').first().click();await segments(page,modes);
+    // The file header's view control is **one `File Mode` button** (2026-12, by request): no
+    // plate at rest, the pointer's plate under the cursor, the list of the file's views in a
+    // menu under it, and the picked row moves the button's `data-mode`. It is no longer a
+    // segmented strip, so `segments()` — the settings rows' inset contract — is not its.
+    const modeButton=page.locator('.file-viewer-mode-switch > .file-viewer-mode-menu');await modeButton.waitFor();
+    const bare='rgba(0, 0, 0, 0)';
+    assert.equal(await modeButton.evaluate(el=>getComputedStyle(el).backgroundColor),bare,'the File Mode button wears no background at rest');
+    await modeButton.hover();
+    assert.notEqual(await modeButton.evaluate(el=>getComputedStyle(el).backgroundColor),bare,'the File Mode button answers the pointer');
+    await page.mouse.move(4,4); await page.waitForTimeout(350);
+    assert.equal(await modeButton.evaluate(el=>getComputedStyle(el).backgroundColor),bare,'and gives the background back when the pointer leaves');
+    const before=await modeButton.evaluate(el=>el.getAttribute('data-mode'));
+    await modeButton.click();
+    const rows=page.locator('.app-popover-menu [role="menuitemcheckbox"]');
+    await rows.first().waitFor({timeout:10_000});
+    const labels=await rows.evaluateAll(els=>els.map(el=>({mode:el.textContent.trim().toLowerCase(),checked:el.getAttribute('aria-checked')})));
+    assert.ok(labels.length>1,'the File Mode list offers this file\'s views: '+labels.length);
+    assert.equal(labels.filter(l=>l.checked==='true').length,1,'exactly one row is checked — the view on screen');
+    const targetMode=labels.find(l=>l.mode!==before)?.mode ?? labels.at(-1).mode;
+    assert.notEqual(targetMode,before,'the list offers a view other than the one on screen');
+    await rows.nth(labels.findIndex(l=>l.mode===targetMode)).click();
+    const after=await modeButton.evaluate(el=>({mode:el.getAttribute('data-mode'),fill:getComputedStyle(el).backgroundColor}));
+    assert.ok(after.mode,'the File Mode button names the view it shows');
+    assert.equal(after.mode,targetMode,`picking ${targetMode} moves the button's glyph to that view`);
+    assert.equal(after.fill,bare,'the File Mode button keeps no background after a pick');
     await page.goto(base+'/?panel=tools');
     const toolRows=page.locator('.tool-definitions-item');await toolRows.nth(2).waitFor();
     await toolRows.nth(1).click();await toolRows.nth(2).hover();

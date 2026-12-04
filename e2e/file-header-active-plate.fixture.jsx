@@ -7,14 +7,15 @@ import { FileViewer } from "../components/FileViewer";
  * A markdown file open in the file panel, mounted for real, for one measurement: what a
  * header control wears when it is **on**.
  *
- * The file header's row carries the mode strip's tabs — `<>` Source, the eye Preview, the
- * pencil Edit — and beside them the outline's toggle, which opens the column that stands
- * beside the document. The strip's tabs are one band of equal boxes: picking a view paints
- * nothing and only lights the glyph, while the outline's toggle is the row's plate-paying
- * switch in the dark theme and bare in the light one. Only the browser knows: the plates are
- * `color-mix(…)` films — `color-mix(in srgb, var(--text) 13%, transparent)` over the file's
- * page `--editor-bg`, against the outline column's `--file-list-bg` — and the inks are the
- * row's own tokens.
+ * The file header's row carries the document's switches: the one `File Mode` button — the
+ * current view's glyph, the words, a caret, and `<>` Source / the eye Preview / the pencil
+ * Edit in a list under it — and beside it the outline's toggle, which opens the column that
+ * stands beside the document. The button wears no background in any state and lights its glyph
+ * in the row's accent while its list is open, while the outline's toggle is the row's
+ * plate-paying switch in the dark theme and bare in the light one. Only the browser knows: the
+ * plates are `color-mix(…)` films — `color-mix(in srgb, var(--text) 13%, transparent)` over the
+ * file's page `--editor-bg`, against the outline column's `--file-list-bg` — and the inks are
+ * the row's own tokens.
  *
  * `Source` is the mode: it draws the file without Monaco, so the page is the header and
  * the document, and the header's controls are the subject. `?theme=dark` runs the same

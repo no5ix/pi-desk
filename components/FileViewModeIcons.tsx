@@ -1,16 +1,14 @@
 "use client";
 
-// Fork-owned: the glyphs of a file header's view strip (`Source / Preview / Diff / Edit`).
+// Fork-owned: the glyphs of a file's views — `Source / Preview / Diff / Edit`.
 //
-// The strip's tabs used to be four words in a 40px header: `Source`, `Preview`, `Diff`,
-// `Edit` cost the row about 200px, and a narrow panel paid for them by losing the controls
-// in front of it (the wrap, the outline, the mention). The glyph says the same view in a
-// 30px tab, and the words stay where they are used: the tab's tooltip, its accessible name,
-// and `.file-viewer-mode-label`'s text — present for the screen reader and the tab's own
-// text measurement, painted nowhere.
+// The file header used to show four word tabs, then four glyph tabs in a strip. It now shows
+// **one `File Mode` button** (`components/FileViewModeMenu.tsx`): the current view's mark here,
+// the words `File Mode`, a caret, and the views in a list whose rows carry these same marks. The
+// words stay where they are used: a row's label, its tooltip, and its accessible name.
 //
-// **One drawing, every place.** The file header's strip and the artifact panel's
-// Source/Preview pair render these paths, so one view never has two marks ten pixels apart.
+// **One drawing, every place.** The `File Mode` button and its list, and the artifact panel's
+// Source/Preview pair, render these paths, so one view never has two marks ten pixels apart.
 //
 // The marks:
 //  - `source` — the code chevrons (`</>`): the file's own text.
@@ -22,8 +20,8 @@
 // the same stroke, so the chip at the row's leading edge is drawn by the same hand as the
 // tabs beside it.
 //
-// Drawn on the row's 24-unit box with round caps, the same stroke language as the
-// mention, the wrap and the outline glyphs beside them in the header's cluster.
+// Drawn on the row's 24-unit box with round caps, the same stroke language as the mention,
+// the wrap and the outline glyphs beside the header's one view button.
 
 import type { CSSProperties } from "react";
 

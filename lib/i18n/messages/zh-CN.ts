@@ -793,6 +793,7 @@ export const zhCNLocale: LocalePlugin = {
     "files.editorAutoSave": "未保存的改动 — 停止输入一秒后自动保存",
     "files.tocTitle": "大纲",
     "files.tocToggle": "目录",
+    "files.fileMode": "文件模式",
     "files.tocCollapse": "收起大纲",
     "files.tocCollapseHeadings": "收起大纲标题",
     "files.tocExpandHeadings": "展开大纲标题",

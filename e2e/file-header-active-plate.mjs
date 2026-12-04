@@ -6,17 +6,17 @@ import { chromium } from "playwright";
 /**
  * What a file header's controls wear when they are **on**, measured in a browser.
  *
- * A file's header row carries the document's switches — the mode strip's `<>` Source, the
- * eye Preview, the `−+` Diff and the pencil Edit, and beside them the outline's toggle —
- * and each of them names an open view: a rendering, or the outline column that stands
- * beside the text. The ask (2026-12, second pass) splits those two controls in two:
+ * The row's controls are the document's switches: the **one `File Mode` button** that picks
+ * between `<>` Source, the eye Preview, the `−+` Diff and the pencil Edit, and beside it the
+ * outline's toggle — each naming an open view: a rendering, or the outline column that stands
+ * beside the text. The ask (2026-12, third pass) puts the four views in one button at the row's
+ * rightmost spot, and splits what it wears from the outline's toggle:
  *
- *  - the strip's tabs are **one band of four equal boxes**. Picking a view paints nothing:
- *    the tab the reader is on wears the fill its neighbours wear, and its **glyph is lit** in
- *    the row's on-ink (`--accent`). It used to paint the row's deep plate (and before that
- *    the raised `--surface` with its shadow): four boxes of which one was filled lighter, so
- *    the strip read as a tab lifted out of the row, and the plate the pointer paints was
- *    pre-empted on the box the cursor is aiming at;
+ *  - the `File Mode` button is **plate-free**: the header's page at rest, the pointer's plate
+ *    under the cursor, no plate while its list is open, and the row's **accent ink** on its
+ *    glyph there. The strip's four filled boxes read as four controls and cost the row ~120px;
+ *    one button whose leading glyph is the current view's mark says the same in one box, and
+ *    picking a row in its list moves that glyph to the chosen view;
  *  - the **outline's toggle** is the row's one plate-paying switch. In the dark theme it is the
  *    **raised** surface, lighter than the column it opens — over the editor's near-black a film
  *    of dark ink is invisible. The light theme asks it for **no plate** (2026-12, by request):
@@ -27,16 +27,17 @@ import { chromium } from "playwright";
  * Nothing in the source proves any of that. The plates are `color-mix(…)` films, so the
  * composited numbers are measured, per state, in both palettes:
  *
- *  - every tab of the strip, lit and resting, lands on one fill (the same strength of the
- *    row's ink over the file's page), and the strip's fill is **not** the outline toggle's plate;
- *  - the lit tab's glyph is the row's accent and the resting tabs' glyphs are not;
- *  - a tab — open or resting — answers the pointer with the stronger plate, and the open
- *    tab keeps its accent glyph under the cursor;
+ *  - the `File Mode` button paints **nothing** at rest, **nothing** with its list open and
+ *    **nothing** after a pick, and it lifts to the pointer's plate under the cursor;
+ *  - its glyph is the row's resting ink at rest and the row's accent while the list is open
+ *    (under the cursor included), so the open state is something the closed one is not;
+ *  - its list offers the file's views with one row checked and every row carrying its glyph,
+ *    and picking a row moves the button's mark to that view;
  *  - the open outline's toggle keeps no plate in the light theme, answers the cursor in both
  *    themes, and the closed toggle keeps none, as does the outline's **fold** button in every
  *    state (by request). The dark theme's on-plate is reported, not asserted: `--surface` is
  *    rebound to the file's page inside `.file-viewer-shell`, so the open toggle paints no visible
- *    fill there — a defect named in the run's own log, outside this strip's contract.
+ *    fill there — a defect named in the run's own log, outside this button's contract.
  *
  * `node e2e/file-header-active-plate.mjs`
  */
@@ -81,11 +82,13 @@ const READ = () => {
   const strip = at(".file-viewer-mode-switch");
   const paint = (el) => (el ? getComputedStyle(el).backgroundColor : null);
   const ink = (el) => (el ? getComputedStyle(el).color : null);
-  const tabs = [...document.querySelectorAll(".file-viewer-mode-switch > .file-viewer-mode-button")].map((tab) => ({
-    label: (tab.querySelector(".file-viewer-mode-label")?.textContent ?? "").trim(),
-    pressed: tab.getAttribute("aria-pressed"),
-    background: paint(tab),
-    color: ink(tab),
+  // The header's view control: one button, named by the view it shows, and the list of views
+  // it opens (portalled to the document, as every anchored menu is).
+  const mode = at(".file-viewer-mode-switch > .file-viewer-mode-menu");
+  const menuRows = [...document.querySelectorAll('.app-popover-menu [role="menuitemcheckbox"]')].map((row) => ({
+    label: (row.querySelector(".app-popover-menu-label")?.textContent ?? "").trim(),
+    glyph: !!row.querySelector(".app-popover-menu-icon svg"),
+    checked: row.getAttribute("aria-checked"),
   }));
   const toggle = at(".file-viewer-toc-toggle");
   const token = (name) => (strip ? getComputedStyle(strip).getPropertyValue(name).trim() : null);
@@ -97,7 +100,15 @@ const READ = () => {
     // are per-theme, and the app's palette is not this file's to hard-code.
     accent: token("--accent"),
     muted: token("--text-muted"),
-    tabs,
+    mode: mode ? {
+      view: mode.getAttribute("data-mode"),
+      label: (mode.querySelector(".file-viewer-mode-menu-label")?.textContent ?? "").trim(),
+      open: mode.getAttribute("aria-expanded"),
+      background: paint(mode),
+      color: ink(mode),
+      caret: !!mode.querySelector(".file-viewer-mode-menu-caret svg"),
+    } : null,
+    menuRows,
     tocToggle: paint(toggle),
     tocPressed: toggle?.getAttribute("aria-pressed") ?? null,
     fold: paint(at(".file-toc-fold-toggle")),
@@ -194,41 +205,31 @@ async function openOutline(page) {
 /** The strip's tabs, the column the outline opens, and the inks, in one palette. */
 async function check(page, theme) {
   await page.waitForSelector(".file-viewer-toolbar", { timeout: 30_000 });
-  await page.waitForSelector(".file-viewer-mode-switch > .file-viewer-mode-button", { timeout: 30_000 });
+  await page.waitForSelector(".file-viewer-mode-switch > .file-viewer-mode-menu", { timeout: 30_000 });
   const light = theme === "light";
   const base = await page.evaluate(READ);
   const ground = base.header;
   const topbar = parseColour(base.topbar);
   const accent = parseColour(base.accent);
-  const lit = base.tabs.find((tab) => tab.pressed === "true");
-  const rest = base.tabs.filter((tab) => tab.pressed !== "true");
-  assert.ok(lit, `${theme}: no lit tab in the mode strip — nothing names the open view`);
-  assert.ok(rest.length >= 1, `${theme}: the strip has no tabs to compare the lit one with`);
-  assert.ok(base.accent, `${theme}: the row declares no --accent for the strip to light its glyph with`);
-  const litPlate = flatten(lit.background, ground);
-  const litInk = parseColour(lit.color);
-  const restPlates = rest.map((tab) => ({ label: tab.label, plate: flatten(tab.background, ground), ink: parseColour(tab.color) }));
-  console.log(`${theme}: header ${show(parseColour(ground))} · topbar ${show(topbar)} · accent ${base.accent}`);
-  console.log(`  lit ${lit.label}: plate ${show(litPlate)} glyph ${show(litInk)}`);
-  console.log(`  rest: ${restPlates.map((r) => `${r.label} plate ${show(r.plate)} glyph ${show(r.ink)}`).join(" · ")}`);
+  const muted = parseColour(base.muted);
+  const mode = base.mode;
+  const groundDepth = depth(parseColour(ground));
+  assert.ok(mode, `${theme}: the file header has no File Mode button — the view has no control`);
+  assert.ok(base.accent, `${theme}: the row declares no --accent for the button to light its glyph with`);
+  const modeAlpha = parseColour(mode.background).a;
+  const modeInk = parseColour(mode.color);
+  console.log(`${theme}: header ${show(parseColour(ground))} · topbar ${show(topbar)} · accent ${base.accent} · muted ${base.muted}`);
+  console.log(`  File Mode (${mode.view}): background ${mode.background} (alpha ${modeAlpha}) glyph ${show(modeInk)} · caret ${mode.caret}`);
 
-  // 1. Activating a tab changes no background: the strip is one band of one fill.
-  for (const tab of restPlates) {
-    if (Math.abs(depth(tab.plate) - depth(litPlate)) > 1.5) {
-      failures.push(`${theme}: the lit ${lit.label} tab is ${show(litPlate)} while ${tab.label} rests at ${show(tab.plate)} — the strip's tabs wear one fill; picking a view is not a background change`);
-    }
+  // 1. The button wears **no background at rest** (2026-12, by request). The strip filled
+  //    every tab and the row read as four controls; this box's ground is the header's page.
+  if (modeAlpha !== 0) {
+    failures.push(`${theme}: the File Mode button paints ${mode.background} at rest — its ground is the header's page; a plate belongs to the pointer, not to the control`);
   }
-  // 2. The state is the glyph: the open tab's mark is the row's accent, and no resting tab's is.
-  if (!same(litInk, accent)) {
-    failures.push(`${theme}: the lit ${lit.label} tab's glyph is ${show(litInk)}, not the row's accent ${base.accent} — with no plate to lift, the ink is the whole state`);
-  }
-  for (const tab of restPlates) {
-    if (same(tab.ink, accent)) {
-      failures.push(`${theme}: the resting ${tab.label} tab wears the accent glyph (${show(tab.ink)}) — every tab of the strip would read as the open view`);
-    }
-  }
-  if (Math.abs(depth(litInk) - depth(restPlates[0].ink)) < 8) {
-    failures.push(`${theme}: the lit ${lit.label} glyph (${show(litInk)}) is not a step over the resting ${restPlates[0].label} glyph (${show(restPlates[0].ink)}) — the strip says nothing about the open view`);
+  // 2. The state is the glyph: the button's mark is the current view's, in the row's resting
+  //    ink. Accent everywhere would say every view is the open one.
+  if (!same(modeInk, muted)) {
+    failures.push(`${theme}: the File Mode button's glyph is ${show(modeInk)}, not the row's resting ink ${base.muted} — the open state has to be something the closed one is not`);
   }
 
   // The outline's toggle, open: the row's one plate-paying switch — in the **dark** theme. The
@@ -258,13 +259,12 @@ async function check(page, theme) {
     // `--file-header-plate-on: var(--surface)`, and `.file-viewer-shell` rebinds `--surface` to
     // `--editor-bg` (the file's own page), so over the header — which is the same page — the open
     // toggle's fill paints nothing. The rule's own comment asks for "the raised surface… the only
-    // mark that reads" there. Not this change's control (the strip's tabs are), so it is reported,
+    // mark that reads" there. Not this change's control (the view's button is), so it is reported,
     // not asserted: the number is printed every run.
     console.log(`  NOTE (known, dark theme): the open outline's fill is ${show(openPlate)} over the header ${show(parseColour(ground))} — `
       + "`--file-header-plate-on: var(--surface)` and `.file-viewer-shell` binds `--surface` to `--editor-bg`, so the dark theme's open toggle paints no visible plate (the column is " + show(panel) + ")");
-    if (same(openPlate, litPlate)) {
-      failures.push(`dark: the open outline's toggle (${show(openPlate)}) wears the strip's resting fill (${show(litPlate)}) — the row's plate belongs to the switch that opens a column, not to a tab`);
-    }
+    // The strip's resting fill left with the strip: the File Mode button wears no background in
+    // any state, so this toggle is the row's only plate-paying control by construction.
   }
   // The open switch answers the cursor in both themes: the pointer's plate lands on the box the
   // reader is aiming at, open state included.
@@ -282,38 +282,66 @@ async function check(page, theme) {
   if (fold.a !== 0) {
     failures.push(`${theme}: the outline's fold button wears a plate (${open.fold}) — it is ink in every state`);
   }
-  // A resting tab answers the pointer with the stronger plate, deeper than its rest. Named by
-  // `aria-pressed="false"`: `hasNot` matches descendants, and `aria-pressed` sits on the tab
-  // itself, so a `hasNot` filter selects every tab — the strip's **first**, the open one.
-  const restingTab = page.locator('.file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="false"]').first();
-  const hoveredLabel = (await restingTab.getAttribute("aria-label")) ?? "a resting tab";
-  const restPlate = restPlates.find((r) => r.label === hoveredLabel)?.plate ?? restPlates[0].plate;
-  await restingTab.hover();
+  // The button answers the pointer: the plate is the cursor's, and the box keeps none at rest.
+  const modeButton = page.locator(".file-viewer-mode-switch > .file-viewer-mode-menu");
+  await modeButton.hover();
   await settle(page);
-  const hovered = await page.evaluate(READ);
-  const hoveredTab = hovered.tabs.find((tab) => tab.label === hoveredLabel);
-  assert.ok(hoveredTab, `${theme}: the strip no longer carries the ${hoveredLabel} tab after the pointer moved to it`);
-  const hoverPlate = flatten(hoveredTab.background, ground);
-  console.log(`  hover ${hoveredLabel}: ${show(hoverPlate)} (at rest ${show(restPlate)})`);
-  const lifts = light ? depth(hoverPlate) < depth(restPlate) : depth(hoverPlate) > depth(restPlate);
+  const hovered = (await page.evaluate(READ)).mode;
+  const hoverPlate = flatten(hovered.background, ground);
+  console.log(`  hover File Mode: ${show(hoverPlate)} (over the row's ${show(parseColour(ground))})`);
+  const lifts = light ? depth(hoverPlate) < groundDepth : depth(hoverPlate) > groundDepth;
   if (!lifts) {
-    failures.push(`${theme}: hovering the resting ${hoveredLabel} tab gave ${show(hoverPlate)} over its resting ${show(restPlate)} — the strip's tabs no longer answer the pointer`);
+    failures.push(`${theme}: hovering the File Mode button gave ${show(hoverPlate)} over the row's ${show(parseColour(ground))} — the button must answer the cursor with the row's plate`);
   }
-  // The open tab answers the pointer too (it is a tab the reader is about to press), and keeps
-  // its accent glyph while the cursor is on it.
-  await page.locator('.file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"]').hover();
+  await page.mouse.move(4, 4);
   await settle(page);
-  const onOpen = (await page.evaluate(READ)).tabs.find((tab) => tab.pressed === "true");
-  assert.ok(onOpen, `${theme}: the strip lost its open tab under the pointer`);
-  const litHover = flatten(onOpen.background, ground);
-  const litHoverInk = parseColour(onOpen.color);
-  console.log(`  hover the lit ${lit.label}: ${show(litHover)} (at rest ${show(litPlate)}) · glyph ${show(litHoverInk)}`);
-  const litLifts = light ? depth(litHover) < depth(litPlate) : depth(litHover) > depth(litPlate);
-  if (!litLifts) {
-    failures.push(`${theme}: hovering the open ${lit.label} tab gave ${show(litHover)} over its resting ${show(litPlate)} — the open tab must answer the cursor like its neighbours`);
+  const bare = (await page.evaluate(READ)).mode;
+  if (parseColour(bare.background).a !== 0) {
+    failures.push(`${theme}: the File Mode button keeps a plate after the pointer left (${bare.background}) — a plate is the cursor's, never the control's`);
   }
-  if (!same(litHoverInk, accent)) {
-    failures.push(`${theme}: the open ${lit.label} tab's glyph under the pointer is ${show(litHoverInk)}, not the accent ${base.accent} — the mark of the open view must survive the cursor`);
+  // Open the list: the button keeps no plate and lights its glyph in the row's accent, the
+  // language of a control that opens something. Every row carries its view's glyph, exactly
+  // one is checked, and picking a row moves the button's mark to that view.
+  await modeButton.click();
+  await settle(page);
+  const openList = await page.evaluate(READ);
+  assert.equal(openList.mode.open, "true", `${theme}: the File Mode button does not report its list open`);
+  assert.ok(openList.mode.caret, `${theme}: the File Mode button carries no caret — nothing says the button opens a list`);
+  assert.ok(openList.menuRows.length > 1, `${theme}: the File Mode list offers ${openList.menuRows.length} view(s) — the views belong in the list, not on the row`);
+  assert.ok(openList.menuRows.every((row) => row.glyph), `${theme}: a File Mode row carries no glyph — the list would name the views in words only`);
+  const checked = openList.menuRows.filter((row) => row.checked === "true");
+  assert.equal(checked.length, 1, `${theme}: ${checked.length} File Mode rows are checked — the list must name the view on screen`);
+  assert.equal(checked[0].label.toLowerCase(), openList.mode.view, `${theme}: the checked row is ${checked[0].label} while the button shows ${openList.mode.view}`);
+  if (parseColour(openList.mode.background).a !== 0) {
+    failures.push(`${theme}: the File Mode button paints ${openList.mode.background} with its list open — the open state is the ink, not a plate`);
+  }
+  if (!same(parseColour(openList.mode.color), accent)) {
+    failures.push(`${theme}: the File Mode button's glyph with its list open is ${show(parseColour(openList.mode.color))}, not the row's accent ${base.accent} — the ink is the whole open state`);
+  }
+  // The open button answers the cursor and keeps the accent that says its list is open.
+  await modeButton.hover();
+  await settle(page);
+  const openHover = (await page.evaluate(READ)).mode;
+  console.log(`  hover the open list: ${show(flatten(openHover.background, ground))} · glyph ${show(parseColour(openHover.color))}`);
+  if (parseColour(openHover.background).a === 0) {
+    failures.push(`${theme}: the open File Mode button keeps no plate under the pointer (${openHover.background}) — the reader is about to close it`);
+  }
+  if (!same(parseColour(openHover.color), accent)) {
+    failures.push(`${theme}: the open File Mode button's glyph under the pointer is ${show(parseColour(openHover.color))}, not the accent ${base.accent} — the mark of the open list must survive the cursor`);
+  }
+  // Pick a view: the button's glyph moves to it, and the box goes back to bare.
+  const target = openList.menuRows.find((row) => row.checked !== "true");
+  assert.ok(target, `${theme}: the File Mode list offers no view other than the one on screen`);
+  await page.locator('.app-popover-menu [role="menuitemcheckbox"]').nth(openList.menuRows.indexOf(target)).click();
+  await settle(page);
+  const picked = await page.evaluate(READ);
+  console.log(`  picked ${target.label}: the button shows ${picked.mode.view} · background ${picked.mode.background}`);
+  assert.equal(picked.mode.view, target.label.toLowerCase(), `${theme}: picking ${target.label} left the button on ${picked.mode.view} — its glyph is the view`);
+  if (parseColour(picked.mode.background).a !== 0) {
+    failures.push(`${theme}: the File Mode button paints ${picked.mode.background} after a pick — it wears no background in any state`);
+  }
+  if (!same(parseColour(picked.mode.color), muted)) {
+    failures.push(`${theme}: the File Mode button's glyph after a pick is ${show(parseColour(picked.mode.color))}, not the row's resting ink ${base.muted} — the list is closed, so the ink is`);
   }
   // Close the outline: the toggle goes back to a bare box, so the row's plate is never
   // the pointer's answer on a control that is off. The pointer leaves first — the click that
@@ -343,4 +371,4 @@ if (failures.length) {
   console.error("FAILURES:\n  " + failures.join("\n  "));
   process.exit(1);
 }
-console.log("e2e/file-header-active-plate.mjs: the strip's tabs (lit and resting) land on one fill and the open tab's glyph is the row's accent, both lifting under the pointer with the ink kept; the open outline's toggle is bare in the light theme and answers the cursor, and the closed toggle and the fold button keep no plate");
+console.log("e2e/file-header-active-plate.mjs: the File Mode button wears no background at rest, with its list open, or after a pick, lifts to the pointer's plate, lights its glyph in the row's accent while the list is open, and moves its glyph to the picked view; the open outline's toggle is bare in the light theme and answers the cursor, and the closed toggle and the fold button keep no plate");

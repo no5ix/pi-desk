@@ -793,6 +793,7 @@ export const enLocale: LocalePlugin = {
     "files.editorAutoSave": "Unsaved changes — saved a second after you stop typing",
     "files.tocTitle": "Outline",
     "files.tocToggle": "Table of contents",
+    "files.fileMode": "File Mode",
     "files.tocCollapse": "Collapse the outline",
     "files.tocCollapseHeadings": "Collapse the outline's headings",
     "files.tocExpandHeadings": "Expand the outline's headings",

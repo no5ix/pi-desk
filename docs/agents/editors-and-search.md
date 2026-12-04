@@ -532,12 +532,32 @@ hint (a diff row, a search result, "New file" in the explorer, "Open in editor")
 opened with no prior choice follows it. The pins are `lib/file-viewer-state.test.mjs` and
 `components/FileViewer.state.test.mjs`.
 
+**The view is one `File Mode` button, not a strip of four tabs** (2026-12, by request). A
+file's header closes with `components/FileViewModeMenu.tsx`: the current view's glyph
+(`FileViewModeIcon`), the words `files.fileMode` ("File Mode"), a caret after them, and the
+file's own views in a menu under the button — `AppPopoverMenu` rows, portalled, with
+`useAnchoredMenu`'s placement/outside-click/Escape and `useMenuNavigation`'s arrows. The four
+glyph tabs cost the row ~120px and read as four controls; picking a row moves the button's
+glyph to that view, and the button carries `data-mode={current}` so the view is readable
+without opening the list. Which views exist stays the viewer's answer (`displayModes`: a `.ts`
+file has no Preview, a deleted file has only Diff, a scratch buffer has only Edit), and a file
+with a single view draws **no** control at all, as before. In the sheet the button is
+`.file-viewer-mode-menu`, inside the same `.file-viewer-mode-switch` wrapper (kept: the outline
+floor measures it): **no background in any state**, the row's chip plate under the pointer, the
+row's accent ink while its list is open — the language of the row's other switches, not the
+strip's filled tabs. The artifact panel keeps its two-tab Source/Preview strip
+(`.artifact-panel-toolbar .file-viewer-mode-switch`); its row is followed by Copy and Download
+and is not this row. The glyph set, the words behind each glyph
+(`DISPLAY_MODE_LABEL_KEYS`) and the diff row's tooltip (`files.diffFromSessionTitle`) are
+unchanged.
+
 **The outline's column is the reader's, and its floor is the header's.** Its width is dragged
 from the column's left edge (`panel-resize-handle` + `hooks/useResizablePanel`, the width kept
 per device in `pi-file-toc-width`, written as `--file-toc-width`, 268px by default) and capped
 at 45% of the document's row, so an outline can never starve the text it points at. The floor
 is not a number the component invented: it is the **measured** width of the header's
-`Source / Preview / Diff / Edit` strip (`.file-viewer-mode-switch`, `modeStripRef`), the
+`Source / Preview / Diff / Edit` control (the `.file-viewer-mode-switch` wrapper, `modeStripRef`,
+which now carries the single `File Mode` button and is measured child-by-child), the
 narrowest row the file's header can be, so the outline narrows to exactly that and the document
 under the header keeps a column the header fits; 160px is the fallback a file with a single
 view gets, before anything is measured. The floor reaches the **layout** as a variable, not only
@@ -584,13 +604,15 @@ indentation from content; "Convert indentation" and "Trim trailing whitespace" a
 edits — one `applyEdits`, undoable, and the tab takes its unsaved mark.
 
 Files: `components/FileViewer.tsx`, `components/EditorDocumentMenus.tsx`,
+`components/FileViewModeMenu.tsx`, `components/FileViewModeIcons.tsx`,
 `components/CodeEditor.tsx`, `lib/editor/document-settings.ts`,
 `lib/browser-file-open.ts`, `hooks/useResizablePanel.ts`, `app/native-theme.css`.
 
 Tests: `components/FileViewer.header.test.mjs`,
 `lib/editor/document-settings.test.mjs`, `lib/browser-file-open.test.mjs`,
 `components/FileViewer.toc.test.mjs`, `app/native-theme-panel-headers.test.mjs`,
-`e2e/editor-document.mjs`, `e2e/editor-layout.mjs`, `e2e/git-tab.mjs`.
+`e2e/editor-document.mjs`, `e2e/editor-layout.mjs`, `e2e/file-header-active-plate.mjs`,
+`e2e/git-tab.mjs`.
 
 ## 8. The model is the document while the reader types
 

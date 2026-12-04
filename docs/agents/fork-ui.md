@@ -1995,8 +1995,9 @@ file's outline paint one token, `--file-list-bg`, a notch deeper than the sideba
 both themes, and neither carries a hairline on its inner edge: the step in the plate is the
 separation, and a rule drew a second line beside it. The outline's width is the reader's
 (dragged from the column's left edge, kept per device, 45% of the row as its cap) and its floor
-is measured — the width of the header's `Source / Preview / Diff / Edit` strip, the narrowest
-row the file's header can be. A file's own header rows paint `--file-header-bg`, which is
+is measured — the width of the header's view control (the `.file-viewer-mode-switch` wrapper,
+carrying the one `File Mode` button that replaced the `Source / Preview / Diff / Edit` tabs), the
+narrowest row the file's header can be. A file's own header rows paint `--file-header-bg`, which is
 `var(--editor-bg)` in both themes, so the header is the top of the file's page and not a band
 of the panel's. The rules and the pins are written out in
 [editors-and-search.md](editors-and-search.md).
