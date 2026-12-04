@@ -193,6 +193,14 @@ live tail (`liveTail`), so a finished turn folds all of its process blocks. An u
 carries its own ref (`attachRef = index >= foldCount`), so the turn rail and the search jump keep
 finding it; the folded ones' ref lives on the group wrapper.
 
+A turn's report is the last answer **inside its anchors**, so anything that wakes a run after the
+report has to end the turn: a subagent completion, and the background task manager's
+`background-task-notification` (`lib/message-display.ts`). Miss the anchor and the woken run's short
+reply takes the report's place, so the report the reader came back for sits inside the collapsed
+card. A notice that renders nothing still ends a turn; `startsTurn()` (`lib/session-reader.ts`)
+walks an older page back to it. `components/ChatWindow.process-details.test.mjs`,
+`lib/message-display.test.mjs` and `lib/session-reader.pagination.test.mjs` pin the rule.
+
 ## One Edited files card per turn, and a live one above the composer (`ChatWindow.tsx`, `TurnWrittenFiles.tsx`)
 While a turn runs, the card docked above the composer (`.chat-live-files`) is the turn's file list:
 `liveWrittenFiles` gathers the writes of the running turn's messages plus the streaming entry, so

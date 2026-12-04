@@ -308,6 +308,16 @@ it, and `components/MessageView.tsx` returns nothing for it. Every other custom 
 subagent's report, an extension's own card) renders as it always did. The extension's task record
 is untouched; nothing in the registry, the logs, `mark_seen` or the dock changes.
 
+Leaving the notice out of the chat does not mean letting it stay inside the **turn**. It is a turn
+anchor (`isMessageGroupAnchor()` in `lib/message-display.ts`), exactly as a subagent completion is:
+the report a conversation ends with is the last answer of *its* turn, so it stays on screen and the
+run the notice wakes is a turn of its own. Without the anchor the report folded away — the reader
+stops reading at the report, the tasks land a minute later, each notice wakes a run, and the short
+reply of that woken run becomes the turn's last answer, pushing the report behind a collapsed
+Process details card. The notice draws nothing at its turn's start, and
+`startsTurn()` in `lib/session-reader.ts` walks an older page back to it, never below it, so a page
+never opens in the middle of a woken turn.
+
 A finished task also ends runs, and a run is what the app announces: on the desktop, over web push
 and over ntfy (`lib/task-completion-server.ts`), in the sentence "The task lasted …, started …, and
 ended …". A prompt that starts three shell tasks answers in fifteen seconds while the tasks run for
@@ -445,6 +455,7 @@ is present, so a checkout without the package reports a skip rather than a failu
 | `lib/background-tasks/service.test.mjs` | the per-conversation registry, partial failures, the owner answer, the frozen `stop_all` (including `allRunning`), the ranked `mark_seen`, the log window, the unavailable states |
 | `lib/background-tasks/running-index.test.mjs` | what the index keeps and drops, the edges it pushes, a released conversation's mark, an unacknowledged failure that stays |
 | `lib/background-tasks/notification.test.mjs` | the completion notice is named exactly, and only it; the chat leaves it out and keeps every other custom message |
+| `lib/message-display.test.mjs` + `lib/session-reader.pagination.test.mjs` + `components/ChatWindow.process-details.test.mjs` | the notice **ends the turn it wakes**: the report before it is the turn's answer and never folds, a hidden notice anchors nothing, and an older page reaches back to the notice instead of opening below it |
 | `lib/background-tasks/completion-gate.test.mjs` | the baseline frame, the settlement that wakes a run, a prompt of the conversation winning, the window expiring, a frame that settles nothing, a released conversation, no news lent between conversations, `backgroundTasksObservedIn` outliving the news |
 | `lib/task-completion-server.test.mjs` | the announcer: every channel of one finished run, nothing for an aborted, failed, stale or unnameable run, **a finished background task popping nothing** (kept, quiet window, the wake-up turn's end as the announced end, the merged span), the run that started a task never announced on its own end, the quiet window as a real timer, the cap, the kept notice dropped with a released conversation, one notice per window where background work produces the runs, and `sent.push` answering for the push service (`PushDelivery`) |
 | `app/api/background-tasks/route.test.mjs` | the HTTP gate: required ids, the four actions, the byte window, 409 with the extension's code |

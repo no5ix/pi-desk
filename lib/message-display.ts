@@ -1,5 +1,6 @@
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, ThinkingContent, ToolCallContent } from "./types";
 import { UNPARSED_TOOL_CALL_CUSTOM_TYPE } from "./unparsed-tool-call.ts";
+import { BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE } from "./background-tasks/notification.ts";
 
 interface DisplayOptions {
   isStreaming?: boolean;
@@ -73,12 +74,19 @@ export function isMessageGroupAnchor(message: { role?: AgentMessage["role"]; cus
   // A background subagent completion starts a new displayed turn, same as a
   // user message or compaction summary: pi-web's own, and @tintinweb/pi-subagents'
   // (a follow-up that triggers a turn). Other custom messages stay inside the turn.
+  //
+  // A finished background task is the same mechanism: the task manager appends its notice and
+  // wakes a run of its own, whose short reply is not the conversation's report. Without the
+  // anchor the woken reply became the turn's answer and the report the user was reading folded
+  // into Process details. The notice renders nothing (the Background Tasks card reports it), and
+  // an anchor that renders nothing opens a turn exactly as a hidden row: it stays out of sight.
   return message.role === "user"
     || (message.role === "custom" && !isHiddenCustomMessage(message) && (
       message.customType === "compaction"
       || message.customType === "branch_summary"
       || message.customType === "pi-web:subagent-notification"
       || message.customType === "subagent-notification"
+      || message.customType === BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE
       // Pi Web's own "your tool call was printed as text" note opens the turn it starts.
       || message.customType === UNPARSED_TOOL_CALL_CUSTOM_TYPE
     ));

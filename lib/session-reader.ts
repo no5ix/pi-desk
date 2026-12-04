@@ -10,6 +10,7 @@ import type { AgentMessage, SessionEntry, SessionHeader, SessionInfo, SessionCon
 import { normalizeToolCalls } from "./normalize";
 import { withoutMessageSignatures } from "./message-signatures";
 import { isMessageGroupAnchor } from "./message-display";
+import { BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE } from "./background-tasks/notification.ts";
 import { deferThinkingBlocks, deferToolResultBase64Images } from "./deferred-message-content";
 import { projectIdentityKey } from "./project-identity";
 import { sessionPathKey } from "./session-path";
@@ -1057,7 +1058,12 @@ const MAX_TURN_EXTENSION_ENTRIES = 1500;
 function startsTurn(entry: SessionEntry): boolean {
   if (entry.type === "compaction") return true;
   if (entry.type === "custom_message") {
-    return (entry as { customType?: string }).customType === "pi-web:subagent-notification";
+    const custom = entry as { customType?: string; display?: boolean };
+    if (custom.customType === "pi-web:subagent-notification") return true;
+    // A finished background task opens the run it woke, so a page cut at that notice must walk
+    // back to it: the report before the notice belongs to the turn before, and a page starting
+    // below it would fold that report with no anchor above it.
+    return custom.customType === BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE && custom.display !== false;
   }
   if (entry.type === "branch_summary") return Boolean((entry as { summary?: string }).summary);
   return entry.type === "message" && (entry as { message?: { role?: string } }).message?.role === "user";

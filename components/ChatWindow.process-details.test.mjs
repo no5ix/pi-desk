@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const source = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+const messageDisplay = await readFile(new URL("../lib/message-display.ts", import.meta.url), "utf8");
 
 test("groups the leading segment when the history page starts mid-turn", () => {
   // A turn longer than the initial page loses its anchor, and the old loop
@@ -55,6 +56,25 @@ test("a running turn has one Edited files card, above the composer", () => {
   const composerIndex = source.indexOf("{chatInputElement}");
   const liveCardIndex = source.indexOf('className="chat-live-files"');
   assert.ok(liveCardIndex > 0 && liveCardIndex < composerIndex);
+});
+
+test("a finished background task ends the turn, so the report above it never folds", () => {
+  // A turn's report is the LAST assistant answer inside its anchors, and the group can only
+  // fold up to an anchor. So the guarantee lives in the anchor list: the task manager's
+  // finished-task notice must end the turn, exactly as a subagent completion does. Without it
+  // the run the notice woke has the last word, and the report the conversation ended with
+  // disappears into the collapsed card the moment the last task lands.
+  assert.match(source, /while \(endIdx < messages\.length && !isMessageGroupAnchor\(messages\[endIdx\]\)\) endIdx \+= 1;/);
+  assert.match(source, /const finalAssistantIdx = findFinalAssistantIndex\(messages, userIdx, endIdx\);/);
+  // The notice is an anchor, keyed on the extension's own type name and nothing else.
+  assert.match(messageDisplay, /import \{ BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE \} from "\.\/background-tasks\/notification\.ts";/);
+  const anchorBody = messageDisplay.slice(
+    messageDisplay.indexOf("export function isMessageGroupAnchor"),
+    messageDisplay.indexOf("export function isEmptyThinkingBlock"),
+  );
+  assert.ok(anchorBody.length > 0, "isMessageGroupAnchor is the one anchor rule");
+  assert.match(anchorBody, /message\.customType === BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE/);
+  assert.match(anchorBody, /message\.customType === "subagent-notification"/);
 });
 
 test("a stopped session keeps its Edited files card", () => {
