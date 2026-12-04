@@ -115,6 +115,15 @@ export const APP_PREF_KEYS = {
    * inside it. `lib/editor/auto-save-settings.ts` reads and writes it.
    */
   editorAutoSave: "pi-web:editor-auto-save",
+  /**
+   * The editor starts this browser reloaded by itself: the times of the reloads
+   * `lib/editor/start-failure.ts` caused when a page's Monaco modules stopped
+   * matching the server's, and a reload is the only repair. The budget is per
+   * browser and per window, so a page that keeps failing stops reloading and
+   * leaves the reader the row with its own Reload
+   * (`components/CodeEditor.tsx`). Same shape as `public/offline-recovery.js`.
+   */
+  editorStaleReload: "pi-web:editor-stale-reload",
 } as const;
 
 export type AppPrefKey = (typeof APP_PREF_KEYS)[keyof typeof APP_PREF_KEYS];

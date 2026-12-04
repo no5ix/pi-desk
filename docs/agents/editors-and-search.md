@@ -912,6 +912,86 @@ gestures with `?record=on`, a record of `editor.wordWrap: "on"`, where the `off`
 has to win); `lib/editor/settings/apply.test.mjs` pins the override layer and the
 one-registration rule.
 
+## 10. An editor that does not start is the page's problem, said in the page's words
+
+Monaco builds every editor contribution **inside** `editor.create()`, and its
+instantiation service is strict: a contribution whose service is not in the
+registry throws, and the widget is never made.
+
+```
+[createInstance] CodeLensContribution depends on UNKNOWN service ICodeLensCache.
+```
+
+Five of these in one page load is one shape, seen on a long-lived `npm run dev`:
+the code lens cache, the inlay-hints cache, the suggest memory, the action widget
+and the tree-view drag service. Each is registered by `registerSingleton` in a
+leaf module, so the classes exist, the contributions exist, and the *registry* the
+editor reads does not know them. That is the signature of a page holding **two
+copies** of `vs/platform/instantiation`: the registrations ran in one copy's
+registry and the editor asks the other's. The graph reaches that state when the
+page's modules and the server's stop agreeing — a hot update that re-emits a
+shared chunk, a dev server restarted underneath a page that stayed open, a
+`.next-dev-<port>` build directory that outlived a dependency change (a merge that
+moves Next, seen here at 16.4.4 → 16.4.6). A measured fresh compile does **not**
+produce it: the same source, a clean build directory, and the panel opens.
+
+The app cannot repair a module graph, and it must not pretend to. What it owes the
+reader is the news, and the one gesture that works — taken on their behalf, bounded,
+and said out loud when the budget is spent:
+
+- `lib/editor/start-failure.ts` is the classifier. It matches Monaco's whole
+  phrase (`depends on UNKNOWN service`), never the word "service" alone, and keeps
+  unrecognised failures in their own words — a chunk that failed to fetch, a broken
+  tokenizer and a stale page are three different sentences.
+- The same module owns the **self-reload**: a page whose modules are stale is rebuilt
+  by a reload and by nothing else, and the reader is staring at an empty box, so the
+  editor reloads the page itself — after painting the row, in that order, because a
+  reload the browser refuses must leave news on the screen and not the empty box. The budget is the whole design — the reload *causes*
+  the next page load, so a counter in a module variable is no budget at all. The
+  record of reload timestamps lives in `pi-web:editor-stale-reload` (`lib/app-prefs.ts`)
+  and allows `STALE_RELOAD_MAX` inside `STALE_RELOAD_WINDOW_MS`, written **before** the
+  reload, and read by the page the reload produced: the same shape as
+  `public/offline-recovery.js`, for the same reason. A page that fails twice on its own
+  fresh compile stops reloading and leaves the row, because that is a build directory
+  to clear, not a page to refresh. Storage that throws (private mode, quota) costs the
+  budget and never the reload.
+- `components/CodeEditor.tsx` handles **both** halves of starting, in one reporter
+  (`reportStartFailure`): the module import and the construction, whose rejection used
+  to vanish into the browser and leave an empty editor box as the only trace. The
+  failure state carries a reason, not a bare string; the row (`role="alert"`) says what
+  happened and carries the gesture that fits the reason — Reload for the stale graph, a
+  `Try again` (a `startNonce` bump that re-runs the start) for everything a reload
+  cannot fix.
+- A **failed module load is never sticky**. `monacoPromise` is the shared promise every
+  later editor awaits, so a rejection left in it makes the first failed start the last
+  one in the page: every file opened after it reports the same dead modules, tokenizer
+  included. It is cleared on rejection, exactly as `languageRegistrations` drops a
+  registration that failed, and that is what makes the row's `Try again` more than a
+  redraw — a chunk that failed to fetch because the server was restarting can succeed.
+- The operator's repair is the directory, not the code: stop the server, delete the
+  stale `.next-dev-<port>` output directories, start again, reload the page. A
+  webview pointed at a dev server caches its chunks, so the page that reported the
+  error is part of the state and is reloaded, not left open.
+
+Tests: `lib/editor/start-failure.test.mjs` (the five reported messages, the
+over-matching guard, the shapes a rejected promise takes, the self-reload's budget —
+two reloads in the window then silence, the write-before-reload ordering, the expired
+window, the stamps a broken clock leaves, storage that throws) and
+`components/CodeEditor.start-failure.test.mjs` (both halves reported through the one
+reporter, the reload taken through the budget rather than a bare `location.reload`, the
+shared promise cleared on rejection, the retry's nonce, the row's strings in all three
+locales, the row styled in the sheet with no inline style).
+
+`e2e/editor-start-failure.mjs` measures the same failure in a **real dev page**, against
+a running `npm run dev` (`PI_DESK_URL=http://127.0.0.1:30141 node
+e2e/editor-start-failure.mjs`). It does not simulate the component: it registers a
+throwing factory for Monaco's `editor.api` module **before** the dev chunk registers its
+own — the dev runtime keeps the first registration — so the app's own dynamic import
+rejects with Monaco's sentence, and the page is the subject. It asserts a healthy page
+opens the editor and is never reloaded; a poisoned page reloads **exactly** its budget
+of times, lands on the row (`role="alert"`, the stale wording, the Reload button), stops
+reloading there, leaves the record at the budget, and reports no uncaught error.
+
 ## What is not verified
 
 - `e2e/editor-find.mjs` needs a Chromium download and an esbuild bundle of the

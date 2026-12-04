@@ -2113,6 +2113,13 @@ export const enLocale: LocalePlugin = {
     // Settings › Editor: the Monaco options, the keyboard, the settings record.
     "settings.editor": "Editor",
     "settings.editorDescription": "The code editor: its options, its keyboard, and the settings record.",
+    // The panel's editor failing to start. The box paints empty, so this row is the
+    // reader's only news, and "stale modules" is the case a reload repairs.
+    "editor.startFailed": "The editor did not start: {message}",
+    "editor.startFailed.unknown": "its modules did not load.",
+    "editor.startFailed.staleModules": "this page is running the editor modules of an older compile, so the editor's own parts cannot be built.",
+    "editor.startFailed.reload": "Reload",
+    "editor.startFailed.retry": "Try again",
     "editor.close": "Close editor settings",
     "editor.group.options": "Options",
     "editor.group.keyboard": "Keyboard",

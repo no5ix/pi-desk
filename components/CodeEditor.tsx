@@ -32,6 +32,8 @@ import { recallEditorViewState, saveEditorViewState } from "@/lib/editor/view-st
 import { installCancellationGate } from "@/lib/cancellation-gate";
 import { documentValueNeedsApply, documentValueSyncOf } from "@/lib/editor/document-sync";
 import { perf } from "@/lib/perf-marks";
+import { classifyEditorStartFailure, reloadForStaleEditorModules, type EditorStartFailure } from "@/lib/editor/start-failure";
+import { APP_PREF_KEYS, getPrefJson, setPrefJson } from "@/lib/app-prefs";
 import {
   applyMarkdownSaveHooks,
   createMonacoBridge,
@@ -405,7 +407,7 @@ function loadMonaco(language: string): Promise<MonacoModule> {
     // The core is loaded once; the file's tokenizer is asked for every time.
     return monacoPromise.then((monaco) => loadLanguageTokenizer(language).then(() => monaco));
   }
-  monacoPromise = (async () => {
+  const request: Promise<MonacoModule> = (async () => {
     const globalScope = globalThis as typeof globalThis & { MonacoEnvironment?: unknown };
     if (!globalScope.MonacoEnvironment) {
       globalScope.MonacoEnvironment = {
@@ -480,7 +482,18 @@ function loadMonaco(language: string): Promise<MonacoModule> {
     }
     return monaco;
   })();
-  return monacoPromise;
+  // A load that failed is not the page's permanent answer. `monacoPromise` is the
+  // shared promise every later editor awaits, so a rejection left in it makes the
+  // first failed start the last one: every file opened afterwards reports the same
+  // dead modules, including the files whose tokenizers are fine. Clearing it on a
+  // rejection is the rule this file already states for `languageRegistrations` — a
+  // request that failed leaves nothing marked, so the next editor asks again, and the
+  // row's `Try again` has something to ask with.
+  request.catch(() => {
+    if (monacoPromise === request) monacoPromise = null;
+  });
+  monacoPromise = request;
+  return request;
 }
 
 /**
@@ -741,8 +754,44 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const appliedSourceRef = useRef<string | null>(null);
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<EditorStartFailure | null>(null);
   const [ready, setReady] = useState(false);
+  /**
+   * Bumped by the row's `Try again`: the one gesture that re-runs the start in this
+   * page. It is worth having because a failed load is no longer sticky in
+   * `loadMonaco`, so a chunk that failed to fetch (a server mid-restart) really can
+   * be retried; the stale-graph case never benefits from a retry and offers Reload.
+   */
+  const [startNonce, setStartNonce] = useState(0);
+  /**
+   * Report a failed start, from either half of it, in the one place that decides
+   * what the reader is told and what the app does about it.
+   *
+   * A stale module graph is not news the reader can act on better than the app can:
+   * the page's modules are rebuilt by a reload and by nothing else, and the box stays
+   * empty while the page waits for a click in a corner. So the app reloads the page on
+   * its own, within the budget `lib/editor/start-failure.ts` keeps per browser; only a
+   * page that has spent that budget leaves the row behind, because two fresh compiles
+   * that both fail is a build directory to clear, not a page to refresh.
+   */
+  function reportStartFailure(error: unknown): void {
+    const failure = classifyEditorStartFailure(error);
+    // The news is painted first, then the repair is attempted: a reload the browser
+    // refuses, or one that takes a moment, must not leave the reader with the empty box
+    // this whole row exists to explain.
+    setFailed(failure);
+    if (failure.reason === "stale-modules") {
+      // The one repair a stale graph has, taken on the reader's behalf and bounded per
+      // browser by `lib/editor/start-failure.ts`. A page that has spent its budget
+      // reloads nothing and keeps the row above, which is the whole UI at that point.
+      reloadForStaleEditorModules({
+        now: () => Date.now(),
+        read: () => getPrefJson<unknown>(APP_PREF_KEYS.editorStaleReload),
+        write: (record) => setPrefJson(APP_PREF_KEYS.editorStaleReload, record),
+        reload: () => window.location.reload(),
+      });
+    }
+  }
   /** The one line a reveal request jumped to, painted until the flash ends. */
   const revealDecorationsRef = useRef<ReturnType<NonNullable<typeof editorRef.current>["createDecorationsCollection"]> | null>(null);
   const revealTimerRef = useRef<number | null>(null);
@@ -855,7 +904,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         doneModules({ cached: monacoLoadedOnce });
       } catch (error) {
         doneModules({ ok: false });
-        if (!disposed) setFailed((error as Error).message || "The editor failed to load.");
+        if (!disposed) reportStartFailure(error);
         return;
       }
       if (disposed || !hostRef.current) return;
@@ -1021,7 +1070,16 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       ];
       setReady(true);
       setFailed(null);
-    })();
+    })().catch((error) => {
+      // Monaco's construction is not a promise the app may leave unhandled: every
+      // editor contribution is built inside `editor.create()`, so a contribution
+      // whose service is missing from the page's module graph throws out of the
+      // create call. The widget does not exist, the box stays empty, and the only
+      // trace is a console line in a dev terminal the reader is not looking at.
+      // Say what happened, and offer the one gesture that repairs a page whose
+      // modules no longer match the server's (`lib/editor/start-failure.ts`).
+      if (!disposed) reportStartFailure(error);
+    });
     return () => {
       disposed = true;
       stopRefs.current.forEach((stop) => stop());
@@ -1049,9 +1107,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       if (modelFileRef.current) releaseEditorModel(modelFileRef.current);
       modelFileRef.current = null;
     };
-    // The editor is created once; file and option changes are applied below.
+    // The editor is created once; file and option changes are applied below. The one
+    // thing that rebuilds it is the row's `Try again`, which bumps `startNonce` — a
+    // failed start leaves no widget behind, so remounting costs nothing the reader had.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [startNonce]);
   // The app's theme moving mid-session repaints every open editor. Monaco's theme
   // service is global, so this is the whole switch: `updateOptions` on each editor
   // would be the same call, and a rebuild is unthinkable — the cursor, the
@@ -1520,8 +1580,34 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     <div ref={editorShellRef} className="code-editor-host" style={{ minHeight }}>
       <div ref={hostRef} className="code-editor-monaco" />
       {failed ? (
-        <div className="file-viewer-message code-editor-failed">
-          The editor did not start: {failed}
+        <div className="file-viewer-message code-editor-failed" role="alert">
+          <span>
+            {t("editor.startFailed", {
+              message: failed.reason === "stale-modules"
+                ? t("editor.startFailed.staleModules")
+                : (failed.detail || t("editor.startFailed.unknown")),
+            })}
+          </span>
+          {failed.reason === "stale-modules" ? (
+            <button
+              type="button"
+              className="native-button native-button-primary"
+              onClick={() => window.location.reload()}
+            >
+              {t("editor.startFailed.reload")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="native-button native-button-primary"
+              onClick={() => {
+                setFailed(null);
+                setStartNonce((nonce) => nonce + 1);
+              }}
+            >
+              {t("editor.startFailed.retry")}
+            </button>
+          )}
         </div>
       ) : null}
       <span className="sr-only">{appTheme === "dark" ? AYU_MONOKAI_NAME : AYU_MONOKAI_LIGHT_NAME} theme</span>

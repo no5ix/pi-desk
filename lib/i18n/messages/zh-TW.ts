@@ -2112,6 +2112,13 @@ export const zhTWLocale: LocalePlugin = {
     // Settings › Editor: the Monaco options, the keyboard, the settings record.
     "settings.editor": "編輯器",
     "settings.editorDescription": "程式碼編輯器：選項、鍵盤與設定記錄。",
+    // The panel's editor failing to start. The box paints empty, so this row is the
+    // reader's only news, and "stale modules" is the case a reload repairs.
+    "editor.startFailed": "編輯器未能啟動：{message}",
+    "editor.startFailed.unknown": "它的模組未能載入。",
+    "editor.startFailed.staleModules": "此頁面正在執行上一次編譯產出的編輯器模組，編輯器的元件無法建構。",
+    "editor.startFailed.reload": "重新載入",
+    "editor.startFailed.retry": "重試",
     "editor.close": "關閉編輯器設定",
     "editor.group.options": "選項",
     "editor.group.keyboard": "鍵盤",
