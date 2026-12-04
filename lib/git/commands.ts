@@ -36,6 +36,7 @@ const MUTATION_SCOPES: Record<string, "all" | "branches" | "status" | "mergeStat
   checkoutBranch: "all",
   createBranch: "branches",
   createBranchFromCommit: "branches",
+  createBranchAndPush: "branches",
   deleteBranch: "branches",
   deleteRemoteBranch: "branches",
   renameBranch: "branches",
@@ -485,6 +486,27 @@ const COMMANDS: Record<string, CommandHandler> = {
     await context.git.createBranchFromCommit(name, hash, optionalBoolean(params, "force"));
     if (optionalBoolean(params, "checkout")) await context.git.checkout(name);
     return null;
+  },
+  /**
+   * `New branch and Push` (the branches panel's row menu): the branch, then the push that
+   * **sets its upstream** (`-u`), so the panel stops showing the new branch as untracked and a
+   * later "Push" is a plain push. The push is asked of the branch just made, never of the row's
+   * start point: a branch cut from `origin/feature` publishes its own local name.
+   *
+   * The order matters and the failure is worth naming: if git refuses the push (no remote, no
+   * permission, a rejected ref) the branch is already created and the panel's error row says the
+   * push failed. Nothing is rolled back — a created branch is work the reader can push by hand,
+   * and silently deleting the ref the press just made would destroy what they asked for.
+   */
+  async createBranchAndPush(params, context) {
+    const name = refName(params, "name");
+    const startPoint = requiredString(params, "startPoint");
+    assertRefName(startPoint, "startPoint");
+    const remote = optionalString(params, "remote") ?? "origin";
+    assertRefName(remote, "remote");
+    await context.git.createBranch(name, startPoint, optionalBoolean(params, "force"));
+    if (optionalBoolean(params, "checkout")) await context.git.checkout(name);
+    return context.git.push(name, false, remote, undefined, true);
   },
   async deleteBranch(params, context) {
     const name = refName(params, "branch");

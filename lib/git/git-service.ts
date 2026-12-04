@@ -1251,9 +1251,15 @@ export class GitService {
     force = false,
     remote = "origin",
     targetBranch?: string,
+    setUpstream = false,
   ): Promise<string> {
     const args = ["push"];
     if (force) args.push("--force-with-lease");
+    // A branch the remote has never seen is pushed **with its tracking ref**. Plain
+    // `git push origin new-branch` moves the remote's ref and leaves the local branch with no
+    // upstream: the panel keeps listing it as untracked and the next "Push" asks the same
+    // question again. `-u` is the half of "New branch and Push" that makes it a setup.
+    if (setUpstream) args.push("--set-upstream");
     args.push(remote, `${branchName}:${targetBranch || branchName}`);
     const output = await this.execGit(args, MAX_BUFFER, NETWORK_OPTIONS);
     this.invalidateCache();

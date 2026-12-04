@@ -101,6 +101,12 @@ const SHELF = (params: Record<string, unknown>) => stringOf(params, "shelfId", "
 const RULES: Record<string, GitOperationRule> = {
   checkoutBranch: { key: "git.op.checkoutBranch", params: (p) => ({ branch: stringOf(p, "branch") }) },
   createBranch: { key: "git.op.createBranch", params: (p) => ({ branch: stringOf(p, "name", "branch") }) },
+  // The branches panel's pair press: one running line for both halves, so the status row says
+  // what is happening (the branch and its push) instead of showing only the create.
+  createBranchAndPush: {
+    key: "git.op.createBranchAndPush",
+    params: (p) => ({ branch: stringOf(p, "name", "branch") }),
+  },
   createBranchFromCommit: {
     key: "git.op.createBranchFromCommit",
     params: (p) => ({ branch: stringOf(p, "name", "branch"), hash: shortHash(p) }),
