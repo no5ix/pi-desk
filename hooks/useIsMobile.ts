@@ -10,7 +10,11 @@ const NARROW_MOBILE_QUERY = "(max-width: 480px)";
 // taps that land beside their targets. The composer keeps its row to the `+`, the prompt
 // and Send there, and every other control goes into the `+`'s menu (a phone in landscape
 // and a tablet are wide, and their fingers do not get narrower).
-const COARSE_POINTER_QUERY = "(pointer: coarse)";
+/**
+ * Exported because one other place asks the same question of the pointer: the file viewer
+ * decides which shell it is in from it, and a computer's file panel is an editor.
+ */
+export const COARSE_POINTER_QUERY = "(pointer: coarse)";
 
 function subscribeToQuery(query: string, cb: () => void): () => void {
   if (typeof window === "undefined" || !window.matchMedia) return () => {};

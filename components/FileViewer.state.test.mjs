@@ -71,6 +71,10 @@ test("TextFileViewer snapshots and restores lightweight tab state", () => {
   const block = functionBlock("TextFileViewer", null);
   assert.match(block, /onStateChangeRef\.current\?\.\(\{ \.\.\.viewerStateRef\.current \}\)/);
   assert.match(block, /displayMode: requestedInitialDisplayMode/);
+  // The snapshot carries whether the reader chose that view, because the panel's record is
+  // what the next open reads: a mode the shell picked by default must not come back dressed
+  // up as the reader's choice.
+  assert.match(block, /displayModePicked: initialDisplayModePicked,/);
   assert.match(block, /viewerStateRef\.current\.displayMode = nextDisplayMode/);
   assert.match(block, /viewerStateRef\.current\.wrapLines = next/);
   assert.match(block, /viewerStateRef\.current\.scrollTop = event\.currentTarget\.scrollTop/);
@@ -91,10 +95,24 @@ test("TextFileViewer resolves the preview default before the first content rende
 
 test("the shell decides the mode a file opens in", () => {
   const block = functionBlock("TextFileViewer", null);
-  // The desktop app is an editor, so a file opens in `Edit`; the web app — a browser,
-  // a phone, a paired phone — opens a file to be read. The answer is taken once, at
-  // mount, and handed to the same resolution the path default goes through.
-  assert.match(block, /useState<FileViewerHost>\(\(\) => \(isTauriDesktop\(\) \? "desktop" : "web"\)\)/);
+  // A **computer** is an editor, so a file opens in `Edit`: the desktop app, a browser tab
+  // on a computer and the installed web app on one are the same shell, and the pointer's
+  // precision is what says so. A finger (a phone, a paired phone) opens a file to be read.
+  // The answer is taken once, at mount, and goes into the same resolution the path default
+  // goes through.
+  assert.match(block, /useState<FileViewerHost>\(\(\) => resolveFileViewerHost\(\{[\s\S]*?tauriDesktop: isTauriDesktop\(\),/);
+  assert.match(block, /coarsePointer: typeof window === "undefined" \|\| !window\.matchMedia[\s\S]*?: window\.matchMedia\(COARSE_POINTER_QUERY\)\.matches,/);
+  // The record says whether the reader chose the view. Only a row of the header's File Mode
+  // menu marks it: the effects that move the view for a reason of their own (a preview with
+  // no rendered form, a diff that resolved to no change, a line jump) leave the shell's
+  // default free to answer on the next open.
+  assert.match(block, /const initialDisplayModePicked =\s*initialState\?\.displayModePicked === true \|\| initialDisplayMode !== undefined;/);
+  assert.match(block, /if \(options\?\.picked\) viewerStateRef\.current\.displayModePicked = true;/);
+  assert.match(block, /onSelect=\{\(mode\) => updateDisplayMode\(mode, \{ picked: true \}\)\}/);
+  // The effects that move the view ask for no pick, so they cannot make a default look like
+  // a reader's choice.
+  assert.equal(block.match(/updateDisplayMode\("source"\)/g)?.length, 2, "the two fallbacks move the view without claiming a choice");
+  assert.match(block, /updateDisplayMode\("diff"\);/);
   // An editor default never opens a tab with no editor: the mode falls back to source
   // for a file the editor cannot hold, exactly as a preview default does for a file
   // with no rendered form.

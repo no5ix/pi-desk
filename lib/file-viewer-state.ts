@@ -8,6 +8,15 @@ export type FileViewerDisplayMode = "source" | "preview" | "diff" | "edit";
 
 export interface FileViewerState {
   displayMode: FileViewerDisplayMode;
+  /**
+   * True when `displayMode` is a view the **reader** asked for: a row of the header's
+   * File Mode menu, or a caller that opened the file in that view (a diff row, a search
+   * jump, "New file", "Open in editor"). A mode the shell picked from its own default is
+   * not a choice, so it must not outrank the shell's default on the next open: a record
+   * written from yesterday's default is how a file stayed in a view nobody picked, long
+   * after the app's default moved.
+   */
+  displayModePicked?: boolean;
   // Undefined means the reader never chose: the file's own kind decides (see
   // wrapsByDefault). A pressed toggle writes a boolean, and that wins forever
   // after, whatever the extension says.
@@ -57,9 +66,32 @@ const PREVIEW_FIRST_EXTENSIONS = new Set(["md", "mdx", "html", "htm", "csv", "ts
 export type FileViewerHost = "desktop" | "web";
 
 /**
- * The mode a file opens in when the reader has no restored mode and gave no open
- * hint (a diff row, "Open in editor"). The two shells open a file differently, and
- * the difference is the app's, not the file's:
+ * Which shell the viewer is running in, from the two facts the client can measure.
+ *
+ * The question the app answers is **computer or phone**, not "packaged app or browser":
+ * the desktop app, a browser tab on a computer and the installed web app on a computer are
+ * all a screen with a mouse, and there a file panel is an editor. A touch device — a
+ * phone's browser, the installed phone app, a paired phone — opens a file to read it.
+ *
+ * `coarsePointer` keeps the three answers distinct: `false` is a precise pointer (a
+ * computer), `true` is a finger, and `undefined` was never measured (a server render, a
+ * browser with no `matchMedia`) and takes the read view — what a server paints, and what
+ * the client's first render then re-answers for the shell it is really in.
+ */
+export function resolveFileViewerHost(input: {
+  tauriDesktop?: boolean;
+  coarsePointer?: boolean;
+} = {}): FileViewerHost {
+  if (input.tauriDesktop) return "desktop";
+  return input.coarsePointer === false ? "desktop" : "web";
+}
+
+/**
+ * The mode a file opens in. A mode the **reader** picked (`displayModePicked` in the
+ * restored tab) and an open hint (a diff row, "Open in editor") win; a restored mode the
+ * record inherited from the shell's default does not, so a moved default reaches a file
+ * the reader opened long ago. The two shells open a file differently, and the difference
+ * is the app's, not the file's:
  *
  * - **desktop** → `edit` for **every** file. The desktop app is an editor, so the
  *   first thing a file opens in is the buffer, ready to type and to save: a `.md`
@@ -90,7 +122,11 @@ export function resolveInitialFileDisplayMode(
   filePath?: string,
   host: FileViewerHost = "web",
 ): FileViewerDisplayMode {
-  return initialState?.displayMode
+  // A view the reader asked for is theirs and wins. A view the record only inherited from
+  // the shell's default answers the default again — the only way a moved default reaches a
+  // file that has a record.
+  const picked = initialState?.displayModePicked ? initialState.displayMode : undefined;
+  return picked
     ?? initialDisplayMode
     ?? defaultFileDisplayModeForPath(filePath, host);
 }

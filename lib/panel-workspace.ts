@@ -55,6 +55,15 @@ export interface PersistedPanelFileTab {
   /** The mode the tab was in: source, preview, diff, edit. */
   displayMode?: FileViewerDisplayMode;
   /**
+   * True when the reader chose that mode: a row of the header's File Mode menu, or a
+   * caller that opened the file in that view. A mode the tab inherited from the shell's
+   * default is not a choice, so the record must not outrank the default on the next open —
+   * a record written from the old default is how a file stayed in a view nobody picked.
+   * A record from before the flag carries it only when it names the view the file was
+   * opened in, which was a caller's request.
+   */
+  displayModePicked?: boolean;
+  /**
    * The viewer's own switches: word wrap, and where the reader had scrolled.
    * Prose wraps by default and code does not, so a record that does not carry the
    * choice answers "off" for a code file the reader had wrapped — and a reload
@@ -227,6 +236,13 @@ function readFileTabs(value: unknown): PersistedPanelFileTab[] {
     const mode = record.initialDisplayMode ?? record.displayMode;
     if (mode === "source" || mode === "preview" || mode === "diff" || mode === "edit") {
       tab.displayMode = mode;
+      // A record that names the view the file was **opened** in carries a caller's request,
+      // which is a choice. A record that only reports the mode the viewer was showing may
+      // carry the shell's default, so it is a choice only when the record says so; a record
+      // from before the flag exists is not, and the moved default reaches it.
+      tab.displayModePicked = typeof record.displayModePicked === "boolean"
+        ? record.displayModePicked
+        : record.initialDisplayMode !== undefined;
     }
     if (typeof record.page === "number" && Number.isFinite(record.page) && record.page > 0) {
       tab.page = Math.floor(record.page);

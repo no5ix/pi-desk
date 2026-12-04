@@ -102,6 +102,9 @@ export function panelWorkspaceRecord(options: UsePanelWorkspaceOptions): PanelWo
         diffCommitSha: tab.diffCommitSha ?? null,
         compareWith: tab.compareWith ?? null,
         displayMode: tab.initialDisplayMode ?? tab.viewerState?.displayMode,
+        // Whether the reader chose that view, or the shell's default put it there. Only the
+        // first is restored as a choice on the next open.
+        displayModePicked: tab.viewerState?.displayModePicked ?? tab.initialDisplayMode !== undefined,
         wrapLines: tab.viewerState?.wrapLines,
         scrollTop: tab.viewerState?.scrollTop,
         scrollLeft: tab.viewerState?.scrollLeft,
@@ -150,6 +153,7 @@ function documentTabsFromWorkspace(workspace: PanelWorkspace): Tab[] {
     // wraps it. `displayMode: "edit"` is this document's only view.
     viewerState: {
       displayMode: "edit",
+      displayModePicked: true,
       wrapLines: tab.wrapLines,
       scrollTop: 0,
       scrollLeft: 0,
@@ -169,7 +173,11 @@ function fileTabsFromWorkspace(workspace: PanelWorkspace): Tab[] {
     diffSessionId: tab.diffSessionId ?? null,
     diffCommitSha: tab.diffCommitSha ?? null,
     compareWith: tab.compareWith ?? null,
-    initialDisplayMode: tab.displayMode,
+    // The record is not a caller's open hint. Its view is restored as a **choice** only
+    // when the record says the reader chose it; a view the record inherited from the shell's
+    // default goes back to the default, which is how a moved default reaches a tab that has
+    // a record from before the move.
+    initialDisplayMode: tab.displayModePicked ? tab.displayMode : undefined,
     page: tab.page,
     // The tab's own viewer switches, not a stand-in. Prose wraps by default and
     // code does not, so a record that carries no choice falls in with the file's
@@ -179,6 +187,7 @@ function fileTabsFromWorkspace(workspace: PanelWorkspace): Tab[] {
     viewerState: tab.displayMode
       ? {
           displayMode: tab.displayMode,
+          displayModePicked: tab.displayModePicked === true,
           wrapLines: tab.wrapLines ?? wrapsByDefault(tab.filePath),
           scrollTop: tab.scrollTop ?? 0,
           scrollLeft: tab.scrollLeft ?? 0,

@@ -519,21 +519,30 @@ its way to disk. The outline starts closed, because a column that opens by itsel
 width from the file the reader opened.
 
 **The mode a file opens in is the shell's answer, not the file's** (`lib/file-viewer-state.ts`:
-`defaultFileDisplayModeForPath` / `resolveInitialFileDisplayMode`, keyed on the
-`FileViewerHost` the viewer reads once at mount). The **desktop app** opens **every** file in
-**`Edit`** (2026-12, by request) — it is an editor over the repository, so the buffer is the
-first view for a `.md` exactly as for a `.ts`, and the header's one **File Mode** button is the
-reader's way to **Preview** or **Source** from there. The rule reads no extension, so a file the
-editor cannot hold (bytes, a deleted diff) falls back to **`Source`** in the same way a preview
-default falls back for a file with no rendered form: `effectiveDisplayMode` is the one place that
-answers, and it is the one that knows the binary answer the read endpoint reports.
-The **web app** — a browser, a phone, a paired phone — opens a file to be
-**read**: **`Preview`** for the Markdown/HTML/table files the viewer can render, **`Source`**
-for everything else, which has no Preview tab in the strip to open. A restored tab, an open
-hint (a diff row, a search result, "New file" in the explorer, "Open in editor"), and
-`initialState.displayMode` all win over the platform default, as they always did; only a file
-opened with no prior choice follows it. The pins are `lib/file-viewer-state.test.mjs` and
-`components/FileViewer.state.test.mjs`.
+`resolveFileViewerHost` / `defaultFileDisplayModeForPath` / `resolveInitialFileDisplayMode`,
+keyed on the `FileViewerHost` the viewer reads once at mount). The question is **computer or
+phone**, not "packaged app or browser" (2026-12, by request): the desktop app, a browser tab on a
+computer and the installed web app on one are one shell with a mouse, and there **every** file
+opens in **`Edit`** — the buffer is the first view for a `.md` exactly as for a `.ts`, and the
+header's one **File Mode** button is the reader's way to **Preview** or **Source** from there.
+`resolveFileViewerHost` answers from `isTauriDesktop()` and `(pointer: coarse)`: a finger is a
+phone, and a phone opens a file to be **read** — **`Preview`** for the Markdown/HTML/table files
+the viewer can render, **`Source`** for everything else, which has no Preview tab in the strip to
+open; a pointer that was never measured (a server render) takes the read view, and the client's
+first render answers again. A file the editor cannot hold (bytes, a deleted diff) falls back to
+**`Source`** in the same way a preview default falls back for a file with no rendered form:
+`effectiveDisplayMode` is the one place that answers, and the one that knows the binary answer the
+read endpoint reports.
+
+**A restored tab restores a *choice*, not a default.** The panel's record carries `displayMode`
+with `displayModePicked`, and the flag is true only for a view the reader chose (a row of the
+File Mode menu) or a caller that named the view it opened the file in (a diff row, a search jump,
+"New file", "Open in editor"). A record that only reports the mode the viewer was showing may
+carry the shell's default, so it must not outrank the default on the next open: a record written
+from yesterday's default is how every file the reader ever touched stayed in the old view long
+after the default moved. A record from before the flag exists is a choice only when it names the
+view the file was opened in. The pins are `lib/file-viewer-state.test.mjs`,
+`lib/panel-workspace.test.mjs` and `components/FileViewer.state.test.mjs`.
 
 **The view is one button, not a strip of four tabs** (2026-12, by request). A file's header
 closes with `components/FileViewModeMenu.tsx`: the current view's glyph (`FileViewModeIcon`) and

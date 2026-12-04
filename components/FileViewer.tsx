@@ -60,12 +60,14 @@ import { getFileIcon } from "./FileIcons";
 import { FileSaveIcon, type FileViewModeGlyph } from "./FileViewModeIcons";
 import { FileViewModeMenu } from "./FileViewModeMenu";
 import { useI18n } from "@/hooks/useI18n";
+import { COARSE_POINTER_QUERY } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { getDesktopPlatform } from "@/lib/desktop-window";
 import { isTauriDesktop } from "@/lib/desktop-updater";
 import { revealLabelKey } from "@/lib/file-context-menu";
 import { appNotify } from "@/lib/notification-store";
 import {
+  resolveFileViewerHost,
   resolveInitialFileDisplayMode,
   resolveInitialWrapLines,
   type FileViewerDisplayMode as DisplayMode,
@@ -1388,16 +1390,23 @@ function TextFileViewer({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /**
-   * The shell this viewer runs in, read once at mount. The desktop app is an editor
-   * over the repository, so a file opens in `Edit`; the web app — a browser, a phone,
-   * a paired phone — opens a file to be **read**, so `Preview` where the file has a
-   * rendered form and `Source` where it does not. A restored tab and an explicit hint
-   * (a diff row, a search result, "Open in editor") win over this, as they always did.
+   * The shell this viewer runs in, read once at mount. The question is **computer or
+   * phone**: the desktop app, a browser tab on a computer and the installed web app on a
+   * computer are one shell with a mouse, and there a file opens in `Edit`; a touch device
+   * — a phone's browser, the installed phone app, a paired phone — opens a file to be
+   * **read**, so `Preview` where the file has a rendered form and `Source` where it does
+   * not. The reader's own picked view and an explicit hint (a diff row, a search result,
+   * "Open in editor") win over this, as they always did.
    *
-   * State, not a bare call, so a server render (no `window`) and the client's first
-   * render answer the same question the same way.
+   * State, not a bare call, so a server render (no `window`, no `matchMedia`) and the
+   * client's first render answer the same question the same way.
    */
-  const [host] = useState<FileViewerHost>(() => (isTauriDesktop() ? "desktop" : "web"));
+  const [host] = useState<FileViewerHost>(() => resolveFileViewerHost({
+    tauriDesktop: isTauriDesktop(),
+    coarsePointer: typeof window === "undefined" || !window.matchMedia
+      ? undefined
+      : window.matchMedia(COARSE_POINTER_QUERY).matches,
+  }));
   // The path default is resolved here, before the first fetch, so a markdown or
   // HTML file renders its preview as the first thing painted. Deciding it after
   // the contents load painted the source view for a frame first.
@@ -1406,6 +1415,16 @@ function TextFileViewer({
     // document being written, so the editor is the view it opens in.
     ? "edit"
     : resolveInitialFileDisplayMode(initialState, initialDisplayMode, filePath, host);
+  /**
+   * Whether the view this viewer opens in is a **choice**, not the shell's default. The
+   * reader's own pick (the record's `displayModePicked`) and a caller that named the view
+   * it opened the file in (a diff row, a search jump, "New file", "Open in editor") are
+   * choices; a record whose mode came from the shell's default is not, and must not keep
+   * the default from answering again — that is how a file a reader opened last month stays
+   * in a view nobody picked after the app's default moved.
+   */
+  const initialDisplayModePicked =
+    initialState?.displayModePicked === true || initialDisplayMode !== undefined;
   // Prose (Markdown, plain text) wraps by default; code keeps its columns. A saved choice wins.
   // A temp file has no path to read a kind from, and it is a prose buffer (it opens in
   // Markdown — `UNTITLED_DEFAULT_LANGUAGE`), so it joins the prose side: its long line is
@@ -1515,6 +1534,7 @@ function TextFileViewer({
   const scrollRestorePendingRef = useRef(true);
   const viewerStateRef = useRef<FileViewerState>({
     displayMode: requestedInitialDisplayMode,
+    displayModePicked: initialDisplayModePicked,
     wrapLines: initialWrapLines,
     scrollTop: initialScrollTop,
     scrollLeft: initialScrollLeft,
@@ -1558,8 +1578,17 @@ function TextFileViewer({
     }, debounceMs);
   }, []);
 
-  const updateDisplayMode = useCallback((nextDisplayMode: DisplayMode) => {
+  /**
+   * Move to another view. `picked` says **who asked**: a row of the header's File Mode
+   * menu passes true, because that is the reader's choice and it is the only thing that
+   * may outrank the shell's default on the next open. The effects that move the view for a
+   * reason of their own (a preview with no rendered form yet, a diff that resolved to no
+   * change, a line jump) ask for nothing, so the tab's record keeps saying the reader
+   * never chose.
+   */
+  const updateDisplayMode = useCallback((nextDisplayMode: DisplayMode, options?: { picked?: boolean }) => {
     viewerStateRef.current.displayMode = nextDisplayMode;
+    if (options?.picked) viewerStateRef.current.displayModePicked = true;
     displayModeRef.current = nextDisplayMode;
     setDisplayMode(nextDisplayMode);
     reportViewerState();
@@ -1703,6 +1732,7 @@ function TextFileViewer({
   useEffect(() => {
     const nextState: FileViewerState = {
       displayMode: requestedInitialDisplayMode,
+      displayModePicked: initialDisplayModePicked,
       wrapLines: initialWrapLines,
       scrollTop: initialScrollTop,
       scrollLeft: initialScrollLeft,
@@ -1732,6 +1762,7 @@ function TextFileViewer({
     initialTocOpen,
     initialScrollTop,
     initialScrollLeft,
+    initialDisplayModePicked,
   ]);
 
   /**
@@ -3343,7 +3374,9 @@ function TextFileViewer({
                     : t(DISPLAY_MODE_LABEL_KEYS[mode]),
                 }))}
                 current={DISPLAY_MODE_GLYPHS[effectiveDisplayMode]}
-                onSelect={updateDisplayMode}
+                // A row of this menu is the reader's own choice: it is the one gesture
+                // whose view the tab's record carries as a pick.
+                onSelect={(mode) => updateDisplayMode(mode, { picked: true })}
                 label={t("files.fileMode")}
                 title={t("i18n.fileViewMode")}
               />
