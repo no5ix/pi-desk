@@ -4881,7 +4881,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   margin: -2.5px 0;
   padding: 0;
   border: 0;
-  /* border-radius: var(--radius-sm); */
+  border-radius: 50%;
   /* The dot is **one em of the session title's text**: the button takes the title's own
      `font-size` token, so the dot's box is the title's height and moves with it, and nothing
      in the dot's rule carries a pixel size of its own. */
