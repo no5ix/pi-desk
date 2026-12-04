@@ -642,6 +642,44 @@ export function formatMemoryReport(result) {
   return `${lines.join("\n")}\n`;
 }
 
+const GATEWAY_PORT = 30141;
+
+/** Ask the local runtime-owned gateway to stop only the Next.js child it launched. */
+function stopNextServer(timeoutMs = 5000) {
+  return new Promise((resolvePromise, reject) => {
+    const request = http.request({
+      host: "127.0.0.1",
+      port: GATEWAY_PORT,
+      path: "/__gateway/stop-next",
+      method: "POST",
+      headers: { connection: "close" },
+    }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        let parsed = null;
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          // Preserve a useful error if the gateway did not return JSON.
+        }
+        if ((response.statusCode ?? 0) >= 400) {
+          reject(new Error(parsed?.error ?? body ?? ("gateway returned HTTP " + String(response.statusCode))));
+          return;
+        }
+        resolvePromise(parsed ?? { stopped: false });
+      });
+    });
+    request.setTimeout(timeoutMs, () => request.destroy(new Error("gateway request timed out")));
+    request.once("error", (error) => {
+      reject(new Error("could not reach the local Pi gateway on port " + String(GATEWAY_PORT)
+        + "; is the runtime running? (" + error.message + ")"));
+    });
+    request.end();
+  });
+}
+
 function sleep(ms) {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
@@ -686,6 +724,18 @@ async function main() {
         + "Run npm run runtime:stop first, then start the desired mode.\n");
     }
     report(args, result);
+    return;
+  }
+  if (command === "ns-stop") {
+    try {
+      const result = await stopNextServer();
+      process.stdout.write(result.stopped
+        ? "Next.js server: stopped; Pi runtime and gateway are still running.\\n"
+        : "Next.js server: already stopped; Pi runtime and gateway are still running.\\n");
+    } catch (error) {
+      process.stderr.write("Next.js server: " + (error instanceof Error ? error.message : String(error)) + "\\n");
+      process.exitCode = 1;
+    }
     return;
   }
   if (command === "stop") {
