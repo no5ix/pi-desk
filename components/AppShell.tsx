@@ -4797,8 +4797,13 @@ export function AppShell() {
               </svg>
             </button>
           )}
-          <div className="app-topbar-title" title={topBarTitle}>
-            <span>{topBarTitle}</span>
+          {/* The title's text belongs to the title alone. The row beneath it is a stack of
+              controls (project, branch, runs, tasks, clock, context), each with its own tip, and
+              a nameless conversation's title is its whole first prompt — a native tooltip put on
+              the block leaked that multi-paragraph prompt over every chip it contains. `title` (and
+              the ellipsis it explains) is a property of the title text, so it lives on the span. */}
+          <div className="app-topbar-title">
+            <span title={topBarTitle}>{topBarTitle}</span>
             {topBarSubtitle && (
               <span className="app-topbar-subtitle-row">
                 {topBarProjectIcon ? (

@@ -817,6 +817,14 @@ rule hides `.app-topbar-branch`: a phone is the only place a session's branch ap
 width ellipsizes the label and the tip on tap finishes it — pinned by
 `components/git/panel-reports-2.test.mjs` and measured on a 390px page by `e2e/topbar-project-row.mjs`.
 
+The **title's tip is the title's own**: `title={topBarTitle}` sits on the title `<span>`, never on the
+`.app-topbar-title` block. A nameless conversation's title is its entire first prompt, so a tip on the
+block painted that multi-paragraph prompt over the project, branch, runs, tasks, clock and context
+chips — every one of which has its own tip (the project and branch chips, the context ring and the
+clock carry the app's `components/TopbarTip.tsx`; the counts and the task chip carry their own native
+title). Hovering a chip says about that chip; only the title text says the title. Pinned by
+`components/AppShell.topbar-branch.test.mjs`.
+
 The header is **one band with the right panel's tab strip**. `--app-topbar-h` (declared
 next to `--panel-header-h`) carries the strip's **38px**, and the bar takes the token: the
 two rows meet at the window's top and are read against each other, and the bar's 48px

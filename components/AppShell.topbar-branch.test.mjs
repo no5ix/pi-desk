@@ -19,7 +19,9 @@ const hook = readFileSync(new URL("../hooks/useProjectBranch.ts", import.meta.ur
 test("the title and the project line keep their positions in the title block", () => {
   const block = appShell.match(/<div className="app-topbar-title"[\s\S]*?<\/div>/);
   assert.ok(block, "topbar title block found");
-  assert.match(block[0], /<span>\{topBarTitle\}<\/span>/, "the title stays the first span child");
+  assert.match(block[0], /<span title=\{topBarTitle\}>\{topBarTitle\}<\/span>/, "the title stays the first span child, and its tip is its own");
+  assert.ok(!/<div className="app-topbar-title"[^>]*\stitle=/.test(block[0]),
+    "the title block carries no title attribute: hovering the project, branch, runs, tasks, clock\n    or context chip must not pop the conversation title (a nameless session's title is its whole prompt)");
   assert.match(block[0], /className="app-topbar-subtitle-row"/, "the project line is a row inside the title block");
   assert.match(block[0], /<TopbarProjectChip\s*\n\s*name=\{topBarSubtitle\}\s*\n\s*path=\{visibleProjectCwd \?\? ""\}\s*\n\s*isWorktree=\{headerProjectIsWorktree\}/,
     "the project name is a chip, its path is the folder the session works in, and its glyph is asked of that folder");
@@ -167,7 +169,7 @@ test("the hydration render shows no branch, so React keeps the tree", () => {
   assert.ok(!/useState<string \| null>\(\(\) =>/.test(hook), "the first render reads no cache");
   assert.match(hook, /const fresh = cache\.get\(cwd\);\n\s*if \(fresh && Date\.now\(\) - fresh\.at < CLIENT_CACHE_TTL_MS\) \{\n\s*setBranch\(fresh\.branch\);/,
     "the cache is still served, from the effect");
-  assert.match(appShell, /<div className="app-topbar-title" title=\{topBarTitle\}>\n\s*<span>\{topBarTitle\}<\/span>/,
+  assert.match(appShell, /<div className="app-topbar-title">\n\s*(?:\/\*[^]*?\*\/\s*)?<span title=\{topBarTitle\}>\{topBarTitle\}<\/span>/,
     "the title stays the first child: e2e/title-feedback reads it");
   assert.match(appShell, /<span className="app-topbar-subtitle-row">\n\s*(?:\/\*[^]*?\*\/\s*)?\{topBarProjectIcon \? \(/);
 });
