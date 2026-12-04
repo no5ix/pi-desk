@@ -300,6 +300,28 @@ the app's HTML into the element and React calls it out. The guard answers `null`
 and the attribute is left off (the chat's markdown, the file preview, and the user
 message's image gallery all go through it).
 
+### The editor's right-click menu: "Git Blame" opens the file on GitHub
+
+The menu the reader gets inside the editor — "Change All Occurrences", "Save file",
+"Find in file", Cut / Copy / Paste — carries a fourth app row, `pi.editor.gitBlame`, and it
+opens the file's **GitHub blame page** in the browser (`https://<host>/<owner>/<repo>/blame/
+<ref>/<path>`), the same page the file list's row menu opens. `components/CodeEditor.tsx`
+registers it beside the other two through `registerEditorCommands`, with
+`contextMenuGroupId: "1_modification"`, **no chord**, and no entry in `PI_DESK_COMMANDS` —
+it is a gesture of the menu the reader is already in, so Settings › Editor lists no key for
+it. The handler is read through a ref, because Monaco's menu is built once with the editor
+and a viewer's handler is a new function on every render.
+
+The editor owns no repository, so the press goes up to `TextFileViewer`, which hands the
+server the **absolute** path it opened (its `cwd` is the panel's folder, which can be a
+subfolder of the checkout or a linked worktree of it) and reports what came back on the
+editor's own status row, beside the read failure — a repository with no GitHub remote, and a
+file opened with no folder behind it, are sentences, not a silent no-op. The URL itself, the
+remote it reads and the ref it picks (the upstream branch first, because a local-only branch
+name has no page) are the Git view's rules: see
+[branchshift-git.md](branchshift-git.md) — "A file's `Git blame` is GitHub's page, not a
+panel".
+
 ### The open file's Find and Replace: Monaco's own widget
 
 `components/CodeEditor.tsx` draws **no** find row. The record's `pi.editor.find`
