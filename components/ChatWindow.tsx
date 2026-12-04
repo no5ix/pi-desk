@@ -522,6 +522,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const [quoteSubmitting, setQuoteSubmitting] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const quotePopoverRef = useRef<HTMLDivElement | null>(null);
+  // `quoteInputOpen` for listeners that must know it inside the same gesture:
+  // "Ask in side chat" clears the page selection in its own click handler, and
+  // the state has not landed when the resulting `selectionchange` fires.
+  const quoteInputOpenRef = useRef(false);
   // The composer's corner. A long prompt is written in a tall editor, not in a
   // two-hundred-pixel box that scrolls, and on a phone the corner is the only way to
   // reach it. Remembered per device: it is a way of writing, not a per-session fact.
@@ -533,6 +537,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
 
   const quoteChatInputRef = useRef<ChatInputHandle | null>(null);
   const closeQuotedSelection = useCallback(() => {
+    quoteInputOpenRef.current = false;
     setQuotedSelection(null);
     setQuoteInputOpen(false);
     setQuoteError(null);
@@ -607,10 +612,29 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     };
   }, [quotedSelection, quoteInputOpen, quoteError]);
 
+  // The toolbar lives while the page has a selection to quote, so every way the
+  // selection goes away closes it. `pointerdown` alone is not enough on iOS
+  // Safari: the tap that closes the native selection callout is taken by
+  // WebKit's selection gesture, so the page never sees a pointer, while the
+  // selection itself does collapse and `selectionchange` does fire. A gesture
+  // that takes the pointer over posts `pointercancel`. Both are capture-phase so
+  // a control that stops propagation cannot swallow the dismissal.
   useEffect(() => {
     if (!quotedSelection) return;
+    const pageSelectionGone = () => {
+      const selection = window.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      const root = messageContentRef.current;
+      return !selection || selection.isCollapsed || !range || !root?.contains(range.commonAncestorContainer) || !selection.toString().trim();
+    };
     const onPointerDown = (event: PointerEvent) => {
-      if (!quoteInputOpen && !quotePopoverRef.current?.contains(event.target as Node)) closeQuotedSelection();
+      if (!quoteInputOpenRef.current && !quotePopoverRef.current?.contains(event.target as Node)) closeQuotedSelection();
+    };
+    const onPointerCancel = () => {
+      if (!quoteInputOpenRef.current) closeQuotedSelection();
+    };
+    const onSelectionChange = () => {
+      if (!quoteInputOpenRef.current && pageSelectionGone()) closeQuotedSelection();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || isImeComposing(event)) return;
@@ -618,13 +642,17 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       event.stopPropagation();
       if (!quoteSubmitting) closeQuotedSelection();
     };
-    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointercancel", onPointerCancel, true);
+    document.addEventListener("selectionchange", onSelectionChange);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("pointercancel", onPointerCancel, true);
+      document.removeEventListener("selectionchange", onSelectionChange);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [quotedSelection, quoteInputOpen, quoteSubmitting, closeQuotedSelection]);
+  }, [quotedSelection, quoteSubmitting, closeQuotedSelection]);
 
   // C3 (upstream): the selection goes into the composer as a Markdown quote at
   // the caret, in a paragraph of its own, with a blank line to type after.
@@ -2568,7 +2596,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
               title={t("chat.askInSideChat")}
               aria-label={t("chat.askInSideChat")}
               onPointerDown={(event) => event.preventDefault()}
-              onClick={() => { setQuoteInputOpen(true); window.getSelection()?.removeAllRanges(); }}
+              onClick={() => { quoteInputOpenRef.current = true; setQuoteInputOpen(true); window.getSelection()?.removeAllRanges(); }}
               style={{ width: "auto", height: 35, flex: "0 0 auto", gap: 5, padding: "0 10px", border: "none", fontSize: "var(--fs-caption)", fontWeight: "var(--fw-medium)" }}
             >
               <SideChatIcon size={14} strokeWidth={1.75} />
