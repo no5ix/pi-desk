@@ -19,7 +19,16 @@ import {
   createProjectCommandBashOperations,
   preferUserBashExtension,
 } from "./project-command-env";
-import { buildSupervisorPrompt, decideSupervision, lastAssistantText, supervisorEnabled, supervisorMaxAttempts } from "./agent-supervisor";
+import {
+  lastAssistantText,
+  noteSupervisedConversationQuiet,
+  noteSupervisedRunEnd,
+  releaseSupervisedSession,
+  type SupervisorHost,
+} from "./agent-supervisor";
+import { conversationSupervisorEnabled } from "./session-ui-state-shared";
+import { readSessionUiState } from "./session-ui-state";
+import { backgroundTasksRunningCount } from "./background-tasks/running-index";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -299,6 +308,12 @@ type AgentSessionWrapperOptions = {
   /** The user let this chat use their computer. */
   chatUnlocked?: boolean;
   onAgentRunComplete?: AgentRunCompleteListener;
+  /**
+   * A run of this conversation settled and announced nothing of its own: it is the turn a finished
+   * background task woke to hand in its result, so its end is very often the last thing the user's
+   * prompt set in motion. The supervisor's owed check is due at this moment (lib/agent-supervisor.ts).
+   */
+  onConversationQuiet?: (sessionId: string) => void;
   onAttentionNeeded?: AttentionNeededListener;
   suppressCompletionNotifications?: boolean;
   /** A subagent's wrapper: a run ended and nothing is left to do. */
@@ -696,6 +711,7 @@ export class AgentSessionWrapper {
   private readonly policy: SessionPolicy;
   private readonly chatFolder: boolean;
   private readonly onAgentRunComplete?: AgentRunCompleteListener;
+  private readonly onConversationQuiet?: (sessionId: string) => void;
   private readonly onAttentionNeeded?: AttentionNeededListener;
   private readonly onDirectTurnSettled?: (aborted: boolean) => void;
   private readonly suppressCompletionNotifications: boolean;
@@ -795,6 +811,7 @@ export class AgentSessionWrapper {
     });
     this.chatFolder = options.chatFolder === true;
     this.onAgentRunComplete = options.onAgentRunComplete;
+    this.onConversationQuiet = options.onConversationQuiet;
     this.onAttentionNeeded = options.onAttentionNeeded;
     this.onDirectTurnSettled = options.onDirectTurnSettled;
     this.suppressCompletionNotifications = options.suppressCompletionNotifications ?? false;
@@ -1461,6 +1478,14 @@ export class AgentSessionWrapper {
       }).catch((error: unknown) => {
         console.error("[pi-web] failed to announce the finished conversation:", error instanceof Error ? error.message : error);
       });
+      // The supervisor is asked by the same moment. A run that ended while this conversation's
+      // background tasks worked owes a check, and this turn's end is the conversation going quiet
+      // (lib/agent-supervisor.ts).
+      try {
+        this.onConversationQuiet?.(this.sessionId);
+      } catch (error) {
+        console.error("[pi-web] the supervisor's quiet checkpoint failed:", error instanceof Error ? error.message : error);
+      }
       return;
     }
     // A subagent of this session is still at work: each report starts a run here, and the run
@@ -3059,6 +3084,9 @@ export class AgentSessionWrapper {
     this.closingAt ??= Date.now();
     this.disposeMcpHost();
     this.releaseBackgroundTasks();
+    // The supervisor keeps one entry per live conversation: what a finished run owes, and a check
+    // scheduled and not yet sent. A closed conversation supervises nothing and sends nothing.
+    releaseSupervisedSession(this.sessionId);
     // Tell attached SSE listeners to drop this instance so the browser
     // EventSource errors and reconnects instead of staying OPEN on a dead wrapper.
     this.emit({ type: "session_shutdown" });
@@ -5426,6 +5454,27 @@ export async function startRpcSession(
         : undefined;
     exactSystemPromptRef.current = exactSystemPrompt;
     const mcpHost = builtins?.mcpHost ?? subagentMcp?.mcpHost;
+    // The supervisor's view of this conversation. Every part of its decision is a **live read**, so
+    // the header's switch, the task manager's counts and the subagent runs answer for the instant the
+    // check is taken and not for the moment the session started (lib/agent-supervisor.ts).
+    let supervisorWrapper: AgentSessionWrapper | null = null;
+    const supervisedSessionId = inner.sessionId as string;
+    const supervisorHost: SupervisorHost = {
+      sessionId: supervisedSessionId,
+      supervisorOn: () => conversationSupervisorEnabled(readSessionUiState(), supervisedSessionId),
+      backgroundTasksRunning: () => backgroundTasksRunningCount(supervisedSessionId),
+      subagentsRunning: () => hasUnsettledSubagentRun(supervisedSessionId),
+      canSend: () => supervisorWrapper !== null
+        && supervisorWrapper.isAlive()
+        && !supervisorWrapper.isRunning()
+        && !supervisorWrapper.isAwaitingInput(),
+      assistantText: () => lastAssistantText(inner.sessionManager.getEntries() as unknown[]),
+      send: (prompt) => {
+        void supervisorWrapper?.send({ type: "prompt", message: prompt }).catch((error: unknown) => {
+          console.error("[supervisor] continuation prompt failed:", error instanceof Error ? error.message : String(error));
+        });
+      },
+    };
     const wrapper = new AgentSessionWrapper(inner, {
       exactSystemPrompt,
       chatOnly,
@@ -5450,38 +5499,24 @@ export async function startRpcSession(
           console.error("[pi-web] failed to announce the finished run:", error instanceof Error ? error.message : error);
         });
 
-        // Same-session supervision is deliberately lightweight: no second AgentSession or
-        // model is loaded. The latest transcript is already owned by this runtime.
-        if (!supervisorEnabled() || subagentResources || chatOnly || isSideChat || backgroundWorkStarted) return;
-        let assistantText = "";
-        try {
-          assistantText = lastAssistantText(inner.sessionManager.getEntries() as unknown[]);
-        } catch (error) {
-          console.warn("[supervisor] could not inspect the latest session entry:", error instanceof Error ? error.message : error);
+        // Same-session supervision is deliberately lightweight: no second AgentSession or model is
+        // loaded, and the latest transcript is already owned by this runtime. The decision is the
+        // coordinator's (lib/agent-supervisor.ts), because two things about this conversation are only
+        // true at the instant of the decision: the reader's switch, and whether the conversation is
+        // over. A run that ends while its subagents or background tasks are at work has not finished
+        // the job, so the check is **owed** and taken when that work settles.
+        if (!subagentResources && !chatOnly && !isSideChat) {
+          noteSupervisedRunEnd({
+            host: supervisorHost,
+            outcome: outcome.status,
+            backgroundWorkStarted,
+          });
         }
-        const decision = decideSupervision(completedSessionId, outcome.status, assistantText, supervisorMaxAttempts());
-        if (decision.kind === "continue") {
-          const activeWrapper = wrapper;
-          const timer = setTimeout(() => {
-            if (!activeWrapper || activeWrapper.isRunning() || activeWrapper.isAwaitingInput()) return;
-            void activeWrapper.send({
-              type: "prompt",
-              message: buildSupervisorPrompt(decision.attempt, supervisorMaxAttempts()),
-            }).catch((error: unknown) => {
-              console.error("[supervisor] continuation prompt failed:", error instanceof Error ? error.message : String(error));
-            });
-          }, 1_000);
-          timer.unref?.();
-          console.info("[supervisor] session " + completedSessionId + " will be checked (attempt "
-            + String(decision.attempt) + "/" + String(supervisorMaxAttempts()) + ").");
-        } else if (decision.kind === "complete") {
-          console.info("[supervisor] session " + completedSessionId + " reported verified completion.");
-        } else if (decision.kind === "blocked") {
-          console.info("[supervisor] session " + completedSessionId + " is blocked and needs attention.");
-        } else if (decision.kind === "exhausted") {
-          console.warn("[supervisor] session " + completedSessionId + " reached the recovery limit ("
-            + String(decision.attempts) + ").");
-        }
+      },
+      onConversationQuiet: () => {
+        // The turn a finished task woke has ended and started nothing: the conversation is over, and a
+        // check owed by an earlier run's end falls due here.
+        noteSupervisedConversationQuiet(supervisedSessionId);
       },
       onAttentionNeeded: (waitingSessionId, prompt, requestId) => {
         const sessionName = getRpcSessionNotificationTitle(inner);
@@ -5498,6 +5533,9 @@ export async function startRpcSession(
       ...(chatOnlyExtensionModel ? { chatOnlyExtensionModel } : {}),
       sideChat: isSideChat,
     });
+    // The supervisor reaches this conversation through the wrapper, which exists from here: its
+    // `canSend` and `send` are the wrapper's live state, read when a check is taken.
+    supervisorWrapper = wrapper;
     const realSessionId = inner.sessionId as string;
     registerRpcWrapper(wrapper);
     recordStartRegisteredId(sessionId, realSessionId);

@@ -18,11 +18,20 @@ import { useI18n } from "@/hooks/useI18n";
  * switched off is supervised. Off means the app stops supervising this conversation on the
  * user's behalf — its finished runs announce nothing on the phone, over ntfy, or in
  * Notification Center, and a dialog it is parked on pushes no "waiting for you"
- * (`lib/task-completion-server.ts`). The chat itself is untouched: prompts, runs, tools and
- * the task card all keep working, because the switch is about being told, not about working.
+ * (`lib/task-completion-server.ts`) — and it stops the conversation being asked to audit its own
+ * task and finish it (`lib/agent-supervisor.ts`). The chat itself is untouched: prompts, runs, tools
+ * and the task card all keep working, because the switch is about being watched, not about working.
  *
- * The state is the server's and per conversation, so it survives a reload and reaches every
- * device attached to this app. `hooks/useConversationSupervisor.ts` is that state.
+ * The switch is **read live, at the instant of every decision**, so flipping it while the conversation
+ * is running takes effect on that conversation's next decision and takes back a check the supervisor
+ * had scheduled for it. The state is the server's and per conversation, so it survives a reload and
+ * reaches every device attached to this app: the web process writes it, and the process that supervises
+ * re-reads its file. `hooks/useConversationSupervisor.ts` is the browser's half of that state.
+ *
+ * And the supervisor is patient: it never acts in the middle of work. A run that ends while this
+ * conversation's subagents are unsettled, or its background tasks are running, owes a check that is
+ * taken when that work settles — the same question the announcer's quiet window answers, in the same
+ * shape (`docs/agents/background-tasks.md` item 6).
  */
 export function TopbarSupervisorSwitch({ sessionId }: { sessionId: string }) {
   const { t } = useI18n();

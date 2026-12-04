@@ -414,6 +414,21 @@ conversation the user was waiting on. The rule, all of it in the announcer:
    cannot read is read as **on** — a session-state file that will not open is no reason for silence.
    Pinned by the supervisor cases in `lib/task-completion-server.test.mjs`.
 
+   The same switch is the gate on **same-session supervision** (`lib/agent-supervisor.ts`), and it is
+   read at the instant of every decision, never captured: the dot is written by the web process into the
+   state file, and the runtime process that supervises re-reads it (`readSessionUiState` is stat-keyed,
+   so a write lands at once). Flipping it off **while the conversation is running** stops that
+   conversation's next supervision round, including a check scheduled for the run already in flight;
+   flipping it on supervises it again. And the supervisor **never comes out in the middle of work**: a
+   run that ends with this conversation's subagents unsettled (`hasUnsettledSubagentRun`), with the
+   extension reporting its background tasks running (`background-tasks/running-index.ts`), or that
+   called the task tool of its own, has reached the end of a turn and not the end of the job — it
+   **owes** the check. The extension's frame that says the conversation has nothing running
+   (`bridges.ts`, `noteSupervisedBackgroundTasks`) and the turn a finished task woke settling
+   (`onConversationQuiet`) are the checkpoints that take it, in the same shape as the quiet window
+   above; a conversation found at work again keeps what it owes, and `SUPERVISION_MAX_WAIT_MS` bounds a
+   check owed to work that never settles. Pinned by the coordinator cases in `lib/agent-supervisor.test.mjs`.
+
 The seam is pinned end to end by `lib/background-tasks/integration.test.mjs`: a real pi session, the
 real `pi-background-tasks` extension, the app's bridge and the app's announcer, three tasks and the
 turns they wake — exactly one notice per channel, its span the whole job, and silence at the

@@ -5,6 +5,15 @@
  * It asks the existing session to audit its own task and continue until it emits an explicit
  * completion or blocked marker. State is deliberately bounded and process-local: session
  * history remains the durable source of truth.
+ *
+ * Two things decide when it acts, and both are the conversation's own (`SupervisorHost` below,
+ * wired in `lib/rpc-manager.ts`):
+ *  - the header's **supervisor switch**, read live at every decision, so a flip during a running
+ *    conversation takes effect on that conversation's next decision and cancels a check already
+ *    scheduled for it;
+ *  - whether the conversation is **finished**: a run that ends while its subagents or background
+ *    tasks are at work, or that started background tasks of its own, owes a check that is taken when
+ *    the work settles — never in the middle of it.
  */
 
 export const SUPERVISOR_COMPLETE_MARKER = "[PI_SUPERVISOR_COMPLETE]";
@@ -83,6 +92,394 @@ export function decideSupervision(
     attempts.delete(attempts.keys().next().value as string);
   }
   return { kind: "continue", attempt };
+}
+
+/**
+ * Which conversations are supervised, what a finished run is owed, and the moment it falls due.
+ *
+ * Two rules the user asked for, and the reason each one existed as a bug:
+ *
+ * 1. **The header's switch is read at the moment of every decision, never remembered.** The dot in
+ *    front of the session title (`components/TopbarSupervisorSwitch.tsx`, `set-supervisor` in
+ *    `lib/session-ui-state.ts`) is the conversation's own supervisor switch. Flipping it off must
+ *    stop the next supervision round of a conversation that is *already running*, and flipping it on
+ *    must start supervising that same run. A value captured at session start, or at run start, is
+ *    the bug: the switch then answers for a moment that has already passed. So `supervisorOn` is a
+ *    function the host reads live (the server's state file, stat-keyed: `readSessionUiState`), asked
+ *    again when a scheduled check fires and again when a deferred one is evaluated.
+ * 2. **A conversation that is still at work is not finished.** A run that ends while its subagents
+ *    are running, while its background tasks are running, or that started background tasks of its
+ *    own, has not finished the job — it has only reached the end of one turn. Supervising that turn
+ *    is what made the supervisor "come out" in the middle of work the user can watch in the task
+ *    card. So the run's end records that a supervision check is **owed**, and the check is taken
+ *    when the conversation is over: the extension's frames (`background-tasks/bridges.ts`) and the
+ *    settlement of the last subagent report (`lib/subagent-runtime.ts`) are the checkpoints that ask
+ *    again. This mirrors the announcer's quiet window (`lib/task-completion-server.ts`): the same
+ *    question — "is this the end of what the user asked for?" — answered in the same shape.
+ *
+ * State is process-local and bounded, like the other long-lived server maps: it lives on `globalThis`
+ * because Next's hot reload replaces the module, not the process, and it holds one small entry per
+ * live conversation, released with the session's wrapper.
+ */
+
+/** A live conversation the supervisor can act on, described by the session that owns it. */
+export interface SupervisorHost {
+  sessionId: string;
+  /** The conversation's supervisor switch, read live from the server's state. */
+  supervisorOn: () => boolean;
+  /** Background tasks the extension says this conversation is running right now. */
+  backgroundTasksRunning: () => number;
+  /** Subagent runs under this conversation that can still start a turn in it. */
+  subagentsRunning: () => boolean;
+  /** True when the conversation can take a prompt: alive, idle, not parked on a dialog. */
+  canSend: () => boolean;
+  /** The conversation's latest assistant text, the thing a check is judged from. */
+  assistantText: () => string;
+  /** Ask the conversation to continue: the supervisor's own prompt. */
+  send: (prompt: string) => void;
+}
+
+/** The run that has just ended, as the supervisor needs it. */
+export interface SupervisorRunEnd {
+  host: SupervisorHost;
+  outcome: "done" | "failed" | "aborted";
+  /** The run called the extension's task tool, so work is in flight whatever the frames say yet. */
+  backgroundWorkStarted: boolean;
+}
+
+/** A follow-up waiting to be sent, with the way to take it back. */
+export interface SupervisorTimer {
+  cancel: () => void;
+}
+
+/** Everything the coordinator asks the process for, so the rules are testable on a fake clock. */
+export interface SupervisorEnv {
+  now: () => number;
+  /** The installation's master switch (`PI_WEB_SUPERVISOR=0` turns supervision off everywhere). */
+  enabled: () => boolean;
+  maxAttempts: () => number;
+  /** The pause between a run's end and the check it owed, as the old inline timer had. */
+  followUpDelayMs: number;
+  /** How long a owed check survives a conversation that never goes quiet. */
+  maxWaitMs: number;
+  schedule: (delayMs: number, run: () => void) => SupervisorTimer;
+  log: (line: string) => void;
+}
+
+export type SupervisorEnvOverrides = Partial<SupervisorEnv>;
+
+export const SUPERVISION_FOLLOW_UP_DELAY_MS = 1_000;
+/** A check owed to a conversation whose work never settles is nobody's business after half an hour. */
+export const SUPERVISION_MAX_WAIT_MS = 30 * 60_000;
+const MAX_SUPERVISED_SESSIONS = 200;
+const SUPERVISION_KEY = "__piWebAgentSupervision";
+
+const SUPERVISION_ENV_DEFAULTS: SupervisorEnv = {
+  now: () => Date.now(),
+  enabled: () => supervisorEnabled(),
+  maxAttempts: () => supervisorMaxAttempts(),
+  followUpDelayMs: SUPERVISION_FOLLOW_UP_DELAY_MS,
+  maxWaitMs: SUPERVISION_MAX_WAIT_MS,
+  schedule: (delayMs, run) => {
+    const timer = setTimeout(run, delayMs);
+    timer.unref?.();
+    return { cancel: () => clearTimeout(timer) };
+  },
+  log: (line) => console.info(line),
+};
+
+/** Callers override one part (a test's clock, a caller's log), so every part is merged, never read
+ *  straight off the caller's object — the same shape `lib/task-completion-server.ts` resolves in. */
+export function resolveSupervisorEnv(overrides: SupervisorEnvOverrides = {}): SupervisorEnv {
+  return {
+    now: overrides.now ?? SUPERVISION_ENV_DEFAULTS.now,
+    enabled: overrides.enabled ?? SUPERVISION_ENV_DEFAULTS.enabled,
+    maxAttempts: overrides.maxAttempts ?? SUPERVISION_ENV_DEFAULTS.maxAttempts,
+    followUpDelayMs: overrides.followUpDelayMs ?? SUPERVISION_ENV_DEFAULTS.followUpDelayMs,
+    maxWaitMs: overrides.maxWaitMs ?? SUPERVISION_ENV_DEFAULTS.maxWaitMs,
+    schedule: overrides.schedule ?? SUPERVISION_ENV_DEFAULTS.schedule,
+    log: overrides.log ?? SUPERVISION_ENV_DEFAULTS.log,
+  };
+}
+
+interface SupervisionEntry {
+  host: SupervisorHost;
+  /** The check a finished run owes, kept while the conversation is at work. */
+  owed: { outcome: "done" | "failed" | "aborted"; at: number } | null;
+  /** A check scheduled and not yet sent. */
+  timer: SupervisorTimer | null;
+}
+
+interface SupervisionStore {
+  sessions: Map<string, SupervisionEntry>;
+}
+
+function supervisionStore(): SupervisionStore {
+  const globals = globalThis as Record<string, unknown>;
+  const existing = globals[SUPERVISION_KEY] as SupervisionStore | undefined;
+  if (existing && existing.sessions instanceof Map) return existing;
+  const created: SupervisionStore = { sessions: new Map() };
+  globals[SUPERVISION_KEY] = created;
+  return created;
+}
+
+/** Registers the conversation, or takes its entry and hands it the host that asked last. */
+function supervise(host: SupervisorHost): SupervisionEntry {
+  const store = supervisionStore();
+  const existing = store.sessions.get(host.sessionId);
+  if (existing) {
+    existing.host = host;
+    return existing;
+  }
+  const entry: SupervisionEntry = { host, owed: null, timer: null };
+  store.sessions.set(host.sessionId, entry);
+  while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
+    const oldest = store.sessions.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    store.sessions.get(oldest)?.timer?.cancel();
+    store.sessions.delete(oldest);
+  }
+  return entry;
+}
+
+/** The switch, read live. A state file that cannot be read is no reason to stop watching: on is the
+ *  default, and the announcer (`lib/task-completion-server.ts`) reads it the same way. */
+function supervisorOn(host: SupervisorHost): boolean {
+  try {
+    return host.supervisorOn();
+  } catch {
+    return true;
+  }
+}
+
+/** Background tasks of this conversation, as the extension's frames reported them. */
+function backgroundTasksRunning(host: SupervisorHost): number {
+  try {
+    return Math.max(0, host.backgroundTasksRunning());
+  } catch {
+    return 0;
+  }
+}
+
+function subagentsRunning(host: SupervisorHost): boolean {
+  try {
+    return host.subagentsRunning();
+  } catch {
+    return false;
+  }
+}
+
+/** The conversation is still at work: the run that ended was not the end of the job. */
+export function conversationAtWork(host: SupervisorHost): boolean {
+  return backgroundTasksRunning(host) > 0 || subagentsRunning(host);
+}
+
+function canSend(host: SupervisorHost): boolean {
+  try {
+    return host.canSend();
+  } catch {
+    return false;
+  }
+}
+
+function readAssistantText(host: SupervisorHost): string {
+  try {
+    return host.assistantText();
+  } catch {
+    return "";
+  }
+}
+
+function shortSession(sessionId: string): string {
+  return sessionId.slice(0, 8);
+}
+
+function cancelFollowUp(entry: SupervisionEntry): void {
+  entry.timer?.cancel();
+  entry.timer = null;
+}
+
+/** Nothing is owed and nothing is scheduled for this conversation any more. */
+function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: string): void {
+  const had = entry.owed !== null || entry.timer !== null;
+  cancelFollowUp(entry);
+  entry.owed = null;
+  if (had) env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: ${reason}.`);
+}
+
+/**
+ * A run of this conversation has ended.
+ *
+ * The switch is asked first, so a conversation switched off mid-run is supervised no more — including
+ * this run, whose end is what this call is about. Then the check is recorded as owed for this run and
+ * evaluated at once when the conversation is over, or kept while its subagents and background tasks
+ * work.
+ */
+export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: SupervisorEnvOverrides = {}): void {
+  const env = resolveSupervisorEnv(overrides);
+  const entry = supervise(run.host);
+  if (!env.enabled()) return;
+  // Stop is the user taking the conversation back: nothing is owed for a run they interrupted, and a
+  // check scheduled for one is taken back (the same rule `decideSupervision` applies to an abort).
+  if (run.outcome === "aborted") {
+    finishSupervision(entry, env, "the run was stopped");
+    return;
+  }
+  if (!supervisorOn(run.host)) {
+    finishSupervision(entry, env, "the supervisor is off for this conversation");
+    return;
+  }
+  entry.owed = { outcome: run.outcome, at: env.now() };
+  // A run that called the extension's task tool has work in flight whatever its frames have reported
+  // yet, and only the extension's frames know a task settled. So its end is never the moment: the
+  // check waits for the frame that says this conversation has nothing running
+  // (`background-tasks/bridges.ts`), the same signal the announcer's quiet window waits for.
+  if (run.backgroundWorkStarted) {
+    env.log(`[supervisor] ${shortSession(run.host.sessionId)} started background work, the check waits for it.`);
+    return;
+  }
+  evaluateSupervision(entry, env);
+}
+
+/**
+ * The extension reported what this conversation's task manager is running.
+ *
+ * The frames are the only thing that knows a background task stopped, so this is the checkpoint that
+ * lets a check owed by a run that ended mid-work finally fall due.
+ */
+export function noteSupervisedBackgroundTasks(
+  sessionId: string,
+  running: number,
+  overrides: SupervisorEnvOverrides = {},
+): void {
+  if (running > 0) return;
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry) return;
+  evaluateSupervision(entry, resolveSupervisorEnv(overrides));
+}
+
+/** A run of the conversation settled and started nothing: the conversation may be over. */
+export function noteSupervisedConversationQuiet(sessionId: string, overrides: SupervisorEnvOverrides = {}): void {
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry) return;
+  evaluateSupervision(entry, resolveSupervisorEnv(overrides));
+}
+
+/**
+ * The conversation's switch changed.
+ *
+ * A check scheduled for a conversation the reader has just switched off is taken back now, not left
+ * to fire on its delay. Switching it back on needs nothing here: the switch is read at every decision,
+ * so the next decision is already supervised.
+ */
+export function noteSupervisorSwitchChanged(sessionId: string, overrides: SupervisorEnvOverrides = {}): void {
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry) return;
+  const env = resolveSupervisorEnv(overrides);
+  if (supervisorOn(entry.host)) return;
+  finishSupervision(entry, env, "switched off, the scheduled check was dropped");
+}
+
+/** The conversation's wrapper is gone: its entry and its timer go with it. */
+export function releaseSupervisedSession(sessionId: string): boolean {
+  const store = supervisionStore();
+  const entry = store.sessions.get(sessionId);
+  if (!entry) return false;
+  cancelFollowUp(entry);
+  store.sessions.delete(sessionId);
+  return true;
+}
+
+/** Every supervised conversation: for the debug view and the tests, states and ages only. */
+export function supervisionSnapshot(now = Date.now()): Record<string, { owed: boolean; owedForMs: number | null; scheduled: boolean }> {
+  const out: Record<string, { owed: boolean; owedForMs: number | null; scheduled: boolean }> = {};
+  for (const [sessionId, entry] of supervisionStore().sessions) {
+    out[sessionId] = {
+      owed: entry.owed !== null,
+      owedForMs: entry.owed ? Math.max(0, now - entry.owed.at) : null,
+      scheduled: entry.timer !== null,
+    };
+  }
+  return out;
+}
+
+/** Drop every entry. For tests and for a process that stops supervising. */
+export function clearAllSupervision(): number {
+  const store = supervisionStore();
+  const count = store.sessions.size;
+  for (const entry of store.sessions.values()) cancelFollowUp(entry);
+  store.sessions.clear();
+  return count;
+}
+
+/**
+ * Take the check a run owes, when the conversation can answer for itself.
+ *
+ * Every part of the decision is read at this instant: the switch, what is running, the latest reply.
+ * A conversation that is at work, or in the middle of a run, keeps what it owes and asks again at the
+ * next checkpoint — a background task's frame, the last subagent report, the next run's end.
+ */
+function evaluateSupervision(entry: SupervisionEntry, env: SupervisorEnv): void {
+  const owed = entry.owed;
+  if (!owed) return;
+  if (!env.enabled()) return;
+  const host = entry.host;
+  if (!supervisorOn(host)) {
+    finishSupervision(entry, env, "the supervisor is off for this conversation");
+    return;
+  }
+  if (env.now() - owed.at > env.maxWaitMs) {
+    finishSupervision(entry, env, "the wait for the conversation to finish ran out");
+    return;
+  }
+  if (conversationAtWork(host)) return;
+  if (!canSend(host)) return;
+  entry.owed = null;
+  const decision = decideSupervision(host.sessionId, owed.outcome, readAssistantText(host), env.maxAttempts());
+  if (decision.kind === "continue") {
+    scheduleSupervisorFollowUp(entry, owed.outcome, decision.attempt, env);
+    return;
+  }
+  if (decision.kind === "complete") env.log(`[supervisor] ${shortSession(host.sessionId)} reported verified completion.`);
+  else if (decision.kind === "blocked") env.log(`[supervisor] ${shortSession(host.sessionId)} is blocked and needs attention.`);
+  else if (decision.kind === "exhausted") env.log(`[supervisor] ${shortSession(host.sessionId)} reached the recovery limit (${String(decision.attempts)}).`);
+}
+
+/**
+ * The short pause before a check, then the check.
+ *
+ * The delay is the old inline timer's, and the re-reads are the point: a switch flipped, a task
+ * started, a prompt queued in the pause all land before the prompt goes out, because every part is
+ * asked again when the timer fires. A conversation that became busy in the pause keeps what it owes.
+ */
+function scheduleSupervisorFollowUp(
+  entry: SupervisionEntry,
+  outcome: "done" | "failed" | "aborted",
+  attempt: number,
+  env: SupervisorEnv,
+): void {
+  cancelFollowUp(entry);
+  const host = entry.host;
+  entry.timer = env.schedule(env.followUpDelayMs, () => {
+    entry.timer = null;
+    if (!env.enabled()) return;
+    if (!supervisorOn(host)) {
+      env.log(`[supervisor] ${shortSession(host.sessionId)}: switched off, the scheduled check was dropped.`);
+      return;
+    }
+    if (conversationAtWork(host) || !canSend(host)) {
+      entry.owed = { outcome, at: env.now() };
+      env.log(`[supervisor] ${shortSession(host.sessionId)} is at work, the check waits.`);
+      return;
+    }
+    try {
+      host.send(buildSupervisorPrompt(attempt, env.maxAttempts()));
+    } catch (error) {
+      console.error("[supervisor] continuation prompt failed:", error instanceof Error ? error.message : String(error));
+      return;
+    }
+    env.log(`[supervisor] ${shortSession(host.sessionId)} is being checked (attempt ${String(attempt)}/${String(env.maxAttempts())}).`);
+  });
 }
 
 export function buildSupervisorPrompt(attempt: number, maxAttempts: number): string {

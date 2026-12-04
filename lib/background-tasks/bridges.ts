@@ -17,6 +17,7 @@
 
 import { BackgroundTaskHostClient, type EventBusLike } from "./host-client";
 import { noteBackgroundTasksSettled, releaseConversationCompletion } from "../task-completion-server";
+import { noteSupervisedBackgroundTasks } from "../agent-supervisor";
 import { clearBackgroundTaskCompletions, noteBackgroundTaskSettlement } from "./completion-gate";
 import { type BgTaskCounts } from "./protocol";
 import { clearBackgroundTasksRunning, recordBackgroundTasksRunning } from "./running-index";
@@ -94,6 +95,10 @@ export function attachBackgroundTasksBridge(
     // for the conversation to go quiet, which is the end of what the user asked for. So the
     // settlement only opens the quiet window (task-completion-server.ts).
     if (counts.running === 0) noteBackgroundTasksSettled(sessionId, observedAt);
+    // The supervisor is asked by the same frame, for the opposite reason: a run that ended while this
+    // conversation's tasks ran owes a supervision check, and the frame that says nothing of the
+    // conversation's is running is the moment that check is due (lib/agent-supervisor.ts).
+    noteSupervisedBackgroundTasks(sessionId, counts.running);
     // A task that left `running` and settled is news the extension is about to tell: its notice
     // lands in the conversation and, by its default, it asks the agent for a turn about the
     // result. That turn is not the user's task ending, and the app announces a finished run on

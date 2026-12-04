@@ -855,6 +855,29 @@ task card, the running marks. Until the server has answered, the dot wears `--bo
 rest. News of a switch flipped in another window arrives on the browser's one shared app-events
 stream (the `running` topic's revision), never a stream of this dot's own.
 
+**The dot is the same switch as same-session supervision, and it is read live.**
+`lib/agent-supervisor.ts` is the supervisor: it asks the conversation to audit its own task and finish
+it, in the same session, with no second model and no copied transcript. Every part of its decision is a
+live read — the dot is written by the web process into the server's state file, and the runtime process
+that supervises reads that file at each decision (`readSessionUiState` is stat-keyed, so a write is seen
+at once). So flipping the dot **while the conversation is running** changes that conversation: off stops
+its next supervision round, including a check already scheduled for the run in flight, and on starts
+supervising it again. A value captured at session start, or at run start, is the bug — the switch would
+answer for a moment that had already passed.
+
+**The supervisor never comes out in the middle of work.** A run that ends while the conversation's
+subagents are unsettled (`hasUnsettledSubagentRun`), while the extension says its background tasks are
+running (`background-tasks/running-index.ts`), or that called the task tool of its own, has reached the
+end of a turn and not the end of the job. Such a run records that a supervision check is **owed**, and
+the check is taken at the checkpoint that says the work is over: the extension's own frame
+(`background-tasks/bridges.ts` → `noteSupervisedBackgroundTasks`) or the turn a finished task woke
+settling (the wrapper's `onConversationQuiet`). The switch, the counts, the latest reply and whether the
+conversation is idle are all re-read when the check fires, and a conversation found at work again keeps
+what it owes; `SUPERVISION_MAX_WAIT_MS` bounds a check owed to work that never settles. This is the
+announcer's quiet window in the same shape (`docs/agents/background-tasks.md` item 6) — the same question,
+"is this the end of what the user asked for?". Pinned by the coordinator cases in
+`lib/agent-supervisor.test.mjs`.
+
 Pinned by `components/AppShell.supervisor.test.mjs` (position before the title, the dot button's
 attributes, the ink and size tokens, the state's path to the announcer) and measured in Chromium and
 WebKit by `e2e/topbar-supervisor.mjs`: the dot's box equals the title's font-size, its computed
