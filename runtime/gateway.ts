@@ -101,14 +101,17 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     idleTimer = null;
   };
 
-  const stopNext = async () => {
+  const stopNext = async (): Promise<boolean> => {
     clearIdleTimer();
-    if (stoppingNext) return stoppingNext;
+    if (stoppingNext) {
+      await stoppingNext;
+      return true;
+    }
     const child = nextChild;
-    if (!child || !nextOwned) return;
+    if (!child || !nextOwned) return false;
     nextChild = null;
     nextOwned = false;
-    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (child.exitCode !== null || child.signalCode !== null) return false;
     const signalGroup = (signal: NodeJS.Signals) => {
       if (process.platform !== "win32" && child.pid) {
         try {
@@ -135,7 +138,8 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
       stoppingNext = null;
     });
     await stoppingNext;
-    log("stopped the idle Next.js server; Pi runtime remains running");
+    log("stopped the Next.js server; Pi runtime remains running");
+    return true;
   };
 
   const scheduleIdleStop = () => {
@@ -223,6 +227,26 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
           activeRequests,
           idleTimeoutMs: timeoutMs,
         }));
+      });
+      return;
+    }
+
+    if (request.method === "POST" && request.url?.split("?")[0] === "/__gateway/stop-next") {
+      if (activeRequests > 0) {
+        sendError(response, 409, "Cannot stop Next.js while " + String(activeRequests) + " request(s) or stream(s) are active");
+        return;
+      }
+      void (async () => {
+        const stopped = await stopNext();
+        if (!stopped && await portOpen(nextPort)) {
+          sendError(response, 409, "Next.js is running but is not owned by this gateway; refusing to stop it");
+          return;
+        }
+        if (response.destroyed) return;
+        response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        response.end(JSON.stringify({ stopped, next: "stopped", runtime: "running", gateway: "running" }));
+      })().catch((error: unknown) => {
+        sendError(response, 500, error instanceof Error ? error.message : String(error));
       });
       return;
     }
