@@ -22,7 +22,8 @@ function fail(message) {
 }
 
 const args = process.argv.slice(2);
-const requestedPort = readPortArgument(args, process.env);
+const nextArgsFromCli = args.filter((arg) => arg !== "--no-runtime");
+const requestedPort = readPortArgument(nextArgsFromCli, process.env);
 
 // Next first, port second: a checkout with no installed dependencies leaves no allocated port
 // behind. bin/next-launch.js.
@@ -71,7 +72,7 @@ const nextArgs = [
   "start",
   "-H",
   "127.0.0.1",
-  ...stripPortArguments(args),
+  ...stripPortArguments(nextArgsFromCli),
   ...keepAliveArgs(process.env),
   "-p",
   port,
