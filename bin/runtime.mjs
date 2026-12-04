@@ -652,6 +652,8 @@ function parseArgs(argv) {
     const token = argv[i];
     if (token === "--cwd") args.cwd = argv[++i];
     else if (token === "--foreground") args.foreground = true;
+    else if (token === "--bg") args.background = true;
+    else if (token === "--mode") args.mode = argv[++i];
     else if (token === "--json") args.json = true;
     else if (token === "--reason") args.reason = argv[++i];
     else if (token === "--limit") args.limit = Number(argv[++i]);
@@ -666,9 +668,19 @@ async function main() {
   const command = args._[0] ?? "status";
   const cwd = resolve(args.cwd ?? process.cwd());
   if (command === "start") {
-    const result = args.foreground
-      ? await startForeground(cwd)
-      : await ensureRuntime({ cwd });
+    if (args.mode !== undefined && args.mode !== "dev" && args.mode !== "prod") {
+      process.stderr.write('invalid --mode; expected "dev" or "prod"\\n');
+      process.exit(2);
+    }
+    const env = args.mode
+      ? { ...process.env, PI_WEB_GATEWAY_NEXT_MODE: args.mode === "prod" ? "start" : "dev" }
+      : process.env;
+    // --bg deliberately overrides the command's default --foreground so the same
+    // npm script supports both terminal-attached and detached operation.
+    const foreground = args.background ? false : Boolean(args.foreground);
+    const result = foreground
+      ? await startForeground(cwd, env)
+      : await ensureRuntime({ cwd, env });
     report(args, result);
     return;
   }
@@ -703,7 +715,7 @@ async function main() {
 }
 
 /** `--foreground` is the terminal's view of the runtime: logs on the terminal, Ctrl-C stops it. */
-async function startForeground(cwd) {
+async function startForeground(cwd, env = process.env) {
   const existing = await probeEndpoint(readEndpointRecord(cwd));
   if (existing.live) {
     process.stderr.write(`a Pi SDK runtime is already running for ${cwd} (pid ${String(readEndpointRecord(cwd).pid)}); this process is not needed.\n`);
@@ -718,7 +730,7 @@ async function startForeground(cwd) {
   const child = spawn(process.execPath, START_ARGS, {
     cwd,
     stdio: "inherit",
-    env: { ...process.env, PI_RUNTIME_CWD: cwd, PI_RUNTIME_LOG: logPath, PI_RUNTIME_PROJECT_ROOT: REPO_ROOT },
+    env: { ...env, PI_RUNTIME_CWD: cwd, PI_RUNTIME_LOG: logPath, PI_RUNTIME_PROJECT_ROOT: REPO_ROOT },
   });
   const exit = await new Promise((resolveExit) => child.on("exit", resolveExit));
   return { started: true, foreground: true, code: exit };
