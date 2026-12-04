@@ -1381,6 +1381,15 @@ own ancestry knows nothing about the column:
   the cap: it is the widest frame placement is asked for, because the list measures itself only once
   it has arrived. `composerPanelAvailableWidth` is the same measurement for a panel that is *not*
   portalled (the project chip's).
+  The measurement prices every part of the row the text shares its box with: where the text starts,
+  the tree chevron slot and one indent per level, the icon column (wider for the composer's chip,
+  whose rows carry the trash and the worktree button), a shut group's count tag, the panel's padding
+  and border — and, since 2026-07, the 6px dot a **remote** branch wears in front of its name plus
+  the row's 6px gap. Unpriced, a remote name exactly as long as the panel wrapped inside its row
+  while the same length of local name read on one line. The face is read off a probe and the string
+  is priced by text metrics (`lib/text-measure.ts`, shared with the composer's project list), never
+  in the page: the panel is transformed as it pops in, and the same 37-character name measured 209px
+  in one frame and 212px in the next.
 - `horizontalBounds` is the same box handed into `useMenuPlacement` (`components/ProjectContextMenu.tsx`
   forwards it), and it clamps the placed `left` on **every** pass, the measured one included.
   Clamping only the owner's first-paint `pos` was the leak: `useMenuPlacement` places from the visible
@@ -1438,12 +1447,20 @@ hidden panel is a no-op.
 The composer's **project chip** is a new-session control only: `ChatInput` gates it on
 `showProjectChip`, which `ChatWindow` passes as `!chatOnly && isNew`. A session that has run
 is pinned to its project and the header above names it, so an inert copy under its composer
-is noise. Its panel's width is the conversation column's width
-(`composerPanelAvailableWidth` handed to `composerPanelAnchoring`; 2026-07, by request), not the
-fixed 260px the chip used to ask for: inside a column with room for the whole name, the list ended a
-project as `wt-fix-editor-space-cursor-corru…`. The number is still clamped to the box the page can
-show, so the panel never grows past the column into the sidebar, and `PROJECT_MENU_WIDTH` /
-`PROJECT_MENU_MAX_WIDTH` remain the widths the panel keeps when nothing could be measured.
+is noise. Its panel is **as wide as its widest project name and no wider than the conversation
+column** (2026-07, by request, twice over: first the panel was the fixed 260px the chip carried, and
+the list ended a name as `wt-fix-editor-space-cursor-corru…`; then filling the whole column made the
+panel pay for width its names never used). The width is measured, not guessed: every project name is
+priced by canvas text metrics in the rows' own face (`lib/text-measure.ts`, the face carried by the
+panel's out-of-flow probe `.composer-project-menu-measure`), plus the row's glyph, gap and padding
+and the panel's own padding and border, floored at `PROJECT_MENU_MIN_WIDTH` and capped by
+`composerPanelAvailableWidth` — the column is both the ceiling and the box the placement is clamped
+to, so a name longer than the column keeps the row's own ellipsis rather than pushing the panel into
+the sidebar. In a panel that is transformed as it pops in, a box measured in the page is a number
+that moves (the branch list learned this the hard way), so the number is text metrics, and a layout
+effect lands it before the first paint: one rectangle, not a wide one that shrinks.
+`PROJECT_MENU_WIDTH` / `PROJECT_MENU_MAX_WIDTH` remain the widths the panel keeps when nothing
+could be measured (a detached anchor).
 
 The header's row reads `[folder] project  [branch|worktree icon] branch  [clock]  [subagents] N [✓] N [⚠] N [↻] N`. The worktree
 glyph is asked of the **folder**, and of nothing else: the header's project chip, the composer's

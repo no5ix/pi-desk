@@ -35,6 +35,7 @@ import { canUseNativeMenu, menuPointBelow, showNativeMenu } from "@/lib/desktop-
 import { getProjectDisplayName } from "@/lib/project-display";
 import { useI18n } from "@/hooks/useI18n";
 import { usePopTransition } from "@/hooks/usePopTransition";
+import { measureContext, measureFace } from "@/lib/text-measure";
 import { WorktreeIcon } from "./GitIcons";
 import { PickerChevronIcon } from "./PickerChevronIcon";
 
@@ -46,6 +47,12 @@ const PROJECT_MENU_WIDTH = 260;
 /** The width the panel keeps when nothing could be measured (a detached anchor). */
 const PROJECT_MENU_MIN_WIDTH = 220;
 const PROJECT_MENU_MAX_WIDTH = 320;
+/**
+ * The row's own furniture, priced the way the branch list prices its rows: the 14px glyph, the
+ * row's 8px gap and its 9px padding a side (the row's own inline style). The panel's padding and
+ * border are read off the panel, so only what the row itself carries is priced here.
+ */
+const ROW_FURNITURE_PX = 14 + 8 + 9 * 2;
 /** The composer menus' gap above their control. */
 const MENU_GROW_GAP = 6;
 /** The composer popovers' layer (`--z-dropdown`), under the chrome and the menus above it. */
@@ -88,7 +95,53 @@ export function ComposerProjectChip({
   const pop = usePopTransition(open);
   const isMobile = useIsMobile();
   const panelRef = useRef<HTMLDivElement>(null);
+  /** The face the project names are measured in: an out-of-flow probe inside the panel, so it
+   *  inherits the rows' font family and wears their size. It carries no text of its own. */
+  const measureRef = useRef<HTMLSpanElement>(null);
   const [maxHeight, setMaxHeight] = useState<number | null>(null);
+  /** The width the panel's own names ask for (furniture and chrome priced in), before the
+   *  conversation column caps it. Null until it has been measured. */
+  const [contentWidth, setContentWidth] = useState<number | null>(null);
+
+  // The panel is as wide as its widest project name, so a name is never ellipsized inside a column
+  // with room for it, and never wider than the column that shows it. The names are priced by canvas
+  // text metrics (`lib/text-measure.ts`), not by a box in the page: the panel is transformed as it
+  // pops in, and a box measured mid-animation is a number that moves. A layout effect, so the first
+  // paint is the final rectangle.
+  useLayoutEffect(() => {
+    if (!open) {
+      setContentWidth(null);
+      return;
+    }
+    const panel = panelRef.current;
+    const probe = measureRef.current;
+    const chip = menuRef.current;
+    if (!panel || !probe || !chip) return;
+
+    const ctx = measureContext();
+    let widest = 0;
+    for (const projectRoot of projectOptions) {
+      const optionLabel = getProjectLabel(projectRoot, projectOptions) ?? projectRoot;
+      widest = Math.max(widest, measureFace(ctx, probe, optionLabel));
+    }
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    // The row's box is inside the list's inset, and the list is inside the panel: the row's 100%
+    // width is the list's content box, so both insets are paid for. Reading the panel alone left
+    // every name a list-padding short of the row that shows it.
+    const chromeOf = (el: HTMLElement) => {
+      const s = window.getComputedStyle(el);
+      return px(s.paddingLeft) + px(s.paddingRight) + px(s.borderLeftWidth) + px(s.borderRightWidth);
+    };
+    const list = panel.querySelector<HTMLElement>(".app-menu-list");
+    const chrome = chromeOf(panel) + (list ? chromeOf(list) : 0);
+    const needed = Math.ceil(widest) + ROW_FURNITURE_PX + chrome;
+    // The conversation column is the ceiling: the widest the panel may be, and the box its
+    // placement is clamped to. A name longer than that keeps its ellipsis (the row's own rule) —
+    // a panel past the column is a panel the column clips and paints over.
+    const ceiling = composerPanelAvailableWidth(chip) ?? PROJECT_MENU_MAX_WIDTH;
+    const next = Math.max(PROJECT_MENU_MIN_WIDTH, Math.min(needed, ceiling));
+    setContentWidth((current) => (current === next ? current : next));
+  }, [open, projectOptions, menuRef]);
 
   // Cap the open list to the space above the chip. Measured from the chip (not from the
   // panel), so the cap the panel is given never feeds back into the measurement; the
@@ -179,13 +232,14 @@ export function ComposerProjectChip({
       </button>
       {pop.mounted && projectOptions.length > 0 && onProjectChange && (() => {
         // A number for the width and a box that stops at the sidebar, like the composer's
-        // other menus; a phone hangs the panel from the chip's left edge. The number is the
-        // conversation column's own width — the surface the reader is looking at is both the widest
+        // other menus; a phone hangs the panel from the chip's left edge. The number is the width
+        // the project names ask for, and the conversation column's width is the ceiling above it
+        // (`composerPanelAvailableWidth`): the surface the reader is looking at is both the widest
         // this list may be and the box it is clamped to. The fixed 260px this chip used to ask for
         // ellipsized a project name into "wt-fix-editor-space-cursor-corru…" inside a column with
         // room for the whole name.
         const columnWidth = composerPanelAvailableWidth(menuRef.current);
-        const anchoring = composerPanelAnchoring(menuRef.current, columnWidth ?? PROJECT_MENU_WIDTH, { alignLeft: isMobile });
+        const anchoring = composerPanelAnchoring(menuRef.current, contentWidth ?? columnWidth ?? PROJECT_MENU_WIDTH, { alignLeft: isMobile });
         return (
         <div
           ref={panelRef}
@@ -252,6 +306,10 @@ export function ComposerProjectChip({
               );
             })}
           </div>
+          {/* The face the names are measured in: out of the flow, zero high, invisible. It takes
+              part in no layout and paints on nothing, and it lives inside the panel so the rows'
+              font family is inherited, not re-declared. */}
+          <span ref={measureRef} className="composer-project-menu-measure" aria-hidden="true" />
         </div>
         );
       })()}

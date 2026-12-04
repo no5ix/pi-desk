@@ -33,6 +33,7 @@ import { worktreeDirNameForBranch } from "@/lib/worktree-folder";
 import { shortenPath } from "@/lib/display-path";
 import { isImeComposing } from "@/lib/ime";
 import { MENU_MAX_HEIGHT_CSS } from "@/lib/menu-placement";
+import { measureContext, measureFace } from "@/lib/text-measure";
 import type { HorizontalBox } from "@/lib/composer-panel-placement";
 import { useMenuNavigation } from "@/hooks/useMenuNavigation";
 import { useMenuPlacement } from "@/hooks/useMenuPlacement";
@@ -171,37 +172,16 @@ const BRANCH_ACTION_PX = 26;
 /** A shut group's row spends its right side on the count tag: the gap to it, the tag's padding
  *  and its inset. The tag's own text is measured (see the panel's width effect). */
 const GROUP_COUNT_SLOT_PX = 20;
-
 /**
- * The 2D context the widths are measured with. Text metrics need no layout: the string is priced
- * in a face, not in a box, which is what makes the panel's width depend on the labels alone.
- * One context per page, no component state.
+ * The dot a remote branch wears in front of its name (`flex: 0 0 6px`) and the gap the row puts
+ * between its parts (6px). Unpriced, a remote name exactly as long as the panel wrapped inside its
+ * row while the same length of local name read on one line.
  */
-let measureCanvas: CanvasRenderingContext2D | null | undefined;
-function measureContext(): CanvasRenderingContext2D | null {
-  if (measureCanvas === undefined) {
-    measureCanvas = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
-  }
-  return measureCanvas;
-}
+const BRANCH_REMOTE_DOT_PX = 12;
 
-/** Measure one string in the face the probe is currently wearing (the rows' mono at the rows'
- *  size, or the count tag's UI face at the micro size). Falls back to a layout measurement when
- *  the text-metrics API is unavailable. */
-function measureFace(ctx: CanvasRenderingContext2D | null, probe: HTMLElement, text: string): number {
-  const cs = getComputedStyle(probe);
-  if (!ctx) {
-    probe.textContent = text;
-    return probe.getBoundingClientRect().width;
-  }
-  ctx.font = `${cs.fontSize} ${cs.fontFamily}`;
-  try {
-    ctx.letterSpacing = cs.letterSpacing === "normal" ? "0px" : cs.letterSpacing;
-  } catch {
-    // Not every engine can set it; the rows ask for `normal`, which is the default.
-  }
-  return ctx.measureText(text).width;
-}
+/** The 2D context and the face measurement live in `lib/text-measure.ts`: the widths are text
+ *  metrics, not layout, so the branch list, the count tags and the composer's project list all
+ *  price a string the same way. */
 /** The fold state the width sizer asks the tree for: every group open, so the sizer sees
  *  every label the list can show. An empty set is that state. */
 const ALL_GROUPS_OPEN: ReadonlySet<string> = new Set();
@@ -702,7 +682,7 @@ export function ProjectContextMenuPanel({
    * sits at. This is the row set the panel is measured against: the widest label may be
    * inside a folder that is shut, and the width has to have room for it already.
    */
-  const sizerLabels = useMemo<Array<{ label: string; depth: number; tree: boolean; group: boolean; countText: string | null }>>(() => {
+  const sizerLabels = useMemo<Array<{ label: string; depth: number; tree: boolean; group: boolean; remote: boolean; countText: string | null }>>(() => {
     if (view !== "branches") return [];
     return flattenBranchTree(
       buildBranchTree(branchRows.filter((row) => row.kind === "branch")),
@@ -712,8 +692,8 @@ export function ProjectContextMenuPanel({
       // A group's row is its prefix and, while it is shut, a count tag. The tag is not folded
       // into the label: it is the row's right side, priced separately (see the width effect),
       // so the same prefix costs the same whether the folder is open or shut.
-      ? { label: item.group.prefix, depth: item.depth, tree: true, group: true, countText: t("sidebar.branchGroupCount", { count: item.count }) }
-      : { label: item.label, depth: item.depth, tree: item.depth > 0, group: false, countText: null });
+      ? { label: item.group.prefix, depth: item.depth, tree: true, group: true, remote: false, countText: t("sidebar.branchGroupCount", { count: item.count }) }
+      : { label: item.label, depth: item.depth, tree: item.depth > 0, group: false, remote: item.row.remote === true, countText: null });
   }, [view, branchRows, t]);
 
   /**
@@ -766,7 +746,10 @@ export function ProjectContextMenuPanel({
       const text = measureFace(ctx, probe, item.label);
       // A name inside a folder sits behind the chevron slot and one indent per level.
       const left = (item.tree ? BARE_TEXT_LEFT_PX + TREE_CHEVRON_PX : BARE_TEXT_LEFT_PX)
-        + item.depth * TREE_INDENT_PX;
+        + item.depth * TREE_INDENT_PX
+        // A remote branch wears a dot in front of its name: the row's flex row pays for it, so the
+        // width the panel settles at has to have paid for it too.
+        + (item.remote ? BRANCH_REMOTE_DOT_PX : 0);
       // The icon column belongs to every branch row, folded or open. The count tag belongs to a
       // *group* row and only while it is shut — charging the tag to a leaf inside a folder left
       // every name 22px short of the row that shows it, and the names wrapped.

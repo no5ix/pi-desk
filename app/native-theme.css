@@ -7706,6 +7706,22 @@ html.dark {
 .composer-context-row .chat-project-context[aria-expanded="true"] .chat-project-context-chevron {
   color: var(--accent);
 }
+/* The face the composer's project list measures its names in (`components/ComposerProjectChip.tsx`):
+   out of the flow, zero high, invisible — it takes part in no layout and paints on nothing, and the
+   measurement asks it only for a font. The panel is as wide as its widest project name and no wider
+   than the conversation column, and the name is priced by canvas text metrics in this face, never by
+   a box measured mid-animation. It sits inside the panel so the rows' font family is inherited; only
+   the size is the row's own. */
+.composer-project-menu-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  font-size: var(--fs-caption);
+}
 
 /* The two pickers in the row under the card are **flat text with a chevron**, never plates
    (2026-12, by request): the row sits under the composer card, and two fills there compete with
