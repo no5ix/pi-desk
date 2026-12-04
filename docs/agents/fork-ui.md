@@ -1218,14 +1218,18 @@ being blind.
 
 ## Composer branch chip, and a worktree from a branch
 
-A new-session composer ends its control row with `[branch icon] main [⌄]`, right behind
+A new-session composer ends its control row with `[branch icon] main [⌃]`, right behind
 the project chip (which wears the same arrow) (`components/ComposerBranchMenu.tsx`, mounted by
 `ChatInput` with
 `branchChipCwd` — an open session and a chat render nothing). The arrow is
 `components/PickerChevronIcon.tsx` (`.chat-project-context-chevron`, 2026-07, by request): the two
 chips in the row under the composer card wear **no plate** by the app's own rule, and a bare label
 there reads as a page label, so the glyph beside the name is the only thing on the chip that says
-the name opens a list. It is decorative (`aria-hidden`) and rides the chip's ink a step behind the
+the name opens a list. **It points up** (2026-07, by request), because up is the direction the list
+opens: the project panel grows up out of the chip (`bottom: calc(100% + gap)`, capped to the space
+under the header by `getUpwardMenuMaxHeight`), and the branch panel opens above the chip — on a
+phone always `side: "above"`. A down arrow promised a list below the composer, where the page has
+nothing. It is decorative (`aria-hidden`) and rides the chip's ink a step behind the
 label: `--text-dim` at rest, `--text-muted` under the pointer, `--accent` while its own list is open
 (the chip's `[aria-expanded="true"]` already carries the accent). **The chip always wears
 `BranchIcon`.** A worktree session used to wear `WorktreeIcon` there, and the header read

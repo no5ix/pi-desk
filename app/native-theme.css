@@ -7833,7 +7833,9 @@ html.dark {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The small down arrow that names the chip a picker (2026-07, by request). The two pickers in the
+/* The small up arrow that names the chip a picker (2026-07, by request; turned up the same month,
+   also by request — the two lists open upward out of the row, so a down arrow pointed at the half
+   of the page that has nothing in it). The two pickers in the
    row under the composer card carry no plate, so a bare label read as a page label and nothing on
    the chip said the name opens a list. The arrow rides the chip's ink a step behind the label —
    dimmed at rest, the label's own colour under the pointer, the accent while its list is open. It
