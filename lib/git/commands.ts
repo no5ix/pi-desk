@@ -291,6 +291,41 @@ function repoPath(context: CommandContext, value: string, key: string): string {
   return segments.join("/");
 }
 
+/**
+ * `repoPath` for a file path the client knows as an **absolute** path.
+ *
+ * The Git panel's rows carry repository-relative paths, and `repoPath` is built for
+ * them. The file tree and the editor's context menu know the absolute path the shell
+ * opened, and a folder the panel shows is not always the repository's own root (a
+ * subfolder, a linked worktree of it), so rewriting a prefix off `cwd` would name the
+ * wrong file. An absolute value is therefore resolved and required to land inside the
+ * checkout — the containment `repoPath` enforces, by the same real-path rule — and is
+ * answered repository-relative, the form every file-scoped git read takes.
+ */
+function clientRepoPath(context: CommandContext, value: string, key: string): string {
+  const unified = value.replace(/\\/g, "/");
+  const absolute = unified.startsWith("/") || /^[a-zA-Z]:\//.test(unified);
+  if (!absolute) return repoPath(context, value, key);
+  const realFull = resolveExistingPath(path.resolve(unified));
+  const rootReal = resolveExistingPath(context.rootPath);
+  const relative = path.relative(rootReal, realFull);
+  const segments = relative.split(path.sep).filter(Boolean);
+  if (
+    !relative ||
+    path.isAbsolute(relative) ||
+    relative.startsWith("..") ||
+    segments.includes("..") ||
+    segments.includes(".git")
+  ) {
+    throw new GitCommandFailure(
+      BranchShiftErrorCode.FILE_NOT_FOUND,
+      `"${value}" resolves outside the repository.`,
+      `Pick ${key} from a file inside the repository.`,
+    );
+  }
+  return segments.join("/");
+}
+
 function repoPaths(context: CommandContext, key: string, params: Record<string, unknown>): string[] {
   return stringArray(params, key).map((value) => repoPath(context, value, key));
 }
@@ -455,6 +490,11 @@ const COMMANDS: Record<string, CommandHandler> = {
   },
   async getGitBlame(params, context) {
     return context.git.getGitBlame(repoPath(context, requiredString(params, "filePath"), "filePath"));
+  },
+  async getGitHubBlameUrl(params, context) {
+    return context.git.getGitHubBlameUrl(
+      clientRepoPath(context, requiredString(params, "filePath"), "filePath"),
+    );
   },
 
   // Refs -----------------------------------------------------------------

@@ -12,6 +12,7 @@ import {
   normalizeFilePathSlashes,
 } from "@/lib/file-paths";
 import { compareSourceAfterDelete, compareSourceAfterMove } from "@/lib/file-compare-ui";
+import { openGitHubBlamePage } from "./git/git-api";
 import type { GitFileStatus, GitFileStatusKind, GitStatusResponse } from "@/lib/git-types";
 import type { FileIndexEntry } from "@/lib/file-fuzzy";
 import { uploadFiles, type DroppedItem, type UploadConflictStrategy, type UploadError, type UploadResponse } from "@/lib/file-upload-client";
@@ -137,8 +138,6 @@ interface Props {
   onCompareSourceChange: (source: string | null) => void;
   /** The git history of one path, in the Git panel. */
   onShowFileHistory?: (filePath: string) => void;
-  /** Git blame for one path. */
-  onGitBlame?: (filePath: string) => void;
   /** The Git panel's open state, for the folder's "Show Git Changes". */
   gitPanelOpen?: boolean;
   onGitPanelOpenChange?: (open: boolean) => void;
@@ -1126,7 +1125,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   compareSource,
   onCompareSourceChange,
   onShowFileHistory,
-  onGitBlame,
   gitPanelOpen = false,
   onGitPanelOpenChange,
 }, ref) {
@@ -1539,6 +1537,27 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       .catch(() => setOpError(t("files.copyFailed")));
   }, [cwd, t]);
 
+  /**
+   * The file's blame page on GitHub, opened in the browser.
+   *
+   * The tree's row knows an absolute path and the folder it is listing; the server
+   * resolves the path against the repository and builds the page from the remote and
+   * the ref that remote knows this work under (`lib/git/github-url.ts`), so a checkout
+   * on a local-only branch lands on the branch GitHub can answer for. The tree reports
+   * the outcome in its own notice row: a repository with no GitHub remote, and a folder
+   * that is no repository at all, are sentences the reader has to see, because the
+   * gesture they pressed opened nothing.
+   */
+  const openBlamePage = useCallback((filePath: string) => {
+    if (!cwd) {
+      setOpError(t("files.gitBlameNoFolder"));
+      return;
+    }
+    void openGitHubBlamePage({ cwd }, filePath, t("files.gitBlameNoGithub"))
+      .then(() => { setOpError(null); setNotice(null); })
+      .catch((error: unknown) => { setNotice(null); setOpError(errorMessage(error)); });
+  }, [cwd, t]);
+
   const revealPath = useCallback((filePath: string) => {
     import("@/lib/desktop-native")
       .then(({ revealItemInDir }) => revealItemInDir(filePath))
@@ -1704,8 +1723,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       items.push({
         id: "blame",
         label: t("files.gitBlame"),
-        disabled: !onGitBlame,
-        onSelect: () => onGitBlame?.(node.fullPath),
+        onSelect: () => openBlamePage(node.fullPath),
       });
       items.push({
         id: "mention",
@@ -1718,7 +1736,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     return items;
   }, [
     canReveal, compareSource, clipboard, copyPath, cwd, downloadFile, findInFolder, gitPanelOpen,
-    onAtMention, onCompareAction, onGitBlame, onGitPanelOpenChange, onShowFileHistory, opBusy,
+    onAtMention, onCompareAction, onGitPanelOpenChange, onShowFileHistory, opBusy, openBlamePage,
     pasteInto, revealInTree, revealPath, startCreate, startRename, t,
   ]);
 

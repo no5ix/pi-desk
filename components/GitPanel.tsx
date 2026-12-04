@@ -71,8 +71,6 @@ interface Props {
    * so a tab switch away and back does not re-apply a filter the user has cleared.
    */
   fileHistoryPath?: string | null;
-  /** The same, for Git blame: it opens the blame dialog for that file. */
-  blameRequestPath?: string | null;
   onGitFileRequestDone?: () => void;
   /** The shell's busy line: a git operation the panel started. */
   onBusyChange?: (label: string | null) => void;
@@ -167,7 +165,7 @@ const SPLIT_MAX = 420;
  */
 const LOCATE_REF_MARK_MS = 3000;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, blameRequestPath, onGitFileRequestDone, active = true, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged }: Props) {
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, onGitFileRequestDone, active = true, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   // The phone opens on the branch tree (the list it shows first), and the split opens
@@ -708,12 +706,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     setFileFilter(fileHistoryPath);
     onGitFileRequestDone?.();
   }, [fileHistoryPath, onGitFileRequestDone]);
-
-  useEffect(() => {
-    if (!blameRequestPath) return;
-    setDialog({ kind: "blame", filePath: blameRequestPath });
-    onGitFileRequestDone?.();
-  }, [blameRequestPath, onGitFileRequestDone]);
 
   const openFileAtRevision = useCallback(async (hash: string, filePath: string) => {
     if (!filePath) return;

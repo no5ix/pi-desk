@@ -770,6 +770,8 @@ export const enLocale: LocalePlugin = {
     "files.allowOutsideLinkTitle": "Browse {target} until Pi Web restarts, the same as selecting it as a project directory",
     "files.allowEnclosingLinkConfirm": "{target} contains this project or your home folder. Allowing it lets Pi Web browse everything below it until it restarts. Continue?",
     "files.dismissError": "Dismiss error",
+    "files.gitBlameNoGithub": "This repository has no GitHub remote, so this file has no GitHub blame page.",
+    "files.gitBlameNoFolder": "Open this file from a project folder to read its GitHub blame page.",
     "files.addUploadedFile": "Add uploaded file to chat",
     "files.addAllUploadedFiles": "Add all uploaded files to chat",
     "files.dismissUploadResults": "Dismiss upload results",
