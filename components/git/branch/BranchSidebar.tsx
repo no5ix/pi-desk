@@ -12,6 +12,7 @@ import type { AgentMergeOutcome, AgentRebaseOutcome } from "@/lib/git/types";
 import { filterBranchRows, removeProjectWorktree } from "../../ProjectContextMenu";
 import { openPathNative } from "@/lib/desktop-native";
 import { isTauriDesktop } from "@/lib/desktop-updater";
+import { getDesktopPlatform } from "@/lib/desktop-window";
 import { branchPanelRowKey, type BranchPanelSection, type GitBranchRevealRequest } from "../log/branch-panel-targets";
 import { branchRemoteName } from "./branch-remote";
 import { localBranchRows } from "./local-rows";
@@ -249,6 +250,35 @@ function gitSentence(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The shape `lib/open-in-file-manager.ts` answers; `getDesktopPlatform()` says "macos"/"windows", and null off a browser. */
+function fileManagerPlatformKey(platform: string | null): string {
+  if (platform === "macos") return "darwin";
+  if (platform === "windows") return "win32";
+  return platform === "darwin" || platform === "win32" || platform === "linux" ? platform : "linux";
+}
+
+/** The file manager's name, so the press says which window it raised. */
+const FILE_MANAGER_NAME_KEYS: Record<string, string> = {
+  darwin: "git.fileManagerFinder",
+  win32: "git.fileManagerExplorer",
+  linux: "git.fileManagerFiles",
+};
+
+/**
+ * The route's refusal codes, in the reader's words.
+ *
+ * `/api/open-in-explorer` answers a refusal with a **code**, and a code printed in a sentence the
+ * reader reads is a bug. The sidebar's project row maps the same codes (`FILE_MANAGER_ERROR_KEYS`
+ * in `components/SessionSidebar.tsx`); a folder press in the branches tree owes the same sentences.
+ */
+const FILE_MANAGER_REFUSAL_KEYS: Record<string, string> = {
+  remote: "git.folderRefusalRemote",
+  "unsupported-platform": "git.folderRefusalPlatform",
+  "access-denied": "git.folderRefusalDenied",
+  "not-a-directory": "git.folderRefusalGone",
+  "cwd-required": "git.folderRefusalGone",
+};
+
 /** One row of the bulk delete's plan: the ref, the name in the reader's words, the git call. */
 interface BulkDeleteItem {
   key: string;
@@ -306,23 +336,47 @@ export function BranchSidebar({
 
   /**
    * Whether a file-manager window can be raised on **this** computer, for the row menu's
-   * "Open the worktree folder" (2026-07, by request).
+   * "Open the worktree folder" (2026-07, by request), and **whose** window it is: the press names
+   * Finder on a Mac and Explorer on Windows, because "open in the file manager" is not what a
+   * reader pressed.
    *
-   * The desktop shell asks its own process, so it answers true at once. A browser page cannot
-   * touch a machine it does not own, so it asks the app's server once — a page reached over the
-   * relay or Tailscale, and a platform with no file manager, answer false, and the row is left
-   * out of the menu entirely: a row that opens nothing is a row the reader has to test.
+   * The desktop shell asks its own process, so it knows at once. A browser page cannot touch a
+   * machine it does not own, so it asks the app's server once: a page reached over the relay, a
+   * page whose Origin the dev server does not accept (a Tailscale page in dev, for one), and a
+   * platform with no file manager all answer `supported: false`, and the row is left out of the
+   * menu entirely — a row that opens nothing is a row the reader has to test.
    */
-  const [fileManagerSupport, setFileManagerSupport] = useState<boolean>(() => isTauriDesktop());
+  const [fileManager, setFileManager] = useState<{ supported: boolean; platform: string }>(() => (
+    isTauriDesktop()
+      ? { supported: true, platform: fileManagerPlatformKey(getDesktopPlatform()) }
+      : { supported: false, platform: "" }
+  ));
   useEffect(() => {
     if (isTauriDesktop()) return;
     let cancelled = false;
     fetch("/api/open-in-explorer")
-      .then((response) => (response.ok ? response.json() as Promise<{ supported?: boolean }> : null))
-      .then((data) => { if (!cancelled) setFileManagerSupport(data?.supported === true); })
-      .catch(() => { if (!cancelled) setFileManagerSupport(false); });
+      .then((response) => (response.ok ? response.json() as Promise<{ supported?: boolean; platform?: string }> : null))
+      .then((data) => {
+        if (cancelled) return;
+        setFileManager(data ? { supported: data.supported === true, platform: data.platform ?? "" } : { supported: false, platform: "" });
+      })
+      .catch(() => { if (!cancelled) setFileManager({ supported: false, platform: "" }); });
     return () => { cancelled = true; };
   }, []);
+
+  /**
+   * The folder press's own sentence, printed under the rows it was pressed on for six seconds
+   * (the same six-second line the `Locate` press uses). A press that raises a Finder window is its
+   * own news; a press that cannot is the one that reads as "nothing happened", so it is said here,
+   * in the tree, where the reader pressed — not only in the panel's foot row, which the branch
+   * column's own rules deliberately leave to git's news.
+   */
+  const [folderNotice, setFolderNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!folderNotice) return;
+    const timer = setTimeout(() => setFolderNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [folderNotice]);
 
   /* The bulk delete (2026-08, by request).
    *
@@ -997,30 +1051,42 @@ export function BranchSidebar({
    *
    * It is deliberately not the row above it. `Open the worktree that holds it` moves the
    * conversation to that checkout inside the app; this press leaves the app alone and raises the
-   * folder — the place an IDE's "open folder", a terminal's cwd and git's own worktree files
-   * live. The desktop shell opens the path with the OS default application; a browser page asks
-   * the app's server (`POST /api/open-in-explorer` with `cwd`), which authorizes the folder
-   * against the app's file roots before it touches it. A refusal — a remote page, a folder
-   * outside the roots, a platform with no file manager — is one sentence in the panel's status
-   * row, never a silent press.
+   * folder — the place an IDE's "open folder", a terminal's cwd and git's own worktree files live.
+   *
+   * The shells share the file list's "Reveal in Finder" route (`app/api/open-in-explorer`), on its
+   * **folder** half: `cwd` asks the server to open a directory (`launchFileManager` → `/usr/bin/open`
+   * on macOS, `explorer.exe` on Windows, `xdg-open` elsewhere), after the path is authorized
+   * against the app's file roots — the file list's own half is `path`, which selects one item in
+   * its folder. A desktop page asks its own process (`open_path`), because a browser cannot raise a
+   * window on a machine it does not own. `cwd` is the half that keeps a **gone** folder honest: the
+   * route answers `not-a-directory` rather than revealing a parent that is no longer there.
+   *
+   * The press answers in the tree's own notice line, every time. Silence is the bug this press
+   * shipped with: a refusal that only reaches the panel's foot row is a press that looks unwired.
    */
   const openWorktreeFolder = async (folder: string) => {
+    const manager = t(FILE_MANAGER_NAME_KEYS[fileManagerPlatformKey(fileManager.platform)]);
     try {
       if (isTauriDesktop()) {
         await openPathNative(folder);
-        return;
+      } else {
+        const response = await fetch("/api/open-in-explorer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd: folder }),
+        });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({})) as { error?: string };
+          throw new Error(data.error ?? `HTTP ${response.status}`);
+        }
       }
-      const response = await fetch("/api/open-in-explorer", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd: folder }),
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({})) as { error?: string };
-        throw new Error(data.error ?? `Reveal is unavailable (HTTP ${response.status})`);
-      }
+      setFolderNotice(t("git.openWorktreeFolderDone", { manager }));
     } catch (error) {
-      setError(new GitRequestError("OPEN_FOLDER_FAILED", gitSentence(error)));
+      const code = gitSentence(error);
+      const key = FILE_MANAGER_REFUSAL_KEYS[code];
+      const sentence = key ? t(key) : code;
+      setFolderNotice(t("git.openWorktreeFolderFailed", { message: sentence }));
+      setError(new GitRequestError("OPEN_FOLDER_FAILED", sentence));
     }
   };
 
@@ -1291,7 +1357,7 @@ export function BranchSidebar({
       // moves the conversation to that worktree **inside the app**, and this one leaves the app
       // alone and asks the file manager for the folder. It is drawn only where a window can
       // actually be raised on this computer (`fileManagerSupport`).
-      const folderRows: GitMenuItem[] = fileManagerSupport
+      const folderRows: GitMenuItem[] = fileManager.supported
         ? [{
             id: "open-worktree-folder",
             label: t("git.openWorktreeFolder"),
@@ -1549,6 +1615,9 @@ export function BranchSidebar({
       {/* A reveal that found no row says which ref it looked for, in the same voice the
           log's `Locate` uses: a menu row that answered nothing reads as one not wired up. */}
       {revealNotice ? <div className="git-locate-notice" role="status" aria-live="polite">{revealNotice}</div> : null}
+      {/* The folder press's own sentence, in the same voice and the same place: the row's news
+          belongs under the rows it was pressed on (`openWorktreeFolder`, 2026-07, by request). */}
+      {folderNotice ? <div className="git-locate-notice" role="status" aria-live="polite">{folderNotice}</div> : null}
       {/* The batch's one refusal, in git's words, under the rows it is about. The status row
           counts (`Deleted 4 branches, 1 refused`); this is the sentence that names it. */}
       {/* The refusal is not printed here. It goes up to the panel's bottom status row, with
