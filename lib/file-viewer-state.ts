@@ -1,5 +1,4 @@
 import { getFileExt } from "./file-types.ts";
-import { isEditableExtension } from "./editor/language.ts";
 
 /**
  * `edit` is the buffer: Monaco over the file, with the save against the disk
@@ -62,9 +61,14 @@ export type FileViewerHost = "desktop" | "web";
  * hint (a diff row, "Open in editor"). The two shells open a file differently, and
  * the difference is the app's, not the file's:
  *
- * - **desktop** → `edit`. The desktop app is an editor, so the first thing a file
- *   opens in is the buffer, ready to type and to save. A file the editor cannot
- *   hold (a binary) falls back to source, where the read view's own card renders it.
+ * - **desktop** → `edit` for **every** file. The desktop app is an editor, so the
+ *   first thing a file opens in is the buffer, ready to type and to save: a `.md`
+ *   opens in it exactly as a `.ts` does, and the header's one view button is the
+ *   reader's way to `Preview` or `Source` from there. A file the editor cannot hold
+ *   (bytes, a deleted diff) is not decided here — `effectiveDisplayMode` in the
+ *   viewer answers `source` for it, where the read view's own card renders the
+ *   bytes. Filtering by extension here could not know the binary answer the read
+ *   endpoint has and the fetch has not delivered yet.
  * - **web** → `preview` for a file the viewer can render (Markdown, HTML, a CSV/TSV
  *   table), because that is the document the reader wanted; `source` for everything
  *   else, which has no rendered form — the mode strip has no Preview tab for a `.ts`
@@ -75,7 +79,7 @@ export function defaultFileDisplayModeForPath(
   host: FileViewerHost = "web",
 ): FileViewerDisplayMode {
   if (host === "desktop") {
-    return filePath && isEditableExtension(filePath) ? "edit" : "source";
+    return "edit";
   }
   return filePath && PREVIEW_FIRST_EXTENSIONS.has(getFileExt(filePath)) ? "preview" : "source";
 }

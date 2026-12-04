@@ -520,11 +520,14 @@ width from the file the reader opened.
 
 **The mode a file opens in is the shell's answer, not the file's** (`lib/file-viewer-state.ts`:
 `defaultFileDisplayModeForPath` / `resolveInitialFileDisplayMode`, keyed on the
-`FileViewerHost` the viewer reads once at mount). The **desktop app** opens a file in
-**`Edit`** — it is an editor over the repository, so the buffer is the first view, and a file
-the editor cannot hold (bytes, a deleted diff) falls back to **`Source`** in the same way a
-preview default falls back for a file with no rendered form (`effectiveDisplayMode` is the one
-place that answers). The **web app** — a browser, a phone, a paired phone — opens a file to be
+`FileViewerHost` the viewer reads once at mount). The **desktop app** opens **every** file in
+**`Edit`** (2026-12, by request) — it is an editor over the repository, so the buffer is the
+first view for a `.md` exactly as for a `.ts`, and the header's one **File Mode** button is the
+reader's way to **Preview** or **Source** from there. The rule reads no extension, so a file the
+editor cannot hold (bytes, a deleted diff) falls back to **`Source`** in the same way a preview
+default falls back for a file with no rendered form: `effectiveDisplayMode` is the one place that
+answers, and it is the one that knows the binary answer the read endpoint reports.
+The **web app** — a browser, a phone, a paired phone — opens a file to be
 **read**: **`Preview`** for the Markdown/HTML/table files the viewer can render, **`Source`**
 for everything else, which has no Preview tab in the strip to open. A restored tab, an open
 hint (a diff row, a search result, "New file" in the explorer, "Open in editor"), and
