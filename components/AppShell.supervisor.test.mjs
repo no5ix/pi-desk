@@ -5,7 +5,8 @@ import test from "node:test";
 // The conversation header's **supervisor switch**: the dot in front of the session title.
 //
 // What this file pins is the shape the user asked for and the rules the answer depends on:
-//   - the dot is **before** the session title, in the header, for a conversation and nothing else;
+//   - the dot is **before** the session title and on the **title's own row** (`.app-topbar-title-line`),
+//     never centred in the header band; it is for a conversation and nothing else;
 //   - it is a real button, and its **default is on** (on is the absence of a record);
 //   - its ink is the file header's live-sync dot's ink (`--success`), not a colour of its own;
 //   - its box is the **session title's own height** (`--fs-small`, the token the title's
@@ -32,7 +33,12 @@ test("the dot is the header's first thing in front of the session title, for a c
   const at = appShell.indexOf("<TopbarSupervisorSwitch");
   assert.ok(at > 0, "the header renders the switch");
   const titleAt = appShell.indexOf('<div className="app-topbar-title">');
-  assert.ok(titleAt > at, "the switch is placed **before** the title block, never after it");
+  const lineAt = appShell.indexOf('<span className="app-topbar-title-line">');
+  const titleTextAt = appShell.indexOf("<span title={topBarTitle}>", lineAt);
+  assert.ok(lineAt > titleAt, "the title block opens with the title's own row");
+  assert.ok(at > lineAt && at < titleTextAt, "the dot leads the name **on the name's own line**, never after it");
+  assert.ok(!/<TopbarSupervisorSwitch[\s\S]*?<div className="app-topbar-title">/.test(appShell),
+    "the switch is never a child of the bar's row: placed outside the title block, the bar's `align-items: center` centres it in the band, and the dot stops belonging to the session name");
   const gate = appShell.slice(appShell.lastIndexOf("\n", appShell.lastIndexOf("{", at)) , at);
   assert.match(gate, /showChat && !pageOpen && selectedSession !== null/,
     "it appears for an open conversation: a page (Settings, Artifacts, Scheduled) has no conversation to supervise");
@@ -68,8 +74,14 @@ test("the dot's ink is the live-sync dot's ink", () => {
 test("the dot is the session title's height, and the button stays a target", () => {
   const title = block(".app-topbar-title > span");
   assert.match(title, /font-size: var\(--fs-small\);/, "the title's height is --fs-small");
+  const line = block(".app-topbar-title-line");
+  assert.match(line, /display: flex;\n  align-items: center;/,
+    "the dot shares the session name's row, so it is centred on the name's text and not on the band's centre");
+
   const box = block(".app-topbar-supervisor");
   assert.match(box, /font-size: var\(--fs-small\);/, "the button takes the title's own font-size, so the dot is one em of the title");
+  assert.match(box, /margin: -2\.5px 0;/,
+    "the 24px hit box is centred on the title's line and gives its own padding back to the row, so it never grows the name's line");
   const dot = block(".app-topbar-supervisor::before");
   assert.match(dot, /width: 1em;\n  height: 1em;/, "the dot's box is the title's height, in the title's own unit");
   assert.match(dot, /border-radius: 50%;/);
@@ -82,6 +94,7 @@ test("the dot is the session title's height, and the button stays a target", () 
   const thumb = css.match(/@media \(pointer: coarse\) \{\n\s*\.app-topbar-supervisor \{[\s\S]*?\n  \}\n\}/);
   assert.ok(thumb, "a finger's tier grows the hit box, not the ink");
   assert.ok(Number(thumb[0].match(/width: (\d+)px/)[1]) >= 40, thumb[0]);
+  assert.match(thumb[0], /margin: -13px 0;/, "the thumb's 40px box stays on the title's line, so the header stays two lines tall");
 });
 
 test("the state is the server's, per conversation, and one stream carries its news", () => {

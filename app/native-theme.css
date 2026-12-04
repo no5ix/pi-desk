@@ -4628,6 +4628,24 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   white-space: nowrap;
 }
 
+/* The session name's **own row**: the title's text, plus the supervisor dot that leads it.
+   The dot is the conversation's state, so it shares the name's line box and is centred on the
+   name's text — never on the band's vertical centre, which is where the row of chips under it
+   lives and where a control of the band, not of the name, belongs. The row flexes the dot
+   against the text, and the text keeps the ellipsis the column gave it. */
+.app-topbar-title-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.app-topbar-title-line > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 
 .app-topbar-title > small {
   min-width: 0;
@@ -4834,11 +4852,16 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * own height**: `--fs-small`, the very token the title's `font-size` is declared with, so the
  * dot is sized by the label it leads and moves with it, never with a size of its own.
  *
- * The button is wider than the dot it draws. The title's height is 12px, and a 12px target in
- * a row whose chips are already 19-24px is the click that lands on the neighbour, so the hit
- * box is 24px (40px under a thumb, where the bar is 48px tall) with the dot centred in it. The
- * negative trailing margin takes back the box's own padding, so the dot sits at the title
- * column's own gap (the bar's 4px plus the column's 7px padding) rather than 12px further in.
+ * The button is wider and taller than the dot it draws. The title's height is 12px, and a 12px
+ * target in a row whose chips are already 19-24px is the click that lands on the neighbour, so
+ * the hit box is 24px (40px under a thumb, where the bar is 48px tall) with the dot centred in it.
+ *
+ * That box is centred on the **title's line**, which is the whole point of the placement, and it
+ * is centred there without growing the line: the negative vertical margins take the box's own
+ * padding out of the row's cross size, so the dot rides the name's text and the project row under
+ * it keeps the room the 38px band gives it. A 24px box with no negative margin is 5px taller than
+ * the name's line box, and those 5px are what pushed the project row into the bar's lower border.
+ * Horizontally the row's own 4px gap spaces the dot from the name.
  */
 .app-topbar-supervisor {
   display: inline-flex;
@@ -4847,7 +4870,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   justify-content: center;
   width: 24px;
   height: 24px;
-  margin: 0 -6px 0 0;
+  margin: -2.5px 0;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -4901,6 +4924,9 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   .app-topbar-supervisor {
     width: 40px;
     height: 40px;
+    /* The thumb's box is 40px in a title line of 14px: the negative margins keep it on the
+       name's line and out of the row's cross size, so the phone's header stays two lines. */
+    margin: -13px 0;
   }
 }
 

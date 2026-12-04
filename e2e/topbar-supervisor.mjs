@@ -8,7 +8,8 @@ import { chromium, webkit } from "playwright";
  * The conversation header's supervisor dot, measured in a browser.
  *
  * The user asked for three specific things, and all three are CSS facts a layout has to agree
- * with: the dot goes **before** the session title; its colour is the file header's **live-sync**
+ * with: the dot goes **before** the session title and on the **title's own row** — centred on the
+ * name's text, never on the header band's centre; its colour is the file header's **live-sync**
  * dot's; and its box is the **session title's height** — not the live dot's own 6px, and not a
  * size of its own. A sheet can declare `width: 1em` and still paint a different circle if the
  * font-size it inherits is not the title's, so this measures the boxes, the colours and the
@@ -55,7 +56,7 @@ function serve(styles) {
 
 const MEASURE = () => {
   const button = document.querySelector(".app-topbar-supervisor");
-  const title = document.querySelector(".app-topbar-title > span");
+  const title = document.querySelector(".app-topbar-title-line > span");
   const live = document.querySelector('[data-role="live-reference"]');
   const dot = getComputedStyle(button, "::before");
   const buttonBox = button.getBoundingClientRect();
@@ -111,8 +112,10 @@ assert.ok(Math.abs(on.dotWidth - on.titleFontSize) < 0.5,
 assert.equal(on.dotBackground, on.liveBackground, "the dot wears the file header's live-sync colour");
 assert.equal(on.dotBackground, toRgb(on.success), "which is the --success token, in both dots, by construction");
 assert.ok(on.buttonRight <= on.titleLeft, `the dot sits before the title (${on.buttonRight} ≤ ${on.titleLeft})`);
-assert.ok(Math.abs(on.buttonCenterY - on.barCenterY) <= 1.5,
-  `the dot rides the header band's centre, as every control in it does (${on.buttonCenterY} against ${on.barCenterY})`);
+assert.ok(Math.abs(on.buttonCenterY - on.titleCenterY) <= 1.5,
+  `the dot rides the **session title's own line** (${on.buttonCenterY} against the title's ${on.titleCenterY})`);
+assert.ok(Math.abs(on.buttonCenterY - on.barCenterY) > 3,
+  `and not the header band's centre, where the chips under the name live (${on.buttonCenterY} against ${on.barCenterY})`);
 assert.ok(on.buttonWidth >= 24 && on.buttonHeight >= 24, `a 12px dot needs a real hit box (${on.buttonWidth}×${on.buttonHeight})`);
 assert.ok(on.liveWidth < on.dotWidth, `the dot is the title's height, not the live dot's 6px (${on.dotWidth} > ${on.liveWidth})`);
 
@@ -140,6 +143,8 @@ await phone.waitForSelector(".app-topbar-supervisor");
 const thumb = await phone.evaluate(MEASURE);
 assert.ok(thumb.buttonWidth >= 40 && thumb.buttonHeight >= 40,
   `a finger's tier grows the target, not the ink (${thumb.buttonWidth}×${thumb.buttonHeight})`);
+assert.ok(Math.abs(thumb.buttonCenterY - thumb.titleCenterY) <= 1.5,
+  `the dot stays on the name's line under a thumb (${thumb.buttonCenterY} against ${thumb.titleCenterY})`);
 assert.ok(Math.abs(thumb.dotWidth - thumb.titleFontSize) < 0.5, `the dot follows the title at the phone's tier too (${thumb.dotWidth}px / ${thumb.titleFontSize}px)`);
 assert.ok(thumb.buttonRight <= thumb.titleLeft, "and it stays before the title on a phone");
 await phone.screenshot({ path: `${out}/phone.png`, clip: { x: 0, y: 0, width: 390, height: 96 } });
@@ -155,6 +160,8 @@ assert.ok(Math.abs(safariMeasure.dotWidth - safariMeasure.titleFontSize) < 0.5,
   `WebKit lays the dot at the title's height (${safariMeasure.dotWidth}px / ${safariMeasure.titleFontSize}px)`);
 assert.equal(safariMeasure.dotBackground, safariMeasure.liveBackground, "WebKit paints it in the live-sync ink");
 assert.ok(safariMeasure.buttonRight <= safariMeasure.titleLeft, "and before the title");
+assert.ok(Math.abs(safariMeasure.buttonCenterY - safariMeasure.titleCenterY) <= 1.5,
+  `WebKit puts the dot on the title's line (${safariMeasure.buttonCenterY} against ${safariMeasure.titleCenterY})`);
 await webkitPage.screenshot({ path: `${out}/webkit.png`, clip: { x: 0, y: 0, width: 720, height: 96 } });
 await safari.close();
 

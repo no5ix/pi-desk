@@ -97,7 +97,7 @@ const MEASURE = () => {
     onOneLine: Math.abs((project.top + project.bottom) / 2 - (clock.top + clock.bottom) / 2) < 4
       && Math.abs((clock.top + clock.bottom) / 2 - (counts.top + counts.bottom) / 2) < 4,
     title: rect(".app-topbar-title"),
-    titleText: label(".app-topbar-title > span"),
+    titleText: label(".app-topbar-title-line > span"),
     actions: rect(".app-topbar-actions"),
     countsRight: counts.right,
     countsLeft: counts.left,
@@ -106,8 +106,8 @@ const MEASURE = () => {
     gapTextClock: Math.round(clock.left - branchWords.right),
     gapClockCounts: Math.round(counts.left - clock.right),
     branchCut: branchText.scrollWidth - branchText.clientWidth,
-    titleCut: document.querySelector(".app-topbar-title > span").scrollWidth
-      - document.querySelector(".app-topbar-title > span").clientWidth,
+    titleCut: document.querySelector(".app-topbar-title-line > span").scrollWidth
+      - document.querySelector(".app-topbar-title-line > span").clientWidth,
     tip: tip ? {
       label: tip.querySelector(".app-topbar-tip-label").textContent,
       // One value row: the branch tip names the branch, and the project tip its path.

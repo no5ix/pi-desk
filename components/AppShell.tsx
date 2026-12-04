@@ -4798,21 +4798,24 @@ export function AppShell() {
               </svg>
             </button>
           )}
-          {/* The conversation's supervisor, in front of its name: one dot that says whether the
-              app is watching this conversation for the reader — a finished run's notice on the
-              phone, over ntfy, in Notification Center. It leads the title column because it is
-              the title's own state, and its box is the title's own height so it reads as part of
-              the name and not as one of the chips in the row under it. */}
-          {showChat && !pageOpen && selectedSession !== null && (
-            <TopbarSupervisorSwitch sessionId={selectedSession.id} />
-          )}
           {/* The title's text belongs to the title alone. The row beneath it is a stack of
               controls (project, branch, runs, tasks, clock, context), each with its own tip, and
               a nameless conversation's title is its whole first prompt — a native tooltip put on
               the block leaked that multi-paragraph prompt over every chip it contains. `title` (and
               the ellipsis it explains) is a property of the title text, so it lives on the span. */}
           <div className="app-topbar-title">
-            <span title={topBarTitle}>{topBarTitle}</span>
+            {/* The conversation's supervisor, in front of its name: one dot that says whether the
+                app is watching this conversation for the reader — a finished run's notice on the
+                phone, over ntfy, in Notification Center. It is the title's own state, so it lives
+                on the title's own row: the dot shares the session name's line and rides the name's
+                text, never the bar's vertical centre, where it read as a control of the band. The
+                row exists so the dot has a line to share — the title's height, not the band's. */}
+            <span className="app-topbar-title-line">
+              {showChat && !pageOpen && selectedSession !== null && (
+                <TopbarSupervisorSwitch sessionId={selectedSession.id} />
+              )}
+              <span title={topBarTitle}>{topBarTitle}</span>
+            </span>
             {topBarSubtitle && (
               <span className="app-topbar-subtitle-row">
                 {topBarProjectIcon ? (

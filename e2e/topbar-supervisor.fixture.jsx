@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
  * The conversation header's supervisor dot, laid out by the app's own sheet.
  *
  * The DOM mirrors `components/TopbarSupervisorSwitch.tsx` and the title block
- * `components/AppShell.tsx` renders — the dot first, then the title column — and the live-sync
+ * `components/AppShell.tsx` renders — the dot first on the title's **own row** (`.app-topbar-title-line`),
+ * then the title's text, then the project row — and the live-sync
  * dot `components/FileViewer.tsx` paints, inline styles and all, because that dot's colour is
  * what the user named: "the same as the live sync dot on the file header". The reference dot is
  * rendered from the same markup, so the comparison is between two elements on one page, not
@@ -27,16 +28,18 @@ function App() {
         data-compact={compact ? "true" : undefined}
         style={{ display: "flex", alignItems: "center", padding: "0 9px", gap: 4 }}
       >
-        <button
-          type="button"
-          className="app-topbar-supervisor"
-          data-pending={pending ? "true" : undefined}
-          aria-pressed={!off}
-          aria-label="Supervisor"
-          title={off ? "Supervisor off" : "Supervisor on"}
-        />
         <div className="app-topbar-title">
-          <span title="Fix the parser">Fix the parser</span>
+          <span className="app-topbar-title-line">
+            <button
+              type="button"
+              className="app-topbar-supervisor"
+              data-pending={pending ? "true" : undefined}
+              aria-pressed={!off}
+              aria-label="Supervisor"
+              title={off ? "Supervisor off" : "Supervisor on"}
+            />
+            <span title="Fix the parser">Fix the parser</span>
+          </span>
           <span className="app-topbar-subtitle-row">
             <small className="app-topbar-project"><span>pi-desk</span></small>
             <small className="app-topbar-branch"><span>feat/supervisor-dot</span></small>

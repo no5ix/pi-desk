@@ -7,12 +7,17 @@ import { useI18n } from "@/hooks/useI18n";
  *
  * It is a dot, not a labelled chip, because the header's band is 38px and the title is the
  * row's only label: a word here would be the second label in a band that has room for one.
+ * It sits on the **title's own row** — `components/AppShell.tsx` renders it inside
+ * `.app-topbar-title-line`, ahead of the title's text — so the dot rides the session name's line
+ * and is centred on its text. The band's vertical centre is the row of chips under the name; a
+ * control that belongs to the name is never centred in that band.
  * The dot's ink is the file header's live-sync ink (`--success`) with the same halo, so the
  * app already has one colour for "this is live and watched", and its box is the session
  * title's own height (`--fs-small`, the token the title's font-size uses) — the dot is sized
  * by the label it stands in front of, so it reads as part of the title and not as a chip of
- * the row below. The **button** is wider than the dot (`.app-topbar-supervisor`): a 12px dot
- * is not a target a thumb can hit, so the hit box is 24px and 40px under a thumb.
+ * the row below. The **button** is wider and taller than the dot (`.app-topbar-supervisor`): a 12px
+ * dot is not a target a thumb can hit, so the hit box is 24px and 40px under a thumb, and its
+ * negative vertical margins keep that box from growing the title's line.
  *
  * On is the default, and it is the **absence of a record**: a conversation nobody has
  * switched off is supervised. Off means the app stops supervising this conversation on the

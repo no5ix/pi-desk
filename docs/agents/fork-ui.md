@@ -828,9 +828,17 @@ title). Hovering a chip says about that chip; only the title text says the title
 ### The supervisor dot in front of the title
 
 The header's first control is the conversation's **supervisor switch**: a dot button in front of the
-session title, for a conversation and nothing else (a page — Settings, Artifacts, Scheduled — has no
-conversation to supervise). `components/TopbarSupervisorSwitch.tsx` draws it,
-`hooks/useConversationSupervisor.ts` is its state.
+session title, **on the title's own row** (`components/AppShell.tsx` renders it inside
+`.app-topbar-title-line`, ahead of the title's text), for a conversation and nothing else (a page —
+Settings, Artifacts, Scheduled — has no conversation to supervise).
+`components/TopbarSupervisorSwitch.tsx` draws it, `hooks/useConversationSupervisor.ts` is its state.
+
+It rides the **name's line**, centred on the title's text, and never the band's vertical centre: the
+bar is `align-items: center` and its centre belongs to the row of chips under the name (project,
+branch, runs, clock, context), so a dot centred there read as a control of the band, not as the
+session name's state. The 24px hit box is kept centred on the title's line by **negative vertical
+margins** (`margin: -2.5px 0`, `-13px 0` under a thumb): the box's own padding leaves the row's cross
+size, so the target never grows the name's line and the 38px band never loses its project row.
 
 It is a **dot**, not a labelled chip: the band is `--app-topbar-h` (38px) and the session title is
 that band's only label, so a second word here is what pushed the header's actions off the end of the
@@ -878,10 +886,12 @@ announcer's quiet window in the same shape (`docs/agents/background-tasks.md` it
 "is this the end of what the user asked for?". Pinned by the coordinator cases in
 `lib/agent-supervisor.test.mjs`.
 
-Pinned by `components/AppShell.supervisor.test.mjs` (position before the title, the dot button's
+Pinned by `components/AppShell.supervisor.test.mjs` (position on the title's own row and before its
+text, never a child of the bar's row, the dot button's
 attributes, the ink and size tokens, the state's path to the announcer) and measured in Chromium and
 WebKit by `e2e/topbar-supervisor.mjs`: the dot's box equals the title's font-size, its computed
-colour equals the file header's live dot, it sits before the title and rides the band's centre, and
+colour equals the file header's live dot, it sits before the title and rides the **title's** line and
+not the band's centre, and
 the target is 24px/40px at the two tiers — with a demoted pass (a 6px dot in a literal green) that
 must break, so the measurement cannot pass by being blind.
 

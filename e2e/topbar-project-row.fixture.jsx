@@ -17,6 +17,9 @@ import { TopbarSubagents } from "@/components/TopbarSubagents";
  * the app's real CSS and the real branch chip; e2e/topbar-project-row.mjs measures
  * the labels, the distance between them and the tip at desktop, narrow and phone
  * widths, and puts the old rules back to prove the measurement sees the bug.
+ *
+ * The title block mirrors `components/AppShell.tsx`: the supervisor dot leads the session name's
+ * **own row** (`.app-topbar-title-line`), and the project row is the column's second line.
  */
 function TopbarRow() {
   const { t } = useI18n();
@@ -53,7 +56,10 @@ function TopbarRow() {
           </svg>
         </button>
         <div className="app-topbar-title" title="Fix Remote Text Overlap in Composer Branch Menu">
-          <span>Fix Remote Text Overlap in Composer Branch Menu</span>
+          <span className="app-topbar-title-line">
+            <button type="button" className="app-topbar-supervisor" aria-pressed="true" aria-label="Supervisor" />
+            <span>Fix Remote Text Overlap in Composer Branch Menu</span>
+          </span>
           <span className="app-topbar-subtitle-row">
             <TopbarProjectChip name="pi-desk" path={projectRoot} />
             <TopbarBranchChip
