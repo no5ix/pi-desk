@@ -726,11 +726,19 @@
   font-family: var(--font-mono);
   font-size: var(--fs-small);
 }
+/* Focus adds no ink at all. The box is `No border and no ring` by rule (above), and the
+   caret is the whole focus cue: the ring this rule used to draw was a bright outline that
+   read as a form field inside a flat panel, the thing the box's design refuses. The global
+   `input:focus-visible { outline: none !important }` keeps the platform ring off, and the
+   input's own `outline: none` covers the click focus. */
 .sidebar-project-context-menu-filter:focus-within {
-  /* The caret's ring, on the box and not on the bare input: the field is the glyph
-     and the text together, and the ring is the only ink the box ever adds. */
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: none;
+}
+.sidebar-project-context-menu-filter-input:focus,
+.sidebar-project-context-menu-filter-input:focus-visible {
+  outline: none;
+  border: 0;
+  box-shadow: none;
 }
 .sidebar-project-context-menu-filter-input::placeholder {
   color: var(--text-dim);
