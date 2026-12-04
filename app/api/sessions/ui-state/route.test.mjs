@@ -212,3 +212,19 @@ test("a lock held elsewhere answers 409 locked", async () => {
     await rm(`${statePath}.lock`, { recursive: true, force: true });
   }
 });
+
+// The conversation header's supervisor dot: the switch is the server's state, because what it
+// controls is the server's announcement of a finished run, and `on` is the absence of a record.
+
+test("set-supervisor writes the conversation's switch and answers with the state after it", async () => {
+  resetSessionUiStateCacheForTests();
+  const off = await okState(await post({ action: "set-supervisor", ids: ["sess-1"], supervisor: false }));
+  assert.deepEqual(off.sessions["sess-1"], { supervisor: false });
+
+  const on = await okState(await post({ action: "set-supervisor", ids: ["sess-1"], supervisor: true }));
+  assert.equal("sess-1" in on.sessions, false, "switching back on removes the record: on is the default");
+
+  const refused = await post({ action: "set-supervisor", ids: ["sess-1"], supervisor: "off" });
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json()).reason, "invalid-request");
+});

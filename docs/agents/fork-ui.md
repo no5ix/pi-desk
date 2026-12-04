@@ -825,6 +825,43 @@ clock carry the app's `components/TopbarTip.tsx`; the counts and the task chip c
 title). Hovering a chip says about that chip; only the title text says the title. Pinned by
 `components/AppShell.topbar-branch.test.mjs`.
 
+### The supervisor dot in front of the title
+
+The header's first control is the conversation's **supervisor switch**: a dot button in front of the
+session title, for a conversation and nothing else (a page — Settings, Artifacts, Scheduled — has no
+conversation to supervise). `components/TopbarSupervisorSwitch.tsx` draws it,
+`hooks/useConversationSupervisor.ts` is its state.
+
+It is a **dot**, not a labelled chip: the band is `--app-topbar-h` (38px) and the session title is
+that band's only label, so a second word here is what pushed the header's actions off the end of the
+row before. Its ink is the **file header's live-sync dot's** — `--success` with the same halo —
+because the app has one colour for "this is live, and watched", and the two dots answering the same
+token is what keeps them the same colour in both themes. Its box is the **session title's height**:
+the button takes the title's own `font-size` (`--fs-small`) and the dot is `1em` of it, so the dot is
+sized by the label it leads and moves with it, and it is deliberately larger than the live dot's 6px
+— the switch belongs to the title, not to the file header. The **hit box** is the button's own 24px,
+and 40px under a thumb: a 12px dot is not a target in a row whose chips are already 19–24px, and the
+row's tier grows the target, never the ink.
+
+**On is the default, and on is the absence of a record.** The state is the **server's**
+(`set-supervisor` in `pi-web-session-state.json`, the file the sidebar's pins live in) because what
+the switch controls is the server's announcement of a finished run: off means no push, no ntfy and no
+Notification Center row for that conversation, and no "waiting for you" push for a dialog it is
+parked on (`lib/task-completion-server.ts`, `skipped: "supervisor-off"`; the whole rule is
+`docs/agents/background-tasks.md` item 6). The chat itself is untouched — prompts, runs, tools, the
+task card, the running marks. Until the server has answered, the dot wears `--border`
+(`data-pending`), so a conversation the reader silenced never flashes green on a reload; the dot is
+`aria-pressed`, and the accessible name says only `Supervisor` because the pressed state says the
+rest. News of a switch flipped in another window arrives on the browser's one shared app-events
+stream (the `running` topic's revision), never a stream of this dot's own.
+
+Pinned by `components/AppShell.supervisor.test.mjs` (position before the title, the dot button's
+attributes, the ink and size tokens, the state's path to the announcer) and measured in Chromium and
+WebKit by `e2e/topbar-supervisor.mjs`: the dot's box equals the title's font-size, its computed
+colour equals the file header's live dot, it sits before the title and rides the band's centre, and
+the target is 24px/40px at the two tiers — with a demoted pass (a 6px dot in a literal green) that
+must break, so the measurement cannot pass by being blind.
+
 The header is **one band with the right panel's tab strip**. `--app-topbar-h` (declared
 next to `--panel-header-h`) carries the strip's **38px**, and the bar takes the token: the
 two rows meet at the window's top and are read against each other, and the bar's 48px

@@ -1,0 +1,46 @@
+"use client";
+import { useConversationSupervisor } from "@/hooks/useConversationSupervisor";
+import { useI18n } from "@/hooks/useI18n";
+
+/**
+ * The conversation header's **supervisor switch**: the dot in front of the session title.
+ *
+ * It is a dot, not a labelled chip, because the header's band is 38px and the title is the
+ * row's only label: a word here would be the second label in a band that has room for one.
+ * The dot's ink is the file header's live-sync ink (`--success`) with the same halo, so the
+ * app already has one colour for "this is live and watched", and its box is the session
+ * title's own height (`--fs-small`, the token the title's font-size uses) — the dot is sized
+ * by the label it stands in front of, so it reads as part of the title and not as a chip of
+ * the row below. The **button** is wider than the dot (`.app-topbar-supervisor`): a 12px dot
+ * is not a target a thumb can hit, so the hit box is 24px and 40px under a thumb.
+ *
+ * On is the default, and it is the **absence of a record**: a conversation nobody has
+ * switched off is supervised. Off means the app stops supervising this conversation on the
+ * user's behalf — its finished runs announce nothing on the phone, over ntfy, or in
+ * Notification Center, and a dialog it is parked on pushes no "waiting for you"
+ * (`lib/task-completion-server.ts`). The chat itself is untouched: prompts, runs, tools and
+ * the task card all keep working, because the switch is about being told, not about working.
+ *
+ * The state is the server's and per conversation, so it survives a reload and reaches every
+ * device attached to this app. `hooks/useConversationSupervisor.ts` is that state.
+ */
+export function TopbarSupervisorSwitch({ sessionId }: { sessionId: string }) {
+  const { t } = useI18n();
+  const { enabled, synced, toggle } = useConversationSupervisor(sessionId);
+  // Until the server's state is read, an absent record is not an answer: a conversation the
+  // reader silenced would flash green on every reload. A pending dot wears the neutral ink.
+  const on = enabled && synced;
+  return (
+    <button
+      type="button"
+      className="app-topbar-supervisor"
+      data-pending={synced ? undefined : "true"}
+      aria-pressed={on}
+      aria-label={t("topbar.supervisor")}
+      title={t(on ? "topbar.supervisorOn" : "topbar.supervisorOff")}
+      onClick={() => {
+        void toggle();
+      }}
+    />
+  );
+}

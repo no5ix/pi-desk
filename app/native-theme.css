@@ -4826,6 +4826,84 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   }
 }
 
+/* The conversation's **supervisor switch**: the dot in front of the session title, drawn by
+ * `components/TopbarSupervisorSwitch.tsx`.
+ *
+ * Its ink is the file header's live-sync dot's — `--success` with the same halo, because the
+ * app has one colour for "this is live, and watched" — and its box is the **session title's
+ * own height**: `--fs-small`, the very token the title's `font-size` is declared with, so the
+ * dot is sized by the label it leads and moves with it, never with a size of its own.
+ *
+ * The button is wider than the dot it draws. The title's height is 12px, and a 12px target in
+ * a row whose chips are already 19-24px is the click that lands on the neighbour, so the hit
+ * box is 24px (40px under a thumb, where the bar is 48px tall) with the dot centred in it. The
+ * negative trailing margin takes back the box's own padding, so the dot sits at the title
+ * column's own gap (the bar's 4px plus the column's 7px padding) rather than 12px further in.
+ */
+.app-topbar-supervisor {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 -6px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  /* The dot is **one em of the session title's text**: the button takes the title's own
+     `font-size` token, so the dot's box is the title's height and moves with it, and nothing
+     in the dot's rule carries a pixel size of its own. */
+  font-size: var(--fs-small);
+  background: none;
+  outline: none;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native);
+}
+
+.app-topbar-supervisor::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: background var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
+}
+
+/* On: the live-sync ink and the live-sync halo (`components/FileViewer.tsx`'s leading dot
+   paints `--success` with `0 0 4px --success`). Off keeps the dot's neutral ink, so the switch
+   reads as a state and not as a light that is always on. */
+.app-topbar-supervisor[aria-pressed="true"]::before {
+  background: var(--success);
+  box-shadow: 0 0 4px var(--success);
+}
+
+/* The conversation's state has not been read yet, so "no record" is not yet an answer: the dot
+   says it is reading, so a conversation the reader silenced never flashes green on reload. */
+.app-topbar-supervisor[data-pending="true"]::before {
+  background: var(--border);
+  box-shadow: none;
+}
+
+.app-topbar-supervisor:hover,
+.app-topbar-supervisor:focus-visible {
+  /* The row's own wash: every tappable chip in this band lights the plate it stands on. */
+  background: var(--bg-hover);
+}
+
+.app-topbar-supervisor:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+@media (pointer: coarse) {
+  .app-topbar-supervisor {
+    width: 40px;
+    height: 40px;
+  }
+}
+
 .app-topbar-tip {
   position: fixed;
   z-index: var(--z-popover);
@@ -20801,6 +20879,32 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   width: 100%;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* The editor's own failure row. Monaco builds every editor contribution inside
+   `editor.create()`, so a contribution whose service is missing throws out of the
+   create call and the Monaco div stays empty: an empty box is not news the reader
+   can act on. The row rides at the host's bottom edge, carries the sentence in the
+   panel's ink, and — for the one case a reader can fix — the button that reloads the
+   page, because a page whose modules no longer match the dev server's rebuilds them
+   on a reload and on nothing else (`lib/editor/start-failure.ts`). */
+.code-editor-failed {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  box-shadow: var(--shadow-control);
 }
 
 /* The Edit panel's selection is the app's tint in both themes, whatever the theme sheet

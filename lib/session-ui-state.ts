@@ -18,7 +18,11 @@ import { errorMessage } from "./errors.ts";
 
 // The sidebar's pins, archive, project order and project names
 // (`lib/session-ui-state-shared.ts` has the rules) in `pi-web-session-state.json`
-// beside pi's own files. It holds what the user chose, so unlike the session
+// beside pi's own files, and the conversation header's **supervisor switch**
+// (`set-supervisor`: one dot in front of the session title, on by default). It is
+// the server's file for that switch because the switch acts on the server: the
+// announcement of a finished run is made here, so a phone that mutes a conversation
+// mutes the desktop's notifications too. It holds what the user chose, so unlike the session
 // index it is never rebuilt: writes are serialized in-process, locked against
 // other processes, replaced atomically, and a file that cannot be parsed is
 // set aside, never overwritten.

@@ -6,6 +6,8 @@ import { publishNtfyMessage, type NtfyPublishResult } from "./ntfy-publish";
 import { resolveSessionPath } from "./session-reader";
 import { readLastRunTimes } from "./session-last-run";
 import { readPromptTitle } from "./session-prompt-title";
+import { readSessionUiState } from "./session-ui-state";
+import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import {
   completionAnnouncement,
   notifySessionEvent,
@@ -112,6 +114,8 @@ export type AnnounceSkip =
   | "background-tasks"
   /** The run is the turn a finished task woke, and nothing of the user's is waiting on it. */
   | "machine-woken"
+  /** The conversation's own supervisor switch (its header dot) is switched off. */
+  | "supervisor-off"
   | "unnamed"
   | "no-span";
 
@@ -165,6 +169,13 @@ export interface CompletionAnnounceEnv {
    * conversation asked for, always; the extension's own frames are the evidence.
    */
   runWokeByBackgroundTask: (sessionId: string, requestedAt: number) => boolean;
+  /**
+   * Whether this conversation's own supervisor switch is on. The conversation header's dot
+   * is the switch and the server keeps its state (`lib/session-ui-state.ts`); off means the
+   * app supervises nothing on this conversation's behalf, so no channel is asked about a
+   * finished run and no "waiting for you" push goes out. On is the absence of a record.
+   */
+  supervisorEnabled: (sessionId: string) => boolean;
 }
 
 /** At most one "waiting for you" push per session in this window. */
@@ -353,6 +364,15 @@ const ENV_DEFAULTS: CompletionAnnounceEnv = {
   backgroundTasksRunning: (sessionId) => backgroundTasksRunningCount(sessionId),
   backgroundTasksObserved: (sessionId) => backgroundTasksObservedIn(sessionId),
   runWokeByBackgroundTask: (sessionId, requestedAt) => runWokeByBackgroundTask(sessionId, requestedAt),
+  supervisorEnabled: (sessionId) => {
+    try {
+      return conversationSupervisorEnabled(readSessionUiState(), sessionId);
+    } catch {
+      // A state file that cannot be read is no reason to silence a finished run: on is the
+      // default, and the announcement path swallows nothing that reaches the chat.
+      return true;
+    }
+  },
 };
 
 /**
@@ -462,6 +482,14 @@ async function announceFinishedRun(
   const { sessionId, sessionName } = request;
   const sent = { push: false, ntfy: false, local: false };
   const now = env.now();
+
+  // The conversation's own supervisor switch, its header dot, is the first gate on every
+  // channel: a reader who switched it off asked for this conversation to be quiet, and a
+  // run of it announces nothing on the phone, over ntfy, or in Notification Center. The
+  // ledger is not touched, so switching it back on does not swallow the next finished run.
+  if (!env.supervisorEnabled(sessionId)) {
+    return { skipped: "supervisor-off", key: `${sessionId}|supervisor-off`, sent };
+  }
 
   // A run this process has no numbers for asks the session's own file, so the phone and
   // the Mac read "the task lasted 0h18m13s …" instead of the short sentence. Best effort:
@@ -754,6 +782,12 @@ export async function announceAttention(
   const { sessionId, sessionName, prompt, requestId } = request;
   const sent = { push: false, ntfy: false, local: false };
   const now = env.now();
+  // The same switch as a finished run's: a conversation whose supervisor is off is not
+  // watched, so a dialog it is parked on pushes nothing. Nothing is booked, so the next
+  // conversation switched on is not behind a cooldown it never heard about.
+  if (!env.supervisorEnabled(sessionId)) {
+    return { skipped: "supervisor-off", key: `${sessionId}|supervisor-off`, sent };
+  }
   const book = ledger();
   const key = requestId ? `attention|${sessionId}|${requestId}` : `attention|${sessionId}|bucket:${Math.floor(now / 30_000)}`;
   if (!claim(book, key, now)) return { skipped: "announced", key, sent };

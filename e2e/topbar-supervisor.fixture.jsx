@@ -1,0 +1,68 @@
+import { createRoot } from "react-dom/client";
+
+/**
+ * The conversation header's supervisor dot, laid out by the app's own sheet.
+ *
+ * The DOM mirrors `components/TopbarSupervisorSwitch.tsx` and the title block
+ * `components/AppShell.tsx` renders — the dot first, then the title column — and the live-sync
+ * dot `components/FileViewer.tsx` paints, inline styles and all, because that dot's colour is
+ * what the user named: "the same as the live sync dot on the file header". The reference dot is
+ * rendered from the same markup, so the comparison is between two elements on one page, not
+ * between a measurement and a remembered hex.
+ *
+ * `?off=1` renders the switch's off state, `?pending=1` the state before the server has answered.
+ */
+function readFlag(name) {
+  return new URLSearchParams(window.location.search).has(name);
+}
+
+function App() {
+  const off = readFlag("off");
+  const pending = readFlag("pending");
+  const compact = readFlag("compact");
+  return (
+    <>
+      <div
+        className="app-topbar"
+        data-compact={compact ? "true" : undefined}
+        style={{ display: "flex", alignItems: "center", padding: "0 9px", gap: 4 }}
+      >
+        <button
+          type="button"
+          className="app-topbar-supervisor"
+          data-pending={pending ? "true" : undefined}
+          aria-pressed={!off}
+          aria-label="Supervisor"
+          title={off ? "Supervisor off" : "Supervisor on"}
+        />
+        <div className="app-topbar-title">
+          <span title="Fix the parser">Fix the parser</span>
+          <span className="app-topbar-subtitle-row">
+            <small className="app-topbar-project"><span>pi-desk</span></small>
+            <small className="app-topbar-branch"><span>feat/supervisor-dot</span></small>
+          </span>
+        </div>
+        <div className="app-topbar-actions" style={{ marginLeft: "auto" }}>
+          <button type="button" className="native-icon-button" style={{ width: 28, height: 28 }} aria-label="Actions" />
+        </div>
+      </div>
+
+      {/* The file header's leading live-sync dot, exactly as the component paints it. */}
+      <div className="file-viewer-toolbar" style={{ display: "flex", alignItems: "center" }}>
+        <span
+          className="file-viewer-live-indicator"
+          data-role="live-reference"
+          style={{ background: "var(--success)", boxShadow: "0 0 4px var(--success)" }}
+        />
+        <span className="file-viewer-path">native-theme.css</span>
+      </div>
+
+      {/* Two probes for the tokens the sheet paints with: a computed colour is compared with a
+          computed colour, so the measurement never parses a token by hand. */}
+      <span data-role="token-border" style={{ position: "absolute", width: 1, height: 1, opacity: 0, background: "var(--border)" }} />
+      <span data-role="token-text-dim" style={{ position: "absolute", width: 1, height: 1, opacity: 0, background: "var(--text-dim)" }} />
+    </>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<App />);

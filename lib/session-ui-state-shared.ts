@@ -1,6 +1,9 @@
 // The sidebar's own UI state for sessions and projects: which session families
 // are pinned or archived, which projects are pinned, the order of the project
-// groups and the names the user gave projects. It is pi-web's state,
+// groups and the names the user gave projects, and the conversation header's
+// **supervisor switch** (`supervisor`, one dot in front of the session title; on
+// is the absence of a record, and `lib/task-completion-server.ts` is where the
+// answer stops the app's notices for that conversation). It is pi-web's state,
 // never written into a session's `.jsonl`, so the pi CLI does not see it. The
 // server keeps it in `pi-web-session-state.json` in the agent dir
 // (`lib/session-ui-state.ts`); this module holds the types and the pure rules
@@ -29,8 +32,15 @@ export const MAX_PROJECT_NAMES = 1000;
 /** Most UTF-8 bytes `projectNames` takes as JSON: its keys are projectKeys, as long as the order's. */
 export const PROJECT_NAMES_MAX_BYTES = 256 * 1024;
 
-/** Epoch ms, keyed by the FAMILY ROOT session id. */
-export interface SessionUiFamilyState { pinnedAt?: number; archivedAt?: number }
+/**
+ * Epoch ms, keyed by the FAMILY ROOT session id.
+ *
+ * `supervisor` is the conversation header's supervisor dot. **On is the absence of a
+ * record**: a family the app has never been asked about is supervised, and only an
+ * explicit `false` is stored, so the default costs nothing in the file and a file an
+ * older build wrote keeps working.
+ */
+export interface SessionUiFamilyState { pinnedAt?: number; archivedAt?: number; supervisor?: boolean }
 /** Keyed by projectKey (`workspaceKeyOf`). */
 export interface SessionUiProjectState { pinnedAt: number; root: string }
 export interface SessionUiState {
@@ -61,6 +71,8 @@ export interface SessionUiFlagsSnapshot { id: string; pinnedAt: number | null; a
 export type SessionUiStateRequest =
   | { action: "set"; ids: string[]; pinned: boolean }
   | { action: "set"; ids: string[]; archived: boolean }
+  /** The conversation header's supervisor dot: false mutes this conversation's notices. */
+  | { action: "set-supervisor"; ids: string[]; supervisor: boolean }
   /** Undo: writes back exact prior values (null = absent). */
   | { action: "restore"; entries: SessionUiFlagsSnapshot[] }
   | { action: "pin-project"; projectKey: string; root: string; pinned: boolean }
@@ -186,7 +198,11 @@ function normalizeFamily(value: unknown): SessionUiFamilyState | null {
   const family: SessionUiFamilyState = {};
   if (isTimestamp(value.pinnedAt)) family.pinnedAt = value.pinnedAt;
   if (isTimestamp(value.archivedAt)) family.archivedAt = value.archivedAt;
-  return family.pinnedAt === undefined && family.archivedAt === undefined ? null : family;
+  // Only the off state is a fact: on is what an absent record means.
+  if (value.supervisor === false) family.supervisor = false;
+  return family.pinnedAt === undefined && family.archivedAt === undefined && family.supervisor === undefined
+    ? null
+    : family;
 }
 
 function normalizeProject(value: unknown): SessionUiProjectState | null {
@@ -366,19 +382,29 @@ export function parseSessionUiStateRequest(body: unknown): ParseResult {
       }
       return { ok: true, request: { action: "rename-project", projectKey: body.projectKey, name } };
     }
+    case "set-supervisor": {
+      if (typeof body.supervisor !== "boolean") return { ok: false, error: "supervisor must be a boolean" };
+      const ids = parseIds(body.ids);
+      if (!ids.ok) return ids;
+      const supervisor = body.supervisor;
+      return { ok: true, request: { action: "set-supervisor", ids: ids.ids, supervisor } };
+    }
     default:
-      return { ok: false, error: "action must be \"set\", \"restore\", \"pin-project\", \"add-projects\", \"move-project\" or \"rename-project\"" };
+      return {
+        ok: false,
+        error: "action must be \"set\", \"set-supervisor\", \"restore\", \"pin-project\", \"add-projects\", \"move-project\" or \"rename-project\"",
+      };
   }
 }
 
 function sameFamily(a: SessionUiFamilyState | undefined, b: SessionUiFamilyState): boolean {
-  return a?.pinnedAt === b.pinnedAt && a?.archivedAt === b.archivedAt;
+  return a?.pinnedAt === b.pinnedAt && a?.archivedAt === b.archivedAt && a?.supervisor === b.supervisor;
 }
 
 /** Stores `next` for `id` (an empty entry is removed) and says whether that changed anything. */
 function writeFamily(sessions: Record<string, SessionUiFamilyState>, id: string, next: SessionUiFamilyState): boolean {
   const previous = hasOwn(sessions, id) ? sessions[id] : undefined;
-  const empty = next.pinnedAt === undefined && next.archivedAt === undefined;
+  const empty = next.pinnedAt === undefined && next.archivedAt === undefined && next.supervisor === undefined;
   if (empty) {
     if (!previous) return false;
     delete sessions[id];
@@ -568,10 +594,26 @@ export function applySessionUiStateRequest(
       break;
     case "restore":
       for (const entry of request.entries) {
+        // Undo writes back the pin/archive flags it snapshotted. The supervisor dot is not
+        // part of that snapshot, so the family's own supervisor state carries through: an
+        // undo of a pin never turns a muted conversation back on.
+        const existing = hasOwn(next.sessions, entry.id) ? next.sessions[entry.id] : undefined;
         const family: SessionUiFamilyState = {};
         if (entry.pinnedAt !== null) family.pinnedAt = entry.pinnedAt;
         if (entry.archivedAt !== null) family.archivedAt = entry.archivedAt;
+        if (existing?.supervisor === false) family.supervisor = false;
         if (writeFamily(next.sessions, entry.id, family)) changed = true;
+      }
+      break;
+    case "set-supervisor":
+      for (const id of request.ids) {
+        const previous = hasOwn(next.sessions, id) ? next.sessions[id] : undefined;
+        const family: SessionUiFamilyState = { ...previous };
+        // On is the absence of the key, so switching back on removes it instead of writing
+        // a `true` the reader would read as the default anyway.
+        if (request.supervisor) delete family.supervisor;
+        else family.supervisor = false;
+        if (writeFamily(next.sessions, id, family)) changed = true;
       }
       break;
     case "pin-project": {
@@ -628,6 +670,17 @@ export function chunkForSessionUiRequests<T>(items: readonly T[], size = MAX_SES
   const chunks: T[][] = [];
   for (let start = 0; start < items.length; start += step) chunks.push(items.slice(start, start + step));
   return chunks;
+}
+
+/**
+ * Whether the conversation's supervisor is on. **On is the absence of a record**, so a
+ * session nobody has switched off (and every session an older build wrote) is supervised;
+ * only an explicit `false` mutes it. The conversation header's dot is the switch, and
+ * `lib/task-completion-server.ts` is where the answer stops the app's notices.
+ */
+export function conversationSupervisorEnabled(state: SessionUiState, sessionId: string): boolean {
+  const entry = hasOwn(state.sessions, sessionId) ? state.sessions[sessionId] : undefined;
+  return entry?.supervisor !== false;
 }
 
 /** Snapshot of the current flags for undo; each id once, in the order given. */

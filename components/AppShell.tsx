@@ -61,6 +61,7 @@ import { keepDocumentTitle } from "@/lib/document-title";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog";
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { TopbarElapsed } from "./TopbarElapsed";
+import { TopbarSupervisorSwitch } from "./TopbarSupervisorSwitch";
 import { TopbarSubagents, countSubagents, countSideChats } from "./TopbarSubagents";
 import { TopbarBackgroundTasksButton } from "./TopbarBackgroundTasksButton";
 import { TopbarRuntimeStatus } from "./TopbarRuntimeStatus";
@@ -4796,6 +4797,14 @@ export function AppShell() {
                 <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" />
               </svg>
             </button>
+          )}
+          {/* The conversation's supervisor, in front of its name: one dot that says whether the
+              app is watching this conversation for the reader — a finished run's notice on the
+              phone, over ntfy, in Notification Center. It leads the title column because it is
+              the title's own state, and its box is the title's own height so it reads as part of
+              the name and not as one of the chips in the row under it. */}
+          {showChat && !pageOpen && selectedSession !== null && (
+            <TopbarSupervisorSwitch sessionId={selectedSession.id} />
           )}
           {/* The title's text belongs to the title alone. The row beneath it is a stack of
               controls (project, branch, runs, tasks, clock, context), each with its own tip, and

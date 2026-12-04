@@ -22,7 +22,9 @@ export const dynamic = "force-dynamic";
 // (lib/session-ui-state.ts). Ids and projectKeys are not checked against the
 // session list: an entry for a session that is gone is harmless, and deleting
 // a session removes its entry; a project no longer shown keeps its place in
-// the order and its name.
+// the order and its name. The same file carries the conversation header's supervisor switch
+// (`set-supervisor`), because what that switch stops is this process's own announcement of a
+// finished run: a phone has to be able to mute the desktop.
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
