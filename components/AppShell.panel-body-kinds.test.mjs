@@ -68,7 +68,9 @@ test("a terminal tab's column renders no viewer, and says so before the editor b
 test("an answer with no tab behind it changes nothing, in the tab-state module", () => {
   // One rule, in the module the shell delegates to, so a future caller cannot restore
   // the loop by writing `prev.map` inline.
-  assert.match(tabState, /export function setTabDraft\(tabs: Tab\[\], tabId: string, draft: string \| null\): Tab\[\] \{\s*const current = tabs\.find\(\(tab\) => tab\.id === tabId\);\s*if \(!current \|\| current\.draft === draft\) return tabs;/);
+  assert.match(tabState, /export function setTabDraft\(tabs: Tab\[\], tabId: string, draft: string \| null\): Tab\[\] \{\s*const current = tabs\.find\(\(tab\) => tab\.id === tabId\);\s*const dirty = draft !== null;\s*if \(!current \|\| \(current\.draft === draft && Boolean\(current\.dirty\) === dirty\)\) return tabs;/);
+  assert.match(tabState, /return tabs\.map\(\(tab\) => \(tab\.id === tabId \? \{ \.\.\.tab, draft, dirty \} : tab\)\);/,
+    "the buffer's report carries the flag: they are one fact, and a flag reported on its own was a flag a tab switch never received");
   assert.match(tabState, /export function setTabDirty\(tabs: Tab\[\], tabId: string, dirty: boolean\): Tab\[\] \{\s*const current = tabs\.find\(\(tab\) => tab\.id === tabId\);\s*if \(!current \|\| Boolean\(current\.dirty\) === dirty\) return tabs;/);
   for (const name of ["setTabDraft", "setTabDirty"]) {
     const start = tabState.indexOf(`export function ${name}`);

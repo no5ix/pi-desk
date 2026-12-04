@@ -124,6 +124,15 @@ test("a document that goes away writes what it is holding", () => {
   assert.match(viewer, /const shellBacked = Boolean\(shellWriterRef\.current\);/);
   assert.match(viewer, /flush: readEditorAutoSave\(\) \? \(!untitledRef\.current \|\| shellBacked\) : shellBacked,/,
     "auto save off closes the flush for a document that has a path, and keeps it for the shell-backed scratch buffer");
+  // The flush is only half of leaving. The shell's tab record — the unsaved dot, the
+  // close confirm, the dirty list Find and Replace refuses — is fed by an effect, and a
+  // component that is gone runs no effect, so a switch that wrote the file left the tab
+  // saying *unsaved* until the tab was opened again. The machine's own answer is said
+  // after `stop()` settles, when the flush has answered.
+  assert.match(viewer, /void autoSave\.stop\(\{[\s\S]*?\}\)\.finally\(\(\) => \{[\s\S]*?onDirtyChangeRef\.current\?\.\(autoSave\.isPending\(\)\);/,
+    "the closing report carries the machine's last word on the buffer, after the flush answers");
+  assert.match(viewer, /onDirtyChangeRef\.current\?\.\(autoSave\.isPending\(\)\);/,
+    "the word is the machine's own — the buffer against the revision the disk is known to hold — clean for a flush that wrote, dirty for a flush auto save refused");
   assert.match(viewer, /if \(untitledRef\.current && !shellWriterRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
     "a scratch buffer and a paused editor never save themselves — the two guards, read off the refs the machine lives past. A pathless document the shell can write where it lies (the browser's picked file and its live handle) is not in that class: it saves itself, and a gate that named only `untitled` left it silently unsaved");
 });

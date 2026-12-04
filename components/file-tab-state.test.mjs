@@ -158,6 +158,23 @@ test("the buffer and the flag travel to one tab, and only when they move", () =>
   assert.strictEqual(setTabDirty(dirtied, tabB.id, true), dirtied, "a flag the tab already carries is the same news");
   assert.strictEqual(setTabDirty(dirtied, tabA.id, false), dirtied, "a clean tab is not rewritten by a clean report");
 });
+
+// The tab switch. The panel renders one viewer at a time, so switching tabs unmounts
+// the editor; its auto-save writes the buffer to the disk and reports the empty buffer,
+// while the report that carries the dirty flag is an effect that a component that is
+// gone never runs. Reported apart, the tab kept its unsaved dot over a file the disk
+// already held — and the dot is what the close confirm reads and what the workspace's
+// Find and Replace refuses the file for. The buffer's report carries the flag.
+test("the buffer's answer retires the dot, because a tab switch answers only that one", () => {
+  const tabs = [tabA, tabB];
+  const typed = setTabDraft(tabs, tabB.id, "typed words");
+  assert.equal(typed[1].dirty, true, "a buffer the tab holds is an unsaved tab");
+
+  const flushed = setTabDraft(typed, tabB.id, null);
+  assert.equal(flushed[1].draft, null, "the disk has the words");
+  assert.equal(flushed[1].dirty, false, "so the tab no longer claims a byte the disk does not hold");
+  assert.strictEqual(setTabDraft(flushed, tabB.id, null), flushed, "the same answer twice changes nothing");
+});
 test("a reveal on a tab that is already open records the line and keeps the viewer mounted", () => {
   const [next] = openFileTab([tabA], { ...openA, revealLine: 40, revealToken: 1 });
   assert.equal(next.revealLine, 40);

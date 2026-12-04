@@ -104,6 +104,22 @@ above.
   `handleFileDirtyChange`, `handleFileViewerStateChange`), so the id is the address:
   two columns are two documents, and an answer addressed to an unknown tab is dropped,
   not appended to.
+- **The buffer and its dirty flag are one answer, and the machine has the last word.**
+  The tab's `dirty` is exactly `draft !== null` (the viewer derives its own flag that
+  way), so `setTabDraft` writes both; `setTabDirty` stays for the reports that name
+  dirtiness alone. Reported apart they desynced on the one transition that matters: a
+  tab switch **unmounts** the viewer, its auto-save flush writes the file, the settle
+  reports the empty buffer, and the report that carried the flag is an *effect*, which a
+  component that is gone never runs — so the tab went on wearing the unsaved dot over a
+  file the disk already held, and the dot is not decoration: closing the tab asked about
+  bytes the disk had, and the workspace's Find and Replace refused that file as dirty
+  (`getDirtyPaths`) for the rest of the session. The reader's words landed, and every
+  sign said they had not, until the tab was opened again. The closing report is the
+  machine's `isPending()` — the buffer against the revision the disk is known to hold —
+  said *after* `autoSave.stop({ flush })` settles, so it answers clean for a flush that
+  wrote and stays dirty for the flush auto save refuses, a scratch buffer with no writer,
+  and a write the server refused. Pinned by `components/file-tab-state.test.mjs` and
+  `components/FileViewer.auto-save.test.mjs`.
 - Closing a column asks the shell's close handlers first, so a dirty editor is
   confirmed and never thrown away.
 - Persistence is optional fields on `PersistedWorkspace` (`editorGroups`,

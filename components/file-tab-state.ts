@@ -146,15 +146,31 @@ export function saveFileViewerState(
  * shell's cwd — hands the shell a new state on every render, and the render re-fires
  * the answer. That is not a slow panel, it is React's "Maximum update depth exceeded"
  * at one cycle per frame, which is what a restored terminal tab used to open.
+ *
+ * The buffer's report carries the flag with it, because they are one fact: `dirty`
+ * means "this tab holds words the disk does not", which is exactly "this tab holds a
+ * buffer". Reported apart, they were two chances to lie. A tab switch unmounts the
+ * viewer, and the report that carries the flag is an effect, which a component that is
+ * gone never runs — so a switch that wrote the file to disk left the tab wearing the
+ * unsaved dot, the close confirm asking about bytes the disk already held, and the
+ * workspace's Find and Replace refusing that file as dirty, until the next mount said
+ * the truth. One reducer, one answer.
  */
 export function setTabDraft(tabs: Tab[], tabId: string, draft: string | null): Tab[] {
   const current = tabs.find((tab) => tab.id === tabId);
-  if (!current || current.draft === draft) return tabs;
-  return tabs.map((tab) => (tab.id === tabId ? { ...tab, draft } : tab));
+  const dirty = draft !== null;
+  if (!current || (current.draft === draft && Boolean(current.dirty) === dirty)) return tabs;
+  return tabs.map((tab) => (tab.id === tabId ? { ...tab, draft, dirty } : tab));
 }
 
 /** The dirty flag, kept on the tab so the tab bar says so and closing asks. A flag
- *  the tab already carries is the same news, so it changes nothing. */
+ *  the tab already carries is the same news, so it changes nothing.
+ *
+ *  Kept for the reports that name dirtiness alone — the viewer's own report, and the
+ *  closing report the machine makes after its flush. The buffer's report
+ *  (`setTabDraft`) carries the flag with it, because the two are one fact: see
+ *  `setTabDraft`.
+ */
 export function setTabDirty(tabs: Tab[], tabId: string, dirty: boolean): Tab[] {
   const current = tabs.find((tab) => tab.id === tabId);
   if (!current || Boolean(current.dirty) === dirty) return tabs;

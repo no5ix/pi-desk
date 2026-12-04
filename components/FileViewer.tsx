@@ -2029,6 +2029,24 @@ function TextFileViewer({
     const shellBacked = Boolean(shellWriterRef.current);
     void autoSave.stop({
       flush: readEditorAutoSave() ? (!untitledRef.current || shellBacked) : shellBacked,
+    }).finally(() => {
+      // The machine's last word on the buffer, handed to the shell.
+      //
+      // The shell's tab record carries the unsaved dot, the close-tab confirm, the
+      // dirty list that Find and Replace refuses, and the parked-text accounting, and
+      // it learns the flag from an effect — the report an unmounted component cannot
+      // run. So the switch that flushed the buffer to the disk left the tab saying
+      // *unsaved* for a file the disk already held: the dot stayed, closing asked about
+      // nothing, and the file sat in the refused list until the tab was opened again.
+      // `isPending()` is the machine's own truth — the buffer against the revision the
+      // disk is known to hold — so it says clean for a flush that wrote, and stays
+      // dirty for the flush that auto save refuses, for the scratch buffer with no
+      // writer, and for a write the server refused.
+      //
+      // After `stop()` settles, not before: a flush in the middle has not answered yet.
+      // A stop React re-ran on a live mount (`StrictMode`) lands here too, and answers
+      // the same question the same way — the buffer is still the disk's to get.
+      onDirtyChangeRef.current?.(autoSave.isPending());
     });
   }, [autoSave]);
 
