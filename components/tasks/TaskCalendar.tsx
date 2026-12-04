@@ -29,6 +29,8 @@ import {
   type CalendarEntry,
   type CalendarView,
 } from "./calendar-helpers";
+import { chartDaysFor } from "./usage-chart-helpers";
+import { TokenUsageChart } from "./TokenUsageChart";
 
 interface Props {
   sessions: SessionInfo[];
@@ -145,6 +147,9 @@ export function TaskCalendar({ sessions, snapshots, runningSessionIds, modeSwitc
 
   const days = useMemo(() => visibleDays(view, anchor), [view, anchor]);
   const range = useMemo(() => rangeOf(days), [days]);
+  // The chart's days and range come from the same `view` and `anchor` the grid
+  // is built from, and nothing else: there is no second date state to drift.
+  const chartDays = useMemo(() => chartDaysFor(view, anchor, days), [view, anchor, days]);
   const runningKey = [...runningSessionIds].sort().join(",");
   const tasksKey = scheduledTasks.map((task) => `${task.id}:${task.updatedAt}:${task.lastRun?.runId ?? ""}:${task.lastRun?.status ?? ""}`).join(",");
   const sessionsKey = `${sessions.length}:${sessions.reduce((latest, session) => (session.modified > latest ? session.modified : latest), "")}`;
@@ -419,6 +424,12 @@ export function TaskCalendar({ sessions, snapshots, runningSessionIds, modeSwitc
       </div>
       {failed && <p className="scheduled-error task-cal-notice" role="alert">{t("tasks.calendar.loadFailed")}</p>}
       {actionError && <p className="scheduled-error task-cal-notice" role="alert">{actionError}</p>}
+      <TokenUsageChart
+        view={view}
+        days={chartDays}
+        label={rangeTitle}
+        refreshKey={`${runningKey}|${sessionsKey}`}
+      />
       <div className="task-cal-body">
         <div className="task-cal-main" aria-busy={!data}>
           {isMobile ? agenda : view === "month" ? monthGrid : weekGrid}
