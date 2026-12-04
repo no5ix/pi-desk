@@ -166,6 +166,15 @@ interface Props {
 // the overlay keeps the name with zero width so the toast column spans full width.
 const CHAT_MINIMAP_WIDTH = 0;
 const CHAT_COLUMN_PADDING = 16;
+// The selected-text toolbar's own clock, last resort only. iOS Safari can swallow
+// the tap that closes its own selection callout (the page gets no pointer event at
+// all), so a strip that only waits for an outside gesture can sit on the screen
+// for the rest of the session. This is the bound, cancelled while the small
+// composer is open, where the reader is typing a question.
+const QUOTE_TOOLBAR_AUTOHIDE_MS = 8000;
+// How long the gesture that dismissed the toolbar is ignored by the capture, so
+// the release of that same tap cannot reopen it on the selection it just cleared.
+const QUOTE_RECAPTURE_SUPPRESS_MS = 400;
 
 function hasFinalAssistantAnswer(message: AgentMessage): boolean {
   if (message.role !== "assistant") return false;
@@ -526,6 +535,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // "Ask in side chat" clears the page selection in its own click handler, and
   // the state has not landed when the resulting `selectionchange` fires.
   const quoteInputOpenRef = useRef(false);
+  // The moment a dismissal cleared the page's selection. iOS Safari keeps a
+  // selection alive under a tap, and that tap's own `pointerup` lands on the
+  // transcript: without this, the strip closes and reopens in the same gesture,
+  // which is the report that clicking elsewhere does nothing.
+  const quoteDismissedAtRef = useRef(0);
   // The composer's corner. A long prompt is written in a tall editor, not in a
   // two-hundred-pixel box that scrolls, and on a phone the corner is the only way to
   // reach it. Remembered per device: it is a way of writing, not a per-session fact.
@@ -543,12 +557,28 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     setQuoteError(null);
   }, []);
 
+  // Dismissal from a gesture that was not the toolbar's. Clearing the page's
+  // selection is part of it, not a tidy-up: on a phone the highlight and the
+  // native callout are what the reader sees, and an outside tap that left them
+  // behind left the strip looking like it refused to close.
+  // "Quote" never calls this: it must not `removeAllRanges()`, because inserting
+  // the quote focuses the composer, which already collapses the page selection,
+  // and clearing afterwards also clears the composer's selection and drops its
+  // caret to offset 0 (upstream #1319).
+  const dismissQuotedSelection = useCallback((clearPageSelection: boolean) => {
+    closeQuotedSelection();
+    if (!clearPageSelection) return;
+    quoteDismissedAtRef.current = Date.now();
+    window.getSelection()?.removeAllRanges();
+  }, [closeQuotedSelection]);
+
   useEffect(() => {
     if (!quoteSelectionEnabled) closeQuotedSelection();
   }, [quoteSelectionEnabled, closeQuotedSelection]);
 
   const captureQuotedSelection = useCallback(() => {
     if (!quoteSelectionEnabled || quoteInputOpen) return;
+    if (Date.now() - quoteDismissedAtRef.current < QUOTE_RECAPTURE_SUPPRESS_MS) return;
     const selection = window.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     const root = messageContentRef.current;
@@ -612,13 +642,18 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     };
   }, [quotedSelection, quoteInputOpen, quoteError]);
 
-  // The toolbar lives while the page has a selection to quote, so every way the
-  // selection goes away closes it. `pointerdown` alone is not enough on iOS
-  // Safari: the tap that closes the native selection callout is taken by
-  // WebKit's selection gesture, so the page never sees a pointer, while the
-  // selection itself does collapse and `selectionchange` does fire. A gesture
-  // that takes the pointer over posts `pointercancel`. Both are capture-phase so
-  // a control that stops propagation cannot swallow the dismissal.
+  // The strip lives while the page has a selection to quote, so every way that
+  // selection ends ends it, and it never outlives a gesture not meant for it.
+  // `pointerdown` alone is not enough on iOS Safari: the tap that closes its
+  // native selection callout is taken by the selection gesture, and it leaves the
+  // page's selection in place, so the tap's own `pointerup` re-captured the same
+  // text and the strip reopened in the same gesture. An outside tap therefore
+  // clears the selection and stamps the gesture; a transcript scroll closes the
+  // strip too (a flick is the one gesture WebKit never swallows, and a strip fixed
+  // to the viewport is stale once its text moved); `selectionchange` answers the
+  // selection collapsing on its own; the auto-hide bounds the worst case.
+  // Pointer listeners are capture-phase, so a control that stops propagation
+  // cannot swallow a dismissal.
   useEffect(() => {
     if (!quotedSelection) return;
     const pageSelectionGone = () => {
@@ -628,13 +663,17 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       return !selection || selection.isCollapsed || !range || !root?.contains(range.commonAncestorContainer) || !selection.toString().trim();
     };
     const onPointerDown = (event: PointerEvent) => {
-      if (!quoteInputOpenRef.current && !quotePopoverRef.current?.contains(event.target as Node)) closeQuotedSelection();
+      if (!quoteInputOpenRef.current && !quotePopoverRef.current?.contains(event.target as Node)) dismissQuotedSelection(true);
     };
     const onPointerCancel = () => {
-      if (!quoteInputOpenRef.current) closeQuotedSelection();
+      if (!quoteInputOpenRef.current) dismissQuotedSelection(true);
     };
     const onSelectionChange = () => {
-      if (!quoteInputOpenRef.current && pageSelectionGone()) closeQuotedSelection();
+      if (!quoteInputOpenRef.current && pageSelectionGone()) dismissQuotedSelection(false);
+    };
+    const onScroll = (event: Event) => {
+      if (quoteInputOpenRef.current || quotePopoverRef.current?.contains(event.target as Node)) return;
+      dismissQuotedSelection(true);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || isImeComposing(event)) return;
@@ -642,17 +681,23 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       event.stopPropagation();
       if (!quoteSubmitting) closeQuotedSelection();
     };
+    const autoHide = window.setTimeout(() => {
+      if (!quoteInputOpenRef.current) dismissQuotedSelection(true);
+    }, QUOTE_TOOLBAR_AUTOHIDE_MS);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("pointercancel", onPointerCancel, true);
     document.addEventListener("selectionchange", onSelectionChange);
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     document.addEventListener("keydown", onKeyDown);
     return () => {
+      window.clearTimeout(autoHide);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("pointercancel", onPointerCancel, true);
       document.removeEventListener("selectionchange", onSelectionChange);
+      document.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [quotedSelection, quoteSubmitting, closeQuotedSelection]);
+  }, [quotedSelection, quoteSubmitting, closeQuotedSelection, dismissQuotedSelection]);
 
   // C3 (upstream): the selection goes into the composer as a Markdown quote at
   // the caret, in a paragraph of its own, with a blank line to type after.
