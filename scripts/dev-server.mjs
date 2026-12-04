@@ -62,6 +62,7 @@ try {
 // live in the runtime the supervisor starts here - detached, one per checkout, adopted when one is
 // already running. From here on, this launcher owns Next and nothing else.
 const scriptArgs = process.argv.slice(2);
+process.env.PI_WEB_GATEWAY_NEXT_MODE ??= "dev";
 const noRuntime = scriptArgs.includes("--no-runtime");
 const runtimeOnly = scriptArgs.includes("--runtime-only");
 if (!noRuntime) {

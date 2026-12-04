@@ -47,7 +47,10 @@ let port;
 try {
   // The same allocation as the loopback launchers, probed on the host this one binds, so a
   // second checkout on an exposed port walks up from 30141 too.
-  port = await resolveServerPort({ env: process.env, explicitPort: requestedPort, host: HOSTNAME });
+  const portEnv = { ...process.env };
+  if (requestedPort === undefined && !portEnv.PI_WEB_PORT && !portEnv.PORT && !portEnv.npm_config_port
+    && portEnv.PI_WEB_DISABLE_GATEWAY !== "1") portEnv.PI_WEB_PORT = "30142";
+  port = await resolveServerPort({ env: portEnv, explicitPort: requestedPort, host: HOSTNAME });
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
@@ -55,6 +58,7 @@ try {
 // runtime: the runtime binds a private socket (Unix socket, or 127.0.0.1), authenticates every
 // request with the endpoint token, and refuses any network address. Only this web process talks
 // to it, and it is the only thing reachable over the LAN.
+process.env.PI_WEB_GATEWAY_NEXT_MODE ??= mode;
 if (!scriptArgs.includes("--no-runtime")) {
   try {
     const runtime = await ensureRuntime({ cwd: root });

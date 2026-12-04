@@ -57,7 +57,10 @@ try {
 
 let port;
 try {
-  port = await resolveServerPort({ env: process.env, explicitPort: requestedPort });
+  const portEnv = { ...process.env };
+  if (requestedPort === undefined && !portEnv.PI_WEB_PORT && !portEnv.PORT && !portEnv.npm_config_port
+    && portEnv.PI_WEB_DISABLE_GATEWAY !== "1") portEnv.PI_WEB_PORT = "30142";
+  port = await resolveServerPort({ env: portEnv, explicitPort: requestedPort });
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
@@ -77,6 +80,7 @@ console.log(
 // The Pi SDK runtime is started here and lives outside this process tree: `npm run web` is the
 // web UI, and the runtime is the agent. A runtime already running for this checkout is adopted, so
 // `npm run web` after `npm run dev:runtime` shares it, and stopping this terminal never stops it.
+process.env.PI_WEB_GATEWAY_NEXT_MODE ??= "dev";
 if (!scriptArgs.includes("--no-runtime")) {
   const cwd = process.env.PI_RUNTIME_CWD ?? pkgDir;
   try {
