@@ -681,6 +681,10 @@ async function main() {
     const result = foreground
       ? await startForeground(cwd, env)
       : await ensureRuntime({ cwd, env });
+    if (result?.adopted && args.mode) {
+      process.stderr.write("Pi SDK runtime: adopted an existing runtime; its gateway mode is unchanged. "
+        + "Run `npm run runtime:stop` first, then start the desired mode.\\n");
+    }
     report(args, result);
     return;
   }
@@ -705,7 +709,7 @@ async function main() {
     return;
   }
   process.stderr.write(
-    "usage: node bin/runtime.mjs <start|stop|status|memory|restart> [--cwd path] [--foreground] [--json]\n"
+    "usage: node bin/runtime.mjs <start|stop|status|memory|restart> [--cwd path] [--mode dev|prod] [--foreground|--bg] [--json]\n"
     + "  status   whether the runtime is live, its record, and with --json its memory report\n"
     + "  memory   the runtime's memory report: heap/RSS, the loaded sessions and why each is\n"
     + "           retained, the replay window, the idempotency cache, the trend. --limit N rows,\n"
