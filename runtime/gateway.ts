@@ -232,11 +232,10 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     }
 
     if (request.method === "POST" && request.url?.split("?")[0] === "/__gateway/stop-next") {
-      if (activeRequests > 0) {
-        sendError(response, 409, "Cannot stop Next.js while " + String(activeRequests) + " request(s) or stream(s) are active");
-        return;
-      }
       void (async () => {
+        // This is an explicit stop request: terminate the owned Next.js process even when
+        // requests or streams are active. Those connections will close with the child.
+        const interruptedRequests = activeRequests;
         const stopped = await stopNext();
         if (!stopped && await portOpen(nextPort)) {
           sendError(response, 409, "Next.js is running but is not owned by this gateway; refusing to stop it");
@@ -244,7 +243,13 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         }
         if (response.destroyed) return;
         response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-        response.end(JSON.stringify({ stopped, next: "stopped", runtime: "running", gateway: "running" }));
+        response.end(JSON.stringify({
+          stopped,
+          interruptedRequests,
+          next: "stopped",
+          runtime: "running",
+          gateway: "running",
+        }));
       })().catch((error: unknown) => {
         sendError(response, 500, error instanceof Error ? error.message : String(error));
       });
