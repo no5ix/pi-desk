@@ -564,8 +564,10 @@ Each one undid a real regression; the linked note has the reasoning.
   view reads `gitCwd`, **its own** folder: the file list's project pick never switches the
   checkout the reader has open, and the Git view's repository/worktree switcher never
   moves the tree — one shared folder made one click move a panel view the click never
-  named. A file menu's "Show File Git History"/"Git Blame" is the one gesture that
-  carries both, because it names a file in the tree. Both folders are probed through
+  named. A file menu's "Show File Git History" is the one gesture that
+  carries both, because it names a file in the tree; the same menu's "Git Blame" opens
+  the file's GitHub blame page in the browser (`lib/git/github-url.ts`) and moves no
+  folder. Both folders are probed through
   `/api/cwd/validate` before their view reads
   it (`panelFolder`/`gitFolder` gate them): the server's allow-list knows sessions, project roots and
   validated picks, and a panel-only folder is in it only after that probe — an unprobed

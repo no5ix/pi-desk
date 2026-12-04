@@ -626,10 +626,35 @@ project list.
   their view reads them, and `gitCwd` is seeded once from the panel's folder (then from
   the conversation's project for a panel that never had one) so a first run opens a
   Git view on something. The one gesture that moves both is a file menu's "Show File
-  Git History" / "Git Blame": it names a file in the tree, so the view goes to the
-  tree's folder to answer it. Pinned by `components/AppShell.git-panel.test.mjs`,
+  Git History": it names a file in the tree, so the view goes to the tree's folder to
+  answer it. Pinned by `components/AppShell.git-panel.test.mjs`,
   `components/panel-keepalive.test.mjs`, `components/TabBar.git-tab.test.mjs`,
   `lib/panel-workspace.test.mjs`.
+- **A file's "Git blame" is GitHub's page, not a panel.** The file list's row menu and the
+  editor's right-click menu (`pi.editor.gitBlame`, beside "Save file" and "Find in file")
+  both open `https://<host>/<owner>/<repo>/blame/<ref>/<path>` in the browser — in the
+  desktop shell through `openExternal`, so the system browser answers, not a webview tab.
+  Nothing is fetched: `lib/git/github-url.ts` builds the URL from three facts git reports
+  locally, and `GitService.getGitHubBlameUrl` asks for them (`remote get-url`,
+  `rev-parse --abbrev-ref --symbolic-full-name @{upstream}`, `branch --show-current`,
+  `rev-parse HEAD`) through the new `getGitHubBlameUrl` command.
+  **The ref is the fact that cannot be guessed.** A checkout on
+  `test-merge/test-merge-pi-desk-main` that tracks `origin/pi-desk-main` has no blame page
+  under its own name — that branch was never pushed — so the order is the upstream branch,
+  then the local branch, then HEAD's commit id for detached work, each one a ref GitHub can
+  answer for. The remote is asked for in the same order (the tracking remote, `origin`, the
+  first remote that reports a URL), because a fork's checkout lives on the fork.
+  A remote that names no GitHub repository — none at all, a `file://` path, GitLab or
+  Bitbucket whose blame pages sit at other paths — answers `url: null`, and the caller says
+  so in its own words: the tree's notice row (`files.gitBlameNoGithub`,
+  `files.gitBlameNoFolder`), the editor's status row beside the read failure. The path
+  arrives **absolute** (the tree and the viewer know the path the shell opened, and the
+  panel's folder can be a subfolder of the checkout, or a linked worktree of it), so
+  `clientRepoPath` in `lib/git/commands.ts` resolves it, enforces the same containment
+  `repoPath` does, and answers it repository-relative. The Git panel's in-app blame dialog
+  stays — opened from a commit's menu (`git.blameOpen`) — and the file menu's blame request
+  into the panel is gone with this gesture, `blameRequestPath` included. The URL is a pure
+  function of three strings, so it reads without a checkout.
 - **The menu is the window's, not the panel's.** It is a `position: fixed` popover placed from the button and clamped into the viewport, sized by its rows (`width: max-content`, `max-width: calc(100vw - 16px)`). Built inside the panel, its width was the panel's: the panel is a side card, and a project name or a branch name — `wt-ui-enhancement`, `feature/relay-pairing-approval` — is longer than that, so the list the reader uses to choose a repository arrived with every name cut short. A popover that can be wider than the card that opens it is the same rule the composer's menus follow (`lib/composer-panel-placement.ts`). Escape and a pointerdown outside close it; `components/AppShell.git-panel.test.mjs` (12) pins the placement, the viewport clamp and the closing.
 - **The list is the sidebar's list.** `AppShell` builds `appProjectList` from
   `availableProjectRoots` (the sidebar's roots, in the sidebar's order, named by
