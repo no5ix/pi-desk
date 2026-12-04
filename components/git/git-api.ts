@@ -171,6 +171,41 @@ export async function gitCommand<T>(
   );
 }
 
+/**
+ * One file's GitHub blame page, and the facts it was built from (`lib/git/github-url.ts`).
+ * `url` is null when this checkout has no remote that names a GitHub repository.
+ */
+export interface GitHubBlamePage {
+  url: string | null;
+  ref: string | null;
+  repository: string | null;
+  remote: string | null;
+}
+
+/**
+ * Open one file's GitHub blame page in the browser (the desktop app asks the system
+ * browser), for the repository the panel is reading.
+ *
+ * `filePath` is the absolute path the shell opened the file at — the server resolves it
+ * against the checkout, so a panel showing a subfolder of a repository, or a linked
+ * worktree of it, gets the file it named. `noRemote` is the caller's own sentence for
+ * a repository with no GitHub page: the caller owns the words, this module owns the
+ * transport, and a repository with no GitHub remote is a fact to say, not a stack to
+ * print.
+ */
+export async function openGitHubBlamePage(
+  target: GitTarget,
+  filePath: string,
+  noRemote: string,
+): Promise<void> {
+  const page = await gitCommand<GitHubBlamePage>(target, "getGitHubBlameUrl", { filePath });
+  if (!page.url) {
+    throw new GitRequestError("NO_GITHUB_REMOTE", noRemote, undefined, 0);
+  }
+  const { openExternal } = await import("@/lib/desktop-native");
+  await openExternal(page.url);
+}
+
 export type GitScope = "all" | "branches" | "status" | "mergeState" | "log";
 
 export interface GitEvent {
