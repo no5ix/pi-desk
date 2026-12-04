@@ -3667,7 +3667,15 @@ export function AppShell() {
    * leaves behind, because the repository is left in a state with no owner.
    */
   const handleAiRebase = useCallback(async (cwd: string, outcome: AgentRebaseOutcome, displayRef: string) => {
-    const plan = planAiRebase({ outcome, displayRef, cwd, t: translate });
+    // The checkout the rebase belongs to, which is the project the session opens in.
+    // `AI Checkout and rebase onto the current branch` runs in the checkout that holds
+    // the branch — a **linked worktree** when the branch lives there — so the session
+    // is created in that folder and starts on that branch, where the mid-rebase state
+    // is. A session opened in the folder the row was pressed in would be handed a
+    // sequence its own checkout is not in.
+    const handoffCwd = outcome.cwd && outcome.cwd.trim() ? outcome.cwd : cwd;
+    const folder = handoffCwd.split(/[\\/]+/).filter(Boolean).pop() ?? handoffCwd;
+    const plan = planAiRebase({ outcome, displayRef, cwd: handoffCwd, t: translate });
     // The rebase's own notice: a clean rebase is a notice, a refusal is git's own
     // words, and a stopped rebase is the notice that names the session coming next.
     const notify = (notice: { kind: "success" | "info" | "warning"; key: string; params: Record<string, string | number> }) => {
@@ -3705,7 +3713,14 @@ export function AppShell() {
         }),
       });
     });
-    appNotify.info({ message: translate("git.aiRebaseStarted", { branch: displayRef }) });
+    appNotify.info({
+      // The folder is named when it is not the one the row was pressed in: "the
+      // session is running" over a rebase in a worktree the reader is not looking at
+      // is half the news.
+      message: outcome.inLinkedWorktree
+        ? translate("git.aiRebaseStartedWorktree", { branch: displayRef, folder })
+        : translate("git.aiRebaseStarted", { branch: displayRef }),
+    });
   }, [handleOpenSession, translate]);
 
   // ── the tab bar's `+`: a terminal, a file, a folder, a temp file ─────────

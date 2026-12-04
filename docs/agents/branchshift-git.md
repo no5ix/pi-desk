@@ -100,7 +100,7 @@ host, the browser does it here.
 | New branch **and Push** (the branch row's menu) | — | the row menu reads **New branch and Push** (`git.branchNewAndPush`, 2026-07, by request): it opens the same create box with the push switch already on (`git.branchPushAfter`; the panel's `+` opens the box with it off, and the box keeps the switch either way, so the press can stop at the branch), and the pair runs as **one** command, `createBranchAndPush` → `GitService.createBranch` then `git push --set-upstream origin <name>` — `-u` is the half that matters, because a plain push of a branch the remote has never seen leaves it **untracked** and the next "Push" asks the same question. One running line (`git.op.createBranchAndPush`), one refresh, scope `branches`. The push is asked of the branch just made, never of the row's start point. When git refuses the push the branch is **not** rolled back: the ref is what the reader asked for, and the panel's error row says the push failed | client (no Branchshift press) |
 | Open the **worktree folder** in Finder / Explorer (the branch row's menu) | — | a row for a branch a linked checkout holds carries two rows under "Compare with the current branch" (2026-07, by request): **Open the worktree that holds it** moves the conversation to that checkout **inside the app**, and **Open the worktree folder** (`git.openWorktreeFolder`) leaves the conversation alone and raises the folder in the OS file manager — `/usr/bin/open` on macOS, `explorer.exe` on Windows, `xdg-open` elsewhere, through the desktop shell's `open_path`; a browser page asks `POST /api/open-in-explorer` with `cwd`, and the route authorizes the folder against the app's file roots (a worktree path is a root: `/api/worktrees` calls `allowFileRoot` for every checkout it lists, and a worktree with a session is a session cwd). The browser probes `GET /api/open-in-explorer` **once** (`fileManagerSupport` in `components/git/branch/BranchSidebar.tsx`): a page reached over the relay or Tailscale, and a platform with no file manager, answer `supported: false`, and the folder row is **left out of the menu** — a row that opens nothing is a row the reader has to test. A refusal (a folder outside the roots, a file manager that failed to start) is one sentence in the panel's status row, never a silent press | client (no Branchshift press) |
 | Delete many branches at once | — | the search row's bin plate leads the `add branch` `+` in `components/git/branch/BranchSidebar.tsx`: press it and every row grows a checkbox in front of its branch icon; the plate **stays the bin** (its own second press, Escape, or the strip's cross leaves the list), and the strip's **check mark** deletes the picked rows one command at a time. **Local branches, remote branches and tags are one batch**, each row carrying the command that removes it — `deleteBranch` for a local ref, `deleteRemoteBranch` for a remote-tracking row (`git push origin --delete feature`, then the tracking ref; a new server command, because the remote row's name is the short one and `deleteBranch` of it would destroy a *local* branch of that name — the branch row's menu used to do exactly that), `deleteBranch -D` for a tag. A strip under the field offers **Force delete** (2026-12: the `{count} selected` line that used to lead it is **gone** — mounted the moment the bin opens, it read "0 selected" at the reader who has picked nothing, and the number is on the check mark's own label at the press that is about to delete them; `git.bulkDeletePicked` and `.git-bulk-count` went with it, and **Force** leads the strip), because `git branch -d` refuses a branch with a commit its upstream has never seen (the ordinary shape of a finished feature branch); the switch is stated per batch, reset on leave, on a finished run and on a repository switch. The strip's **second** box is **Both** (2026-12, by request): a branch is two rows of this tree — the local branch and its remote-tracking row, under a section that starts folded — and one press per name is what cleaning up after a merge costs. On, a box answers its partners: checking local `feat/x` checks every remote row of `feat/x` (two remotes are two boxes, and `bulkRemoteKeysByBranch` is built from the rows the REMOTE section paints, so a partner key always names a visible row), and checking `origin/feat/x` checks local `feat/x` — its local partner skipped when that row cannot be picked (the current branch, the main checkout's), because the plan drops those and a box checked for a dropped row lies. The same press unchecks the partners, so a pick taken back leaves nothing in the batch; the coupling is stated per batch exactly as Force is (off by default, reset on leave, on a finished run, on a repository switch), and the strip's rule is one `.git-bulk-switch` for both boxes. The current branch, and a branch the project's **main** checkout holds, carry a **disabled** box naming its reason (`git.bulkDeleteSkipCurrent`, `git.bulkDeleteSkipMainWorktree`) — the main checkout is the project's own folder and nothing in the app removes it, so the branch behind it cannot be deleted. A branch a **linked worktree** holds is picked (2026-08, by request): its box's tip names the pair (`git.bulkDeletePickWorktree`, in the checkout's **folder name** — `worktreeFolderName` — not a 90-character path a tooltip has no room for), and the batch removes that checkout **first**, through the app's own removal (`removeProjectWorktree` → `DELETE /api/worktrees`: deregister, folder to the system Trash, `git worktree prune`), because `git branch -d` refuses a branch a standing checkout holds — deleting the branch *is* removing the worktree. One picked row stays one line of the count and one refusal: the removal is a step inside the row, named by the `git.op.removeWorktree` hint through the one operation table, and a row whose checkout would not move (git's dirty refusal, answered `needs-force` while **Force** is off) reports that once and does not also report a branch git refused. A folder the Trash would not take, or a record git kept, is said on the status row and never retried against git, and the removed checkout's cached branch goes with it (`invalidateProjectBranch`). `lib/worktree.ts::removeWorktree` answers a checkout whose folder is already gone with `git worktree prune` — the record is the only thing left holding the branch and `git worktree remove` refuses a path that is not a working tree — so a worktree emptied by hand does not stall the batch. Git's own `-d` guard answers a question the pair press was never asking (2026-12, by request): it compares the ref against **this** checkout's HEAD, and for a branch whose only standing checkout the press itself removed, HEAD is an unrelated branch — so the ordinary finished feature branch was refused, its folder was already in the Trash, the ref stayed, and the row quoted only git's `not fully merged`. The row states the fact it knows (`worktreeRemoved` — a boolean the app asserts about its own press, never a string that reaches git), and the service finishes the pair: `-D`, and **only** when the tip is provably reachable elsewhere — merged into its upstream, contained in a remote-tracking ref, or contained in another local branch (`isTipHeldElsewhere`, git's own `merge-base --is-ancestor` and `branch --contains`). A tip that lives on no other ref is refused under a code of its own (`BRANCH_WORKTREE_UNMERGED`) and said in the app's words naming the folder that is gone, the branch that is not, and the **Force** switch that answers it (`git.bulkDeleteWorktreeUnmerged`) — never a silent `-D` of somebody's work. The row menu's **Delete** presses the same pair: a linked checkout's row removes the checkout through `removeProjectWorktree` first, names the folder in the menu row's tip (`git.branchDeleteWorktreeTitle`), asks the branch with `worktreeRemoved`, and a checkout git will not move without force is one sentence naming the dead end (`git.branchDeleteWorktreeDirty`) with nothing deleted. The clean summary counts both halves (`git.bulkDeleteDoneWorktrees`: `{count} branches and {worktrees} worktrees have been deleted.`). The server answers the pair: `checkedOutWorktreePath` and `checkedOutWorktreeIsMain`, the main checkout being the first block of `worktree list --porcelain`, the same rule `lib/git/workspace.ts` reads by. While git has the batch the plate is a turning arrow and answers nothing, the panel's status row carries `Deleting branches (2 of 5)` beside each ref's own operation label, a clean batch answers it with the shared `GitSuccessIcon` and `{count} branches have been deleted.` in `--success` ink for `BULK_SUCCESS_STATUS_MS` (six seconds, 2026-12, by request — the tree hands up a `GitStatusMessage` { text, tone, ms }, so the tone and the length are the press's own: `success` for the finished count, `info` for the progress line and a batch that met refusals), a refusal is counted there **and** said there in git's own words — the shared `GitWarningIcon` in `--warning` ink ahead of the sentence, in the status row for `BULK_REFUSAL_STATUS_MS` (six seconds, 2026-12, by request; the tree paints no refusal line of its own), and when the last call answers the plate is the bin again with the picks cleared. Escape leaves the list; a repository switch drops the picks; the batch's target is taken at the press, and a remote delete gets `GIT_FETCH_DEADLINE_MS`. The strip under the field carries the batch's **own two presses** after the switch (2026-08, by request): the check mark runs it, the cross leaves the list with nothing deleted (Escape's way out, made visible); both are silent while git has the batch, and the check mark cannot fire on an empty plan | client (no Branchshift press) |
-| Merge into current, rebase current onto, checkout and rebase, compare with current | `mergeBranch`, `rebaseBranch`, `checkoutAndRebase`, `openCompareWithCurrent` | same; compare is a panel section | ported |
+| Merge into current, rebase current onto, checkout and rebase, compare with current | `mergeBranch`, `rebaseBranch`, `checkoutAndRebase`, `openCompareWithCurrent` | same; compare is a panel section. `checkoutAndRebase` is a **pair** and its base is not a parameter: the row's branch is checked out, then rebased onto the branch the checkout stood on at the press, read **before** it moves (see "Checkout and rebase onto the current branch") | ported |
 | Mark as favourite | `setFavorite` + `BranchDashboardStateStore` | `lib/git/dashboard-store.ts` | ported — the star's **menu check** reads `isFavorite` (the whole key) and the **row** reads `favoritesFor` (the list per kind), so both must parse the stored key with the same one function: `favoriteKey` / `splitFavoriteKey` in `lib/git/branch-dashboard-state.ts`. The separator is a NUL, not a colon — a branch name is arbitrary text and carries `:` and `/` freely (`test-merge/pi-desk-main`). A reader that guesses its own prefix matches nothing, and a miss is indistinguishable from "no overrides yet", so the press writes a record the read path never sees: the panel keeps showing only `main`/`master`, the menu row stays `Mark as favourite`, and the click looks dead. Pinned by `lib/git/tests/branch-dashboard-state.test.ts` |
 | Graph, commit list, columns, filters (search / author / date / branch chip) | `GitGraphPanel.tsx`, `GitGraphSvg.tsx`, `CommitList.tsx`, `Toolbar.tsx` | `components/git/log/*` | ported |
 | Commit detail (message, author, date, refs) and its changed-file tree | `CommitDetail.tsx`, `FileChangeTree.tsx`, `shared/components/CommitInfo.tsx` | `components/git/log/*` | ported |
@@ -850,4 +850,80 @@ project list.
   **The rebase's own git half has no dedicated suite yet** —
   `lib/git/tests/git-service-ai-merge.test.ts` (real repository: every refusal with the
   working tree, index and refs unchanged) is the model for one, and writing it is the
-  follow-up this change deliberately left open.
+  follow-up this change deliberately left open. The pair's git half has one now
+  (`lib/git/tests/git-service-checkout-rebase.test.ts`, and `lib/ai-rebase.test.mjs` for
+  the plan): it is the same shape, and the model for filling this gap.
+
+### Checkout and rebase onto the current branch (`git.branchCheckoutAndRebase`) — a pair, run where the branch is
+
+- **Where it lives.** Two rows of the branch menu, side by side under
+  `AI Rebase the current branch onto it`: the plain **Checkout and rebase onto the
+  current branch** (`checkoutAndRebase`) and **AI Checkout and rebase onto the current
+  branch** (`checkoutAndRebaseBranchForAgent`, scope `all`, running row
+  `git.op.checkoutAndRebaseBranchForAgent`). Both press the same pair — check the row's
+  branch out, then rebase **it** onto the branch the checkout stood on at the press — and
+  differ only in what happens when git stops: the plain row reports in the foot row, the
+  AI row hands the mid-rebase checkout to a session. The AI row rides the existing
+  rebase channel (`onAiRebase` → `GitPanel` → `handleAiRebase`), so no second session
+  path exists.
+- **The base is read before the checkout moves, and the caller cannot supply it.** The
+  row shipped as a no-op once: it passed `onto: "HEAD"`, and `git rebase HEAD` ran
+  **after** `git checkout B`, when `HEAD` *was* `B`. git answered "Current branch B is up
+  to date.", the command reported success, and the reader was left on a branch that had
+  been checked out and never rebased. `runCheckoutAndRebase`
+  (`lib/git/git-service.ts`) reads `branch --show-current` first; `HEAD` and an empty
+  string mean "the branch at the press", and `commands.ts` no longer forwards the
+  caller's `onto` to git at all (it stays the running row's words). The base and the
+  branch clicked are both verified as `refs/heads/<name>^{object}`: a tag, a detached
+  HEAD and a remote-tracking ref all resolve to a commit, and none of them has a branch
+  for `git rebase` to move — which is why both rows are disabled for a remote row.
+- **No upstream pull for this pair.** `rebase()` (the menu's plain
+  `Rebase the current branch onto it`) pulls the rebased branch's upstream afterwards,
+  which is the news for the branch you are standing on. Here `git pull` would merge the
+  branch's upstream — the **pre-rebase** commits the remote still holds — straight back
+  in, and the merge commit would undo the replay the row asked for. `runRebase` is the
+  shared half, with `pullUpstream` the switch: `true` for the plain rebase, `false` for
+  the pair and for `rebaseWithAgentHandoff`.
+- **A worktree branch is rebased in its worktree, and the session opens there** — the
+  half that makes the AI row worth having. A branch checked out in a linked worktree
+  cannot be checked out a second time (`git checkout` refuses with "already checked out
+  at …"), and it does not need to be: it is already the current branch **there**. So
+  `checkoutOwningBranch` resolves the branch through
+  `readWorktreeBranchCheckouts(worktree list --porcelain)` (the one reading every other
+  caller uses — it sees the branch a stopped rebase hides under a detached HEAD), builds
+  a `GitService` for that checkout (`workTreeRoot` = its folder, `gitDir` = its own
+  `--absolute-git-dir`, where its `rebase-merge` lives, `commonDir` shared), and skips
+  the checkout. The pre-flight (merge / rebase / cherry-pick in progress, tracked
+  changes) is then run **in that checkout**: a sequence stopped in a worktree is
+  invisible from the panel's checkout, and it is somebody else's state. The outcome
+  carries the folder (`cwd`) and `inLinkedWorktree`, the command emits
+  `emitGitStateChanged(worktree, "all")` so that checkout's panels redraw, and
+  `handleAiRebase` builds the plan for `outcome.cwd ?? cwd` — the session is **created in
+  the worktree**, so it opens on the right project and the right branch. A session opened
+  in the folder the row was pressed in would be handed a rebase its own checkout is not
+  in.
+- **The plan is the rebase's, unchanged in shape.** Every sentence reads "rebased
+  {current} onto {branch}", so the row hands the plan its **base** as the display ref
+  (`outcome.targetBranch`), not the row it was pressed on — the clicked row is the branch
+  that *moved*, and naming it would print the pair backwards. When
+  `outcome.inLinkedWorktree` is set, `planAiRebase` (`lib/ai-rebase.ts`) answers with
+  `git.aiRebaseConflictsWorktree` (the folder named), appends `git.aiRebasePromptWorktree`
+  to the prompt (`git -C {cwd}`, the state under `.git/worktrees/…`, leave the other
+  checkouts alone), and the shell says `git.aiRebaseStartedWorktree`. L2 Significant, the
+  no-push rule, and the refusal vocabulary are the AI Rebase's, unchanged.
+- **The plain row's failure names the state it leaves.** A stopped rebase with no session
+  to hand it to is reported as what it is: `{B} is checked out and left mid-rebase onto
+  {A}` plus git's own words. A refusal that ran no git at all leaves the checkout where it
+  was, and says so.
+- **Tests.** `lib/git/tests/git-service-checkout-rebase.test.ts` (real repositories) is
+  the pair's suite: the regression itself (`main` becomes an ancestor of the checked-out
+  branch — the old `git rebase HEAD` left it outside, and the test is verified to see the
+  difference), no upstream pull with a real `origin`, every refusal with the refs, the
+  index and the reader's own edits untouched, a worktree branch rebased in its own
+  checkout with `cwd`/`inLinkedWorktree` named, a worktree's conflicted rebase handed over
+  mid-rebase (`rebase-merge/head-name` says which branch, in which checkout), and a
+  reader's own rebase in a worktree refused and left untouched. `lib/ai-rebase.test.mjs`
+  covers the plan (which answers earn a session, the folder in the notice and the prompt,
+  the pair's sentence direction), and
+  `components/git/branch/BranchSidebar.ai-merge.test.mjs` pins both rows, the command
+  shapes, and the cwd handoff in `AppShell`.

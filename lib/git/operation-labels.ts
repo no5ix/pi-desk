@@ -149,6 +149,14 @@ const RULES: Record<string, GitOperationRule> = {
     key: "git.op.checkoutAndRebase",
     params: (p) => ({ branch: stringOf(p, "branch"), onto: stringOf(p, "onto") }),
   },
+  // `AI Checkout and rebase onto the current branch`: the same pair, and the row's
+  // own words (the caller passes them as a hint, as the two AI merge rows do), so the
+  // status row says a session may be coming — the base in the sentence is the branch
+  // the checkout stood on at the press, which is the one the pair rebases onto.
+  checkoutAndRebaseBranchForAgent: {
+    key: "git.op.checkoutAndRebaseBranchForAgent",
+    params: (p) => ({ branch: stringOf(p, "branch"), onto: stringOf(p, "onto") }),
+  },
   pushBranch: {
     key: "git.op.pushBranch",
     variant: "force",
@@ -286,6 +294,7 @@ export const GIT_OPERATION_HINT_KEYS: readonly string[] = [
   "git.op.deleteTag",
   "git.op.mergeBranchForAgent",
   "git.op.rebaseBranchForAgent",
+  "git.op.checkoutAndRebaseBranchForAgent",
   "git.op.removeWorktree",
 ];
 

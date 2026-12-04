@@ -47,6 +47,7 @@ const MUTATION_SCOPES: Record<string, "all" | "branches" | "status" | "mergeStat
   rebaseBranch: "all",
   rebaseAction: "all",
   checkoutAndRebase: "all",
+  checkoutAndRebaseBranchForAgent: "all",
   pushBranch: "branches",
   executePush: "branches",
   updateBranch: "branches",
@@ -116,6 +117,16 @@ export class GitCommandFailure extends Error {
     super(message);
     this.name = "GitCommandFailure";
   }
+}
+
+/**
+ * Publish a mutation that ran in a **checkout other than the one the row was pressed
+ * in** — the branch of a `Checkout and rebase` pair that is checked out in a linked
+ * worktree is rebased in that worktree, and its panels have to redraw. A repository's
+ * id is its checkout's root, so the common case (the pair ran here) answers nothing.
+ */
+function publishMovedCheckout(context: CommandContext, cwd: string | undefined): void {
+  if (cwd && cwd !== context.runtime.descriptor.id) emitGitStateChanged(cwd, "all");
 }
 
 // ─── Parameter validation ────────────────────────────────────────────
@@ -687,8 +698,25 @@ const COMMANDS: Record<string, CommandHandler> = {
     return context.git.rebaseWithAgentHandoff(refName(params, "branch"));
   },
   async checkoutAndRebase(params, context) {
-    await context.git.checkoutAndRebase(refName(params, "branch"), requiredString(params, "onto"));
+    // The pair the branch menu's `Checkout and rebase onto the current branch` runs.
+    // The base is **not** the caller's `onto`: at the press the panel names its own
+    // current branch, and by the time git rebases, the checkout has moved to the
+    // branch that was clicked — which is what made the row a no-op rebase once, with
+    // `HEAD` as the parameter. The service reads the base from the checkout before it
+    // moves; `onto` travels as the running row's words only.
+    const outcome = await context.git.checkoutAndRebase(refName(params, "branch"));
+    // A branch checked out in a sibling worktree is rebased **there**, so that
+    // checkout's panels redraw too and not only the one the row was pressed in.
+    publishMovedCheckout(context, outcome.cwd);
     return null;
+  },
+  async checkoutAndRebaseBranchForAgent(params, context) {
+    // `AI Checkout and rebase onto the current branch`: the same pair, and git's
+    // answer comes back whole, because a rebase git stopped on a conflict is finished
+    // by an agent session the client starts — in the checkout the rebase is in.
+    const outcome = await context.git.checkoutAndRebaseWithAgentHandoff(refName(params, "branch"));
+    publishMovedCheckout(context, outcome.cwd);
+    return outcome;
   },
   async rebaseAction(params, context) {
     const action = params.action === "abort" || params.action === "skip" ? params.action : "continue";

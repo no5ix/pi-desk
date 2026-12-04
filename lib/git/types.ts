@@ -296,6 +296,26 @@ export interface AgentRebaseOutcome {
   headCommit?: string | null;
   /** The branch's upstream (`origin/feature`), when it has one. */
   upstream?: string | null;
+  /**
+   * The checkout the rebase ran in, for the pair the menu runs as
+   * `AI Checkout and rebase onto the current branch`.
+   *
+   * A branch checked out in a **linked worktree** cannot be checked out a second time
+   * in the checkout the row was pressed in, and it does not need to be: it is already
+   * the current branch in its own folder, so the pair runs **there**. The session that
+   * finishes a conflicted rebase then belongs to that folder — the project and the
+   * branch the reader is told about are the ones the rebase is standing in. Absent
+   * when the operation names no checkout of its own (`AI Rebase`).
+   */
+  cwd?: string;
+  /** True when `cwd` is a linked worktree, not the checkout the request came from. */
+  inLinkedWorktree?: boolean;
+  /**
+   * The branch the rebase replayed onto, read from the checkout **before** the pair
+   * moved anything. `HEAD` cannot be asked after a checkout, because by then it names
+   * the branch that was just checked out — the bug this menu row had.
+   */
+  baseBranch?: string | null;
 }
 
 /**

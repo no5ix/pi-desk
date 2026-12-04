@@ -133,13 +133,21 @@ interface Props {
    */
   onAiMerge?: (outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel) => void;
   /**
-   * `AI Rebase the current branch onto it` finished its git half: the branch is
-   * replayed, the checkout is **mid-rebase**, or git refused. The shell owns what
-   * follows — a stopped rebase becomes a new session in this project that resolves
-   * the conflicts, verifies, and runs `git rebase --continue` to the end of the
-   * sequence (`components/AppShell.tsx`). One row, not three: the verification level
-   * is fixed to the repository's L2 Significant in `lib/ai-rebase.ts`, so the row
-   * cannot offer a level the prompt does not ask for.
+   * A rebase finished its git half, from either row that runs one:
+   * **AI Rebase the current branch onto it** (the branch you are on, replayed onto the
+   * row's ref) and **AI Checkout and rebase onto the current branch** (the row's branch,
+   * checked out and replayed onto the branch you were on). The answer is the same shape —
+   * replayed, **mid-rebase**, or refused — and the shell owns what follows: a stopped
+   * rebase becomes a new session that resolves the conflicts, verifies, and runs
+   * `git rebase --continue` to the end of the sequence (`components/AppShell.tsx`). One
+   * row each, not three: the verification level is fixed to the repository's L2
+   * Significant in `lib/ai-rebase.ts`, so a row cannot offer a level the prompt does not
+   * ask for.
+   *
+   * `displayRef` is the side the row did **not** move — the branch the rebase replayed
+   * onto — because every sentence built from it reads "rebased X onto {displayRef}".
+   * `outcome.cwd` names the checkout the rebase is in, and for a branch checked out in a
+   * linked worktree that is the worktree: the session belongs to that folder.
    */
   onAiRebase?: (outcome: AgentRebaseOutcome, displayRef: string) => void;
   /**
@@ -1162,6 +1170,40 @@ export function BranchSidebar({
       verify: t(AI_REBASE_LEVEL_KEYS.verify),
     });
 
+  /**
+   * `AI Checkout and rebase onto the current branch`: check the row's branch out, then
+   * rebase **it** onto the branch this checkout is on, and when git stops on a conflict
+   * hand the checkout **mid-rebase** to a session that finishes it.
+   *
+   * The branch, not the panel, decides where this runs: a branch checked out in a linked
+   * worktree is already current in its own folder, so the pair runs there and the outcome
+   * names that folder (`outcome.cwd`). The row's display ref is therefore the **base** —
+   * the branch named in "rebased X onto Y" is the one the pair replayed onto, and the
+   * outcome already carries it (`targetBranch`). Naming the clicked row here would put
+   * the two sides of the sentence the wrong way round.
+   */
+  const aiCheckoutRebase = async (row: GitBranchRow) => {
+    const branch = row.name;
+    const base = currentBranchName ?? "HEAD";
+    const outcome = await run<AgentRebaseOutcome>("checkoutAndRebaseBranchForAgent", { branch, onto: base }, {
+      key: "git.op.checkoutAndRebaseBranchForAgent",
+      params: { branch, onto: base },
+    });
+    await gitCommand(target, "refreshGitState").catch(() => null);
+    refreshAll();
+    onChanged();
+    if (outcome) onAiRebase?.(outcome, outcome.targetBranch || base);
+  };
+
+  /** The pair's tooltip: both sides, the level, the worktree rule, and the push the app will not make. */
+  const aiCheckoutRebaseTitle = (row: GitBranchRow) =>
+    t("git.branchAiCheckoutAndRebaseTitle", {
+      branch: row.name,
+      current: currentBranchName ?? "HEAD",
+      level: t(AI_REBASE_LEVEL_KEYS.short),
+      verify: t(AI_REBASE_LEVEL_KEYS.verify),
+    });
+
   const branchMenu = (row: GitBranchRow, anchor: Element): GitMenuItem[] => {
     const current = row.info.isCurrent;
     // The remote this row belongs to. The two rows that reach the network name it, in
@@ -1286,8 +1328,28 @@ export function BranchSidebar({
       {
         id: "checkout-rebase",
         label: t("git.branchCheckoutAndRebase"),
+        // The row says which branch moves onto which, because the pair is the half that
+        // was broken: the base is the branch you are on, read **before** the checkout
+        // moves, and `HEAD` after a checkout names the branch just checked out — the
+        // no-op rebase this row used to run. The `onto` param is the running row's words;
+        // the server resolves the base from its own checkout.
+        title: t("git.branchCheckoutAndRebaseTitle", {
+          branch: row.name,
+          current: currentBranchName ?? "HEAD",
+        }),
         disabled: current || row.remote || !row.info.lastCommitHash || Boolean(busy),
-        onSelect: () => void act("checkoutAndRebase", { branch: row.name, onto: "HEAD" }),
+        onSelect: () => void act("checkoutAndRebase", { branch: row.name, onto: currentBranchName ?? "HEAD" }),
+      },
+      {
+        // The same pair, and the rebase git cannot finish is finished by a session — in
+        // the checkout that holds the branch, which for a worktree branch is that
+        // worktree. Local rows only, like the plain pair: a remote row has no branch to
+        // check out, and checking one out lands the reader on a detached HEAD.
+        id: "ai-checkout-rebase",
+        label: t("git.branchAiCheckoutAndRebase"),
+        title: aiCheckoutRebaseTitle(row),
+        disabled: current || row.remote || !row.info.lastCommitHash || Boolean(busy),
+        onSelect: () => void aiCheckoutRebase(row),
       },
       { id: "sep3", label: "", separator: true },
       {
