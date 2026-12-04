@@ -10,6 +10,8 @@ import { describeGitOperation } from "@/lib/git/operation-labels";
 import { BranchShiftErrorCode } from "@/lib/git/errors";
 import type { AgentMergeOutcome, AgentRebaseOutcome } from "@/lib/git/types";
 import { filterBranchRows, removeProjectWorktree } from "../../ProjectContextMenu";
+import { openPathNative } from "@/lib/desktop-native";
+import { isTauriDesktop } from "@/lib/desktop-updater";
 import { branchPanelRowKey, type BranchPanelSection, type GitBranchRevealRequest } from "../log/branch-panel-targets";
 import { branchRemoteName } from "./branch-remote";
 import { localBranchRows } from "./local-rows";
@@ -301,6 +303,26 @@ export function BranchSidebar({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [sectionCollapsed, setSectionCollapsed] = useState<Record<string, boolean>>({ ...DEFAULT_SECTION_COLLAPSED });
   const [dialog, setDialog] = useState<null | { kind: "create"; from: string; push: boolean } | { kind: "rename"; name: string } | { kind: "tag"; from: string }>(null);
+
+  /**
+   * Whether a file-manager window can be raised on **this** computer, for the row menu's
+   * "Open the worktree folder" (2026-07, by request).
+   *
+   * The desktop shell asks its own process, so it answers true at once. A browser page cannot
+   * touch a machine it does not own, so it asks the app's server once — a page reached over the
+   * relay or Tailscale, and a platform with no file manager, answer false, and the row is left
+   * out of the menu entirely: a row that opens nothing is a row the reader has to test.
+   */
+  const [fileManagerSupport, setFileManagerSupport] = useState<boolean>(() => isTauriDesktop());
+  useEffect(() => {
+    if (isTauriDesktop()) return;
+    let cancelled = false;
+    fetch("/api/open-in-explorer")
+      .then((response) => (response.ok ? response.json() as Promise<{ supported?: boolean }> : null))
+      .then((data) => { if (!cancelled) setFileManagerSupport(data?.supported === true); })
+      .catch(() => { if (!cancelled) setFileManagerSupport(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   /* The bulk delete (2026-08, by request).
    *
@@ -970,6 +992,39 @@ export function BranchSidebar({
   };
 
   /**
+   * The row menu's **Open the worktree folder** (2026-07, by request): the folder in Finder
+   * (macOS), Explorer (Windows) or the platform's file manager.
+   *
+   * It is deliberately not the row above it. `Open the worktree that holds it` moves the
+   * conversation to that checkout inside the app; this press leaves the app alone and raises the
+   * folder — the place an IDE's "open folder", a terminal's cwd and git's own worktree files
+   * live. The desktop shell opens the path with the OS default application; a browser page asks
+   * the app's server (`POST /api/open-in-explorer` with `cwd`), which authorizes the folder
+   * against the app's file roots before it touches it. A refusal — a remote page, a folder
+   * outside the roots, a platform with no file manager — is one sentence in the panel's status
+   * row, never a silent press.
+   */
+  const openWorktreeFolder = async (folder: string) => {
+    try {
+      if (isTauriDesktop()) {
+        await openPathNative(folder);
+        return;
+      }
+      const response = await fetch("/api/open-in-explorer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd: folder }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(data.error ?? `Reveal is unavailable (HTTP ${response.status})`);
+      }
+    } catch (error) {
+      setError(new GitRequestError("OPEN_FOLDER_FAILED", gitSentence(error)));
+    }
+  };
+
+  /**
    * `AI Merge`: git's own merge first, and when git stops on conflicts the
    * checkout is left mid-merge and handed to the shell, which starts the
    * session that finishes it **at the level the row named**. A remote row
@@ -1231,13 +1286,28 @@ export function BranchSidebar({
       // worktree's folder is the same word again in parentheses — a longer label, wider
       // than the menu, that repeated the line above it. The path is in the row's own
       // tooltip and in the switcher's list.
+      //
+      // The folder row goes directly under it (2026-07, by request): the checkout press above
+      // moves the conversation to that worktree **inside the app**, and this one leaves the app
+      // alone and asks the file manager for the folder. It is drawn only where a window can
+      // actually be raised on this computer (`fileManagerSupport`).
+      const folderRows: GitMenuItem[] = fileManagerSupport
+        ? [{
+            id: "open-worktree-folder",
+            label: t("git.openWorktreeFolder"),
+            // The path is the one thing the label cannot say, and it names the exact folder the
+            // press opens — the same sentence the checkout row carries on hover.
+            title: row.holderPath,
+            onSelect: () => void openWorktreeFolder(row.holderPath!),
+          }]
+        : [];
       items.splice(3, 0, {
         id: "open-worktree",
         label: t("git.openWorktree"),
         // The path is the one thing the short label cannot say, so it rides on hover.
         title: row.holderPath,
         onSelect: () => onOpenWorktree(row.holderPath!),
-      });
+      }, ...folderRows);
     }
     return items;
   };
