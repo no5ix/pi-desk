@@ -62,6 +62,7 @@ try {
 // live in the runtime the supervisor starts here - detached, one per checkout, adopted when one is
 // already running. From here on, this launcher owns Next and nothing else.
 const scriptArgs = process.argv.slice(2);
+const nextArgsFromCli = scriptArgs.filter((arg) => arg !== "--no-runtime");
 process.env.PI_WEB_GATEWAY_NEXT_MODE ??= "dev";
 const noRuntime = scriptArgs.includes("--no-runtime");
 const runtimeOnly = scriptArgs.includes("--runtime-only");
@@ -82,7 +83,7 @@ if (runtimeOnly) {
   process.exit(0);
 }
 
-const requestedPort = readPortArgument(scriptArgs, process.env);
+const requestedPort = readPortArgument(nextArgsFromCli, process.env);
 let port;
 try {
   port = await resolveServerPort({ env: process.env, explicitPort: requestedPort });
@@ -100,7 +101,7 @@ console.log(
 // Every port spelling npm can hand a lifecycle script (`-p 30166`, `-port 30166`,
 // `--port 30143`, `--port=30166`, `-- -p 30166`, PI_WEB_PORT) resolves here: with nothing
 // asked for, the scan starts at 30141 and walks up to the first free port.
-const nextArgs = ["dev", "-H", "127.0.0.1", ...stripPortArguments(scriptArgs), "-p", port];
+const nextArgs = ["dev", "-H", "127.0.0.1", ...stripPortArguments(nextArgsFromCli), "-p", port];
 
 // A function, not a one-shot spawn: a Next server that asks to restart (exit 77,
 // `NEXT_RESTART_EXIT_CODE`) gets a fresh child from this same launcher, so the
