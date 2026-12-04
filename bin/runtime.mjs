@@ -669,7 +669,7 @@ async function main() {
   const cwd = resolve(args.cwd ?? process.cwd());
   if (command === "start") {
     if (args.mode !== undefined && args.mode !== "dev" && args.mode !== "prod") {
-      process.stderr.write('invalid --mode; expected "dev" or "prod"\\n');
+      process.stderr.write('invalid --mode; expected "dev" or "prod"\n');
       process.exit(2);
     }
     const env = args.mode
@@ -683,7 +683,7 @@ async function main() {
       : await ensureRuntime({ cwd, env });
     if (result?.adopted && args.mode) {
       process.stderr.write("Pi SDK runtime: adopted an existing runtime; its gateway mode is unchanged. "
-        + "Run `npm run runtime:stop` first, then start the desired mode.\\n");
+        + "Run npm run runtime:stop first, then start the desired mode.\n");
     }
     report(args, result);
     return;
