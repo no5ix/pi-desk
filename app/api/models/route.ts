@@ -1,4 +1,3 @@
-import { existsSync } from "fs";
 import { stat } from "fs/promises";
 import { resolve } from "path";
 import { createAgentSessionServices, getAgentDir, type SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -16,7 +15,7 @@ import { chatWorkspaceDir, isChatFolderPath, isChatWorkspacePath } from "@/lib/c
 import { readChatSettings, resolveChatStartDefaults } from "@/lib/chat-settings";
 import { llamaCppExtension } from "@/lib/pi-sdk-internals";
 import { providerDisplayNames, rememberProviderModels, withDeferredProviderModels } from "@/lib/deferred-provider-models";
-import { inferRemovedWorktree } from "@/lib/worktree";
+import { resolveProject } from "@/lib/worktree";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 
 export const dynamic = "force-dynamic";
@@ -123,9 +122,13 @@ export async function GET(req: Request) {
   // same models a non-isolated one would. The roots check below runs on the folder
   // actually answered from, so the fallback reaches no project that was not allowed
   // by name already.
-  const cwd = existsSync(requestedCwd)
-    ? requestedCwd
-    : inferRemovedWorktree(requestedCwd)?.projectRoot ?? requestedCwd;
+  //
+  // `removed`, not "the folder is gone", is the question: the removal leaves a husk as
+  // often as it leaves nothing (the app's move to the Trash, a delete that half
+  // finishes), and a husk's `.pi` folder carries no project's models. A standing
+  // checkout — the main repo or a live linked worktree — answers for itself, as before.
+  const project = await resolveProject(requestedCwd);
+  const cwd = project.removed ? project.projectRoot : requestedCwd;
 
   let cwdStat;
   try {

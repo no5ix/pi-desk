@@ -17,9 +17,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
-    await fetchRemote(body.cwd);
+    const project = await resolveProject(body.cwd);
+    // Ask the repo a removed worktree branched from (gone, or a husk git does not
+    // know): `git fetch` in a folder with no checkout is a git error, not news.
+    const base = project.removed || !existsSync(body.cwd) ? project.projectRoot : body.cwd;
+    await fetchRemote(base);
 
-    const base = existsSync(body.cwd) ? body.cwd : (await resolveProject(body.cwd)).projectRoot;
     const [local, remote] = await Promise.all([listLocalBranches(base), listRemoteBranches(base)]);
     const { local: branches, remoteOnly: remoteBranches } = partitionBranchList(local, remote);
     return NextResponse.json({ success: true, branches, remoteBranches });

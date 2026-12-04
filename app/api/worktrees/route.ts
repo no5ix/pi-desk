@@ -42,10 +42,14 @@ export async function GET(req: Request) {
     let worktrees: Awaited<ReturnType<typeof listWorktrees>> = [];
     let currentWorktreePath: string | null = null;
     let isGit = true;
+    // The folder to ask git. A removed worktree's cwd has no checkout to ask, whether
+    // it is gone or left standing as a husk (`project.removed`), and the repo it
+    // branched from is the project the sidebar groups its sessions under.
+    const gitBase = project.removed || !existsSync(cwd) ? project.projectRoot : cwd;
     try {
       // For a removed-worktree cwd (session of a deleted worktree), fall back
       // to the inferred project root so the switcher still shows the project.
-      worktrees = await listWorktrees(existsSync(cwd) ? cwd : project.projectRoot);
+      worktrees = await listWorktrees(gitBase);
       currentWorktreePath = findCurrentWorktreePath(worktrees, cwd);
     } catch {
       isGit = false;
@@ -60,8 +64,7 @@ export async function GET(req: Request) {
     let remoteBranches: string[] = [];
     if (includeBranches && isGit) {
       try {
-        const base = existsSync(cwd) ? cwd : project.projectRoot;
-        const [local, remote] = await Promise.all([listLocalBranches(base), listRemoteBranches(base)]);
+        const [local, remote] = await Promise.all([listLocalBranches(gitBase), listRemoteBranches(gitBase)]);
         ({ local: branches, remoteOnly: remoteBranches } = partitionBranchList(local, remote));
       } catch {
         branches = [];

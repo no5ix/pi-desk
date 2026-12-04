@@ -233,6 +233,26 @@ The body keeps the text's layout, as pi's TUI does (`MarkdownBody`'s `keepTextLa
   in `components/AppShell.tsx`. Pinned by `components/SessionSidebar.projects-report.test.mjs`,
   `hooks/useStableList.test.mjs` and `e2e/sidebar-project-report.mjs` (a browser fixture of the same
   wiring: 77 shell renders and one report with the fix, 153 shell renders and 77 reports without it).
+- **A project row is a repository, not a worktree folder** (`resolveProject()`, `inferRemovedWorktree()`
+  and the `removed` flag in `lib/worktree.ts`): the sidebar groups by the `projectRoot` the server answers,
+  and a linked worktree's `projectRoot` is the repo it branched from, so a workspace of checkouts is one
+  row. `git worktree remove` deregisters a checkout and only then deletes it, so a removal leaves a
+  standing husk whenever the delete half does not finish — the app's move to the Trash, a bulk delete that
+  leaves the background-task extension's `.pi/tasks`, a checkout that keeps a `.git` file whose
+  `.git/worktrees/<name>` record has been pruned. A husk answers `existsSync`, so its sessions became a
+  project row of their own beside the repo (measured: 32 rows, 26 of them deleted `wt-*` checkouts, one
+  per task the user had finished and cleaned up). A cwd git answers "not a git repository" for is asked
+  the removal's question: under `<repo>-worktrees/<dir>` with the repo beside it its sessions group under
+  the repo, and its rows keep the folder's name as the branch label. What says nothing about a removal —
+  a git that refuses to *read* a checkout (`safe.directory`), a killed git, a plain non-git folder — leaves
+  the folder its own project, so a live worktree never moves. `removed` is the fact the rest reads:
+  `/api/models` answers from the repo, `/api/worktrees` and its fetch ask the repo's git, and
+  `AgentSessionWrapper.execute()` refuses a prompt in a husk with the deleted-folder type (`cwd-missing`),
+  so a run never grows the deleted folder back from its own logs.
+  Files: `lib/worktree.ts`, `lib/session-reader.ts`, `app/api/models/route.ts`, `app/api/worktrees/route.ts`,
+  `app/api/worktrees/fetch/route.ts`, `lib/rpc-manager.ts`, `lib/project-group.ts`, `lib/missing-cwd.ts`.
+  Pinned by `lib/worktree.test.mjs`, `lib/session-reader.project-info.test.mjs`, `app/api/models/route.test.mjs`,
+  `app/api/worktrees/route.test.mjs`, `lib/rpc-manager-lifecycle.test.mjs`.
 - **Add project** (`handleAddProject`): in a browser tab the click opens the app's own folder window —
   `DirectoryPicker` titled "Choose folder", folders only, starting at the project in use, with a rail of
   places (Home, Documents, Desktop, Downloads, the folders pinned in the window, the folders taken in it),

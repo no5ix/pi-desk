@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
 import { userImageDisplayText, userMessageImageCount } from "./user-image-display";
 import { cwdMissingError } from "./missing-cwd";
+import { cwdIsRemovedWorktree } from "./worktree";
 import { invalidateModelsCache } from "./models-cache";
 import { invalidateModelRuntimeWithExtensions } from "./model-runtime";
 import { llamaCppExtension } from "./pi-sdk-internals";
@@ -558,6 +559,24 @@ export function resolveActiveToolNames(
 /** pi's "Cannot submit a prompt while compaction is in progress" rejection. */
 function isCompactionInProgressError(error: unknown): boolean {
   return error instanceof Error && /compaction is in progress/i.test(error.message);
+}
+
+/**
+ * True when this conversation's folder is gone: absent, or a removed worktree's husk.
+ *
+ * `git worktree remove` deregisters the checkout and only then deletes the folder, so a
+ * removal leaves a standing husk whenever the delete half does not finish — the app's move
+ * to the Trash fails, a delete in the file manager leaves the `.pi/tasks` folder the
+ * background-task extension writes into, a checkout keeps a `.git` file whose
+ * `.git/worktrees/<name>` record has been pruned. Such a husk answers `existsSync`, so the
+ * deletion looks like a working project: git and every file tool fail inside it, and the
+ * run's own log writes grow back the folder the user deleted. It is refused as the deleted
+ * folder it is, and the answer rides `resolveProject()`'s cache, so no prompt pays a git
+ * process and a git that never answered says nothing about the folder.
+ */
+async function cwdIsGone(cwd: string): Promise<boolean> {
+  if (!existsSync(cwd)) return true;
+  return cwdIsRemovedWorktree(cwd);
 }
 
 // ============================================================================
@@ -2328,7 +2347,7 @@ export class AgentSessionWrapper {
       // to recreate the folder). The pi CLI does not resume such a session
       // either; refuse as /api/agent/new does. (A `!` command already refuses.)
       // Typed, so the route names the folder for the composer (#1422).
-      if (type === "prompt" && !existsSync(this.cwd)) {
+      if (type === "prompt" && await cwdIsGone(this.cwd)) {
         throw cwdMissingError(this.cwd);
       }
 

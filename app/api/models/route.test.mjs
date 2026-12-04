@@ -82,6 +82,23 @@ test("a removed worktree is listed from the repo it branched from", async () => 
     "an empty list, or one without the fixture provider, would make the comparison say nothing");
 });
 
+test("a removed worktree's leftover folder is listed from the repo it branched from", async () => {
+  // `git worktree remove` deregisters the checkout and only then deletes it, so the
+  // removal often leaves the folder standing with the background-task extension's
+  // `.pi/tasks` in it. Such a folder answers `existsSync`, so a missing-folder-only
+  // fallback would read a deleted project's models out of it: the folder is asked of
+  // git, git says it is no checkout, and the repo answers.
+  const husk = join(`${repo}-worktrees`, "pi-web-husk");
+  await mkdir(join(husk, ".pi", "tasks", "01a23b5d-8807-7754-b15f-ab53b75364a9-89347"), { recursive: true });
+
+  const fromHusk = await models(husk);
+  const fromRepo = await models(repo);
+
+  assert.equal(fromHusk.status, 200);
+  assert.deepEqual(fromHusk.body, fromRepo.body);
+  assert.ok(fromHusk.body.modelList.some((m) => `${m.provider}:${m.id}` === "acme:one"));
+});
+
 test("the repo a removed worktree falls back to is authorized as any other cwd", async () => {
   // A repo no session and no `allowFileRoot()` ever named.
   const unknown = await initRepo("unknown");

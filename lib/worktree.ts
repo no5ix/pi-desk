@@ -32,6 +32,12 @@ export interface ProjectInfo {
    *  False for repo subdirectories and non-git dirs — the worktree switcher
    *  is only meaningful at the top level. */
   isTopLevel: boolean;
+  /** True when `cwd` is a *removed* worktree: the repo this folder branched from
+   *  is the project, and `cwd` itself is not a checkout. Set for a folder that is
+   *  gone and for one that still stands as a husk git does not know (`removedWorktree()`
+   *  is the one rule). Callers that read project state from a folder (models) or run
+   *  in it (a prompt) take the repo, or refuse, on this fact. */
+  removed?: boolean;
 }
 
 export interface WorktreeInfo {
@@ -88,6 +94,20 @@ function isTransientGitError(error: unknown): boolean {
   const { code, killed, signal } = error as { code?: unknown; killed?: unknown; signal?: unknown };
   return killed === true || (typeof signal === "string" && signal !== "")
     || (typeof code === "string" && TRANSIENT_SPAWN_CODES.has(code));
+}
+
+/**
+ * git's own answer that a folder is not a checkout at all ("not a git repository",
+ * "not a git repository: (null)" for a `.git` file whose `.git/worktrees/<name>` record is
+ * gone). `git()` pins `LC_ALL=C`, so the text is matchable. This is the only git failure
+ * that says anything about a *removed* worktree: a `safe.directory` refusal, a permissions
+ * problem, or a locked index is a refusal to read a checkout that stands, and reading it as
+ * a removal would hand a live worktree's sessions to another project and refuse to run in it.
+ */
+function isNotAGitRepositoryError(error: unknown): boolean {
+  const stderr = (error as { stderr?: unknown } | null)?.stderr;
+  const text = typeof stderr === "string" ? stderr : error instanceof Error ? error.message : "";
+  return /not a git repository/i.test(text);
 }
 
 function realPathOrSelf(filePath: string): string {
@@ -151,7 +171,12 @@ function checkInferredRepo(repoRoot: string): Promise<string | null> {
 async function inferRemovedWorktreeAsync(cwd: string): Promise<ProjectInfo | null> {
   const repoRoot = removedWorktreeRepo(cwd);
   const projectRoot = repoRoot && await checkInferredRepo(repoRoot);
-  return projectRoot ? { projectRoot, branch: basename(cwd), isWorktree: true, isTopLevel: true } : null;
+  return projectRoot ? removedWorktree(projectRoot, cwd) : null;
+}
+
+/** The identity a removed worktree's folder carries: the repo, named by the dir. */
+function removedWorktree(projectRoot: string, cwd: string): ProjectInfo {
+  return { projectRoot, branch: basename(cwd), isWorktree: true, isTopLevel: true, removed: true };
 }
 
 function removedWorktreeRepo(cwd: string): string | null {
@@ -172,6 +197,16 @@ function removedWorktreeRepo(cwd: string): string | null {
  * `/api/models`, which answers *for* such a cwd, takes the repo as just another cwd and
  * re-checks it against the allowed roots itself. `resolveProject()` asks the same
  * question without blocking (`inferRemovedWorktreeAsync()`).
+ *
+ * The folder being gone is the tidy half of the removal. The other half is a folder that
+ * is still standing and is not a checkout: git deregisters the worktree, and the delete
+ * only half finishes — the app moves the folder to the Trash and a move that fails leaves
+ * it, a bulk delete in the file manager leaves the `.pi/tasks` folder the background-task
+ * extension writes into, and a checkout whose `.git` file points at a pruned
+ * `.git/worktrees/<name>` record answers git with "not a git repository". All of those
+ * are asked of git and answered the same way (`resolveProjectUncached()`), so a half-
+ * removed worktree is a project row of its own in the sidebar and a running folder for
+ * its sessions, which is what `removed` exists to prevent.
  */
 export function inferRemovedWorktree(cwd: string): ProjectInfo | null {
   const repoRoot = removedWorktreeRepo(cwd);
@@ -180,7 +215,21 @@ export function inferRemovedWorktree(cwd: string): ProjectInfo | null {
   const isRepo = existsSync(join(repoRoot, ".git"))
     || ["HEAD", "objects", "refs"].every((name) => existsSync(join(repoRoot, name)));
   if (!isRepo) return null;
-  return { projectRoot: realPathOrSelf(repoRoot), branch: basename(cwd), isWorktree: true, isTopLevel: true };
+  return removedWorktree(realPathOrSelf(repoRoot), cwd);
+}
+
+/**
+ * True when `cwd` names a folder the user deleted: gone, or a removed worktree's
+ * husk. `resolveProject()`'s cached answer decides it, so the answer costs no git
+ * process per call once the folder has been resolved once, and a git that did not
+ * answer (spawn starvation, the timeout) is never read as news about the folder.
+ */
+export async function cwdIsRemovedWorktree(cwd: string): Promise<boolean> {
+  try {
+    return (await resolveProject(cwd)).removed === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -280,7 +329,20 @@ async function resolveProjectUncached(cwd: string): Promise<ProjectInfo> {
     // A transient failure propagates so resolveProject keeps it out of the
     // cache; whatever git itself answered is this folder's identity for now.
     if (isTransientGitError(error)) throw error;
-    info = projectFallback(cwd);
+    // A folder that stands is not proof that git knows it. `git worktree remove`
+    // deregisters the checkout and only then deletes it, so the removal leaves a
+    // husk whenever the delete half does not finish: the app's move to the Trash
+    // fails, a bulk delete in the file manager leaves the `.pi/tasks` folder the
+    // background-task extension writes into, a checkout keeps a `.git` file whose
+    // `.git/worktrees/<name>` record has been pruned. git answers that folder with
+    // "not a git repository", so ask it the removal's question here as well: its
+    // sessions belong to the repo they branched from, and `removed` tells the
+    // routes and the prompt guard that this folder is a deleted project, not one
+    // that can be run in. A plain non-git folder infers nothing and is its own
+    // project, exactly as before; a git that refuses a checkout it can see (a
+    // `safe.directory` refusal) says nothing about a removal.
+    const inferred = isNotAGitRepositoryError(error) ? await inferRemovedWorktreeAsync(cwd) : null;
+    info = inferred ?? projectFallback(cwd);
   }
 
   return info;

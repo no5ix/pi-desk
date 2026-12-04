@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -174,4 +174,33 @@ test("a worktree removal frees its branch for `git branch -d`, and a folder empt
   const records = execFileSync("git", ["-C", repo, "worktree", "list", "--porcelain"], { encoding: "utf8" });
   assert.ok(!records.includes(`worktree ${emptied.path}`), "git's record of the emptied checkout is gone");
   assert.doesNotThrow(() => git(repo, "branch", "-d", "feature/gone"), "and the branch it held is free");
+});
+
+test("a removed worktree's leftover folder is read as the repo it branched from", async (t) => {
+  // The shape a removal leaves when the delete half does not finish: git knows the folder
+  // no more, and it stands with the background-task extension's `.pi/tasks` in it. Asked
+  // as a cwd, it must answer as the repo — the header's project, the branch list, the
+  // fetch — because git in that folder is a git error, not a project.
+  const { repo } = await tempRepo(t);
+  // The worktree folder is an allowed root because the app created it (`addWorktree` grants
+  // the checkout it makes) and a session names it as its cwd; only its content is gone.
+  const husk = path.join(`${repo}-worktrees`, "wt-read-as-repo");
+  allowOnly(repo, husk);
+  await mkdir(path.join(husk, ".pi", "tasks", "01a2383e-d520-72b2-b066-59fbaddc63f5-58982"), { recursive: true });
+
+  const listed = await route.GET(new Request(
+    `http://localhost/api/worktrees?cwd=${encodeURIComponent(husk)}&branches=1`,
+  ));
+  const answer = await listed.json();
+  assert.equal(listed.status, 200, JSON.stringify(answer));
+  assert.equal(answer.projectRoot, realpathSync(repo));
+  assert.equal(answer.isGit, true, "the repo answers, so the Git view is not a bare folder");
+  assert.ok(answer.worktrees.some((worktree) => worktree.isMain), "the switcher lists the repo's checkouts");
+  assert.ok(answer.branches.includes("main"), "the branch list is the repo's");
+
+  // The fetch asks the repo too: `git fetch` in a folder with no checkout is a refusal.
+  const fetched = await call(fetchRoute.POST, "POST", { cwd: husk });
+  const fetchedAnswer = await fetched.json();
+  assert.equal(fetched.status, 200, JSON.stringify(fetchedAnswer));
+  assert.ok(fetchedAnswer.branches.includes("main"));
 });
