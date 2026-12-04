@@ -73,7 +73,7 @@ test("the paging right is owned, bounded, and armed by every settle", () => {
   assert.match(loader, /const token = lock\.claim\(sid, \{ force, now \}\);\n    if \(!token\) return;/,
     "the page is claimed for one request; two asks for one cursor never prepend the same page twice");
   assert.match(loader, /const controller = new AbortController\(\);/, "the page is abortable");
-  assert.match(loader, /loadContext\(sid, activeLeafId, oldestId, \{ signal: controller\.signal \}\)/,
+  assert.match(loader, /loadContext\(sid, activeLeafId, oldestId, \{\n\s*signal: controller\.signal,/,
     "the reader's ask hands its own cancellation to the read");
   assert.match(loader, /lock\.release\(token\);/, "release is by token: a straggler settlement cannot free a right it does not own");
   assert.match(loader, /setOlderSettleSeq\(\(seq\) => seq \+ 1\);/,

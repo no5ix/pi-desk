@@ -175,6 +175,15 @@ export function planOlderAsk(state: OlderAskState): OlderAskDecision {
 
   if (!state.hasEarlierMessages || !state.cursor) return { action: "done" };
 
+  // The rendered window's ceiling, with nothing hidden above it, is a real end: a page that
+  // lands there is the page the retention policy evicts in the same breath, so every ask returns
+  // the reader to the row they stand on. Past the ceiling, older rows are reached by a navigation
+  // (a search jump loads a window around its own target), never by scrolling forever — and the
+  // row must not sit there asking. `canRenderOlderSentinel` refuses to draw it in that state.
+  // A window at the ceiling that still holds rows above it keeps the old answer: the ask is not
+  // the dead end there, and a page is what the reader has left.
+  if (state.visibleCount >= cap && state.hiddenRows === 0) return { action: "done" };
+
   const budget = state.noProgressBudget ?? OLDER_PAGE_NO_PROGRESS_AUTO_ASKS;
   if (!force && (state.noProgress ?? 0) >= budget) return { action: "throttled" };
   if (!force && state.latch?.token === state.cursor && state.now - state.latch.at < OLDER_PAGE_RETRY_MS) {
@@ -220,7 +229,13 @@ export function canRenderOlderSentinel(state: {
   startIndex: number;
   hasEarlierMessages: boolean;
   cursor: string | null;
+  /** The rendered window is at its ceiling, where a fetch cannot land rows. */
+  atWindowCeiling?: boolean;
 }): boolean {
   if (state.startIndex > 0) return true;
+  // Nothing hidden, and a fetch cannot help: an affordance that answers nothing is the failure
+  // this function exists to refuse, and it is the reader's own report ("I scroll up many times
+  // and nothing loads") that it is asked to prevent.
+  if (state.atWindowCeiling) return false;
   return state.hasEarlierMessages && Boolean(state.cursor);
 }

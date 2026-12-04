@@ -622,6 +622,27 @@ Each one undid a real regression; the linked note has the reasoning.
   session generation. Pinned by `lib/history-page-control.test.mjs`,
   `lib/fetch-timeout.test.mjs`, `components/ChatWindow.scroll-anchor.test.mjs`,
   `components/useAgentSession-session-isolation.test.mjs`. ([fork-memory](docs/agents/fork-memory.md))
+- **A page the reader scrolled up for is rendered in the commit that prepends it, and the
+  published cursor is a row the window holds.** Eviction is from the head, and after a prepend the
+  head *is* the page that just arrived, so a window grown in a later commit watches the retention
+  effect drop the page it fetched: `loadContext`'s `onLanded(rows, pageBytes)` fires in the same
+  batch and `ChatWindow` grows the window by `landedRowsToRender` (an ordinary page whole, a page
+  over the byte budget only the rows that fit — the byte trim's floor *is* the rendered window).
+  And the cursor the eviction effect publishes is `keptOldestEntryId` — the oldest row that
+  survived — never the fetch watermark: `?before=X` answers the ancestors strictly before X, so a
+  watermark older than the kept head skips the rows between them for good. Measured on a 1266-entry
+  session with 347/411/311/192-row whole-turn pages against a 600-row cap, that pair is the report
+  "the earliest turns with their thinking and tool calls, and the first prompt, never load; scrolling
+  up many times jitters and loads nothing; switching away and back shows them" (the switch restores
+  the view-cache snapshot and a grown per-session `visibleCount`, so the pages accumulate). At
+  `MAX_NAVIGATED_LOADED_MESSAGES` with nothing hidden, `planOlderAsk` says **done** and
+  `canRenderOlderSentinel` draws nothing — a page there is the page the trim cancels, and rows past
+  the ceiling belong to a navigation. A page whose published cursor came back to the asked cursor is
+  counted as a settle with no progress, so the row spends `OLDER_PAGE_NO_PROGRESS_AUTO_ASKS` instead
+  of refetching one page per cooldown; a click (a force ask) still goes through.
+  Pinned by `lib/chat-lazy-load.test.mjs`, `lib/history-page-control.test.mjs`,
+  `hooks/useAgentSession.test.mjs`, `components/useAgentSession-session-isolation.test.mjs`.
+  ([fork-memory](docs/agents/fork-memory.md))
 - The conversation header's responsive rule is keyed to the header's **measured** width,
   not the window's: AppShell's `ResizeObserver` on `topBarRef` sets `data-compact` at
   `MOBILE_MAX_WIDTH`, and `.app-topbar[data-compact="true"]` carries the phone's *spacing*

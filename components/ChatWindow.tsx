@@ -49,6 +49,7 @@ import {
   getVisibleRenderWindow,
   getNextVisibleCount,
   isScrollAtTail,
+  landedRowsToRender,
   restoreScrollTop,
   MAX_NAVIGATED_LOADED_MESSAGES,
   VISIBLE_PAGE_SIZE,
@@ -777,6 +778,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // Settles that left the reader exactly where they were. The row stops asking on its own past a
   // small budget, because a conversation whose server answer is empty is not a loop to hammer.
   const noProgressRef = useRef(0);
+  // The cursor the last fetch asked from, kept for the settle: the window has to move past it for
+  // the page to have gained the reader anything. Declared with the paging state because the
+  // session-switch reset clears it during render.
+  const lastAskCursorRef = useRef<string | null>(null);
   // Bumped by every settle. The observer fires on a *crossing* and the re-check is keyed to the
   // row's own inputs, so a settle that prepends nothing re-arms nothing: the reader is parked at
   // the top, the row never leaves the viewport, no crossing happens, and "scroll up many times"
@@ -830,6 +835,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     olderPageLockRef.current?.invalidate();
     olderAskRef.current = null;
     noProgressRef.current = 0;
+    lastAskCursorRef.current = null;
     setLoadingOlder(false);
     prevScrollDistanceRef.current = null;
     scrollAnchorRef.current = null;
@@ -1174,13 +1180,27 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     const token = lock.claim(sid, { force, now });
     if (!token) return;
     olderAskRef.current = { token: oldestId, at: now };
+    // Remembered for the settle: the cursor this ask started from is what the window has to
+    // move past for the page to have gained the reader anything.
+    lastAskCursorRef.current = oldestId;
     setLoadingOlder(true);
     captureScrollAnchor(container);
     prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
     const controller = new AbortController();
     olderPageAbortRef.current?.abort();
     olderPageAbortRef.current = controller;
-    void loadContext(sid, activeLeafId, oldestId, { signal: controller.signal })
+    void loadContext(sid, activeLeafId, oldestId, {
+      signal: controller.signal,
+      // The rows the reader scrolled up for are rendered in the same commit that prepends them.
+      // The retention policy evicts from the head, and after a prepend the head *is* the page
+      // that just arrived: growing the window in a later commit left the trim, which runs on the
+      // prepend alone, free to drop the whole page (pages here are 300-411 rows against a 600-row
+      // cap). The reader saw the list jitter and stayed where they were.
+      onLanded: (rows, pageBytes) => {
+        const take = landedRowsToRender(rows, pageBytes);
+        if (take > 0) growVisibleCount((current) => current + take);
+      },
+    })
       .then((context) => {
         const settled = olderPageOutcome(context, oldestId, { aborted: controller.signal.aborted });
         // A page that landed rows has answered this cursor. Every other outcome — failed, stale,
@@ -1204,6 +1224,20 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     activeLeafId, captureScrollAnchor, growVisibleCount, hasEarlierMessages, historyCursor,
     loadContext, scrollContainerRef, sessionIdRef, session?.id, visibleCount,
   ]);
+
+  // A page whose rows the retention policy dropped leaves the cursor exactly where the ask
+  // started: the window was full, so the fetch returned the reader to the row they stand on. The
+  // server's own answer says it moved (its page is older than the cursor it was asked from), so
+  // the settle handler cannot see this outcome on its own. Judged off the cursor the window
+  // publishes *after* the settle, it is a settle with no progress, and it spends the row's small
+  // auto-ask budget — the row stops asking on its own instead of refetching one page every
+  // cooldown for the rest of the session. A click is a force ask and still goes through.
+  useEffect(() => {
+    const asked = lastAskCursorRef.current;
+    if (!asked) return;
+    lastAskCursorRef.current = null;
+    if (historyCursor === asked) noProgressRef.current += 1;
+  }, [historyCursor, olderSettleSeq]);
 
   // IntersectionObserver on the sentinel div at the top of the message list. The
   // sentinel is state, so the observer is pointed at the element that is on screen,
@@ -1985,8 +2019,15 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           if (!token) return;
           setLoadingOlder(true);
           try {
-            const context = await loadContext(session.id, activeLeafId, historyCursor, { tail: 200 });
-            if (context) setVisibleCount((count) => count + context.messages.length);
+            await loadContext(session.id, activeLeafId, historyCursor, {
+              tail: 200,
+              // Rendered with the prepend, for the sentinel's reason: a page the trim drops is
+              // a page the find panel will ask for again.
+              onLanded: (rows, pageBytes) => {
+                const take = landedRowsToRender(rows, pageBytes);
+                if (take > 0) growVisibleCount((current) => current + take);
+              },
+            });
           } finally {
             lock?.release(token);
             setLoadingOlder(false);
@@ -2406,6 +2447,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
               // the view cache carries it from one visit to the next.
               const hasMore = canRenderOlderSentinel({
                 startIndex, hasEarlierMessages, cursor: historyCursor,
+                atWindowCeiling: visibleCount >= MAX_NAVIGATED_LOADED_MESSAGES,
               });
               return (
                 <>

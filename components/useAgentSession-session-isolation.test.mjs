@@ -50,6 +50,29 @@ test("the history pair the view cache stores is written together, never apart", 
     "the eviction path never claims older history without a cursor to fetch it with");
 });
 
+test("the published history cursor names a row the window holds, never the fetch watermark", async () => {
+  // `before=X` asks for the ancestors strictly before X. The sliding window's watermark is the
+  // oldest row ever fetched, and after a head eviction it sits above the kept head: publishing it
+  // skips every row between them, so that span of the transcript can never be asked for again —
+  // and the server answers `hasMore: false` at the true start of the branch. Measured on a
+  // 1266-entry session (pages of 347/411/311/192 rows against a 600-row cap): the page holding
+  // the first prompt arrived, was evicted whole, and the earliest turns with their thinking blocks
+  // and tool calls never displayed, while the process cards counted only the rows that stayed.
+  const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
+  const effect = functionSlice(source,
+    "  useEffect(() => {\n    const visibleCount = loadedWindow?.visibleCount()",
+    "    if (evicted === 0) return;");
+  assert.match(effect, /const retained = oldestRetainedEntryId\(trimmed\.entryIds\);/,
+    "the count trim publishes the oldest row that survived");
+  assert.match(effect, /const retained = oldestRetainedEntryId\(byBytes\.entryIds\);/,
+    "and so does the byte trim, which runs second");
+  assert.doesNotMatch(effect, /nextCursor = trimmed\.oldestEntryId;/,
+    "the watermark is not a fetchable cursor once a trim has taken rows");
+  assert.doesNotMatch(effect, /nextCursor = byBytes\.oldestEntryId;/);
+  assert.match(source, /import \{[^}]*oldestRetainedEntryId[^}]*\} from "@\/lib\/chat-lazy-load";/s,
+    "the policy that names the retained row is the shared one, not a hand-written neighbour");
+});
+
 test("tool preset loads ignore stale sessions and out-of-order responses", async () => {
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   const body = functionSlice(source, "const loadTools = useCallback", "const promoteNewSession = useCallback");

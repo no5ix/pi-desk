@@ -475,10 +475,58 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   // The row is drawn from the server's pagination state plus the rows this tab holds — and, since
   // the dead-sentinel fix, only when some ask can actually reach something: a row over a `null`
   // cursor promised a page it could never fetch.
-  assert.match(chatWindowSource, /canRenderOlderSentinel\(\{\n\s*startIndex, hasEarlierMessages, cursor: historyCursor,\n\s*\}\)/);
+  assert.match(chatWindowSource, /canRenderOlderSentinel\(\{\n\s*startIndex, hasEarlierMessages, cursor: historyCursor,\n\s*atWindowCeiling: visibleCount >= MAX_NAVIGATED_LOADED_MESSAGES,\n\s*\}\)/);
   assert.match(historyPageControlSource, /export function planOlderAsk/,
     "the ask's decision is the pure module's, where it is enumerated and tested");
   assert.doesNotMatch(chatWindowSource, /rendered\.length >= visibleCount/);
+});
+
+test("a page the reader scrolled up for is rendered in the commit that prepends it", () => {
+  // The retention policy evicts from the head, and after a prepend the head is the page that
+  // just arrived. A session whose whole-turn pages are 300-411 rows against a 600-row cap had
+  // every arriving page dropped by the trim that ran on the prepend alone: the list jittered,
+  // the earliest turns and the first prompt never appeared, and the row kept offering a page
+  // the window could not hold. So the page tells the window to grow, from inside the load.
+  const loadContextSource = source.slice(
+    source.indexOf("const loadContext = useCallback"),
+    source.indexOf("const loadTools = useCallback"),
+  );
+  const prepend = loadContextSource.slice(
+    loadContextSource.indexOf("if (before) {\n        // Older page: prepend"),
+    loadContextSource.indexOf("// The page came from this session's file"),
+  );
+  assert.match(prepend, /setMessages\(\(prev\) => \[\.\.\.d\.context\.messages, \.\.\.prev\]\);/);
+  assert.match(prepend, /setEntryIds\(\(prev\) => \[\.\.\.d\.context\.entryIds, \.\.\.prev\]\);/);
+  assert.match(prepend, /const pageBytes = d\.context\.messages\.reduce\(\(sum, message\) => sum \+ estimatePayloadBytes\.current\(message\), 0\);/,
+    "the page's payload travels with its row count, because the byte budget's floor is the rendered window");
+  assert.match(prepend, /options\?\.onLanded\?\.\(d\.context\.messages\.length, pageBytes\);/,
+    "onLanded is called in the same batch as the prepend, not from a later promise");
+  assert.ok(prepend.indexOf("options?.onLanded?.(") > prepend.indexOf("setEntryIds((prev) =>"),
+    "the window is told after the rows are in state, so its growth is measured against the prepended list");
+  const loader = chatWindowSource.slice(
+    chatWindowSource.indexOf("  const loadOlderPage = useCallback((options?: { force?: boolean }) => {"),
+    chatWindowSource.indexOf("  // IntersectionObserver on the sentinel div"),
+  );
+  assert.match(loader, /onLanded: \(rows, pageBytes\) => \{\n\s*const take = landedRowsToRender\(rows, pageBytes\);\n\s*if \(take > 0\) growVisibleCount\(\(current\) => current \+ take\);\n\s*\},/,
+    "the sentinel's page grows the rendered window by the rows that landed, within the window's byte budget");
+  assert.match(chatWindowSource, /landedRowsToRender,/, "the render-window growth is the shared policy's rule");
+  // The find panel's own older page is the same rule, and its post-hoc growth is the bug.
+  assert.match(chatWindowSource, /await loadContext\(session\.id, activeLeafId, historyCursor, \{\n\s*tail: 200,\n\s*\/\/ Rendered with the prepend/);
+  assert.doesNotMatch(chatWindowSource, /if \(context\) setVisibleCount\(\(count\) => count \+ context\.messages\.length\);/,
+    "growth after the load is a later commit: the trim has already dropped the page");
+});
+
+test("a page that lands on a full window spends the row's no-progress budget", () => {
+  // At the window's ceiling the trim takes back exactly what the page brought, so the cursor the
+  // window publishes is the cursor the ask started from. The server's answer says it moved; the
+  // page's rows did not stay. Counted from the published cursor, that is a settle with no
+  // progress, and the row stops asking on its own instead of refetching one page per cooldown.
+  assert.match(chatWindowSource, /lastAskCursorRef\.current = oldestId;/);
+  assert.match(chatWindowSource, /const lastAskCursorRef = useRef<string \| null>\(null\);/);
+  assert.match(chatWindowSource, /if \(historyCursor === asked\) noProgressRef\.current \+= 1;/);
+  assert.match(chatWindowSource, /\}, \[historyCursor, olderSettleSeq\]\);/);
+  assert.match(historyPageControlSource, /if \(state\.visibleCount >= cap && state\.hiddenRows === 0\) return \{ action: "done" \};/,
+    "at the rendered window's ceiling, with nothing hidden, the ask is done — not a fetch the trim cancels");
 });
 
 test("keeps the selected session warm while idle and renews its lease", () => {

@@ -325,13 +325,40 @@ never cut a row that is on screen; rows named by `keepEntryIds` (a search target
 an anchor the viewport is attached to) are protected and eviction stops in front
 of them. `hasEarlierAfterPrepend` follows the server, not the cap.
 
-The cursor is the **fetch watermark** — the oldest entry the page has asked for —
-and not the oldest row it happens to be holding. A cursor that followed the kept
-rows re-requested the same page forever the moment a protected row pinned the
-head; `lib/chat-lazy-load.test.mjs`'s sliding walk is the test that found it. The
+The policy reports two facts and the client publishes the second. `oldestEntryId` is
+the **fetch watermark** — the oldest entry the page has ever asked for — and
+`keptOldestEntryId` is the oldest row the window **holds** after eviction. The cursor
+the reader's row fetches from is the retained row, because `?before=X` answers the
+ancestors strictly before X: publish the watermark and every row between it and the kept
+head is skipped for good, while the server answers `hasMore: false` at the true start of
+the branch. Measured on a 1266-entry session (4.1 MB) whose `?wholeTurns=1` pages come
+back **347 / 411 / 311 / 192** rows wide against a 600-row cap: the page holding the
+first prompt arrived and was evicted whole — eviction is from the head, and after a
+prepend the head *is* the page that just arrived — so the earliest turns with their
+thinking blocks and tool calls never displayed, the process cards counted only the rows
+that stayed, and every later ask jitters and answers nothing. "Switching to another
+session and back shows them" is the same rule: the switch restores the view-cache
+snapshot and a per-session `visibleCount` that has grown, so the cap is above a page and
+the pages accumulate. `lib/chat-lazy-load.test.mjs` pins the walk both ways. The
 rendered side is clamped by `MAX_NAVIGATED_LOADED_MESSAGES` in `ChatWindow` (both
 where the window follows the loaded count and where a search jump sizes it), so
 the two halves cannot ratchet each other.
+
+**A page lands in the window that renders it.** `loadContext` takes
+`onLanded(rows, pageBytes)`, called in the same batch as the prepend, and `ChatWindow`
+grows the rendered window by `landedRowsToRender(rows, pageBytes)`: an ordinary page
+whole, a page over the byte budget only the rows that fit (the byte trim's floor is the
+rendered window, so rendering a 60 MB page whole would silence that budget). Growing the
+window in a later commit is the bug — the retention effect runs on the prepend alone.
+Two facts close the loop at the ceiling. `planOlderAsk` answers **done** when the window
+is at `MAX_NAVIGATED_LOADED_MESSAGES` with nothing hidden above it (a page that lands
+there is the page the trim cancels; past the ceiling, older rows belong to a navigation,
+not to scrolling forever), and `canRenderOlderSentinel` refuses to draw the row in that
+state. And the row compares the cursor it asked from with the cursor the window
+publishes *after* the settle: equal means the page's rows did not stay, which is a settle
+with no progress and spends `OLDER_PAGE_NO_PROGRESS_AUTO_ASKS`, so the row stops asking on
+its own instead of refetching one page per cooldown. A click is a force ask and still
+goes through.
 
 **The window has a second axis: bytes.** A row count bounds rows, not payload, and the
 session files say the two are not proportional. Measured over 604 real session files
@@ -347,7 +374,8 @@ state, in the DOM, and through every re-render: the row count cannot see it at a
 
 `trimLoadedWindowByBytes` is the same sliding window measured in payload, with the same
 floors — never below the rendered window plus `LOADED_WINDOW_SLACK`, eviction stops in
-front of a protected row, the cursor stays the fetch watermark — over
+front of a protected row, and the published cursor is the retained head (the watermark is
+kept beside it, never fetched from) — over
 `LOADED_WINDOW_MAX_BYTES` (6 MB: the count cap's own p90 with room, chosen because a 5 MB
 budget reproduces today's window on 66 of the 72 cap-binding files and a 20 MB budget
 would fire on 3 of 604) and `LOADED_WINDOW_NAVIGATED_MAX_BYTES` (12 MB) while a

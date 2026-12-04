@@ -73,8 +73,65 @@ export interface LoadedWindow<T> {
   entryIds: string[];
   /** Rows dropped from the head; 0 when the window still fits. */
   evicted: number;
-  /** The oldest row this page has fetched: the "load earlier" cursor. */
+  /**
+   * The oldest row this page has ever fetched, kept across eviction: a **watermark**.
+   *
+   * It is *not* a cursor the client may fetch from. `before=<entry>` asks for the ancestors
+   * strictly before that entry, so once eviction has dropped the rows sitting between the
+   * watermark and the kept head, fetching from the watermark skips them: that span of history
+   * can never be asked for again, and the server answers `hasMore: false` at the true start of
+   * the branch. "The earliest turns and the first prompt never load, and scrolling up many
+   * times does nothing" is that pair seen from the chat. Publish
+   * {@link keptOldestEntryId} to the reader's row instead.
+   */
   oldestEntryId: string | null;
+  /**
+   * The oldest row the window **holds** after eviction: the cursor the client publishes.
+   *
+   * It names a row that is on the page, so the sentinel's next fetch reaches every row the
+   * trim dropped — a page the reader scrolled up for can be dropped and fetched back, never
+   * skipped over.
+   */
+  keptOldestEntryId: string | null;
+}
+
+/**
+ * How many rows of a page that just landed the rendered window takes.
+ *
+ * The reader scrolled up for these rows, so an ordinary page is rendered whole: the retention
+ * policy evicts from the head, and after a prepend the head *is* the page that arrived, so a
+ * window that grows later (a later commit) watches the trim drop the page it fetched. That was
+ * the report "the earliest turns and the first prompt never load, it jitters, nothing arrives".
+ *
+ * A page whose payload is over the window's byte budget lands only the rows that fit. The byte
+ * bound is the whole point of `LOADED_WINDOW_MAX_BYTES` — image-bearing sessions put 23 MB in 588
+ * rows — and the byte trim's floor is the rendered window, so rendering such a page whole would
+ * turn that budget into a rule that never fires. The rows that do not fit stay fetchable: the
+ * published cursor names the retained head, so the sentinel's next ask reaches them.
+ */
+export function landedRowsToRender(
+  rows: number,
+  pageBytes: number,
+  maxBytes = LOADED_WINDOW_MAX_BYTES,
+  floor = VISIBLE_PAGE_SIZE,
+): number {
+  if (rows <= 0) return 0;
+  if (pageBytes <= 0 || pageBytes <= maxBytes) return rows;
+  const fits = Math.floor((rows * maxBytes) / pageBytes);
+  return Math.max(Math.min(rows, floor), Math.min(rows, fits));
+}
+
+/**
+ * The oldest row a window holds, skipping the slots the live-append path pads.
+ *
+ * A published cursor must name a row that is on the page, and `entryIds[0]` is the empty
+ * string for a row the live append created before its entry id arrived.
+ */
+export function oldestRetainedEntryId(entryIds: readonly (string | null | undefined)[]): string | null {
+  for (const id of entryIds) {
+    if (typeof id === "string" && id) return id;
+  }
+  return null;
 }
 
 /**
@@ -105,10 +162,9 @@ export function trimLoadedWindow<T>(
   const cap = loadedWindowCap(options.visibleCount, options.max, options.navigated);
   const kept = [...messages];
   const keptIds = [...entryIds];
-  // The cursor is the fetch watermark: the oldest entry this page has asked the
-  // server for. It is *not* the oldest kept row — a protected navigation target
-  // pins the head of the window, and a cursor that followed the kept rows would
-  // re-request the same page for ever.
+  // The watermark is the oldest entry this page has asked the server for; the published
+  // cursor is the oldest entry that survives the trim. The two are reported apart because
+  // only the second can be fetched from — see `LoadedWindow`.
   const fetchedOldestEntryId = entryIds.length ? entryIds[0] : null;
   let evict = Math.max(0, kept.length - cap);
   if (evict > 0) {
@@ -123,10 +179,18 @@ export function trimLoadedWindow<T>(
       }
     }
   }
-  if (evict <= 0) return { messages: kept, entryIds: keptIds, evicted: 0, oldestEntryId: fetchedOldestEntryId };
+  if (evict <= 0) {
+    return {
+      messages: kept, entryIds: keptIds, evicted: 0,
+      oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),
+    };
+  }
   kept.splice(0, evict);
   keptIds.splice(0, evict);
-  return { messages: kept, entryIds: keptIds, evicted: evict, oldestEntryId: fetchedOldestEntryId };
+  return {
+    messages: kept, entryIds: keptIds, evicted: evict,
+    oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),
+  };
 }
 
 // ------------------------------------------------------------------ the payload budget
@@ -239,8 +303,9 @@ export function loadedWindowByteCap(
  *    of a hundred 100 KB screenshots still shows the page the reader is looking at;
  *  - the protected rows: an anchor the viewport is attached to, a search target, are the
  *    eviction's stop line, as they are for the count policy;
- *  - the fetch watermark: the cursor is the oldest row this page asked the server for, so a
- *    byte eviction cannot make "load earlier" re-ask a page it already has.
+ *  - the published cursor: `keptOldestEntryId` is the oldest row that survives, so the
+ *    sentinel's next fetch reaches the rows this trim dropped. `oldestEntryId` stays the
+ *    fetch watermark, and is not fetchable from once a trim has taken rows.
  *
  * A row that leaves is not lost: the session file is the store, and the sentinel keeps
  * offering the page.
@@ -263,7 +328,13 @@ export function trimLoadedWindowByBytes<T>(
   const fetchedOldestEntryId = entryIds.length ? entryIds[0] : null;
   const bytes = kept.map(bytesOf);
   let total = bytes.reduce((sum, value) => sum + value, 0);
-  if (total <= cap) return { messages: kept, entryIds: keptIds, evicted: 0, oldestEntryId: fetchedOldestEntryId, bytes: total, over: false };
+  if (total <= cap) {
+    return {
+      messages: kept, entryIds: keptIds, evicted: 0,
+      oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),
+      bytes: total, over: false,
+    };
+  }
 
   // The floor is the rendered window plus the slack, in rows: the byte budget may never
   // empty the page the reader is looking at, however heavy those rows are.
@@ -278,10 +349,20 @@ export function trimLoadedWindowByBytes<T>(
     total -= bytes[evict];
     evict += 1;
   }
-  if (evict <= 0) return { messages: kept, entryIds: keptIds, evicted: 0, oldestEntryId: fetchedOldestEntryId, bytes: total, over: total > cap };
+  if (evict <= 0) {
+    return {
+      messages: kept, entryIds: keptIds, evicted: 0,
+      oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),
+      bytes: total, over: total > cap,
+    };
+  }
   kept.splice(0, evict);
   keptIds.splice(0, evict);
-  return { messages: kept, entryIds: keptIds, evicted: evict, oldestEntryId: fetchedOldestEntryId, bytes: total, over: total > cap };
+  return {
+    messages: kept, entryIds: keptIds, evicted: evict,
+    oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),
+    bytes: total, over: total > cap,
+  };
 }
 
 /**

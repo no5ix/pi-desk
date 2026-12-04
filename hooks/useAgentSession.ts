@@ -63,6 +63,7 @@ import {
   shouldShowScrollToLatest,
   trimLoadedWindow,
   trimLoadedWindowByBytes,
+  oldestRetainedEntryId,
   VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
@@ -750,8 +751,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * 10.7 KB to 40.9 KB, and a screenshot-bearing session of 588 messages — under the cap,
    * so the count rule never fires — holds 23 MB of base64 in React state. The byte budget
    * is the same sliding window measured in payload, with the same floors: the rendered
-   * window plus slack, the protected rows, and the fetch watermark. `lib/chat-lazy-load.ts`
-   * carries the measurements the budget was chosen from.
+   * window plus slack, the protected rows, and a cursor that names a row the window still
+   * holds. `lib/chat-lazy-load.ts` carries the measurements the budget was chosen from.
    */
   useEffect(() => {
     const visibleCount = loadedWindow?.visibleCount() ?? VISIBLE_PAGE_SIZE;
@@ -768,6 +769,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // exists" claim below. The two are one fact: `entryIds[0]` is the empty string for the slots
     // the live-append path pads, and a sentinel that promises a page with no watermark to ask
     // for it is a dead row for the rest of the conversation.
+    //
+    // It is the oldest row the trimmed window *holds*, never the fetch watermark. `before=X`
+    // asks for the ancestors strictly before X, so a cursor older than the kept head skips every
+    // row between them — the rows the trim just dropped become unreachable for good, and the
+    // server answers `hasMore: false` at the true start of the branch. That is the report "the
+    // earliest turns with their thinking and tool calls, and the first prompt, never load; I
+    // scroll up many times, it jitters, nothing arrives" on a session whose pages are bigger
+    // than the window (measured: 300-411 rows a page against a 600-row cap).
     let nextCursor: string | null = null;
     if (messages.length > loadedWindowCap(visibleCount)) {
       const trimmed = trimLoadedWindow(messages, entryIds, { visibleCount, keepEntryIds: keepIds });
@@ -775,8 +784,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         evicted += trimmed.evicted;
         nextMessages = trimmed.messages;
         nextEntryIds = trimmed.entryIds;
-        if (trimmed.oldestEntryId) {
-          nextCursor = trimmed.oldestEntryId;
+        const retained = oldestRetainedEntryId(trimmed.entryIds);
+        if (retained) {
+          nextCursor = retained;
         }
       }
     }
@@ -790,8 +800,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         evicted += byBytes.evicted;
         nextMessages = byBytes.messages;
         nextEntryIds = byBytes.entryIds;
-        if (byBytes.oldestEntryId) {
-          nextCursor = byBytes.oldestEntryId;
+        const retained = oldestRetainedEntryId(byBytes.entryIds);
+        if (retained) {
+          nextCursor = retained;
         }
       }
     }
@@ -1263,7 +1274,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return await flight;
   }, [cachedHistoryFlags, chatWorkspace, seedStreamingSnapshot, setToolPresetState, syncLiveModel]);
 
-  const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal }) => {
+  const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal; onLanded?: (rows: number, pageBytes: number) => void }) => {
     // Two staleness counters, because these are two unrelated reads wearing one name.
     //
     // A page (`before` set) *prepends* older rows; a read without it *replaces* the window (a
@@ -1334,6 +1345,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // Older page: prepend so scroll position stays anchored.
         setMessages((prev) => [...d.context.messages, ...prev]);
         setEntryIds((prev) => [...d.context.entryIds, ...prev]);
+        // Told in the same batch as the prepend, and that is the whole point. The retention
+        // policy evicts from the head, and after a prepend the head is the page that just
+        // arrived; a caller that grows the rendered window in a later commit watches the trim,
+        // running on the prepend alone, drop the page it fetched (measured: pages of 300-411
+        // rows against a 600-row cap). The rows the reader scrolled up for have to be in the
+        // window that renders them. The payload travels with the count for the same reason: the
+        // byte budget's floor is the rendered window, so the caller decides how much of the page
+        // the window may take (`landedRowsToRender`).
+        if (d.context.messages.length > 0) {
+          const pageBytes = d.context.messages.reduce((sum, message) => sum + estimatePayloadBytes.current(message), 0);
+          options?.onLanded?.(d.context.messages.length, pageBytes);
+        }
       } else {
         setMessages(d.context.messages);
         setEntryIds(d.context.entryIds ?? []);
