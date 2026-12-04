@@ -250,6 +250,15 @@ instrumentation.ts     Next.js server-side HTTP proxy initialization
 - [Pi session and project architecture](./AGENTS.md)
 
 
+## Credits And License
+
+The desktop integration of Pi Agent is provided by `pi-agent-desktop`; the core capabilities and the web interface come from [earendil-works/pi](https://github.com/earendil-works/pi) and [agegr/pi-web](https://github.com/agegr/pi-web) respectively. Thanks to those projects and their contributors.
+
+Code in the root of this repository is under the MIT License in [`LICENSE`](./LICENSE). The code and dependencies of the three component projects remain subject to the licenses of their own repositories; keep the corresponding copyright and license notices when copying, modifying, or redistributing.
+
+
+
+
 # nosix - how to open it
 
 <!-- - Create a hardlink for custom.css to `/Users/lynx/.pi/agent/desktop`: run this command on the project root path `ln ./custom.css /Users/lynx/.pi/agent/desktop/custom.css` -->
@@ -264,13 +273,8 @@ instrumentation.ts     Next.js server-side HTTP proxy initialization
         - `npm run runtime:dev` or `npm run runtime:dev --bg`,
             - `npm run dev -- --no-runtime`
         - after `Ctrl + C`, just `npm run runtime:stop`
+        - stop next-server and pi-sdk-runtime: `npm run dev:stop`
       
 - desktop version (the AI agent will stop if you close the desktop app): 
     - dev: `npm run desktop:dev`
 
-
-## Credits And License
-
-The desktop integration of Pi Agent is provided by `pi-agent-desktop`; the core capabilities and the web interface come from [earendil-works/pi](https://github.com/earendil-works/pi) and [agegr/pi-web](https://github.com/agegr/pi-web) respectively. Thanks to those projects and their contributors.
-
-Code in the root of this repository is under the MIT License in [`LICENSE`](./LICENSE). The code and dependencies of the three component projects remain subject to the licenses of their own repositories; keep the corresponding copyright and license notices when copying, modifying, or redistributing.
