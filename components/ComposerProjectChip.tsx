@@ -10,6 +10,11 @@
 // - sideways: a number for the width, and the box the page can show. `position: absolute`
 //   with only a `minWidth` is shrink-to-fit on the chip's own wrapper, and a panel wider
 //   than that grows out of the conversation column, which clips it and is painted over.
+//   The number is the conversation column's own width (`composerPanelAvailableWidth`): the
+//   surface the reader is looking at is the widest this list may be, so a long project name
+//   reads complete instead of ending in "…" at 260px.
+// - the label carries a small down arrow (components/PickerChevronIcon.tsx): the chip wears no
+//   plate, so the arrow beside the name is what says the name opens a list.
 // - upwards: a height cap from the chip to the boundary above it — the chat column's
 //   clipping edge and, over that, the app topbar (#63). The project list is the composer's
 //   longest one (every recent project, on a phone one row per project), so it is the menu
@@ -21,6 +26,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, t
 import { useIsMobile } from "@/hooks/useIsMobile";
 import {
   composerPanelAnchoring,
+  composerPanelAvailableWidth,
   getUpwardMenuMaxHeight,
   getVisibleTopBoundary,
   upwardMenuMaxHeightCss,
@@ -30,6 +36,7 @@ import { getProjectDisplayName } from "@/lib/project-display";
 import { useI18n } from "@/hooks/useI18n";
 import { usePopTransition } from "@/hooks/usePopTransition";
 import { WorktreeIcon } from "./GitIcons";
+import { PickerChevronIcon } from "./PickerChevronIcon";
 
 /** The list wants room for a project name and its glyph; the helper clamps it to the column. */
 /** The edge the shared pop animation grows the panel from (app/native-theme.css). */
@@ -166,11 +173,19 @@ export function ComposerProjectChip({
           </svg>
         )}
         <span>{label}</span>
+        {/* The arrow that says the label opens the project list: the chip is flat text, so the
+            glyph beside the name is the only thing on it that names a picker. */}
+        <PickerChevronIcon className="chat-project-context-chevron" />
       </button>
       {pop.mounted && projectOptions.length > 0 && onProjectChange && (() => {
         // A number for the width and a box that stops at the sidebar, like the composer's
-        // other menus; a phone hangs the panel from the chip's left edge.
-        const anchoring = composerPanelAnchoring(menuRef.current, PROJECT_MENU_WIDTH, { alignLeft: isMobile });
+        // other menus; a phone hangs the panel from the chip's left edge. The number is the
+        // conversation column's own width — the surface the reader is looking at is both the widest
+        // this list may be and the box it is clamped to. The fixed 260px this chip used to ask for
+        // ellipsized a project name into "wt-fix-editor-space-cursor-corru…" inside a column with
+        // room for the whole name.
+        const columnWidth = composerPanelAvailableWidth(menuRef.current);
+        const anchoring = composerPanelAnchoring(menuRef.current, columnWidth ?? PROJECT_MENU_WIDTH, { alignLeft: isMobile });
         return (
         <div
           ref={panelRef}

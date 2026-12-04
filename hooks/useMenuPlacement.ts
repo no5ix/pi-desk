@@ -10,6 +10,7 @@ import {
   type MenuAnchor,
   type MenuSide,
 } from "@/lib/menu-placement";
+import type { HorizontalBox } from "@/lib/composer-panel-placement";
 
 /**
  * Positions a fixed-position menu next to its anchor using the menu's real
@@ -45,6 +46,14 @@ import {
  *   the phone's branch and worktree panel: "this panel should show up below the conversation
  *   header, don't overlap with the keyboard below".
  *
+ * - a `horizontalBounds` box (the conversation column) narrows the **side to side** clamp. The box
+ *   `placeMenuWithinViewport` is asked with is the visible viewport, and a menu portalled to
+ *   `document.body` is outside the column in the DOM: placed by the window alone, the composer's
+ *   branch panel landed over the sidebar — a panel wider than the conversation column, hanging
+ *   into a surface that clips it and paints above it. The measured pass re-runs this every time
+ *   the panel's box changes, so the clamp holds for the width the panel settles at, not only for
+ *   the width the owner guessed when it opened.
+ *
  * Alongside the position the hook returns `maxHeight`: the room the menu has on the side it sits
  * on, which the owner writes into the panel's `max-height` (the panel's own cap and this, the
  * shorter). A cap the placement does not know about is a panel that runs off the screen.
@@ -60,7 +69,13 @@ import {
 export function useMenuPlacement(
   anchor: MenuAnchor | null,
   menuRef: RefObject<HTMLElement | null>,
-  options: { growing?: boolean; boundary?: (element: HTMLElement) => number; side?: MenuSide; pinToTop?: boolean } = {},
+  options: {
+    growing?: boolean;
+    boundary?: (element: HTMLElement) => number;
+    horizontalBounds?: (element: HTMLElement) => HorizontalBox | null;
+    side?: MenuSide;
+    pinToTop?: boolean;
+  } = {},
 ): { top: number; left: number; maxHeight: number; settled: boolean } | null {
   const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number; settled: boolean } | null>(null);
   const sideRef = useRef<MenuSide | null>(null);
@@ -100,6 +115,12 @@ export function useMenuPlacement(
       // what keeps a long list inside the visible box: a panel placed for 420px in a phone's
       // 400px-tall visible box has rows under the keyboard.
       const room = menuRoomOnSide(anchor, next.side, box, { topLimit });
+      // Side to side, the surface the menu belongs to wins over the window. A panel wider than
+      // the box starts at its left edge and its owner's `max-width` is what keeps it inside.
+      const bounds = options.horizontalBounds?.(element) ?? null;
+      const left = bounds && rect.width > 0
+        ? Math.min(Math.max(next.left, bounds.left), Math.max(bounds.left, bounds.right - rect.width))
+        : next.left;
       sideRef.current = next.side;
       firstRef.current = false;
       // `settled`: this placement is the measured box, not the cap floor's guess. The owner that
@@ -108,11 +129,11 @@ export function useMenuPlacement(
       setPosition((current) => (
         current
         && current.top === next.top
-        && current.left === next.left
+        && current.left === left
         && current.maxHeight === room
         && current.settled === settled
           ? current
-          : { top: next.top, left: next.left, maxHeight: room, settled }
+          : { top: next.top, left, maxHeight: room, settled }
       ));
     };
     place();
@@ -131,7 +152,7 @@ export function useMenuPlacement(
       visual?.removeEventListener("resize", place);
       visual?.removeEventListener("scroll", place);
     };
-  }, [anchor, menuRef, options.growing, options.boundary, options.side, options.pinToTop]);
+  }, [anchor, menuRef, options.growing, options.boundary, options.horizontalBounds, options.side, options.pinToTop]);
 
   return position;
 }

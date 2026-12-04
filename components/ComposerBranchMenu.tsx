@@ -23,7 +23,9 @@
 //
 // A click opens the app's menu, not the OS popup: the row carries buttons, and
 // a long branch list is narrowable from its filter box. The desktop shell keeps
-// the native popup on right-click.
+// the native popup on right-click. The label carries a small down arrow
+// (components/PickerChevronIcon.tsx): the chip is flat text and wears no plate, so the arrow
+// beside the name is what says the name opens a list.
 //
 // ChatInput (upstream-owned) mounts this and nothing else: the branch name, the
 // git calls and the menu state all live here.
@@ -58,21 +60,25 @@ import {
   type ProjectMenuView,
 } from "./ProjectContextMenu";
 import { BranchIcon } from "./GitIcons";
+import { PickerChevronIcon } from "./PickerChevronIcon";
 
 const BRANCHES_VIEW: ProjectMenuView = "branches";
 const WORKTREES_VIEW: ProjectMenuView = "worktrees";
 const NEW_WORKTREE_VIEW: ProjectMenuView = "new-worktree";
+/** The width the panel falls back to when the conversation column measures as nothing. */
 const MENU_WIDTH = 240;
 /**
- * The widest the phone's panel may be, the number `.sidebar-project-context-menu--wide` caps it
- * at (`max-width: min(420px, calc(100vw - 16px))`). On a phone the panel is not the desktop's
- * fixed 240px box: it is as wide as its branch names (the list's own measured `--branch-menu-width`)
- * and no wider than the screen, so a name like `test-merge/test-merge-pi-desk-main` reads on one
- * line instead of three. Placement is asked for this widest frame — the panel's own cap, narrowed
- * by the visible box — so it lands where the panel it settles at fits, and the measured width
- * never pushes an edge off the screen.
+ * The widest the panel's own rows can make it: the number `.sidebar-project-context-menu--wide`
+ * caps it at (`max-width: min(420px, calc(100vw - 16px))`). The panel is never this wide because a
+ * menu wants to be — its width is what its longest branch name measures (`--branch-menu-width`,
+ * set by the panel's own layout effect). This is the widest that measurement can produce, so it is
+ * the frame placement is asked for: on a phone the panel is not the desktop's fixed box, it is as
+ * wide as its branch names and no wider than the screen, so a name like
+ * `test-merge/test-merge-pi-desk-main` reads on one line instead of three. Placement asked for a
+ * narrower frame lands the panel where the panel it settles at does not fit, and a measured width
+ * wider than the frame pushes an edge off the screen.
  */
-const MOBILE_MENU_MAX_WIDTH_PX = 420;
+const PANEL_MAX_CONTENT_WIDTH_PX = 420;
 /**
  * The height to place the menu for: the cap the panel carries, narrowed to the room the
  * menu has above (or below) its chip — the panel's cap, the visible box, and the conversation
@@ -156,6 +162,14 @@ export function ComposerBranchChip({
     nativeAtRef.current = null;
   }, []);
 
+  /**
+   * The horizontal box the panel may sit in: the conversation column, asked of the chip that
+   * opened it. The panel is portalled to `document.body`, so its own ancestry says nothing about
+   * the column, and a placement asked only of the window parks a branch list over the sidebar.
+   * Stable identity: `useMenuPlacement` re-runs its placement whenever this function changes.
+   */
+  const panelHorizontalBounds = useCallback(() => portalledMenuBounds(buttonRef.current), []);
+
   /** Opens the DOM menu under the chip. */
   const openMenu = useCallback((next: ProjectMenuView = BRANCHES_VIEW) => {
     const button = buttonRef.current;
@@ -175,11 +189,21 @@ export function ComposerBranchChip({
       const bounds = portalledMenuBounds(button) ?? { left: box.left, right: box.left + box.width };
       // On a phone the panel keeps its own width: the branch names the list measures, capped by
       // the screen (the panel's `--wide` rule). Placement is asked for the widest that rule can
-      // produce, and the inline `maxWidth` — the desktop column's 240px cap — is not written, so a
-      // long branch name reads on one line instead of wrapping into three inside a 240px box.
+      // produce, and the inline `maxWidth` is not written, so a long branch name reads on one line
+      // instead of wrapping into three inside a guessed box.
+      //
+      // On a desktop the cap on that measurement is the conversation column's box, not a number
+      // the menu carries. The old 240px cap wrapped a long branch name into three lines inside a
+      // column that had room for the whole name, and ellipsized a project name into "…"; a cap
+      // taken from the window let the panel reach over the sidebar, which clips it and paints
+      // above it. The column is the surface the reader is looking at, so it is the widest the
+      // panel may be — and the rail the placement is clamped to (the `panelHorizontalBounds`
+      // handed to the panel, which is portalled outside the column in the DOM).
+      const columnWidth = Math.floor(bounds.right - bounds.left);
+      const panelMaxWidth = columnWidth > 0 ? columnWidth : MENU_WIDTH;
       const width = isMobile
-        ? Math.min(MOBILE_MENU_MAX_WIDTH_PX, Math.max(0, box.width - 2 * MENU_MARGIN))
-        : Math.min(MENU_WIDTH, Math.max(0, bounds.right - bounds.left) || MENU_WIDTH);
+        ? Math.min(PANEL_MAX_CONTENT_WIDTH_PX, Math.max(0, box.width - 2 * MENU_MARGIN))
+        : Math.min(PANEL_MAX_CONTENT_WIDTH_PX, panelMaxWidth);
       // The composer sits at the bottom of a phone's screen: below its chip is the browser's own
       // chrome, and the panel's last rows land under it. On a phone the panel always opens upward,
       // and it opens **pinned under the conversation header** — see `pinToTop` in
@@ -208,7 +232,7 @@ export function ComposerBranchChip({
       // reader sees, so the menu's left edge is clamped into that too.
       const maxLeft = Math.max(bounds.left, bounds.right - width);
       setPos({ top: placed.top, left: Math.min(Math.max(placed.left, bounds.left), maxLeft) });
-      setPanelWidth(isMobile ? null : width);
+      setPanelWidth(isMobile ? null : panelMaxWidth);
       setPanelMinWidth(isMobile ? width : null);
       setAnchor({ top: rect.top, bottom: rect.bottom, right: rect.right });
     }
@@ -221,12 +245,14 @@ export function ComposerBranchChip({
   const openMenuAt = useCallback((next: ProjectMenuView, at: NativeMenuPoint) => {
     const box = visibleViewportBox();
     const bounds = portalledMenuBounds(buttonRef.current) ?? { left: box.left, right: box.left + box.width };
-    const width = Math.min(MENU_WIDTH, Math.max(0, bounds.right - bounds.left) || MENU_WIDTH);
+    const columnWidth = Math.floor(bounds.right - bounds.left);
+    const panelMaxWidth = columnWidth > 0 ? columnWidth : MENU_WIDTH;
+    const width = Math.min(PANEL_MAX_CONTENT_WIDTH_PX, panelMaxWidth);
     setPos({
       top: Math.max(box.top + 8, Math.min(at.y, box.top + box.height - 16)),
       left: Math.min(Math.max(at.x, bounds.left), Math.max(bounds.left, bounds.right - width)),
     });
-    setPanelWidth(width);
+    setPanelWidth(panelMaxWidth);
     setPanelMinWidth(null);
     setAnchor({ top: at.y, bottom: at.y, right: at.x + width });
     setView(next);
@@ -389,6 +415,9 @@ export function ComposerBranchChip({
       >
         <BranchIcon />
         <span>{branch}</span>
+        {/* The arrow that says the label opens the branch list: the chip is flat text, so the
+            glyph beside the name is the only thing on it that names a picker. */}
+        <PickerChevronIcon className="chat-project-context-chevron" />
       </button>
       {pop.mounted && (
         <ProjectContextMenu
@@ -413,6 +442,7 @@ export function ComposerBranchChip({
           projectRevealError={null}
           topBoundary={getTopbarBoundary}
           maxWidth={panelWidth}
+          horizontalBounds={panelHorizontalBounds}
           minWidth={panelMinWidth}
           side={isMobile ? "above" : null}
           pinToTop={isMobile}

@@ -1097,9 +1097,16 @@ being blind.
 
 ## Composer branch chip, and a worktree from a branch
 
-A new-session composer ends its control row with `[branch icon] main`, right behind
-the project chip (`components/ComposerBranchMenu.tsx`, mounted by `ChatInput` with
-`branchChipCwd` — an open session and a chat render nothing). **The chip always wears
+A new-session composer ends its control row with `[branch icon] main [⌄]`, right behind
+the project chip (which wears the same arrow) (`components/ComposerBranchMenu.tsx`, mounted by
+`ChatInput` with
+`branchChipCwd` — an open session and a chat render nothing). The arrow is
+`components/PickerChevronIcon.tsx` (`.chat-project-context-chevron`, 2026-07, by request): the two
+chips in the row under the composer card wear **no plate** by the app's own rule, and a bare label
+there reads as a page label, so the glyph beside the name is the only thing on the chip that says
+the name opens a list. It is decorative (`aria-hidden`) and rides the chip's ink a step behind the
+label: `--text-dim` at rest, `--text-muted` under the pointer, `--accent` while its own list is open
+(the chip's `[aria-expanded="true"]` already carries the accent). **The chip always wears
 `BranchIcon`.** A worktree session used to wear `WorktreeIcon` there, and the header read
 `[folder] pi-desk  [worktree] wt/x`: one row, the same glyph twice, and a claim about the
 folder standing in front of a branch name. The chip is the project row's twin
@@ -1356,11 +1363,31 @@ the new session's picker popped out *below* the composer and ran under Safari's 
 `placeMenuWithinViewport` on the first placement **and** on every `ResizeObserver` re-place — the
 room-based rule picks "below" for a composer at the bottom of a phone, and below is the browser's
 chrome. The width: on a phone the chip writes **no** inline `maxWidth`. That inline cap is the
-desktop's conversation column (240px in a narrow column), and it pinned the panel narrower than
+desktop's conversation column (a fixed 240px box when this was written), and it pinned the panel narrower than
 the width the branch list measures for itself, so the names wrapped inside their rows; handed back
 to `.sidebar-project-context-menu--wide`, the panel is `var(--branch-menu-width)` capped at
 `min(420px, calc(100vw - 16px))` — the names' width, never the screen's. Placement is asked for
 that widest frame, so the measured width never pushes an edge off the screen.
+**The widest the panel may be is the conversation column's width, on a desktop exactly as on a
+phone** (2026-07, by request, with screenshots of the new session's pickers: the branch panel was a
+~240px column that wrapped `test-merge/test-merge-pi-desk-main` over four lines and hung left of the
+conversation column, out over the sidebar, while the chat beside it had room for the whole name).
+Two numbers, both asked of the **chip**, because the panel is portalled to `document.body` and its
+own ancestry knows nothing about the column:
+- `maxWidth` is the width of `portalledMenuBounds` — the visual viewport intersected with every
+  ancestor that clips horizontally (the conversation column is that clipper), each edge kept 16px
+  clear. The panel's width stays its own measurement (`--branch-menu-width`), so a branch name reads
+  on one line up to the column and never past it. `PANEL_MAX_CONTENT_WIDTH_PX` (420px) is no longer
+  the cap: it is the widest frame placement is asked for, because the list measures itself only once
+  it has arrived. `composerPanelAvailableWidth` is the same measurement for a panel that is *not*
+  portalled (the project chip's).
+- `horizontalBounds` is the same box handed into `useMenuPlacement` (`components/ProjectContextMenu.tsx`
+  forwards it), and it clamps the placed `left` on **every** pass, the measured one included.
+  Clamping only the owner's first-paint `pos` was the leak: `useMenuPlacement` places from the visible
+  viewport, its measured pass overwrites that `pos`, and a panel wider than the column lands over the
+  sidebar that clips it and paints above it.
+The project chip's panel has always had this shape (`composerPanelAnchoring` returns a `left` and a
+`width` inside the box the page can show); the branch panel needed the box handed to it.
 
 **On a phone the panel is a sheet under the conversation header, not a box over the composer**
 (2026-08, by report, with an iPhone screenshot: the new-worktree form opened above the composer
@@ -1411,7 +1438,12 @@ hidden panel is a no-op.
 The composer's **project chip** is a new-session control only: `ChatInput` gates it on
 `showProjectChip`, which `ChatWindow` passes as `!chatOnly && isNew`. A session that has run
 is pinned to its project and the header above names it, so an inert copy under its composer
-is noise.
+is noise. Its panel's width is the conversation column's width
+(`composerPanelAvailableWidth` handed to `composerPanelAnchoring`; 2026-07, by request), not the
+fixed 260px the chip used to ask for: inside a column with room for the whole name, the list ended a
+project as `wt-fix-editor-space-cursor-corru…`. The number is still clamped to the box the page can
+show, so the panel never grows past the column into the sidebar, and `PROJECT_MENU_WIDTH` /
+`PROJECT_MENU_MAX_WIDTH` remain the widths the panel keeps when nothing could be measured.
 
 The header's row reads `[folder] project  [branch|worktree icon] branch  [clock]  [subagents] N [✓] N [⚠] N [↻] N`. The worktree
 glyph is asked of the **folder**, and of nothing else: the header's project chip, the composer's

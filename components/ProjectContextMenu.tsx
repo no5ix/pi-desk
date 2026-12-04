@@ -33,6 +33,7 @@ import { worktreeDirNameForBranch } from "@/lib/worktree-folder";
 import { shortenPath } from "@/lib/display-path";
 import { isImeComposing } from "@/lib/ime";
 import { MENU_MAX_HEIGHT_CSS } from "@/lib/menu-placement";
+import type { HorizontalBox } from "@/lib/composer-panel-placement";
 import { useMenuNavigation } from "@/hooks/useMenuNavigation";
 import { useMenuPlacement } from "@/hooks/useMenuPlacement";
 import type { MenuAnchor, MenuSide } from "@/lib/menu-placement";
@@ -567,6 +568,13 @@ interface ProjectContextMenuProps {
    */
   maxWidth?: number | null;
   /**
+   * The horizontal box the panel may sit in — the conversation column, asked of the control that
+   * opened it. `maxWidth` caps the panel's box; this is the rail its placement is clamped to, so
+   * a panel portalled to `document.body` never lands over the sidebar that clips it. Asked of the
+   * panel every time the placement re-runs, so the clamp holds for the width the rows settle at.
+   */
+  horizontalBounds?: ((element: HTMLElement) => HorizontalBox | null) | null;
+  /**
    * Force the side the panel sits on. A phone's composer chip is at the bottom of the screen, so
    * the room-based side picks "below" and the panel runs under the browser's chrome: the owner
    * says `"above"` and the list stays on the screen. Null lets placement choose (the desktop rule).
@@ -610,6 +618,7 @@ export function ProjectContextMenuPanel({
   closing = false,
   topBoundary,
   maxWidth = null,
+  horizontalBounds = null,
   side = null,
   pinToTop = null,
   minWidth = null,
@@ -634,6 +643,7 @@ export function ProjectContextMenuPanel({
   const placed = useMenuPlacement(anchor, menuRef, {
     growing: loadingShape,
     boundary: topBoundary,
+    horizontalBounds: horizontalBounds ?? undefined,
     side: side ?? undefined,
     pinToTop: pinToTop ?? undefined,
   });

@@ -174,6 +174,26 @@ export function portalledMenuBounds(
 }
 
 /**
+ * The width a composer panel may take: the box it can be shown in — the conversation column's
+ * clipping box intersected with the visual viewport, each less the gutter.
+ *
+ * This is the number a panel's `max-width` is asked for. A cap the owner guesses (240px, 420px)
+ * is a cap that wraps a long branch name into three lines and ellipsizes a project name into
+ * "…", while the column the reader is looking at has room for the whole label; a cap taken from
+ * the window lets the panel reach over the sidebar, which clips it and paints above it. The
+ * column is the widest the panel may be and the surface it belongs to, so it is both.
+ */
+export function composerPanelAvailableWidth(
+  anchorEl: HTMLElement | null,
+  gutter: number = COMPOSER_PANEL_EDGE_GUTTER,
+): number | null {
+  const bounds = portalledMenuBounds(anchorEl, gutter);
+  if (!bounds) return null;
+  const width = Math.floor(bounds.right - bounds.left);
+  return width > 0 ? width : null;
+}
+
+/**
  * The height a menu that grows up from `menuBottom` may take: the distance down to
  * `visibleTop`, less the gap.
  *
