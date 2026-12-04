@@ -18,7 +18,7 @@
 
 export const SUPERVISOR_COMPLETE_MARKER = "[PI_SUPERVISOR_COMPLETE]";
 export const SUPERVISOR_BLOCKED_MARKER = "[PI_SUPERVISOR_BLOCKED]";
-export const DEFAULT_SUPERVISOR_MAX_ATTEMPTS = 5;
+export const DEFAULT_SUPERVISOR_MAX_ATTEMPTS = 8;
 
 const attempts = new Map<string, number>();
 const MAX_TRACKED_SESSIONS = 200;
