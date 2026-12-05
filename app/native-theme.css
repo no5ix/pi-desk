@@ -1716,7 +1716,7 @@
      code, the comment tone for quotations — a long document stays calm. */
   --md-heading: #9a6700;
   --md-strong: #a4622a;
-  --md-link: #1f7ead;
+  --md-link: #1f7ead; 
   --md-link-url: rgba(95, 95, 99, 0.85);
   --md-inline-code: #6b8b23;
   --md-inline-code-bg: rgba(0, 0, 0, 0.045);
@@ -12667,6 +12667,14 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   flex-direction: column;
   gap: 8px;
   padding: 0 4px;
+  /* The filter row's controls are **filled chips**, not outlined boxes: no hairline, and a
+     plate a clear notch deeper than the page. The fill is a mix of the card surface with
+     black, so it steps down from the page in the light theme (#ffffff over #f0f0f1) and in
+     the dark one (#262626 over #19191a) with one rule and no theme block — the same shape
+     `--notice-bg` uses. The row carries the tokens so the pickers (rendered by `AppSelect`)
+     and the star button read as one piece of furniture at every width. */
+  --artifacts-filter-bg: color-mix(in srgb, var(--surface-elevated) 88%, #000);
+  --artifacts-filter-bg-hover: color-mix(in srgb, var(--surface-elevated) 78%, #000);
 }
 
 .artifacts-search:focus-visible {
@@ -12682,6 +12690,14 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 .artifacts-filter-row .artifacts-filter {
   flex: 1 1 0;
   min-width: 0;
+  /* Border colour, never `border: 0`: the hairline stays in the box so the chips keep the
+     height the search field gives the row. */
+  border-color: transparent;
+  background: var(--artifacts-filter-bg);
+}
+.artifacts-filter-row .artifacts-filter:hover:not(:disabled),
+.artifacts-filter-row .artifacts-filter[data-state="open"] {
+  background: var(--artifacts-filter-bg-hover);
 }
 
 /* Star toggle after the project picker: same height and surface as the pickers. */
@@ -12693,13 +12709,13 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   width: var(--control-height);
   min-height: var(--control-height);
   padding: 0;
-  border: var(--hairline) solid var(--border);
+  border: var(--hairline) solid transparent;
   border-radius: var(--radius-md);
-  background: var(--surface-muted);
+  background: var(--artifacts-filter-bg);
   color: var(--text-muted);
   cursor: pointer;
 }
-.artifacts-favorite-filter:hover { background: var(--bg-hover); color: var(--text); }
+.artifacts-favorite-filter:hover { background: var(--artifacts-filter-bg-hover); color: var(--text); }
 .artifacts-favorite-filter[aria-pressed="true"] { color: var(--warning); }
 .artifacts-favorite-filter:focus-visible {
   outline: 2px solid var(--menu-focus-ring) !important;
@@ -13041,6 +13057,15 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   .artifacts-view.has-selection .artifacts-list-pane,
   .artifacts-view:not(.has-selection) .artifacts-detail-pane { display: none; }
   .artifacts-back { display: inline-block; flex-shrink: 0; }
+  /* The back control lives inside the source row, whose `.scheduled-back`
+     rule pins it to the row's top. Here it is one of the row's three items, so
+     it sits on the row's centre line like the session title and the star. */
+  .artifacts-detail-source .artifacts-back { align-self: center; }
+  /* The history list is a thumb on a phone: the row's Open button reads as a
+     block. 80% of the small-control height keeps it a button, not a slab. */
+  .artifacts-file-history .scheduled-button--small {
+    height: calc(var(--control-height-sm) * 0.8);
+  }
 }
 
 
