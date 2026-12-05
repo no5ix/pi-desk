@@ -1511,6 +1511,21 @@ function TextFileViewer({
    * holds the render where the document had no bytes at all.
    */
   const hasBytesRef = useRef(false);
+  /** The document on screen, mirrored for the write path: a save decides without a render. */
+  const dataRef = useRef<FileData | null>(null);
+  /**
+   * Where the buffer's base prefix ends on disk, in bytes.
+   *
+   * A large file arrives in 256 KB chunks with "Load more", so the editor holds the
+   * loaded prefix plus the reader's edits — not the file. A write of that buffer as
+   * the whole file is a truncation of every byte past the prefix. This says which
+   * bytes the buffer covers, so a save splices the disk's tail past it (`fetchDiskTail`
+   * in `writeBuffer`). It advances only while no draft is open — a Load more landing
+   * mid-draft grows the document, not the buffer's base — and it stays where it is
+   * after a spliced save, so every later save of a partial document carries the whole
+   * file too.
+   */
+  const coverageRef = useRef<{ offset: number; size: number; partial: boolean } | null>(null);
   /**
    * Settings › Editor › Auto save, for the one fact this component renders from it:
    * the row's Save button.
@@ -1627,6 +1642,7 @@ function TextFileViewer({
   }, [draft]);
   useEffect(() => {
     hasBytesRef.current = data !== null;
+    dataRef.current = data;
   }, [data]);
   useEffect(() => {
     onDirtyChangeRef.current?.(dirty);
@@ -1686,6 +1702,38 @@ function TextFileViewer({
   }, []);
 
   /**
+   * Everything on disk from `fromOffset` to the end, in the same 256 KB chunks the
+   * viewer loads. The bytes past a loaded prefix are exactly what a save has to carry
+   * alongside the buffer; when any chunk cannot be read the answer is null and the
+   * save is refused, never guessed.
+   */
+  const fetchDiskTail = useCallback(async (
+    targetPath: string,
+    fromOffset: number,
+  ): Promise<{ text: string; size: number } | null> => {
+    if (!targetPath) return null;
+    let offset = fromOffset;
+    let text = "";
+    let size = 0;
+    for (;;) {
+      let d: FileData & { error?: string };
+      try {
+        const response = await fetch(getFileApiUrl(targetPath, "read", sourceSessionId, { offset: offset || undefined }));
+        d = (await response.json()) as FileData & { error?: string };
+      } catch {
+        return null;
+      }
+      if (d.error || typeof d.content !== "string") return null;
+      size = d.size ?? size;
+      text += d.content;
+      if (d.truncated !== true) return { text, size };
+      // A chunk that does not move the offset would loop forever: refuse instead.
+      if (typeof d.nextOffset !== "number" || d.nextOffset <= offset) return null;
+      offset = d.nextOffset;
+    }
+  }, [sourceSessionId]);
+
+  /**
    * The write itself: the same PUT, the same refusals, and the base the machine hands
    * over. The route answers `CONFLICT` when the disk no longer holds that version, and
    * the machine below turns that into the bar's Reload / Overwrite row rather than a
@@ -1697,6 +1745,25 @@ function TextFileViewer({
     base: AutoSaveBase | null,
     overwrite: boolean,
   ): Promise<AutoSaveWriteResult> => {
+    // A chunk-loaded file's buffer is the loaded prefix plus the reader's edits, not
+    // the file: writing it as the whole file is a truncation of every byte past the
+    // prefix — the first 256 KB saved over a 776 KB file. The write carries the whole
+    // document instead: the buffer plus everything on disk past the prefix it was
+    // typed against. When the rest cannot be read, the write is refused — a partial
+    // save that reports success is the lie this machine exists to prevent.
+    const coverage = coverageRef.current;
+    let content = buffer;
+    if (coverage?.partial) {
+      const tail = await fetchDiskTail(filePathRef.current ?? "", coverage.offset);
+      if (!tail) {
+        return { ok: false, message: tRef.current("files.savePartialRefused") };
+      }
+      content = buffer + tail.text;
+    } else if (!coverage && dataRef.current?.truncated) {
+      // The prefix's end on disk is unknown (no read has applied yet): refuse rather
+      // than guess and cut the file.
+      return { ok: false, message: tRef.current("files.savePartialRefused") };
+    }
     const writeId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
     activeWriteRef.current = {
       id: writeId,
@@ -1706,7 +1773,7 @@ function TextFileViewer({
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        content: buffer,
+        content,
         baseVersion: base?.version ?? undefined,
         baseMtime: base && base.mtimeMs > 0 ? new Date(base.mtimeMs).toISOString() : null,
         allowOverwrite: overwrite,
@@ -1720,7 +1787,7 @@ function TextFileViewer({
       return { ok: false, code: payload.code ?? String(response.status), message: payload.error ?? `HTTP ${response.status}` };
     }
     return { ok: true, base: baseFromStamp(payload) ?? base };
-  }, [filePath, sourceSessionId]);
+  }, [filePath, sourceSessionId, fetchDiskTail]);
 
   /**
    * The write of a document the server cannot reach: the shell's act, in the shape
@@ -1887,6 +1954,13 @@ function TextFileViewer({
         setData((current) => offset && current
           ? { ...d, content: current.content + d.content }
           : d);
+        // The buffer's base is the loaded prefix: remember where it ends on disk so a
+        // save carries the rest of the file instead of only what is on screen. A draft
+        // open over the prefix keeps the coverage it was typed against — a Load more
+        // landing mid-draft grows the document, not the buffer's base.
+        if (draftRef.current === null) {
+          coverageRef.current = { offset: d.nextOffset, size: d.size ?? 0, partial: d.truncated === true };
+        }
         // The bytes on screen are now the ones this read reported. The stamp in
         // `contentSource` carries most of that news; this counter is the part a stamp
         // cannot be: a deliberate read of bytes that have not moved (a Reload of a file
@@ -2325,6 +2399,8 @@ function TextFileViewer({
     if (untitled) {
       setError(null);
       setData({ content: "", language: "plaintext", size: 0, nextOffset: 0, truncated: false });
+      // A scratch buffer is its own whole document: there is no prefix to splice.
+      coverageRef.current = { offset: 0, size: 0, partial: false };
       setGitDiff(null);
       setGitDiffResolved(true);
       setSessionDiff(null);
@@ -2339,6 +2415,9 @@ function TextFileViewer({
     setError(null);
     setReadFailure(null);
     setData(null);
+    // The new document's prefix is unknown until its read applies: a coverage left
+    // over from the previous file would splice the wrong file's tail.
+    coverageRef.current = null;
     setGitDiff(null);
     setGitDiffResolved(false);
     setCompareState(compareWith ? { status: "pending" } : null);

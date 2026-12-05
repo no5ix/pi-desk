@@ -813,6 +813,7 @@ export const zhTWLocale: LocalePlugin = {
     "files.editorSaveFailed": "儲存失敗：{message}",
     "files.editorReadFailed": "讀取檔案失敗：{message}。畫面上的文字是你的，並未遺失。",
     "files.editorNoSaveTarget": "瀏覽器已不再持有所選檔案的控制代碼，這次儲存無處可寫。請透過「另存新檔」重新指定檔案。",
+    "files.savePartialRefused": "此檔案僅部分載入，且無法讀取其餘內容，因此已拒絕儲存，以免用不完整的副本覆寫檔案。請重試。",
     "files.editorShortcutHint": "儲存（Cmd/Ctrl+S）",
     "files.editorCloseUnsaved": "這個檔案有未儲存的變更。仍要關閉這個分頁嗎？",
     "files.editorReadOnly": "這個檔案不能在這裡編輯。",

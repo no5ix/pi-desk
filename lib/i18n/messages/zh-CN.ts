@@ -813,6 +813,7 @@ export const zhCNLocale: LocalePlugin = {
     "files.editorSaveFailed": "保存失败：{message}",
     "files.editorReadFailed": "读取文件失败：{message}。屏幕上的文字是你的，并未丢失。",
     "files.editorNoSaveTarget": "浏览器已不再持有所选文件的句柄，这次保存无处可写。请通过“另存为”重新指定文件。",
+    "files.savePartialRefused": "此文件仅部分加载，且无法读取其余内容，因此已拒绝保存，以免用不完整的副本覆盖文件。请重试。",
     "files.editorShortcutHint": "保存（Cmd/Ctrl+S）",
     "files.editorCloseUnsaved": "这个文件有未保存的改动。仍要关闭这个标签吗？",
     "files.editorReadOnly": "这个文件不能在这里编辑。",

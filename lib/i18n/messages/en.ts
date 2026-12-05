@@ -813,6 +813,7 @@ export const enLocale: LocalePlugin = {
     "files.editorSaveFailed": "The save failed: {message}",
     "files.editorReadFailed": "Reading the file failed: {message} The text on screen is yours and is not lost.",
     "files.editorNoSaveTarget": "This browser no longer holds the file it picked, so the save had nowhere to write. Save As names the file again.",
+    "files.savePartialRefused": "Only part of this file was loaded, and the rest could not be read, so the save was refused instead of overwriting the file with a partial copy. Try again.",
     "files.editorShortcutHint": "Save (Cmd/Ctrl+S)",
     "files.editorCloseUnsaved": "This file has unsaved changes. Close the tab anyway?",
     "files.editorReadOnly": "This file cannot be edited here.",

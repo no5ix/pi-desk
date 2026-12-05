@@ -916,6 +916,17 @@ moves, so the next auto save is accepted over the outside change). Both are in t
 `lib/editor/document-sync.test.mjs` and `e2e/editor-typing-sync.mjs` are the two guards it
 has to pass.
 
+**A save always carries the whole file, even when the editor holds a prefix.** A large
+file arrives in 256 KB chunks with "Load more", so the buffer is the loaded prefix plus
+the reader's edits — writing that buffer as the document truncated every byte past the
+prefix (the first 256 KB saved over a 776 KB file, and the dev build then failing on a
+half-written CSS file). `writeBuffer` now splices: it reads the disk's tail past the
+buffer's base prefix (`coverageRef`, which advances only while no draft is open, so a
+Load more landing mid-draft cannot open a gap) and writes buffer + tail; when the tail
+cannot be read the write is **refused** (`files.savePartialRefused`), never a partial
+save that reports success. The splice lives in the write path — the read view, the
+`contentSource` contract and the machine's revision rules are untouched.
+
 ## The header's word wrap, in both text views
 
 The row's wrap button is the view's switch for any text the tab shows, and the two views
