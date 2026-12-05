@@ -123,6 +123,10 @@ const MEASURE = () => {
 const barAt = (index) => `.task-usage-col:nth-child(${String(index + 1)})`;
 const barLast = ".task-usage-col:last-child";
 
+function startOfDayReal(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
 /** Labels are centred on their columns and spill past them, so the property that
  *  matters is the gap between two spilling labels, not a column's box. */
 function collisions(labels) {
@@ -172,6 +176,7 @@ try {
     await page.waitForSelector(".task-usage-col");
     await settle(page);
     let m = await page.evaluate(MEASURE);
+    const today = startOfDayReal(new Date());
     assert.equal(m.barCount, 7, `${shape.name}: Week view is seven bars, got ${m.barCount}`);
     assert.equal(m.labelCount, 7, `${shape.name}: a week labels all seven days, got ${m.labelCount}`);
     assert.equal(m.todayBars, 1, `${shape.name}: one bar is today`);
@@ -184,6 +189,24 @@ try {
       `${shape.name}: the summary names what each number is (${m.totalLabels.join(", ")})`);
     const quiet = m.heights.filter((bar) => bar.input === 0 && bar.output === 0).length;
     assert.equal(quiet, expectWeek.zeroBars, `${shape.name}: a quiet day draws a zero-height bar`);
+    // Each segment paints its own share of the day. The regression this pins: a
+    // column-flex segment keeps its flex-shrink default, so the output's explicit
+    // percentage height ate the whole bar and shrank the input segment to zero —
+    // every bar drew output-only while the summary counted the input.
+    for (let index = 0; index < week.length; index += 1) {
+      const day = week[index];
+      const seed = day.getDate() % 5;
+      if (seed === 0 || day.getTime() > today.getTime()) continue;
+      const painted = m.heights[index];
+      const bar = painted.input + painted.output;
+      const expectOutput = Math.round((seed * 250 + 21) / (seed * 1250 + 1255) * bar);
+      assert.ok(painted.input >= 2,
+        `${shape.name}: the bar of ${m.aria[index]} paints its input segment (${painted.input}px of ${bar}px)`);
+      assert.ok(Math.abs(painted.input - (bar - expectOutput)) <= 2,
+        `${shape.name}: and its input is the day's input share (${painted.input}px, expected ${bar - expectOutput}px of ${bar}px)`);
+      assert.ok(Math.abs(painted.output - expectOutput) <= 2,
+        `${shape.name}: and its output share (${painted.output}px, expected ${expectOutput}px)`);
+    }
     const tallest = m.heights.reduce((best, bar) => Math.max(best, bar.input + bar.output), 0);
     const plotted = Math.round(m.plot.height - 16);
     assert.ok(tallest > 0 && tallest <= plotted + 1,

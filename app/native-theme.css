@@ -16198,6 +16198,16 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   display: block;
   width: 100%;
   min-height: 0;
+  /* Neither segment sizes itself from the flex algorithm. Two engines, two
+     readings of the old shape — output with a percentage height and input
+     `flex: 1`, both shrinkable: Chromium grew the input into the remainder, while
+     WebKit (the Tauri shell, and the page the user actually reads) treated the
+     output's explicit share as the bar's whole height and shrank the input
+     segment to zero — every bar drew output-only while the summary counted the
+     input. Both segments now carry their own percentage of the day's bar and
+     never grow or shrink, so a bar's stack is the same stack in every engine. */
+  flex-grow: 0;
+  flex-shrink: 0;
   opacity: 0.82;
 }
 

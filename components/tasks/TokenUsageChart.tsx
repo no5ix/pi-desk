@@ -172,7 +172,15 @@ export function TokenUsageChart({ view, days, label, refreshKey }: Props) {
           {bars.map((bar, index) => {
             const day = new Date(bar.at);
             const height = summary.max > 0 ? Math.min(100, (bar.total / summary.max) * 100) : 0;
-            const share = bar.total > 0 ? (bar.output / bar.total) * 100 : 0;
+            // Each segment carries its own share of the day's bar, as a percentage
+            // of the bar's own height: a stack sized by one engine's flex reading is
+            // another engine's invisible input.
+            const inputShare = bar.total > 0 ? 100 - (bar.output / bar.total) * 100 : 0;
+            const outputShare = bar.total > 0 ? (bar.output / bar.total) * 100 : 0;
+            // A day with some usage but an almost-empty bar (a quiet day beside a
+            // heavy one, in a 155M month) gets the thin floor, so both of its
+            // segments stay visible instead of one eating the few pixels there are.
+            const isThin = bar.total > 0 && height < 6;
             const edge = tooltipEdge(index, bars.length);
             const labelled = showLabel(index, bars.length, stride);
             return (
@@ -184,12 +192,12 @@ export function TokenUsageChart({ view, days, label, refreshKey }: Props) {
               >
                 <div className="task-usage-barbox">
                   <div
-                    className={`task-usage-bar${bar.total === 0 ? " is-empty" : ""}`}
+                    className={`task-usage-bar${bar.total === 0 ? " is-empty" : ""}${isThin ? " is-thin" : ""}`}
                     style={{ height: `${height}%` } as React.CSSProperties}
                     aria-label={barLabel(bar, locale)}
                   >
-                    <span className="task-usage-seg task-usage-seg--output" style={{ height: `${share}%` } as React.CSSProperties} />
-                    <span className="task-usage-seg task-usage-seg--input" />
+                    <span className="task-usage-seg task-usage-seg--output" style={{ height: `${outputShare}%` } as React.CSSProperties} />
+                    <span className="task-usage-seg task-usage-seg--input" style={{ height: `${inputShare}%` } as React.CSSProperties} />
                   </div>
                   {hovered === index ? (
                     <span className={`task-usage-tip is-${edge}`}>
