@@ -44,6 +44,7 @@ import { hasParentDirectorySegment } from "@/lib/path-security";
 import { registerFileWatch } from "@/lib/file-watch-registry";
 import { createFileWatchStream, MAX_WATCHED_FILES_PER_STREAM, type FileWatchEntry } from "@/lib/file-watch-stream";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
+import { createSseWriter, sseQueuingStrategy } from "@/lib/sse-backpressure";
 import { contentDisposition } from "@/lib/content-disposition";
 import { errorMessage } from "@/lib/errors";
 import { MAX_WRITE_SIZE, writeProjectFile } from "@/lib/file-write";
@@ -610,6 +611,11 @@ function createFileBodyStream(filePath: string, range?: { start: number; end: nu
   const fileStream = fs.createReadStream(filePath, range);
   let closed = false;
 
+  // Disk is far faster than any client. With no backpressure here, `data` keeps
+  // firing while the web stream's queue grows, so a serve of a big file to a
+  // slow reader (a phone probing a video) queues the whole file: every queued
+  // chunk is a fresh `Uint8Array` copied off the fs Buffer, which is why the
+  // leaked process held identical pairs of large ArrayBuffers.
   return new ReadableStream<Uint8Array>({
     start(controller) {
       fileStream.on("data", (chunk: Buffer) => {
@@ -619,7 +625,9 @@ function createFileBodyStream(filePath: string, range?: { start: number; end: nu
         } catch {
           closed = true;
           fileStream.destroy();
+          return;
         }
+        if ((controller.desiredSize ?? 0) <= 0) fileStream.pause();
       });
       fileStream.once("end", () => {
         if (closed) return;
@@ -640,10 +648,17 @@ function createFileBodyStream(filePath: string, range?: { start: number; end: nu
         }
       });
     },
+    pull() {
+      // The queue fell under the high-water mark: read on.
+      fileStream.resume();
+    },
     cancel() {
       closed = true;
       fileStream.destroy();
     },
+  }, {
+    highWaterMark: 1024 * 1024,
+    size: (chunk: Uint8Array) => chunk.byteLength,
   });
 }
 
@@ -1039,15 +1054,20 @@ export async function GET(
       let lastIno = stat?.ino ?? 0;
       let lastSize = stat?.size ?? 0;
       let lastExists = stat !== undefined;
-      const stream = new ReadableStream({
+      const stream = new ReadableStream<Uint8Array>({
         start(controller) {
+          const writer = createSseWriter(controller, {
+            label: "file:watch",
+            onClose: () => {
+              try { watcher?.close(); } catch { /* ignore */ }
+              releaseWatch?.();
+            },
+          });
           const send = (eventName: string, data: Record<string, unknown>) => {
             const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
-            try {
-              controller.enqueue(new TextEncoder().encode(payload));
-            } catch {
-              // client disconnected
-            }
+            // Not droppable: the frame is the viewer's only notice that the file
+            // moved. The queue is bounded by lib/sse-backpressure.ts.
+            writer.send(payload);
           };
           try {
             const watchedDirectory = path.dirname(filePath);
@@ -1130,7 +1150,7 @@ export async function GET(
           try { watcher?.close(); } catch { /* ignore */ }
           releaseWatch?.();
         },
-      });
+      }, sseQueuingStrategy());
       return new Response(stream, {
         headers: {
           "Content-Type": "text/event-stream",
@@ -1154,15 +1174,20 @@ export async function GET(
           .some((segment) =>
             IGNORED_NAMES.has(segment) || IGNORED_SUFFIXES.some((s) => segment.endsWith(s)));
       };
-      const stream = new ReadableStream({
+      const stream = new ReadableStream<Uint8Array>({
         start(controller) {
+          const writer = createSseWriter(controller, {
+            label: "dir:watch",
+            onClose: () => {
+              if (debounceTimer) clearTimeout(debounceTimer);
+              try { watcher?.close(); } catch { /* ignore */ }
+            },
+          });
           const send = (eventName: string, data: Record<string, unknown>) => {
             const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
-            try {
-              controller.enqueue(new TextEncoder().encode(payload));
-            } catch {
-              // client disconnected
-            }
+            // Not droppable: one coalesced frame per burst is the notice that the
+            // directory moved; the queue is bounded by lib/sse-backpressure.ts.
+            writer.send(payload);
           };
           send("connected", { path: filePath });
           // Coalesce bursts (builds, git operations) into a single change event.
@@ -1204,7 +1229,7 @@ export async function GET(
           if (debounceTimer) clearTimeout(debounceTimer);
           try { watcher?.close(); } catch { /* ignore */ }
         },
-      });
+      }, sseQueuingStrategy());
       return new Response(stream, {
         headers: {
           "Content-Type": "text/event-stream",

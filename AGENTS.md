@@ -523,6 +523,33 @@ Each one undid a real regression; the linked note has the reasoning.
   found" and the Git panel at "Reading the branches…" for one to three minutes (measured).
   Pinned by `e2e/panel-connection-budget.mjs`, `lib/app-events/bus.test.mjs`,
   `lib/fetch-timeout.test.mjs`. ([client-platform](docs/agents/client-platform.md))
+- **Every SSE response sizes its queue in bytes and bounds it** (`lib/sse-backpressure.ts`).
+  A `ReadableStream` queue is unbounded — `highWaterMark` only makes `desiredSize` go
+  negative, never `enqueue` — and a stream built without a queuing strategy reports a
+  **frame count** off a default of 1, so byte arithmetic becomes frame arithmetic. Measured:
+  4,069,908 live `system / JSArrayBufferData` (5.9 GB, average 1.4 KB, the largest in
+  identical pairs — one encoded frame per subscriber), repeated `SIGABRT`, and
+  `streams.queued` reporting **0 bytes** because the bucket summed only the agent streams
+  (`listAgentEventStreams`), which were zero at the time; the valve had nothing to release.
+  The retention probe named the site on a live server: the **app-events** route's
+  `TextEncoder.encode`, **841 MB live at `ratio 1.0`** — 556,714 frames of 1,511 bytes, all
+  reachable — over 100 unmetered streams, while the one guarded route (the agent event stream)
+  sat at `ratio 0.70` on a tenth the bytes. Six routes and the file/Git watch streams
+  enqueued with no guard at all, and the file serve poured `fs.createReadStream` into a web
+  stream with no `pause()`/`pull()`, copying every
+  chunk off the fs Buffer (the pairs). `createSseWriter()` drops the frames a later frame
+  repeats above the high-water mark, ends the stream at the backlog limit with
+  `controller.error` (a graceful `close()` is swallowed by the response pipeline and leaves
+  the socket — the zombie stream, #923) and releases the route's publishers once; a file, Git
+  or scheduled notice is bounded, never dropped. The page streams report their queue
+  (`registerPageStream(label, meter)` → `listPageStreamQueues()`) so `streams.queued` covers
+  every SSE backlog — the same 100-stream population measured **4.7 MB** after the fix, where
+  it grew 841 MB before it — a store the meter cannot name is a store the valve cannot
+  release. The
+  tool for a leak of this shape is a `WeakRef` retention probe over the inspector: the
+  sampling heap profiler does not see external ArrayBuffers (it sampled 59 MB while
+  `arrayBuffers` grew 100 MB). Pinned by `lib/sse-backpressure.test.mjs`.
+  ([fork-memory](docs/agents/fork-memory.md))
 - A portalled menu (`AppPopoverMenu`, opened from the tab bar's `+` and the file list's `Open Project/Folder`) wears `z-index: var(--z-popover)`, never the Git context menus' `70`. Those two are drawn *inside* a panel's stacking context, where 70 orders them against their own panel's siblings; `AppPopoverMenu` is portalled to `document.body`, where the right panel is 100 from 960px up and the sidebar is 200 — on 70 the menu painted under the panel that opened it and every row was unreachable. Pinned by `e2e/popover-menu-layer.mjs` (hit-test at a row's centre, plus a demoted pass) and `components/TabBar.open-menu.test.mjs`.
 - AI Merge refuses the states it must not enter **before** `git merge` runs, by name (`AgentMergeFailureReason`): a merge, rebase or cherry-pick already in progress, a detached HEAD, the same branch, a source ref that is gone, uncommitted tracked changes. Inferring them from `MERGE_HEAD` *after* git ran is what opened a session prompted to finish "the merge the app just started" inside a merge it never started. A clean merge is verified as a merge commit (`rev-list --parents`) and pushed only when an upstream exists. A conflicted merge is left mid-merge and handed to a session created by id (`lib/ai-merge-session.ts`) — never through the composer's `pendingAutoPrompt`, which could leave no session, no error and a mid-merge tree. The app never runs `git merge --abort`, `reset --hard`, a discard, or a force-push.
 - A project's identity is its canonical path (`projectKey`), never its display name, and the folders the user opened are persisted in `pi-web:added-projects`: the sidebar's list is derived from sessions on disk and `Open Folder` creates none, so an adopted folder that was not written down disappeared at the next restart. A project row validates through `/api/cwd/validate` before switching and is pruned when the folder is gone.

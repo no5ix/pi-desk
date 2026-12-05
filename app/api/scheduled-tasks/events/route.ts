@@ -1,4 +1,5 @@
 import { getScheduler, subscribeScheduledTaskEvents } from "@/lib/scheduled-tasks";
+import { createSseWriter, sseQueuingStrategy } from "@/lib/sse-backpressure";
 
 export const dynamic = "force-dynamic";
 
@@ -6,9 +7,9 @@ export const dynamic = "force-dynamic";
 // Scheduled view and the sidebar badge never poll.
 export async function GET(req: Request) {
   let dispose = () => {};
-  const stream = new ReadableStream({
+  const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const encoder = new TextEncoder();
+      const writer = createSseWriter(controller, { label: "scheduled-tasks/events", onClose: () => cleanup() });
       let closed = false;
       let heartbeat: ReturnType<typeof setInterval> | null = null;
       let unsubscribe = () => {};
@@ -22,19 +23,20 @@ export async function GET(req: Request) {
       };
       dispose = cleanup;
       req.signal?.addEventListener("abort", cleanup);
+      // Not droppable: a run's frame is the notice, and nothing later repeats it.
       const send = (data: unknown) => {
         if (closed) return;
-        try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`)); } catch { cleanup(); }
+        writer.sendJson(data);
       };
       unsubscribe = subscribeScheduledTaskEvents(send);
       send({ type: "scheduler_owner", owner: getScheduler().isOwner() });
       heartbeat = setInterval(() => {
         if (closed) return;
-        try { controller.enqueue(encoder.encode(":\n\n")); } catch { cleanup(); }
+        writer.send(":\n\n", { droppable: true });
       }, 30_000);
     },
     cancel() { dispose(); },
-  });
+  }, sseQueuingStrategy());
   return new Response(stream, {
     // `no-transform`: Next 16.4.6's route-handler compression would buffer
     // this stream (see the agent-events route).

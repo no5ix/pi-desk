@@ -67,6 +67,77 @@ printed a pressure line every minute for a 1 MB release. Default **1024** in pro
 heap, the signal the valve exists for). Clamped 256–32768, `0` off. RSS stays in the report
 (`rss`, `peakRss`) as the number Activity Monitor agrees with, and never as a trigger.
 
+## A queue nobody measures is a queue nobody can bound
+
+A `ReadableStream` queue is unbounded: `highWaterMark` only makes
+`controller.desiredSize` go negative, it never stops `enqueue`. The only thing
+standing between a slow client and an infinite queue is code that reads
+`desiredSize` — and a stream built without a queuing strategy reports a frame
+**count** off a default of 1, so arithmetic that reads like bytes is a frame
+count.
+
+Field report: a dev server ran ~10 h and died of `SIGABRT` repeatedly, the last
+with a 12 GB malloc region and 9.9 GB of `arrayBuffers`. The heap snapshot of
+the next leaking process (14.35 M nodes) held **4,069,908 live
+`system / JSArrayBufferData` nodes totalling 5.9 GB, average 1.4 KB**, the
+largest of them in **identical pairs**. The app's meter was silent: every bucket
+it owns was tiny and `streams.queued` said **0 bytes**, because that bucket only
+ever summed the **agent** event streams (`listAgentEventStreams`) — of which
+there were **0** at the time. Nothing the valve releases owns those bytes, so it
+reported `pressure: None` while managed memory sat at twice the ceiling.
+
+The retention probe then caught a second server growing the same way and named
+the site: **`TextEncoder.encode` inside the app-events route's `encode`, 841 MB
+live, `ratio = 1.0` — 556,714 frames of 1,511 bytes, every one of them still
+reachable** — over 100 open app-events streams, none of them metered. The agent
+event stream, the one route with the byte guard, sat at `ratio 0.70` on a tenth
+the bytes: the guard works, and the unguarded routes had nothing. After the fix
+the same 100 streams report **4.7 MB** in `streams.queued`.
+
+The allocation profile named the allocators (the SSE frame encoder at ~1.4 KB a
+frame, `Response.json`'s body, undici's `extractBody` copy). The tool that a
+leak of this shape needs is a **retention probe** — wrap the allocators over the
+inspector, keep a sampled `WeakRef` per site, sweep and sum what is still alive:
+the sampling heap profiler does not see external `ArrayBuffer`s at all (it
+sampled 59 MB while `arrayBuffers` grew by 100 MB).
+
+Unbounded, and invisible to the meter:
+
+- six SSE routes (`app-events`, `agent/running`, `background-tasks/events`,
+  `background-tasks/running`, `scheduled-tasks/events`, `auth/login`) plus the
+  file-watch and Git-watch streams: encode, `enqueue`, nothing watching the
+  queue. One `encoder.encode()` per subscriber per frame, so a broadcast to two
+  connections is a **pair** of identical `ArrayBuffer`s;
+- the file serve in `app/api/files/[...path]/route.ts`: `fs.createReadStream`
+  poured into a web stream with no `pause()` and no `pull()`, so a serve copied
+  **every chunk** off the fs Buffer into the queue. A client reading slower than
+  disk (a phone probing a video) queues the file, and the copy is why the
+  largest buffers came in identical pairs.
+
+The rule, in the words of the stream that already had it
+(`lib/agent-event-stream.ts`, issue #923): above the high-water mark drop the
+frames a later frame repeats; above the backlog limit end the stream, so the
+client reconnects and re-snapshots. `lib/sse-backpressure.ts` is that rule once:
+`sseQueuingStrategy()` makes `desiredSize` mean bytes, `createSseWriter()`
+enqueues only while the connection can take it, and it ends the stream with
+`controller.error` — a graceful `close()` is swallowed by the response pipeline
+and leaves the socket established (the zombie stream). A frame is `droppable`
+only where a later frame repeats it: the app-wide topics carry the current
+state, while a file, Git or scheduled notice is followed by nothing, so those
+are bounded and never dropped.
+
+The meter is the other half. `streams.queued` summed only the agent streams, so
+the page streams now hand their queue to the registry
+(`registerPageStream(label, () => writer.queuedBytes())` →
+`listPageStreamQueues()`) and the bucket counts every SSE backlog in the
+process. A store the valve cannot name is a store it cannot release.
+
+Pinned by `lib/sse-backpressure.test.mjs`: the strategy sizes in UTF-8 bytes, a
+droppable frame is dropped above the mark and a non-droppable one is not, the
+stream ends at the limit instead of growing past it, the route's publishers are
+released once, every SSE route in the app carries the byte guard, and the file
+serve pauses its disk read.
+
 ## What releases, and when
 
 | Store | Release | Tunable |
@@ -761,6 +832,7 @@ quietly regrows any of these is the regression to watch for.
 `bin/server-flags.js`, `scripts/dev-server.mjs`, `scripts/web-dev.mjs`,
 `scripts/lan-server.mjs`, `bin/pi-web.js`, `desktop/server-launcher.cjs`,
 `next.config.ts`, `lib/server-memory.ts`, `lib/client-memory.ts`,
+`lib/sse-backpressure.ts`, `lib/page-stream-registry.ts`,
 `lib/cache-registry.ts`, `lib/idle-session-cap.ts`, `lib/rpc-manager.ts`
 (`everPrompted`, `releaseIdleTimer`, `idleCapCandidate`, `enforceIdleSessionCap`),
 `lib/session-reader.ts` (`SM_CACHE_LIMITS`, `shrinkSessionManagerCache`),
@@ -785,7 +857,9 @@ Tests: `scripts/server-flags.test.mjs`, `scripts/prod-server-flags.test.mjs`,
 `app/api/agent/debug-route.integration.test.mjs`, `lib/next-config.test.mjs`,
 `lib/deferred-message-content.test.mjs`, `lib/tool-update-delta.test.mjs`,
 `lib/event-payload-limit.test.mjs`, `lib/agent-event-stream-phases.test.mjs`
-(the wire: deferral, order, deltas, the budget), `lib/chat-lazy-load.test.mjs`
+(the wire: deferral, order, deltas, the budget), `lib/chat-lazy-load.test.mjs`,
+`lib/sse-backpressure.test.mjs` (the byte strategy, the drop, the close, every
+route's guard)
 (the sliding window, the cursor, the protected row),
 `components/memory-live-path.test.mjs` (the client half no unit test can reach),
 `hooks/useAgentSession.history-owner.test.mjs` (the window names the session its rows

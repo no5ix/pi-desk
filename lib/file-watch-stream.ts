@@ -4,6 +4,7 @@ import { registerFileWatch } from "./file-watch-registry";
 import { fileVersion } from "./file-version-stamp";
 import { isSelfWrite, selfWriteIdFor } from "./file-self-writes";
 import { pageStreamLabel, registerPageStream } from "./page-stream-registry";
+import { createSseWriter, sseQueuingStrategy } from "./sse-backpressure";
 
 /**
  * One file-watch stream for many files.
@@ -118,7 +119,9 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
   // call, before the stream's start runs, so a request that never streams is still counted
   // and released like every other.
   const releaseWatch = registerFileWatch();
-  const releasePage = registerPageStream(pageStreamLabel("file-watch", request));
+  // The queue is metered through this once the stream exists (lib/server-memory.ts).
+  let queuedBytes: (() => number) | null = null;
+  const releasePage = registerPageStream(pageStreamLabel("file-watch", request), () => queuedBytes?.() ?? 0);
   const release = () => {
     if (closed) return;
     closed = true;
@@ -127,14 +130,14 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
     releasePage();
   };
 
-  const stream = new ReadableStream({
+  const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      const writer = createSseWriter(controller, { label: "file-watch", onClose: () => release() });
+      queuedBytes = writer.queuedBytes;
       const send = (frame: FileWatchFrame) => {
-        try {
-          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`));
-        } catch {
-          // The client is gone; the request's abort signal closes the watchers.
-        }
+        // Not droppable: the frame is the only notice that the file moved; a lost
+        // one leaves a viewer showing a stale buffer until the next change.
+        writer.sendJson(frame);
       };
 
       /**
@@ -262,7 +265,7 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
     cancel() {
       release();
     },
-  });
+  }, sseQueuingStrategy());
 
   return new Response(stream, { headers: SSE_HEADERS });
 }

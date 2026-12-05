@@ -1,5 +1,6 @@
 import { appEventSources, parseAppEventTopics } from "@/lib/app-events/topics";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
+import { createSseWriter, sseQueuingStrategy } from "@/lib/sse-backpressure";
 
 export const dynamic = "force-dynamic";
 
@@ -22,11 +23,14 @@ const HEARTBEAT_MS = 30_000;
  * the connection across the tabs of a browser.
  */
 export async function GET(req: Request) {
-  const releasePage = registerPageStream(pageStreamLabel("app-events", req));
+  // The meter reads the queue through this once the stream exists (`lib/server-memory.ts`).
+  let queuedBytes: (() => number) | null = null;
+  const releasePage = registerPageStream(pageStreamLabel("app-events", req), () => queuedBytes?.() ?? 0);
   let dispose = () => {};
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const encoder = new TextEncoder();
+      const writer = createSseWriter(controller, { label: "app-events", onClose: () => cleanup() });
+      queuedBytes = writer.queuedBytes;
       const topics = parseAppEventTopics(new URL(req.url).searchParams.get("topics"));
       const releases: (() => void)[] = [];
       let closed = false;
@@ -57,11 +61,9 @@ export async function GET(req: Request) {
 
       const encode = (data: unknown) => {
         if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
-        } catch {
-          cleanup();
-        }
+        // Every frame is the topic's current state, so a later frame repairs a
+        // dropped one; the queue is bounded by lib/sse-backpressure.ts.
+        writer.sendJson(data, { droppable: true });
       };
 
       for (const topic of topics) {
@@ -73,17 +75,13 @@ export async function GET(req: Request) {
 
       heartbeat = setInterval(() => {
         if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(":\n\n"));
-        } catch {
-          cleanup();
-        }
+        writer.send(":\n\n", { droppable: true });
       }, HEARTBEAT_MS);
     },
     cancel() {
       dispose();
     },
-  });
+  }, sseQueuingStrategy());
 
   return new Response(stream, {
     headers: {

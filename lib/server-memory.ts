@@ -21,6 +21,7 @@
 import { getHeapStatistics } from "node:v8";
 import { getRuntimeDiagnostics, getRuntimeStatus, requestIdleSessionCapSweep } from "./runtime-client";
 import { listAgentEventStreams } from "./agent-event-stream";
+import { listPageStreamQueues } from "./page-stream-registry";
 
 export interface DebugMemoryBucket {
   /** Stable dotted name: `sessions.live`, `caches.sessionManager`, `streams.queued`. */
@@ -270,10 +271,16 @@ function terminalBucket(): DebugMemoryBucket {
 }
 
 function streamBucket(): DebugMemoryBucket {
+  // The agent event streams meter themselves; the page streams (app-events, file
+  // and Git watches, a terminal) hand their queue over through the page-stream
+  // registry. Every one of them is an SSE backlog of ArrayBuffers, and a bucket
+  // that counted only the agent streams reported 0 bytes while the others grew.
   const streams = listAgentEventStreams();
+  const pages = listPageStreamQueues();
   let bytes = 0;
   for (const stream of streams) bytes += stream.queuedBytes;
-  return { name: "streams.queued", count: streams.length, bytes, note: "SSE backlogs awaiting a slow client" };
+  for (const page of pages) bytes += page.queuedBytes;
+  return { name: "streams.queued", count: streams.length + pages.length, bytes, note: "SSE backlogs awaiting a slow client" };
 }
 
 function mcpBucket(): DebugMemoryBucket {

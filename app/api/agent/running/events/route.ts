@@ -1,6 +1,7 @@
 import { getRunningRpcSessionIds, subscribeRunningSessions } from "@/lib/runtime-client";
 import { getSessionListVersion } from "@/lib/session-reader";
 import { getSessionUiStateRevision, subscribeSessionUiStateChange } from "@/lib/session-ui-state";
+import { createSseWriter, sseQueuingStrategy } from "@/lib/sse-backpressure";
 
 export const dynamic = "force-dynamic";
 
@@ -9,9 +10,9 @@ export const dynamic = "force-dynamic";
 // so the sidebar never has to poll.
 export async function GET(req: Request) {
   let dispose = () => {};
-  const stream = new ReadableStream({
+  const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const encoder = new TextEncoder();
+      const writer = createSseWriter(controller, { label: "agent/running", onClose: () => cleanup() });
       let closed = false;
       let unsubscribe = () => {};
       let unsubscribeUiState = () => {};
@@ -29,14 +30,10 @@ export async function GET(req: Request) {
       req.signal?.addEventListener("abort", cleanup);
       const encode = (data: unknown) => {
         if (closed) return false;
-        const text = `data: ${JSON.stringify(data)}\n\n`;
-        try {
-          controller.enqueue(encoder.encode(text));
-          return true;
-        } catch {
-          cleanup();
-          return false;
-        }
+        // Every frame carries the running set plus the sidebar's own revision, so
+        // a drop is repaired: the next frame bumps the revision the sidebar is
+        // showing and it refetches. The queue itself is bounded here.
+        return writer.sendJson(data, { droppable: true });
       };
 
       // Subscribe BEFORE taking the initial snapshot so no state change can slip
@@ -67,15 +64,14 @@ export async function GET(req: Request) {
       // Heartbeat to keep the connection alive through proxies/timeouts.
       if (!closed) heartbeat = setInterval(() => {
         if (closed) return;
-        try { controller.enqueue(encoder.encode(":\n\n")); }
-        catch { cleanup(); }
+        writer.send(":\n\n", { droppable: true });
       }, 30_000);
 
     },
     cancel() {
       dispose();
     },
-  });
+  }, sseQueuingStrategy());
 
   return new Response(stream, {
     headers: {

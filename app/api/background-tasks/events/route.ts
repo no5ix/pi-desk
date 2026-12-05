@@ -1,4 +1,5 @@
 import { subscribeBackgroundTasksChanges } from "@/lib/background-tasks/client";
+import { createSseWriter, sseQueuingStrategy } from "@/lib/sse-backpressure";
 
 export const dynamic = "force-dynamic";
 
@@ -28,9 +29,9 @@ export async function GET(request: Request) {
     });
   }
   let dispose = () => {};
-  const stream = new ReadableStream({
+  const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const encoder = new TextEncoder();
+      const writer = createSseWriter(controller, { label: "background-tasks/events", onClose: () => cleanup() });
       let closed = false;
       let unsubscribe = () => {};
       let heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -46,11 +47,9 @@ export async function GET(request: Request) {
       request.signal?.addEventListener("abort", cleanup);
       const encode = (data: unknown) => {
         if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
-        } catch {
-          cleanup();
-        }
+        // A frame is an invalidation, and the panel polls as a safety net, so a
+        // frame dropped behind a slow client costs a later refetch, not a hole.
+        writer.sendJson(data, { droppable: true });
       };
       const subscribe = subscribeBackgroundTasksChanges(sessionId, (change) => {
         if (change.type === "bridges") {
@@ -76,14 +75,14 @@ export async function GET(request: Request) {
       if (!closed) {
         heartbeat = setInterval(() => {
           if (closed) return;
-          try { controller.enqueue(encoder.encode(":\n\n")); } catch { cleanup(); }
+          writer.send(":\n\n", { droppable: true });
         }, 30_000);
       }
     },
     cancel() {
       dispose();
     },
-  });
+  }, sseQueuingStrategy());
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream",

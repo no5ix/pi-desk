@@ -18,6 +18,8 @@ export interface PageStreamLabel extends StreamClient {
   kind: PageStreamKind;
   /** The page id the stream was opened with (`?holder=`); null for an older page. */
   holder: string | null;
+  /** Queued bytes awaiting this connection, when the route reports them. */
+  queuedBytes?: () => number;
 }
 
 const PAGE_STREAM_REGISTRY: symbol = Symbol.for("pi-web:page-streams");
@@ -37,9 +39,14 @@ export function pageStreamLabel(kind: PageStreamKind, request: Request): PageStr
   return { kind, holder: isValidLivenessHolder(holder) ? holder : null, ...describeStreamClient(request.headers) };
 }
 
-/** Lists one open stream until the returned release runs; releasing again does nothing. */
-export function registerPageStream(label: PageStreamLabel): () => void {
-  const entry = { ...label };
+/** Lists one open stream until the returned release runs; releasing again does nothing.
+ *
+ * `meter` reports the stream's queued bytes so the memory meter can name an SSE
+ * backlog that belongs to no agent conversation (`lib/server-memory.ts`). Without
+ * it a stream's queue is invisible: the meter reported 0 bytes for every
+ * non-agent stream while one of them grew a dev server into a `SIGABRT`. */
+export function registerPageStream(label: PageStreamLabel, meter?: () => number): () => void {
+  const entry = { ...label, queuedBytes: meter };
   const streams = pageStreams();
   streams.add(entry);
   return () => {
@@ -48,5 +55,21 @@ export function registerPageStream(label: PageStreamLabel): () => void {
 }
 
 export function listPageStreams(): PageStreamLabel[] {
-  return [...pageStreams()].map((entry) => ({ ...entry }));
+  return [...pageStreams()].map((entry) => ({ kind: entry.kind, holder: entry.holder, address: entry.address, client: entry.client }));
+}
+
+/** Queued bytes per open page stream, for the meter. A stream without a meter counts 0. */
+export function listPageStreamQueues(): { kind: PageStreamKind; queuedBytes: number }[] {
+  const out: { kind: PageStreamKind; queuedBytes: number }[] = [];
+  for (const entry of pageStreams()) {
+    let bytes = 0;
+    try {
+      bytes = entry.queuedBytes?.() ?? 0;
+    } catch {
+      // A meter must never be the reason a debug read fails.
+      bytes = 0;
+    }
+    out.push({ kind: entry.kind, queuedBytes: Math.max(0, bytes) });
+  }
+  return out;
 }

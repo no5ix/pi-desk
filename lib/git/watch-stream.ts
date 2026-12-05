@@ -2,6 +2,7 @@ import { type FSWatcher, watch as fsWatch } from "node:fs";
 import path from "node:path";
 import { registerFileWatch } from "../file-watch-registry";
 import { pageStreamLabel, registerPageStream } from "../page-stream-registry";
+import { createSseWriter, sseQueuingStrategy } from "../sse-backpressure";
 import { buildGitWatchSpecs, type GitChangeScope, type GitEvent, subscribeGitEvents } from "./events";
 import type { RepositoryPaths } from "./repo-registry";
 
@@ -63,15 +64,18 @@ export function gitWatchTargets(paths: RepositoryPaths): WatchTarget[] {
 
 /** An SSE response reporting this repository's changes until the client goes. */
 export function createGitWatchResponse(options: GitWatchStreamOptions, request: Request): Response {
-  const encoder = new TextEncoder();
   const targets = gitWatchTargets(options.paths).slice(0, MAX_WATCHERS_PER_STREAM);
   // One of the page's long-lived connections (the panel shares it across the tabs of a
   // browser): the Debug panel counts these per page with the agent's, because the
   // browser's HTTP/1.1 pool is what the panel's own reads compete with.
-  const releasePageStream = registerPageStream(pageStreamLabel("git", request));
+  // The queue is metered through this once the stream exists (lib/server-memory.ts).
+  let queuedBytes: (() => number) | null = null;
+  const releasePageStream = registerPageStream(pageStreamLabel("git", request), () => queuedBytes?.() ?? 0);
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      const writer = createSseWriter(controller, { label: "git", onClose: () => cleanup() });
+      queuedBytes = writer.queuedBytes;
       const watchers: FSWatcher[] = [];
       const releases: (() => void)[] = [];
       const timers = new Map<GitChangeScope, ReturnType<typeof setTimeout>>();
@@ -79,11 +83,9 @@ export function createGitWatchResponse(options: GitWatchStreamOptions, request: 
 
       const send = (event: GitEvent) => {
         if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`));
-        } catch {
-          // The stream is already closed.
-        }
+        // Not droppable: the frame is the panel's only notice that the repository
+        // moved; the queue is bounded by lib/sse-backpressure.ts instead.
+        writer.send(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
       };
 
       const publish = (scope: GitChangeScope) => {
@@ -161,19 +163,13 @@ export function createGitWatchResponse(options: GitWatchStreamOptions, request: 
 
       const keepAlive = setInterval(() => {
         if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(": keep-alive\n\n"));
-        } catch {
-          // The stream is already closed.
-        }
+        writer.send(": keep-alive\n\n", { droppable: true });
       }, KEEP_ALIVE_MS);
 
-      controller.enqueue(
-        encoder.encode(`event: connected\ndata: ${JSON.stringify({ repoId: options.repoId })}\n\n`),
-      );
+      writer.send(`event: connected\ndata: ${JSON.stringify({ repoId: options.repoId })}\n\n`);
       request.signal.addEventListener("abort", cleanup, { once: true });
     },
-  });
+  }, sseQueuingStrategy());
 
   return new Response(stream, {
     headers: {

@@ -4,6 +4,7 @@ import { invalidateModelsCache } from "@/lib/models-cache";
 import { createModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { oauthLoginOptions } from "@/lib/oauth-login-options";
 import { errorMessage } from "@/lib/errors";
+import { createSseWriter, sseQueuingStrategy, type SseWriter } from "@/lib/sse-backpressure";
 
 export const dynamic = "force-dynamic";
 
@@ -51,18 +52,17 @@ export async function GET(
 ) {
   const { provider } = await params;
 
-  const encoder = new TextEncoder();
   // An extension's login can report progress from a timer or a server event
   // after this stream closed (login settled, or the client went away). Enqueue
   // then throws outside any await of ours: an uncaughtException in the log.
   let closed = false;
-  const send = (controller: ReadableStreamDefaultController, data: unknown) => {
+  let writer: SseWriter | null = null;
+  const send = (controller: ReadableStreamDefaultController<Uint8Array>, data: unknown) => {
     if (closed) return;
-    try {
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
-    } catch {
-      closed = true;
-    }
+    // The writer bounds the queue: an OAuth flow is short, but a client that
+    // stopped reading must not hold frames (lib/sse-backpressure.ts).
+    writer ??= createSseWriter(controller, { label: "auth/login", onClose: () => { closed = true; } });
+    writer.sendJson(data);
   };
   const close = (controller: ReadableStreamDefaultController) => {
     if (closed) return;
@@ -200,7 +200,7 @@ export async function GET(
       closed = true;
       abort.abort();
     },
-  });
+  }, sseQueuingStrategy());
 
   return new Response(stream, {
     headers: {

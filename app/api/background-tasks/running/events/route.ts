@@ -1,4 +1,5 @@
 import { listBackgroundTasksRunning, subscribeBackgroundTasksRunning } from "@/lib/background-tasks/client";
+import { createSseWriter, sseQueuingStrategy } from "@/lib/sse-backpressure";
 
 export const dynamic = "force-dynamic";
 
@@ -12,9 +13,9 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(request: Request) {
   let dispose = () => {};
-  const stream = new ReadableStream({
+  const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const encoder = new TextEncoder();
+      const writer = createSseWriter(controller, { label: "background-tasks/running", onClose: () => cleanup() });
       let closed = false;
       let unsubscribe = () => {};
       let heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -30,13 +31,10 @@ export async function GET(request: Request) {
       request.signal?.addEventListener("abort", cleanup);
       const encode = (data: unknown) => {
         if (closed) return false;
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
-          return true;
-        } catch {
-          cleanup();
-          return false;
-        }
+        // Not droppable: a slow reader that is simply behind, not gone, must
+        // still see the counts move. The queue is bounded by
+        // lib/sse-backpressure.ts (512 KB, closed at the backlog limit).
+        return writer.sendJson(data);
       };
 
       // Subscribe before the snapshot, so a change in the gap is not lost. A duplicate frame is
@@ -52,14 +50,13 @@ export async function GET(request: Request) {
       // Heartbeat, so a proxy with an idle timeout does not close the stream.
       if (!closed) heartbeat = setInterval(() => {
         if (closed) return;
-        try { controller.enqueue(encoder.encode(":\n\n")); }
-        catch { cleanup(); }
+        writer.send(":\n\n", { droppable: true });
       }, 30_000);
     },
     cancel() {
       dispose();
     },
-  });
+  }, sseQueuingStrategy());
 
   return new Response(stream, {
     headers: {
