@@ -388,8 +388,15 @@ async function registerLanguageTokenizer(language: string): Promise<void> {
   await import("monaco-editor/esm/vs/basic-languages/monaco.contribution");
 }
 
-/** Await the one registration this page has for `language`, started on demand. */
-function loadLanguageTokenizer(language: string): Promise<void> {
+/**
+ * Await the one registration this page has for `language`, started on demand.
+ *
+ * Exported because the panel's Diff view (`MonacoDiffView`) colours its models
+ * with the same per-language tokenizers: one registry, one promise per language,
+ * one map of literal specifiers. A second copy of that map is how a language the
+ * map learned would be coloured in one tab and not the other.
+ */
+export function loadLanguageTokenizer(language: string): Promise<void> {
   const running = languageRegistrations.get(language);
   if (running) return running;
   // The promise is recorded first, and its own cleanup compares the map against

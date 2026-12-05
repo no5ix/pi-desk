@@ -442,6 +442,16 @@ const EDITOR_SURFACE_OVERRIDES = {
   "editorBracketMatch.border": "#e6b450",
   "editorGutter.foreground": "#6c738099",
   "editorGutter.foregroundIsActive": "#6c7380e6",
+  // The diff editor's washes, from the vendored theme. The file panel's Diff tab
+  // is Monaco's diff editor (components/MonacoDiffView.tsx), and these are the
+  // hues it paints an inserted and a removed line with on the dark page. They
+  // must be hex+alpha: Monaco's theme service runs every color through
+  // Color.fromHex, and an rgba() string parses to nothing and falls back to its
+  // own red — measured: the whole diff washed red.
+  "diffEditor.insertedTextBackground": "#7fd9621f",
+  "diffEditor.removedTextBackground": "#f26d781f",
+  "diffEditor.insertedLineBackground": "#7fd9621f",
+  "diffEditor.removedLineBackground": "#f26d781f",
   // Bracket pairs, in the palette's accents. Monaco's own defaults are gold,
   // magenta and blues the palette does not use, and they show up as bright spans
   // in every file with brackets.
@@ -653,6 +663,22 @@ const lightMonacoRules = [...syntaxRules.values()].map((rule) => ({
  *  own step and is said so here, because the editor must not be the one place
  *  that keeps a dark plate on a light page. */
 const light = (token) => lightPalette.value(token).trim();
+
+/**
+ * An `rgba(r, g, b, a)` plate as the hex+alpha Monaco's theme service can read.
+ * Every color in a theme runs through `Color.fromHex`, and an `rgba(...)` string
+ * parses to nothing there and falls back to Monaco's own red — measured: the
+ * whole diff washed red. The paper palette names its translucent plates in rgba,
+ * so the washes are converted here rather than carried as a string the editor
+ * cannot use.
+ */
+const rgbaToHexAlpha = (value) => {
+  const m = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)$/.exec(value.trim());
+  if (!m) return value.trim();
+  const hex = (n) => Math.round(Number(n)).toString(16).padStart(2, "0");
+  const alpha = Math.round(Math.min(1, Math.max(0, Number(m[4]))) * 255).toString(16).padStart(2, "0");
+  return `#${hex(m[1])}${hex(m[2])}${hex(m[3])}${alpha}`;
+};
 const lightMonacoColors = {
   "editor.background": light("--editor-bg"),
   "editor.foreground": light("--editor-fg"),
@@ -751,11 +777,13 @@ const lightMonacoColors = {
   "editorGuideType.activeIndent": light("--editor-indent-active-guide"),
   "editorGuideType.bracketPair": light("--editor-indent-guide"),
   "editorGuideType.activeBracketPair": light("--editor-indent-active-guide"),
-  // The patch's gutter and text, in the file panel's own diff inks.
-  "diffEditor.insertedTextBackground": light("--diff-added-bg"),
-  "diffEditor.removedTextBackground": light("--diff-deleted-bg"),
-  "diffEditor.insertedLineBackground": light("--diff-added-bg"),
-  "diffEditor.removedLineBackground": light("--diff-deleted-bg"),
+  // The patch's gutter and text, in the file panel's own diff inks. The paper
+  // palette names these plates in rgba; Monaco's theme service reads hex+alpha
+  // only, so they are converted (a raw rgba() washes the diff Monaco's red).
+  "diffEditor.insertedTextBackground": rgbaToHexAlpha(light("--diff-added-bg")),
+  "diffEditor.removedTextBackground": rgbaToHexAlpha(light("--diff-deleted-bg")),
+  "diffEditor.insertedLineBackground": rgbaToHexAlpha(light("--diff-added-bg")),
+  "diffEditor.removedLineBackground": rgbaToHexAlpha(light("--diff-deleted-bg")),
   "textLink.foreground": light("--md-link"),
 };
 

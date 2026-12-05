@@ -147,15 +147,23 @@ test("the branch tree is the app's own tree model, not Branchshift's copy of it"
 });
 
 test("one diff renderer, one patch parser, and git read through the panel's one door", () => {
-  assert.match(detail, /from "\.\.\/\.\.\/DiffView"/, "the diff is painted by the app's one diff view");
+  assert.match(detail, /from "\.\.\/\.\.\/DiffView"/, "the commit diff is painted by the app's one diff view");
   assert.match(detail, /<DiffView patch=\{patch\} \/>/, "the same renderer, handed the commit's patch");
-  assert.match(diffView, /export function DiffView\(/, "the shared module exports the app's diff view — one renderer");
+  assert.match(diffView, /export function DiffView\(/, "the shared module exports the app's diff view");
   // The renderer's layout is the app-wide setting, read on every render: a commit's
   // diff, a file's diff and the chat's patch cards switch together. A renderer with a
   // local layout default is the bug this pins.
   assert.match(diffView, /useEffectiveDiffViewMode\(\)/, "the diff view reads the app's diff display mode");
   assert.match(diffView, /layout === "split"[\s\S]*SplitPatchView/, "and it can paint two columns");
-  assert.match(fileViewer, /<DiffView patch=\{activeDiff\?\.patch \?\? ""\} \/>/, "the file panel uses that same renderer");
+  // The file panel's Diff tab is Monaco's diff editor — virtualized, so a large
+  // file's diff loads instead of painting thousands of DOM rows — and the patch
+  // renderer stays as the fallback for the answers that only carry a patch.
+  assert.match(fileViewer, /import \{ MonacoDiffView \} from ".\/MonacoDiffView"/, "the file panel imports the Monaco diff");
+  assert.match(fileViewer, /<MonacoDiffView[\s\S]*?original=\{activeDiff\?\.original \?\? ""\}/, "the file panel hands the diff's two sides to Monaco");
+  assert.match(fileViewer, /<DiffView patch=\{activeDiff\?\.patch \?\? ""\} \/>/, "the patch renderer stays the fallback");
+  const monacoDiff = read("./MonacoDiffView.tsx");
+  assert.match(monacoDiff, /createDiffEditor\(/, "the diff is painted by Monaco's diff editor, not by DOM rows");
+  assert.match(monacoDiff, /useEffectiveDiffViewMode\(\)/, "and it reads the app's diff display mode too — one layout switch, both renderers");
   assert.match(detail, /import \{ patchForFile \} from "@\/lib\/patch"/, "one file's section is cut by the shared patch parser");
   assert.match(detail, /fetch\(`\/api\/git\/commit-diff\?\$\{query\}`/, "a commit's patch comes from the app's route");
   // Every git read and write in the panel is a command name on one envelope, and the

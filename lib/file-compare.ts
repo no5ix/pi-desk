@@ -25,7 +25,7 @@ export const MAX_COMPARE_BYTES = 2 * 1024 * 1024;
 export type CompareFailureCode = "DENIED" | "NOT_FOUND" | "TOO_LARGE" | "BINARY";
 
 export type CompareResult =
-  | { ok: true; patch: string; identical: boolean }
+  | { ok: true; patch: string; identical: boolean; /** The first file's text, for the Monaco diff pair. */ aContent: string; /** The second file's text. */ bContent: string }
   | { ok: false; code: CompareFailureCode; message: string };
 
 export const COMPARE_FAILURE_STATUS: Record<CompareFailureCode, number> = {
@@ -53,6 +53,7 @@ export async function compareFiles(
   options: { roots?: Set<string> } = {},
 ): Promise<CompareResult> {
   const roots = options.roots ?? resolveRealRoots(await getAllowedFileRoots());
+  const readTexts: string[] = [];
   for (const target of [left, right]) {
     if (!await authorizedReadable(target, roots)) {
       return { ok: false, code: "DENIED", message: "Both files must be inside a browsable folder" };
@@ -62,9 +63,11 @@ export async function compareFiles(
     if (stat.size > MAX_COMPARE_BYTES) {
       return { ok: false, code: "TOO_LARGE", message: "Each file must be under 2 MB to compare" };
     }
-    if (looksBinary(await fs.readFile(target, "utf8"))) {
+    const text = await fs.readFile(target, "utf8");
+    if (looksBinary(text)) {
       return { ok: false, code: "BINARY", message: "A binary file has no text diff" };
     }
+    readTexts.push(text);
   }
   const executor = new GitExecutor(path.dirname(left));
   const patch = await executor.text(
@@ -72,5 +75,5 @@ export async function compareFiles(
     { allowedExitCodes: [0, 1], maxBuffer: 16 * 1024 * 1024 },
   );
   // Exit 0 means no difference, and git prints nothing for it.
-  return { ok: true, patch, identical: patch.trim() === "" };
+  return { ok: true, patch, identical: patch.trim() === "", aContent: readTexts[0] ?? "", bContent: readTexts[1] ?? "" };
 }

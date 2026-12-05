@@ -199,7 +199,14 @@ const realFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input, init) => {
   const url = new URL(String(input?.url ?? input), "http://fixture.local");
   if (url.pathname === "/api/files/compare") {
-    return new Response(JSON.stringify({ patch: COMPARE_PATCH, identical: false }), {
+    // The real route carries the pair's two sides beside the patch, and the
+    // pane is Monaco's diff editor: the sides are what it paints.
+    return new Response(JSON.stringify({
+      patch: COMPARE_PATCH,
+      identical: false,
+      aContent: JSON_TEXT,
+      bContent: JSON_TEXT_ALT,
+    }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });

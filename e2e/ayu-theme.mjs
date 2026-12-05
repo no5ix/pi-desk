@@ -93,7 +93,7 @@ const server = createServer(async (req, res) => {
     }
   }
   res.setHeader("Content-Type", "text/html");
-  res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/styles.css"></head>
+  res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/fixture.css"><link rel="stylesheet" href="/styles.css"></head>
 <body style="margin:0;background:var(--bg)"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>`);
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -115,21 +115,19 @@ const COMMENT = "rgba(172, 182, 191, 0.55)";
 const PAGE = "rgb(11, 14, 20)";
 const GUIDE = "rgba(108, 115, 128, 0.2)";
 const LIGHT_PAGE = "rgb(255, 255, 255)";
-/* The patch's own inks, in both layouts. Unified: the palette's added and
- * removed (`--diff-added`, `--diff-deleted`) — the same hues the `Edit` panel
- * gives an added and a removed line of a `.patch` file. Split: the plate a
- * changed cell wears (`--diff-added-word-bg`, `--diff-deleted-word-bg`), the
- * palette's added and removed hues under a low alpha. */
-const ADDED = "rgb(127, 217, 98)";
-const REMOVED = "rgb(242, 109, 120)";
-const SPLIT_ADDED = "rgba(127, 217, 98, 0.12)";
-const SPLIT_REMOVED = "rgba(242, 109, 120, 0.14)";
+/* The comparison pane is Monaco's diff editor, so its washes are the theme's
+ * own diff tokens: the generated Ayu Monokai palette's inserted and removed
+ * line backgrounds (`diffEditor.insertedLineBackground` / `removedLineBackground`
+ * in `lib/editor/ayu-monokai.ts`), as a browser reports them. */
+const MONACO_DIFF_INSERTED = "rgba(127, 217, 98, 0.12)"; // #7fd9621f, the vendored theme's inserted wash
+const MONACO_DIFF_REMOVED = "rgba(242, 109, 120, 0.12)"; // #f26d781f, the vendored theme's removed wash
 const LIGHT_HEADING = "rgb(154, 103, 0)";
 const LIGHT_KEYWORD = "rgb(164, 98, 42)";
 const LIGHT_STRING = "rgb(107, 139, 35)";
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1180, height: 1500 } });
+page.on("console", (msg) => { if (msg.type() === "error" || msg.type() === "warning") console.log("PAGE-", msg.type(), msg.text().slice(0, 300)); });
 const failures = [];
 const pageErrors = [];
 // A script error carries a message; a failed resource load reaches `pageerror`
@@ -427,38 +425,51 @@ for (const painted of paintedJson) {
  * "Select for Compare" then "Compare with X" opens the pair, and the pane is the
  * whole answer to the second press. `compareWith` is the prop that makes the
  * viewer ask `/api/files/compare`; drop it and the tab opens the file as text —
- * the regression, and the reason this is measured in a browser. Both layouts are
- * read: the pair is the same patch, drawn as columns by default and as rows by
- * the pane's own control.
+ * the regression, and the reason this is measured in a browser. The pane is
+ * **Monaco's diff editor** (`components/MonacoDiffView.tsx`): the pair's two
+ * sides travel with the answer and the editor computes and virtualizes the
+ * changes, so the measurements are Monaco's own DOM — the diff widget and the
+ * inserted and deleted line washes — in the theme's diff tokens, not the patch
+ * view's rows. Both layouts are read: the pair is drawn side by side by default
+ * and as one column by the app's setting.
  */
-await visit("theme.json", "diff", "dark", ".file-diff-source-note", "&compare=theme-alt.json");
+await visit("theme.json", "diff", "dark", ".monaco-diff-editor", "&compare=theme-alt.json");
 await page.screenshot({ path: `${shots}/compare-split-dark.png`, fullPage: true });
 const compare = await page.evaluate(() => ({
   note: document.querySelector(".file-diff-source-note")?.textContent ?? "",
-  splitAdded: document.querySelectorAll(".file-diff-split-cell.is-added").length,
-  splitRemoved: document.querySelectorAll(".file-diff-split-cell.is-removed").length,
+  widget: Boolean(document.querySelector(".monaco-diff-editor")),
+  sideBySide: Boolean(document.querySelector(".monaco-diff-editor.side-by-side")),
+  inserted: document.querySelectorAll(".monaco-diff-editor .insert-sign").length,
+  deleted: document.querySelectorAll(".monaco-diff-editor .delete-sign").length,
   editor: Boolean(document.querySelector(".file-editor-host")),
   empty: Boolean(document.querySelector(".file-diff-empty")),
 }));
 if (!compare.note.includes("theme.json") || !compare.note.includes("theme-alt.json")) {
   note(`compare caption: the pane says "${compare.note}", expected both paths of the pair`);
 }
-if (compare.splitAdded === 0) note("compare split: no added cell — the pane is not drawing the pair's patch");
-if (compare.splitRemoved === 0) note("compare split: no removed cell — the pane is not drawing the pair's patch");
+if (!compare.widget) note("compare: the pane did not open Monaco's diff editor — the tab is not a diff");
+if (!compare.sideBySide) note("compare split: the diff is not side by side — the app's layout is split");
+if (compare.inserted === 0) note("compare split: no inserted line — the pane is not drawing the pair's change");
+if (compare.deleted === 0) note("compare split: no deleted line — the pane is not drawing the pair's change");
 if (compare.editor) note("compare mode: the pane opened an editor — the tab is a comparison, not a file");
 if (compare.empty) note("compare mode: the pane says “no changes” for a pair that differs");
-await check("compare added plate", ".file-diff-split-cell.is-added", { "background-color": SPLIT_ADDED });
-await check("compare removed plate", ".file-diff-split-cell.is-removed", { "background-color": SPLIT_REMOVED });
+await check("compare inserted wash", ".monaco-diff-editor .line-insert", { "background-color": MONACO_DIFF_INSERTED });
+await check("compare deleted wash", ".monaco-diff-editor .line-delete", { "background-color": MONACO_DIFF_REMOVED });
 
-// The other layout: rows, with the palette's added and removed ink on the `+` and
-// `-` of each row. The layout is the app's one setting and Settings owns its control —
-// a file header's row used to change every diff in the app, and the row never said so —
-// so the test asks for the layout the way the app keeps it, then opens the pair again.
+// The other layout: one column. The layout is the app's one setting and Settings
+// owns its control — a file header's row used to change every diff in the app, and
+// the row never said so — so the test asks for the layout the way the app keeps it,
+// then opens the pair again.
 await page.evaluate(() => window.localStorage.setItem("pi-diff-view-mode", "unified"));
-await visit("theme.json", "diff", "dark", ".file-diff-line.is-added", "&compare=theme-alt.json");
+await visit("theme.json", "diff", "dark", ".monaco-diff-editor", "&compare=theme-alt.json");
 await page.screenshot({ path: `${shots}/compare-unified-dark.png`, fullPage: true });
-await check("compare unified added line", ".file-diff-line.is-added .file-diff-line-prefix", { color: ADDED });
-await check("compare unified removed line", ".file-diff-line.is-removed .file-diff-line-prefix", { color: REMOVED });
+const unified = await page.evaluate(() => ({
+  sideBySide: Boolean(document.querySelector(".monaco-diff-editor.side-by-side")),
+  inserted: document.querySelectorAll(".monaco-diff-editor .insert-sign").length,
+}));
+if (unified.sideBySide) note("compare unified: the diff is still side by side — the setting did not reach Monaco");
+if (unified.inserted === 0) note("compare unified: no inserted line in one column");
+await check("compare unified inserted wash", ".monaco-diff-editor .line-insert", { "background-color": MONACO_DIFF_INSERTED });
 
 // ---------------------------------------------------------------- Light theme
 await visit("notes.md", "preview", "light", `${PREVIEW} h1`);

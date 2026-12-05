@@ -13,10 +13,22 @@ external store, so **every open diff changes when the switch moves** — a tab t
 remembers its own layout is the disagreement this rule prevents.
 
 - `hooks/useDiffViewMode.ts` → `useEffectiveDiffViewMode()` is the only reader.
-- `components/DiffView.tsx` is the only diff renderer (`DiffView`, the unified/split
-  layouts). `components/FileViewer.tsx`,
-  `components/git/log/CommitDetail.tsx` and `components/git/dialogs/GitDialogs.tsx`
-  render through it. A new diff surface renders through it too.
+- `components/DiffView.tsx` is the app's patch renderer: the unified/split layouts,
+  and the renderer for every surface that has a patch and nothing else —
+  `components/git/log/CommitDetail.tsx`, `components/git/dialogs/GitDialogs.tsx`,
+  and the file panel's Diff tab when the answer carries no two sides (a
+  session's record of a file).
+- **The file panel's Diff tab is Monaco's diff editor**
+  (`components/MonacoDiffView.tsx`), not a column of DOM rows: a large file's
+  patch used to be thousands of rows the Source-tab technology painted, and the
+  tab never finished loading. The server answers carry both sides for it —
+  `original` / `modified` on `GET /api/git/diff` (the index's blob, or the
+  commit's parent; `""` for a file with no earlier side), `aContent` /
+  `bContent` on `GET /api/files/compare` — and Monaco computes the changes and
+  virtualizes the result. `FileViewer` picks the renderer by what the answer
+  carries (`diffHasSides`); the patch stays in the answer for the fallback and
+  for the surfaces that read it. Both renderers read the one layout setting, so
+  the switch repaints either.
 - **Settings › General owns the layout's control** (its row writes
   `writeDiffViewMode()`). A diff pane carries no Split/Unified switch: a row of one file's
   header repainting every diff in the app read as a per-tab control, which is the

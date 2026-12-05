@@ -110,6 +110,10 @@ export const ayuMonokaiMonacoColors = {
   "editor.inactiveSelectionBackground": "#409fff21",
   "editorGutter.foreground": "#6c738099",
   "editorGutter.foregroundIsActive": "#6c7380e6",
+  "diffEditor.insertedTextBackground": "#7fd9621f",
+  "diffEditor.removedTextBackground": "#f26d781f",
+  "diffEditor.insertedLineBackground": "#7fd9621f",
+  "diffEditor.removedLineBackground": "#f26d781f",
   "editorBracketHighlight.foreground1": "#FFB454",
   "editorBracketHighlight.foreground2": "#D2A6FF",
   "editorBracketHighlight.foreground3": "#59C2FF",
@@ -554,10 +558,10 @@ export const ayuMonokaiLightMonacoColors = {
   "editorGuideType.activeIndent": "rgba(0, 0, 0, 0.2)",
   "editorGuideType.bracketPair": "rgba(0, 0, 0, 0.08)",
   "editorGuideType.activeBracketPair": "rgba(0, 0, 0, 0.2)",
-  "diffEditor.insertedTextBackground": "rgba(74, 138, 43, 0.12)",
-  "diffEditor.removedTextBackground": "rgba(192, 69, 63, 0.12)",
-  "diffEditor.insertedLineBackground": "rgba(74, 138, 43, 0.12)",
-  "diffEditor.removedLineBackground": "rgba(192, 69, 63, 0.12)",
+  "diffEditor.insertedTextBackground": "#4a8a2b1f",
+  "diffEditor.removedTextBackground": "#c0453f1f",
+  "diffEditor.insertedLineBackground": "#4a8a2b1f",
+  "diffEditor.removedLineBackground": "#c0453f1f",
   "textLink.foreground": "#1f7ead"
 } as const;
 

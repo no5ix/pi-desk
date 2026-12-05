@@ -16749,6 +16749,21 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
    its left rail and the sign's ink are rules here, in the palette's diff roles
    — the same greens and reds as the editor's diff gutter and the minimap, so a
    line means the same thing in the row, the gutter and the map. */
+
+/* The Monaco diff editor's box (components/MonacoDiffView.tsx): the wrapper fills
+   the viewer's content area and the widget scrolls itself inside it, so the
+   wrapper only has to hand it the room. The diff's washes are Monaco theme
+   colors, not these rules: the palette's diffEditor.* tokens paint them. */
+.file-diff-monaco {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.file-diff-monaco-host {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .file-diff-gap {
   padding: 2px 16px;
   border-top: var(--hairline) solid var(--border);

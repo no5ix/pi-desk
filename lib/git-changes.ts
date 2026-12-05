@@ -300,6 +300,27 @@ async function createTrackedFilePatch(
   }
 }
 
+/** The cap on one side's bytes when the answer carries both sides for Monaco. */
+const DIFF_SIDE_MAX_BYTES = TEXT_PREVIEW_MAX_BYTES * 4;
+
+/**
+ * A blob's text, as the diff's side of a file. `spec` is git's own
+ * `<rev>:<path>` — a commit's copy, its parent's, or the index's (`:<path>`, a
+ * new file's "before" is simply absent). The blob is sized before it is read, so
+ * a generated bundle never becomes a response body; a path that is not there
+ * answers `null`. A side that cannot be read is `null`, and the answer simply
+ * stops carrying the pair, which is the patch view's story.
+ */
+async function readSideBlob(repositoryRoot: string, spec: string, gitConfig: readonly string[]): Promise<string | null> {
+  try {
+    const size = await runGit(repositoryRoot, [...gitConfig, "cat-file", "-s", spec]);
+    if (Number(size.trim()) > DIFF_SIDE_MAX_BYTES) return null;
+    return await runGit(repositoryRoot, [...gitConfig, "show", spec], DIFF_SIDE_MAX_BYTES + 1024);
+  } catch {
+    return null;
+  }
+}
+
 // The file's own repository, not the cwd's: a session may start in a plain folder
 // holding several repositories. A deleted file's folder may be gone too, so start
 // from its nearest existing ancestor; fall back to the cwd.
@@ -332,7 +353,14 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
     };
     const change = (await run([ref + "^", ref])) ?? (await run(["show", "--format=", ref]));
     if (!change) return { supported: false };
-    return { supported: true, status: "modified", patch: change };
+    // Both sides for Monaco's diff editor: the commit's copy and its parent's.
+    // A file the commit adds has no parent side, and the empty string is that
+    // answer — not a missing side. A side too large to carry leaves the patch
+    // as the answer, which is the file panel's fallback.
+    const modified = await readSideBlob(repositoryRoot, `${ref}:${relative}`, []);
+    if (modified === null) return { supported: true, status: "modified", patch: change };
+    const original = (await readSideBlob(repositoryRoot, `${ref}^:${relative}`, [])) ?? "";
+    return { supported: true, status: "modified", patch: change, original, modified };
   }
   // Git names the repository by its real path, while the file and the cwd may be named
   // through a link: compare real paths. A file whose real path leaves the repository
@@ -356,25 +384,62 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
   if (status === "deleted") {
     const patch = await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig);
     if (!patch?.includes("\n@@ ")) return { supported: false };
-    return { supported: true, status, patch };
+    // A deletion's Monaco sides: the blob as it was, and nothing as it is now.
+    // The revision is the index (`":"`); `readSideBlob` builds `<rev>:<path>`.
+    const oldSide = (await readSideBlob(repositoryRoot, `:${entry.originalPath ?? relativePath}`, gitConfig))
+      ?? (await readSideBlob(repositoryRoot, `:${relativePath}`, gitConfig));
+    return oldSide === null
+      ? { supported: true, status, patch }
+      : { supported: true, status, patch, original: oldSide, modified: "" };
   }
 
+  // The file as it is now, for the diff's right side. The cap is the side's own
+  // (`DIFF_SIDE_MAX_BYTES`), not the text preview's: a file over the preview's
+  // 256 KB used to answer `{ supported: false }` and never reach a diff at all —
+  // the large file whose Diff tab "never loads" — while Monaco's diff editor is
+  // virtualized and diffs a megabyte in its worker without batting an eye. A
+  // binary (a NUL byte in the first chunk) still has no text diff.
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(resolvedFilePath);
   } catch {
     return { supported: false };
   }
-  if (!stat.isFile() || stat.size > TEXT_PREVIEW_MAX_BYTES) return { supported: false };
+  let newContent: string | null = null;
+  if (stat.isFile() && stat.size <= DIFF_SIDE_MAX_BYTES) {
+    const currentBuffer = fs.readFileSync(resolvedFilePath);
+    if (!hasNullByte(currentBuffer)) newContent = currentBuffer.toString("utf8");
+  }
+  if (newContent === null) return { supported: false };
 
-  const currentBuffer = fs.readFileSync(resolvedFilePath);
-  if (hasNullByte(currentBuffer)) return { supported: false };
-  const newContent = currentBuffer.toString("utf8");
-
-  let patch: string;
   if (status === "untracked") {
-    patch = createAddedFilePatch(relativePath, newContent);
-  } else {
+    // A new file has no earlier side: the empty string is the honest answer, and
+    // it is what paints the file as wholly added in the Monaco diff. The patch
+    // stays for the surfaces that read a patch as text, at any size.
+    const patch = createAddedFilePatch(relativePath, newContent);
+    return { supported: true, status, patch, original: "", modified: newContent };
+  }
+
+  // The patch is the small file's story: the patch renderer's DOM rows are what
+  // a large file could never finish painting, so over the preview's cap the
+  // answer carries the sides and no patch, and the panel hands them to Monaco.
+  const patchFor = stat.size <= TEXT_PREVIEW_MAX_BYTES
+    ? (await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig)) ?? ""
+    : "";
+  if (patchFor && !patchFor.includes("\n@@ ")) return { supported: false };
+  if (!patchFor && status !== "added" && stat.size > TEXT_PREVIEW_MAX_BYTES) {
+    // The sides-only answer: git produced no patch (a large change, or none the
+    // patch view could carry) and the file is over the cap, so the pair is the
+    // whole answer. A file git says changed always has hunks for Monaco to find.
+    const oldPath = entry.originalPath && entry.originalPath !== relativePath ? entry.originalPath : relativePath;
+    const original = await readSideBlob(repositoryRoot, `:${oldPath}`, gitConfig);
+    return original === null
+      ? { supported: false }
+      : { supported: true, status, original, modified: newContent };
+  }
+
+  let patch = patchFor;
+  if (!patch) {
     const trackedPatch = await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig);
     if (trackedPatch === null) {
       if (status !== "added") return { supported: false };
@@ -385,5 +450,12 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
   }
 
   if (!patch.includes("\n@@ ")) return { supported: false };
-  return { supported: true, status, patch };
+  // The tracked file's earlier side, from the index (a rename's is the old
+  // path's). A side that cannot be read leaves the pair out of the answer, and
+  // the panel paints the patch as it always did.
+  const oldPath = entry.originalPath && entry.originalPath !== relativePath ? entry.originalPath : relativePath;
+  const original = await readSideBlob(repositoryRoot, `:${oldPath}`, gitConfig);
+  return original === null
+    ? { supported: true, status, patch }
+    : { supported: true, status, patch, original, modified: newContent };
 }

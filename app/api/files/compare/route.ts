@@ -27,5 +27,15 @@ export async function GET(request: NextRequest) {
       { status: COMPARE_FAILURE_STATUS[result.code] },
     );
   }
-  return NextResponse.json({ ok: true, patch: result.patch, identical: result.identical, a: left, b: right });
+  return NextResponse.json({
+    ok: true,
+    patch: result.patch,
+    identical: result.identical,
+    a: left,
+    b: right,
+    // Both sides, so the file panel's Diff tab hands the pair to Monaco's diff
+    // editor instead of painting the patch as DOM rows.
+    aContent: result.aContent,
+    bContent: result.bContent,
+  });
 }

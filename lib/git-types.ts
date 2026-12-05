@@ -26,6 +26,18 @@ export interface GitFileDiffResponse {
   supported: boolean;
   status?: GitFileStatusKind;
   patch?: string;
+  /**
+   * The file as it was — the index's blob for a working-tree change, the
+   * commit's parent for a named one, `""` for a file that has no earlier side.
+   * Carried beside the patch so the file panel's Diff tab can hand both sides
+   * to Monaco's diff editor (`components/MonacoDiffView.tsx`), which computes
+   * the changes itself and virtualizes the result; `patch` stays for the
+   * surfaces that read a patch as text. Absent when a side could not be read
+   * (a side too large to carry), and the panel falls back to the patch view.
+   */
+  original?: string;
+  /** The file as it is now (or as the commit made it). Absent with `original` when either side is too large. */
+  modified?: string;
 }
 
 /** One commit, as the Git panel's commit list reads it (`GET /api/git/commits`). */

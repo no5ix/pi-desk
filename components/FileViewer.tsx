@@ -55,6 +55,7 @@ import { markdownImageAddress, markdownPreviewRehypePlugins, markdownPreviewRema
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
 import { FrontmatterCard } from "./FrontmatterCard";
 import { DiffView } from "./DiffView";
+import { MonacoDiffView } from "./MonacoDiffView";
 import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
@@ -2310,6 +2311,8 @@ function TextFileViewer({
         const next = await response.json() as {
           patch?: string;
           identical?: boolean;
+          aContent?: string;
+          bContent?: string;
           error?: string;
           code?: CompareFailureCode;
         };
@@ -2322,7 +2325,15 @@ function TextFileViewer({
           return;
         }
         setGitDiff(response.ok && typeof next.patch === "string"
-          ? { supported: true, patch: next.patch }
+          ? {
+              supported: true,
+              patch: next.patch,
+              // The pair's two sides, when the answer carries them: the Diff mode
+              // hands them to Monaco's diff editor instead of the patch's rows.
+              ...(typeof next.aContent === "string" && typeof next.bContent === "string"
+                ? { original: next.aContent, modified: next.bContent }
+                : {}),
+            }
           : null);
         setCompareState(typeof next.patch === "string"
           ? { status: next.identical ? "identical" : "ok" }
@@ -2499,7 +2510,11 @@ function TextFileViewer({
     void fetchGitDiff(filePath);
   }, [fetchGitDiff, filePath, gitRefreshKey]);
 
-  const hasGitDiff = gitDiff?.supported === true && typeof gitDiff.patch === "string";
+  // A large file's answer carries the two sides and no patch (the patch-to-DOM
+  // renderer is what a large file could never finish painting), so "there is a
+  // diff" is a patch **or** the pair.
+  const hasGitDiff = gitDiff?.supported === true
+    && (typeof gitDiff.patch === "string" || (typeof gitDiff.original === "string" && typeof gitDiff.modified === "string"));
   const hasSessionDiff = sessionDiff?.supported === true && typeof sessionDiff.patch === "string";
   // A comparison tab is its own kind of view: its answer is `compareState`, and
   // the answer is never "no diff, here is the file".
@@ -2518,6 +2533,14 @@ function TextFileViewer({
   // agent committed leaves no git diff to show. A file with both offers the switch.
   const diffSource: "session" | "git" = hasSessionDiff && !preferGitDiff ? "session" : "git";
   const activeDiff: GitFileDiffResponse | null = diffSource === "session" ? sessionDiff : gitDiff;
+
+  /**
+   * When the diff's two sides travel with the answer, the Monaco diff editor
+   * paints it — virtualized, one diff at any file size — and the patch-to-DOM
+   * renderer stays the fallback for the answers that only carry a patch (a
+   * session's record of a file).
+   */
+  const diffHasSides = typeof activeDiff?.original === "string" && typeof activeDiff?.modified === "string";
   const hasDiff = diffSource === "session" ? hasSessionDiff : hasGitDiff;
   const diffResolved = gitDiffResolved && compareSettled && (!diffSessionId || sessionDiffResolved);
   const diffLoading = gitDiffLoading || (Boolean(diffSessionId) && sessionDiffLoading);
@@ -3636,7 +3659,15 @@ function TextFileViewer({
                 {t("files.diffFromSession", { count: sessionDiff?.changes ?? 0 })}
               </div>
             )}
-            <DiffView patch={activeDiff?.patch ?? ""} />
+            {diffHasSides ? (
+              <MonacoDiffView
+                original={activeDiff?.original ?? ""}
+                modified={activeDiff?.modified ?? ""}
+                filePath={filePath}
+              />
+            ) : (
+              <DiffView patch={activeDiff?.patch ?? ""} />
+            )}
           </>
         ) : isHtml && effectiveDisplayMode === "preview" ? (
           htmlScriptsEnabled && htmlHasScripts ? (
