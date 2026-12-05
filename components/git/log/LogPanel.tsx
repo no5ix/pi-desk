@@ -520,6 +520,10 @@ export function LogPanel({
         ...(JSON.parse(paramsKey) as Record<string, unknown>),
         snapshot,
         count: 200,
+        // The page cursor: `loadMoreLog` reads `--skip=<skip>` commits deep, so the
+        // next page is the 201st… without it the command re-read the first page and
+        // the de-dup above threw every commit of it away — the list never grew.
+        skip: commitsRef.current.length,
       });
       if (page.status === "ok") {
         setCommits((current) => {
@@ -618,6 +622,7 @@ export function LogPanel({
           ...pagingParams,
           snapshot: pageSnapshot,
           count: LOCATE_PAGE_SIZE,
+          skip: list.length,
         });
       } catch {
         break;

@@ -41,7 +41,6 @@ export async function queryGraphPage(
   params: LogQueryParams,
   mode: "first" | "more",
 ): Promise<unknown> {
-  const structured = params.revision !== undefined || params.currentRef !== undefined;
   const revision = params.revision
     ? await resolveRevision(gitService, params.revision)
     : undefined;
@@ -89,7 +88,9 @@ export async function queryGraphPage(
     params.snapshot as never,
     params.currentRef?.fullRef,
   );
-  if (!structured) return result;
+  // Both shapes carry `hasMore`: the plain view (no revision, no currentRef) is the
+  // panel's default first read, and without the flag the client kept the list at its
+  // first 200 commits — no "Load more" and no auto-load behind a falsy guard.
   return {
     status: "ok",
     ...result,
