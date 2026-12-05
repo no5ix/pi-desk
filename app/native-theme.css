@@ -15461,6 +15461,16 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   font-weight: var(--fw-regular);
 }
 
+/* Tasks-page rows sit on the page's `--bg` as borderless plates: no hairline,
+   a slightly deeper `--bg-subtle` fill, and hover one step deeper still so the
+   rows keep their hover feedback. Scheduled cards keep their own `.scheduled-card` look. */
+.scheduled-card.tasks-card {
+  border: none;
+  background: var(--bg-subtle);
+}
+
+.scheduled-card.tasks-card:hover { background: var(--bg-selected); }
+
 .tasks-card .scheduled-card-main { min-width: 0; }
 
 .tasks-status {
