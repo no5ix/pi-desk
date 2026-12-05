@@ -38,6 +38,8 @@ const EMPTY_SERVER_NOTICES: readonly AppNotice[] = [];
 const listeners = new Set<() => void>();
 let notices: readonly AppNotice[] = [];
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+/** Ids the reader is pointing at (or has focused): their countdown is held. */
+const pausedIds = new Set<string>();
 
 function emit(): void {
   for (const listener of listeners) listener();
@@ -68,6 +70,7 @@ function clearExpiryTimer(): void {
 function removeNotice(id: string): void {
   if (!notices.some((notice) => notice.id === id)) return;
   notices = notices.filter((notice) => notice.id !== id);
+  pausedIds.delete(id);
   emit();
   scheduleExpiry();
 }
@@ -76,14 +79,14 @@ function scheduleExpiry(): void {
   clearExpiryTimer();
   const now = Date.now();
   const deadlines = notices
-    .filter((notice) => !notice.exiting && !notice.action && !notice.persistent)
+    .filter((notice) => !notice.exiting && !notice.action && !notice.persistent && !pausedIds.has(notice.id))
     .map((notice) => notice.createdAt + NOTICE_VISIBLE_MS)
     .filter((deadline) => deadline > now);
   if (deadlines.length === 0) return;
   expiryTimer = setTimeout(() => {
     const current = Date.now();
     const expiredIds = notices
-      .filter((notice) => !notice.exiting && !notice.action && !notice.persistent && notice.createdAt + NOTICE_VISIBLE_MS <= current)
+      .filter((notice) => !notice.exiting && !notice.action && !notice.persistent && !pausedIds.has(notice.id) && notice.createdAt + NOTICE_VISIBLE_MS <= current)
       .map((notice) => notice.id);
     if (expiredIds.length === 0) {
       scheduleExpiry();
@@ -122,6 +125,7 @@ function addNotice(input: AppNoticeInput): string {
   emit();
   if (overflowing && exitingIds.length > 0) {
     expiryTimer = setTimeout(() => {
+      for (const exitingId of exitingIds) pausedIds.delete(exitingId);
       notices = notices.filter((item) => !exitingIds.includes(item.id));
       emit();
       scheduleExpiry();
@@ -143,6 +147,27 @@ export function dismissAppNotice(id: string): void {
   notices = notices.map((item) => item.id === id ? { ...item, exiting: true } : item);
   emit();
   expiryTimer = setTimeout(() => removeNotice(id), NOTICE_EXIT_ANIMATION_MS);
+}
+
+/**
+ * A notice the reader is pointing at (or has focused) is one they are reading:
+ * its countdown is held — the pending timer is taken off it — so it cannot
+ * expire under the cursor. The pointer (or focus) leaving hands it a fresh full
+ * window instead of the remainder, so a notice read slowly never dies the
+ * instant the reader moves on from it.
+ */
+export function pauseAppNoticeExpiry(id: string): void {
+  if (!notices.some((notice) => notice.id === id && !notice.exiting)) return;
+  if (pausedIds.has(id)) return;
+  pausedIds.add(id);
+  scheduleExpiry();
+}
+
+export function resumeAppNoticeExpiry(id: string): void {
+  if (!pausedIds.delete(id)) return;
+  notices = notices.map((notice) => notice.id === id ? { ...notice, createdAt: Date.now() } : notice);
+  emit();
+  scheduleExpiry();
 }
 
 /** Replace progress with its result in place. Never resurrect a dismissed notice. */
@@ -179,6 +204,7 @@ export function useAppNotices(): readonly AppNotice[] {
 /** Test hook; also useful if a future route needs to clear transient toasts. */
 export function resetAppNoticeStore(): void {
   clearExpiryTimer();
+  pausedIds.clear();
   notices = [];
   emit();
 }

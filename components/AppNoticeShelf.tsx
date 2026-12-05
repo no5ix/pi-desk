@@ -3,6 +3,8 @@
 import { useI18n } from "@/hooks/useI18n";
 import {
   dismissAppNotice,
+  pauseAppNoticeExpiry,
+  resumeAppNoticeExpiry,
   runAppNoticeAction,
   useAppNotices,
 } from "@/lib/notification-store";
@@ -23,6 +25,14 @@ export function AppNoticeShelf() {
         <div
           key={notice.id}
           className={`notice-shelf-item app-notice-item is-${notice.type}${notice.exiting ? " is-exiting" : ""}`}
+          onMouseEnter={() => pauseAppNoticeExpiry(notice.id)}
+          onMouseLeave={(event) => {
+            if (!event.currentTarget.contains(document.activeElement)) resumeAppNoticeExpiry(notice.id);
+          }}
+          onFocus={() => pauseAppNoticeExpiry(notice.id)}
+          onBlur={(event) => {
+            if (!event.currentTarget.matches(":hover")) resumeAppNoticeExpiry(notice.id);
+          }}
         >
           <span className="notice-shelf-indicator" aria-hidden="true" />
           <span className="app-notice-message">{notice.message}</span>
