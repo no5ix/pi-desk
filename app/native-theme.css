@@ -7033,6 +7033,7 @@ html.dark {
   --settings-control-on: var(--menu-selection-color);
   --settings-control-on-hover: color-mix(in srgb, var(--menu-selection-color) 88%, var(--text));
   --settings-control-knob-on: #ffffff;
+  border: 0;
   box-shadow: var(--shadow-dialog);
   animation: native-modal-in var(--dur-base) var(--ease-sheet) both;
 }
@@ -7349,8 +7350,6 @@ html.dark {
 
   .settings-dialog-main {
     grid-area: 2 / 2;
-    border-top: 1px solid var(--separator);
-    border-left: 1px solid var(--separator);
     border-top-left-radius: 8px;
     background: var(--surface-elevated);
   }
