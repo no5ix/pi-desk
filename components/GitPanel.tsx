@@ -11,6 +11,7 @@ import type { BranchPanelTarget, GitBranchRevealRequest } from "./git/log/branch
 import { CommitPanel } from "./git/commit/CommitPanel";
 import { BlameDialog, CompareDialog } from "./git/dialogs/GitDialogs";
 import { fetchGitRepos, gitCommand, GitOperationContext, GitPanelActiveContext, GitStatusContext, GIT_FETCH_DEADLINE_MS, GitRequestError, useGitEvents, useGitInitialState, useGitOperationHost, useGitQuery, useGitReadStatusNotice, type GitOperationHost, type GitRepoList, type GitStatusHost, type GitStatusNotice, type GitTarget } from "./git/git-api";
+import { useGitViewStatusBridge } from "./git/git-status-bridge";
 import { describeGitOperation, gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
@@ -527,6 +528,10 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     });
   }, []);
   const statusHost = useMemo<GitStatusHost>(() => ({ report: reportStatusNotice }), [reportStatusNotice]);
+  // The shell's git surfaces (the AI merge / AI rebase handlers) publish their
+  // refusals through the bridge; the mounted panel wears them in this row like any
+  // view's refusal — the triangle, the words, the whole answer in the tip.
+  useGitViewStatusBridge(statusHost);
   // The words belong to the checkout they were read for, and switching is a new repository.
   useEffect(() => {
     setStatusNotices([]);

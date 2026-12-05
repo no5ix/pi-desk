@@ -165,6 +165,8 @@ import {
 import type { ToolEntry } from "@/lib/tool-presets";
 import { planAiMerge, planAiMergePush, type AiMergeRiskLevel } from "@/lib/ai-merge";
 import { planAiRebase } from "@/lib/ai-rebase";
+import { publishGitViewStatusNotice } from "./git/git-status-bridge";
+import { gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import {
   createAgentHandoffSession,
   createAiMergeSession,
@@ -3573,6 +3575,21 @@ export function AppShell() {
     handleOpenFile(filePath, fileName, { modeHint: "diff", diffCommitSha: commitSha ?? null });
   }, [handleOpenFile]);
   /**
+   * A git view refusal is said by the git view's own bottom status row — the
+   * warning triangle, the words on one line, the whole answer in the tip
+   * (`GitStatusWarningItem`) — never as a toast over whatever the reader is
+   * doing (2026-12, by request). These handlers live in the shell, above the
+   * panel's status context, so the sentence rides the bridge and the mounted
+   * panel wears it.
+   */
+  const notifyGitViewWarning = useCallback((message: string) => {
+    publishGitViewStatusNotice({
+      text: gitOperationErrorSummary(message),
+      fullText: message,
+      title: translate("git.operationErrorTitle"),
+    });
+  }, [translate]);
+  /**
    * `AI Merge` from a branch row (components/git/branch/BranchSidebar.tsx).
    * git has already run by the time this is called: a clean merge is news, a
    * refused merge is git's own words, and a checkout git left **mid-merge**
@@ -3597,11 +3614,14 @@ export function AppShell() {
    *   is mid-flight when the session could not start. Both notices exist.
    */
   const handleAiMerge = useCallback(async (cwd: string, outcome: AgentMergeOutcome, displayRef: string, level: AiMergeRiskLevel) => {
+    // A new operation clears the refusal standing in the foot row: the row wears
+    // the news of the operation the reader just pressed, not the last one.
+    publishGitViewStatusNotice(null);
     const plan = planAiMerge({ outcome, displayRef, cwd, level, t: translate });
     const notify = (notice: { kind: "success" | "info" | "warning"; key: string; params: Record<string, string | number> }) => {
       const message = translate(notice.key, notice.params);
       if (notice.kind === "success") appNotify.success({ message });
-      else if (notice.kind === "warning") appNotify.warning({ message });
+      else if (notice.kind === "warning") notifyGitViewWarning(message);
       else appNotify.info({ message });
     };
     notify(plan.notice);
@@ -3624,29 +3644,25 @@ export function AppShell() {
       // The repository is mid-merge and the reader did not arrive. Say the
       // state, say the way out; do not leave "a session is finishing it" on
       // screen next to a session that does not exist.
-      appNotify.warning({
-        message: translate("git.aiMergeSessionFailed", {
-          branch: displayRef,
-          current: outcome.currentBranch ?? "HEAD",
-          message: created.message,
-        }),
-      });
+      notifyGitViewWarning(translate("git.aiMergeSessionFailed", {
+        branch: displayRef,
+        current: outcome.currentBranch ?? "HEAD",
+        message: created.message,
+      }));
       return;
     }
     // The session is the operation's surface: open it, so the merge is watched
     // where the work is happening and not only announced in a notice.
     void handleOpenSession(created.sessionId);
     void sendAiMergePrompt(created.sessionId, plan.session.prompt, (message) => {
-      appNotify.warning({
-        message: translate("git.aiMergeSessionFailed", {
-          branch: displayRef,
-          current: outcome.currentBranch ?? "HEAD",
-          message,
-        }),
-      });
+      notifyGitViewWarning(translate("git.aiMergeSessionFailed", {
+        branch: displayRef,
+        current: outcome.currentBranch ?? "HEAD",
+        message,
+      }));
     });
     appNotify.info({ message: translate("git.aiMergeStarted", { branch: displayRef }) });
-  }, [handleOpenSession, translate]);
+  }, [handleOpenSession, notifyGitViewWarning, translate]);
 
   /**
    * `AI Rebase the current branch onto it` from a branch row
@@ -3676,12 +3692,15 @@ export function AppShell() {
     const handoffCwd = outcome.cwd && outcome.cwd.trim() ? outcome.cwd : cwd;
     const folder = handoffCwd.split(/[\\/]+/).filter(Boolean).pop() ?? handoffCwd;
     const plan = planAiRebase({ outcome, displayRef, cwd: handoffCwd, t: translate });
+    // A new operation clears the refusal standing in the foot row, exactly as the
+    // merge handler does.
+    publishGitViewStatusNotice(null);
     // The rebase's own notice: a clean rebase is a notice, a refusal is git's own
     // words, and a stopped rebase is the notice that names the session coming next.
     const notify = (notice: { kind: "success" | "info" | "warning"; key: string; params: Record<string, string | number> }) => {
       const message = translate(notice.key, notice.params);
       if (notice.kind === "success") appNotify.success({ message });
-      else if (notice.kind === "warning") appNotify.warning({ message });
+      else if (notice.kind === "warning") notifyGitViewWarning(message);
       else appNotify.info({ message });
     };
     notify(plan.notice);
@@ -3692,26 +3711,22 @@ export function AppShell() {
       // The repository is mid-rebase and the reader did not arrive. Say the state and
       // the way out; never leave "a session is finishing it" on screen next to a
       // session that does not exist.
-      appNotify.warning({
-        message: translate("git.aiRebaseSessionFailed", {
-          branch: displayRef,
-          current: outcome.currentBranch ?? "HEAD",
-          message: created.message,
-        }),
-      });
+      notifyGitViewWarning(translate("git.aiRebaseSessionFailed", {
+        branch: displayRef,
+        current: outcome.currentBranch ?? "HEAD",
+        message: created.message,
+      }));
       return;
     }
     // The session is the operation's surface: open it, so the rebase is watched
     // where the work is happening and not only announced in a notice.
     void handleOpenSession(created.sessionId);
     void sendAgentHandoffPrompt(created.sessionId, plan.session.prompt, (message) => {
-      appNotify.warning({
-        message: translate("git.aiRebaseSessionFailed", {
-          branch: displayRef,
-          current: outcome.currentBranch ?? "HEAD",
-          message,
-        }),
-      });
+      notifyGitViewWarning(translate("git.aiRebaseSessionFailed", {
+        branch: displayRef,
+        current: outcome.currentBranch ?? "HEAD",
+        message,
+      }));
     });
     appNotify.info({
       // The folder is named when it is not the one the row was pressed in: "the
@@ -3721,7 +3736,7 @@ export function AppShell() {
         ? translate("git.aiRebaseStartedWorktree", { branch: displayRef, folder })
         : translate("git.aiRebaseStarted", { branch: displayRef }),
     });
-  }, [handleOpenSession, translate]);
+  }, [handleOpenSession, notifyGitViewWarning, translate]);
 
   // ── the tab bar's `+`: a terminal, a file, a folder, a temp file ─────────
 

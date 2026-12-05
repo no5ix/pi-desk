@@ -74,7 +74,7 @@ test("git's answers, the push a clean merge earns, and the one session a conflic
   const handler = slice(appShell, "const handleAiMerge = useCallback", "// ── the tab bar's `+`", "the shell's handler");
   assert.match(handler, /planAiMerge\(\{ outcome, displayRef, cwd, level, t: translate \}\)/, "the decision is `lib/ai-merge.ts`'s, not a branch in the JSX, and the level travels with it");
   assert.match(handler, /if \(notice\.kind === "success"\) appNotify\.success/, "a clean merge is a notice");
-  assert.match(handler, /else if \(notice\.kind === "warning"\) appNotify\.warning/, "a refused merge is the refusal's own words");
+  assert.match(handler, /else if \(notice\.kind === "warning"\) notifyGitViewWarning\(message\)/, "a refused merge is the refusal's own words, said in the Git view's bottom status row behind the warning triangle — not a toast over the app (2026-12, by request)");
 
   // A clean merge: git made the commit, so the shell writes none, and the last
   // step of the repository's own workflow is the push the plan names.
