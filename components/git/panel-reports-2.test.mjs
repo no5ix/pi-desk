@@ -67,11 +67,12 @@ await test("1b. the Git view has one read-again button, and it is the header's",
     "and neither does the Commits header: the header's press re-reads both");
 });
 
-await test("1c. the remote branches start folded, and the fold opens for what the reader asked for", () => {
-  // A real remote lists every branch anyone ever pushed. The rows a reader taps are
-  // the local ones, so REMOTE opens folded — with its count on the header, because
-  // the number is the reason to open it.
-  assert.match(branchSidebar, /const DEFAULT_SECTION_COLLAPSED: Readonly<Record<string, boolean>> = \{ remote: true \};/,
+await test("1c. the remote branches and the tags start folded, and the fold opens for what the reader asked for", () => {
+  // A real remote lists every branch anyone ever pushed, and a real repository wears
+  // dozens of tags. The rows a reader taps are the local ones, so REMOTE and TAGS
+  // open folded — with their counts on the headers, because the numbers are the
+  // reason to open them (reported: the panel opening on a wall of tags).
+  assert.match(branchSidebar, /const DEFAULT_SECTION_COLLAPSED: Readonly<Record<string, boolean>> = \{ remote: true, tags: true \};/,
     "the default is one constant, named");
   assert.match(branchSidebar, /useState<Record<string, boolean>>\(\{ \.\.\.DEFAULT_SECTION_COLLAPSED \}\)/,
     "the tree starts that way, not open");

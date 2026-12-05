@@ -199,15 +199,17 @@ const SECTION_STATE_KEY: Record<BranchPanelSection, string> = {
 };
 
 /**
- * The tree's sections as they start: LOCAL open, REMOTE folded.
+ * The tree's sections as they start: LOCAL open, REMOTE and TAGS folded.
  *
- * A real remote lists every branch anyone ever pushed, and the rows a reader taps day
- * to day are the local ones — the remote list is a lookup, not the working set. The
+ * A real remote lists every branch anyone ever pushed, and a real repository wears
+ * dozens of tags — the rows a reader taps day to day are the local ones. Opening the
+ * tree with TAGS spread put the whole working set below a wall of tags the reader
+ * never asked for (reported: the panel opening on the tags, not the branches). The
  * folded header still wears the count, so "36" is news the reader can see before
  * opening it, and the section's own row is the way in. The fold never hides something
- * the reader asked for: a search, or a remote ref the log is filtered by, opens it.
+ * the reader asked for: a search, or a ref the log is filtered by, opens the section.
  */
-const DEFAULT_SECTION_COLLAPSED: Readonly<Record<string, boolean>> = { remote: true };
+const DEFAULT_SECTION_COLLAPSED: Readonly<Record<string, boolean>> = { remote: true, tags: true };
 
 /**
  * How long the bulk delete's own sentence stays in the panel's status row.
@@ -666,6 +668,18 @@ export function BranchSidebar({
     if (!query) return list;
     return list.filter((tag) => tag.name.toLowerCase().includes(query.toLowerCase()));
   }, [tags, query]);
+
+  /**
+   * The TAGS fold follows the remote fold's rule, matched to the tags themselves: a
+   * search whose hits are tags opens the section, so the fold never hides a result
+   * the tree just filtered down to. A plain branch search stays out of the tags —
+   * thirty-six rows are news the reader opens on purpose, not a fold a branch query
+   * should unfold.
+   */
+  useEffect(() => {
+    if (!(selected?.type === "tag" || (query.length > 0 && filteredTags.length > 0))) return;
+    setSectionCollapsed((current) => (current.tags ? { ...current, tags: false } : current));
+  }, [filteredTags, query, selected]);
 
   /**
    * The reveal a commit row asked for, and the row it is looking for.
