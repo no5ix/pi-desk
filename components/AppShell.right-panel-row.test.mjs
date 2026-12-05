@@ -102,7 +102,7 @@ test("file panel stays a full-height embedded pane", () => {
  * line of its own, which reads as a file with no content in it.
  */
 test("the panel toggle is the topbar's control at every width", () => {
-  assert.match(source, /\{showFilePanelToggle && renderMainFileToggle\(\)\}/);
+  assert.match(source, /\{renderMainFileToggle\(\)\}/, "the toggle is the topbar's control unconditionally — a page never hides it");
   assert.doesNotMatch(source, /!isMobile && showFilePanelToggle/, "no width decides where the control lives");
   assert.doesNotMatch(source, /right-panel-toggle-button/, "the fixed overlay is gone, not hidden");
 });

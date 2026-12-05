@@ -4576,13 +4576,13 @@ export function AppShell() {
   };
 
 
-  // The workspace can still show a terminal or artifact while a page is open,
-  // and the overlay always needs its own visible way back to the page.
-  // The panel's way in is the topbar's control on every width. A chat is a
-  // conversation and the panel is not part of one, so the chat's workspace kind
-  // never removes it: what hides the toggle is a page that covers the chat, and
-  // only while the panel itself is closed.
-  const showFilePanelToggle = isMobile || !pageOpen || rightPanelOpen;
+  // The panel's way in is the topbar's control on every width **and every page**:
+  // the Tasks, Scheduled and Artifacts pages cover the chat, but the panel is its
+  // own workspace — its own folder, its own tabs — and the topbar's toggle is one
+  // of its own controls. A condition that hid it while a page was open and the
+  // panel closed is the report "the panel's expand button is gone on these pages".
+  // A chat is a conversation and the panel is not part of one, so no workspace
+  // kind removes it either.
 
   const renderMainFileToggle = () => {
     return (
@@ -5242,7 +5242,7 @@ export function AppShell() {
            * context can hide it, and a CSS breakpoint can never disagree with a JS one
            * about which control exists.
            */}
-          {showFilePanelToggle && renderMainFileToggle()}
+          {renderMainFileToggle()}
           {/* Top panel dropdown — shared, only one active at a time */}
           {topPanelPop.mounted && shownTopPanel && topPanelPos && (
             <div
@@ -5717,10 +5717,10 @@ export function AppShell() {
 
       {/*
         The panel's way in is the topbar's own control (see `renderMainFileToggle`),
-        on a phone as on a desktop. The strip's `×` (`right-panel-close-button`) stays
-        the way out whenever the panel covers the topbar: full width on a desktop, and
-        on a phone the panel overlay always covers it. Scheduled keeps the toggle
-        available because closing that page must not strand an open mobile overlay.
+        on a phone as on a desktop, on every page. The strip's `×`
+        (`right-panel-close-button`) stays the way out whenever the panel covers the
+        topbar: full width on a desktop, and on a phone the panel overlay always
+        covers it.
       */}
 
       <div
