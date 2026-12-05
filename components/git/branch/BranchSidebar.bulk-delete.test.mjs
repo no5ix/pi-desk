@@ -215,8 +215,8 @@ test("a picked worktree row's delete **completes** the pair, and names the half 
   const loop = slice(bulkRun, "for (let index = 0;", "await gitCommand(at, \"refreshGitState\")", "the loop");
   assert.match(loop, /let checkoutRemoved: string \| null = null;/, "the row remembers the checkout its own press removed");
   assert.match(loop, /checkoutRemoved = item\.worktreePath;/, "it is remembered per row, never as a batch-wide flag");
-  assert.match(loop, /const params = checkoutRemoved\n\s*\? \{ \.\.\.item\.params, worktreeRemoved: true \}\n\s*: item\.params;/,
-    "the delete is asked with the fact, so the pair completes instead of half-deleting");
+  assert.match(loop, /const params = \{\n\s*\.\.\.\(checkoutRemoved \? \{ \.\.\.item\.params, worktreeRemoved: true \} : item\.params\),\n\s*skipFetch: true,\n\s*\};/,
+    "the delete is asked with the fact, so the pair completes instead of half-deleting (and the batch's row skips its own fetch)");
   assert.match(loop, /deleteError\.code === BranchShiftErrorCode\.BRANCH_WORKTREE_UNMERGED\n\s*\? t\("git\.bulkDeleteWorktreeUnmerged", \{ folder: worktreeFolderName\(checkoutRemoved\) \}\)/,
     "the refusal names the folder that is gone, the branch that is not, and the switch that answers it");
 
@@ -542,7 +542,7 @@ test("a delete and a reset fetch the remotes, then read the repository again", a
   // the dispatcher publishes (and the panel's refreshGitState + refreshAll) is a read of the
   // repository as the remote has it.
   for (const command of ["deleteBranch", "deleteRemoteBranch", "resetToCommit"]) {
-    const handler = slice(commands, `async ${command}(params, context) {`, "return null;\n  },", `the ${command} handler`);
+    const handler = slice(commands, `async ${command}(params, context) {`, "\n  },\n", `the ${command} handler`);
     assert.match(handler, /await fetchRemotesAfterMutation\(params, context\);\n\s*return null;/,
       `${command} fetches the remotes, then the re-read runs`);
   }
