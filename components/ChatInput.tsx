@@ -2333,6 +2333,27 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         return;
       }
 
+      // Tab indents when no popup menu claimed it above (slash/@/#/history
+      // completions keep their Tab): insert a tab at the caret, replacing any
+      // selection, and keep the caret after the inserted character.
+      if (e.key === "Tab" && !isComposing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const ta = e.currentTarget;
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        const nextValue = ta.value.slice(0, start) + "\t" + ta.value.slice(end);
+        valueRef.current = nextValue;
+        setValue(nextValue);
+        requestAnimationFrame(() => {
+          ta.focus();
+          ta.setSelectionRange(start + 1, start + 1);
+          // No `input` event comes with a programmatic insertion: without this the
+          // card keeps the old height until the NEXT keystroke (same rule as paste).
+          growComposerTextarea(ta);
+        });
+        return;
+      }
+
       if (sendShortcut) {
         e.preventDefault();
         if (isStreaming && (onSteer || onFollowUp)) {
