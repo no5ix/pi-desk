@@ -75,7 +75,8 @@ test("a draft in an idle conversation sends even while a subagent run is live", 
     assert.match(tasks, /data-action="send"/, "the same for the conversation's background shell work");
 
     // An empty card is unchanged: it asks for the one control that a live run needs.
-    const empty = renderDraft({
+    const empty = render({
+      draftKey: "sub:unseeded-card",
       onSend() {},
       onAbort() {},
       onAbortSubagents() {},
