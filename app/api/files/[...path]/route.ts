@@ -944,7 +944,9 @@ export async function GET(
       if (!Number.isSafeInteger(offset) || offset > stat.size) {
         return NextResponse.json({ error: "Invalid text preview offset" }, { status: 400 });
       }
-      const chunk = readTextPreviewChunk(filePath, stat.size, offset);
+      // The whole file in one answer: opening a file loads all of its content, so
+      // the viewer never truncates and shows no "Load more" continuation.
+      const chunk = readTextPreviewChunk(filePath, stat.size, offset, stat.size);
       const language = getLanguage(filePath);
       // `version` is the string the editor saves against (lib/file-version-stamp.ts).
       // `mtime` stays for the viewers that compare a watched file by time and size.

@@ -28,12 +28,18 @@ function looksBinary(buffer: Buffer, length: number): boolean {
   return buffer.subarray(0, Math.min(length, BINARY_SNIFF_BYTES)).includes(0);
 }
 
+/**
+ * Reads a file's text from `offset` for at most `maxBytes` bytes (the default keeps
+ * the historical 256 KB chunk; the file viewer's read passes the whole file size so
+ * opening a file loads all of its content in one answer).
+ */
 export function readTextPreviewChunk(
   filePath: string,
   fileSize: number,
   offset: number,
+  maxBytes: number = TEXT_PREVIEW_MAX_BYTES,
 ): TextPreviewChunk {
-  const length = Math.min(TEXT_PREVIEW_MAX_BYTES + 1, fileSize - offset);
+  const length = Math.min(maxBytes + 1, fileSize - offset);
   const buffer = Buffer.alloc(length);
   const descriptor = fs.openSync(filePath, "r");
   let bytesRead: number;
@@ -48,7 +54,7 @@ export function readTextPreviewChunk(
     return { content: "", nextOffset: 0, truncated: false, binary: true };
   }
 
-  let end = Math.min(bytesRead, TEXT_PREVIEW_MAX_BYTES);
+  let end = Math.min(bytesRead, maxBytes);
   if (offset + end < fileSize) {
     let sequenceStart = end;
     while (sequenceStart > end - 3 && (buffer[sequenceStart] & 0xc0) === 0x80) {

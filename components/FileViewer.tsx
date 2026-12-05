@@ -1388,7 +1388,6 @@ function TextFileViewer({
   // the working tree. Reset with the file.
   const [preferGitDiff, setPreferGitDiff] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /**
    * The shell this viewer runs in, read once at mount. The question is **computer or
@@ -3538,23 +3537,6 @@ function TextFileViewer({
           saves itself, and the row that used to stand here asked for a decision
           there is no reason to make. */}
 
-      {data?.truncated && (
-        <div className="file-viewer-load-more">
-          <span>{formatSize(data.nextOffset)} / {formatSize(data.size)}</span>
-          <button
-            type="button"
-            className="file-viewer-mode-button"
-            disabled={loadingMore}
-            onClick={() => {
-              setLoadingMore(true);
-              void fetchContent(filePath, { offset: data.nextOffset, reason: "page" }).finally(() => setLoadingMore(false));
-            }}
-          >
-            {loadingMore ? t("i18n.loading") : t("i18n.loadMore")}
-          </button>
-        </div>
-      )}
-
       {/* The document and its outline sit side by side. The outline is a column
           that takes its width from the panel, never a sheet laid over the text:
           a reader with the outline open reads the same lines they read without
@@ -3569,7 +3551,7 @@ function TextFileViewer({
           viewerStateRef.current.scrollLeft = event.currentTarget.scrollLeft;
           reportViewerState(300);
         }}
-        style={{ flex: 1, overflow: "auto", background: "var(--bg)", paddingBottom: data?.truncated ? 48 : undefined }}
+        style={{ flex: 1, overflow: "auto", background: "var(--bg)" }}
       >
         {effectiveDisplayMode === "edit" ? (
           <div className="file-editor-host">
