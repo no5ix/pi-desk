@@ -17102,6 +17102,11 @@ html.dark {
   box-shadow: var(--shadow-composer) !important;
 }
 
+/* The right panel's topbar (its tab strip): the same lift as the conversation's header. */
+.right-panel-tab-strip {
+  box-shadow: var(--shadow-composer) !important;
+}
+
 /* ── The header's read-only cards: system prompt, tools, session stats ─────────────
    All three open from the More button at the header's right end, and all three wear the
    surface every popup in the app already uses: `.app-menu`'s radius, elevated ink and
