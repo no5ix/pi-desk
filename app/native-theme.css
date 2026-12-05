@@ -1620,6 +1620,11 @@
   --file-header-bg: var(--editor-bg);
   --surface-muted: rgba(255, 255, 255, 0.64);
   --surface-elevated: #ffffff;
+  /* A notice's plate in its own role: the elevated surface taken **a notch deeper**.
+     The notice wears no outline (asked 2026-02 — `.notice-shelf-item`'s border is
+     transparent), so its tone is the whole separation from the page it floats over and
+     the tone has to carry that edge on its own. */
+  --notice-bg: color-mix(in srgb, var(--surface-elevated) 94%, #000);
   /* The composer's card, in a role of its own. On paper it is the card's surface
      unchanged; the dark theme sinks it a step toward the page, so the prompt's row
      reads as a well the text goes into and not a plate floating on the page. */
@@ -1929,6 +1934,11 @@ html.dark {
   --file-header-bg: var(--editor-bg);
   --surface-muted: rgba(36, 36, 36, 0.72);
   --surface-elevated: #262626;
+  /* The notice's plate, one clear step deeper than the card's surface — the dark page
+     (#19191a) needs a wider mix than the light theme's, the same ratio `--well-bg`
+     uses here. It stays above the page, so the toast is still a plate, and its shadow
+     does the rest now that the border is gone. */
+  --notice-bg: color-mix(in srgb, var(--surface-elevated) 82%, #000);
   /* The composer's card is a **grey plate** in the dark theme, not a black-blue one.
      The card's own `--surface` (#242424) with its shadow and the near-black mixes read
      as black; the ask (2026-12, twice) is for the row to read as grey. #2b2b2d is the
@@ -3687,10 +3697,15 @@ button.sidebar-project-tree-chip:focus-visible {
      row carries the plate (100px = the 92px the button used plus its own 8px). */
   .app-sidebar .sidebar-project-tree-row { padding-right: 100px; }
   /* A finger gets a real target on the unread number: the plate grows to 24px and
-     its ::before box reaches to the 44px a fingertip needs (WCAG 2.5.5). */
+     its ::before box reaches to the 44px a fingertip needs (WCAG 2.5.5). At that size
+     the plate is a **circle**, not a rounded rectangle (asked 2026-02): the radius
+     swallows the box and the padding goes, so one digit sits in a disc and a long
+     count grows it into a pill rather than a squarish chip. */
   .app-sidebar button.sidebar-project-tree-chip {
     min-width: 24px;
     height: 24px;
+    padding: 0 2px;
+    border-radius: 999px;
     --chip-hit-inset: -10px;
   }
   .app-topbar .native-toolbar-button { min-width: 44px; min-height: 44px; }
@@ -10381,9 +10396,13 @@ body .monaco-editor .bracket-match {
   50% { opacity: 0.5; }
 }
 
+/* A notice is a plate, not a card: no outline (asked 2026-02 — the hairline read as a
+   frame around a sentence that is only passing through), and a plate a shade deeper than
+   `--surface-elevated` so it separates from the page by tone alone. The border box stays
+   (a transparent hairline) so the toast's width and the text's inset never move. */
 .notice-shelf-item {
-  border-color: var(--separator) !important;
-  background: color-mix(in srgb, var(--surface-elevated) 94%, transparent) !important;
+  border-color: transparent !important;
+  background: var(--notice-bg) !important;
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.05),
     0 10px 28px -16px rgba(0, 0, 0, 0.24) !important;
@@ -10394,17 +10413,8 @@ body .monaco-editor .bracket-match {
   backdrop-filter: blur(18px) saturate(125%);
 }
 
-.notice-shelf-item.is-error {
-  border-color: color-mix(in srgb, var(--danger) 22%, var(--separator)) !important;
-}
-
-.notice-shelf-item.is-warning {
-  border-color: color-mix(in srgb, var(--warning) 22%, var(--separator)) !important;
-}
-
-.notice-shelf-item.is-success {
-  border-color: color-mix(in srgb, var(--success) 22%, var(--separator)) !important;
-}
+/* The notice's type is said by its dot (`.notice-shelf-indicator`), never by the plate's
+   edge: the type rules used to tint `border-color` and the border is gone. */
 
 .notice-shelf-indicator {
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 9%, transparent);
