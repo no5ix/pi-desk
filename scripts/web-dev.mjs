@@ -11,6 +11,7 @@ const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
 const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir } = require("../bin/worktree-port.js");
 const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
+const { memoryHeartbeatPath, readMemoryHeartbeat } = require("../bin/memory-heartbeat.js");
 const { attachReadyHandoff, shouldOpenBrowser } = require("../lib/browser-open.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
 
@@ -92,6 +93,11 @@ if (!scriptArgs.includes("--no-runtime")) {
   }
 }
 
+// The meter's last sample, on disk, for this launcher to print when the child dies
+// (bin/memory-heartbeat.js, lib/server-memory.ts).
+const heartbeatFile = memoryHeartbeatPath(port, env);
+env.PI_WEB_MEMORY_HEARTBEAT = heartbeatFile;
+
 function startNext() {
   return spawn(
     process.execPath,
@@ -112,7 +118,16 @@ attachReadyHandoff(child.stdout, {
   port,
   wantOpen: launchOptions.openBrowser && shouldOpenBrowser(process.env),
 });
-// A dev server that asks to restart (exit 77) gets a new process here. The ready
-// handoff is attached to the first child only: its job is to open the browser
-// once, and a restart must not open a second window.
-wireChildProcessLifecycle(child, process, undefined, console.error, { restart: startNext });
+// A dev server that asks to restart (exit 77) gets a new process here, and so does
+// one that crashes (a heap OOM abort, an uncaught exception, a SIGKILL from the
+// system's out-of-memory killer) — with an escalating backoff and its own budget,
+// because the detached Pi SDK runtime keeps its sessions, running generations, MCP
+// children and background tasks through a web restart. Past the crash budget the
+// launcher stops and says why. bin/process-lifecycle.js.
+// The ready handoff is attached to the first child only: its job is to open the
+// browser once, and a restart must not open a second window.
+wireChildProcessLifecycle(child, process, undefined, console.error, {
+  restart: startNext,
+  crashRestart: startNext,
+  readHeartbeat: () => readMemoryHeartbeat(heartbeatFile, env),
+});

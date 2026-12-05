@@ -26,6 +26,7 @@ const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
 const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir } = require("../bin/worktree-port.js");
 const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
+const { memoryHeartbeatPath, readMemoryHeartbeat } = require("../bin/memory-heartbeat.js");
 const { startParentDeathWatch } = require("../bin/parent-death-watch.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv, maxOldSpaceMb } = require("../bin/server-flags.js");
 
@@ -104,12 +105,18 @@ console.log(
 // asked for, the scan starts at 30141 and walks up to the first free port.
 const nextArgs = ["dev", "-H", "127.0.0.1", ...stripPortArguments(nextArgsFromCli), "-p", port];
 
+// The meter's last sample, on disk, for this launcher to print when the child dies
+// (bin/memory-heartbeat.js, lib/server-memory.ts). Keyed by port, because the
+// worktree launchers run several checkouts at once and each server's numbers belong
+// to its own process.
+env.PI_WEB_MEMORY_HEARTBEAT = memoryHeartbeatPath(port, env);
+
 // A function, not a one-shot spawn: a Next server that asks to restart (exit 77,
 // `NEXT_RESTART_EXIT_CODE`) gets a fresh child from this same launcher, so the
 // terminal, the allocated port and the supervision survive the server. A dev
 // restart no longer ends the app: `next.config.ts` turns Next's own
 // heap-threshold restart off (the change that stops agents being killed), and
-// `bin/process-lifecycle.js` names the three kinds of exit and bounds a restart
+// `bin/process-lifecycle.js` names the four kinds of exit and bounds a restart
 // storm. What a restart does to running agents is recorded by
 // `lib/agent-runtime-state.ts`, so it is visible in the app instead of being a
 // missing session in the sidebar.
@@ -126,7 +133,19 @@ function startNext() {
     },
   );
 }
-const lifecycle = wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
+// A dev server that crashes (a heap OOM abort, an uncaught exception, a SIGKILL from
+// the system's out-of-memory killer) is restarted here, with a backoff and its own
+// budget, because the process that holds the sessions, the running generations, the
+// MCP children and the background tasks is the detached Pi SDK runtime — a web
+// restart leaves it and its work running. An overnight OOM is therefore a UI that
+// comes back in seconds, not an app that stays dead until someone wakes up. Past the
+// crash budget the launcher stops and says why, because a server that cannot stay up
+// is not a server that needs reboots. bin/process-lifecycle.js.
+const lifecycle = wireChildProcessLifecycle(startNext(), process, undefined, console.error, {
+  restart: startNext,
+  crashRestart: startNext,
+  readHeartbeat: () => readMemoryHeartbeat(env.PI_WEB_MEMORY_HEARTBEAT, env),
+});
 
 // The gateway that started this launcher holds its stdin open and never writes to it;
 // the pipe closes when the runtime dies - a heap-exhaustion abort or a SIGKILL skips

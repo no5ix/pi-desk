@@ -14,6 +14,7 @@ const { keepAliveArgs } = require("../bin/keep-alive.js");
 const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir } = require("../bin/worktree-port.js");
 const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
+const { memoryHeartbeatPath, readMemoryHeartbeat } = require("../bin/memory-heartbeat.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
 
 const HOSTNAME = "0.0.0.0";
@@ -88,6 +89,10 @@ if (mode === "dev") {
   applyDevEnvDefaults(env);
   applyDevDistDir(env, port);
 }
+// The meter's last sample, on disk, for this launcher to print when the child dies
+// (bin/memory-heartbeat.js, lib/server-memory.ts).
+const heartbeatFile = memoryHeartbeatPath(port, env);
+env.PI_WEB_MEMORY_HEARTBEAT = heartbeatFile;
 function startNext() {
   return spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, ...stripPortArguments(scriptArgs), ...keepAlive, "-p", port], {
     cwd: root,
@@ -96,5 +101,13 @@ function startNext() {
   });
 }
 // A server that asks to restart gets a new process on the same port, up to the
-// restart budget (bin/process-lifecycle.js).
-wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
+// restart budget, and so does one that crashes (a heap OOM abort, an uncaught
+// exception, a SIGKILL from the system's out-of-memory killer) — with an escalating
+// backoff and its own budget, because the detached Pi SDK runtime keeps its sessions,
+// running generations, MCP children and background tasks through a web restart.
+// Past the crash budget the launcher stops and says why (bin/process-lifecycle.js).
+wireChildProcessLifecycle(startNext(), process, undefined, console.error, {
+  restart: startNext,
+  crashRestart: startNext,
+  readHeartbeat: () => readMemoryHeartbeat(heartbeatFile, env),
+});

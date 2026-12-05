@@ -12,6 +12,7 @@ const { readPortArgument, stripPortArguments, resolveServerPort } = require("../
 const { resolveNextBin } = require("../bin/next-launch.js");
 const { keepAliveArgs } = require("../bin/keep-alive.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
+const { memoryHeartbeatPath, readMemoryHeartbeat } = require("../bin/memory-heartbeat.js");
 const { startParentDeathWatch } = require("../bin/parent-death-watch.js");
 const { applyServerMemoryEnv } = require("../bin/server-flags.js");
 
@@ -81,6 +82,9 @@ const nextArgs = [
 
 // One spawn function for the first process and for every restart of it, so the
 // heap ceiling, the host and the port are the same bytes every time.
+// The meter's last sample goes to a port-keyed file the supervisor prints when the
+// child dies (bin/memory-heartbeat.js).
+const heartbeatFile = memoryHeartbeatPath(port, process.env);
 function startNext() {
   return spawn(
     process.execPath,
@@ -90,7 +94,7 @@ function startNext() {
       stdio: "inherit",
       // The heap ceiling every entry point sets (bin/server-flags.js): the server keeps every
       // loaded session's transcript in this one process.
-      env: applyServerMemoryEnv({ ...process.env }, "start"),
+      env: applyServerMemoryEnv({ ...process.env, PI_WEB_MEMORY_HEARTBEAT: heartbeatFile }, "start"),
     },
   );
 }
@@ -98,9 +102,21 @@ function startNext() {
 // this launcher: the published app stays reachable on the same port, and a server
 // that cannot start is stopped by the restart budget rather than looping
 // (bin/process-lifecycle.js). Production never takes Next's dev heap-threshold
-// restart — that check is dev-only — so this path answers an explicit restart
+// restart — that check is dev-only — so that path answers an explicit restart
 // request, not memory pressure.
-const lifecycle = wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
+//
+// A crash is a different case, and it is restarted too: the sessions, the running
+// generations, the MCP children and the background tasks live in the detached Pi SDK
+// runtime, which this launcher does not own and a web restart does not touch, so an
+// overnight heap OOM in the web process becomes a UI that returns in seconds. The
+// crash budget and the escalating backoff are the bound — past them the launcher
+// stops with the reason, because a server that cannot stay up is not a server that
+// needs reboots — and the child's last memory sample is printed with the crash.
+const lifecycle = wireChildProcessLifecycle(startNext(), process, undefined, console.error, {
+  restart: startNext,
+  crashRestart: startNext,
+  readHeartbeat: () => readMemoryHeartbeat(heartbeatFile, process.env),
+});
 
 // The gateway that started this launcher holds its stdin open and never writes to it;
 // the pipe closes when the runtime dies - a heap-exhaustion abort or a SIGKILL skips
