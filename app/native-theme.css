@@ -14804,6 +14804,11 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 .terminal-panel-header {
   background: var(--surface);
   border-color: var(--border);
+  /* The head closes with the file list header's rule: the row's `--hairline` in
+     `--separator`, the same pair `.context-panel-files-toolbar` and the other panel
+     heads draw. Upstream's `1px solid var(--terminal-border)` is a terminal-only
+     token whose colour drifts from the panel's separators. */
+  border-bottom: var(--hairline) solid var(--separator);
   color: var(--text-muted);
   gap: 8px;
   /* The panel's header height, like every other view in the panel. Upstream sizes
