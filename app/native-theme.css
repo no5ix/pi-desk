@@ -20262,8 +20262,12 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   white-space: nowrap;
 }
 
+/* A local branch chip with no remote pair on this commit is unpushed: the
+   dotted border is the request's signal for "not on the remote yet". The
+   synced pair (`origin & feat/x`) resets to solid below. */
 .git-ref-branch {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-style: dotted;
   color: var(--accent);
 }
 
@@ -20276,6 +20280,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    a var, as the rest of the app does. */
 .git-ref-chip.is-synced {
   border-color: var(--git-ref-synced);
+  border-style: solid;
   color: var(--text);
 }
 
