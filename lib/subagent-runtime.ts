@@ -465,10 +465,28 @@ function getConsumedSubagentResults(): Map<string, string> {
   return globalThis.__piSubagentConsumedResults;
 }
 
+/**
+ * How many collected-result marks the map keeps. One per subagent session, keyed by
+ * session id, and a mark is taken back only by the notification of the very run it
+ * names — so a parent that collects a run and never waits for its notification (the
+ * documented `bg_delegate` shape) leaves a mark nothing removes, and a day of many
+ * subagent runs is a map that grows for the life of the runtime. A mark's whole job
+ * is to suppress the notification of a run the parent already has, which is a fact
+ * about the most recent runs; past the cap the oldest marks are the ones a
+ * re-collection cannot be about, so the cap costs nothing real and ends the growth.
+ */
+export const CONSUMED_RESULTS_MAX_ENTRIES = 2_000;
+
 function markResultConsumed(run: SubagentRunIdentity): void {
   // A terminal run without `completedAt` (interrupted) never notifies, so there is nothing to drop.
   if (!run.completedAt) return;
-  getConsumedSubagentResults().set(run.sessionId, run.completedAt);
+  const consumed = getConsumedSubagentResults();
+  consumed.set(run.sessionId, run.completedAt);
+  while (consumed.size > CONSUMED_RESULTS_MAX_ENTRIES) {
+    const oldest = consumed.keys().next();
+    if (oldest.done) break;
+    consumed.delete(oldest.value);
+  }
 }
 
 /** Take the mark only when it names this very run; a mark left by an earlier run is ignored. */

@@ -494,6 +494,74 @@ function getPathToIdCache(): Map<string, string> {
   return globalThis.__piPathToSessionIdCache;
 }
 
+/**
+ * The cap on the two id ⇄ path maps. They are pure lookups over the session tree,
+ * and every session the app has ever opened leaves two entries — 844 sessions on
+ * this machine today, and the number only ever goes up, so an unbounded pair of
+ * maps grows for the life of the process on a machine whose session folder grows
+ * every day. A miss is a directory scan the callers already do, so bounding it
+ * costs a millisecond and buys a hard ceiling: 20 000 pairs is a few megabytes.
+ */
+const SESSION_PATH_CACHE_MAX_ENTRIES = 20_000;
+
+/** Keep both maps at the cap, oldest insertion first, as a pair. */
+function boundSessionPathCaches(): void {
+  const pathCache = getPathCache();
+  const reverseCache = getPathToIdCache();
+  for (const cache of [pathCache, reverseCache]) {
+    while (cache.size > SESSION_PATH_CACHE_MAX_ENTRIES) {
+      const oldest = cache.keys().next();
+      if (oldest.done) break;
+      const value = cache.get(oldest.value);
+      cache.delete(oldest.value);
+      // Drop the twin entry too, so the pair never disagrees: a path whose id is
+      // gone resolves by scan, and a stale twin would answer from the other map.
+      if (typeof value === "string") {
+        if (cache === pathCache) reverseCache.delete(sessionPathKey(value));
+        else pathCache.delete(value);
+      }
+    }
+  }
+}
+
+/** What the two lookup maps hold, in the string lengths they can name. */
+export function sessionPathCacheBytes(): number {
+  let bytes = 0;
+  for (const cache of [getPathCache(), getPathToIdCache()]) {
+    for (const [key, value] of cache) bytes += key.length + value.length;
+  }
+  return bytes;
+}
+
+/**
+ * Drop lookup entries to `targetBytes`, oldest first. The pressure valve calls
+ * this: the next lookup re-scans, which is what a cache of a disk fact is for.
+ */
+export function shrinkSessionPathCache(targetBytes: number): number {
+  const before = sessionPathCacheBytes();
+  let total = before;
+  const pathCache = getPathCache();
+  const reverseCache = getPathToIdCache();
+  while (total > Math.max(0, targetBytes)) {
+    const oldest = pathCache.keys().next();
+    if (oldest.done) break;
+    const filePath = pathCache.get(oldest.value);
+    const entryBytes = oldest.value.length + (filePath?.length ?? 0);
+    pathCache.delete(oldest.value);
+    if (filePath) reverseCache.delete(sessionPathKey(filePath));
+    total -= entryBytes;
+  }
+  return Math.max(0, before - total);
+}
+
+registerCachePruner({
+  name: "session path lookups",
+  // Two strings per session ever opened, rebuilt by a directory scan.
+  priority: 1,
+  bytes: sessionPathCacheBytes,
+  prune: shrinkSessionPathCache,
+});
+
 // ---------------------------------------------------------------------------
 // Read-only SessionManager cache.
 //
@@ -602,6 +670,9 @@ export function shrinkSessionManagerCache(targetBytes: number): number {
 
 registerCachePruner({
   name: "read-only session views",
+  // The largest store in this process, and the cheapest to rebuild: the next read
+  // opens the file again. Released first, which is what makes the valve bite.
+  priority: 1,
   bytes: sessionManagerCacheBytes,
   prune: shrinkSessionManagerCache,
 });
@@ -740,6 +811,9 @@ export function cacheSessionPath(sessionId: string, filePath: string): void {
   }
   pathCache.set(sessionId, normalizedPath);
   reverseCache.set(pathKey, sessionId);
+  // The pair grows with every session the app has ever opened; the cap is the
+  // ceiling that makes that growth stop. Insertion order, oldest dropped first.
+  boundSessionPathCaches();
 }
 
 export function invalidateSessionPathCache(sessionId: string): void {

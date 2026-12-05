@@ -509,6 +509,8 @@ export function shrinkDailyUsageStore(targetBytes: number, options: UsageStoreOp
 
 registerCachePruner({
   name: "daily usage aggregation",
+  // Aggregated from the session files and persisted: a released day is re-read.
+  priority: 2,
   bytes: () => dailyUsageStoreBytes(),
   prune: (targetBytes) => shrinkDailyUsageStore(targetBytes),
 });

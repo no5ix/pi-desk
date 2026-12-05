@@ -379,6 +379,10 @@ async function indexFile(path: string): Promise<FileIndex | null> {
   }
   const next = { fp, ...parsed };
   cache().set(path, next);
+  // Admission is bounded, not only release: the index grows with the history on
+  // disk, and a cache that grows until a valve notices is the shape of every
+  // overnight report this app has had.
+  boundArtifactIndexCache();
   schedulePersist();
   return next;
 }
@@ -926,6 +930,30 @@ export function artifactIndexBytes(): number {
   return bytes;
 }
 
+/**
+ * The ceiling on the whole index, in characters of artifact text. The per-file cap
+ * (`MAX_INDEXABLE_BYTES`, 32 MB) bounds one project; nothing bounded the sum, and
+ * this is the one store that grows with the user's history rather than their work:
+ * every session file with an artifact in it adds every version of every artifact,
+ * in full, and the persisted state reloads all of it at boot. The pruner only
+ * fires under pressure, so the sum used to grow until the valve noticed.
+ */
+export const ARTIFACT_INDEX_MAX_TOTAL_BYTES = 32 * 1024 * 1024;
+
+/** Keep the index at the ceiling, coldest file first, as the pruner does. */
+function boundArtifactIndexCache(): void {
+  const store = cache();
+  let total = artifactIndexBytes();
+  while (total > ARTIFACT_INDEX_MAX_TOTAL_BYTES && store.size > 1) {
+    const oldest = store.keys().next().value;
+    if (oldest === undefined) break;
+    const index = store.get(oldest);
+    total -= index ? indexBytes(index) : 0;
+    store.delete(oldest);
+    schedulePersist();
+  }
+}
+
 /** Drop whole project indexes, oldest read first, down to `targetBytes`. */
 export function shrinkArtifactIndexCache(targetBytes: number): number {
   const store = cache();
@@ -947,6 +975,10 @@ export function shrinkArtifactIndexCache(targetBytes: number): number {
 
 registerCachePruner({
   name: "artifact index",
+  // Every version of every artifact, with its full text, and the only store here
+  // that grows with the number of sessions the user has ever opened. It rebuilds by
+  // re-reading the session files, so pressure releases it early.
+  priority: 2,
   bytes: artifactIndexBytes,
   prune: shrinkArtifactIndexCache,
 });

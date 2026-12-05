@@ -280,6 +280,9 @@ export function shrinkTerminalRegistry(targetBytes: number): number {
 
 registerCachePruner({
   name: "terminals",
+  // A shell backlog is the output a person is reading, and an exited shell's backlog
+  // is the only record of what it printed. Released last.
+  priority: 5,
   bytes: terminalRegistryBytes,
   prune: shrinkTerminalRegistry,
 });

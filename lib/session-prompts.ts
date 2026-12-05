@@ -196,6 +196,9 @@ export function shrinkSessionPromptCache(targetBytes: number): number {
 
 registerCachePruner({
   name: "calendar prompt cache",
+  // Rebuilt by reading the session files again: the calendar re-scans on its own, so a
+  // released entry costs a read, not a visible emptiness.
+  priority: 2,
   bytes: sessionPromptCacheBytes,
   prune: shrinkSessionPromptCache,
 });

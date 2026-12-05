@@ -147,6 +147,9 @@ function shrinkFileIndexCache(targetBytes: number): number {
 
 registerCachePruner({
   name: "file listings",
+  // A listing is a directory walk: the most expensive rebuild in the list, and the
+  // one a person notices (the @-menu empties). Released after the session views.
+  priority: 2,
   bytes: fileIndexCacheBytes,
   prune: shrinkFileIndexCache,
 });
