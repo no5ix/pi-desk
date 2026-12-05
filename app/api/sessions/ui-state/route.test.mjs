@@ -25,6 +25,28 @@ const { resetSessionUiStateCacheForTests } = await jiti.import("../../../../lib/
 const statePath = path.join(agentDir, "pi-web-session-state.json");
 const JSON_HEADERS = { host: "localhost", "Content-Type": "application/json" };
 
+/**
+ * The seam the runtime client uses in a test process: every call the web process would make to the
+ * runtime is recorded here instead of reaching for a socket.
+ *
+ * It is installed for the whole file because `set-supervisor` now *tells the runtime* about the flip
+ * (a conversation that has already finished makes no other event that would carry it there), and a
+ * test that left that call to find a real runtime would be measuring this machine's daemon. The key
+ * is a plain string on `globalThis`, so the route's own copy of the client reads this handler.
+ */
+const runtimeCalls = [];
+let runtimeAnswer = async (method, params) => ({ sessionId: params.sessionId, live: false });
+globalThis.__piRuntimeRequestHandler = async (method, params) => {
+  runtimeCalls.push({ method, params });
+  return runtimeAnswer(method, params);
+};
+test.after(() => { delete globalThis.__piRuntimeRequestHandler; });
+
+/** Let the route's un-awaited tell reach the seam. */
+async function flushTell() {
+  for (let index = 0; index < 4; index++) await new Promise((resolve) => setImmediate(resolve));
+}
+
 function post(body, headers = JSON_HEADERS) {
   return POST(new Request("http://localhost/api/sessions/ui-state", {
     method: "POST",
@@ -224,7 +246,55 @@ test("set-supervisor writes the conversation's switch and answers with the state
   const on = await okState(await post({ action: "set-supervisor", ids: ["sess-1"], supervisor: true }));
   assert.equal("sess-1" in on.sessions, false, "switching back on removes the record: on is the default");
 
+  runtimeCalls.length = 0;
   const refused = await post({ action: "set-supervisor", ids: ["sess-1"], supervisor: "off" });
   assert.equal(refused.status, 400);
   assert.equal((await refused.json()).reason, "invalid-request");
+  await flushTell();
+  assert.deepEqual(runtimeCalls, [], "a request the server refused tells the runtime nothing");
+});
+
+// The state file is written by the web process and read by the runtime only at a decision, and a
+// conversation that has already finished makes no decision of its own. So the writer tells the runtime
+// about the flip: that is what turns the dot green into a supervisor actually coming out.
+
+test("the flip is told to the runtime, with the value the reader asked for", async () => {
+  await reset();
+  runtimeCalls.length = 0;
+
+  await okState(await post({ action: "set-supervisor", ids: ["sess-1", "sess-2"], supervisor: false }));
+  await flushTell();
+  assert.deepEqual(runtimeCalls, [
+    { method: "session.supervisorChanged", params: { sessionId: "sess-1", supervisor: false } },
+    { method: "session.supervisorChanged", params: { sessionId: "sess-2", supervisor: false } },
+  ], "every conversation the request names is told, in order");
+
+  runtimeCalls.length = 0;
+  await okState(await post({ action: "set-supervisor", ids: ["sess-1"], supervisor: true }));
+  await flushTell();
+  assert.deepEqual(runtimeCalls, [
+    { method: "session.supervisorChanged", params: { sessionId: "sess-1", supervisor: true } },
+  ], "and the flip on carries `true`, which is what arms the check");
+});
+
+test("a runtime that cannot be told does not fail the write, and the miss is named", async () => {
+  await reset();
+  runtimeCalls.length = 0;
+  const previous = runtimeAnswer;
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => { warnings.push(args.join(" ")); };
+  runtimeAnswer = async () => { throw new Error("the runtime does not answer session.supervisorChanged"); };
+  try {
+    const state = await okState(await post({ action: "set-supervisor", ids: ["sess-9"], supervisor: false }));
+    await flushTell();
+    assert.deepEqual(state.sessions["sess-9"], { supervisor: false },
+      "the record is the source of truth: a runtime that is down costs the arm-now, not the write");
+  } finally {
+    console.warn = originalWarn;
+    runtimeAnswer = previous;
+  }
+  assert.equal(runtimeCalls.length, 1, "the tell was still made");
+  assert.equal(warnings.filter((line) => line.includes("sess-9")).length, 1,
+    `and the miss is auditable, with the conversation it belongs to: ${JSON.stringify(warnings)}`);
 });
