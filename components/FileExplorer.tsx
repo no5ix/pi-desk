@@ -1245,6 +1245,17 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     onFileSearchOpenChange?.(true);
   }, [searchRequest, onFileSearchOpenChange]);
 
+  // The box always reopens on Names. The strip's lit segment is the search that is on, and
+  // a box that reopens on the mode the reader last used lights Content while the header
+  // button that opened it is the file list's own search — the two segments' background
+  // colors read swapped (the report). The reset rides the close transition only, so the
+  // explicit content asks — the shell's `searchRequest` and the tree's "Find in Folder",
+  // which set the mode while the box is opening or already open — are never overridden.
+  useEffect(() => {
+    if (fileSearchOpen) return;
+    setSearchMode("names");
+  }, [fileSearchOpen]);
+
   /** A folder whose menu started the search: only what sits under it is listed. */
   const [searchScope, setSearchScope] = useState<string | null>(null);
   const scopedSearchPaths = useMemo(() => {
