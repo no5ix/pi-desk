@@ -1287,13 +1287,23 @@ export async function getRuntimeDiagnostics(): Promise<RuntimeStatus | null> {
 }
 
 /** The memory valve for the sessions, asked of the process that owns them. */
-export async function requestIdleSessionCapSweep(limits?: { maxBytes?: number; graceMs?: number }): Promise<{
+export async function requestIdleSessionCapSweep(
+  limits?: { maxBytes?: number; graceMs?: number },
+  options: { timeoutMs?: number } = {},
+): Promise<{
   released: string[];
   idleTimeoutMs: number;
   capBytes: number;
 } | null> {
   try {
-    return await requestRuntime("sessions.enforceIdleCap", limits ?? {}, { timeoutMs: 30_000, retries: 0 });
+    return await requestRuntime("sessions.enforceIdleCap", limits ?? {}, {
+      // The default is a user-facing call's patience. The pressure valve asks with a
+      // short deadline (lib/server-memory.ts): a run whose first step waits 30 s is a
+      // run that serializes the release path for 30 s, and the valve runs on a beat
+      // measured in seconds.
+      timeoutMs: options.timeoutMs ?? 30_000,
+      retries: 0,
+    });
   } catch {
     return null;
   }

@@ -19,6 +19,21 @@
 export interface CachePruner {
   /** Stable name, matching the debug meter's bucket name where there is one. */
   name: string;
+  /**
+   * The order the pressure valve walks the stores in: lowest first, registration
+   * order inside one priority (the sort is stable). It is a statement about what
+   * is cheap to rebuild, not about size: a valve run is synchronous main-thread
+   * work, so the store whose owner says "refetch me, it costs one read" is the one
+   * to give back first. Default 0.
+   *
+   * 1 = rebuilds from disk (a session file, a directory listing); 2 = rebuilds by
+   * recomputing (an index, a per-file prompt scan); 5 = the entries a person is by
+   * definition about to look at again (a queued prompt, an open terminal's
+   * backlog), so it is released last. A store that must not be released by pressure
+   * registers nothing — that is what the registry's absence means, and the valve
+   * never evicts a running session because the cap it asks for skips one.
+   */
+  priority?: number;
   /** What it holds now, in the bytes the store itself can name. */
   bytes(): number;
   /**
