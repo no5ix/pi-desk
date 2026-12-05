@@ -33,6 +33,7 @@ export function CommitRefChips({
   refs,
   className,
   highlight,
+  currentBranch,
 }: {
   refs: CommitRef[];
   /** The row's own refs slot (`git-log-refs`), which owns the chips' width. */
@@ -40,6 +41,9 @@ export function CommitRefChips({
   /** The ref `Locate` jumped to: its chip wears the mark, so the row says *which*
    *  of its refs the jump was about. */
   highlight?: string | null;
+  /** The checked-out branch: its chip wears bolder ink and a 2px border, so the
+   *  row says *where HEAD stands* without the reader reading the `HEAD` chip. */
+  currentBranch?: string | null;
 }) {
   const { t } = useI18n();
   const { tipId, pop, pos, tipRef, hoverProps } = useTopbarTip<HTMLSpanElement>();
@@ -57,7 +61,7 @@ export function CommitRefChips({
         {chips.map((chip) => (
           <span
             key={chip.key}
-            className={`git-ref-chip ${chip.className}${highlight && chipMatchesRef(chip, highlight) ? " is-located" : ""}`}
+            className={`git-ref-chip ${chip.className}${highlight && chipMatchesRef(chip, highlight) ? " is-located" : ""}${currentBranch && chipMatchesRef(chip, currentBranch) ? " is-current" : ""}`}
           >
             {chip.label}
           </span>
