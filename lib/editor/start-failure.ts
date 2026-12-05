@@ -146,3 +146,123 @@ export function reloadForStaleEditorModules(env: StaleReloadEnv): boolean {
   return true;
 }
 
+/**
+ * The asynchronous half of the same failure, and the gate that takes it out of the
+ * page's uncaught report.
+ *
+ * `editor.create()` builds the eager contributions and throws when one of their
+ * services is missing — the half `reportStartFailure` catches around the create call.
+ * But Monaco instantiates the rest lazily (after the first render, before the first
+ * interaction, eventually), and a contribution that fails there is routed to
+ * `onUnexpectedError`, whose default handler rethrows it in a `setTimeout`: an
+ * uncaught exception on the page, in a console and a dev overlay the reader is not
+ * looking at, while the editor itself sits there half-built. The report is the same
+ * sentence — `[createInstance] … depends on UNKNOWN service …` — and so is the
+ * repair, which is why this file owns both halves.
+ *
+ * The gate is `lib/cancellation-gate.ts`'s shape: a narrow rule over the page's
+ * `error` event, installed in the document head so it precedes Next's own listener
+ * (which forwards what it is handed without asking whether the page handled it), that
+ * marks the stale-graph exception handled, cuts the propagation chain, and tells the
+ * app through one custom event. The gate does not repair — the app owns the repair,
+ * because the row is React's: `components/CodeEditor.tsx` routes the event into the
+ * same reporter the synchronous half uses, which paints the row first and then takes
+ * the bounded reload.
+ */
+
+/** The event the gate raises when it takes a stale-graph exception out of the page. */
+export const STALE_EDITOR_ERROR_EVENT = "pi-web:editor-stale";
+
+/** The gate's detail: the message the exception carried. */
+export interface StaleEditorGateDetail {
+  message: string;
+}
+
+/**
+ * The message an `error` event carries, in the shapes the page delivers one.
+ *
+ * An uncaught exception reaches `window` as an `ErrorEvent`: `error` is the value
+ * that threw and `message` its text. A thrown string has no `error`; a thrown object
+ * with a `message` does. Whatever the shape, the classifier is asked of the words —
+ * the same words `classifyEditorStartFailure` is asked of.
+ */
+export function staleEditorMessageFromEvent(event: { message?: unknown; error?: unknown }): string {
+  if (typeof event.error === "string") return event.error;
+  if (event.error && typeof event.error === "object") {
+    const message = (event.error as { message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  if (typeof event.message === "string") return event.message;
+  return "";
+}
+
+/** A slice of an `error` event this file needs. */
+export interface StaleEditorErrorEvent {
+  readonly message?: unknown;
+  readonly error?: unknown;
+  readonly defaultPrevented: boolean;
+  preventDefault(): void;
+  stopImmediatePropagation?(): void;
+}
+
+/** A place that reports uncaught errors: `window`, or a test's own target. */
+export interface StaleEditorErrorTarget {
+  addEventListener(type: string, listener: (event: StaleEditorErrorEvent) => void): void;
+  removeEventListener(type: string, listener: (event: StaleEditorErrorEvent) => void): void;
+  /** Where the gate raises {@link STALE_EDITOR_ERROR_EVENT}; optional so a target can opt out. */
+  dispatchEvent?(event: { type: string; detail?: StaleEditorGateDetail }): boolean;
+  /** Set by the gate, and by the head script, so the listener is added once. */
+  __piStaleEditorGate?: unknown;
+}
+
+/**
+ * Take the stale-graph exception out of the page's uncaught report, once.
+ *
+ * Returns the stop, which takes the listener off — the shape `installCancellationGate`
+ * keeps, for the same reason: the tests measure the rule with and without it.
+ *
+ * The gate marks the exception handled (so the browser and the dev overlay stay quiet
+ * about a failure the app owns), cuts the propagation chain (so Next's own listener,
+ * which ignores `defaultPrevented`, does not forward it to the terminal), and raises
+ * {@link STALE_EDITOR_ERROR_EVENT} with the message — the one channel a head script
+ * has to the app. It does not repair: the row is React's, and the repair is the
+ * editor's reporter's, which paints the news before it takes the reload.
+ */
+export function installStaleEditorGate(target: StaleEditorErrorTarget = window): () => void {
+  if (target.__piStaleEditorGate) return () => undefined;
+  const listener = (event: StaleEditorErrorEvent): void => {
+    const message = staleEditorMessageFromEvent(event);
+    if (!message || !isStaleEditorModuleFailure(message)) return;
+    // `preventDefault` is the browser's own "handled": no `Uncaught Error` line.
+    event.preventDefault();
+    // …and the chain is cut, for the reason the cancellation gate gives: Next's
+    // dev-overlay listener forwards what it is handed without asking whether the page
+    // handled it. Which listener is first is not the app's to reason about — the head
+    // script is what was measured to precede it.
+    event.stopImmediatePropagation?.();
+    const detail: StaleEditorGateDetail = { message };
+    // A real `CustomEvent` where the platform has one — the browser, and the Node the
+    // tests run on — because that is what `dispatchEvent` and the app's listener
+    // speak. The plain shape is the fallback for a target that only records.
+    const notice = typeof CustomEvent === "function"
+      ? new CustomEvent(STALE_EDITOR_ERROR_EVENT, { detail })
+      : { type: STALE_EDITOR_ERROR_EVENT, detail };
+    target.dispatchEvent?.(notice);
+  };
+  target.__piStaleEditorGate = true;
+  target.addEventListener("error", listener);
+  return () => {
+    target.removeEventListener("error", listener);
+    if (target.__piStaleEditorGate === true) target.__piStaleEditorGate = undefined;
+  };
+}
+
+/**
+ * The same rule, as the head script: a string, because it has to run before any module
+ * exists and before Next's own `error` listener is attached (see the file header and
+ * `lib/cancellation-gate.ts` for the measurement). `lib/editor/start-failure.test.mjs`
+ * runs this text against the same table of messages as `isStaleEditorModuleFailure`,
+ * so the two cannot drift.
+ */
+export const STALE_EDITOR_GATE_SCRIPT = String.raw`(function(){var w=window;if(w.__piStaleEditorGate)return;w.__piStaleEditorGate=true;function stale(m){return !!m&&/\bdepends on UNKNOWN service\b|\[createInstance\][^\n]*UNKNOWN service/i.test(m);}function msg(e){if(e&&typeof e.error==="string")return e.error;if(e&&e.error&&typeof e.error.message==="string")return e.error.message;if(e&&typeof e.message==="string")return e.message;return "";}w.addEventListener("error",function(e){var m=msg(e);if(!stale(m))return;e.preventDefault();if(e.stopImmediatePropagation)e.stopImmediatePropagation();try{w.dispatchEvent(new CustomEvent("pi-web:editor-stale",{detail:{message:m}}));}catch(_){}});})();`;
+
