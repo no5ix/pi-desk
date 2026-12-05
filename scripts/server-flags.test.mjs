@@ -8,11 +8,16 @@ const read = (relative) => readFile(new URL(relative, import.meta.url), "utf8");
 
 const {
   DEFAULT_DEV_MAX_OLD_SPACE_MB,
+  DEFAULT_DEV_MEMORY_BUDGET_MB,
+  DEFAULT_DEV_MEMORY_BUDGET_RATIO,
   DEFAULT_PROD_MAX_OLD_SPACE_MB,
+  DEFAULT_PROD_MEMORY_BUDGET_MB,
   DEV_ENV_DEFAULTS,
   MIN_MAX_OLD_SPACE_MB,
   applyDevEnvDefaults,
   applyServerMemoryEnv,
+  defaultMemoryBudgetMb,
+  exposeGcOption,
   hasMaxOldSpaceOption,
   maxOldSpaceMb,
   nodeOptionsWithServerMemory,
@@ -116,11 +121,59 @@ test("every way of starting the server sets the ceiling", async () => {
   assert.match(sidecar, /hasMaxOldSpaceOption/);
 });
 
-test("dev's pressure budget sits at dev's heap ceiling", () => {
+test("dev's pressure budget sits below dev's heap ceiling, and follows it", () => {
   // The budget is managed memory (the V8 heap plus its external stores), not RSS,
-  // so the dev number is read against the heap the launcher caps: at the ceiling,
-  // over budget means growth outside the heap. The old 2560 was chosen to keep an
-  // RSS-based valve quiet against a 1.5-2 GB Turbopack module graph; against a
-  // managed measure it is a valve that never fires in dev at all.
-  assert.equal(DEV_ENV_DEFAULTS.PI_WEB_MEMORY_BUDGET_MB, String(DEFAULT_DEV_MAX_OLD_SPACE_MB));
+  // and it is what `callPruners` releases toward - so it is also the valve's own
+  // trigger. It used to equal the dev heap ceiling, which made that trigger
+  // unreachable: `heapUsed` is under `--max-old-space-size` by definition, so managed
+  // memory crossed the budget only once the external stores grew past the headroom V8
+  // leaves above the heap. A dev soak measured exactly that: 3.8 GB RSS, 558 MB heap
+  // in a 902 MB commit, 307 MB external, 184 MB of ArrayBuffers, and `pressure: none`
+  // at every one of 24 samples. The dev valve, the one that protects the machine an
+  // agent is working on, never fired. A budget at the ceiling is a valve that fires
+  // when V8 is about to stop the world for itself, the one moment releasing cannot help.
+  const ceiling = DEFAULT_DEV_MAX_OLD_SPACE_MB;
+  const budget = Number(DEV_ENV_DEFAULTS.PI_WEB_MEMORY_BUDGET_MB);
+  assert.ok(budget > 0, "dev always has a budget");
+  assert.ok(budget < ceiling, `the valve's trigger must be reachable below the heap ceiling (${budget} < ${ceiling})`);
+  assert.ok(budget >= MIN_MAX_OLD_SPACE_MB, "and not so low the valve runs continuously");
+  assert.ok(budget >= ceiling * 0.5, "and not so low it releases transcripts on a server at rest");
+  assert.equal(budget, Math.round(ceiling * DEFAULT_DEV_MEMORY_BUDGET_RATIO), "derived from the ceiling, so a ceiling change moves the target");
+});
+
+test("the default pressure budget follows the ceiling the launcher will actually set", () => {
+  // The pair has to move together: a 512 MB ceiling with a 1434 MB target is a valve
+  // that never fires, and a 512 MB target under a 512 MB ceiling is one that never stops.
+  assert.equal(defaultMemoryBudgetMb("dev", { PI_WEB_MAX_OLD_SPACE_SIZE: "4096" }), Math.round(4096 * DEFAULT_DEV_MEMORY_BUDGET_RATIO));
+  assert.equal(defaultMemoryBudgetMb("dev", { PI_WEB_MAX_OLD_SPACE_SIZE: "512" }), 512, "never above the ceiling the process runs under");
+  assert.equal(defaultMemoryBudgetMb("dev", { PI_WEB_MAX_OLD_SPACE_SIZE: "1" }), MIN_MAX_OLD_SPACE_MB, "a tiny ceiling is clamped up, not down to a budget the valve hammers");
+  assert.equal(defaultMemoryBudgetMb("dev", { PI_WEB_MAX_OLD_SPACE_SIZE: "0" }), DEFAULT_DEV_MEMORY_BUDGET_MB, "ceiling off: the explicit default");
+  assert.equal(defaultMemoryBudgetMb("start", {}), DEFAULT_PROD_MEMORY_BUDGET_MB, "production keeps an explicit number: it runs on machines of unknown size");
+});
+
+test("an operator's PI_WEB_MEMORY_BUDGET_MB is never overwritten by the dev default", () => {
+  const env = applyDevEnvDefaults({ PI_WEB_MEMORY_BUDGET_MB: "300" });
+  assert.equal(env.PI_WEB_MEMORY_BUDGET_MB, "300", "the number a report quotes is the operator's, not the launcher's");
+  assert.equal(applyDevEnvDefaults({}).PI_WEB_MEMORY_BUDGET_MB, DEV_ENV_DEFAULTS.PI_WEB_MEMORY_BUDGET_MB);
+  assert.equal(applyDevEnvDefaults({ PI_WEB_MEMORY_BUDGET_MB: "  " }).PI_WEB_MEMORY_BUDGET_MB, DEV_ENV_DEFAULTS.PI_WEB_MEMORY_BUDGET_MB, "blank counts as unset");
+});
+
+test("--expose-gc is opt-in, and never added twice", () => {
+  // The valve's last step is `global.gc()`, and the measured cost of having it off is
+  // honest reporting: a soak run with `gcAvailable: false` printed `collected`
+  // identical to `settled` (307 MB external, 184 MB arrayBuffers, nothing handed
+  // back). On by default, the valve would run a full main-thread stop-the-world
+  // collection, on a heap of up to the ceiling, inside the request that asked for
+  // pressure, on a server that streams events to open tabs. The flag is how the gap
+  // between "unreachable" and "uncommitted" gets measured, which is when the pause is
+  // worth paying for.
+  assert.equal(exposeGcOption({}), "");
+  for (const on of ["1", "true", "TRUE", " true "]) assert.equal(exposeGcOption({ PI_WEB_EXPOSE_GC: on }).trim(), "--expose-gc", JSON.stringify(on));
+  for (const off of ["0", "false", ""]) assert.equal(exposeGcOption({ PI_WEB_EXPOSE_GC: off }), "", JSON.stringify(off));
+
+  assert.match(applyServerMemoryEnv({ PI_WEB_EXPOSE_GC: "1" }, "dev").NODE_OPTIONS, /--expose-gc/, "asked for: appended to the ceiling");
+  assert.match(applyServerMemoryEnv({ PI_WEB_EXPOSE_GC: "1" }, "dev").NODE_OPTIONS, /--max-old-space-size=\d+/, "the ceiling is still there");
+  assert.equal(applyServerMemoryEnv({ PI_WEB_EXPOSE_GC: "1", NODE_OPTIONS: "--expose-gc" }, "dev").NODE_OPTIONS, `--expose-gc --max-old-space-size=${DEFAULT_DEV_MAX_OLD_SPACE_MB}`, "the gc flag is never doubled - two of them make Node refuse to start - and the ceiling is still added");
+  assert.equal(applyServerMemoryEnv({ NODE_OPTIONS: "--max-old-space-size=1234" }, "dev").NODE_OPTIONS, "--max-old-space-size=1234", "nobody asked, no gc: the operator's ceiling is kept alone");
+  assert.equal(applyServerMemoryEnv({ PI_WEB_EXPOSE_GC: "0" }, "dev").NODE_OPTIONS.includes("--expose-gc"), false, "off is off");
 });
