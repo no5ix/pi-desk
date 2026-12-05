@@ -225,6 +225,7 @@ export function ComposerPlusMenu({
                   <PlusRow
                     danger
                     icon={<svg {...ICON} width={14} height={14}><rect x="3" y="3" width="18" height="18" rx="2" /><rect x="9" y="9" width="6" height="6" fill="currentColor" stroke="none" /></svg>}
+                    iconBreathing
                     label={t("chat.compacting")}
                     value={summarizationRetry ? `${summarizationRetry.attempt}/${summarizationRetry.maxAttempts}` : undefined}
                     onSelect={() => { onAbortCompaction(); close(); }}
@@ -339,6 +340,7 @@ export function ComposerPlusMenu({
 /** One hub row: the control's glyph, its name, the value it is at, and the page it opens. */
 function PlusRow({
   icon,
+  iconBreathing,
   label,
   value,
   active,
@@ -347,6 +349,8 @@ function PlusRow({
   onSelect,
 }: {
   icon: ReactNode;
+  /** While a compaction runs, the row's glyph breathes on the `+` disc's rhythm. */
+  iconBreathing?: boolean;
   label: string;
   value?: string;
   active?: boolean;
@@ -365,7 +369,7 @@ function PlusRow({
       title={value ? `${label}: ${value}` : label}
       onClick={onSelect}
     >
-      <span className="composer-plus-row-icon" aria-hidden="true">{icon}</span>
+      <span className="composer-plus-row-icon" data-breathing={iconBreathing ? "true" : undefined} aria-hidden="true">{icon}</span>
       <span className="composer-plus-row-label">{label}</span>
       {value && <span className="composer-plus-row-value">{value}</span>}
     </button>
