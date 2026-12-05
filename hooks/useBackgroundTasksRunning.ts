@@ -39,12 +39,12 @@ export function useBackgroundTasksRunning(): {
   runningIn: (sessionId: string | null | undefined) => number;
   unseenFailedIn: (sessionId: string | null | undefined) => number;
   /**
-   * The project's numbers: the sum over every live conversation of one folder.
+   * The folder's numbers: the sum over every live conversation of one folder.
    *
-   * The title row's chip is a control of the project — it is on screen in a fresh composer, in a
-   * conversation whose tasks live in a sibling, and after a reload that never opened the card —
-   * and the card it opens lists the project's conversations, so the chip wears this, not the
-   * selected conversation's own entry.
+   * Kept for a control that asks the folder-wide question. The title row's chip is not one: the
+   * card it opens answers for a single conversation, so a folder sum on the chip was a number the
+   * reader could not check where the control pointed — `1` breathing above a card that said "No
+   * background tasks". The chip wears `runningIn`/`unseenFailedIn` for the conversation on screen.
    */
   projectCounts: (cwd: string | null | undefined) => { running: number; unseenFailed: number };
 } {

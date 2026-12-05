@@ -87,7 +87,9 @@ export function attachBackgroundTasksBridge(
       unseenFailed: counts.unseenFailed,
       observedAt,
       // The bridge is the only place the conversation's project is known on this path, and the
-      // title row's chip is a control of the project, not of one conversation.
+      // running index is per conversation: the folder is what lets a folder-wide question be
+      // answered. The title row's chip is not one — it reads this conversation's entry — and a
+      // sibling's running task is the sidebar's per-row mark.
       cwd: bridge.cwd,
     });
     // A finished task announces nothing on its own. The card is where a finished task is read — the

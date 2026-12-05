@@ -131,26 +131,30 @@ streamed (see the running feed below): a chip with no entry in the index is a ba
 number and no marks, because a badge the app cannot back up is a claim — and a pinned `0` is the
 app claiming "nothing", which is the news it hides the chip for.
 
-**No news, no chip — and the news is the *project's*.** `AppShell` renders the control only when
-there is a running task or an unacknowledged failure to show (`bgTasksHasNews`), or while the card
-it opens is open — a card always keeps the control it hangs under. A chip that sits at `0` on every
+**No news, no chip — and the news is the *conversation's*.** `AppShell` renders the control only when
+the conversation on screen has a running task or an unacknowledged failure to show
+(`bgTasksHasNews`), or while the card it opens is open — a card always keeps the control it hangs
+under. A chip that sits at `0` on every
 conversation is a badge that says "nothing" in the row that only carries news. A finished run whose
 failure is still unread keeps the chip, as a still warning glyph with no number: the news is the
 failure, not the count.
 
-**The chip's number is the sum of the folder the header is showing**, with the selected
-conversation's own entry as the fallback: `bgTasksRunning.projectCounts(visibleProjectCwd)`
-(`lib/background-tasks/running-view.ts`, pure; `backgroundTasksCountsForCwd` is the server's same
-sum over its own index). The card the chip opens lists the folder's conversations, and the chip is
-on screen in a fresh composer with no conversation selected, in a conversation whose background
-work runs in a sibling, and on a page reload that never opened the card and took no lease — keyed
-on `selectedSession?.id` alone it read `0` in all three and hid while the tasks ran. The fallback
-is what keeps a **chat** working: a chat is not a project, so `visibleProjectCwd` is null there and
-the conversation's own numbers are the only ones that exist. The sidebar's rows keep asking about
-**their own** conversation (`BackgroundTasksRunningProvider` carries the per-conversation map): a
-project's sum on every row of the project is the same bug in the other direction.
-`components/AppShell.topbar-background-tasks.test.mjs` and `lib/background-tasks/running-view.test.mjs`
-pin the pair.
+**The chip's number is the selected conversation's**, because the card it opens answers for one
+conversation: `app/api/background-tasks` takes a session id, and
+`components/BackgroundTasksPanel.test.mjs` pins that the card lists one conversation's tasks and
+says nothing about the project's other conversations. The chip used to wear the folder's sum
+(`bgTasksRunning.projectCounts(visibleProjectCwd)`), and the pair read wrong in the plainest way:
+the chip breathed `1` above a card that said "No background tasks", and the fresh composer — no
+conversation, so no tasks of its own — wore a chip for a sibling's work. A number the control's own
+card cannot back up is a claim, not a count. The chip wears `runningIn(selectedSession?.id)` and
+`unseenFailedIn(selectedSession?.id)`, and with no session selected those are zero, so a page with
+no background work wears no chip at all.
+Where a sibling's running task *is* read: the sidebar's per-row running mark
+(`BackgroundTasksRunningProvider` carries the per-conversation map). `projectCounts` and the
+server's `backgroundTasksCountsForCwd` stay as the folder-wide answer for any control that asks the
+folder-wide question. `components/AppShell.topbar-background-tasks.test.mjs` pins the chip's scope,
+and `lib/background-tasks/running-view.test.mjs` pins that the sum is a separate answer and that a
+sibling's task is not news for the conversation on screen.
 
 **A control that mounts after the news gets the newest frame.** The counts arrive over the app's
 one `pi-web:app-events` stream, and a stream is opened on demand, so a subscriber that mounts after
@@ -277,9 +281,10 @@ change. A lease dies (a `closed` frame, a `LEASE_INVALID`) and the client drops 
 so the next lease reports the state as it is, and `dispose()` releases the lease.
 
 **A bridge records the folder with its counts** (`recordBackgroundTasksRunning(sessionId, {…,
-cwd})`), because the running index is per conversation and the chip is per project: without the
-folder the index cannot answer the chip's question, and a conversation that never learned one joins
-no project's sum — an invented project is a wrong number on every chip in the app.
+cwd})`), because the running index is per conversation and a folder-wide question needs the folder:
+without it the index cannot sum a folder, and a conversation that never learned one joins no
+project's sum — an invented project is a wrong number on every chip in the app. The title row's chip
+is not a folder-wide control (see above); its numbers are the conversation's own.
 
 ## `/bg-tasks` opens this card
 

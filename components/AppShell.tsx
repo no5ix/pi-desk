@@ -936,9 +936,8 @@ export function AppShell() {
   // sidebar's running mark (hooks/useBackgroundTasksRunning.ts).
   const bgTasksRunning = useBackgroundTasksRunning();
   // The conversation's own numbers, for the controls that belong to one conversation: the
-  // composer's stop disc and the sidebar's row marks. The title row's chip is keyed on the
-  // **project** instead, which is why its numbers are computed below, next to the project the
-  // header is showing.
+  // composer's stop disc, the sidebar's row marks and the title row's chip — all three answer for
+  // the conversation on screen, which is the set the card the chip opens lists.
   const bgTasksRunningCount = bgTasksRunning.runningIn(selectedSession?.id);
   const bgTasksUnseenFailed = bgTasksRunning.unseenFailedIn(selectedSession?.id);
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number; floating?: boolean } | null>(null);
@@ -1529,20 +1528,20 @@ export function AppShell() {
   // Project-scoped chrome (trust, pickers, window title) must never receive the
   // hidden chat workspace path.
   const visibleProjectCwd = isChatWorkspaceActive ? null : activeCwd;
-  // The title row's background-tasks chip, in the project the header is showing.
+  // The title row's background-tasks chip, for the conversation the header is showing.
   //
-  // Its numbers are the **project's**, not the selected conversation's: the card it opens lists
-  // every live conversation of this folder, and the chip is on screen in a fresh composer with no
-  // conversation selected, in a conversation whose tasks run in a sibling, and after a page reload
-  // that never opened the card and took no lease. Keyed on the selected conversation alone, the
-  // chip disappeared in all three cases while the tasks kept running.
-  const bgTasksProject = bgTasksRunning.projectCounts(visibleProjectCwd);
-  const bgTasksChipRunning = bgTasksProject.running > 0 ? bgTasksProject.running : bgTasksRunningCount;
-  const bgTasksChipUnseenFailed = bgTasksProject.unseenFailed > 0 ? bgTasksProject.unseenFailed : bgTasksUnseenFailed;
-  // Nothing running and no unacknowledged failure is a project with no background work to monitor,
-  // so the header wears no chip at all: a permanent `0` on every conversation is a badge that says
-  // "nothing" in the row that only carries news. The chip stays mounted while its card is open, so
-  // the card the user is reading never loses the control it hangs under.
+  // Its numbers are the **conversation's**, the same numbers the card it opens lists. The card
+  // answers for one conversation (`app/api/background-tasks` takes a session id), so the sum over
+  // the folder's live conversations was a number the reader could never check where the control
+  // pointed: the chip breathed `1` over a card that said "No background tasks", and the fresh
+  // composer wore a chip for work the conversation on screen had none of. Which sibling of the
+  // project is busy is the sidebar's per-row running mark, and that is where it is read.
+  const bgTasksChipRunning = bgTasksRunningCount;
+  const bgTasksChipUnseenFailed = bgTasksUnseenFailed;
+  // Nothing running and no unacknowledged failure is a conversation with no background work to
+  // monitor, so the header wears no chip at all: a permanent `0` on every conversation is a badge
+  // that says "nothing" in the row that only carries news. The chip stays mounted while its card is
+  // open, so the card the user is reading never loses the control it hangs under.
   const bgTasksHasNews = bgTasksChipRunning > 0 || bgTasksChipUnseenFailed > 0;
   // A chat that owns a folder: the conversation's own folder, which the chat may
   // open files from. It is not the panel's folder — the panel owns `panelCwd`, and

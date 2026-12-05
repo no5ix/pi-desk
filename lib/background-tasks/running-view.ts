@@ -5,12 +5,11 @@
  * the frame that carries it is the whole map. The controls ask different questions:
  *
  * - A sidebar row asks about **its own** conversation, so it needs the per-conversation number.
- * - The title row's chip is a control of the **project**: it is on screen in a fresh composer
- *   with no conversation selected, in a conversation whose background work runs in a sibling, and
- *   on a page reload that never opened the card and took a lease. Keyed on the selected
- *   conversation alone it reads `0` in all three cases, and the chip hides while the work runs —
- *   so it wears the sum over the project's conversations, which is also the set the card it opens
- *   lists.
+ * - The title row's chip belongs to the **conversation** the header is showing, because the card
+ *   it opens answers for one conversation (`app/api/background-tasks` takes a session id). The
+ *   folder sum below is kept for a control that asks the folder-wide question; worn by the chip it
+ *   was a number nobody could check — a breathing `1` above a card that said "No background
+ *   tasks", and a chip on the fresh composer for work that conversation had none of.
  *
  * Pure, because the sum is the whole rule and it is worth being able to state it in a test.
  */
@@ -57,10 +56,11 @@ export function runningBySession(counts: Record<string, BackgroundTasksRunningCo
 }
 
 /**
- * The project's numbers: the sum over every live conversation of one folder.
+ * The folder's numbers: the sum over every live conversation of one folder.
  *
  * A conversation that reported no project is in no project, and a folder nobody reported is
- * `{0, 0}` — the chip's gate is a plain presence test on this pair.
+ * `{0, 0}`. Presence of news on this pair is the gate shape every control of this feed uses; the
+ * title row's chip applies it to the conversation's own pair.
  */
 export function projectCounts(
   counts: Record<string, BackgroundTasksRunningCounts>,

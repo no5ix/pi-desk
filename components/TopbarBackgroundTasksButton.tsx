@@ -15,7 +15,9 @@
 // task glyph already painted warning is the same news twice in a 30px chip.
 //
 // The numbers are the extension's own counts, streamed by the extensions themselves
-// (hooks/useBackgroundTasksRunning.ts); the control adds nothing.
+// (hooks/useBackgroundTasksRunning.ts); the control adds nothing. They are the counts of the
+// conversation the header is showing — the same conversation the card it opens lists — so the
+// number always answers the question the card can check.
 
 import { forwardRef } from "react";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";

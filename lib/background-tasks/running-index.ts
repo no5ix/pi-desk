@@ -142,10 +142,10 @@ export function backgroundTasksRunningCount(sessionId: string): number {
 /**
  * The project's numbers: every live conversation of one `cwd`, summed.
  *
- * This is the number the title row's chip wears, and the number the card it opens lists. A task
- * started in conversation A and read in conversation B is the project's news, and so is a task
- * running while the page shows a fresh composer with no conversation at all — a chip keyed only
- * on the selected conversation disappears in both cases while the work goes on.
+ * The folder-wide answer, for a control that asks the folder-wide question. The title row's chip
+ * is not one: the card it opens lists one conversation's tasks, so the chip reads that
+ * conversation's own entry, and a sibling's running task is the sidebar's per-row mark. A folder
+ * sum worn by the chip is a number the reader cannot check in the card the chip opens.
  */
 export function backgroundTasksCountsForCwd(cwd: string | null | undefined): { running: number; unseenFailed: number } {
   const empty = { running: 0, unseenFailed: 0 };
