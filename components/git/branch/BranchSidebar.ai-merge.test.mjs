@@ -217,3 +217,91 @@ test("the prompt is the contract with the reader that finishes the merge, at the
   }
 });
 
+
+test("the pair's rows: `Checkout and rebase onto the current branch`, plain and AI, name the branch that moves and the base", () => {
+  const menu = slice(branchSidebar, "const branchMenu = (row: GitBranchRow", "const tagMenu = (name: string, hash: string)", "the row menu");
+
+  // The plain row. The base is the branch the reader is on, and it is the half that
+  // was broken: the row used to hand git the literal `HEAD`, and after the checkout
+  // `HEAD` *is* the branch that was just checked out — `git rebase HEAD` answers "up
+  // to date" and the row reports a rebase that never happened.
+  const plain = slice(menu, 'id: "checkout-rebase"', 'id: "ai-checkout-rebase"', "the plain pair");
+  assert.match(plain, /label: t\("git\.branchCheckoutAndRebase"\)/, "the row's label");
+  assert.match(plain, /title: t\("git\.branchCheckoutAndRebaseTitle", \{[\s\S]*?branch: row\.name,[\s\S]*?current: currentBranchName \?\? "HEAD",/, "the tooltip says which branch moves onto which, because the pair's direction is the thing a reader cannot see from the label");
+  assert.match(plain, /onSelect: \(\) => void act\("checkoutAndRebase", \{ branch: row\.name, onto: currentBranchName \?\? "HEAD" \}\)/, "the base the row passes is the branch it is standing on, never `HEAD`");
+  assert.match(plain, /disabled: current \|\| row\.remote \|\| !row\.info\.lastCommitHash/, "a remote row has no branch to check out, and the row on your own branch has no pair to run");
+
+  // The AI row, beside it: the same pair, and a rebase git stops is finished by a
+  // session in the checkout that holds the branch.
+  const ai = slice(menu, 'id: "ai-checkout-rebase"', '{ id: "sep3"', "the AI pair");
+  assert.match(ai, /label: t\("git\.branchAiCheckoutAndRebase"\)/, "the row is the plain pair's AI twin, and says so");
+  assert.match(ai, /title: aiCheckoutRebaseTitle\(row\)/, "the tooltip names both sides, the level, and the worktree rule");
+  assert.match(ai, /disabled: current \|\| row\.remote \|\| !row\.info\.lastCommitHash \|\| Boolean\(busy\)/, "local rows only: checking out a remote ref lands the reader on a detached HEAD, where a rebase has no branch to move");
+  assert.match(ai, /onSelect: \(\) => void aiCheckoutRebase\(row\)/, "the row asks, and decides nothing else");
+
+  const handler = slice(branchSidebar, "const aiCheckoutRebase = async (row: GitBranchRow)", "const aiCheckoutRebaseTitle", "the handler");
+  assert.match(handler, /run<AgentRebaseOutcome>\("checkoutAndRebaseBranchForAgent", \{ branch, onto: base \}/, "git runs first, in the panel's own repository");
+  assert.match(handler, /key: "git\.op\.checkoutAndRebaseBranchForAgent",\s*params: \{ branch, onto: base \},/, "the running row names the pair: the checkout and the base it reads before it moves");
+  assert.match(handler, /refreshAll\(\);[\s\S]*?onChanged\(\);[\s\S]*?if \(outcome\) onAiRebase\?\.\(outcome, outcome\.targetBranch \|\| base\);/, "the display ref is the **base**: every sentence reads \"rebased {the branch that moved} onto {ref}\", so naming the clicked row here would print the pair backwards");
+  assert.match(branchSidebar, /onAiRebase\?: \(outcome: AgentRebaseOutcome, displayRef: string\) => void;/, "the row hands the outcome up through the one rebase channel the panel already has");
+
+  const title = slice(branchSidebar, "const aiCheckoutRebaseTitle = (row: GitBranchRow)", "const branchMenu = (row: GitBranchRow", "the tooltip");
+  assert.match(title, /t\("git\.branchAiCheckoutAndRebaseTitle", \{[\s\S]*?level: t\(AI_REBASE_LEVEL_KEYS\.short\),[\s\S]*?verify: t\(AI_REBASE_LEVEL_KEYS\.verify\),/, "the level's words are the seam's own keys, so the row cannot promise a level the prompt does not ask for");
+});
+
+test("the pair runs where the branch is, and the session opens in that folder", () => {
+  // The server half. `HEAD` cannot be the base after a checkout, and a branch checked
+  // out in a linked worktree is rebased in that worktree — so the answer names the
+  // checkout, and the shell opens the session there.
+  assert.match(commands, /async checkoutAndRebase\(params, context\) \{[\s\S]*?context\.git\.checkoutAndRebase\(refName\(params, "branch"\)\);/, "the command asks for the pair by branch alone: the base is resolved from the checkout before it moves, so a caller cannot name it wrongly");
+  assert.doesNotMatch(commands, /checkoutAndRebase\(refName\(params, "branch"\), requiredString\(params, "onto"\)\)/, "the caller's `onto` is no longer the base git is asked to rebase onto: that parameter, read after the checkout moved, is the no-op this row shipped with");
+  assert.match(commands, /checkoutAndRebaseBranchForAgent: "all",/, "the mutation's refresh scope: the panel redraws from git's new state");
+  const pairCommand = slice(commands, "async checkoutAndRebaseBranchForAgent(params, context)", "async rebaseAction(params, context)", "the AI pair's command");
+  assert.match(pairCommand, /context\.git\.checkoutAndRebaseWithAgentHandoff\(refName\(params, "branch"\)\)/, "the command runs the service method and knows nothing about sessions");
+  assert.match(pairCommand, /publishMovedCheckout\(context, outcome\.cwd\);/, "a rebase in a sibling worktree publishes for **that** repository, not only for the one the row was pressed in");
+  assert.match(commands, /function publishMovedCheckout\(context: CommandContext, cwd: string \| undefined\): void \{\s*if \(cwd && cwd !== context\.runtime\.descriptor\.id\) emitGitStateChanged\(cwd, "all"\);/, "one implementation of that rule, keyed on the repository id being the checkout root, so the common case (the pair ran here) publishes nothing");
+  assert.match(commands, /async checkoutAndRebase\(params, context\) \{[\s\S]*?publishMovedCheckout\(context, outcome\.cwd\);/, "the plain pair publishes it too: a worktree branch moved under the reader\'s feet in both rows");
+
+  const service = slice(gitService, "private async runCheckoutAndRebase(", "private async checkoutOwningBranch(", "the service pair");
+  assert.match(service, /const currentBranch = \(await this\.execGit\(\["branch", "--show-current"\]\)\)\.trim\(\);[\s\S]*?const base = named && named !== "HEAD" \? named : currentBranch/, "the base is read from the checkout **before** anything moves, and `HEAD` means the branch at the press");
+  assert.match(service, /const selfRefusal = await this\.sequenceRefusal\(this\);[\s\S]*?if \(!base\) \{[\s\S]*?refused\("detachedHead"/, "a sequence in progress is refused before the base is read: a stopped rebase is detached HEAD by design, and \"check out a branch\" is the wrong advice for one");
+  assert.match(service, /const isLocalBranch = async \(branch: string\) => this\.execGit\(\["rev-parse", "--verify", "--quiet", /, "both names are checked by a ref lookup, before git is asked for anything");
+  assert.match(service, /`refs\/heads\/\$\{branch\}\^\{object\}`/, "and the ref is `refs/heads/<name>`: a tag, a detached HEAD and a remote-tracking ref all resolve to a commit, and none of them has a branch for `git rebase` to move");
+  assert.match(service, /if \(!\(await isLocalBranch\(base\)\)\) \{[\s\S]{0,200}refused\("refGone"/, "the base is checked that way");
+  assert.match(service, /if \(!\(await isLocalBranch\(branchToCheckout\)\)\) \{[\s\S]{0,200}refused\("refGone"/, "and so is the branch clicked, before the checkout runs");
+  assert.match(service, /if \(target\.service !== this\) \{[\s\S]*?this\.sequenceRefusal\(target\.service\)/, "the worktree's own states are read in the worktree: a rebase stopped there is invisible from the panel's checkout");
+  assert.match(service, /target\.service\.runRebase\(base, \{ pullUpstream: false \}\)/, "no upstream pull: `git pull` would merge the pre-rebase branch the remote holds straight back in and undo the replay");
+  assert.match(service, /status: "rebased",[\s\S]*?cwd,[\s\S]*?baseBranch: base,[\s\S]*?inLinkedWorktree: target\.linked,/, "the answer names the checkout it ran in and the base it used");
+  assert.match(service, /status: "conflicts",[\s\S]*?cwd,[\s\S]*?inLinkedWorktree: target\.linked,/, "a stopped rebase is handed over with its folder");
+  assert.match(gitService, /is checked out and left mid-rebase onto/, "the plain row's failure names the state the reader is left in: the checkout moved, and the sequence is open");
+
+  const resolve = slice(gitService, "private async checkoutOwningBranch(", "async push(", "the worktree resolution");
+  assert.match(resolve, /readWorktreeBranchCheckouts\(([\s\S]*?)"worktree", "list", "--porcelain"[\s\S]*?checkouts\?\.get\(branchRef\(branchName\)\)/, "the checkout that owns the branch, from the one reading of `git worktree list` every other caller uses (detached rebase included)");
+  assert.match(resolve, /new GitService\(\{ workTreeRoot: holder\.path, gitDir, commonDir: this\.paths\.commonDir \}\)/, "a worktree is its own checkout: its own index, HEAD and operation state, sharing the object database");
+  assert.match(resolve, /linked: !holder\.isMain,\s*needsCheckout: false,/, "the branch is already current there, so nothing is checked out and the pair runs in place");
+
+  // The shell half: the plan, and the session, belong to that folder.
+  const shell = slice(appShell, "const handleAiRebase = useCallback", "// ── the tab bar's `+`", "the shell's rebase handler");
+  assert.match(shell, /const handoffCwd = outcome\.cwd && outcome\.cwd\.trim\(\) \? outcome\.cwd : cwd;/, "the checkout the rebase is in wins over the panel's folder: a session opened where the rebase is not would be told to finish a sequence it cannot see");
+  assert.match(shell, /planAiRebase\(\{ outcome, displayRef, cwd: handoffCwd, t: translate \}\)/, "the plan is built for that folder, so its prompt names it");
+  assert.match(shell, /translate\("git\.aiRebaseStartedWorktree", \{ branch: displayRef, folder \}\)/, "and the notice says which folder the session is running in");
+
+  const plan = readFileSync(new URL("../../../lib/ai-rebase.ts", import.meta.url), "utf8");
+  assert.match(plan, /const folder = outcome\.inLinkedWorktree \? folderName\(cwd\) : null;/, "the plan learns it is a worktree from the server's answer, not from a path guess");
+  assert.match(plan, /key: "git\.aiRebaseConflictsWorktree"/, "the conflicted notice names the worktree");
+  assert.match(plan, /t\("git\.aiRebasePromptWorktree", \{ folder, cwd \}\)/, "the prompt is told the worktree: `git -C`, and where its rebase state lives");
+  assert.match(plan, /session: \{ cwd, prompt \},/, "the session is created in the plan's folder — the worktree, when the rebase is in one");
+
+  for (const key of [
+    "git.branchCheckoutAndRebaseTitle",
+    "git.branchAiCheckoutAndRebase",
+    "git.branchAiCheckoutAndRebaseTitle",
+    "git.aiRebaseConflictsWorktree",
+    "git.aiRebasePromptWorktree",
+    "git.aiRebaseStartedWorktree",
+    "git.op.checkoutAndRebaseBranchForAgent",
+  ]) {
+    const count = (pack.match(new RegExp(`"${key}":`, "g")) ?? []).length;
+    assert.equal(count, 3, `${key} is in every locale pack`);
+  }
+});
