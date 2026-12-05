@@ -4620,9 +4620,9 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   max-width: none;
   flex-direction: column;
   justify-content: center;
-  margin-left: 4px;
-  padding: 0 7px;
-  line-height: 1.18;
+  /* margin-left: 4px; */
+  /* padding: 0 7px; */
+  /* line-height: 1.18; */
 }
 
 /* The session title is the label that gives way, so its text must not decide the
@@ -4689,7 +4689,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  margin-top: 2px;
+  /* margin-top: 2px; */
 }
 .app-topbar-project,
 .app-topbar-branch {
@@ -8373,7 +8373,7 @@ html.dark {
 
   .app-topbar-subtitle-row {
     gap: 6px;
-    margin-top: 1px;
+    /* margin-top: 1px; */
   }
 }
 
@@ -8440,7 +8440,7 @@ html.dark {
 
 .app-topbar[data-compact="true"] .app-topbar-subtitle-row {
   gap: 5px;
-  margin-top: 1px;
+  /* margin-top: 1px; */
   /* A narrow header keeps its row on one line — `[folder] project  [branch] branch
      [clock] 1h50m` under the session name — and the labels are the parts that
      ellipsize. Wrapping here stacks the header three lines tall in a 48px bar. */
