@@ -32,7 +32,7 @@ import { recallEditorViewState, saveEditorViewState } from "@/lib/editor/view-st
 import { installCancellationGate } from "@/lib/cancellation-gate";
 import { documentValueNeedsApply, documentValueSyncOf } from "@/lib/editor/document-sync";
 import { perf } from "@/lib/perf-marks";
-import { classifyEditorStartFailure, reloadForStaleEditorModules, type EditorStartFailure } from "@/lib/editor/start-failure";
+import { classifyEditorStartFailure, installStaleEditorGate, reloadForStaleEditorModules, STALE_EDITOR_ERROR_EVENT, type EditorStartFailure, type StaleEditorGateDetail } from "@/lib/editor/start-failure";
 import { APP_PREF_KEYS, getPrefJson, setPrefJson } from "@/lib/app-prefs";
 import {
   applyMarkdownSaveHooks,
@@ -455,6 +455,12 @@ function loadMonaco(language: string): Promise<MonacoModule> {
       // `lib/cancellation-gate.ts` is the rule, the narrow shape it accepts, and why the
       // document's head carries the same script.
       installCancellationGate();
+      // The stale module graph's asynchronous half, installed with Monaco for the page
+      // that hosts the editor without the root layout's head script: a contribution
+      // whose service is missing throws out of an idle callback, not out of `create()`,
+      // and the gate is what keeps that exception out of the page's uncaught report and
+      // hands it to the reporter below (`lib/editor/start-failure.ts`).
+      installStaleEditorGate();
       monaco.editor.defineTheme(EDITOR_THEME, {
         base: "vs-dark",
         inherit: true,
@@ -807,6 +813,41 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       });
     }
   }
+  /**
+   * The reporter, and the one-shot guard for the asynchronous half, as refs.
+   *
+   * `reportStartFailure` closes over `setFailed` (stable) and module helpers, so the
+   * ref only exists so the gate's listener — added once — calls the current reporter
+   * instead of the first render's. `staleRepairStartedRef` is the dedupe: a stale page
+   * can fail several contributions in one idle batch (code lens cache, inlay-hints
+   * cache, suggest memories, …), each an uncaught exception and each a gate notice, and
+   * one page load gets one repair — the reload navigates away, and a spent budget leaves
+   * the row, not a second reload behind the first.
+   */
+  const reportStartFailureRef = useRef(reportStartFailure);
+  reportStartFailureRef.current = reportStartFailure;
+  const staleRepairStartedRef = useRef(false);
+  /**
+   * The asynchronous half of a failed start, from the gate (`lib/editor/start-failure.ts`).
+   *
+   * A contribution that fails outside `editor.create()` — after the first render, before
+   * the first interaction — is rethrown by Monaco in a `setTimeout`, so it reaches the
+   * page as an uncaught `error` event instead of a rejection this component's `catch`
+   * sees. The head script's gate (and the module's, for a page without it) marks that
+   * exception handled and raises `STALE_EDITOR_ERROR_EVENT`; this is the other half: the
+   * notice becomes the same report the synchronous half makes, so the reader gets the
+   * row and the bounded reload instead of a console stack and a half-built editor.
+   */
+  useEffect(() => {
+    const onStaleEditor = (event: Event): void => {
+      const detail = (event as CustomEvent<StaleEditorGateDetail>).detail;
+      if (!detail || staleRepairStartedRef.current) return;
+      staleRepairStartedRef.current = true;
+      reportStartFailureRef.current(new Error(detail.message));
+    };
+    window.addEventListener(STALE_EDITOR_ERROR_EVENT, onStaleEditor);
+    return () => window.removeEventListener(STALE_EDITOR_ERROR_EVENT, onStaleEditor);
+  }, []);
   /** The one line a reveal request jumped to, painted until the flash ends. */
   const revealDecorationsRef = useRef<ReturnType<NonNullable<typeof editorRef.current>["createDecorationsCollection"]> | null>(null);
   const revealTimerRef = useRef<number | null>(null);

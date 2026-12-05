@@ -4,6 +4,7 @@ import { PwaRegistration } from "@/components/PwaRegistration";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { FONT_INIT_SCRIPT } from "@/lib/font-preferences";
 import { CANCELLATION_GATE_SCRIPT } from "@/lib/cancellation-gate";
+import { STALE_EDITOR_GATE_SCRIPT } from "@/lib/editor/start-failure";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 import "./settings.css";
@@ -90,6 +91,14 @@ export default function RootLayout({
             and left the terminal line in place. The rule, what it accepts, and why the
             chain is cut: lib/cancellation-gate.ts. */}
         <script dangerouslySetInnerHTML={{ __html: CANCELLATION_GATE_SCRIPT }} />
+        {/* The same head placement for the stale module graph's asynchronous half:
+            Monaco rethrows a contribution's missing-service error out of `editor.create()`
+            in a `setTimeout`, so it reaches the page as an uncaught `error` event — and
+            Next's own listener forwards it without asking whether the page handled it.
+            The gate marks it handled, cuts the chain, and raises the event the editor's
+            reporter answers with the row and the bounded reload. The rule, what it
+            accepts, and why the head: lib/editor/start-failure.ts. */}
+        <script dangerouslySetInnerHTML={{ __html: STALE_EDITOR_GATE_SCRIPT }} />
         <script
           dangerouslySetInnerHTML={{
             __html: THEME_INIT_SCRIPT,
