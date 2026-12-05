@@ -141,8 +141,10 @@ test("a turn cut short gets its chip under the card, in a row of its own", () =>
     "it takes the footer chips' plate that `.message-assistant` normally supplies");
   assert.match(css, /\.chat-branch-tail:has\(\+ \*\) \{\n  margin-bottom: 16px;\n\}/,
     'the row keeps the conversation\'s 16px gap under itself — the ask: "the Branch in new chat button and subagent report are too close"; the next turn\'s card began flush under the chip\'s plate');
-  assert.match(css, /@media \(max-width: 640px\) \{[\s\S]*?\.message-branch-action \{\n    display: none !important;\n  \}\n  \/\* The row is left standing with nothing in it once the chip is gone\. \*\/\n  \.chat-branch-tail \{\n    display: none;\n  \}/,
-    "a phone that hides the chip hides the empty row with it");
+  for (const selector of [".message-branch-action", ".chat-branch-tail"]) {
+    assert.doesNotMatch(css, new RegExp(`${selector.replace(/\./g, "\\.")}\\s*\\{[^}]*display:\\s*none`),
+      `no width hides ${selector}: a phone draws the chip and its row on the desktop's rule`);
+  }
 });
 
 test("the branch callback reaches only the reply, and travels the memo", () => {

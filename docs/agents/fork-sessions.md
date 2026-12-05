@@ -217,8 +217,9 @@ row at all) had no footer to carry it and lost the list the moment the session s
 renders the card as its own row, `.chat-turn-files-tail`, under the turn's blocks and above the
 "Branch in new chat" chip — the same spot a report's card sits — built from the same
 `turnWrittenFiles` the report uses, opened by default, and reading its diffs through
-`historySessionId` like the live card does. A phone hides the chip row (`.chat-branch-tail`) but
-never this one: a stopped turn's file list is worth a row on every width.
+`historySessionId` like the live card does. A phone shows the chip row (`.chat-branch-tail`)
+exactly as the desktop does, and this row on every width too: a stopped turn's file list is
+worth a row everywhere.
 
 A row opens the file's **diff**, not its content: `onOpenFile(filePath, sessionId)` carries the
 session that wrote it. `TurnWrittenFiles` passes its `sessionId`; `AppShell.handleOpenSessionFileDiff`

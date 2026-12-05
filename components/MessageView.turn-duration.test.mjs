@@ -49,10 +49,11 @@ test("the footer order is Copy, Branch in new chat, the duration, then the times
   assert.ok(copyAt < branchAt && branchAt < durationAt && durationAt < timeAt,
     "Copy, Branch in new chat, duration, timestamp — the two existing controls keep their places");
   assert.match(footer[0], /marginLeft: "auto"/, "the timestamp stays pinned to the right edge");
-  // The branch chip is named for what a phone does with it: the newest reply's chip and
-  // the tail row's are both dropped there, so it is addressed by class in the sheet.
+  // The branch chip is addressed by class in the sheet, and no width takes it away: the
+  // phone shows the same one chip per turn the desktop shows.
   const themeCss = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  assert.match(themeCss, /\.message-branch-action\s*\{[^}]*display: none !important/);
+  assert.doesNotMatch(themeCss, /\.message-branch-action\s*\{[^}]*display:\s*none/,
+    "the chip is not hidden on a phone");
   assert.match(footer[0], /\{formatTurnDurationCompact\(turnDurationMs\)\}/,
     "the compact `1h50m`: the footer is read at a glance, and a task's hours and minutes are the whole story");
   assert.match(footer[0], /<ClockIcon size=\{11\} \/>/, "a clock glyph says what the number is");

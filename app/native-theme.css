@@ -18219,18 +18219,24 @@ button.custom-message-header {
   color: var(--danger);
 }
 
-/* The newest reply's "Branch in new chat" chip, and the tail row's copy of it: on a
-   phone both are dropped. The words live in the sidebar's Fork and (for the branch) the
-   composer's chip, where a finger is already looking for them, and a small chip under a
-   long reply is the least useful thing in that column. A cursor has room to aim at one,
-   so the desktop keeps it. */
-@media (max-width: 640px) {
-  .message-branch-action {
-    display: none !important;
-  }
-  /* The row is left standing with nothing in it once the chip is gone. */
-  .chat-branch-tail {
-    display: none;
+/* The newest reply's "Branch in new chat" chip, and the tail row's copy of it: a phone
+   draws both on the desktop's rule — one chip per turn, in the report's footer beside
+   Copy, and in the `.chat-branch-tail` row under an interrupted turn's Process details
+   card. They used to be dropped under 640px, which left the phone with no way to branch
+   from the reply on screen: the sidebar's Fork copies the session's leaf, not the answer
+   the reader is looking at, and the composer's branch chip switches the session's own
+   branch. Hiding the control removed the action, not the clutter.
+   The column pays nothing for it: the footer wraps (`flex-wrap`), the words go under 380px
+   where the glyph and the title carry the action (`globals.css .message-action-label`),
+   and the chip is revealed on touch by the `(hover: none)` tier above. */
+@media (pointer: coarse) {
+  /* A finger aims at the footer's chips, so both — Copy and the branch, one shared class —
+     take the 36px the panel strip's buttons use. They stay one size in the row, which is
+     why the lift is on `.message-assistant-action` and not on the branch alone. Copy's
+     height and padding are inline in `components/MessageView.tsx`, hence `!important`. */
+  .message-assistant-action {
+    height: 36px !important;
+    padding: 3px 10px !important;
   }
 }
 

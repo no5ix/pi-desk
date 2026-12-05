@@ -201,13 +201,22 @@ test("a tool call's band stands off the page, its clock is readable, and a phone
   // The clock beside a reply's model: 10px was a dot; the row shares the app's 12px glyph.
   assert.match(messageView, /className="message-assistant-model-time">\s*<ClockIcon size=\{12\} \/>/, "the message's clock is the app's 12px glyph");
 
-  // The branch chip — the newest reply's footer copy and the tail row's — is dropped on a
-  // phone: the sidebar's Fork and the composer carry branching there, and a small chip
-  // under a long reply is noise.
+  // The branch chip — the newest reply's footer copy and the tail row's — is drawn on a
+  // phone by the desktop's rule. Hiding it under 640px removed the action, not the clutter:
+  // the sidebar's Fork copies the session's leaf, not the reply on screen, and the composer's
+  // chip switches that session's own branch, so a phone had no way to branch from an answer.
   assert.match(branchChip, /className="message-assistant-action message-branch-action"/, "the chip is addressable by name");
-  const hidden = cssNoComments.match(/@media \(max-width: 640px\)\s*\{[^}]*\.message-branch-action\s*\{[^}]*display: none !important/g);
-  assert.ok(hidden, "on a phone's width the chip is not drawn, and the rule is strong enough to beat the chip's inline display: flex");
+  for (const selector of [".message-branch-action", ".chat-branch-tail"]) {
+    const hidden = cssNoComments.match(new RegExp(`${selector.replace(/\./g, "\\.")}\\s*\\{[^}]*display:\\s*none`));
+    assert.ok(!hidden, `${selector} is never hidden — the phone's rule is the desktop's (${hidden?.[0] ?? ""})`);
+  }
   assert.ok(!/\.message-copy-action\s*\{[^}]*display: none/.test(cssNoComments), "Copy is not taken with it");
+  // A finger aims at the footer's chips: the shared class lifts Copy and the branch together
+  // to the panel strip's 36px, so the row stays one size. Copy's height is inline, so the
+  // lift needs `!important`.
+  const chips = declarations(".message-assistant-action");
+  assert.ok(chips.some((d) => /^height:\s*36px !important/.test(d)), "the footer chips are a finger's height on a touch device");
+  assert.ok(chips.some((d) => /^padding:\s*3px 10px !important/.test(d)), "and get the padding that plate needs");
 });
 
 test("the composer's corner: a plate, a gutter, and a tall editor that out-inlines the box (pic: the corner button)", () => {
