@@ -1893,7 +1893,11 @@ tab it activates that tab when nothing is shown, and with none it calls
 `handleOpenTerminal(visibleProjectCwd)` — it no longer opens the file list, which is
 behind its own header button (`handleFileTreeToggle`, `fileTreeOpen`). A chat has no
 shell (`isChatWorkspaceActive`), so a chat panel with no tabs still falls back to the
-tree, and a chat's hidden cwd is never a terminal cwd. Because the panel's open path
+tree, and a chat's hidden cwd is never a terminal cwd. On a phone the toggle opens the
+panel and nothing else: `!isMobile` gates the empty-panel tree fallback, because there
+the panel covers the conversation and expanding it is not a request to see the tree —
+the panel's empty state carries its own `contextPanel.showFileList` button
+(`.right-panel-empty-action`) as the way in. Because the panel's open path
 calls `handleOpenTerminal`, the toggle is declared *after* it in `AppShell.tsx` (a
 `useCallback` dependency array is evaluated during render: declaring it first reads an
 uninitialized `const`). The toggle also raises a phone's keyboard through

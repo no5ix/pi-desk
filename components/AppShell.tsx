@@ -2706,8 +2706,11 @@ export function AppShell() {
   // Opening the panel opens the panel, and nothing else: it does not switch the
   // folder the file list, the Git view or a shell is on, it does not create a shell,
   // and it does not touch the conversation. What is shown is what the reader left
-  // there, restored from the panel's own record. A panel with nothing open at all
-  // gets the file list, so the button never lands on an empty box.
+  // there, restored from the panel's own record. Desktop: a panel with nothing open at
+  // all gets the file list, so the button never lands on an empty box. Phone: the panel
+  // covers the conversation, so expanding it is not a request to see the tree — the
+  // panel's empty state carries its own "Show File List" button, and that is where a
+  // phone asks for the tree.
   const handleRightPanelToggle = useCallback(() => {
     if (isMobile) {
       setSidebarOpen(false);
@@ -2719,7 +2722,7 @@ export function AppShell() {
       setRightPanelOpen(false);
       return;
     }
-    if (panelTabs.length === 0 && !fileTreeOpen) setFileTreeOpen(true);
+    if (!isMobile && panelTabs.length === 0 && !fileTreeOpen) setFileTreeOpen(true);
     setRightPanelOpen(true);
     // A shell the panel is already showing has an input field to take the focus,
     // and this tap is the gesture iOS demands for the phone's keyboard. A shell that
