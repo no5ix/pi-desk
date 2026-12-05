@@ -1646,6 +1646,15 @@
   --success: #22863a;
   --warning: #a5680d;
   --info: #315bd2;
+  /* Token chart series: the two segments of one day's stacked bar, input below
+     output. They are the theme's own function colours by value, not
+     `var(--info)` / `var(--warning)`: those follow the machine's accent
+     (`--info: AccentColor` under `@supports`), and two chart series must be one
+     fixed, distinguishable pair in every theme and every accent. `html.dark`
+     restates the pair beside the `--info`/`--warning` it already overrides.
+     The segments stay separable by order alone, since input is the lower one. */
+  --usage-input: #315bd2;
+  --usage-output: #a5680d;
   --user-bg: rgba(0, 0, 0, 0.045);
   --assistant-bg: transparent;
   --tool-bg: rgba(0, 0, 0, 0.04);
@@ -1938,6 +1947,11 @@ html.dark {
   --success: #4fd17a;
   --warning: #f0a33a;
   --info: #6b93ff;
+  /* Token chart series, restated for the dark page beside the function colours
+     above: the pair is by value, so the machine's accent cannot collapse the
+     two series into one colour. */
+  --usage-input: #6b93ff;
+  --usage-output: #f0a33a;
   --user-bg: rgba(255, 255, 255, 0.07);
   --assistant-bg: transparent;
   --tool-bg: rgba(255, 255, 255, 0.06);
@@ -16009,6 +16023,399 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
     padding-bottom: env(safe-area-inset-bottom, 0px);
     box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.16);
   }
+}
+
+/* Tasks page token chart (components/tasks/TokenUsageChart.tsx): one stacked bar
+   per calendar day of the period the Tasks calendar is showing, input tokens
+   under output tokens, scaled to the busiest day in the period.
+
+   It sits between the calendar's toolbar and its grid, so the toolbar's
+   Week/Month, the arrows and Today are its only period control — the chart
+   owns no date state and cannot fall out of step with the grid.
+
+   Nothing in the card clips a tooltip: the plot and the card keep
+   `overflow: visible`, and the first and last columns lean their tooltip
+   inward instead of centring it. */
+.task-usage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 16px 6px;
+  border-bottom: var(--hairline) solid var(--border);
+  overflow: visible;
+}
+
+.task-usage-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.task-usage-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+}
+
+.task-usage-period {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-usage-legend {
+  display: inline-flex;
+  gap: 10px;
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+
+.task-usage-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.task-usage-swatch {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.task-usage-swatch--input { background: var(--usage-input); }
+.task-usage-swatch--output { background: var(--usage-output); }
+
+/* The period's own summary: what it spent, in the same words the tooltip uses. */
+.task-usage-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+}
+
+.task-usage-total {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.task-usage-total > dt {
+  color: var(--text-dim);
+  font-size: var(--fs-caption);
+}
+
+.task-usage-total > dd {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-small);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.task-usage-total.is-emphasis > dd { color: var(--text); }
+
+.task-usage-plot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: visible;
+}
+
+.task-usage-bars {
+  /* The plot is tall enough to hold the tooltip inside it: the tooltip rides at
+     the top of a column's bar box, and a plot shorter than the tooltip is a plot
+     that cuts a day's numbers off. */
+  --usage-plot-height: 136px;
+  position: relative;
+  display: grid;
+  /* One column per day of the period, one row: the component names the day count
+     and the grid obeys it, so a week is seven columns and a 31-day month is 31. */
+  grid-template-columns: repeat(var(--task-usage-columns, 7), minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 3px;
+  height: var(--usage-plot-height);
+  overflow: visible;
+}
+
+.task-usage-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+}
+
+.task-usage-barbox {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  flex: 1;
+  min-height: 0;
+  overflow: visible;
+}
+
+.task-usage-bar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 3px 3px 0 0;
+  background: transparent;
+  cursor: default;
+  outline: none;
+}
+
+/* A day is a bar, and a quiet day is a zero-height bar: the sequence is the
+   calendar's, so the bar under a label is always that label's day. */
+.task-usage-bar.is-empty::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border);
+}
+
+/* A day that has not happened is not a measured zero, so it carries no tick. */
+.task-usage-col.is-future .task-usage-bar.is-empty::after { background: transparent; }
+
+.task-usage-col.is-future .task-usage-bar { opacity: 0.45; }
+
+.task-usage-seg {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  /* Neither segment sizes itself from the flex algorithm. Two engines, two
+     readings of the old shape — output with a percentage height and input
+     `flex: 1`, both shrinkable: Chromium grew the input into the remainder, while
+     WebKit (the Tauri shell, and the page the user actually reads) treated the
+     output's explicit share as the bar's whole height and shrank the input
+     segment to zero — every bar drew output-only while the summary counted the
+     input. Both segments now carry their own percentage of the day's bar and
+     never grow or shrink, so a bar's stack is the same stack in every engine. */
+  flex-grow: 0;
+  flex-shrink: 0;
+  opacity: 0.82;
+}
+
+.task-usage-seg--input {
+  border-radius: 0 0 2px 2px;
+  background: var(--usage-input);
+}
+
+.task-usage-seg--output {
+  border-radius: 2px 2px 0 0;
+  background: var(--usage-output);
+}
+
+/* A day whose whole bar is a hair still gets two pixels of its own, so a light
+   day in a month next to a heavy one is a visible bar, not a baseline tick. */
+.task-usage-bar.is-thin .task-usage-seg--input { min-height: 2px; }
+
+.task-usage-bar:hover,
+.task-usage-bar:focus-visible,
+.task-usage-bar.is-hover {
+  background: var(--bg-hover);
+}
+
+.task-usage-bar:hover .task-usage-seg,
+.task-usage-bar:focus-visible .task-usage-seg,
+.task-usage-bar.is-hover .task-usage-seg {
+  opacity: 1;
+}
+
+.task-usage-bar.is-today::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -3px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.task-usage-label {
+  position: relative;
+  height: 16px;
+  padding-top: 3px;
+  color: var(--text-dim);
+  font-size: var(--fs-micro);
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+  overflow: visible;
+}
+
+/* The label is centred on its column and allowed to spill past it: a 31-day
+   month inside a phone gives a column about nine pixels, and a day number cut to
+   nine pixels names nothing. The stride the component computes is what keeps two
+   spilling labels from meeting. */
+.task-usage-label-text {
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.task-usage-col.is-today .task-usage-label {
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+
+/* A read in flight keeps the bars it replaced and dims them: the period on
+   screen changes its numbers, the Tasks page does not blink. */
+.task-usage-bars.is-refreshing { opacity: 0.72; }
+
+.task-usage-bars.is-loading {
+  background: var(--bg-subtle);
+  animation: task-usage-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes task-usage-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.task-usage-state {
+  position: absolute;
+  top: 44%;
+  left: 50%;
+  z-index: 1;
+  margin: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.task-usage-axis {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 14px;
+  color: var(--text-dim);
+  font-size: var(--fs-micro);
+}
+
+.task-usage-peak { font-variant-numeric: tabular-nums; }
+
+.task-usage-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-caption);
+}
+
+.task-usage-retry {
+  padding: 2px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+
+.task-usage-retry:hover { background: var(--bg-selected); }
+
+/* The tooltip names the whole date and the day's three numbers, inside the
+   plot's own box: it rides at the top of the plot over the hovered column, so
+   no container — not the card, not the Tasks page, not a phone's viewport — has
+   room to cut a number off. The edge columns lean inward for the same reason. */
+.task-usage-tip {
+  position: absolute;
+  top: 4px;
+  bottom: auto;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 168px;
+  padding: 7px 10px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.task-usage-tip.is-start { left: 0; transform: none; }
+.task-usage-tip.is-end { right: 0; left: auto; transform: none; }
+
+.task-usage-tip-date {
+  margin-bottom: 2px;
+  color: var(--text-muted);
+  font-weight: var(--fw-medium);
+}
+
+.task-usage-tip-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-usage-tip-row > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+}
+
+.task-usage-tip-row.is-total {
+  margin-top: 2px;
+  padding-top: 3px;
+  border-top: var(--hairline) solid var(--separator);
+  font-weight: var(--fw-semibold);
+}
+
+.task-usage-tip-empty { color: var(--text-muted); }
+
+@media (max-width: 900px) {
+  .task-usage-legend { margin-left: 0; }
+}
+
+@media (max-width: 640px) {
+  .task-usage { padding: 8px 12px 4px; }
+  /* The plot keeps room for the tooltip inside it: a phone's bars are shorter,
+     and a tooltip that does not fit the plot is a tooltip that gets cut. */
+  .task-usage-bars { --usage-plot-height: 132px; gap: 2px; }
+  .task-usage-totals { gap: 3px 10px; }
+  .task-usage-label { font-size: var(--fs-micro); }
+  .task-usage-tip {
+    top: 2px;
+    gap: 1px;
+    min-width: 150px;
+    padding: 6px 8px;
+    font-size: var(--fs-micro);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-usage-bars.is-loading { animation: none; }
 }
 
 /* ---- Render error screen (app/error.tsx, app/global-error.tsx) ------------
