@@ -12120,21 +12120,23 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   font-size: var(--fs-small);
 }
 
-/* Buttons and inputs */
+/* Buttons and inputs — borderless plates on the page's `--bg`, the same
+   treatment the list cards wear: no hairline border and no control shadow,
+   a slightly deeper `--bg-subtle` fill so the control sits back as a plate,
+   and hover one step deeper still (`--bg-selected`) so the feedback stays. */
 .scheduled-button {
   height: var(--control-height);
   padding: 0 14px;
-  border: var(--hairline) solid var(--border);
+  border: none;
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--bg-subtle);
   color: var(--text);
   font-size: var(--fs-body);
   cursor: pointer;
-  box-shadow: var(--shadow-control);
-  transition: background var(--dur-fast) var(--ease-native), border-color var(--dur-fast) var(--ease-native), opacity var(--dur-fast) var(--ease-native);
+  transition: background var(--dur-fast) var(--ease-native), opacity var(--dur-fast) var(--ease-native);
 }
 
-.scheduled-button:hover:not(:disabled) { background: var(--bg-hover); }
+.scheduled-button:hover:not(:disabled) { background: var(--bg-selected); }
 .scheduled-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .scheduled-button:focus-visible,
 .scheduled-input:focus-visible,
@@ -12146,7 +12148,6 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 }
 
 .scheduled-button--primary {
-  border-color: transparent;
   background: var(--accent);
   color: var(--accent-contrast);
 }
@@ -12173,9 +12174,9 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   min-height: var(--control-height);
   padding: 6px 10px;
   box-sizing: border-box;
-  border: var(--hairline) solid var(--border);
+  border: none;
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--bg-subtle);
   color: var(--text);
   font: inherit;
   font-size: var(--fs-body);
@@ -12474,18 +12475,17 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   align-items: center;
   height: var(--control-height-sm);
   padding: 0 12px;
-  border: var(--hairline) solid var(--border);
+  border: none;
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--bg-subtle);
   color: var(--text-muted);
   font-size: var(--fs-body);
   cursor: pointer;
 }
 
-.scheduled-chip:hover { background: var(--bg-hover); color: var(--text); }
+.scheduled-chip:hover { background: var(--bg-selected); color: var(--text); }
 
 .scheduled-chip.is-selected {
-  border-color: var(--accent-border);
   background: var(--accent-soft);
   color: var(--text);
   font-weight: var(--fw-semibold);
@@ -12543,17 +12543,16 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   column-gap: 8px;
   row-gap: 2px;
   padding: 10px 12px;
-  border: var(--hairline) solid var(--border);
+  border: none;
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--bg-subtle);
   cursor: pointer;
 }
 
 .scheduled-tool input { grid-row: span 2; margin-top: 2px; }
 .scheduled-tool-name { font-size: var(--fs-body); font-weight: var(--fw-semibold); }
 .scheduled-tool .scheduled-hint { grid-column: 2; }
-.scheduled-tool.is-selected { border-color: var(--accent-border); background: var(--accent-soft); }
-.scheduled-tool.is-write.is-selected { border-color: color-mix(in srgb, var(--warning) 55%, transparent); }
+.scheduled-tool.is-selected { background: var(--accent-soft); }
 .scheduled-tool:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
 .scheduled-warning .scheduled-check { margin-top: 8px; }
