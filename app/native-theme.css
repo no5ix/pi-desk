@@ -1624,6 +1624,11 @@
      unchanged; the dark theme sinks it a step toward the page, so the prompt's row
      reads as a well the text goes into and not a plate floating on the page. */
   --composer-bg: var(--surface);
+  /* A **well**: a box that reads as pushed into the page, not as a plate laid on it. Where
+     a card carries no outline, its tone is the whole separation, so the tone must sit a
+     notch *under* the page (`--bg`) — the light theme's only 8% of black, because a light
+     page shows a small mix clearly. The Scheduled page's cards wear this. */
+  --well-bg: color-mix(in srgb, var(--bg) 92%, #000);
   --text: #1d1d1f;
   --text-muted: #5f5f63;
   --text-dim: #6e6e73;
@@ -1929,6 +1934,10 @@ html.dark {
      as black; the ask (2026-12, twice) is for the row to read as grey. #2b2b2d is the
      palette's neutral grey, one clear step above the #19191a page. */
   --composer-bg: #2b2b2d;
+  /* The same well, one clear notch under the page's near-black — the depth `--file-list-bg`
+     (#131314) takes for the sidebar's column. The dark page needs a wider mix than the
+     light one: 8% of black on #19191a is a fifth of a grey step and reads as nothing. */
+  --well-bg: color-mix(in srgb, var(--bg) 74%, #000);
   --text: var(--editor-fg);
   --text-muted: #a8a8ad;
   --text-dim: #8a8a8e;
@@ -12058,8 +12067,10 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 }
 
 .scheduled-warning {
-  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
-  background: color-mix(in srgb, var(--warning) 9%, transparent);
+  /* No outline. The warning's own tint is the separation; the rule around it only made a
+     coloured box inside the form's column. */
+  border: none;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
 }
 
 .scheduled-warning p { margin: 0; }
@@ -12309,16 +12320,17 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   line-height: 1.5;
 }
 
-/* Detail */
+/* Detail. The detail page's boxes carry **no outline**: three bordered frames stacked in one
+   column read as a pile of panels, so the separation is the tone alone — `--well-bg`, a notch
+   under the page, which makes each box read as a well cut into it. */
 .scheduled-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 14px 24px;
   margin: 0;
   padding: 14px 16px;
-  border: var(--hairline) solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--well-bg);
 }
 
 .scheduled-facts dt {
@@ -12351,9 +12363,8 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   padding: 12px 14px;
   max-height: 260px;
   overflow: auto;
-  border: var(--hairline) solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--tool-bg);
+  background: var(--well-bg);
   font-family: var(--font-mono);
   font-size: var(--fs-body);
   line-height: 1.55;
@@ -12365,9 +12376,8 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   list-style: none;
   margin: 0;
   padding: 0;
-  border: var(--hairline) solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--well-bg);
 }
 
 .scheduled-runs:empty { display: none; }
