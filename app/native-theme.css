@@ -9779,6 +9779,21 @@ html.dark {
   background: var(--bg);
 }
 
+/* The truncated-file "Load more" pill floats over the editor, so the shadow
+   alone separates it from the file behind it — no border. The shadow is a
+   little larger than the upstream pill's, which sat flush in a panel. */
+.file-viewer-load-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-dim);
+  font-size: var(--fs-micro);
+  box-shadow: 0 4px 18px color-mix(in srgb, var(--text) 22%, transparent);
+}
+
 
 .file-viewer-identity {
   display: flex;

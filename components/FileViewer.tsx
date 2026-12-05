@@ -3539,20 +3539,7 @@ function TextFileViewer({
           there is no reason to make. */}
 
       {data?.truncated && (
-        <div
-          className="file-viewer-load-more"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 10,
-            padding: "5px 8px",
-            border: "var(--hairline) solid var(--border)",
-            borderRadius: "var(--radius-sm)",
-            color: "var(--text-dim)",
-            fontSize: "var(--fs-micro)",
-          }}
-        >
+        <div className="file-viewer-load-more">
           <span>{formatSize(data.nextOffset)} / {formatSize(data.size)}</span>
           <button
             type="button"
