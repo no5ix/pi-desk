@@ -23151,7 +23151,16 @@ html:not(.dark) .file-search-mode-content {
   --tab-plate-strength-deep-hover: 12%;
 }
 
+/* The light theme pins the strip to two fixed grays instead of the strength mix: the
+   segment at rest is #E0DFE0 and the lit segment #D4D3D4, per the requested palette. The
+   ink still answers the pointer (the hover rule's color), and the dark theme keeps the
+   palette's own plate untouched. */
+html:not(.dark) .file-search-mode-button {
+  background: #E0DFE0;
+}
+
 html:not(.dark) .file-search-mode-button.is-active {
+  background: #D4D3D4;
   box-shadow: none;
 }
 
