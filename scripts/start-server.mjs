@@ -12,6 +12,7 @@ const { readPortArgument, stripPortArguments, resolveServerPort } = require("../
 const { resolveNextBin } = require("../bin/next-launch.js");
 const { keepAliveArgs } = require("../bin/keep-alive.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
+const { startParentDeathWatch } = require("../bin/parent-death-watch.js");
 const { applyServerMemoryEnv } = require("../bin/server-flags.js");
 
 const pkgDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -99,4 +100,28 @@ function startNext() {
 // (bin/process-lifecycle.js). Production never takes Next's dev heap-threshold
 // restart — that check is dev-only — so this path answers an explicit restart
 // request, not memory pressure.
-wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
+const lifecycle = wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
+
+// The gateway that started this launcher holds its stdin open and never writes to it;
+// the pipe closes when the runtime dies - a heap-exhaustion abort or a SIGKILL skips
+// every shutdown handler - and a detached launcher would otherwise keep the Next.js
+// server alive after its owner. On that EOF the server stops with it.
+// See bin/parent-death-watch.js and runtime/gateway.ts's spawn shape.
+startParentDeathWatch({
+  onDeath: () => {
+    console.log(`[pi-web] the Pi SDK runtime (pid ${process.ppid}) is gone; stopping the Next.js server it started.`);
+    if (process.platform !== "win32") {
+      try {
+        process.kill(-process.pid, "SIGTERM");
+      } catch {
+        // Not a group leader; the supervised child's own kill below covers it.
+      }
+    }
+    lifecycle.getChild()?.kill("SIGTERM");
+    const backstop = setTimeout(() => {
+      lifecycle.getChild()?.kill("SIGKILL");
+      process.exit(0);
+    }, 10_000);
+    backstop.unref?.();
+  },
+});

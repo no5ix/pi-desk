@@ -32,6 +32,7 @@ const LAUNCHER_FILES = [
   "bin/server-flags.js",
   "bin/worktree-port.js",
   "bin/next-launch.js",
+  "bin/parent-death-watch.js",
   "bin/keep-alive.js",
   "bin/network-exposure-warning.js",
   // The launchers import the runtime supervisor at module scope, so the fixture must carry it and
@@ -40,6 +41,7 @@ const LAUNCHER_FILES = [
   // the "no installed dependencies" test exists to catch, arriving for the wrong reason.
   "bin/runtime.mjs",
   "lib/runtime-install-stamp.mjs",
+  "lib/runtime-memory-settings.mjs",
   "scripts/dev-server.mjs",
   "scripts/start-server.mjs",
   "scripts/lan-server.mjs",

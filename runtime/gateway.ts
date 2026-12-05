@@ -6,7 +6,7 @@
  * The Pi SDK runtime is a separate process and is never stopped here.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import { join, resolve } from "node:path";
@@ -77,6 +77,45 @@ async function waitForPort(port: number, child: ChildProcess): Promise<void> {
     await new Promise((resolveResult) => setTimeout(resolveResult, 200));
   }
   throw new Error("Next.js did not become ready within " + String(START_TIMEOUT_MS) + " ms");
+}
+
+export interface NextLauncherSpawn {
+  file: string;
+  args: string[];
+  options: SpawnOptions;
+}
+
+/**
+ * The spawn shape of a gateway-owned launcher, as data so the contract is testable.
+ *
+ * The launcher's stdin is a pipe this process holds open and never writes to, and
+ * the env marks the child as gateway-owned. The pipe's write end closes when this
+ * process dies - including the heap-exhaustion aborts and SIGKILLs that skip every
+ * shutdown handler - and the launcher watches that EOF and stops the Next.js server
+ * it was started with (bin/parent-death-watch.js). Without it, a runtime that dies
+ * abnormally leaves its detached `next dev` holding the port and the heap forever.
+ */
+export function nextLauncherSpawn(options: {
+  cwd: string;
+  nextPort: number;
+  launcher: string;
+  env: NodeJS.ProcessEnv;
+}): NextLauncherSpawn {
+  return {
+    file: process.execPath,
+    args: [options.launcher, "--port", String(options.nextPort)],
+    options: {
+      cwd: options.cwd,
+      env: {
+        ...options.env,
+        PI_WEB_DISABLE_TAILSCALE_SERVE: "1",
+        // The key bin/parent-death-watch.js arms on; pinned by lib/parent-death-watch.test.mjs.
+        PI_WEB_GATEWAY_OWNED: "1",
+      },
+      stdio: ["pipe", "inherit", "inherit"],
+      detached: process.platform !== "win32",
+    },
+  };
 }
 
 export async function startRemoteGateway(options: RemoteGatewayOptions): Promise<{ close: () => Promise<void> }> {
@@ -159,15 +198,15 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     if (await portOpen(nextPort)) return;
     if (starting) return starting;
     starting = (async () => {
-      const child = spawn(process.execPath, [launcher, "--port", String(nextPort)], {
-        cwd: packageRoot,
-        env: { ...process.env, PI_WEB_DISABLE_TAILSCALE_SERVE: "1" },
-        stdio: "inherit",
-        detached: process.platform !== "win32",
-      });
+      const plan = nextLauncherSpawn({ cwd: packageRoot, nextPort, launcher, env: process.env });
+      const child = spawn(plan.file, plan.args, plan.options);
       nextChild = child;
       nextOwned = true;
+      // The piped stdin is the launcher's parent-death signal: nothing writes to it,
+      // and once the child is gone the parent side must not keep the pipe's write end.
+      child.stdin?.on("error", () => {});
       child.once("exit", (code, signal) => {
+        child.stdin?.destroy();
         if (nextChild === child) {
           nextChild = null;
           nextOwned = false;
@@ -178,6 +217,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         await waitForPort(nextPort, child);
         log("Next.js is ready on 127.0.0.1:" + String(nextPort));
       } catch (error) {
+        child.stdin?.destroy();
         if (nextChild === child) nextChild = null;
         nextOwned = false;
         child.kill("SIGTERM");
