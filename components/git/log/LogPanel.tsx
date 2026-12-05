@@ -529,6 +529,32 @@ export function LogPanel({
     }
   };
 
+  /**
+   * Keep scrolling down loads the next page without a press: a sentinel below the
+   * last row, watched by an IntersectionObserver inside the log's own scroll box,
+   * asks `loadMore` (another 200 commits) when it comes within view. `loadMore`
+   * itself owns the guards — a page already in flight, a list with nothing left —
+   * so a sentinel that stays visible fires once, not per frame. The button below
+   * stays as the press's own path and the loading indicator.
+   */
+  const scrollSentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreRef = useRef(loadMore);
+  useEffect(() => { loadMoreRef.current = loadMore; });
+  const listEmpty = commits.length === 0;
+  useEffect(() => {
+    const root = scrollRef.current;
+    const sentinel = scrollSentinelRef.current;
+    if (!root || !sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void loadMoreRef.current();
+      },
+      { root, rootMargin: "300px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [listEmpty]);
+
   /** `Locate` matches by hash first — the tip is exact — then by the ref's name. */
   const locateIndex = useCallback((list: CommitNode[], request: GitLocateRequest) => {
     if (request.hash) {
@@ -1154,6 +1180,8 @@ export function LogPanel({
             );
           })}
         </div>
+
+        {commits.length ? <div ref={scrollSentinelRef} className="git-log-scroll-sentinel" aria-hidden="true" /> : null}
 
         {hasMore && commits.length ? (
           <div className="git-log-more">
