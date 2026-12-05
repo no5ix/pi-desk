@@ -20271,6 +20271,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   color: var(--accent);
 }
 
+/* Unpushed branches also lose the chip's roundness: the square border is the
+   request's second signal beside the dotted one. Scoped with :not(.is-synced)
+   so the synced pair and every other chip keep the 8px radius. */
+.git-ref-branch:not(.is-synced) {
+  border-radius: 0;
+}
+
 .git-ref-remote {
   border-style: dashed;
 }
