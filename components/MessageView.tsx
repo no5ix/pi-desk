@@ -1261,7 +1261,11 @@ function AssistantMessageView({
       <div className="message-assistant-footer" style={{
         display: "flex", alignItems: "center", gap: 8, marginTop: 4,
       }}>
-        {textContent && !isStreaming && (
+        {/* No Copy under every step's tool calls: a step inside a turn's Process
+            details carries none, exactly as its branch chip does — the finished
+            reply's footer (Copy beside "Branch in new chat") is the one to copy
+            from. */}
+        {textContent && !isStreaming && !insideProcessDetails && (
           <button
             onClick={copyContent}
              title={t("i18n.copyMessage")}
