@@ -2688,6 +2688,11 @@ export function AppShell() {
     }
     setActiveFileTabId(tab.id);
     setRightPanelOpen(true);
+    // An explicit terminal request hands the content area back from the Git view,
+    // the same way picking any tab does (`handleSelectPanelTab`): while the Git
+    // view holds the area the terminal tab's body stays hidden, so clicking
+    // "Open Terminal" with the Git view active looked like a dead button.
+    setGitPanelOpen(false);
     if (isMobile) setSidebarOpen(false);
     // A tab that is already mounted has a field to take the focus, and this tap is the gesture
     // iOS demands for the phone's keyboard: on a phone that field is the command line (editable
