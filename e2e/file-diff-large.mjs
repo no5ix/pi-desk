@@ -112,7 +112,9 @@ const DIFF_BUDGET_MS = 5000;
 const MAX_PAINTED_LINES = 400;
 
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+const VIEWPORT = Number(process.env.E2E_VIEWPORT ?? 1400);
+const PANEL = Number(process.env.E2E_PANEL ?? 0);
+const page = await browser.newPage({ viewport: { width: VIEWPORT, height: 900 } });
 const failures = [];
 const pageErrors = [];
 page.on("console", (msg) => {
@@ -125,7 +127,7 @@ page.on("pageerror", (error) => {
   if (text && text !== "Event") pageErrors.push(text);
 });
 
-await page.goto(base, { waitUntil: "domcontentloaded" });
+await page.goto(PANEL > 0 ? `${base}?panel=${PANEL}` : base, { waitUntil: "domcontentloaded" });
 const painted = await page
   .waitForFunction(() => window.__painted?.linesAt !== null, { timeout: DIFF_BUDGET_MS })
   .then(() => true)
@@ -136,6 +138,44 @@ await page
   .waitForFunction(() => window.__painted?.signsAt !== null, { timeout: DIFF_BUDGET_MS })
   .then(() => true)
   .catch(() => false);
+// --- the layout rule, measured on the panel's box ---
+// The reader's second report: the tab's setting says Split and the tab renders one
+// merged column. Both halves are pinned here on boxes the file panel reaches, by
+// resizing the box the diff lives in (not the window).
+const LAYOUT_CASES = [
+  { panel: 900, split: true },
+  { panel: 620, split: true },
+  { panel: 480, split: true },
+  { panel: 280, split: false },
+];
+await page.setViewportSize({ width: 1400, height: 900 });
+for (const c of LAYOUT_CASES) {
+  await page.evaluate((width) => {
+    const host = document.getElementById("file-panel");
+    if (host) host.style.cssText = `flex:0 0 ${width}px;width:${width}px;min-height:0;display:block`;
+  }, c.panel);
+  await page.waitForTimeout(450);
+  const state = await page.evaluate(() => ({
+    sideBySide: Boolean(document.querySelector(".monaco-diff-editor.side-by-side")),
+    widths: Array.from(document.querySelectorAll(".monaco-diff-editor .editor"))
+      .map((el) => Math.round(el.getBoundingClientRect().width)),
+    widgetWidth: Math.round(document.querySelector(".monaco-diff-editor")?.getBoundingClientRect().width ?? 0),
+  }));
+  check(
+    `a ${c.panel}px panel renders ${c.split ? "side by side" : "one column"}`,
+    c.split ? state.sideBySide : !state.sideBySide,
+    `widget ${state.widgetWidth}px editors ${JSON.stringify(state.widths)}`,
+  );
+}
+
+// Back to the box the harness opened with, so the checks above the sweep read the
+// panel they describe, not the last case the sweep left behind.
+await page.evaluate(() => {
+  const host = document.getElementById("file-panel");
+  if (host) host.style.cssText = "flex:1;min-height:0;display:block";
+});
+await page.waitForTimeout(450);
+
 const report = await page.evaluate(() => window.__report?.() ?? null);
 
 function check(name, ok, detail) {
@@ -156,9 +196,9 @@ check(
   `first change mark at ${report?.signsAt}ms`,
 );
 check(
-  "the change is marked, in both panes of the pair",
-  (report?.inserts ?? 0) > 0 && (report?.deletes ?? 0) > 0,
-  `${report?.inserts} inserted / ${report?.deletes} deleted rows`,
+  "both changes are marked, in both panes of the pair",
+  (report?.inserts ?? 0) >= 2 && (report?.deletes ?? 0) >= 2,
+  `${report?.inserts} inserted / ${report?.deletes} deleted rows — a whitespace-only change is invisible when Monaco ignores trailing whitespace`,
 );
 check(
   "the Source tab's column of rows is not painted in the Diff tab",
@@ -174,6 +214,21 @@ check(
   "the widget virtualizes: a viewport's rows, not the file's 24,050",
   (report?.lines ?? 0) > 0 && (report?.lines ?? 0) <= MAX_PAINTED_LINES,
   `${report?.lines} painted rows`,
+);
+// The layout rule, stated in the harness so a change to it is a change here too:
+// the reader's Split setting, and two columns are painted whenever the box the
+// diff lives in can hold them. The box is the **panel**, measured — not the window
+// (a 1500px window with the panel open leaves a ~600px diff), and a phone's
+// viewport keeps the app's own clamp.
+const BOX = PANEL > 0 ? PANEL : VIEWPORT;
+const IS_PHONE = VIEWPORT <= 640;
+const EXPECT_SPLIT = !IS_PHONE && BOX >= 300;
+check(
+  EXPECT_SPLIT
+    ? "the layout is split, measured on the panel's box (not the window)"
+    : "the layout folds to one column, because the box cannot hold two readable columns",
+  EXPECT_SPLIT ? Boolean(report?.sideBySide) : !report?.sideBySide,
+  `window ${VIEWPORT}px panel ${report?.panelWidth}px widget ${report?.widgetWidth}px editors ${JSON.stringify(report?.editorWidths)} class "${report?.widgetClass}"`,
 );
 check("the page reported no script errors", pageErrors.length === 0, pageErrors.slice(0, 2).join(" | "));
 

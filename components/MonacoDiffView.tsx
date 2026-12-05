@@ -13,7 +13,8 @@ import { ayuMonokaiMonacoColors, ayuMonokaiMonacoRules, ayuMonokaiLightMonacoCol
 import { useTheme } from "@/hooks/useTheme";
 import { useI18n } from "@/hooks/useI18n";
 import { languageForPath } from "@/lib/editor/language";
-import { useEffectiveDiffViewMode } from "@/hooks/useDiffViewMode";
+import { useDiffViewMode } from "@/hooks/useDiffViewMode";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { editorOptionsOf, readEditorSettings } from "@/lib/editor/settings/apply";
 import { installCancellationGate } from "@/lib/cancellation-gate";
 import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
@@ -40,6 +41,20 @@ import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
  * washes (`diffEditor.insertedTextBackground` and the rest) already in the
  * generated palette.
  */
+
+/**
+ * The widget width at or below which the split layout folds to one column.
+ *
+ * 300px is the number the reference diff viewer (kaishuu0123/text-diff-view)
+ * ships: two columns below it stop being readable, and a diff that cannot be read
+ * is a column of noise. Monaco applies a rule of its own —
+ * `renderSideBySideInlineBreakpoint`, default 900px — which is wider than a file
+ * panel: that is why the panel's Diff tab rendered inline at 620px, 520px and 360px
+ * while the app's layout setting said Split. Monaco's rule is switched off
+ * (`renderSideBySideInlineBreakpoint: 0`) and this number, measured on the widget's
+ * own box, decides.
+ */
+const DIFF_SPLIT_MIN_WIDTH = 300;
 
 type MonacoModule = typeof import("monaco-editor/esm/vs/editor/editor.api");
 type MonacoDiffEditor = import("monaco-editor/esm/vs/editor/editor.api").editor.IStandaloneDiffEditor;
@@ -155,16 +170,45 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
   const { t } = useI18n();
   const { theme: appTheme } = useTheme();
   const themeId = editorThemeIdFor(appTheme);
-  const layout = useEffectiveDiffViewMode();
-  const sideBySide = layout === "split";
+  const mode = useDiffViewMode().mode;
+  const isMobile = useIsMobile();
   const language = languageForPath(filePath ?? "");
 
   const hostRef = useRef<HTMLDivElement | null>(null);
+  // The widget box, measured — not the window. The layout's phone clamp
+  // (`useIsMobile`) is a viewport rule, and the diff lives in a panel: a 1500px
+  // window with the right panel open leaves a ~600px header, and the same window
+  // leaves a ~600px diff. Measured: with the viewport rule alone, a 620px panel on
+  // a desktop window rendered one merged column while the setting said Split — the
+  // report that the tab "should be split, and is not". This is the same rule the
+  // header's row learned (`components/AppShell.tsx`: the window is not the header).
+  const [hostWidth, setHostWidth] = useState(0);
   const editorRef = useRef<MonacoDiffEditor | null>(null);
   const monacoRef = useRef<MonacoModule | null>(null);
   const modelsRef = useRef<{ original: MonacoTextModel; modified: MonacoTextModel } | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+
+  // The reader's layout, with the two rules that can take two columns away: the
+  // phone (the app's own clamp, kept) and a box too narrow to read two columns in.
+  // Before the first measurement the setting wins, so a panel that opens does not
+  // flash a column.
+  const sideBySide = mode === "split"
+    && !isMobile
+    && (hostWidth === 0 || hostWidth >= DIFF_SPLIT_MIN_WIDTH);
+
+  // One observer, two jobs: the layout decision above, and Monaco's own relayout.
+  // The panel opens, resizes, splits and expands, and a diff built on the box the
+  // host had at mount is a diff laid out for a box it no longer has.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const measure = () => setHostWidth(Math.round(host.getBoundingClientRect().width));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [filePath]);
 
   // The widget, created once per file: the language is baked into the models'
   // URIs at creation, and a file switch is a new diff, not a new option on the
@@ -182,6 +226,24 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
         originalEditable: false,
         readOnly: true,
         renderSideBySide: sideBySide,
+        // Monaco has a rule of its own for dropping a split layout to a single
+        // merged column (`renderSideBySideInlineBreakpoint`, default 900px), and
+        // 900px is wider than a file panel: the panel's Diff tab rendered inline
+        // at 620px, 520px and 360px while the app's layout setting said Split. The
+        // rule is switched off here and the panel's measured box decides
+        // (`DIFF_SPLIT_MIN_WIDTH`, and the layout effect below).
+        renderSideBySideInlineBreakpoint: 0,
+        // The widget follows the panel: the panel opens, resizes, splits and
+        // expands, and a diff built on the box the host had at mount is a diff
+        // laid out for a box it no longer has.
+        automaticLayout: true,
+        // A change that is only whitespace is a change. Monaco's default ignores
+        // trailing whitespace, so a reader who edits a line by adding a space at
+        // its end — the way the CSS comments are padded here — opens the Diff tab
+        // on two identical columns and no marks: the report that the diff "is not
+        // correct". The patch view never had this rule (`git diff` shows it), and
+        // the reference diff viewer sets this the same way.
+        ignoreTrimWhitespace: false,
         // The region collapsing is the patch view's gap rows, done by the editor:
         // long unchanged stretches fold to a clickable line instead of painting
         // thousands of rows the reader skips anyway.
@@ -234,12 +296,16 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
   }, [original, modified, filePath, language, ready]);
 
   // The layout switch moves the render mode in place — a rebuild would throw
-  // away the reader's scroll and expanded regions.
+  // away the reader's scroll and expanded regions. `sideBySide` is the reader's
+  // setting with the two rules that can take two columns away: the phone, and a
+  // measured box narrower than two readable columns.
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor || !ready) return;
     editor.updateOptions({ renderSideBySide: sideBySide } as never);
-  }, [sideBySide, ready]);
+    // The box changed as well as the setting: ask the widget for the new one.
+    editor.layout();
+  }, [sideBySide, ready, hostWidth]);
 
   // The app's theme repaints the diff the same way it repaints the editors.
   useEffect(() => {
@@ -260,7 +326,11 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
     for (const side of [editor.getOriginalEditor(), editor.getModifiedEditor()]) {
       side.updateOptions({ ...options, wordWrap: "off" } as never);
     }
-  }, [language, filePath, ready]);
+    // The record reaches the page's shared editor configuration, and the diff
+    // widget reads that configuration too: the layout is re-asserted after the
+    // record is applied, so the record's defaults cannot take the split away.
+    editor.updateOptions({ renderSideBySide: sideBySide } as never);
+  }, [language, filePath, ready, sideBySide]);
 
   if (failed) {
     return <div className="file-diff-empty">{t("files.diffDenied.unresolvable")}</div>;

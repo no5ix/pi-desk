@@ -47,6 +47,27 @@ remembers its own layout is the disagreement this rule prevents.
   file beside the module that asks is load-bearing (`.js`, not `.ts`) — that
   lives in `components/editor-worker.js` and the shared module, never in a
   component.
+- **The split layout is decided on the box the diff lives in, measured, not on the
+  window.** Two rules can take two columns away, and both were wrong here. Monaco's own
+  (`renderSideBySideInlineBreakpoint`, default **900px**) is wider than a file panel, so
+  the panel's Diff tab rendered one merged column at 620px, 520px and 360px while the
+  app's setting said Split — the report that the tab "should be a split diff, and is
+  not". The app's own is the layout store's phone clamp (`useIsMobile`), a **viewport**
+  rule, and a 1500px window with the right panel open leaves a ~600px diff: the same
+  lesson the header's row learned ("the window is not the header",
+  `components/AppShell.tsx`). So `MonacoDiffView` switches Monaco's rule off
+  (`renderSideBySideInlineBreakpoint: 0`), measures its host with a `ResizeObserver`,
+  and paints two columns when the reader's setting says Split, the window is not a
+  phone, and the box is at least `DIFF_SPLIT_MIN_WIDTH` — **300px**, the number the
+  reference viewer [kaishuu0123/text-diff-view](https://github.com/kaishuu0123/text-diff-view)
+  ships, and the width below which two columns stop being readable. `automaticLayout`
+  is on, so the widget follows a panel that opens, resizes, splits and expands.
+  Measured in the real viewer: 700/700 px per pane at 1400, 450/450 at 900, 310/310 at
+  620, 240/240 at 480, one column at 280 and on a phone.
+- **A diff marks a whitespace-only change** (`ignoreTrimWhitespace: false`). `git diff`
+  counts a trailing-space edit as a change and the app's changed-files list calls that
+  file modified; with Monaco's default the reader opened the file and saw a pane with no
+  marks at all — "the diff is not correct". No whitespace folding belongs in this renderer.
 - **Settings › General owns the layout's control** (its row writes
   `writeDiffViewMode()`). A diff pane carries no Split/Unified switch: a row of one file's
   header repainting every diff in the app read as a per-tab control, which is the
@@ -56,10 +77,14 @@ remembers its own layout is the disagreement this rule prevents.
 Tests: `lib/diff-view-mode.test.mjs`, `components/patch-layout.test.mjs`,
 `components/FileViewer.diff-sides.test.mjs` (the answer is accepted for a patch **or**
 the two sides; one module answers Monaco's worker ask, and both Monaco loaders ask
-it), `e2e/file-diff-large.mjs` with `e2e/file-diff-large.fixture.jsx` (the real
-`FileViewer` over the app's own 795 KB stylesheet: the Monaco widget, its first
-line and its change marks inside a budget, the Source column absent, the painted
-rows bounded by virtualization).
+it), `components/MonacoDiffView.layout.test.mjs` (the layout's measured-box rule, Monaco's
+own width rule off, the phone clamp kept, a whitespace-only change marked,
+`automaticLayout`, the model swap), `e2e/file-diff-large.mjs` with
+`e2e/file-diff-large.fixture.jsx` (the real `FileViewer` over the app's own 795 KB
+stylesheet: the Monaco widget, its first line and its change marks inside a budget,
+both changes marked in both panes — the second is a trailing-space edit — the Source
+column absent, the painted rows bounded by virtualization, and the layout swept by
+resizing the panel's box).
 
 Files: `lib/diff-view-mode.ts`, `hooks/useDiffViewMode.ts`, `components/DiffView.tsx`,
 `components/MonacoDiffView.tsx`, `components/monaco-worker-environment.ts`,

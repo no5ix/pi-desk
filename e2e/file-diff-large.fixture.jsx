@@ -23,7 +23,16 @@ import { FileViewer } from "../components/FileViewer";
  * never answers here.
  */
 const CONTENT = await (await fetch("/large.css")).text();
-const ORIGINAL = CONTENT.replace("  --accent: #1d1d1f;", "  --accent: #1d1d1e;");
+// Two changes, because the reader's own test was the second one:
+//  - a value change, which any diff renderer marks;
+//  - a **trailing space** at the end of a comment line, exactly the edit made
+//    here when the CSS comments are padded. Monaco's default
+//    `ignoreTrimWhitespace: true` reports that change as no change at all, and
+//    the tab then shows two identical columns with no marks — the report that the
+//    diff "is not correct". The file panel's Diff view sets the option false.
+const ORIGINAL = CONTENT
+  .replace("  --accent: #1d1d1f;", "  --accent: #1d1d1e;")
+  .replace("answer on each one.\n", "answer on each one. \n");
 if (ORIGINAL === CONTENT) throw new Error("the fixture's changed line is not in the served file");
 
 const MTIME = new Date("2026-12-05T16:00:00Z").toISOString();
@@ -71,9 +80,16 @@ try { localStorage.setItem("pi-theme", "dark"); } catch { /* private mode */ }
 document.documentElement.dataset.theme = "dark";
 document.documentElement.classList.toggle("dark", true);
 
+// `?panel=<px>` reproduces the app's real shape: a wide window with the right
+// panel open, where the diff's box is the panel and not the window. The layout's
+// phone clamp is a viewport rule, so a narrow *viewport* is a phone; a narrow
+// *panel* on a desktop window is the case that has to stay split.
+const PANEL = Number(new URLSearchParams(location.search).get("panel") ?? 0);
 const host = document.createElement("div");
 host.id = "file-panel";
-host.style.cssText = "flex:1;min-height:0;display:block";
+host.style.cssText = PANEL > 0
+  ? `flex:0 0 ${PANEL}px;width:${PANEL}px;min-height:0;display:block`
+  : "flex:1;min-height:0;display:block";
 const root = document.getElementById("root");
 root.style.cssText = "display:flex;flex-direction:column;height:100vh";
 root.appendChild(host);
@@ -126,4 +142,13 @@ window.__report = () => ({
   // And the other way the answer went missing: a refusal, or the empty state, on
   // a file the repository says is modified.
   diffDenied: document.querySelectorAll(".file-diff-denied, .file-diff-empty").length,
+  // The layout the widget actually painted: Monaco drops to inline (one merged
+  // column) below `renderSideBySideInlineBreakpoint`, which is 900px by default —
+  // narrower than a file panel, so a Split setting can silently render inline.
+  sideBySide: document.querySelectorAll(".monaco-diff-editor.side-by-side").length,
+  widgetClass: document.querySelector(".monaco-diff-editor")?.className ?? null,
+  widgetWidth: Math.round(document.querySelector(".monaco-diff-editor")?.getBoundingClientRect().width ?? 0),
+  panelWidth: PANEL,
+  hostWidth: Math.round(host.getBoundingClientRect().width),
+  editorWidths: [...document.querySelectorAll(".monaco-diff-editor .editor")].map((el) => Math.round(el.clientWidth)),
 });
