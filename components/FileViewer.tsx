@@ -8,6 +8,7 @@ import {
 import { SyntaxHighlighter } from "@/lib/syntax-highlighting";
 import { calmCodeTheme, markdownCodeTheme } from "@/lib/code-theme";
 import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
+import { openGitHubBlamePage } from "./git/git-api";
 import {
   IndentMenuButton,
   LanguageMenuButton,
@@ -1453,6 +1454,32 @@ function TextFileViewer({
   const [draft, setDraft] = useState<string | null>(initialDraft ?? null);
   const [saveState, setSaveState] = useState<"clean" | "dirty" | "saving" | "saved" | "conflict" | "error">("clean");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  /**
+   * Why the file's GitHub blame page did not open, in the app's own words. The press
+   * happens inside Monaco's menu, far from any notice row, and a page that did not open
+   * has to be explained where the reader is looking: the editor's status row.
+   */
+  const [blameNotice, setBlameNotice] = useState<string | null>(null);
+  /**
+   * The file's blame page on GitHub, opened in the browser — the editor's right-click
+   * "Git Blame", and the same page the file list's row opens.
+   *
+   * The viewer hands the server the **absolute** path it opened, because the folder it
+   * was handed (`cwd`) is the panel's folder, not necessarily the repository's root: a
+   * subfolder of a checkout, a linked worktree of one. The server resolves the path
+   * inside the repository and builds the page from the remote and the ref the remote
+   * knows this work under (`lib/git/github-url.ts`), so the page is the file's own, on
+   * the branch the reader is standing on.
+   */
+  const handleGitBlame = useCallback(() => {
+    if (!cwd) {
+      setBlameNotice(t("files.gitBlameNoFolder"));
+      return;
+    }
+    void openGitHubBlamePage({ cwd }, filePath, t("files.gitBlameNoGithub"))
+      .then(() => setBlameNotice(null))
+      .catch((error: unknown) => setBlameNotice(errorMessage(error)));
+  }, [cwd, filePath, t]);
   const [externalChange, setExternalChange] = useState(false);
   // A watcher event is attributable to this editor only when its write ID matches
   // the exact request currently in flight. The generation prevents an older save
@@ -3010,6 +3037,26 @@ function TextFileViewer({
   );
 
   /**
+   * The row's sentence about a "Git blame" press that opened no page, with the one
+   * gesture that answers it (dismiss). It rides the same status span as the read's
+   * failure: the press was made in Monaco's menu, and this is the row the reader is
+   * looking at when the browser tab does not appear.
+   */
+  const blameNoticeNode = blameNotice === null ? null : (
+    <>
+      <span className="file-editor-status-text">{blameNotice}</span>
+      <button
+        type="button"
+        className="file-viewer-mode-button"
+        onClick={() => setBlameNotice(null)}
+        title={t("files.dismissError")}
+      >
+        {t("files.dismissError")}
+      </button>
+    </>
+  );
+
+  /**
    * The two cards below replace the viewer's whole tree — and that tree owns the
    * Monaco surface the reader types in: its textarea, its caret, its undo stack. They
    * are therefore for a document with **nothing on screen yet**.
@@ -3160,8 +3207,8 @@ function TextFileViewer({
               queued undid typing the reader had not looked at yet. The tab's dot is
               the unsaved mark. What stays in reach is the decision that has no safe
               default: a file that changed under us. */}
-          {bufferNews || (readFailure !== null && !saveNews) ? (
-            <span className={`file-editor-status${readFailure !== null ? " is-error" : ""}`} role="status" aria-live="polite">
+          {bufferNews || (readFailure !== null && !saveNews) || blameNotice !== null ? (
+            <span className={`file-editor-status${readFailure !== null || blameNotice !== null ? " is-error" : ""}`} role="status" aria-live="polite">
               {/* The buffer's own words — "Saving…", "Saved" — are gone from the row. It
                   saves itself, so the sentence reports a machine doing its job in a
                   place the reader watches for a problem; the tab's dot is the unsaved
@@ -3188,6 +3235,7 @@ function TextFileViewer({
                 </button>
               ) : null}
               {readFailureNotice}
+              {blameNoticeNode}
             </span>
           ) : saveNews ? (
             <span
@@ -3229,6 +3277,7 @@ function TextFileViewer({
                   and a read that could not be made are two pieces of news, and the
                   reader has to be able to act on both. */}
               {readFailureNotice}
+              {blameNoticeNode}
             </span>
           ) : null}
           {/* The diff's layout (Split / Unified) is not this row's news: it is the app's
@@ -3469,6 +3518,10 @@ function TextFileViewer({
             <CodeEditor
               ref={editorRef}
               filePath={filePath}
+              // The right-click menu's "Git Blame": this file's page on GitHub. The editor
+              // owns no repository, so the viewer answers for the file and reports the
+              // refusal on its own status row.
+              onGitBlame={handleGitBlame}
               // A search result, a blame jump, an outline row: the line the reader asked
               // for. The widget's own effect is gated on the editor being created, so the
               // jump survives a panel that opens around it; the token is the asking, so

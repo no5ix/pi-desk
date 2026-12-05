@@ -701,6 +701,15 @@ interface Props {
    * applied.
    */
   contentSource?: string | null;
+  /**
+   * Open this file's **GitHub** blame page, from the editor's right-click menu.
+   *
+   * The editor owns no repository: it hands the press to the viewer, which knows the
+   * folder the file was opened from and reports what the server answered. Omitted leaves
+   * the menu item out — a viewer with no folder behind the file has no page to open, and
+   * an item that can only fail teaches the reader not to press it.
+   */
+  onGitBlame?: () => void;
   minHeight?: number;
 }
 
@@ -718,6 +727,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   languageOverride,
   indent,
   contentSource,
+  onGitBlame,
   minHeight = 240,
 }, ref) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -754,6 +764,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const appliedSourceRef = useRef<string | null>(null);
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
+  /** The blame page is opened from the menu Monaco built at the editor's creation, so the
+   *  handler is read through a ref: a viewer's handler is a new function on every render,
+   *  and a command that re-registered with it would rebuild Monaco's menu under the reader. */
+  const onGitBlameRef = useRef(onGitBlame);
+  onGitBlameRef.current = onGitBlame;
   const [failed, setFailed] = useState<EditorStartFailure | null>(null);
   const [ready, setReady] = useState(false);
   /**
@@ -984,6 +999,21 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           contextMenuOrder: 6,
           run: () => {
             openMonacoFind(editorRef.current);
+          },
+        },
+        {
+          // The file's blame page on GitHub, read from the checkout's own remote and
+          // ref (`lib/git/github-url.ts`). No chord: it is a gesture of the menu the
+          // reader is already in, and Settings › Editor lists no key for it. The label
+          // is the file menu's own words, so the row in the tree and the row in the
+          // editor say the same thing about the same page.
+          id: "pi.editor.gitBlame",
+          label: t("files.gitBlame"),
+          precondition: "editorTextFocus",
+          contextMenuGroupId: "1_modification",
+          contextMenuOrder: 7,
+          run: () => {
+            onGitBlameRef.current?.();
           },
         },
       ]);

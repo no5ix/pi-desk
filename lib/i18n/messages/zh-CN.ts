@@ -770,6 +770,8 @@ export const zhCNLocale: LocalePlugin = {
     "files.allowOutsideLinkTitle": "在 Pi Web 重启前允许浏览 {target}，与将其选为项目目录相同",
     "files.allowEnclosingLinkConfirm": "{target} 包含当前项目或你的主目录。允许后，在 Pi Web 重启前可浏览其下的所有内容。是否继续？",
     "files.dismissError": "关闭错误",
+    "files.gitBlameNoGithub": "这个仓库没有 GitHub 远程，所以这个文件没有 GitHub 的 blame 页面。",
+    "files.gitBlameNoFolder": "请从项目文件夹打开这个文件，才能查看它的 GitHub blame 页面。",
     "files.addUploadedFile": "将上传的文件添加到聊天",
     "files.addAllUploadedFiles": "将所有上传的文件添加到聊天",
     "files.dismissUploadResults": "关闭上传结果",

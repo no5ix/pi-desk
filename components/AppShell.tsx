@@ -4339,34 +4339,34 @@ export function AppShell() {
     panelCwd,
   ]);
   /**
-   * A file menu that asks the Git panel something ("Show File Git History",
-   * "Git Blame"). It opens the panel and names the file; the panel consumes the
-   * request and clears it, so switching tabs away and back does not re-apply a
-   * filter the user has since cleared.
+   * A file menu that asks the Git panel for a file's history. It opens the panel and
+   * names the file; the panel consumes the request and clears it, so switching tabs
+   * away and back does not re-apply a filter the user has since cleared.
    *
    * The row lives in the file list, so the file belongs to the folder that tree shows
    * — and the Git view reads its **own** repository, which may be a different one. The
    * request is an explicit ask about this file, so the view goes to the tree's folder
    * with it: a history of a file the view's repository does not know is an empty panel
    * with no reason for it.
+   *
+   * Git blame is not one of these requests. The file list's "Git Blame" and the editor's
+   * context-menu "Git Blame" both open the file's **GitHub** blame page in the browser
+   * (`lib/git/github-url.ts`), and the panel's in-app blame dialog is opened from a
+   * commit's menu — a page on GitHub is not a panel to focus.
    */
-  const [gitFileRequest, setGitFileRequest] = useState<{ kind: "history" | "blame"; path: string } | null>(null);
-  const openGitFileRequest = useCallback((kind: "history" | "blame", filePath: string) => {
+  const [gitFileRequest, setGitFileRequest] = useState<{ kind: "history"; path: string } | null>(null);
+  const openGitFileHistory = useCallback((filePath: string) => {
     if (panelCwd) {
       gitCwdSeededRef.current = true;
       setGitCwd(panelCwd);
     }
     setRightPanelOpen(true);
     setGitPanelOpen(true);
-    setGitFileRequest({ kind, path: filePath });
+    setGitFileRequest({ kind: "history", path: filePath });
   }, [panelCwd]);
   const handleShowFileHistory = useCallback(
-    (filePath: string) => openGitFileRequest("history", filePath),
-    [openGitFileRequest],
-  );
-  const handleFileGitBlame = useCallback(
-    (filePath: string) => openGitFileRequest("blame", filePath),
-    [openGitFileRequest],
+    (filePath: string) => openGitFileHistory(filePath),
+    [openGitFileHistory],
   );
   const activeCwdName = visibleProjectCwd ? getFileName(visibleProjectCwd) || visibleProjectCwd : null;
   // Which project the header's folder belongs to. A linked worktree is not a new
@@ -6018,7 +6018,6 @@ export function AppShell() {
                 onOpenFile={handleGitPanelOpenFile}
                 onOpenFileGitDiff={handleGitPanelOpenFileDiff}
                 fileHistoryPath={gitFileRequest?.kind === "history" ? gitFileRequest.path : null}
-                blameRequestPath={gitFileRequest?.kind === "blame" ? gitFileRequest.path : null}
                 onGitFileRequestDone={() => setGitFileRequest(null)}
                 onChangesCountChange={setGitViewChangesCount}
                 onRepositoryChanged={handleGitRepositoryChanged}
@@ -6243,7 +6242,6 @@ export function AppShell() {
                   compareSource={compareSource}
                   onCompareSourceChange={setCompareSource}
                   onShowFileHistory={handleShowFileHistory}
-                  onGitBlame={handleFileGitBlame}
                 />
               </div>
               </div>

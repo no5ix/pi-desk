@@ -8,6 +8,7 @@ import { IndexTransaction } from "./commit/index-transaction";
 import type { CommitPathSelection } from "./commit/types";
 import { GIT_NETWORK_TIMEOUT_MS, GitCommandError, GitExecutor } from "./core/git-executor";
 import type { GitRunOptions } from "./core/git-executor";
+import { githubBlameUrl, parseRepositoryRemote, type GitHubBlameTarget } from "./github-url";
 import { readWorktreeBranchCheckouts } from "./worktree-head-branch";
 import type { GitOperationResult } from "./core/operation-result";
 import { BranchShiftError, BranchShiftErrorCode } from "./errors";
@@ -603,6 +604,99 @@ export class GitService {
       trimmed,
     ]);
     return parseGitBlame(output, trimmed);
+  }
+
+  /**
+   * The GitHub blame page for one file of this checkout, built from the remote, the
+   * ref the remote knows this work under, and the file's repository-relative path.
+   *
+   * Nothing is fetched: git is asked three local questions and the URL is assembled
+   * (`lib/git/github-url.ts`). `url` is null — and the caller says so in its own words
+   * — when the checkout has no remote that names a GitHub repository, because then
+   * there is no page to open. A checkout on a branch that was never pushed is not that
+   * case: its upstream branch is the ref GitHub answers for.
+   */
+  async getGitHubBlameUrl(filePath: string): Promise<GitHubBlameTarget> {
+    // The same argv boundary `getGitBlame` enforces: this path reaches `git` as an
+    // argument for the remote's page, and an option smuggled in `--` position is the
+    // one thing a path parameter must never become.
+    const trimmed = filePath.trim();
+    const segments = trimmed.split(/[\\/]+/).filter(Boolean);
+    if (
+      !trimmed ||
+      trimmed.startsWith("-") ||
+      path.isAbsolute(trimmed) ||
+      segments.length === 0 ||
+      segments.includes("..") ||
+      segments.includes(".git")
+    ) {
+      throw new Error(`Invalid file path: ${filePath}`);
+    }
+    const file = segments.join("/");
+    const remote = await this.getBlameRemote();
+    const repository = remote ? parseRepositoryRemote(remote.url) : null;
+    const ref = await this.getBlameRef();
+    return {
+      url: repository && ref ? githubBlameUrl(repository, ref, file) : null,
+      ref,
+      repository: repository?.repository ?? null,
+      remote: remote?.name ?? null,
+    };
+  }
+
+  /**
+   * The ref GitHub shows this file at.
+   *
+   * The upstream branch first, and it is first for a reason: a local branch that
+   * tracks `origin/pi-desk-main` under the name `test-merge/test-merge-pi-desk-main`
+   * has no page under its own name, because that name was never pushed. With no
+   * upstream, the local branch is the best the remote can be asked for (a branch
+   * pushed with the same name answers; one never pushed is the reader's own news, and
+   * GitHub says so on its own page). Detached HEAD is a commit, and GitHub's blame page
+   * answers for a commit id.
+   */
+  private async getBlameRef(): Promise<string | null> {
+    const upstream = await this.getUpstreamBranch();
+    if (upstream) {
+      const slash = upstream.indexOf("/");
+      const branch = slash > 0 ? upstream.slice(slash + 1) : upstream;
+      if (branch && branch !== "HEAD") return branch;
+    }
+    const branch = await this.getCurrentBranch();
+    if (branch) return branch;
+    const commit = await this.execGit(["rev-parse", "HEAD"]).catch(() => "");
+    return commit.trim() || null;
+  }
+
+  /**
+   * The remote whose page this checkout's files live on: the upstream's remote, then
+   * `origin`, then the first configured remote that reports a URL. Asked in that order
+   * because a fork's checkout pushes to the fork: the tracking remote is the repository
+   * the branch is on, and `origin` is only the shape most checkouts have.
+   */
+  private async getBlameRemote(): Promise<{ name: string; url: string } | null> {
+    const names: string[] = [];
+    const upstream = await this.getUpstreamBranch();
+    if (upstream && upstream.includes("/")) {
+      names.push(upstream.slice(0, upstream.indexOf("/")));
+    }
+    names.push("origin");
+    const branch = await this.getCurrentBranch();
+    if (branch) names.push(await this.getDefaultRemote(branch));
+    const configured = (await this.execGit(["remote"]).catch(() => ""))
+      .split("\n")
+      .map((name) => name.trim())
+      .filter(Boolean);
+    names.push(...configured);
+
+    const asked = new Set<string>();
+    for (const name of names) {
+      if (!name || asked.has(name)) continue;
+      asked.add(name);
+      const url = (await this.execGit(["remote", "get-url", name]).catch(() => "")).trim();
+      if (url) return { name, url };
+    }
+    return null;
   }
 
   async findFileRange(
