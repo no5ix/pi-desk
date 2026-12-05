@@ -17,6 +17,12 @@ export interface ConversationSupervisorApi {
   /** True once the server's state has been adopted, so the dot is not painted from an empty state. */
   synced: boolean;
   /**
+   * What the dot shows: the record, and only once the server has answered for it. Until the first read
+   * lands this is false however the record reads, because an empty state says every conversation is on
+   * and a conversation the reader silenced would flash green on every reload.
+   */
+  on: boolean;
+  /**
    * True while a flip the server has not answered is in flight. The dot is moving, not settled: the
    * value on screen is this tab's request, and the server has not confirmed it. A write that hangs
    * behind the page's streams ends at its deadline, so this never sticks.
@@ -72,6 +78,7 @@ export function useConversationSupervisor(sessionId: string | null): Conversatio
   }, [noteRevision, refresh]);
 
   const enabled = sessionId === null ? true : conversationSupervisorEnabled(state, sessionId);
+  const on = enabled && synced;
 
   const toggle = useCallback(() => {
     if (sessionId === null) return Promise.resolve(false);
@@ -79,7 +86,13 @@ export function useConversationSupervisor(sessionId: string | null): Conversatio
     const request: SessionUiStateRequest = {
       action: "set-supervisor",
       ids: [sessionId],
-      supervisor: !enabled,
+      // The flip is the inverse of **what the reader sees**, not the inverse of a record this page may
+      // not have read yet. `!enabled` reads the empty state as "on" — it says every conversation is on —
+      // so the first click of a page whose read failed or had not landed sent "off" to the conversation
+      // the reader was switching on, muting it with the gesture meant to unmute it. `on` is the dot's own
+      // answer — the record, and only once the server has answered for it — so an unsettled dot flips to
+      // on and a settled one flips from its record.
+      supervisor: !on,
     };
     return apply(request).then((ok) => {
       // The store rolled the local state back to the server's answer, so `enabled` is already what
@@ -88,7 +101,7 @@ export function useConversationSupervisor(sessionId: string | null): Conversatio
       setFailed(!ok);
       return ok;
     });
-  }, [apply, enabled, sessionId]);
+  }, [apply, on, sessionId]);
 
-  return useMemo(() => ({ enabled, synced, saving, failed, toggle }), [enabled, synced, saving, failed, toggle]);
+  return useMemo(() => ({ enabled, on, synced, saving, failed, toggle }), [enabled, on, synced, saving, failed, toggle]);
 }

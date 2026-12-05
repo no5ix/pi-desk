@@ -64,6 +64,7 @@ import {
   type RpcSessionStartOptions,
 } from "../lib/rpc-manager.ts";
 import { getComposerQueueVersion, getPendingComposerMessages } from "../lib/composer-queue.ts";
+import { noteSupervisorSwitchChanged } from "../lib/agent-supervisor.ts";
 import { generateSessionTitle } from "../lib/session-title.ts";
 import { getSessionIdsWithUnsettledSubagentRuns, hasUnsettledSubagentRun } from "../lib/subagent-runtime.ts";
 import {
@@ -1586,6 +1587,16 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
         const changed = await setRpcChatUnlock(sessionId, filePath, params.unlocked === true);
         return { sessionId: changed.sessionId, recreated: changed.recreated };
       }
+      case "session.supervisorChanged": {
+        const sessionId = required(params.sessionId, "sessionId");
+        const supervisor = params.supervisor === true;
+        // The web process owns the state file and the reader's click; this process owns the decision.
+        // It is told because a flip is the one change to that file no run's end, no task frame and no
+        // quiet moment would otherwise carry here — and a conversation that has already finished has
+        // made none of those, so the switch would change nothing until the reader typed again.
+        noteSupervisorSwitchChanged(sessionId, supervisor);
+        return { sessionId, live: getRpcSession(sessionId)?.isAlive() === true };
+      }
       case "session.rename": {
         const sessionId = required(params.sessionId, "sessionId");
         const name = stringOr(params.name, "");
@@ -1882,7 +1893,7 @@ const RUNTIME_METHOD_LIST = [
   "health", "info", "status", "events.replay",
   "sessions.list", "sessions.running", "sessions.hasBusyForCwd", "sessions.destroyForCwd", "sessions.enforceIdleCap",
   "tasks.snapshots", "session.start", "session.exists", "session.chatAccess", "session.state", "session.command", "session.setTools",
-  "session.setChatUnlock", "session.rename", "session.setName", "session.lease", "session.release", "session.shutdown",
+  "session.setChatUnlock", "session.supervisorChanged", "session.rename", "session.setName", "session.lease", "session.release", "session.shutdown",
   "session.queuedMessages", "session.subscribe", "session.liveRead", "session.entries", "session.entry",
   "session.manager", "session.view", "session.autoName",
   "session.hasEntry", "session.evict", "subagent.get", "subagent.steer", "subagent.abort", "subagent.unsettled",

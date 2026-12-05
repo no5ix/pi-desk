@@ -15,6 +15,7 @@ import {
   type SessionUiStateResponse,
 } from "@/lib/session-ui-state-shared";
 import { errorMessage } from "@/lib/errors";
+import { noteSupervisorSwitch } from "@/lib/runtime-client";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,25 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 function refusal(status: number, reason: SessionUiStateRefusalReason, error: string) {
   return NextResponse.json({ error, reason } satisfies SessionUiStateErrorResponse, { status, headers: NO_STORE });
+}
+
+/**
+ * Tell the runtime that a conversation's supervisor switch moved, after the file has it.
+ *
+ * Best effort, and never a reason to refuse the write: the state file is the source of truth and the
+ * runtime re-reads it at every decision, so a runtime that is down costs the arm-now, not the record.
+ * What it costs is the thing the reader clicked for — a conversation that has already finished makes no
+ * other event that would carry the flip to the process that supervises — so a failure is logged with
+ * the id, and the dot's own `failed` state stays about the write this route owns.
+ */
+function tellRuntimeOfTheSupervisorFlip(ids: readonly string[], supervisor: boolean): void {
+  for (const sessionId of ids) {
+    void noteSupervisorSwitch(sessionId, supervisor).catch((error: unknown) => {
+      console.warn(
+        `[pi-web] the supervisor switch for ${sessionId.slice(0, 8)} was stored but the runtime was not told: ${errorMessage(error)}`,
+      );
+    });
+  }
 }
 
 // GET /api/sessions/ui-state
@@ -66,6 +86,7 @@ export async function POST(req: Request) {
     if (request.action === "rename-project" && request.name !== null && storedProjectName(state, request.projectKey) !== request.name) {
       return refusal(409, "full", `No room for another project name (at most ${MAX_PROJECT_NAMES}, ${PROJECT_NAMES_MAX_BYTES / 1024} KiB in all)`);
     }
+    if (request.action === "set-supervisor") tellRuntimeOfTheSupervisorFlip(request.ids, request.supervisor);
     return NextResponse.json({ state } satisfies SessionUiStateResponse, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof SessionUiStateLockedError) return refusal(409, "locked", error.message);

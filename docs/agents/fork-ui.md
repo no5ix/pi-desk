@@ -873,6 +873,24 @@ its next supervision round, including a check already scheduled for the run in f
 supervising it again. A value captured at session start, or at run start, is the bug — the switch would
 answer for a moment that had already passed.
 
+**Reading the switch live is not the same as acting on the flip, and the second is the one a reader
+clicks for.** The coordinator only ever acts at a checkpoint another event made — a run's end, a
+background task's frame, a quiet moment — and a conversation that has **already finished** has made none
+of them. So for the case the switch exists for ("the session finished, the supervisor's on, nothing
+happened"), a dot that only changes the value changes nothing: it goes green over a conversation with no
+owed check, no scheduled check and, until the wrapper registers its host, no entry at all. Two things
+close that. `lib/rpc-manager.ts` registers a live conversation's host with the coordinator when the
+wrapper is born, not at its first run's end; and the route that stores the flip tells the runtime about
+it over `session.supervisorChanged` (`runtime/host.ts` → `noteSupervisorSwitchChanged`), which **arms
+the check the conversation owes right now** — through the same gates as every other check: the
+installation's switch, the conversation's switch read live again, whether it is at work, whether it can
+take a prompt, and whether its latest reply already carries a marker. A conversation with no reply to
+audit yet, and one this process holds no wrapper for, are named in the runtime's log rather than left
+silent, which is the same rule the run's end follows. The tell is best effort and never refuses the
+write: the state file is the source of truth and the runtime re-reads it at every decision, so a runtime
+that is down costs the arm-now and not the record. Pinned by `runtime/supervisor-switch.test.mjs`, which
+drives the real host's dispatch, and by the coordinator cases in `lib/agent-supervisor.test.mjs`.
+
 **The ink a reader trusts is the state the runtime has, so the dot is settled only when the server
 answered.** The switch decides what the **runtime** process does at a run's end, and the browser only
 asks for that. A flip is applied at once and marked as a request (`saving`): the dot stays in the

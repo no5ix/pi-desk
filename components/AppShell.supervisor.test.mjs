@@ -56,8 +56,14 @@ test("the switch is a dot button whose default is on", () => {
   assert.match(switchSource, /title=\{t\(saving\s*\? "topbar\.supervisorSaving"\s*:\s*failed\s*\? "topbar\.supervisorFailed"\s*:\s*on \? "topbar\.supervisorOn" : "topbar\.supervisorOff"\)\}/,
     "the tip says which of the four states the dot is in, including the two in-between ones");
   assert.ok(!/style=\{\{/.test(switchSource), "no inline style: the sheet owns the dot");
-  // On is the absence of a record, and the dot says so before the server has answered.
-  assert.match(switchSource, /const on = enabled && synced;/);
+  // On is the absence of a record, and the dot says so before the server has answered. The dot's own
+  // answer lives in the store's hook, so the ink and the flip read one definition and not two: a
+  // component that recomputed `on` is how the two drift and the dot starts lying about its own state.
+  assert.match(hookSource, /const on = enabled && synced;/);
+  assert.match(switchSource, /\{ on, synced, saving, failed, toggle \} = useConversationSupervisor\(sessionId\)/,
+    "the component reads the dot's state, it never recomputes it");
+  assert.match(hookSource, /supervisor: !on/,
+    "the flip is the inverse of what the dot shows, so an unread record cannot choose the mute for the reader");
   assert.match(hookSource, /conversationSupervisorEnabled\(state, sessionId\)/);
   assert.match(sharedSource, /return entry\?\.supervisor !== false;/, "a session nobody switched off is supervised");
   assert.match(switchSource, /const pending = !synced \|\| saving;/,

@@ -23,6 +23,7 @@ import {
   lastAssistantText,
   noteSupervisedConversationQuiet,
   noteSupervisedRunEnd,
+  registerSupervisedHost,
   releaseSupervisedSession,
   type SupervisorHost,
 } from "./agent-supervisor";
@@ -5575,6 +5576,14 @@ export async function startRpcSession(
     // The supervisor reaches this conversation through the wrapper, which exists from here: its
     // `canSend` and `send` are the wrapper's live state, read when a check is taken.
     supervisorWrapper = wrapper;
+    // The conversation is registered with the coordinator the moment it is alive, not only at a run's
+    // end. A supervision entry born at the run's end made a conversation this process had not run
+    // invisible: the reader flipped its supervisor switch on and there was nothing to arm, nothing to
+    // ask and no prompt to send — "the supervisor is on, why did nothing come out?" with no entry, no
+    // owed check and no log line to answer it. Only the conversations supervision can act on are
+    // registered, so a chat, a side chat and a subagent run stay out of it exactly as `noteSupervisedRunEnd`
+    // keeps them out.
+    if (!subagentResources && !chatOnly && !isSideChat) registerSupervisedHost(supervisorHost);
     const realSessionId = inner.sessionId as string;
     registerRpcWrapper(wrapper);
     recordStartRegisteredId(sessionId, realSessionId);

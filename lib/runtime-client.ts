@@ -1112,6 +1112,22 @@ export async function renameRpcSession(sessionId: string, name: string): Promise
 }
 
 /**
+ * The reader flipped a conversation's supervisor switch.
+ *
+ * The web process owns the state file and writes it; the runtime owns the decision. This tells the
+ * runtime because a flip is the one change to that file no run's end, no task frame and no quiet moment
+ * would otherwise carry to it — and the conversation a reader turns the switch on for is usually one
+ * that has already finished, which has made none of those. Without it the dot goes green and the
+ * supervisor stays quiet until the reader types again.
+ */
+export async function noteSupervisorSwitch(
+  sessionId: string,
+  supervisor: boolean,
+): Promise<{ sessionId: string; live: boolean }> {
+  return requestRuntime("session.supervisorChanged", { sessionId, supervisor });
+}
+
+/**
  * A session's chat policy, as the runtime derived it (a locked chat withholds an extension's
  * tools, and the composer needs to name them). Asked of the runtime because the runtime is what
  * built the policy: the web process does not load extensions and cannot recompute it.

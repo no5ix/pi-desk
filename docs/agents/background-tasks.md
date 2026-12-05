@@ -429,6 +429,19 @@ conversation the user was waiting on. The rule, all of it in the announcer:
    above; a conversation found at work again keeps what it owes, and `SUPERVISION_MAX_WAIT_MS` bounds a
    check owed to work that never settles. Pinned by the coordinator cases in `lib/agent-supervisor.test.mjs`.
 
+   **A flip on is an event, not only a change of value.** Every checkpoint above is made by something
+   else — a run's end, a task's frame, a quiet moment — and a conversation that has *already finished*
+   has made none of them, so reading the switch live changes its next decision and leaves the decision
+   the reader is waiting for unmade. That is the report "I turned the supervisor on, but the supervisor
+   didn't come out": the dot is green, the record is right, and nothing is owed, scheduled or even
+   registered. So `noteSupervisorSwitchChanged(sessionId, on)` arms the check now, through every gate
+   every other check passes, and the web process — which owns the state file — tells the runtime over
+   `session.supervisorChanged` (`app/api/sessions/ui-state/route.ts` → `lib/runtime-client.ts` →
+   `runtime/host.ts`), best effort: the file stays the source of truth, so a runtime that is down costs
+   the arm-now and not the record. A conversation this process holds no wrapper for, and one with no
+   reply to audit yet, are named in the log instead of staying silent. Pinned by
+   `runtime/supervisor-switch.test.mjs`, which drives the real host's dispatch.
+
 The flip that carries the switch into that file is a **bounded** request (`SESSION_UI_STATE_REQUEST_TIMEOUT_MS`,
 `lib/fetch-timeout.ts`), because a page's long-lived SSE streams are the browser's whole connection pool and a
 small JSON write can sit queued *inside the browser* with no server to time it out. The dot breathes in the

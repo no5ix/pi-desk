@@ -500,6 +500,19 @@ Each one undid a real regression; the linked note has the reasoning.
   finished, and the supervisor didn't come out". And `noteSupervisedRunEnd` is asked **before**
   `takeSubagentReportRun`'s early return, because a report run is a real turn of the parent conversation
   — skipping the call for it left a subagent-driven conversation owing no check at all. ([fork-ui](docs/agents/fork-ui.md))
+- **A flip of the supervisor switch is an event, not only a new value — and the runtime has to be told.**
+  Reading the switch live is what makes a flip change a conversation's *next* decision, and a conversation
+  that has **already finished** has no next decision waiting: the coordinator only ever acts at a
+  checkpoint another event made. So `POST /api/sessions/ui-state` (`set-supervisor`) also tells the
+  runtime over `session.supervisorChanged`, and `noteSupervisorSwitchChanged(sessionId, on)` arms the
+  check now (off still drops a scheduled one). Two halves, both needed: a supervision entry used to be
+  born at a run's end, so `lib/rpc-manager.ts` registers a live conversation's host when the wrapper is
+  born (`registerSupervisedHost`), and the flip travels the wire because the state file is written by the
+  web process and read by the runtime only at a decision. And the dot's own flip is `!on`, the inverse
+  of what the reader **sees** — `!enabled` reads the empty state as "on" and mutes the conversation the
+  reader was switching on with the first click of a page whose read had not landed. Pinned by
+  `runtime/supervisor-switch.test.mjs` (the real host's dispatch), `lib/agent-supervisor.test.mjs` and
+  `hooks/useConversationSupervisor.test.mjs`. ([fork-ui](docs/agents/fork-ui.md))
 - A page's long-lived SSE streams are the browser's whole connection pool (six per origin over
   HTTP/1.1). App-wide news rides the one `pi-web:app-events` stream (`lib/app-events/bus.ts`,
   `app/api/app-events/route.ts`) and one repository's Git watchers share

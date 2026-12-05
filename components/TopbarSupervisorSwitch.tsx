@@ -48,12 +48,12 @@ import { useI18n } from "@/hooks/useI18n";
  */
 export function TopbarSupervisorSwitch({ sessionId }: { sessionId: string }) {
   const { t } = useI18n();
-  const { enabled, synced, saving, failed, toggle } = useConversationSupervisor(sessionId);
-  // Until the server's state is read, an absent record is not an answer: a conversation the
-  // reader silenced would flash green on every reload. A pending dot wears the neutral ink.
-  const on = enabled && synced;
+  const { on, synced, saving, failed, toggle } = useConversationSupervisor(sessionId);
   // A flip in flight is a request, not a state: the dot stays neutral and breathes until the server
-  // answers, so the ink a reader trusts is always the ink the supervisor will read.
+  // answers, so the ink a reader trusts is always the ink the supervisor will read. `on` is the store's
+  // own answer — the record, and only once the server has answered for it — so an unsettled dot wears
+  // the neutral ink however the record reads, and a conversation the reader silenced never flashes green
+  // on a reload.
   const pending = !synced || saving;
   return (
     <button

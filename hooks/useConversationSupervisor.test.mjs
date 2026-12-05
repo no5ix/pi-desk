@@ -16,6 +16,8 @@ import { createJiti } from "jiti";
  *
  * The rules measured here:
  *   - on is the absence of a record, and the state is read from the server at mount;
+ *   - a flip is the inverse of what the dot **shows**, so a click before the server's state has landed
+ *     flips to on rather than muting the conversation the reader was switching on;
  *   - a flip is applied at once, and `saving` marks it as a request the server has not answered;
  *   - a flip the server does not answer rolls back to the server's record and reports `failed`, so the
  *     dot's ink is always the state the supervisor will read;
@@ -152,4 +154,22 @@ test("a hook with no conversation has nothing to switch", async () => {
   assert.equal(hook.result.enabled, true, "no conversation, nothing to mute");
   assert.equal(await hook.result.toggle(), false);
   assert.equal(requests.filter(({ method }) => method === "POST").length, 0, "and nothing is written");
+});
+
+test("a click before the server's state has landed flips to on, not off", async () => {
+  // The first read fails, so the page holds the empty state — and the empty state says every
+  // conversation is on. The dot therefore shows off (`on` is the record **and** the server's answer),
+  // which is what the reader clicked.
+  answers.push(refused(500, "internal"));
+  const hook = render();
+  await settle(hook);
+  assert.equal(hook.result.synced, false, "the dot is not settled: the record was never read");
+  assert.equal(hook.result.enabled, true, "the empty state alone still reads as on");
+  assert.equal(hook.result.on, false, "so what the reader sees is off");
+
+  answers.push(served(2));
+  assert.equal(await hook.result.toggle(), true);
+  await settle(hook);
+  assert.deepEqual(requests[1], { method: "POST", body: { action: "set-supervisor", ids: [SESSION], supervisor: true } },
+    "the flip is the one the reader asked for, not the mute the empty state would have chosen for it");
 });

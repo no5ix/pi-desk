@@ -107,6 +107,12 @@ export function decideSupervision(
  *    the bug: the switch then answers for a moment that has already passed. So `supervisorOn` is a
  *    function the host reads live (the server's state file, stat-keyed: `readSessionUiState`), asked
  *    again when a scheduled check fires and again when a deferred one is evaluated.
+ *  - **A flip creates a decision; it does not only change one.** Reading the switch live is what makes
+ *    a flip change the conversation's *next* decision, and a conversation that has already finished has
+ *    no next decision waiting: the coordinator only ever acts at a checkpoint another event made. So a
+ *    flip on is also an event — `noteSupervisorSwitchChanged` arms the check the conversation owes right
+ *    now — and the web process, which owns the state file, says so over `session.supervisorChanged`
+ *    (`runtime/host.ts`). Without it the dot goes green over a conversation nobody will ever ask.
  * 2. **A conversation that is still at work is not finished.** A run that ends while its subagents
  *    are running, while its background tasks are running, or that started background tasks of its
  *    own, has not finished the job — it has only reached the end of one turn. Supervising that turn
@@ -371,18 +377,65 @@ export function noteSupervisedConversationQuiet(sessionId: string, overrides: Su
 }
 
 /**
- * The conversation's switch changed.
+ * The conversation is live in this process, whether or not anything has happened in it yet.
  *
- * A check scheduled for a conversation the reader has just switched off is taken back now, not left
- * to fire on its delay. Switching it back on needs nothing here: the switch is read at every decision,
- * so the next decision is already supervised.
+ * A supervision entry used to be born at a run's end, so a conversation this process had not run was
+ * invisible to the coordinator: the reader could flip its switch and there was no entry to arm, no
+ * host to ask and no prompt to send. The wrapper registers its host the moment it exists, so "is this
+ * conversation supervised, and what would happen to it?" has an answer from the moment the conversation
+ * is open. The entry still leaves with the wrapper (`releaseSupervisedSession`).
  */
-export function noteSupervisorSwitchChanged(sessionId: string, overrides: SupervisorEnvOverrides = {}): void {
-  const entry = supervisionStore().sessions.get(sessionId);
-  if (!entry) return;
+export function registerSupervisedHost(host: SupervisorHost): void {
+  supervise(host);
+}
+
+/**
+ * The conversation's switch changed, as the reader's click says it did.
+ *
+ * Only one of the two directions was ever a no-op, and it is the one the switch exists for.
+ *
+ *  - **Off** takes back a check already scheduled for the conversation, now, instead of leaving it to
+ *    fire on its delay.
+ *  - **On** has to *create* the decision, because none exists. The coordinator only ever acts at a
+ *    checkpoint another event made — a run's end, a background task's frame, a quiet moment — and a
+ *    conversation that has already finished has made none. Reading the switch live is what makes a
+ *    flip change the *next* decision; it cannot make a decision the reader is waiting for. That is
+ *    the report "I turned the supervisor on and the supervisor didn't come out": the dot is green,
+ *    the record is right, and nothing is owed, scheduled or even registered.
+ *
+ * So turning it on arms the check this conversation owes right now, through every gate every other
+ * check passes — the installation's switch, the conversation's own switch read live again, whether it
+ * is at work, whether it can take a prompt, and whether its latest reply already carries a marker. A
+ * conversation with no reply to audit yet owes nothing, and its next run's end arms the check as usual.
+ *
+ * The caller is the web process, which owns the state file. It has to say so, because the runtime is
+ * the process that supervises and a flip is the one change to that file no run, frame or quiet moment
+ * would otherwise carry to it.
+ */
+export function noteSupervisorSwitchChanged(
+  sessionId: string,
+  on: boolean,
+  overrides: SupervisorEnvOverrides = {},
+): void {
   const env = resolveSupervisorEnv(overrides);
-  if (supervisorOn(entry.host)) return;
-  finishSupervision(entry, env, "switched off, the scheduled check was dropped");
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry) {
+    // This process holds no conversation it can supervise, so no prompt can reach it whatever the
+    // record says. Named, because this is the exact moment a reader asks why nothing came out.
+    if (on) env.log(`[supervisor] ${shortSession(sessionId)}: the switch is on, but this process holds no conversation it can supervise.`);
+    return;
+  }
+  if (!on) {
+    finishSupervision(entry, env, "switched off, the scheduled check was dropped");
+    return;
+  }
+  if (!env.enabled()) return;
+  if (readAssistantText(entry.host).trim() === "") {
+    env.log(`[supervisor] ${shortSession(sessionId)}: the switch is on, and there is no reply to audit yet.`);
+    return;
+  }
+  entry.owed = { outcome: "done", at: env.now() };
+  evaluateSupervision(entry, env, "the switch was turned on");
 }
 
 /** The conversation's wrapper is gone: its entry and its timer go with it. */
