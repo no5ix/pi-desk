@@ -20291,6 +20291,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   color: var(--text);
 }
 
+/* The checked-out branch's chip: bolder ink and a 2px border, so the reader sees
+ * where HEAD stands on any row without hunting for the `HEAD` chip. */
+.git-ref-chip.is-current {
+  border-width: 2px;
+  font-weight: var(--fw-semibold);
+}
+
 .git-ref-tag {
   border-color: color-mix(in srgb, var(--text-warm, var(--accent)) 40%, var(--border));
 }

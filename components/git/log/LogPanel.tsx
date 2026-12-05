@@ -1133,6 +1133,7 @@ export function LogPanel({
                   className="git-log-refs"
                   refs={commit.refs}
                   highlight={isLocated ? located?.label ?? null : null}
+                  currentBranch={currentBranch}
                 />
                 <span className="git-log-subject" title={commit.subject}>
                   {commit.subject}
