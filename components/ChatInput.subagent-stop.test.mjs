@@ -13,6 +13,7 @@ const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { ChatInput } = await jiti.import("./ChatInput.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
+const { clearDraft, setDraft } = await jiti.import("@/lib/draft-store");
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 const chatInput = await read("./ChatInput.tsx");
@@ -40,6 +41,61 @@ test("an idle composer with no live run keeps the send arrow", () => {
   const html = render({ onSend() {}, onAbort() {}, isStreaming: false });
   assert.match(html, /data-action="send"/);
   assert.match(html, /aria-label="Send"/);
+});
+
+test("a draft in an idle conversation sends even while a subagent run is live", () => {
+  // The main agent answered and a background subagent kept working. The reader typed a
+  // follow-up and the disc stayed the Stop, so the typed prompt had no way to land: the
+  // rule's only escape from Stop was the queue, and an idle conversation has no run to
+  // queue into (the phone's dock and the prompt row's card carry no steer/follow-up
+  // handler). pi takes the prompt — hooks/useAgentSession.ts handleSend refuses only a
+  // live turn — so the Send is the real action and the Stop was the dead control.
+  const draftKey = "sub:3e2b1c4d5e6f";
+  setDraft(draftKey, { value: "after finishing", images: [] });
+  const renderDraft = (props) => render({ draftKey, ...props });
+  try {
+    const subagent = renderDraft({
+      onSend() {},
+      onAbort() {},
+      onAbortSubagents() {},
+      isStreaming: false,
+      subagentsRunning: true,
+    });
+    assert.match(subagent, /data-action="send"/, "the disc is Send: an idle session takes the prompt");
+    assert.match(subagent, /aria-label="Send"/);
+    assert.ok(!/data-action="stop"/.test(subagent), "the Stop does not swallow the typed prompt");
+
+    const tasks = renderDraft({
+      onSend() {},
+      onAbort() {},
+      onAbortBackgroundTasks() {},
+      isStreaming: false,
+      backgroundTasksRunning: 2,
+    });
+    assert.match(tasks, /data-action="send"/, "the same for the conversation's background shell work");
+
+    // An empty card is unchanged: it asks for the one control that a live run needs.
+    const empty = renderDraft({
+      onSend() {},
+      onAbort() {},
+      onAbortSubagents() {},
+      isStreaming: false,
+      subagentsRunning: true,
+    });
+    assert.match(empty, /data-action="stop"/, "no draft: the disc is the run's Stop");
+
+    // A live turn in a card with no queue is unchanged: its disc stays the Stop, since the
+    // rewrite card has no run to queue into and a disabled Send is a lie.
+    const turn = renderDraft({
+      onSend() {},
+      onAbort() {},
+      isStreaming: true,
+      subagentsRunning: true,
+    });
+    assert.match(turn, /data-action="stop"/, "a running turn owns the disc without a queue");
+  } finally {
+    clearDraft(draftKey);
+  }
 });
 
 test("a live run puts the breathing head in the disc; a bare turn keeps the square", () => {
@@ -111,8 +167,12 @@ test("Stop stops the turn when there is one, and the runs when the session is id
   // session needs the per-run route the Agents panel uses.
   assert.match(chatInput, /const canQueueIntoRun = Boolean\(onSteer \|\| onFollowUp\);/,
     "queueing needs a queue: only a card handed a steer or follow-up handler can write into the run");
-  assert.match(chatInput, /const showStop = \(isStreaming \|\| Boolean\(subagentsRunning\) \|\| backgroundTasksRunning > 0\)\n\s*&& !\(canQueueStreamingMessage && canQueueIntoRun\);/,
-    "a draft keeps the arrow in a card that can queue; a card that cannot (the prompt row's rewrite, a dock during a shell command) keeps the Stop the run needs");
+  assert.match(chatInput, /const conversationTakesPrompts = !isStreaming;/,
+    "an idle conversation takes a prompt: a subagent or shell task is not the main session");
+  assert.match(chatInput, /const draftHasArrow = canQueueStreamingMessage && \(canQueueIntoRun \|\| conversationTakesPrompts\);/,
+    "a draft has an arrow when it can queue into a run, or when the conversation is idle and the draft is an ordinary send");
+  assert.match(chatInput, /const showStop = \(isStreaming \|\| Boolean\(subagentsRunning\) \|\| backgroundTasksRunning > 0\)\n\s*&& !draftHasArrow;/,
+    "a card that can queue, or any card over an idle conversation, keeps the arrow; the rest keep the Stop the run needs");
   // The order is the meaning: a running turn owns the disc, its Stop cascades to the runs it
   // waits on; a session idle with subagent runs stops those; a session idle with background
   // shell tasks stops the tasks, which is the only work the composer can act on then.

@@ -1858,15 +1858,23 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // Stop covers the family's live runs, not only this session's turn: a background
   // subagent leaves the main session idle, and an idle composer answered an empty card
   // with a send arrow while a run was going. With a draft in the card the arrow keeps
-  // its meaning (queue into a run, send into an idle session) — but only for a card that
-  // can queue. A card with no steer/follow-up handler has no queue to write into, so it
-  // never wears the queue arrow: the prompt row's composer ("Edit from here", which rewrites
-  // one prompt and never the end of the conversation) and a dock holding a shell command are
-  // exactly those cards, and the disc stays the Stop it already is, in the Stop's own words,
-  // instead of a send arrow that is disabled and labelled "Send after completion".
+  // its meaning (queue into a run, send into an idle session) — but only where it has a
+  // meaning. Two shapes give a draft an arrow:
+  //  - the card can queue: it was handed a steer/follow-up handler, so the draft lands in
+  //    the live turn. A card with no such handler has no queue to write into, so it never
+  //    wears the queue arrow: the prompt row's composer ("Edit from here", which rewrites
+  //    one prompt and never the end of the conversation) and a dock holding a shell command
+  //    are exactly those cards, and the disc stays the Stop it already is, in the Stop's own
+  //    words, instead of a send arrow that is disabled and labelled "Send after completion".
+  //  - the conversation is idle: a subagent run or a background shell task is not the main
+  //    session, and an idle session takes a prompt (hooks/useAgentSession.ts handleSend only
+  //    refuses a live turn). A draft then is an ordinary Send, and a disc that stayed the
+  //    Stop swallowed the prompt the reader typed: no Send existed on the card at all.
   const canQueueIntoRun = Boolean(onSteer || onFollowUp);
+  const conversationTakesPrompts = !isStreaming;
+  const draftHasArrow = canQueueStreamingMessage && (canQueueIntoRun || conversationTakesPrompts);
   const showStop = (isStreaming || Boolean(subagentsRunning) || backgroundTasksRunning > 0)
-    && !(canQueueStreamingMessage && canQueueIntoRun);
+    && !draftHasArrow;
   // What the Stop is stopping, in its own words: a turn, a subagent run, or the conversation's
   // background tasks. The disc is one button; the name says which work it acts on.
   const stopLabel = backgroundTasksRunning > 0 && !isStreaming && !subagentsRunning
