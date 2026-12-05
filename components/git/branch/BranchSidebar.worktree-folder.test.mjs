@@ -64,8 +64,10 @@ test("every outcome is said in the tree, in the app's words, so the press never 
     "and a refusal is said where the reader pressed, not only in the panel's foot row");
   assert.match(press, /const key = FILE_MANAGER_REFUSAL_KEYS\[code\];/,
     "the route's refusal code is translated, never printed raw");
-  assert.match(sidebar, /\{folderNotice \? <div className="git-locate-notice" role="status" aria-live="polite">\{folderNotice\}<\/div> : null\}/,
-    "the sentence is a live status line in the tree");
+  assert.match(sidebar, /useGitStatusNotice\(\s*"branch-folder",\s*folderNotice \? \{ text: folderNotice, title: t\("git\.openWorktreeFolder"\) \} : null,\s*\);/,
+    "the sentence rides the panel's bottom status row, with the warning triangle (2026-12, by request)");
+  assert.doesNotMatch(sidebar, /className="git-locate-notice"/,
+    "and the tree prints no notice line of its own");
 
   for (const code of ["remote", "unsupported-platform", "access-denied", "not-a-directory"]) {
     assert.match(sidebar, new RegExp(`"?${code}"?:\\s*"git\\.folderRefusal[A-Za-z]+"`),

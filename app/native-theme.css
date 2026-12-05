@@ -20192,11 +20192,10 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   animation: git-branch-locate-flash 3000ms linear 1;
 }
 
-/* A jump that found no row says which ref it looked for, in the list's own voice. */
-/* The tree's own sentences under its rows: the reveal that found no row, and the bulk
-   delete's refusal (2026-08, by request). Both are one muted line about one press, in the
-   same voice and the same measure, so the tree never grows a banner of its own. */
-.git-locate-notice,
+/* The tree's own sentences under its rows: the bulk delete's refusal (2026-08, by
+   request). One muted line about one press, in the same voice and the same measure, so the
+   tree never grows a banner of its own. (`git-locate-notice` left that shape for the
+   panel's bottom status row, 2026-12, by request.) */
 .git-tree-notice {
   padding: 4px 8px;
   color: var(--text-muted);

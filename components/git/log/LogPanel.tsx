@@ -390,6 +390,14 @@ export function LogPanel({
   const locateTokenRef = useRef(0);
   const locatePendingRef = useRef<GitLocateRequest | null>(null);
   const locateScrollRef = useRef<number | null>(null);
+
+  // A `Locate` that found no row says which ref it looked for — in the panel's foot status
+  // row, with the warning triangle, like every other warning the Git view says (2026-12, by
+  // request): the log prints no notice line of its own.
+  useGitStatusNotice(
+    "log-locate",
+    locateNotice ? { text: locateNotice, title: t("git.locateNoticeTitle") } : null,
+  );
   /**
    * The row a press picked, kept until the panel has re-laid-out.
    *
@@ -1058,9 +1066,8 @@ export function LogPanel({
       {unavailableRef ? <GitState kind="empty" text={t("git.refUnavailable", { ref: unavailableRef })} /> : null}
       {loading ? <GitState kind="loading" text={t("git.logLoading")} /> : null}
       {!loading && !commits.length && !unavailableRef && !loadError ? <GitState kind="empty" text={t("git.logEmpty")} /> : null}
-      {/* `Locate` that found no row for the ref says which ref it looked for. A jump
-          that answered nothing reads as a menu row that is not wired up. */}
-      {locateNotice ? <div className="git-locate-notice" role="status" aria-live="polite">{locateNotice}</div> : null}
+      {/* A `Locate` that found no row no longer prints a line here: it rides the panel's
+          bottom status row with the warning triangle (`useGitStatusNotice` above, 2026-12). */}
 
       <div
         className="git-log-scroll"

@@ -39,6 +39,7 @@ import {
   useGitOperationHost,
   useGitQuery,
   useGitReadStatusNotice,
+  useGitStatusNotice,
   type GitOperationHint,
   type GitTarget,
 } from "../git-api";
@@ -373,11 +374,12 @@ export function BranchSidebar({
   }, []);
 
   /**
-   * The folder press's own sentence, printed under the rows it was pressed on for six seconds
-   * (the same six-second line the `Locate` press uses). A press that raises a Finder window is its
-   * own news; a press that cannot is the one that reads as "nothing happened", so it is said here,
-   * in the tree, where the reader pressed — not only in the panel's foot row, which the branch
-   * column's own rules deliberately leave to git's news.
+   * The folder press's own sentence, kept for six seconds (the same six-second line the
+   * `Locate` press uses) — and said in the panel's bottom status row, with the warning
+   * triangle like every other warning the Git view says (2026-12, by request). A press that
+   * raises a Finder window is its own news; a press that cannot is the one that reads as
+   * "nothing happened", so it is said where the reader can find it: the foot row, for six
+   * seconds, whichever page the tree's press came from.
    */
   const [folderNotice, setFolderNotice] = useState<string | null>(null);
   useEffect(() => {
@@ -385,6 +387,13 @@ export function BranchSidebar({
     const timer = setTimeout(() => setFolderNotice(null), 6000);
     return () => clearTimeout(timer);
   }, [folderNotice]);
+  // The folder press's sentence rides the panel's bottom status row, with the warning
+  // triangle like every other warning the Git view says (2026-12, by request): the tree
+  // prints no notice line of its own.
+  useGitStatusNotice(
+    "branch-folder",
+    folderNotice ? { text: folderNotice, title: t("git.openWorktreeFolder") } : null,
+  );
 
   /* The bulk delete (2026-08, by request).
    *
@@ -755,6 +764,12 @@ export function BranchSidebar({
     const timer = setTimeout(() => setRevealNotice(null), 6000);
     return () => clearTimeout(timer);
   }, [revealNotice]);
+  // The reveal that found no row rides the panel's bottom status row, with the warning
+  // triangle (2026-12, by request): the tree prints no notice line of its own.
+  useGitStatusNotice(
+    "branch-reveal",
+    revealNotice ? { text: revealNotice, title: t("git.locateNoticeTitle") } : null,
+  );
 
   const refreshAll = () => {
     branches.reload();
@@ -1674,12 +1689,9 @@ export function BranchSidebar({
           under the rows it was pressed on: `useGitMutation` reports it to the panel's foot row —
           the triangle, git's news on one line, the whole answer in the tip, the press that clears
           it (2026-12, by request). The branch column keeps showing branches. */}
-      {/* A reveal that found no row says which ref it looked for, in the same voice the
-          log's `Locate` uses: a menu row that answered nothing reads as one not wired up. */}
-      {revealNotice ? <div className="git-locate-notice" role="status" aria-live="polite">{revealNotice}</div> : null}
-      {/* The folder press's own sentence, in the same voice and the same place: the row's news
-          belongs under the rows it was pressed on (`openWorktreeFolder`, 2026-07, by request). */}
-      {folderNotice ? <div className="git-locate-notice" role="status" aria-live="polite">{folderNotice}</div> : null}
+      {/* A reveal that found no row, and the folder press's own sentence, no longer print a
+          line here: both ride the panel's bottom status row with the warning triangle
+          (`useGitStatusNotice` above, 2026-12, by request). */}
       {/* The batch's one refusal, in git's words, under the rows it is about. The status row
           counts (`Deleted 4 branches, 1 refused`); this is the sentence that names it. */}
       {/* The refusal is not printed here. It goes up to the panel's bottom status row, with
