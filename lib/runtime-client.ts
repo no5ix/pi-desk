@@ -886,6 +886,11 @@ export class RuntimeSessionProxy {
     });
   }
 
+  /** Append a custom session entry, written by the runtime's loaded session. */
+  appendCustomEntry(customType: string, data: unknown): Promise<boolean> {
+    return requestRuntime("session.appendCustomEntry", { sessionId: this.sessionId, customType, data });
+  }
+
   /**
    * Subscribe to this session's SDK events.
    *

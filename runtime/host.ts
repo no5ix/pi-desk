@@ -1614,6 +1614,18 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
         wrapper.inner.setSessionName(String(params.name ?? "").trim());
         return true;
       }
+      case "session.appendCustomEntry": {
+        // A caller outside this process (the scheduled-task runner) marking a session with a
+        // custom entry. The session it names was just started and is loaded here, so a missing
+        // one is an error, not a silent no-op.
+        const sessionId = required(params.sessionId, "sessionId");
+        const wrapper = getRpcSession(sessionId);
+        if (!wrapper?.isAlive()) {
+          throw new RuntimeCallError("Session not found", runtimeError("session_not_found", "Session not found", { sessionId }));
+        }
+        wrapper.inner.sessionManager.appendCustomEntry(String(params.customType ?? ""), params.data);
+        return true;
+      }
       case "session.lease": {
         const wrapper = getRpcSession(required(params.sessionId, "sessionId"));
         if (!wrapper?.isAlive()) return { alive: false, running: false, awaitingInput: false };
@@ -1893,7 +1905,7 @@ const RUNTIME_METHOD_LIST = [
   "health", "info", "status", "events.replay",
   "sessions.list", "sessions.running", "sessions.hasBusyForCwd", "sessions.destroyForCwd", "sessions.enforceIdleCap",
   "tasks.snapshots", "session.start", "session.exists", "session.chatAccess", "session.state", "session.command", "session.setTools",
-  "session.setChatUnlock", "session.supervisorChanged", "session.rename", "session.setName", "session.lease", "session.release", "session.shutdown",
+  "session.setChatUnlock", "session.supervisorChanged", "session.rename", "session.setName", "session.appendCustomEntry", "session.lease", "session.release", "session.shutdown",
   "session.queuedMessages", "session.subscribe", "session.liveRead", "session.entries", "session.entry",
   "session.manager", "session.view", "session.autoName",
   "session.hasEntry", "session.evict", "subagent.get", "subagent.steer", "subagent.abort", "subagent.unsettled",

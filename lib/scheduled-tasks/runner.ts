@@ -11,9 +11,30 @@ export const SCHEDULED_RUN_ENTRY_TYPE = "pi-web:scheduled-run";
 export interface RunnerSession {
   send(command: Record<string, unknown>): Promise<unknown>;
   onEvent(listener: (event: Record<string, unknown>) => void): () => void;
-  inner: { sessionManager: { appendCustomEntry(customType: string, data: unknown): unknown } };
+  /** Appends a custom entry through the runtime (the live proxy has this, not `inner`). */
+  appendCustomEntry?(customType: string, data: unknown): Promise<unknown> | unknown;
+  /** The in-process session (test stubs); the runtime proxy does not carry it. */
+  inner?: { sessionManager: { appendCustomEntry(customType: string, data: unknown): unknown } };
   /** Closes a session the run no longer needs. */
   destroy?(): void;
+}
+
+/**
+ * Marks the session as the output of a scheduled run. Best-effort: the entry is a record of which
+ * task produced the session, and a marker that cannot be written costs the record, never the run.
+ * The live session is a runtime proxy (`appendCustomEntry` over the socket); a stub keeps the
+ * in-process `inner.sessionManager` shape.
+ */
+async function appendRunEntry(session: RunnerSession, customType: string, data: unknown): Promise<void> {
+  try {
+    if (typeof session.appendCustomEntry === "function") {
+      await session.appendCustomEntry(customType, data);
+      return;
+    }
+    session.inner?.sessionManager.appendCustomEntry(customType, data);
+  } catch {
+    // The run continues; only the marker is missing.
+  }
 }
 
 export interface RunnerDeps {
@@ -115,7 +136,7 @@ export async function executeRun(
     session = started.session;
     sessionId = started.sessionId;
 
-    session.inner.sessionManager.appendCustomEntry(SCHEDULED_RUN_ENTRY_TYPE, {
+    await appendRunEntry(session, SCHEDULED_RUN_ENTRY_TYPE, {
       version: 1,
       taskId: task.id,
       runId: info.runId,
