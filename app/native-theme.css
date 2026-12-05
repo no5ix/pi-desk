@@ -12203,16 +12203,16 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   width: 100%;
   padding: 12px 14px;
   box-sizing: border-box;
-  border: var(--hairline) solid var(--border);
+  border: none;
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--bg-subtle);
   color: var(--text);
   text-align: left;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-native);
 }
 
-.scheduled-card:hover { background: var(--bg-hover); }
+.scheduled-card:hover { background: var(--bg-selected); }
 
 .scheduled-card-main {
   flex: 1;
@@ -15446,14 +15446,9 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   font-weight: var(--fw-regular);
 }
 
-/* Tasks-page rows sit on the page's `--bg` as borderless plates: no hairline,
-   a slightly deeper `--bg-subtle` fill, and hover one step deeper still so the
-   rows keep their hover feedback. Scheduled cards keep their own `.scheduled-card` look. */
-.scheduled-card.tasks-card {
-  border: none;
-  background: var(--bg-subtle);
-}
-
+/* Tasks-page rows and scheduled cards are borderless plates on the page's
+   `--bg`: a slightly deeper `--bg-subtle` fill, and hover one step deeper
+   still so the rows keep their hover feedback. */
 .scheduled-card.tasks-card:hover { background: var(--bg-selected); }
 
 .tasks-card .scheduled-card-main { min-width: 0; }
