@@ -112,8 +112,14 @@ const NETWORK_GIT_READS = new Set(["fetchAll", "fetchBranch"]);
  * cold ssh connection to some hosts, and a batch that deletes ten remote branches is ten
  * round trips — a deadline that fires mid-batch leaves the reader with a partial delete and
  * a timeout for an answer.
+ *
+ * `deleteBranch` and `resetToCommit` are on the list because they end by fetching the remotes
+ * (lib/git/commands.ts `fetchRemotesAfterMutation`), so the panel's re-read answers from the
+ * remote rather than from the tracking refs the press left behind. The ref write is local; the
+ * fetch that follows it is not, and a delete that the client has already given up on while the
+ * fetch is still running is a red row over a branch that is really gone.
  */
-const NETWORK_GIT_MUTATIONS = new Set(["deleteRemoteBranch"]);
+const NETWORK_GIT_MUTATIONS = new Set(["deleteRemoteBranch", "deleteBranch", "resetToCommit"]);
 
 export function defaultGitCommandDeadlineMs(command: string): number {
   if (NETWORK_GIT_READS.has(command) || NETWORK_GIT_MUTATIONS.has(command)) return GIT_FETCH_DEADLINE_MS;

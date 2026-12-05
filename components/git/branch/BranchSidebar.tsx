@@ -35,6 +35,7 @@ import {
 import {
   gitCommand,
   GitRequestError,
+  GIT_FETCH_DEADLINE_MS,
   useGitMutation,
   useGitOperationHost,
   useGitQuery,
@@ -885,7 +886,9 @@ export function BranchSidebar({
    * is the one funnel, and the tree has no label channel of its own for a single press. The
    * target is taken at the press, so a repository switch mid-batch cannot point the remaining
    * deletes at a different repository. The re-read is the batch's, not one per branch: five
-   * deletes are one changed tree, and four refreshes of it are four requests in the queue.
+   * deletes are one changed tree, and four refreshes of it are four requests in the queue. The
+   * fetch of the remotes is the batch's too, for the same reason, and it runs **before** that
+   * one re-read (a single press fetches inside its own command — `fetchRemotesAfterMutation`).
    */
   const runBulkDelete = async () => {
     const items = bulkPlan;
@@ -940,9 +943,13 @@ export function BranchSidebar({
         }
       }
       if (!refusal) {
-        const params = checkoutRemoved
-          ? { ...item.params, worktreeRemoved: true }
-          : item.params;
+        // `skipFetch`: the server fetches the remotes at the end of a single delete, and a
+        // batch of ten is ten round trips to the remote for one changed tree. The batch runs
+        // the fetch once, after its last ref, ahead of its single re-read.
+        const params = {
+          ...(checkoutRemoved ? { ...item.params, worktreeRemoved: true } : item.params),
+          skipFetch: true,
+        };
         const operation = operations.report(describeGitOperation(t, item.command, params, item.hint));
         try {
           await gitCommand(at, item.command, params);
@@ -968,6 +975,12 @@ export function BranchSidebar({
       setBulkProgress({ done: index + 1, total: items.length });
       setBulkNotice({ text: t("git.bulkDeleteRunning", { done: index + 1, total: items.length }), tone: "info", ms: BULK_NOTICE_MS });
     }
+    // Fetch the remotes once for the whole batch, and only then read the repository again: the
+    // deletes moved refs the panel reports from the remote-tracking refs, so a re-read of what
+    // git knows locally answers with the ahead/behind the press was meant to change. The fetch
+    // is not reported: the deletes already happened, and a remote that wants a credential is
+    // not a batch that failed. `fetchAll` gets the fetch's own deadline for the same reason.
+    await gitCommand(at, "fetchAll", {}, undefined, { timeoutMs: GIT_FETCH_DEADLINE_MS }).catch(() => null);
     await gitCommand(at, "refreshGitState").catch(() => null);
     refreshAll();
     onChanged();

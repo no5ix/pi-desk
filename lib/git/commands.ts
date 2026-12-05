@@ -387,6 +387,34 @@ function network(): GitRunOptions {
   return { timeoutMs: GIT_NETWORK_TIMEOUT_MS };
 }
 
+/**
+ * Fetch the remotes as the **last step of a mutation**, so the re-read the dispatcher
+ * publishes the moment the handler returns is a read of the repository as the remote has it,
+ * not a re-read of the tracking refs the press left behind.
+ *
+ * Three presses need it, and the user asked for them by name: **delete a local branch**,
+ * **delete a remote branch**, **reset a branch**. Each moves a ref outward, and everything the
+ * panel reports about the pair (`ahead`/`behind`, whether the branch survives upstream, which
+ * remote-tracking rows are left) is a fact about the remote-tracking refs. Without the fetch
+ * the panel redraws from the local cache a beat later and answers with the numbers the press
+ * was meant to change — the report that the tree "didn't update" after a delete.
+ *
+ * **Best effort, always.** The mutation already happened, so a remote that wants a credential,
+ * an offline machine, or a checkout with no remote is never reported as a failed delete: the
+ * panel's own "read again" press and the file watcher stay the way to see the remote's news.
+ *
+ * `skipFetch` is the batch's opt-out (a boolean, never a value that reaches git): the branches
+ * tree's bulk delete runs one command per ref, and one fetch per ref is ten round trips for a
+ * batch of ten. The batch runs a single fetch after its last ref, before its single re-read.
+ */
+async function fetchRemotesAfterMutation(
+  params: Record<string, unknown>,
+  context: CommandContext,
+): Promise<void> {
+  if (params.skipFetch === true) return;
+  await context.git.fetchRemotes().catch(() => undefined);
+}
+
 // ─── Commands ────────────────────────────────────────────────────────
 
 const COMMANDS: Record<string, CommandHandler> = {
@@ -571,6 +599,10 @@ const COMMANDS: Record<string, CommandHandler> = {
     });
     const remote = optionalString(params, "remote");
     if (remote) await context.git.deleteRemoteBranch(`${remote}/${name}`);
+    // The row's own news is the branch's, and it is already true; the fetch is what makes the
+    // re-read that follows say the **rest** of it — the remote-tracking ref under the branch,
+    // the ahead/behind of every row that shared the remote.
+    await fetchRemotesAfterMutation(params, context);
     return null;
   },
   async deleteRemoteBranch(params, context) {
@@ -588,6 +620,10 @@ const COMMANDS: Record<string, CommandHandler> = {
     assertRefName(remote, "remote");
     const branch = refName(params, "branch");
     await context.git.deleteRemoteBranch(`${remote}/${branch}`);
+    // `git push --delete` moves the remote, and the tracking ref under it goes with the press's
+    // own `update-ref -d`; the fetch is the half that brings the **other** rows in that remote
+    // up to date, and prunes the tracking refs the remote deleted while the app was quiet.
+    await fetchRemotesAfterMutation(params, context);
     return null;
   },
   async renameBranch(params, context) {
@@ -775,6 +811,10 @@ const COMMANDS: Record<string, CommandHandler> = {
   async resetToCommit(params, context) {
     const mode = params.mode === "soft" || params.mode === "hard" ? params.mode : "mixed";
     await context.git.resetToCommit(commitHash(params), mode);
+    // A reset moves the branch off the checkpoint the remote has, and the panel's ahead/behind
+    // for that row is a comparison against the tracking ref: fetch, so the re-read that follows
+    // says where the branch now stands against the remote rather than against its last cache.
+    await fetchRemotesAfterMutation(params, context);
     return null;
   },
   async revertCommit(params, context) {

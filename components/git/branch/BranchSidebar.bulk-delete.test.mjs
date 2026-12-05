@@ -284,7 +284,8 @@ test("local branches, remote branches and tags are **one** batch", async () => {
   const labels = await read("lib/git/operation-labels.ts");
   assert.match(labels, /deleteRemoteBranch: \{\s*key: "git\.op\.deleteRemoteBranch",/, "it names itself for the status row");
   const api = await read("components/git/git-api.ts");
-  assert.match(api, /const NETWORK_GIT_MUTATIONS = new Set\(\["deleteRemoteBranch"\]\);/, "a push gets the fetch's patience, not a 20s local-ref deadline");
+  assert.match(api, /const NETWORK_GIT_MUTATIONS = new Set\(\["deleteRemoteBranch", "deleteBranch", "resetToCommit"\]\);/,
+    "a push, and the two deletes and the reset that end by fetching the remotes, get the fetch's patience, not a 20s local-ref deadline");
 
   // The row menu's own Delete is fixed by the same command: asked of an `origin/topic` row it
   // used to run `git branch -d topic` and destroy a local branch the reader was not looking at.
@@ -521,4 +522,48 @@ test("the box is a target on a finger, like the row's other presses", () => {
     "20px on a phone, in the list's rows and on the strip's switch, so a tap beside the box does not move the row's selection by accident");
   assert.match(ruleBody(".git-checkbox:disabled"), /cursor: default;/, "a box that answers nothing says so");
   assert.match(gitUi, /disabled\?: boolean;/, "the box takes the state (the checkbox had no disabled face before)");
+});
+
+test("a delete and a reset fetch the remotes, then read the repository again", async () => {
+  // Asked for (2026-12): deleting a local branch, deleting a remote branch, and resetting a
+  // branch all move refs the panel reports from the **remote-tracking** ones — ahead/behind, and
+  // whether the branch survives upstream at all. The re-read every mutation already gets reads
+  // what git knows **locally**, so the tree redrew with the numbers the press was meant to
+  // change. The fetch is therefore the mutation's own last step, ahead of the re-read.
+  const commands = await read("lib/git/commands.ts");
+  const service = await read("lib/git/git-service.ts");
+  const api = await read("components/git/git-api.ts");
+
+  assert.match(service,
+    /async fetchRemotes\(\): Promise<void> \{\n\s*await this\.execGit\(\["fetch", "--all", "--prune"\], MAX_BUFFER, NETWORK_OPTIONS\);/,
+    "the fetch is every remote, and --prune drops the tracking refs the remote no longer has");
+
+  // The three handlers: the fetch is the last statement before the answer, so the scope event
+  // the dispatcher publishes (and the panel's refreshGitState + refreshAll) is a read of the
+  // repository as the remote has it.
+  for (const command of ["deleteBranch", "deleteRemoteBranch", "resetToCommit"]) {
+    const handler = slice(commands, `async ${command}(params, context) {`, "return null;\n  },", `the ${command} handler`);
+    assert.match(handler, /await fetchRemotesAfterMutation\(params, context\);\n\s*return null;/,
+      `${command} fetches the remotes, then the re-read runs`);
+  }
+
+  const helper = slice(commands, "async function fetchRemotesAfterMutation(", "}\n", "the fetch helper");
+  assert.match(helper, /if \(params\.skipFetch === true\) return;/,
+    "the batch opts out per ref: ten refs are not ten round trips to the remote");
+  assert.match(helper, /\.catch\(\(\) => undefined\)/,
+    "and a remote that wants a credential never turns a finished delete into a failure");
+
+  // The batch: no fetch per ref, and one fetch of its own ahead of its single re-read.
+  const loop = slice(bulkRun, "for (let index = 0;", 'await gitCommand(at, "fetchAll"', "the loop");
+  assert.match(loop, /skipFetch: true,/, "no fetch per branch");
+  assert.doesNotMatch(loop, /"fetchAll"/, "and the fetch is not inside the loop");
+  assert.match(bulkRun,
+    /await gitCommand\(at, "fetchAll", \{\}, undefined, \{ timeoutMs: GIT_FETCH_DEADLINE_MS \}\)\.catch\(\(\) => null\);\n\s*await gitCommand\(at, "refreshGitState"\)\.catch\(\(\) => null\);\n\s*refreshAll\(\);/,
+    "fetch the remotes, then read the repository again — once, for the whole batch");
+  assert.match(sidebar, /GIT_FETCH_DEADLINE_MS,/, "the batch's fetch gets the fetch's own deadline");
+
+  // The single presses' deadline: they end on a round trip now, so the 20s a local ref write
+  // gets is shorter than a fetch, and the row would report a delete the browser gave up on.
+  assert.match(api, /const NETWORK_GIT_MUTATIONS = new Set\(\["deleteRemoteBranch", "deleteBranch", "resetToCommit"\]\);/,
+    "the three get the fetch's patience");
 });

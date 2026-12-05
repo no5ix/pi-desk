@@ -1746,6 +1746,24 @@ export class GitService {
     this.invalidateCache();
   }
 
+  /**
+   * Fetch **every** configured remote, and drop the tracking refs the remote no longer has.
+   *
+   * This is the fetch the panel's "read again" press runs first, and the last step of the
+   * presses that move a ref **outward** (delete a local branch, delete a remote branch, reset
+   * a branch): all three change facts the view can only report from the remote-tracking refs
+   * — ahead/behind, and whether the branch is gone upstream at all — so re-reading what git
+   * knows **locally** after them just repeats the stale answer the press was meant to fix.
+   *
+   * `--prune` is the half that keeps the branch tree honest: a branch deleted on the remote
+   * leaves its tracking ref behind without it, and its row stays in the list for good.
+   * A checkout with no remote is not an error: `git fetch --all` fetches nothing and succeeds.
+   */
+  async fetchRemotes(): Promise<void> {
+    await this.execGit(["fetch", "--all", "--prune"], MAX_BUFFER, NETWORK_OPTIONS);
+    this.invalidateCache();
+  }
+
   async cherryPick(hash: string): Promise<void> {
     await this.execGit(["cherry-pick", hash]);
     this.invalidateCache();
