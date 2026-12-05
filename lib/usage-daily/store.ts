@@ -71,6 +71,8 @@ interface StoreState {
   sweptFrom: number;
   sweptTo: number;
   dirty: boolean;
+  /** True when the derived totals were taken back (memory pressure) and must be rebuilt from the sources. */
+  totalsDirty: boolean;
   sweep: Promise<void> | null;
   /** Transcripts skipped for want of a candidate test, last sweep. */
   lastSkipped: number;
@@ -118,6 +120,7 @@ function emptyState(): StoreState {
     sweptFrom: 0,
     sweptTo: 0,
     dirty: false,
+    totalsDirty: false,
     sweep: null,
     lastSkipped: 0,
     lastScanned: 0,
@@ -197,6 +200,7 @@ function loadStore(state: StoreState, storePath: string): void {
   if (!isRecord(parsed) || parsed.version !== VERSION || !isRecord(parsed.sources)) {
     // A store this version cannot read is thrown away and rebuilt from source.
     state.sweptAt = 0;
+    state.totalsDirty = true;
     return;
   }
   for (const [path, value] of Object.entries(parsed.sources)) {
@@ -356,6 +360,20 @@ async function sweep(state: StoreState, storePath: string, sessionsDir: string, 
 }
 
 /**
+ * Rebuild the derived totals from the sources the pruner kept. The totals are
+ * a sum of the sources, never independent data, so rebuilding is exact and
+ * bounded by what is already in memory. Called at every read: without it the
+ * memory valve's drop would leave the chart answering "no tokens used" for a
+ * period the transcripts plainly filled.
+ */
+function rebuildTotalsFromSources(state: StoreState): void {
+  if (!state.totalsDirty) return;
+  state.totalsDirty = false;
+  state.totals.clear();
+  for (const record of state.sources.values()) addToTotals(state, record.days, 1);
+}
+
+/**
  * Bring the aggregation up to date for [from, to) when it is stale.
  *
  * A sweep younger than `SWEEP_TTL_MS` that already covered the period is
@@ -372,6 +390,7 @@ export async function refreshDailyUsage(
   const now = options.now?.() ?? Date.now();
   const state = getState(storePath);
   loadStore(state, storePath);
+  rebuildTotalsFromSources(state);
   if (state.sweep) return state.sweep;
   const covered = state.sweptAt > 0 && now - state.sweptAt < SWEEP_TTL_MS && state.sweptFrom <= from && state.sweptTo >= to;
   if (covered && !options.force) return;
@@ -387,6 +406,7 @@ export function readDailyUsage(from: number, to: number, options: UsageStoreOpti
   const storePath = resolveStorePath(options);
   const state = getState(storePath);
   loadStore(state, storePath);
+  rebuildTotalsFromSources(state);
   const days = daysInRange(from, to).map((day) => {
     const tokens = state.totals.get(day.key);
     return { key: day.key, at: day.at, input: tokens?.input ?? 0, output: tokens?.output ?? 0 };
@@ -432,6 +452,7 @@ export async function rebuildDailyUsage(from: number, to: number, options: Usage
   state.sweptFrom = 0;
   state.sweptTo = 0;
   state.dirty = true;
+  state.totalsDirty = false;
   // Set by hand: a rebuild ignores the file it is replacing and reads the
   // transcripts, which are the source of truth. The whole range is swept, so the
   // store comes back complete for every period, not only the asked one.
@@ -465,7 +486,12 @@ export function dailyUsageStoreBytes(options: UsageStoreOptions = {}): number {
 
 /**
  * Give bytes back by dropping the derived totals map, oldest day first. The
- * next read rebuilds it from the sources, which are kept.
+ * next read rebuilds it from the sources, which are kept — and it does:
+ * `totalsDirty` is what makes that promise true. Dropping the totals without
+ * marking them rebuildable is how the chart came to answer "no tokens used in
+ * this period" for a period the transcripts plainly filled, for as long as the
+ * process lived: the sweep skips a transcript whose bytes did not move, so
+ * nothing would ever have added the dropped days back.
  */
 export function shrinkDailyUsageStore(targetBytes: number, options: UsageStoreOptions = {}): number {
   const state = getState(resolveStorePath(options));
@@ -476,6 +502,7 @@ export function shrinkDailyUsageStore(targetBytes: number, options: UsageStoreOp
     if (oldest === undefined) break;
     state.totals.delete(oldest);
     total -= 48;
+    state.totalsDirty = true;
   }
   return Math.max(0, before - total);
 }
