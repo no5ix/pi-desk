@@ -70,13 +70,37 @@ await build({
   assetNames: "assets/[name]-[hash]",
 });
 
+// The app asks for its worker with `new URL("./editor-worker.js", import.meta.url)`,
+// and webpack/Turbopack emit that as a *bundled* worker. esbuild copies the named
+// file verbatim, and its bare `monaco-editor/esm/...` import resolves in nobody's
+// browser — so the harness bundles the same entry and answers the app's own
+// request with it. The file panel's Diff tab computes its diff in that worker:
+// without it the computation never answers here, and the compare checks below see
+// a widget with lines and no change. The fixture never defines Monaco's worker
+// environment itself — the app installs it, and that is the rule under test.
+await build({
+  bundle: true,
+  platform: "browser",
+  format: "esm",
+  define: { "process.env.NODE_ENV": '"production"' },
+  logLevel: "warning",
+  entryPoints: ["components/editor-worker.js"],
+  outfile: `${out}/editor-worker-bundle.js`,
+});
+
 const css = (await Promise.all(
   ["app/globals.css", "app/settings.css", "app/native-theme.css"].map((path) => readFile(path, "utf8")),
 )).map((text) => text.replace(/^@import[^;]*;/gm, "")).join("\n");
+const workerBundle = await readFile(`${out}/editor-worker-bundle.js`, "utf8");
 
 const MIME = { ".js": "text/javascript", ".css": "text/css", ".ttf": "font/ttf", ".woff2": "font/woff2", ".svg": "image/svg+xml" };
 const server = createServer(async (req, res) => {
   const wanted = req.url?.split("?")[0] ?? "";
+  if (wanted === "/editor-worker.js" || /^\/assets\/editor-worker-/.test(wanted)) {
+    res.setHeader("Content-Type", "text/javascript");
+    res.end(workerBundle);
+    return;
+  }
   if (wanted.startsWith("/styles.css")) {
     res.setHeader("Content-Type", "text/css");
     res.end(css);

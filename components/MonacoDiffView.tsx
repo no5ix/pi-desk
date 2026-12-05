@@ -16,6 +16,7 @@ import { languageForPath } from "@/lib/editor/language";
 import { useEffectiveDiffViewMode } from "@/hooks/useDiffViewMode";
 import { editorOptionsOf, readEditorSettings } from "@/lib/editor/settings/apply";
 import { installCancellationGate } from "@/lib/cancellation-gate";
+import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
 /**
  * The file panel's Diff view, painted by Monaco's own diff editor.
  *
@@ -48,14 +49,22 @@ let monacoPromise: Promise<MonacoModule> | null = null;
 let themesConfigured = false;
 
 /**
- * This loader deliberately does **not** define `MonacoEnvironment`. The
- * text-diff algorithm runs wherever Monaco's default worker factory puts it
- * (the editor worker when the page has one, the main thread when it does not),
- * and a stub worker handed to `editorWorkerService` is worse than no worker at
- * all — measured: a silent worker for that label makes the diff computation
- * never answer, and the pane renders both sides with no changes painted. When
- * the `Edit` panel has loaded Monaco on this page, its environment (and its
- * real editor worker) is already in place and the diff rides it.
+ * This loader asks for the page's Monaco worker environment
+ * (`components/monaco-worker-environment.ts`) before importing the core, and it
+ * must. The text-diff algorithm runs in `editorWorkerService`, and Monaco's
+ * fallback when nothing defines that environment is to run the service **on the
+ * main thread**. Measured on `app/native-theme.css` (795 KB, 24,050 lines) with
+ * 8,017 lines changed: the diff editor's first paint is 47ms with the worker and
+ * 362ms without it, with a 368ms long task on the main thread. A Diff tab opened
+ * before any `Edit` tab has loaded is exactly the case where no other loader has
+ * defined the global, so the diff loader defines it — and the panel's Diff view
+ * is the surface that diffs whole files at once.
+ *
+ * What it must not do is hand a silent worker to `editorWorkerService` —
+ * measured: a stub for that label makes the diff computation never answer, and
+ * the pane renders both sides with no changes painted. The shared environment
+ * gives the stub only to the *language* labels, and the real worker to the
+ * editor.
  */
 
 /** Load Monaco for the diff editor: the core, the contributions, the file's tokenizer. */
@@ -64,6 +73,7 @@ function loadMonacoForDiff(language: string): Promise<MonacoModule> {
     return monacoPromise.then((monaco) => loadLanguageTokenizer(language).then(() => monaco));
   }
   const request: Promise<MonacoModule> = (async () => {
+    ensureMonacoWorkerEnvironment();
     const monaco = await import("monaco-editor/esm/vs/editor/editor.api");
     // `editor.all` carries the diff editor's own contribution, so the widget is
     // registered with the same import the Edit panel already pays for.

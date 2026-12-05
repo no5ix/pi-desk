@@ -2317,6 +2317,11 @@ function TextFileViewer({
           code?: CompareFailureCode;
         };
         if (requestId !== gitDiffRequestRef.current) return;
+        // The pair's two sides, when the answer carries them: the Diff mode hands
+        // them to Monaco's diff editor instead of the patch's rows.
+        const sides = typeof next.aContent === "string" && typeof next.bContent === "string"
+          ? { original: next.aContent, modified: next.bContent }
+          : null;
         if (!response.ok) {
           // A refusal is the answer, not a missing diff: the pane names it and the
           // tab stays a comparison.
@@ -2324,15 +2329,11 @@ function TextFileViewer({
           setCompareState({ status: "failed", code: next.code });
           return;
         }
-        setGitDiff(response.ok && typeof next.patch === "string"
+        setGitDiff(response.ok && (typeof next.patch === "string" || sides)
           ? {
               supported: true,
-              patch: next.patch,
-              // The pair's two sides, when the answer carries them: the Diff mode
-              // hands them to Monaco's diff editor instead of the patch's rows.
-              ...(typeof next.aContent === "string" && typeof next.bContent === "string"
-                ? { original: next.aContent, modified: next.bContent }
-                : {}),
+              ...(typeof next.patch === "string" ? { patch: next.patch } : {}),
+              ...(sides ?? {}),
             }
           : null);
         setCompareState(typeof next.patch === "string"
@@ -2364,7 +2365,16 @@ function TextFileViewer({
       const response = await fetch(`/api/git/diff?${params.toString()}`);
       const next = await response.json() as GitFileDiffResponse & { error?: string; reason?: string };
       if (requestId !== gitDiffRequestRef.current) return;
-      setGitDiff(response.ok && next.supported && typeof next.patch === "string" ? next : null);
+      // An answer is a diff when it carries something to render: a patch, or the
+      // two sides Monaco diffs itself. A file past the patch's size cap answers
+      // with the pair and no patch at all, so a rule that asks only for a patch
+      // throws that answer away — the tab then reads as "no changes" on a file
+      // the repository says is modified.
+      const usable = response.ok
+        && next.supported
+        && (typeof next.patch === "string"
+          || (typeof next.original === "string" && typeof next.modified === "string"));
+      setGitDiff(usable ? next : null);
       setGitDiffDenial(!response.ok && next.reason ? next.reason : null);
     } catch {
       if (requestId === gitDiffRequestRef.current) {

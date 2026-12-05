@@ -23,19 +23,50 @@ remembers its own layout is the disagreement this rule prevents.
   patch used to be thousands of rows the Source-tab technology painted, and the
   tab never finished loading. The server answers carry both sides for it —
   `original` / `modified` on `GET /api/git/diff` (the index's blob, or the
-  commit's parent; `""` for a file with no earlier side), `aContent` /
-  `bContent` on `GET /api/files/compare` — and Monaco computes the changes and
-  virtualizes the result. `FileViewer` picks the renderer by what the answer
-  carries (`diffHasSides`); the patch stays in the answer for the fallback and
-  for the surfaces that read it. Both renderers read the one layout setting, so
-  the switch repaints either.
+  commit's parent; `""` for a file with no earlier side; a file past the patch's
+  size cap answers with the pair and **no patch**), `aContent` / `bContent` on
+  `GET /api/files/compare` — and Monaco computes the changes and virtualizes the
+  result. `FileViewer` picks the renderer by what the answer carries
+  (`diffHasSides`), and an answer is accepted when it carries **a patch or the
+  two sides** — a rule that asks only for a patch throws the large file's answer
+  away, and the tab then reads as "no changes" on a file the repository says is
+  modified (`components/FileViewer.diff-sides.test.mjs`). The patch stays in the
+  answer for the fallback and for the surfaces that read it. Both renderers read
+  the one layout setting, so the switch repaints either.
+- **Monaco's worker ask is answered by one module, and every loader asks it**
+  (`components/monaco-worker-environment.ts`). Monaco's fallback for a page with
+  no `MonacoEnvironment` is to run `editorWorkerService` **on the main thread**,
+  and for the diff editor that service is the diff algorithm: a 24,000-line diff
+  there freezes the tab (measured on `app/native-theme.css`, 795 KB — the report
+  that the Diff tab of a large file "is very laggy"). A Diff tab opened before
+  any `Edit` tab is exactly the case where no other loader has installed the
+  global, so `MonacoDiffView` installs it too. The stub worker goes to the
+  *language* labels only: a silent worker for `editorWorkerService` makes the
+  diff computation never answer, and the pane paints both sides with no changes.
+  The asset rule that `new URL("./editor-worker.js", import.meta.url)` names a
+  file beside the module that asks is load-bearing (`.js`, not `.ts`) — that
+  lives in `components/editor-worker.js` and the shared module, never in a
+  component.
 - **Settings › General owns the layout's control** (its row writes
   `writeDiffViewMode()`). A diff pane carries no Split/Unified switch: a row of one file's
   header repainting every diff in the app read as a per-tab control, which is the
   disagreement the store above exists to prevent.
 - The split layout's CSS is `.diff-split-*` in `app/native-theme.css`.
 
-Tests: `lib/diff-view-mode.test.mjs`, `components/patch-layout.test.mjs`.
+Tests: `lib/diff-view-mode.test.mjs`, `components/patch-layout.test.mjs`,
+`components/FileViewer.diff-sides.test.mjs` (the answer is accepted for a patch **or**
+the two sides; one module answers Monaco's worker ask, and both Monaco loaders ask
+it), `e2e/file-diff-large.mjs` with `e2e/file-diff-large.fixture.jsx` (the real
+`FileViewer` over the app's own 795 KB stylesheet: the Monaco widget, its first
+line and its change marks inside a budget, the Source column absent, the painted
+rows bounded by virtualization).
+
+Files: `lib/diff-view-mode.ts`, `hooks/useDiffViewMode.ts`, `components/DiffView.tsx`,
+`components/MonacoDiffView.tsx`, `components/monaco-worker-environment.ts`,
+`components/editor-worker.js`, `components/FileViewer.tsx`, `lib/patch.ts`,
+`lib/git-changes.ts`, `lib/git-types.ts`, `app/api/git/diff/route.ts`,
+`lib/file-compare.ts`, `app/api/files/compare/route.ts`,
+`app/native-theme.css` (`.file-diff-monaco*`).
 
 ## 2. Select for Compare, Compare With
 

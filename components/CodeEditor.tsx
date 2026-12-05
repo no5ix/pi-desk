@@ -30,6 +30,7 @@ import {
 } from "@/lib/editor/document-settings";
 import { recallEditorViewState, saveEditorViewState } from "@/lib/editor/view-state";
 import { installCancellationGate } from "@/lib/cancellation-gate";
+import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
 import { documentValueNeedsApply, documentValueSyncOf } from "@/lib/editor/document-sync";
 import { perf } from "@/lib/perf-marks";
 import { classifyEditorStartFailure, installStaleEditorGate, reloadForStaleEditorModules, STALE_EDITOR_ERROR_EVENT, type EditorStartFailure, type StaleEditorGateDetail } from "@/lib/editor/start-failure";
@@ -143,29 +144,16 @@ let monacoLoadedOnce = false;
 /**
  * Load Monaco and set it up once per page.
  *
- * Workers: `new Worker(new URL("./relative.js", import.meta.url))` is the form
- * both bundlers here emit a worker asset for — Turbopack (`next dev`) and
- * webpack (`next build --webpack`). A worker that fails to construct is not
- * fatal — Monaco falls back to running the language service on the main
- * thread — so the editor keeps working in a build where the worker chunks are
- * unavailable, at the cost of a busier main thread.
+ * Workers: `components/monaco-worker-environment.ts` is the one place that
+ * answers Monaco's worker ask, and this loader asks for it before importing the
+ * core. A worker that fails to construct is not fatal — Monaco falls back to
+ * running the service on the main thread — so the editor keeps working in a
+ * build where the worker chunks are unavailable, at the cost of a busier main
+ * thread. The environment is shared with the panel's Diff view
+ * (`MonacoDiffView.tsx`) because the loader that defines the page global is the
+ * one that decides where the text services run — and for the diff editor that
+ * service is the diff algorithm.
  */
-/**
- * A worker that answers nothing. Monaco requires a Worker object; a language
- * feature that talks to it will simply never get an answer, which is the
- * intended state here: no language server, no semantic features. Throwing from
- * `getWorker` is what breaks the editor — Monaco's worker manager lets the error
- * out of the completion path, and the completion list never opens.
- */
-let silentWorkerUrl: string | null = null;
-function silentWorker(): Worker {
-  if (silentWorkerUrl === null) {
-    const source = "self.onmessage = () => {};";
-    silentWorkerUrl = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
-  }
-  return new Worker(silentWorkerUrl);
-}
-
 /**
  * The basic-language tokenizers, one module per language.
  *
@@ -415,35 +403,11 @@ function loadMonaco(language: string): Promise<MonacoModule> {
     return monacoPromise.then((monaco) => loadLanguageTokenizer(language).then(() => monaco));
   }
   const request: Promise<MonacoModule> = (async () => {
-    const globalScope = globalThis as typeof globalThis & { MonacoEnvironment?: unknown };
-    if (!globalScope.MonacoEnvironment) {
-      globalScope.MonacoEnvironment = {
-        getWorker(_workerId: string, label: string) {
-          // Only the editor worker is asked for: text operations (folding, the
-          // word inspector, multi-cursor) run there. The language workers are
-          // not — the plan is no language server, and the completion the panel
-          // offers is the document's words — so those labels get the stub.
-          // The specifier is relative on purpose, and names the file exactly:
-          // `new URL` with a *module* specifier is not something Turbopack or
-          // webpack turns into an asset, and a `.ts` sibling is not what a
-          // `.js` request resolves to (the asset is emitted as JavaScript, so
-          // the request never reaches the TypeScript loader). The file beside
-          // this one is `./editor-worker.js` — a `.js` source the worker graph
-          // can resolve. Anything unresolved here is a build warning and an
-          // editor on the main thread.
-          if (label !== "editorWorkerService") return silentWorker();
-          try {
-            return new Worker(
-              new URL("./editor-worker.js", import.meta.url),
-              { type: "module" },
-            );
-          } catch {
-            // A build that cannot emit the chunk must not take the editor down.
-            return silentWorker();
-          }
-        },
-      };
-    }
+    // Monaco's worker environment is the shared one (`monaco-worker-environment.ts`),
+    // the same ask the panel's Diff view makes. Whoever loads Monaco first owns the
+    // page global, and the text services — folding, the word inspector, the diff
+    // algorithm — run in the worker the installed answer hands Monaco.
+    ensureMonacoWorkerEnvironment();
     const monaco = await import("monaco-editor/esm/vs/editor/editor.api");
     // The editor's contributions and this file's tokenizer are independent
     // modules: the tokenizer is a `editor.api` consumer and `editor.all` registers
