@@ -20364,6 +20364,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   text-align: center;
 }
 
+/* The sentinel the log's keep-scrolling-down watch observes: no box of its own,
+   it only needs to exist where the last row ends so the observer can see the
+   reader reach the bottom. */
+.git-log-scroll-sentinel {
+  height: 1px;
+}
+
 /* A commit reads in two columns: what it says, and beside it the files it
    touched, with a divider between. Each column scrolls in its own box —
    `min-height: 0` on the grid and `overflow-y: auto` on the message — because a
