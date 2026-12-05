@@ -14816,7 +14816,10 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 }
 .terminal-panel-path { flex: 1; }
 .terminal-panel-header button {
-  border-color: var(--border);
+  /* The header's chips are borderless presses, like every other icon chip in the panel
+     (`.file-workbench-icon-button` wears `border: 0`): upstream's 1px plate read as a
+     bordered button sitting in a row of bare glyphs. */
+  border: 0;
   color: var(--text-muted);
   /* Fits the row: upstream's 27px button is 3px taller than the 24px a header takes. */
   width: var(--panel-header-control-h);
@@ -17102,8 +17105,13 @@ html.dark {
   box-shadow: var(--shadow-composer) !important;
 }
 
-/* The right panel's topbar (its tab strip): the same lift as the conversation's header. */
+/* The right panel's topbar (its tab strip): the same lift as the conversation's header.
+   The strip also carries the topbar's stacking weight (`--z-chrome`, as `.app-topbar`
+   does) so the shadow paints **over** the rows below it: the file list's toolbar is
+   `position: relative`, and the strip at `z-index: auto` fell behind every later plate,
+   leaving the file header and the file list header bare instead of under the lift. */
 .right-panel-tab-strip {
+  z-index: var(--z-chrome);
   box-shadow: var(--shadow-composer) !important;
 }
 
