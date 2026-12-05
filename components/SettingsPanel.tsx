@@ -40,7 +40,6 @@ import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigD
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { ArtifactsSettingRow, AutoTitleSettingRow } from "./ArtifactsSettingRow";
 import { RemoteAccessSection } from "./RemoteAccessSection";
-import { MarkdownEditingSection } from "./MarkdownEditingSection";
 import { EditorSettings } from "./EditorSettings";
 import { NtfyNotificationSection } from "./NtfyNotificationSection";
 import { SafariNotificationSection } from "./SafariNotificationSection";
@@ -363,8 +362,6 @@ function GeneralSettings({
           <DesktopAppSection />
 
           <ChatsSettingsSection />
-
-          <MarkdownEditingSection />
         </div>
       </div>
 

@@ -11,7 +11,7 @@ import { AppSelect } from "./AppSelect";
 import { ConfigSwitch } from "./SettingsUi";
 
 /**
- * Settings › General › Markdown.
+ * Settings › Editor › Markdown.
  *
  * Every switch here is a keybinding: the editor registers its Markdown commands
  * per switch, so turning one off takes the key back to the editor. That is why a

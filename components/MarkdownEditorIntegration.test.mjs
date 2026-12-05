@@ -35,7 +35,7 @@ const viewer = read("FileViewer.tsx");
 const menu = read("MarkdownMenuButton.tsx");
 const shell = read("AppShell.tsx");
 const settingsSection = read("MarkdownEditingSection.tsx");
-const settingsPanel = read("SettingsPanel.tsx");
+const editorSettingsPage = read("EditorSettings.tsx");
 const prefs = readFileSync(new URL("../lib/app-prefs.ts", import.meta.url), "utf8");
 const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
 
@@ -179,7 +179,7 @@ test("a phone's Enter is a switch of its own, and a desktop never sees it", () =
   assert.match(configSource, /phoneListContinuation: false,/, "off by default: a phone's Enter writes no item the thumb did not ask for");
   assert.match(configSource, /export function enterMode\(/, "one function answers what Enter does, on this device, with these switches");
   assert.ok(configSource.includes('window.matchMedia("(pointer: coarse)")'), "a phone is the app's own test for a touch pointer");
-  assert.match(settingsSection, /update\(\{ phoneListContinuation: enabled \}\)/, "the switch lives in Settings › General › Markdown");
+  assert.match(settingsSection, /update\(\{ phoneListContinuation: enabled \}\)/, "the switch lives in Settings › Editor › Markdown");
   assert.match(settingsSection, /t\("settings\.markdownPhoneListContinuation"\)/, "with words of its own, in every locale");
   assert.match(commandSource, /enterMode\(settings, isPhone\) === "insertLine"/, "the wiring routes the one key, in one place");
   assert.match(menu, /"pi\.markdown\.list\.insertLine"/, "the menu carries the row, so the behaviour is reachable by key");
@@ -187,7 +187,7 @@ test("a phone's Enter is a switch of its own, and a desktop never sees it", () =
 });
 
 test("the switches live in Settings, and the editor hears about them", () => {
-  assert.match(settingsPanel, /<MarkdownEditingSection \/>/);
+  assert.match(editorSettingsPage, /<MarkdownEditingSection \/>/, "the section is a page of Settings › Editor, below Settings JSON");
   assert.match(settingsSection, /saveMarkdownSettings\(patch\)/);
   assert.match(settingsSection, /AppSelect/);
   assert.match(settingsSection, /ConfigSwitch/);

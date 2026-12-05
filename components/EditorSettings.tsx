@@ -25,6 +25,7 @@ import {
 } from "./SettingsUi";
 import { EditorKeybindings } from "./EditorKeybindings";
 import { EditorSettingsJson } from "./EditorSettingsJson";
+import { MarkdownEditingSection } from "./MarkdownEditingSection";
 import {
   EDITOR_ROW_SECTIONS,
   EDITOR_SETTINGS,
@@ -55,8 +56,8 @@ import {
   type EditorSettingsFile,
 } from "@/lib/editor/settings/store";
 
-/** Every page of Settings › Editor: the option sections, and the two pages of their own. */
-type EditorPage = (typeof EDITOR_ROW_SECTIONS)[number] | "keybindings" | "json";
+/** Every page of Settings › Editor: the option sections, and the pages of their own. */
+type EditorPage = (typeof EDITOR_ROW_SECTIONS)[number] | "keybindings" | "json" | "markdown";
 
 /** The quiet period the auto-save machine runs on, said in the row's own words. */
 const AUTO_SAVE_SECONDS = AUTO_SAVE_DEBOUNCE_MS / 1000;
@@ -299,7 +300,6 @@ export function EditorSettings({
                 }}
               />
             ))}
-            <ConfigSidebarGroupLabel>{t("editor.group.keyboard")}</ConfigSidebarGroupLabel>
             <EditorPageRow
               active={page === "keybindings"}
               label={t("editor.page.keybindings")}
@@ -309,12 +309,20 @@ export function EditorSettings({
                 setNotice(null);
               }}
             />
-            <ConfigSidebarGroupLabel>{t("editor.group.file")}</ConfigSidebarGroupLabel>
             <EditorPageRow
               active={page === "json"}
               label={t("editor.page.json")}
               onClick={() => {
                 setPage("json");
+                setQuery("");
+                setNotice(null);
+              }}
+            />
+            <EditorPageRow
+              active={page === "markdown"}
+              label={t("settings.markdown")}
+              onClick={() => {
+                setPage("markdown");
                 setQuery("");
                 setNotice(null);
               }}
@@ -327,6 +335,8 @@ export function EditorSettings({
             <EditorKeybindings onOpenJson={() => setPage("json")} />
           ) : page === "json" ? (
             <EditorSettingsJson file={file} onApplied={(next) => setFile(next)} />
+          ) : page === "markdown" ? (
+            <MarkdownEditingSection />
           ) : (
             <>
               <ConfigDetailHeader>

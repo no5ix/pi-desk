@@ -52,7 +52,7 @@ test("the keyboard and the JSON are pages inside it, not sections of their own",
   assert.ok(!/\{ id: "keyboard"|\{ id: "keybindings"/.test(panel), "the sidebar does not list the shortcuts");
 
   const page = read("components/EditorSettings.tsx");
-  for (const marker of ['"keybindings"', '"json"', "EditorKeybindings", "EditorSettingsJson", "editor.group.keyboard", "editor.group.file"]) {
+  for (const marker of ['"keybindings"', '"json"', '"markdown"', "EditorKeybindings", "EditorSettingsJson", "MarkdownEditingSection"]) {
     assert.ok(page.includes(marker), `the page hosts ${marker}`);
   }
 
