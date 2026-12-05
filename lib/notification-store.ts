@@ -30,7 +30,10 @@ export interface AppNotice extends AppNoticeInput {
 
 const MAX_NOTICES = 4;
 const NOTICE_VISIBLE_MS = 7000;
-const NOTICE_EXIT_ANIMATION_MS = 180;
+/** The exit animation's length in app/native-theme.css (`.app-notice-item.is-exiting`,
+ *  the `app-notice-out` keyframes): a row is dropped only once it has finished
+ *  playing, so this number and that animation's duration are one decision. */
+const NOTICE_EXIT_ANIMATION_MS = 300;
 const EMPTY_SERVER_NOTICES: readonly AppNotice[] = [];
 const listeners = new Set<() => void>();
 let notices: readonly AppNotice[] = [];

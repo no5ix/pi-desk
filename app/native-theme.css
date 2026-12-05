@@ -10430,9 +10430,12 @@ body .monaco-editor .bracket-match {
   margin-bottom: var(--choice-inset);
   overflow: hidden;
   padding: var(--choice-inset);
-  border: 1px solid var(--separator);
   border-radius: var(--radius-lg);
   pointer-events: auto;
+  /* Borderless by request — the elevated surface and the shadow carry the edge.
+     The entrance is the native toast's rise, from below: a notice measured while
+     it enters never sits above its resting spot. */
+  animation: native-toast-in var(--dur-base) var(--ease-native) backwards;
 }
 
 .app-notice-item.is-error { --notice-color: var(--danger); }
@@ -10450,7 +10453,23 @@ body .monaco-editor .bracket-match {
 }
 
 .app-notice-item.is-exiting {
-  animation: notice-shelf-out var(--dur-base) var(--ease-native) forwards;
+  /* The old notice-shelf-out pinned the row to 46px, which snapped a multi-line
+     refusal to a stub before it faded. This exit is height-free — a fade, a short
+     rise, a slight shrink — and slower than the app's base motion, because a
+     notice is read, not glanced at. NOTICE_EXIT_ANIMATION_MS in
+     lib/notification-store.ts waits on this number before dropping the row. */
+  animation: app-notice-out 300ms var(--ease-native) forwards;
+}
+
+@keyframes app-notice-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
 }
 
 .app-notice-message {
@@ -10466,11 +10485,13 @@ body .monaco-editor .bracket-match {
   white-space: pre-line;
 }
 
+/* The dismiss (×) carries no plate of its own — by request the × is borderless,
+   and its hover wash below is the whole affordance; the action button keeps its
+   bordered plate. */
 .app-notice-action,
 .app-notice-dismiss {
   flex: 0 0 auto;
   min-height: var(--control-h-md);
-  border: 1px solid var(--separator);
   border-radius: var(--radius-md);
   color: var(--text-muted);
   cursor: pointer;
@@ -10480,6 +10501,7 @@ body .monaco-editor .bracket-match {
 
 .app-notice-action {
   padding: 0 10px;
+  border: 1px solid var(--separator);
   color: var(--accent);
   font-size: var(--fs-small);
   font-weight: var(--fw-semibold);
