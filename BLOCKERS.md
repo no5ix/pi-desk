@@ -267,6 +267,10 @@ Needed before claiming the desktop half by experience: run the Tauri app and dri
 menu, the temp-file save, Open File outside a project, and the project row.
 
 ## Web browsers cannot give a path to `Open File` (accepted, not a defect)
+**Superseded.** The web's `Open File` now opens the app's own file window
+(`DirectoryPicker` `mode="file"`, `/api/cwd/browse?files=1`), which reads the server's
+disk and answers with a path; the tab is a normal file tab that reads and auto-saves
+there. The device-sheet flow below no longer answers for the row (see DECISIONS.md).
 
 `<input type=file>` gives a `File`, not a filesystem path, and the File System Access API
 writes only through a handle the user picked. So `Open File` is desktop-only by construction

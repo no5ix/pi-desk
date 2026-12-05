@@ -6,19 +6,24 @@ import {
   createDirectory,
   directoryPermissionMessage,
   type BrowsableDirectory,
+  type BrowsableFile,
   getBrowseStartDirectory,
   getParentDirectory,
   isPermissionError,
   listDirectories,
+  listFiles,
   listWindowsDrives,
   resolveDirectory,
   shouldShowWindowsDrivePicker,
 } from "@/lib/directory-browser";
 
 // GET /api/cwd/browse?path=...：列出文件系统中的可读子目录。
+// `?files=1` additionally lists the directory's files, for the app's own file
+// window (the browser's "Open File…"): folders alone cannot answer that ask.
 export async function GET(request: NextRequest) {
   try {
     const requested = request.nextUrl.searchParams.get("path")?.trim();
+    const wantFiles = request.nextUrl.searchParams.get("files") === "1";
 
     if (shouldShowWindowsDrivePicker(requested)) {
       return NextResponse.json({
@@ -26,6 +31,7 @@ export async function GET(request: NextRequest) {
         parentPath: null,
         drives: await listWindowsDrives(),
         directories: [],
+        ...(wantFiles ? { files: [] as BrowsableFile[] } : {}),
       });
     }
 
@@ -65,10 +71,23 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: String(error) }, { status: 500 });
     }
 
+    let files: BrowsableFile[] = [];
+    if (wantFiles) {
+      try {
+        files = await listFiles(resolved);
+      } catch (error) {
+        if (isPermissionError(error)) {
+          return NextResponse.json({ error: directoryPermissionMessage(resolved) }, { status: 403 });
+        }
+        return NextResponse.json({ error: String(error) }, { status: 500 });
+      }
+    }
+
     return NextResponse.json({
       path: resolved,
       parentPath: getParentDirectory(resolved),
       directories,
+      ...(wantFiles ? { files } : {}),
     });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });

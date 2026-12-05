@@ -9,13 +9,14 @@ import { readFileSync, existsSync } from "node:fs";
 //
 // The desktop asks the OS panel, which answers with a path — a path the user
 // chose with their own hand, which is exactly why it is not an authorization, so
-// it goes through a route that grants it. The browser answers with bytes and a
-// name: a file picked from the device is a document the editor holds, and a save
-// writes it back through the handle the sheet handed over, or through the
-// browser's own save where no handle exists. Folders get the app's own folder
-// window (the one "Add project" uses) and a **tab of its own** at `?cwd=…&files=1`.
-// Both surfaces open a file; the row's title says which sheet is coming, because
-// a browser never reports where a picked file lives.
+// it goes through a route that grants it. The browser opens the app's own file
+// window (the folder window's sibling, `mode="file"`), which reads the server's
+// disk: its answer is a path too, the file's folder is granted through
+// `/api/cwd/validate`, and the tab is a normal file tab that reads and auto-saves
+// at it — no OS sheet pops out from under the page. Folders get the app's own
+// folder window (the one "Add project" uses) and a **tab of its own** at
+// `?cwd=…&files=1`. Both surfaces open a file; the row's title says which window
+// is coming.
 
 const appShell = readFileSync(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const fileViewer = readFileSync(new URL("./FileViewer.tsx", import.meta.url), "utf8");
@@ -41,11 +42,11 @@ test("the strip's menu offers a terminal, a file, a folder and a temp file", () 
   assert.match(items, /id: "open-file",[\s\S]*?id: "open-folder",/,
     "the menu is the panel's, so the conversation's workspace kind never drops its rows");
   // The row works on both surfaces. The desktop's click opens the OS panel and the
-  // answer is a path; the browser's click opens the device's own sheet and the answer is
-  // bytes and a name, which is a document the editor can hold and a save can write back
-  // to. The title on the row says which sheet is coming, because a browser never reports
-  // where a picked file lives. What must not come back is the **disabled** web row: it
-  // sent the reader to another app for a file this one opens, edits and saves.
+  // answer is a path; the browser's click opens the app's own file window, which
+  // reads the server's disk and answers with a path as well, so the tab is a normal
+  // file tab on both. The title on the row says which window is coming. What must
+  // not come back is the **disabled** web row: it sent the reader to another app for
+  // a file this one opens, edits and saves.
   assert.match(items, /id: "open-file",[\s\S]*?disabled: false,[\s\S]*?title: desktopMode\s*\?\s*translate\("tabBar\.openFileTitle"\)\s*:\s*translate\("tabBar\.openFileBrowserTitle"\)/,
     "Open File works on the desktop and in the browser, and the row names the sheet it opens");
   assert.doesNotMatch(items, /disabled: !desktopMode/, "the web's row is not a pointer at another app");
@@ -161,12 +162,18 @@ test("a temp file is created un-named, edited, and written where the OS panel po
 
 test("a picked file is authorized by the desktop route, not by the panel's say-so", () => {
   const open = block("const handleOpenFileFromComputer = useCallback", "const adoptProjectFolder", "the OS open panel");
-  // The web does not decline: it opens the device's own sheet (the File System Access
-  // API where the browser has it, `<input type="file">` where it does not), and a
-  // dismissed sheet is silence — no tab, no notice, no error.
-  assert.match(open, /if \(!desktopMode\) \{[\s\S]*?const picked = await pickBrowserFile\(\);[\s\S]*?if \(!picked\) return;[\s\S]*?await openPickedBrowserFile\(picked\)/,
-    "the web opens a file from the device, and a cancelled sheet says nothing");
-  assert.match(open, /if \(isOpenCancel\(error\)\) return;/, "a sheet the browser reports as cancelled is not an error row");
+  // The web does not decline and it no longer opens the device's own sheet: it opens
+  // the app's own file window (the folder window's sibling, `mode="file"`), which
+  // reads the server's disk — so the answer is a path, and no Finder or Explorer
+  // pops out from under the page. The file's folder is then granted through
+  // `/api/cwd/validate` before the tab names it, exactly like the folder window's
+  // answer; a refusal is reported **in the window**, so the reader picks again.
+  assert.match(open, /if \(!desktopMode\) \{\n\s*setWebFilePickError\(null\);\n\s*setWebFilePick\(true\);\n\s*return;\n\s*\}/,
+    "the web opens the app's own file window, not the OS sheet");
+  assert.doesNotMatch(open, /pickBrowserFile\(/, "the device's own sheet no longer answers for the browser");
+  assert.match(open, /const picked = await chooseProjectDirectory\(directory\);/, "the file's folder is granted before the tab names the file");
+  assert.match(open, /if \(picked\.status !== "picked"\) \{\n\s*setWebFilePickError\(picked\.reason\);\n\s*return;\n\s*\}/, "a refused folder is reported in the window itself");
+  assert.match(open, /setWebFilePick\(false\);\n\s*handleOpenFile\(filePath, getFileName\(filePath\) \|\| filePath\);/, "an accepted file opens a normal path-bearing file tab");
   assert.doesNotMatch(open, /translate\("tabBar\.openFileNeedsDesktop"\)/,
     "the web no longer sends the reader to the desktop app for a file it can open itself");
   assert.match(open, /const picked = await selectFileNative\(\{[\s\S]*?multiple: false,/, "a single file");
@@ -222,6 +229,11 @@ test("a picked folder becomes the project the file list shows, per platform", ()
   assert.match(picker, /busy=\{webFolderPickBusy\}[\s\S]*?error=\{webFolderPickError\}/, "with a busy state and the refusal in the window itself");
   assert.ok(appShell.indexOf("{webFolder && (") > appShell.indexOf("{settingsSection && ("),
     "the folder window mounts after the settings dialog, never between the panel and the rows that close it (the layout tail is pinned)");
+  const filePicker = block("{webFilePick && (", "<UpdateReminder", "the web file window");
+  assert.match(filePicker, /mode="file"/, "the file window is the same window in its file mode");
+  assert.match(filePicker, /onSelectFile=\{\(filePath, directory\) => void handleWebFileSelect\(filePath, directory\)\}/,
+    "the answer carries the file and the folder it lives in, so the folder can be granted first");
+  assert.match(filePicker, /busy=\{webFilePickBusy\}[\s\S]*?error=\{webFilePickError\}/, "with a busy state and the refusal in the window itself");
 });
 
 test("the file list's row asks for a project, and carries the tree's own switch", () => {

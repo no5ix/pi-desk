@@ -186,7 +186,9 @@ the appear/disappear every other popup already has. The menu is portalled to
   the user left rather than forcing the panel open. A browser also has no panel
   that answers with a path: folders get the app's own `DirectoryPicker` window
   (the one "Add project" uses, with its busy state and its refusal shown in the
-  window), and `Open File…` is declined with the words that name the desktop app.
+  window), and `Open File…` opens the same window in `mode="file"` — the server's
+  files beside its folders, answering with a path the file's folder is granted
+  through the same probe before the tab names it.
 - **A path from the native open panel is authorized by a route**
   (`app/api/desktop/open-path`, `authorizePickedPath` in `lib/desktop-native.ts`).
   The panel chose the path with the user's own hand, which is exactly why it is

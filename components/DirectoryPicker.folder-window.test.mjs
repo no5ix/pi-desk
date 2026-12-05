@@ -49,16 +49,16 @@ test("the folders pinned here and taken here come back, kept in this browser", (
   // The commit point stays the one the callers trust: the window reports the path, and the
   // parent adopts it through /api/cwd/validate, which probes permissions.
   assert.match(picker, /chooseFolder\(currentPath\)/, "Select this folder is the commit");
-  assert.match(picker, /onSelect\(path\)/, "reported to the parent, which validates it");
+  assert.match(picker, /onSelect\?\.\(path\)/, "reported to the parent, which validates it");
 });
 
 test("the keyboard drives the list the way a native panel's does", () => {
   for (const key of ["ArrowDown", "ArrowUp", "Home", "End", "PageDown", "PageUp"]) {
     assert.ok(picker.includes(`event.key === "${key}"`), `${key} moves the caret`);
   }
-  assert.match(picker, /if \(event\.key === "Enter"\)[\s\S]*?void navigateTo\(rows\[activeRow\]\.path\);/, "Enter opens the folder under the caret");
-  assert.match(picker, /if \(event\.metaKey \|\| event\.ctrlKey\) \{\n\s*if \(canSelect\) chooseFolder\(currentPath\);/, "Cmd+Enter takes the folder in view");
-  assert.match(picker, /\(event\.metaKey \|\| event\.ctrlKey\) && event\.key === "Enter" && canSelect/, "from anywhere in the window");
+  assert.match(picker, /if \(event\.key === "Enter"\)[\s\S]*?void navigateTo\(visibleDirectories\[activeRow\]\.path\);/, "Enter opens the folder under the caret");
+  assert.match(picker, /if \(event\.metaKey \|\| event\.ctrlKey\) \{\n\s*if \(fileMode\) \{[\s\S]*?chooseFolder\(currentPath\);/, "Cmd+Enter takes the folder in view");
+  assert.match(picker, /\(event\.metaKey \|\| event\.ctrlKey\) && event\.key === "Enter"\n\s*&& \(fileMode \? Boolean\(selectedFile\) : canSelect\)/, "from anywhere in the window");
   assert.match(picker, /if \(event\.key === "Backspace"\)[\s\S]*?void navigateTo\(parentDirectory \?\? undefined\);/, "Backspace goes up a level");
   assert.match(picker, /event\.key\.toLowerCase\(\) === "g"/, "Cmd+Shift+G jumps to the path field, as a native panel does");
   assert.match(picker, /pathInputRef\.current\?\.focus\(\)/, "and puts the caret in it");
@@ -69,10 +69,10 @@ test("the list is walkable by a keyboard and a screen reader", () => {
   assert.match(picker, /role=\{drives === null \? "listbox" : undefined\}/, "a folder list, not a drive list");
   assert.match(picker, /role="option"/);
   assert.match(picker, /aria-selected=\{index === activeRow\}/);
-  assert.match(picker, /aria-activedescendant=\{visibleDirectories\.length > 0 \? `directory-row-\$\{activeRow\}` : undefined\}/);
+  assert.match(picker, /aria-activedescendant=\{rowCount > 0 \? `directory-row-\$\{activeRow\}` : undefined\}/);
   assert.match(picker, /tabIndex=\{0\}/, "the list itself takes focus, so the arrows reach it");
   assert.match(picker, /aria-busy=\{loading\}/);
-  assert.match(picker, /Math\.min\(activeIndex, visibleDirectories\.length - 1\)/, "a filter that empties the list leaves no caret behind");
+  assert.match(picker, /Math\.min\(activeIndex, rowCount - 1\)/, "a filter that empties the list leaves no caret behind");
 });
 
 test("the list has a filter, an order, and a hidden switch, all remembered", () => {
@@ -167,4 +167,27 @@ test("the folder list is the window's scroll pane, and the keyboard keeps its ro
   assert.ok(picker.includes('.scrollIntoView({ block: "nearest" })'),
     "arrows, Page keys, Home, End and type-ahead keep the caret's row on screen");
   assert.match(picker, /document\.activeElement !== list/, "a mouse crossing the edge of the last visible row leaves the list where it is");
+});
+
+test("the file window is the folder window with the server's files beside its folders", () => {
+  // The browser's "Open File…": no OS sheet pops out from under the page, and the
+  // answer is a path on the server's computer, so the tab it opens is a normal
+  // file tab that reads and auto-saves there. The folders stay the default mode;
+  // the files are fetched by asking the route for them, and the commit carries the
+  // folder the file lives in so the shell can grant it through /api/cwd/validate.
+  assert.match(picker, /mode\?: "directory" \| "file";/, "the mode is a prop, and folders stay the default");
+  assert.match(picker, /mode = "directory"/, "a caller that names no mode gets the folder chooser");
+  assert.match(picker, /onSelectFile\?: \(filePath: string, directory: string\) => void;/, "the file commit reports the file and its folder");
+  assert.match(picker, /onSelectFile\?\.\(entry\.path, currentPath\)/, "the folder travels with the file, so nothing is adopted on the window's word");
+  assert.match(picker, /setSelectedFile\(null\);/, "a navigation drops the selected file: it belonged to the folder it was listed in");
+  assert.match(picker, /onDoubleClick=\{\(\) => \{\n\s*setSelectedFile\(entry\);\n\s*chooseFile\(entry\);/, "a double-click opens the file, as a native list does");
+  assert.match(picker, /if \(activeFile\) \{[\s\S]*?chooseFile\(activeFile\);/, "Enter on a file row commits it");
+  assert.match(picker, /onClick=\{\(\) => \{\n\s*setActiveIndex\(rowIndex\);\n\s*setSelectedFile\(entry\);/, "a click selects the file row");
+  assert.match(picker, /t\("directoryPicker\.selectThisFile"\)/, "the commit button says Select this file");
+  assert.match(picker, /t\("directoryPicker\.chooseAFile"\)/, "and waits for a pick, named in the app's language");
+  assert.match(picker, /t\("directoryPicker\.noFiles"\)/, "an empty file folder says so");
+  const browse = readFileSync(new URL("../app/api/cwd/browse/route.ts", import.meta.url), "utf8");
+  assert.match(browse, /searchParams\.get\("files"\) === "1"/, "the route answers files only when asked");
+  assert.match(browse, /listFiles\(resolved\)/, "and lists them from the server's disk");
+  assert.match(browser, /export async function listFiles\(/, "the server-side lister exists");
 });

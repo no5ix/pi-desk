@@ -182,15 +182,6 @@ import {
   supportsNativeSaveDialog,
   writeWithHandle,
 } from "@/lib/browser-save";
-import {
-  isOpenCancel,
-  MAX_BROWSER_OPEN_BYTES,
-  pickBrowserFile,
-  pickedFileName,
-  readBrowserFileAsText,
-  type BrowserPickedFile,
-} from "@/lib/browser-file-open";
-import { isEditableExtension } from "@/lib/editor/language";
 import { closeEditorDocumentsNotIn, reportEditorDocumentText } from "@/lib/editor/model-registry";
 import type { IndentSetting } from "@/lib/editor/document-settings";
 import {
@@ -812,6 +803,18 @@ export function AppShell() {
   const [webFolder, setWebFolder] = useState<{ newTab: boolean } | null>(null);
   const [webFolderPickBusy, setWebFolderPickBusy] = useState(false);
   const [webFolderPickError, setWebFolderPickError] = useState<string | null>(null);
+  /**
+   * The web's file window, the file sibling of the folder window above: the same
+   * `DirectoryPicker` in `mode="file"`, listing the server's files beside its
+   * folders. The browser's "Open File…" used to open the device's own sheet, which
+   * reports bytes and a name and never a path; this window reads the server's own
+   * disk, so its answer is a path — and the tab it opens is a normal file tab that
+   * reads and auto-saves there. The file's folder goes through
+   * `/api/cwd/validate` before the tab names it, exactly like the folder window's.
+   */
+  const [webFilePick, setWebFilePick] = useState(false);
+  const [webFilePickBusy, setWebFilePickBusy] = useState(false);
+  const [webFilePickError, setWebFilePickError] = useState<string | null>(null);
   const fileListParamAppliedRef = useRef(false);
   const topBarRef = useRef<HTMLDivElement>(null);
   /**
@@ -3746,9 +3749,9 @@ export function AppShell() {
   // ── the tab bar's `+`: a terminal, a file, a folder, a temp file ─────────
 
   /**
-   * A tab whose document has no path on this server: the temp buffer, and a file the
-   * browser picked on this device ("Open File" — a browser reports a name and bytes,
-   * never where they live).
+   * A tab whose document has no path on this server: the temp buffer, and (a shape
+   * the device picker used to open) a file the browser picked on this device — a
+   * browser reports a name and bytes, never where they live.
    *
    * The tab **id** is the document's identity, and the editor keys its text buffer by
    * it. That is what keeps two temp files, and a picked document beside a scratch
@@ -3847,71 +3850,6 @@ export function AppShell() {
     });
   }, [nextUntitledDocumentId, openUntitledDocumentTab, translate]);
 
-  /**
-   * A file the browser picked on this device, opened as a document tab.
-   *
-   * A browser hands over bytes and a name, so the tab is the browser's shape of a temp
-   * file: the buffer is the document, and a `FileSystemFileHandle` — where the browser
-   * gives one — is remembered under the tab id so `Cmd/S+S` writes the very file the
-   * user chose, with no panel the second time. Where no handle exists (iPhone, iPad,
-   * Safari, Firefox) saving takes the buffer out through the browser's own save, and
-   * the notice says so: "Saved" pointing at a file the reader cannot find is the bug.
-   */
-  const openPickedBrowserFile = useCallback(async (picked: BrowserPickedFile) => {
-    const name = pickedFileName(picked.file);
-    if (!isEditableExtension(name)) {
-      appNotify.warning({ message: translate("files.openFileUnsupported", { name }) });
-      return;
-    }
-    if (picked.file.size > MAX_BROWSER_OPEN_BYTES) {
-      appNotify.warning({
-        message: translate("files.openFileTooLarge", {
-          name,
-          max: `${Math.round(MAX_BROWSER_OPEN_BYTES / (1024 * 1024))} MB`,
-        }),
-      });
-      return;
-    }
-    const read = await readBrowserFileAsText(picked.file);
-    if ("failure" in read) {
-      appNotify.warning({
-        message: translate(read.failure === "too-large"
-          ? "files.openFileTooLarge"
-          : (read.failure === "binary" ? "files.openFileBinary" : "files.openFileUnreadable"), {
-          name,
-          max: `${Math.round(MAX_BROWSER_OPEN_BYTES / (1024 * 1024))} MB`,
-        }),
-      });
-      return;
-    }
-    // The same document picked twice is the same tab, and its handle moves with it.
-    const existing = fileTabsRef.current.find(
-      (tab) => tab.kind === "untitled" && tab.browserPicked === true && tab.label === name,
-    );
-    const id = existing?.id ?? nextUntitledDocumentId();
-    if (picked.handle) {
-      rememberWebSaveHandle(id, picked.handle);
-      markSaveHandleLive(id);
-    } else {
-      // A pick through the sheet that gives no handle (the `<input type=file>`
-      // fallback) leaves the tab with nothing to write back to: its Save is the
-      // panel again, and the tab must not claim a writer it does not have.
-      forgetSaveHandle(id);
-    }
-    openUntitledDocumentTab({
-      id,
-      label: name,
-      text: read.text,
-      browserPicked: true,
-      // The browser gave a name and bytes. Where it also gave a live handle, Save
-      // writes that file back; where it did not (Safari, Firefox), Save can only ever
-      // write a new one, and the tab says which of the two it is.
-      persistence: picked.handle ? "browser-file-handle" : "browser-file-readonly",
-    });
-    appNotify.success({
-      message: translate(picked.handle ? "files.openedFromDevice" : "files.openedFromDeviceCopy", { name }),
-    });
-  }, [forgetSaveHandle, markSaveHandleLive, nextUntitledDocumentId, openUntitledDocumentTab, translate]);
 
   /**
    * The temp file's `Cmd/S+S`. Desktop: the OS **save** panel, then a write of
@@ -4111,25 +4049,19 @@ export function AppShell() {
    * folder and reports what macOS refused in its own words. The tab is a normal file
    * tab: it reads and saves at that path.
    *
-   * Browser: the device's own sheet — the File System Access picker where the browser
-   * has it (desktop Chrome, Edge, Android Chrome), the standard `<input type=file>`
-   * everywhere else (iPhone, iPad, Safari, Firefox), which is what puts the Files app
-   * or the Android file sheet in front of a phone. Neither reports a path, so the tab
-   * is a document: bytes, a name, and a handle for saving back where the browser gave
-   * one. This is the platform's limit, not a missing feature: a page cannot read the
-   * user's disk, and nothing here pretends it can.
+   * Browser: the app's own **file window** (`components/DirectoryPicker`,
+   * `mode="file"` — the sibling of the folder window "Open Folder…" opens). It reads
+   * the server's own disk, so its answer is a path after all, and the window that
+   * answers is the app's own instead of the operating system's sheet: no Finder or
+   * Explorer pops out from under the page. The file's folder is granted through
+   * `/api/cwd/validate` before the tab names it (`handleWebFileSelect`), and the tab
+   * is the same normal file tab the desktop's opens: it reads and auto-saves at the
+   * path.
    */
   const handleOpenFileFromComputer = useCallback(async () => {
     if (!desktopMode) {
-      try {
-        const picked = await pickBrowserFile();
-        // A dismissed sheet is not news: no tab, no notice, no error.
-        if (!picked) return;
-        await openPickedBrowserFile(picked);
-      } catch (error) {
-        if (isOpenCancel(error)) return;
-        appNotify.error({ message: translate("files.openFileFailed", { message: errorMessage(error) }) });
-      }
+      setWebFilePickError(null);
+      setWebFilePick(true);
       return;
     }
     try {
@@ -4145,7 +4077,28 @@ export function AppShell() {
     } catch (error) {
       appNotify.error({ message: errorMessage(error) });
     }
-  }, [desktopMode, handleOpenFile, openPickedBrowserFile, projectPickerStartCwd, translate]);
+  }, [desktopMode, handleOpenFile, projectPickerStartCwd, translate]);
+
+  /**
+   * The web file window's answer. The window reports the file and the folder it
+   * lives in; the folder is the ask `/api/cwd/validate` already answers for the
+   * folder window, and it is what grants the file routes read (and write) access
+   * to the file. A refusal is reported **in the window** — the reader goes up a
+   * level and picks again, which is what a refused folder means here — and only an
+   * accepted file opens a tab.
+   */
+  const handleWebFileSelect = useCallback(async (filePath: string, directory: string) => {
+    setWebFilePickBusy(true);
+    setWebFilePickError(null);
+    const picked = await chooseProjectDirectory(directory);
+    setWebFilePickBusy(false);
+    if (picked.status !== "picked") {
+      setWebFilePickError(picked.reason);
+      return;
+    }
+    setWebFilePick(false);
+    handleOpenFile(filePath, getFileName(filePath) || filePath);
+  }, [handleOpenFile]);
 
   /**
    * A folder becomes the folder the **panel** shows. The archived case is restored
@@ -4261,10 +4214,10 @@ export function AppShell() {
    * conversation and the panel is not part of one, so the shell row and the folder
    * rows stay whatever the conversation is. The only row dropped is the shell, when
    * the panel has no folder to open one in. Nothing is dropped for the browser's
-   * "Open File…": the desktop's click opens the OS panel and the answer is a path,
-   * the browser's opens the device's own sheet and the answer is bytes and a name the
-   * editor can hold and save back, so the row works on both surfaces and its title
-   * says which sheet is coming.
+   * "Open File…": the desktop's click opens the OS panel and the answer is a path;
+   * the browser's opens the app's own file window, which reads the server's disk and
+   * answers with a path too — so the row works on both surfaces and its title says
+   * which window is coming.
    */
   const tabOpenMenuItems = useMemo<readonly AppPopoverMenuItem[]>(() => {
     const cwd = panelCwd;
@@ -4281,10 +4234,9 @@ export function AppShell() {
       id: "open-file",
       label: translate("tabBar.openFile"),
       // Desktop: the OS panel, whose answer is a path, so the tab reads and saves at
-      // that path. Browser: the device's own sheet, whose answer is bytes and a name —
-      // a real file the reader can edit, and save back through the handle where the
-      // browser hands one out. Both rows work, and the title says which shape it is,
-      // because a browser never reports where a picked file lives.
+      // that path. Browser: the app's own file window, which reads the server's disk
+      // and answers with a path as well — no OS sheet pops out from under the page —
+      // so the tab is the same file tab on both surfaces.
       disabled: false,
       title: desktopMode
         ? translate("tabBar.openFileTitle")
@@ -6331,6 +6283,23 @@ export function AppShell() {
         onCancel={() => {
           setWebFolder(null);
           setWebFolderPickError(null);
+        }}
+      />
+    )}
+    {/* The web's file window (the tab bar's "Open File…"): the same window in its
+        file mode, reading the server's disk so its answer is a path — the file's
+        folder goes through `/api/cwd/validate` before the tab names the file. */}
+    {webFilePick && (
+      <DirectoryPicker
+        mode="file"
+        title={translate("directoryPicker.selectFileTitle")}
+        initialPath={projectPickerStartCwd ?? undefined}
+        busy={webFilePickBusy}
+        error={webFilePickError}
+        onSelectFile={(filePath, directory) => void handleWebFileSelect(filePath, directory)}
+        onCancel={() => {
+          setWebFilePick(false);
+          setWebFilePickError(null);
         }}
       />
     )}

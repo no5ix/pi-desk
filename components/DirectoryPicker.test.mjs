@@ -26,12 +26,14 @@ function rule(selector) {
 }
 
 test("the window lists folders, so a pick cannot be a file", () => {
-  // The browse route answers with directories only, and the component renders exactly that:
-  // drives, then the subdirectories of the folder in view. No file entry is rendered, so the
-  // user cannot click a file — which is what a project folder needs.
+  // The folder window (the default) lists directories only: the browse answer's
+  // file list exists solely for the `mode="file"` sibling, and a folder pick can
+  // never be a file. The file rows are rendered only when a caller asks for them.
   assert.match(picker, /directories\?: DirectoryEntry\[\]/, "the browse answer is a list of directories");
-
-  assert.ok(!/\bfiles\b/.test(picker), "no file list enters this window");
+  assert.match(picker, /mode = "directory"/, "the window is a folder chooser unless a caller asks for the file mode");
+  assert.match(picker, /loadDirectories\(directory, fileMode\)/, "the file list is fetched only in the file mode");
+  assert.match(picker, /if \(withFiles\) params\.set\("files", "1"\)/,
+    "the files are asked for by name, never fetched by default");
   assert.match(picker, /drives\.map\(\(drive\) =>/, "drives come first, on Windows");
   assert.match(picker, /visibleDirectories\.map\(\(entry, index\) =>/, "then the folders inside the folder in view");
   assert.match(picker, /directories\.filter\(\(entry\) =>/, "the filter and the hidden switch narrow that list, never add to it");
@@ -57,7 +59,7 @@ test("every way out fades the window, and the delay matches the CSS", () => {
   assert.match(close[0], /setClosing\(true\);\n\s*setTimeout\(\(\) => onCancel\(\), DIRECTORY_PICKER_CLOSE_MS\);/);
   for (const [what, pattern] of [
     ["the backdrop click", /onClick=\{\(event\) => \{\n\s*if \(event\.target === event\.currentTarget && !busy && !closing\) requestClose\(\);/],
-    ["Escape", /if \(event\.key === "Escape" && !busy && !closing && !isImeComposing\(event\)\) requestClose\(\);/],
+    ["Escape", /if \(event\.key === "Escape" && !busy && !closing && !isImeComposing\(event\)\) \{[\s\S]*?requestClose\(\);/],
     ["the close button", /onClick=\{requestClose\}\n\s*disabled=\{busy \|\| closing\}/],
     ["the Cancel button", /onClick=\{requestClose\} disabled=\{busy \|\| closing\}/],
   ]) {
@@ -102,10 +104,10 @@ test("choosing a folder is reported at once, not after a fade", () => {
   // The button reports through chooseFolder, which records the folder for the next open and
   // reports it in the same breath. The recording must not stand between the click and the
   // parent adopting the folder.
-  const select = picker.match(/onClick=\{\(\) => chooseFolder\(currentPath\)\}/);
+  const select = picker.match(/onClick=\{\(\) => \{[\s\S]*?chooseFolder\(currentPath\);\n\s*\}\}/);
   assert.ok(select, "the Select button reports the path straight away");
   const commit = picker.match(/const chooseFolder = useCallback\(\(path: string\) => \{[\s\S]*?\n  \}, \[onSelect, recent\]\);/);
   assert.ok(commit, "one commit path");
-  assert.match(commit[0], /onSelect\(path\);\n  \}/, "reported last, with no timer in front of it");
+  assert.match(commit[0], /onSelect\?\.\(path\);\n  \}/, "reported last, with no timer in front of it");
   assert.ok(!picker.includes("requestClose(() =>"), "no fade wrapper around a choice");
 });

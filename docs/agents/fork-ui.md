@@ -1934,12 +1934,16 @@ uninitialized `const`). The toggle also raises a phone's keyboard through
   Terminal (only with a project, and never in a chat, which has no shell), Open
   File, Open Folder, New Temp File. A chat carries neither the file row nor the
   folder row — its own guards refuse them.
-- **A browser cannot answer with a path, so the web's Open File row is disabled,
-  with the reason on the row** (`tabBar.openFileNeedsDesktop`) and what the row
-  does where it exists (`tabBar.openFileTitle`). A hidden row is a missing
-  feature with no explanation; a clickable row that answers "the desktop app does
-  this" after the click reads as a broken button. Open Folder stays enabled,
-  because the app's own folder window answers with a server-validated path.
+- **The web's Open File row opens the app's own file window**
+  (`tabBar.openFileBrowserTitle`; `DirectoryPicker` with `mode="file"`, the folder
+  window's sibling): the window reads the server's own disk
+  (`/api/cwd/browse?files=1`), so its answer is a path and no OS sheet pops out from
+  under the page. The file's folder is granted through `/api/cwd/validate` before the
+  tab names it, and the tab is a normal file tab — read and auto-saved at that path.
+  The row is enabled on both surfaces and its title says which window is coming. The
+  earlier shapes are superseded: a disabled row with `tabBar.openFileNeedsDesktop`,
+  then a device sheet (`showOpenFilePicker` / `<input type=file>`) that answers with
+  bytes and a name and never a path.
 - **A temp file is a tab with no path** (`lib/untitled-tab.ts`, the `untitled`
   tab kind): numbered past every temp tab *by id* (the label is translated, so
   counting labels would reuse a name), editable at once, no fetch, no watcher, no

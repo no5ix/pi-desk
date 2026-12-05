@@ -3187,3 +3187,25 @@ pure layer already carries the direction, and `bridge.ts` must not import Monaco
 - **No new switch.** `pi-sound-enabled` (Settings › General) already owns the tone; a
   background-task-only pref would be a second control for one rule. Pinned by
   `components/SessionSidebar.test.mjs` (no sound prop, no `playDoneSound`, no `onSound`).
+# The browser's `Open File` answers with a path: the app's own file window
+- **The report:** "when I try to open a file, it shouldn't automatically pop out the
+  Windows explorer or macOS finder; it should pop out a file chooser like the folder
+  picker I implemented for Open Folder — so that you can get the file's path to auto
+  save it."
+- **The change.** The web's `Open File…` row no longer opens the device's own sheet
+  (`showOpenFilePicker` / `<input type=file>` — both are the OS dialog, and neither
+  reports a path, so the tab could only ever be a handle-bound document). It opens
+  `DirectoryPicker` in `mode="file"`: the folder window's sibling, listing the
+  server's files beside its folders (`/api/cwd/browse?files=1`, `listFiles`). The
+  answer is a path on the server's computer; the file's folder goes through
+  `/api/cwd/validate` (the same grant the folder window uses) before the tab names
+  it, and the tab is a normal file tab — it reads and auto-saves at the path.
+- **What stays.** The desktop's OS open panel is untouched (its answer was always a
+  path, granted through `/api/desktop/open-path`). The temp-file save flow keeps its
+  web shapes (handle, `showSaveFilePicker`, download), because a scratch buffer
+  still has no path until a save gives it one. `lib/browser-file-open.ts` remains as
+  a module; only its `Open File…` entry point is gone.
+- **Superseded notes.** BLOCKERS.md's "Web browsers cannot give a path to
+  `Open File`" described the *device* picker's limit; a server-browsing picker
+  sidesteps it, and the row was already enabled (the note predates
+  `wt/hp2-open-file-header`'s bytes-and-a-name flow, which this replaces).

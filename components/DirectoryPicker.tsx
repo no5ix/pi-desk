@@ -16,10 +16,18 @@ interface DirectoryEntry {
   mtime?: number;
 }
 
+interface FileEntry {
+  name: string;
+  path: string;
+  size?: number;
+  mtime?: number;
+}
+
 interface BrowseResponse {
   path?: string;
   parentPath?: string | null;
   directories?: DirectoryEntry[];
+  files?: FileEntry[];
   drives?: DirectoryEntry[];
   error?: string;
 }
@@ -123,9 +131,12 @@ function readStringList(key: AppPrefKey): string[] {
   return Array.isArray(stored) ? stored.filter((item) => typeof item === "string" && item) : [];
 }
 
-async function loadDirectories(directory?: string): Promise<BrowseResponse> {
-  const query = directory ? `?path=${encodeURIComponent(directory)}` : "";
-  const response = await fetch(`/api/cwd/browse${query}`);
+async function loadDirectories(directory?: string, withFiles = false): Promise<BrowseResponse> {
+  const params = new URLSearchParams();
+  if (directory) params.set("path", directory);
+  if (withFiles) params.set("files", "1");
+  const query = params.toString();
+  const response = await fetch(`/api/cwd/browse${query ? `?${query}` : ""}`);
   const data = await readJsonOrThrow<BrowseResponse>(response);
   return data;
 }
@@ -169,6 +180,15 @@ function DriveIcon() {
   );
 }
 
+function FileIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 1.5h5.5L13 5v9.5H4z" />
+      <path d="M9.5 1.5V5H13" />
+    </svg>
+  );
+}
+
 function HomeIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -199,12 +219,21 @@ export const DIRECTORY_PICKER_CLOSE_MS = 180;
 
 interface Props {
   onCancel: () => void;
-  onSelect: (path: string) => void;
+  /** The folder chooser's commit; the file window commits through `onSelectFile`. */
+  onSelect?: (path: string) => void;
   initialPath?: string;
   busy?: boolean;
   error?: string | null;
   /** The window's title; the folder chooser for "Add project" says "Choose folder". */
   title?: string;
+  /**
+   * `"file"` lists the directory's files beside its folders and commits one —
+   * the browser's "Open File…", whose answer is a path on the server's computer.
+   * The default (`"directory"`) is the folder chooser.
+   */
+  mode?: "directory" | "file";
+  /** The file window's commit: the file's path and the folder it lives in. */
+  onSelectFile?: (filePath: string, directory: string) => void;
 }
 
 /**
@@ -219,8 +248,9 @@ interface Props {
  * Backspace over the rows. A folder is only adopted through `onSelect` after
  * `/api/cwd/validate` has taken it, so nothing is trusted on the window's word.
  */
-export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false, error, title }: Props) {
+export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false, error, title, mode = "directory", onSelectFile }: Props) {
   const { t } = useI18n();
+  const fileMode = mode === "file";
   // Dismissal fades the window out, then tells the parent. Choosing a folder is reported
   // straight away — the parent adopts it and closes the window, and a fade after a choice
   // would only delay the project appearing in the tree.
@@ -234,6 +264,8 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
   const [parentDirectory, setParentDirectory] = useState<string | null>(null);
   const [pathInput, setPathInput] = useState(initialPath ?? "");
   const [directories, setDirectories] = useState<DirectoryEntry[]>([]);
+  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [selectedFile, setSelectedFile] = useState<FileEntry | null>(null);
   const [drives, setDrives] = useState<DirectoryEntry[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -263,23 +295,27 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
     setLoadError(null);
     setFilter("");
     setActiveIndex(0);
+    // The file a list row selected belongs to the folder it was listed in: a
+    // navigation drops it, and the commit button waits for the next pick.
+    setSelectedFile(null);
     // A folder opens at its first row: the list is the window's scroll pane, and a
     // subfolder must not open scrolled to where its parent was left.
     if (listRef.current) listRef.current.scrollTop = 0;
     try {
-      const data = await loadDirectories(directory);
+      const data = await loadDirectories(directory, fileMode);
       const nextPath = data.path ?? directory ?? "/";
       setCurrentPath(nextPath);
       setParentDirectory(data.parentPath ?? null);
       setPathInput(nextPath);
       setDirectories(data.directories ?? []);
+      setFiles(data.files ?? []);
       setDrives(data.drives ?? null);
     } catch (cause) {
       setLoadError(errorMessage(cause));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fileMode]);
 
   useEffect(() => {
     setPortalTarget(document.body);
@@ -318,9 +354,27 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
     return base;
   }, [directories, filter, showHidden, sortMode]);
 
+  const visibleFiles = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    const base = files.filter((entry) =>
+      (showHidden || !isHiddenName(entry.name)) && (!needle || entry.name.toLowerCase().includes(needle)));
+    if (sortMode === "date") {
+      return [...base].sort((left, right) => (right.mtime ?? 0) - (left.mtime ?? 0) || left.name.localeCompare(right.name));
+    }
+    return base;
+  }, [files, filter, showHidden, sortMode]);
+
+  // The file window's list is the folders and then the files, one keyboard
+  // sequence over both: the caret walks folders and files in row order, so the
+  // rows below the caret share one index space.
+  const rowCount = visibleDirectories.length + (fileMode ? visibleFiles.length : 0);
+
   // A filter that empties the list, or a hidden toggle, must not leave the caret
   // past the last row.
-  const activeRow = visibleDirectories.length > 0 ? Math.min(activeIndex, visibleDirectories.length - 1) : 0;
+  const activeRow = rowCount > 0 ? Math.min(activeIndex, rowCount - 1) : 0;
+  const activeFile = fileMode && activeRow >= visibleDirectories.length
+    ? visibleFiles[activeRow - visibleDirectories.length] ?? null
+    : null;
 
   // The list scrolls, so a keyboard move keeps its row in view, as a native listbox does.
   // Only while the list itself has the keys: a mouse crossing the edge of the last visible
@@ -390,8 +444,18 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
     const nextRecent = [path, ...recent.filter((item) => item !== path)].slice(0, RECENT_MAX);
     setRecent(nextRecent);
     setPrefJson(APP_PREF_KEYS.directoryPickerRecent, nextRecent);
-    onSelect(path);
+    onSelect?.(path);
   }, [onSelect, recent]);
+
+  /**
+   * The file window's commit. The folder the file lives in travels with it, so
+   * the shell can grant that folder through `/api/cwd/validate` before the tab
+   * names the file — nothing is adopted on the window's own word.
+   */
+  const chooseFile = useCallback((entry: FileEntry) => {
+    if (!currentPath) return;
+    onSelectFile?.(entry.path, currentPath);
+  }, [currentPath, onSelectFile]);
 
   const changeSort = useCallback((next: string) => {
     const mode = (SORT_MODES as string[]).includes(next) ? (next as SortMode) : "name";
@@ -409,26 +473,37 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
 
   const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(event)) return;
-    const rows = visibleDirectories;
     const move = (next: number) => {
-      if (rows.length === 0) return;
-      setActiveIndex(Math.max(0, Math.min(rows.length - 1, next)));
+      if (rowCount === 0) return;
+      setActiveIndex(Math.max(0, Math.min(rowCount - 1, next)));
       event.preventDefault();
     };
     if (event.key === "ArrowDown") return move(activeRow + 1);
     if (event.key === "ArrowUp") return move(activeRow - 1);
     if (event.key === "Home") return move(0);
-    if (event.key === "End") return move(rows.length - 1);
+    if (event.key === "End") return move(rowCount - 1);
     if (event.key === "PageDown") return move(activeRow + 10);
     if (event.key === "PageUp") return move(activeRow - 10);
     if (event.key === "Enter") {
-      if (rows.length === 0) return;
+      if (rowCount === 0) return;
       event.preventDefault();
       if (event.metaKey || event.ctrlKey) {
-        if (canSelect) chooseFolder(currentPath);
+        if (fileMode) {
+          const target = selectedFile ?? activeFile;
+          if (target) chooseFile(target);
+        } else if (canSelect) {
+          chooseFolder(currentPath);
+        }
         return;
       }
-      void navigateTo(rows[activeRow].path);
+      // Enter on a file row commits it — the way a native panel opens on
+      // double-click — and Enter on a folder row goes into it.
+      if (activeFile) {
+        setSelectedFile(activeFile);
+        chooseFile(activeFile);
+        return;
+      }
+      if (visibleDirectories[activeRow]) void navigateTo(visibleDirectories[activeRow].path);
       return;
     }
     if (event.key === "Backspace") {
@@ -438,14 +513,20 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
       }
       return;
     }
-    // Type ahead: a few letters jump to the folder they name.
-    if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey && rows.length > 0) {
+    // Type ahead: a few letters jump to the folder they name, then to the file.
+    if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey && rowCount > 0) {
       const now = Date.now();
       typeahead.current = now - typeahead.current.at > 900 ? { buffer: event.key, at: now } : { buffer: typeahead.current.buffer + event.key, at: now };
       const needle = typeahead.current.buffer.toLowerCase();
-      const hit = rows.findIndex((entry) => entry.name.toLowerCase().startsWith(needle));
-      if (hit >= 0) {
-        setActiveIndex(hit);
+      const dirHit = visibleDirectories.findIndex((entry) => entry.name.toLowerCase().startsWith(needle));
+      if (dirHit >= 0) {
+        setActiveIndex(dirHit);
+        event.preventDefault();
+        return;
+      }
+      const fileHit = fileMode ? visibleFiles.findIndex((entry) => entry.name.toLowerCase().startsWith(needle)) : -1;
+      if (fileHit >= 0) {
+        setActiveIndex(visibleDirectories.length + fileHit);
         event.preventDefault();
       }
     }
@@ -466,9 +547,14 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
       pathInputRef.current?.select();
       return;
     }
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && canSelect) {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter"
+      && (fileMode ? Boolean(selectedFile) : canSelect)) {
       event.preventDefault();
-      chooseFolder(currentPath);
+      if (fileMode) {
+        if (selectedFile) chooseFile(selectedFile);
+      } else {
+        chooseFolder(currentPath);
+      }
     }
   };
 
@@ -660,9 +746,9 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
               className="directory-picker-list"
               role={drives === null ? "listbox" : undefined}
               tabIndex={0}
-              aria-label={t("directoryPicker.directories")}
+              aria-label={fileMode ? t("directoryPicker.files") : t("directoryPicker.directories")}
               aria-busy={loading}
-              aria-activedescendant={visibleDirectories.length > 0 ? `directory-row-${activeRow}` : undefined}
+              aria-activedescendant={rowCount > 0 ? `directory-row-${activeRow}` : undefined}
               onKeyDown={onListKeyDown}
             >
               {loading ? (
@@ -687,31 +773,66 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
                     <div style={{ padding: 8, color: "var(--text-dim)", fontSize: "var(--fs-micro)" }}>{t("directoryPicker.noDrives")}</div>
                   )}
                 </>
-              ) : visibleDirectories.length > 0 ? (
-                visibleDirectories.map((entry, index) => (
-                  <button
-                    key={entry.path}
-                    id={`directory-row-${index}`}
-                    className={`directory-picker-entry${index === activeRow ? " is-active" : ""}`}
-                    type="button"
-                    role="option"
-                    aria-selected={index === activeRow}
-                    onMouseEnter={() => setActiveIndex(index)}
-                    onClick={() => {
-                      setActiveIndex(index);
-                      void navigateTo(entry.path);
-                    }}
-                    title={entry.path}
-                  >
-                    <FolderIcon />
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{entry.name}</span>
-                    {isHiddenName(entry.name) && <span className="directory-picker-hidden-tag">{t("directoryPicker.hiddenTag")}</span>}
-                  </button>
-                ))
-              ) : directories.length > 0 && filter.trim() ? (
-                <div style={{ padding: 8, color: "var(--text-dim)", fontSize: "var(--fs-micro)" }}>{t("directoryPicker.noMatches")}</div>
               ) : (
-                <div style={{ padding: 8, color: "var(--text-dim)", fontSize: "var(--fs-micro)" }}>{t("directoryPicker.noSubdirectories")}</div>
+                <>
+                  {visibleDirectories.map((entry, index) => (
+                    <button
+                      key={entry.path}
+                      id={`directory-row-${index}`}
+                      className={`directory-picker-entry${index === activeRow ? " is-active" : ""}`}
+                      type="button"
+                      role="option"
+                      aria-selected={index === activeRow}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      onClick={() => {
+                        setActiveIndex(index);
+                        void navigateTo(entry.path);
+                      }}
+                      title={entry.path}
+                    >
+                      <FolderIcon />
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{entry.name}</span>
+                      {isHiddenName(entry.name) && <span className="directory-picker-hidden-tag">{t("directoryPicker.hiddenTag")}</span>}
+                    </button>
+                  ))}
+                  {fileMode && visibleFiles.map((entry, index) => {
+                    const rowIndex = visibleDirectories.length + index;
+                    const isSelected = selectedFile?.path === entry.path;
+                    return (
+                      <button
+                        key={entry.path}
+                        id={`directory-row-${rowIndex}`}
+                        className={`directory-picker-entry${rowIndex === activeRow ? " is-active" : ""}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected || rowIndex === activeRow}
+                        onMouseEnter={() => setActiveIndex(rowIndex)}
+                        onClick={() => {
+                          setActiveIndex(rowIndex);
+                          setSelectedFile(entry);
+                        }}
+                        onDoubleClick={() => {
+                          setSelectedFile(entry);
+                          chooseFile(entry);
+                        }}
+                        title={entry.path}
+                      >
+                        <FileIcon />
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{entry.name}</span>
+                        {isHiddenName(entry.name) && <span className="directory-picker-hidden-tag">{t("directoryPicker.hiddenTag")}</span>}
+                      </button>
+                    );
+                  })}
+                  {rowCount === 0 && (
+                    (fileMode ? files.length : directories.length) > 0 && filter.trim() ? (
+                      <div style={{ padding: 8, color: "var(--text-dim)", fontSize: "var(--fs-micro)" }}>{t("directoryPicker.noMatches")}</div>
+                    ) : (
+                      <div style={{ padding: 8, color: "var(--text-dim)", fontSize: "var(--fs-micro)" }}>
+                        {fileMode ? t("directoryPicker.noFiles") : t("directoryPicker.noSubdirectories")}
+                      </div>
+                    )
+                  )}
+                </>
               )}
               {(loadError || error) && <div style={{ padding: "8px", color: "var(--danger)", fontSize: "var(--fs-micro)" }}>{loadError ?? error}</div>}
             </div>
@@ -735,12 +856,24 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
           <button
             className="directory-picker-action"
             type="button"
-            onClick={() => chooseFolder(currentPath)}
-            disabled={!canSelect}
-            title={hasUncommittedPath ? t("directoryPicker.openBeforeSelecting") : t("directoryPicker.selectCurrentDirectory")}
-            style={{ ...primaryActionStyle, opacity: canSelect ? 1 : 0.6, cursor: canSelect ? "pointer" : "default" }}
+            onClick={() => {
+              if (fileMode) {
+                if (selectedFile) chooseFile(selectedFile);
+                return;
+              }
+              chooseFolder(currentPath);
+            }}
+            disabled={fileMode ? !selectedFile || busy : !canSelect}
+            title={fileMode
+              ? (selectedFile ? t("directoryPicker.selectThisFile") : t("directoryPicker.chooseAFile"))
+              : (hasUncommittedPath ? t("directoryPicker.openBeforeSelecting") : t("directoryPicker.selectCurrentDirectory"))}
+            style={{
+              ...primaryActionStyle,
+              opacity: (fileMode ? Boolean(selectedFile) && !busy : canSelect) ? 1 : 0.6,
+              cursor: (fileMode ? Boolean(selectedFile) && !busy : canSelect) ? "pointer" : "default",
+            }}
           >
-            {busy ? t("i18n.checking") : t("directoryPicker.selectThisFolder")}
+            {busy ? t("i18n.checking") : (fileMode ? t("directoryPicker.selectThisFile") : t("directoryPicker.selectThisFolder"))}
           </button>
         </div>
 

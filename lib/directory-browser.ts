@@ -12,6 +12,15 @@ export interface BrowsableDirectory {
   mtime?: number;
 }
 
+export interface BrowsableFile {
+  name: string;
+  path: string;
+  /** Size in bytes; absent when the file could not be stat'ed. */
+  size?: number;
+  /** Last change in ms, so the file list can order by date like a native one. */
+  mtime?: number;
+}
+
 export function shouldShowWindowsDrivePicker(
   directory?: string,
   platform: NodeJS.Platform = process.platform,
@@ -104,6 +113,48 @@ export async function listDirectories(directory: string): Promise<BrowsableDirec
   return candidates
     .filter((entry): entry is BrowsableDirectory => entry !== null)
     .sort((left, right) => left.name.localeCompare(right.name));
+}
+
+/**
+ * The files (not folders) of one directory, for the app's own file window — the
+ * browser's "Open File…", whose answer is a path on this computer. Symlinks that
+ * resolve to a plain file are included, as in `listDirectories`; anything else
+ * (broken links, sockets, folders) is skipped.
+ */
+export async function listFiles(directory: string): Promise<BrowsableFile[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const candidates = await Promise.all(entries.map(async (entry): Promise<BrowsableFile | null> => {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isFile()) {
+      return {
+        name: entry.name,
+        path: entryPath,
+        size: await fileSize(entryPath),
+        mtime: await modifiedTime(entryPath),
+      };
+    }
+    if (!entry.isSymbolicLink()) return null;
+    try {
+      const entryStat = await stat(await realpath(entryPath));
+      if (!entryStat.isFile()) return null;
+      return { name: entry.name, path: entryPath, size: entryStat.size, mtime: entryStat.mtimeMs };
+    } catch {
+      return null;
+    }
+  }));
+
+  return candidates
+    .filter((entry): entry is BrowsableFile => entry !== null)
+    .sort((left, right) => left.name.localeCompare(right.name));
+}
+
+/** One file's size, or nothing when the file cannot be stat'ed. */
+async function fileSize(entryPath: string): Promise<number | undefined> {
+  try {
+    return (await stat(entryPath)).size;
+  } catch {
+    return undefined;
+  }
 }
 
 /** One folder's mtime, or nothing when the folder cannot be read. */

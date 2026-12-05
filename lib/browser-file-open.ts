@@ -1,6 +1,12 @@
 /**
  * Opening a file the **browser** picked, on every device the app runs on.
  *
+ * **No longer the web's "Open File…" answer.** That row now opens the app's own
+ * file window (`DirectoryPicker` `mode="file"`), which reads the server's disk and
+ * answers with a path, so the tab is a normal file tab. This module's device-sheet
+ * flow (bytes, a name, and a handle where the browser gives one) remains for the
+ * shapes that still hand a document over without a path.
+ *
  * The desktop shell asks the operating system for a path and hands it to the server,
  * which reads the file itself. A browser has no path to hand: it gets bytes, and the
  * name of the file they came from. Two mechanisms cover the devices, and the app uses
