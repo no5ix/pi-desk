@@ -33,6 +33,11 @@ import {
  * The rows are the working tree as git sees it (`getWorkingTreeChanges`), split
  * into Staged / Changes / Unversioned / Conflicted, each with a checkbox.
  *
+ * The page mounts on its tab, so opening the tab reads the working tree again: the rows
+ * the panel already has paint the page, and git's answer replaces them. No timer (the
+ * panel owns none) — the read is the mount, the watcher's burst, and the toolbar's
+ * reload.
+ *
  * The checkbox is a **selection and nothing else** — ticking a row ticks a row. It runs
  * no `git add` and no `git restore --staged`, so ticking five files to read their diffs,
  * or ticking them and changing one's mind, leaves the index exactly as the reader left
@@ -56,12 +61,16 @@ interface Props {
   refreshToken: number;
   currentBranch: string | null;
   /**
-   * The working tree the panel has already read, as this tab's first answer.
+   * The working tree the panel has already read, as this tab's **first paint**.
    *
-   * The panel reads the working tree for the shell's changed-file badge; the Commit
-   * tab reads the same command for its rows. Two requests in one tick sit behind the
-   * six connections the streams hold, so the tab takes the panel's answer and stays
-   * quiet until a refresh (the seed rule the branch tree uses for the snapshot).
+   * The panel reads the working tree for the shell's changed-file badge; the Commit tab
+   * reads the same command for its rows. The tab paints the panel's answer so the page
+   * never flashes empty, and reads the repository for itself on every mount
+   * (`seedPaintOnly`) — the page is mounted only while its tab is open, so switching to
+   * Commit is the reader asking to see the working tree, and the list they get is what
+   * git says now, not what it said when the panel was opened (2026-08, by request).
+   * The branch tree's seed rule is the one that *takes* the answer and stays quiet; a
+   * refresh is a real read there.
    */
   changesSeed?: WorkingTreeFile[] | null;
   onChanged: () => void;
@@ -136,7 +145,9 @@ function CommitTab({
   // A press git refused is reported to the panel's foot row by the hook that ran it (2026-12, by
   // request), so this page destructures no `error` and prints no failure line over its file rows.
   const { run, busy } = useGitMutation(target);
-  const changes = useGitQuery<WorkingTreeFile[]>(target, "getWorkingTreeChanges", {}, { deps: [refreshToken], seed: changesSeed });
+  // The panel's read paints the rows; the read runs on every mount of this page, so the
+  // tab switch that opens it is a real read of the working tree.
+  const changes = useGitQuery<WorkingTreeFile[]>(target, "getWorkingTreeChanges", {}, { deps: [refreshToken], seed: changesSeed, seedPaintOnly: true });
   /** The working tree git would not read is said in the panel's foot row, with the warning
    *  triangle, git's whole answer in the tip, and the press that asks for the read again. */
   useGitReadStatusNotice("commit-changes", changes.error, changes.reload);

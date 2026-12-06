@@ -483,12 +483,18 @@ export function useGitReadStatusNotice(
  * signature (repository, command, parameters, refresh bumps, `reload()`), never because
  * the view was merely shown again, and never while the view is hidden. A read that was
  * in flight when the view hid still lands, so coming back shows it.
+ *
+ * `seed` is the answer the caller already has; taking it is the point where a view mounts
+ * under a panel that read the same thing in the same tick. `seedPaintOnly: true` keeps the
+ * seed as the rows on the screen and runs the read anyway — for a page whose mount *is*
+ * the reader asking to see the repository again (the Commit tab), where the answer on the
+ * panel's shelf is stale by the length of the look away.
  */
 export function useGitQuery<T>(
   target: GitTarget | null,
   command: string,
   params: Record<string, unknown> = {},
-  options: { enabled?: boolean; deps?: readonly unknown[]; seed?: T | null } = {},
+  options: { enabled?: boolean; deps?: readonly unknown[]; seed?: T | null; seedPaintOnly?: boolean } = {},
 ): {
   data: T | null;
   error: GitRequestError | null;
@@ -550,9 +556,15 @@ export function useGitQuery<T>(
       // same git answer a second time, in the same tick, behind the same six
       // connections. A later refresh is a real read.
       seededRef.current.add(seedKey);
-      setState({ data: options.seed, error: null, loading: false });
-      setSlow(false);
-      return;
+      if (options.seedPaintOnly !== true) {
+        setState({ data: options.seed, error: null, loading: false });
+        setSlow(false);
+        return;
+      }
+      // A **paint-only** seed is the rows, not the answer: the caller hands over what the
+      // panel already read so the page never flashes empty, and the read below runs
+      // anyway. The Commit page is that caller — its tab opens onto the working tree, and
+      // the panel's shelf holds the tree as of the last read, not as of now.
     }
     setState((current) => ({ ...current, loading: true }));
     setSlow(false);

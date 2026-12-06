@@ -37,6 +37,9 @@ import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
  * that only on its own refresh buttons, the watcher stream (open while it is
  * shown), and the repository it was handed: a `cwd` of another project remounts
  * it. `active` is the view's eyes — hidden, it reads nothing and forgets nothing.
+ * The Commit page is the deliberate exception: it is mounted only while its tab is
+ * open, so switching to that tab reads the working tree again (its rows are painted
+ * from the panel's read while git answers).
  *
  * The repository is the project folder the panel was opened with; the switcher
  * lists that checkout's worktrees and the repositories nested in it, and the
@@ -425,8 +428,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    * number about the repository this view reads — which is **not** the file list's
    * folder. The Commit tab reads the same list for its own rows; the panel reads it
    * so the badge has an answer on every tab, and hands that answer to the Commit tab
-   * as its seed, so the view's first read is one request and not two (the same seed
-   * the branch tree takes from the opening snapshot).
+   * as the rows it paints while its own read runs (the page's tab switch is a real
+   * read, so this read is what the badge shows on the Log tab, where nothing else asks).
    *
    * `enabled: active` is the panel's own rule: a hidden view reads nothing. The
    * panel's hooks sit above its `GitPanelActiveContext` provider, so this hook cannot
@@ -919,7 +922,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       target={target}
       refreshToken={refreshToken}
       currentBranch={current?.name ?? null}
-      // The panel's read answers the tab's first list; a refresh is a real read.
+      // The panel's read paints the tab's first rows; the page reads the working tree
+      // again on every mount, so opening the Commit tab is a read, not a stale look.
       changesSeed={workingChanges.data}
       onChanged={refresh}
       onOpenFile={(filePath) => onOpenFile(filePath, filePath.split("/").pop() ?? filePath)}

@@ -361,6 +361,17 @@ just been looking at. The view is now kept mounted, and the rule is small:
   `GitPanelActiveContext` is unchanged by the tab, and the pane is not a second hidden view.
   The Commit panel keeps its own mount rule (`tab === "commit"`), so the Log tab pays none
   of the commit workflow's reads.
+- **The Commit page reads on its tab.** That mount rule is what makes the page's mount the
+  reader's request: opening Commit is "show me the working tree", so the page reads it. The
+  panel's badge read is handed over as a **paint-only** seed (`useGitQuery`'
+  `seedPaintOnly`) — the rows appear at once from what the panel already has, and git's
+  answer replaces them, with no empty flash. Before this, the tab *consumed* the seed (the
+  rule the branch tree uses for the opening snapshot) and listed the tree as of the panel's
+  opening read: the report was that switching to the Commit tab showed files that had since
+  been committed, shelved, or edited by a command run elsewhere, and nothing short of the
+  header's refresh made the list current (2026-08). This is not the "tab click reloads the
+  log" regression above: the log and the branch tree stay hidden-but-mounted and a tab switch
+  asks them for nothing; only the page that mounts on the tab reads.
 - **Hidden means silent.** The shell passes `active={rightPanelOpen && gitPanelOpen}` and
   `GitPanel` publishes it as `GitPanelActiveContext` (`components/git/git-api.ts`).
   `useGitQuery` then answers nothing while the view is hidden — and keeps the answer it
