@@ -13362,10 +13362,13 @@ html.native-desktop :is(
 /* The queued steering / follow-up panel above the composer card. It is a card of
    the same surface as the composer, so it sits shallower than the page behind it
    and wears a wide arc; every chip inside it (the `Steer` label, `Recall to input`)
-   is a --bg-hover plate with no border of its own. */
+   is a --bg-hover plate with no border of its own.
+   Its own edge is **dashed**: these messages are not sent yet, so the panel reads
+   as the queue waiting above the composer's solid card. The dash needs a full
+   pixel — at the retina `--hairline` of 0.5px a dashed pattern is invisible. */
 .composer-queue-panel {
   margin-bottom: 8px;
-  border: var(--hairline) solid var(--border);
+  border: 1px dashed var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
   padding: 5px 0;
