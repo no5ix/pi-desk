@@ -96,12 +96,15 @@ const MEASURE = () => {
   };
 };
 
-/** A token's hex as the form getComputedStyle answers colours in. */
-function toRgb(color) {
+/** A token's hex as the form getComputedStyle answers colours in. With an alpha it is the
+ *  `rgba(...)` shape a colour mixed with transparency computes to — `--supervisor-off-ink` is
+ *  `--text-dim` at 60%, which is the ink 40% shallower. */
+function toRgb(color, alpha) {
   const hex = color.replace("#", "");
   const full = hex.length === 3 ? hex.split("").map((c) => c + c).join("") : hex;
   const value = Number.parseInt(full, 16);
-  return `rgb(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255})`;
+  const rgb = `${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}`;
+  return alpha === undefined ? `rgb(${rgb})` : `rgba(${rgb}, ${alpha})`;
 }
 
 const server = await serve(css);
@@ -134,7 +137,9 @@ await page.goto(`${url}/?off=1`);
 await page.waitForSelector(".app-topbar-supervisor");
 const off = await page.evaluate(MEASURE);
 assert.notEqual(off.dotBackground, on.liveBackground, "off is not the live-sync ink");
-assert.equal(off.dotBackground, off.textDimInk, "off is the live indicator's neutral ink");
+assert.equal(off.dotBackground, toRgb(off.textDim, 0.6),
+  "off is the live indicator's neutral ink **40% shallower** — the theme's own `--text-dim` at 60%, so a muted conversation fades out of the title's row");
+assert.notEqual(off.dotBackground, off.textDimInk, "and that is measurably faded, not the full-strength neutral ink");
 assert.equal(off.dotShadow, "none", "no halo while muted");
 assert.equal(off.dotWidth, on.dotWidth, "the state changes the ink, never the size");
 await page.screenshot({ path: `${out}/off.png`, clip: { x: 0, y: 0, width: 720, height: 96 } });

@@ -4966,7 +4966,11 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   width: 1em;
   height: 1em;
   border-radius: 50%;
-  background: var(--text-dim);
+  /* Off is the live indicator's neutral ink **40% shallower**, and it is one token shared with the
+     composer's Send disc: a muted conversation should fade out of the title's row, and the disc that
+     sends into it fades with it. Mixed from the theme's own `--text-dim` (see the supervisor ink group
+     further down this sheet), so every theme's palette moves and no rule carries a literal colour. */
+  background: var(--supervisor-off-ink);
   transition: background var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
 }
 
@@ -14495,11 +14499,22 @@ html.native-desktop :is(
    the queue state and a disabled disc all keep the supervisor's ink — the **glyph** names what is
    running, the **background** says whether the conversation is watched, and one is never made to
    contradict the other. */
+
+/* The **off** ink, declared once for both surfaces: the header's dot and the composer's Send disc are
+   the app's one "this conversation is watched" mark, so the faded state is one token, not two rules
+   that can drift. It is the neutral `--text-dim` at 60% — **40% shallower** — because a muted
+   conversation should read as faded out of the row, not as a full-strength state competing with the
+   live-sync green. Mixing the theme's own token with transparency is what keeps it correct in every
+   theme and in both modes: the sheet names no colour. */
+:root {
+  --supervisor-off-ink: color-mix(in srgb, var(--text-dim) 60%, transparent);
+}
+
 :root[data-supervisor="on"] {
   --composer-send-ink: var(--success);
 }
 :root[data-supervisor="off"] {
-  --composer-send-ink: var(--text-dim);
+  --composer-send-ink: var(--supervisor-off-ink);
 }
 :root[data-supervisor="pending"],
 :root[data-supervisor="saving"] {

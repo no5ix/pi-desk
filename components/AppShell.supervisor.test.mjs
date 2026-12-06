@@ -75,7 +75,8 @@ test("the new session's dot shows, and its ink paints the composer's Send on eve
   // The disc's ink is the dot's ink, token for token: the live-sync green, the dot's neutral ink, the
   // neutral reading ink, the "this did not go through" ink.
   assert.match(block(':root[data-supervisor="on"]'), /--composer-send-ink: var\(--success\);/);
-  assert.match(block(':root[data-supervisor="off"]'), /--composer-send-ink: var\(--text-dim\);/);
+  assert.match(block(':root[data-supervisor="off"]'), /--composer-send-ink: var\(--supervisor-off-ink\);/,
+    "the disc wears the dot's faded off ink: one off ink for both surfaces, never two rules that drift");
   const neutral = css.slice(css.indexOf(':root[data-supervisor="pending"],'));
   assert.ok(neutral.startsWith(':root[data-supervisor="pending"],\n:root[data-supervisor="saving"] {'),
     "the state not yet read and the flip not yet answered share one neutral rule, as they do on the dot");
@@ -147,7 +148,14 @@ test("the dot's ink is the live-sync dot's ink", () => {
   assert.match(on[0], /background: var\(--success\);/, "the same token, so the two dots are one colour by construction");
   assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(on[0]), "no literal colour in the dot's rule");
   const base = block(".app-topbar-supervisor::before");
-  assert.match(base, /background: var\(--text-dim\);/, "off is the live indicator's neutral ink, so the switch reads as a state");
+  assert.match(base, /background: var\(--supervisor-off-ink\);/, "off is the live indicator's neutral ink, so the switch reads as a state");
+  // Off is that ink **40% shallower**, mixed from the theme's own token, and declared once so the dot
+  // and the composer's Send disc fade together in every theme.
+  const offInk = css.slice(css.indexOf("\n:root {\n  --supervisor-off-ink:"));
+  assert.ok(offInk.length > 0, "the off ink is one named token in the sheet");
+  assert.match(offInk, /--supervisor-off-ink: color-mix\(in srgb, var\(--text-dim\) 60%, transparent\);/,
+    "the neutral ink at 60% — 40% shallower — and nothing else");
+  assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(base + offInk), "no literal colour in the off ink's rules");
 });
 
 test("the dot is the session title's height, and the button stays a target", () => {

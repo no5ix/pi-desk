@@ -844,7 +844,12 @@ It is a **dot**, not a labelled chip: the band is `--app-topbar-h` (38px) and th
 that band's only label, so a second word here is what pushed the header's actions off the end of the
 row before. Its ink is the **file header's live-sync dot's** — `--success` with the same halo —
 because the app has one colour for "this is live, and watched", and the two dots answering the same
-token is what keeps them the same colour in both themes. Its box is the **session title's height**:
+token is what keeps them the same colour in both themes. **Off is that live dot's neutral ink
+(`--text-dim`) 40% shallower** — the app's one `--supervisor-off-ink` token, `color-mix(in srgb,
+var(--text-dim) 60%, transparent)` — so a muted conversation fades out of the title's row instead of
+holding a full-strength state beside the green, and the composer's Send disc fades with it because the
+dot and the disc take that one token (`--composer-send-ink: var(--supervisor-off-ink)`), declared once,
+with no literal colour in any rule. Its box is the **session title's height**:
 the button takes the title's own `font-size` (`--fs-small`) and the dot is `1em` of it, so the dot is
 sized by the label it leads and moves with it, and it is deliberately larger than the live dot's 6px
 — the switch belongs to the title, not to the file header. The **hit box** is the button's own 24px,
@@ -963,7 +968,8 @@ A record that will not write never breaks the session: the conversation keeps th
 so it renders nothing. The dot's own ink is published as
 `data-supervisor` on the **document root** (`on`/`off`/`pending`/`saving`/`failed`, computed in the
 cascade's order: failed over saving over pending over the record) and `--composer-send-ink` maps it to
-the dot's own token — `--success`, `--text-dim`, `--border`, `--warning` — which `.composer-send-button`
+the dot's own token — `--success`, `--supervisor-off-ink` (the neutral `--text-dim` at 60%, i.e.
+**40% shallower**), `--border`, `--warning` — which `.composer-send-button`
 and the compact tier's `.chat-composer-actions > .native-primary-button` both take, in the idle, queue,
 running-Stop and disabled states and on hover, with no media query in the rule. The **root** is the
 scope that reaches every composer (the dock's card, the row's "Edit from here" card, the quote dialog's
@@ -979,7 +985,8 @@ attributes, the ink and size tokens, the state's path to the announcer, the boun
 carries the flip, and the whole new-session hand-off: the dot is never `disabled`, the `null` id answers
 from the pref, the pref is read in the create call, the route writes the record with the minted id) and measured in Chromium and
 WebKit by `e2e/topbar-supervisor.mjs`: the dot's box equals the title's font-size, its computed
-colour equals the file header's live dot, it sits before the title and rides the **title's** line and
+colour equals the file header's live dot, **the off dot computes to the neutral ink at 60% — 40%
+shallower, and not the full-strength neutral ink**, it sits before the title and rides the **title's** line and
 not the band's centre, and
 the target is 24px/40px at the two tiers, and the two in-between states are the neutral breathing ink
 and the warning ink over the pressed state — with a demoted pass (a 6px dot in a literal green, and a
