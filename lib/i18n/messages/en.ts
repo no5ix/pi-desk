@@ -840,6 +840,7 @@ export const enLocale: LocalePlugin = {
     "chat.stalledModel": "Waiting for model — no progress for {duration}",
     "chat.stalledMcp": "Connecting MCP servers — no progress for {duration}",
     "chat.stalledAdmission": "Starting the run — no progress for {duration}",
+    "chat.stalledUnboundedCommand": "Running a command with no time limit — no progress for {duration}. Stop ends the run.",
     "chat.stalled": "No progress for {duration}",
     "chat.stalledNotice": "Nothing has come back for {duration}. The request may be hung — Stop ends the run and returns your message.",
     "chat.thinking": "Thinking...",

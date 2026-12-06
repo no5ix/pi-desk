@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "fs
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { parseFrontmatter } from "./frontmatter";
 import { parseNpmSource } from "./npm-source";
+import { preferUserBashExtension } from "./project-command-env";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { isExistingPathWithinRoots } from "./path-security";
 import { disabledBuiltInSubagents } from "./subagent-settings";
@@ -1006,17 +1007,42 @@ export function scopeSubagentExtensions(names: readonly string[], packageRoots?:
  */
 export const SUBAGENT_MCP_EXTENSION_PATHS: readonly string[] = ["builtin:tool-search", "builtin:mcp"];
 
+/** The conflict text pi writes when two extensions own `bash`; the suffix is the other owner's path. */
+const BASH_CONFLICT_PREFIX = 'Tool "bash" conflicts with ';
+
 /** The extension half of a child's resource loader options, shared by spawn and reopen. */
 export function subagentExtensionLoaderOptions(
   resources: { loadExtensions: boolean; extensions?: readonly string[]; mcp?: boolean },
   packageRoots?: () => readonly SubagentPackageRoot[],
 ) {
+  const scope = resources.loadExtensions && resources.extensions !== undefined
+    ? scopeSubagentExtensions(resources.extensions, packageRoots)
+    : undefined;
+  // pi-desk owns shell execution: a subagent session registers the host bash tool (the
+  // implementation behind the `bash` name, with the installation's command default and
+  // ceiling), and a user extension that owns the name still wins. `preferUserBashExtension`
+  // is what keeps that precedence: it drops the host tool and scrubs the conflict pi reports,
+  // exactly as in a project session. It is a no-op when no extension owns `bash`. With
+  // extensions switched off nothing else loads, so there is no name to arbitrate.
+  const override = resources.loadExtensions
+    ? (base: LoadExtensionsResult): LoadExtensionsResult => {
+        const scoped = scope ? scope(base) : base;
+        const owned = preferUserBashExtension(scoped);
+        // pi detects a tool-name conflict before the profile's scope runs, so a conflict naming
+        // an extension this child does not load is stale news about a file that is not loaded.
+        const loaded = new Set(owned.extensions.map((extension) => extension.path));
+        return {
+          ...owned,
+          errors: owned.errors.filter((error) => !(typeof error.error === "string"
+            && error.error.startsWith(BASH_CONFLICT_PREFIX)
+            && !loaded.has(error.error.slice(BASH_CONFLICT_PREFIX.length)))),
+        };
+      }
+    : undefined;
   return {
     noExtensions: !resources.loadExtensions,
     ...(resources.mcp ? { additionalExtensionPaths: [...SUBAGENT_MCP_EXTENSION_PATHS] } : {}),
-    ...(resources.loadExtensions && resources.extensions !== undefined
-      ? { extensionsOverride: scopeSubagentExtensions(resources.extensions, packageRoots) }
-      : {}),
+    ...(override ? { extensionsOverride: override } : {}),
   };
 }
 

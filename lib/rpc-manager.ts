@@ -34,12 +34,18 @@ import {
   agentRunPhase,
   decideAgentRunStall,
   isAgentProgressEvent,
+  MAX_LIVENESS_TOOL_IDS,
   RUN_LIVENESS_TICK_MS,
   RUN_STALL_ABORT_MS,
   RUN_STALL_NOTICE_MS,
+  RUN_TOOL_STALL_NOTICE_MS,
+  RUN_UNBOUNDED_COMMAND_MS,
+  type AgentRunningTool,
   type AgentRunFlags,
   type AgentRunLiveness,
+  type AgentToolWatch,
 } from "./agent-run-liveness";
+import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, readLatestSessionEntryId, resolveSessionPath } from "./session-reader";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
@@ -334,9 +340,10 @@ type AgentSessionWrapperOptions = {
   /**
    * Liveness thresholds for this session, overriding the installation's (lib/agent-run-liveness.ts).
    * Tests drive a stalled run on a fake clock with these; production passes nothing and gets
-   * `PI_WEB_RUN_STALL_NOTICE_MS` / `PI_WEB_RUN_STALL_ABORT_MS`.
+   * `PI_WEB_RUN_STALL_NOTICE_MS` / `PI_WEB_RUN_STALL_ABORT_MS` / `PI_WEB_RUN_TOOL_NOTICE_MS`
+   * / `PI_WEB_RUN_UNBOUNDED_COMMAND_MS`.
    */
-  liveness?: { noticeMs?: number; abortMs?: number };
+  liveness?: { noticeMs?: number; abortMs?: number; toolNoticeMs?: number; unboundedCommandMs?: number };
 };
 
 /**
@@ -795,6 +802,10 @@ export class AgentSessionWrapper {
   private livenessTimer: ReturnType<typeof setInterval> | null = null;
   private readonly livenessNoticeMs: number;
   private readonly livenessAbortMs: number;
+  // A running tool or command is noticed on this slower clock and is never stalled away.
+  private readonly livenessToolNoticeMs: number;
+  // The one thing that ends a run in the tool/bash phases: a shell command with no bound.
+  private readonly livenessUnboundedCommandMs: number;
   // The silence the `agent_stalled` notice of this run reported, 0 for none sent.
   private stallNotifiedMs = 0;
   // The watchdog already stopped this run; a second abort is never sent.
@@ -833,6 +844,8 @@ export class AgentSessionWrapper {
     this.sideChat = options.sideChat === true;
     this.livenessNoticeMs = options.liveness?.noticeMs ?? RUN_STALL_NOTICE_MS;
     this.livenessAbortMs = options.liveness?.abortMs ?? RUN_STALL_ABORT_MS;
+    this.livenessToolNoticeMs = options.liveness?.toolNoticeMs ?? RUN_TOOL_STALL_NOTICE_MS;
+    this.livenessUnboundedCommandMs = options.liveness?.unboundedCommandMs ?? RUN_UNBOUNDED_COMMAND_MS;
     this.backgroundTasksEventBus = options.backgroundTasksEventBus;
     // The panel's way in: a host client on the bus this session's extensions were handed.
     // It costs two listeners and no lease — the extension arms no timers and builds no
@@ -994,9 +1007,46 @@ export class AgentSessionWrapper {
     };
   }
 
+  /**
+   * The tool call the run is holding, and whether anything will stop it.
+   *
+   * Decided from the arguments the SDK published on the call's own `tool_execution_start`,
+   * never from a tool implementation and never from the installation's default. The default
+   * is not observable here: it is baked into the spawn of the operations pi-desk builds, and
+   * pi's built-in shell tool ("optional, no default timeout"), a user extension that owns
+   * the `bash` name (`preferUserBashExtension`) and any replacement impose no default at
+   * all — a bound this layer cannot see is not a bound it may report, and reporting the
+   * app's default as one is what let a built-in `sleep 60` be called bounded.
+   *
+   * The newest running call is the one a page is looking at. A non-shell tool reports
+   * `bounded: undefined`: the question is not its.
+   */
+  private toolWatch(): AgentToolWatch {
+    let runningTool: AgentRunningTool | null = null;
+    let unboundedCommand = false;
+    const toolCallIds: string[] = [];
+    for (const event of this.activeToolEvents.values()) {
+      if (event.type !== "tool_execution_start" && event.type !== "tool_execution_update") continue;
+      const name = typeof event.toolName === "string" ? event.toolName : "";
+      const bounded = name
+        ? shellToolCallHasBound(name, event.args)
+        : undefined;
+      runningTool = { name, bounded };
+      // A nested call (a codemode script's own shell call) counts the same way: it holds
+      // the run's tool batch exactly as a top-level call does.
+      if (bounded === false) unboundedCommand = true;
+      // The ids are what the client needs, not the name: a tool card with no result
+      // concludes "cancelled", and a reloaded page has no events to tell it otherwise.
+      const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : "";
+      if (toolCallId && toolCallIds.length < MAX_LIVENESS_TOOL_IDS) toolCallIds.push(toolCallId);
+    }
+    return { runningTool, toolCallIds, unboundedCommand };
+  }
+
   /** What the run is busy with, and how long it has said nothing about it. */
   getRunLiveness(): AgentRunLiveness {
     const flags = this.runProgressFlags();
+    const watch = this.toolWatch();
     const now = Date.now();
     return {
       phase: agentRunPhase(flags),
@@ -1007,6 +1057,10 @@ export class AgentSessionWrapper {
       stalledMs: this.stallNotifiedMs,
       noticeMs: this.livenessNoticeMs,
       abortMs: this.livenessAbortMs,
+      toolNoticeMs: this.livenessToolNoticeMs,
+      runningTool: watch.runningTool,
+      runningToolCallIds: watch.toolCallIds,
+      unboundedCommand: watch.unboundedCommand,
     };
   }
 
@@ -1030,10 +1084,22 @@ export class AgentSessionWrapper {
    * Deliberately narrow. A run in the phases where the wait belongs to something the app
    * cannot see inside — a model request, an MCP server still connecting, an extension's
    * preflight — gets noticed after RUN_STALL_NOTICE_MS of no SDK event, and only stopped
-   * after RUN_STALL_ABORT_MS when that is configured (it is not, by default). A command,
-   * a compaction, a retry backoff, an unanswered dialog, a subagent's report: untouched,
-   * however long they last, because their length is not evidence of a hang — and a
-   * command already has its own bounded timeout (lib/command-timeout.ts).
+   * after RUN_STALL_ABORT_MS when that is configured (it is not, by default). A compaction,
+   * a retry backoff, an unanswered dialog, a subagent's report: untouched, however long they
+   * last, because their length is not evidence of a hang.
+   *
+   * A running tool or command is the case in between. It is **said out loud** after
+   * RUN_TOOL_STALL_NOTICE_MS of no event at all — a clock on the silence, because the bare
+   * "Waiting for model…" the client used to print over a live command is the sentence that
+   * makes a hang look like a slow request — and it is never stalled away: a build that takes
+   * twenty minutes is a build, not a hang. The one thing that ends a run in these phases is
+   * a shell command with **no bound at all**: a command no timeout will ever reach holds the
+   * app indefinitely, so after RUN_UNBOUNDED_COMMAND_MS of silence the wrapper ends the run.
+   * That is the net for the pi built-in shell tool, for `PI_WEB_COMMAND_TIMEOUT_MS=0`, and
+   * for a user extension that owns the `bash` name and carries no bound of its own. "No
+   * bound" is read from the call's arguments: a default the tool imposes on its own side is
+   * invisible at this layer, and pi-desk's operations end such a command at their own
+   * default, long before this threshold, so the rule never reaches a bounded command.
    *
    * The notice is an `agent_stalled` event on the session's SSE stream plus a
    * `console.warn` in the server log; it changes no state the chat depends on. The stop
@@ -1048,10 +1114,17 @@ export class AgentSessionWrapper {
       this.endRunLiveness();
       return;
     }
+    const watch = this.toolWatch();
     const verdict = decideAgentRunStall(this.runProgressFlags(), {
       now: Date.now(),
       lastProgressAt: this.lastProgressAt,
-      thresholds: { noticeMs: this.livenessNoticeMs, abortMs: this.livenessAbortMs },
+      thresholds: {
+        noticeMs: this.livenessNoticeMs,
+        abortMs: this.livenessAbortMs,
+        toolNoticeMs: this.livenessToolNoticeMs,
+        unboundedCommandMs: this.livenessUnboundedCommandMs,
+      },
+      unboundedCommand: watch.unboundedCommand,
       notifiedMs: this.stallNotifiedMs,
       aborted: this.stallAborted,
     });
@@ -1060,9 +1133,12 @@ export class AgentSessionWrapper {
     const seconds = Math.round(verdict.noProgressMs / 1000);
     if (verdict.kind === "notice") {
       this.stallNotifiedMs = verdict.noProgressMs;
+      const threshold = verdict.phase === "tool" || verdict.phase === "bash"
+        ? `tool notice ${Math.round(this.livenessToolNoticeMs / 1000)}s`
+        : `abort ${this.livenessAbortMs > 0 ? `at ${Math.round(this.livenessAbortMs / 1000)}s` : "disabled"}`;
       console.warn(
         `[pi-web] session ${this.sessionId}: no SDK progress for ${seconds}s while ${verdict.phase}`
-        + ` (phase ${verdict.phase}, abort ${this.livenessAbortMs > 0 ? `at ${Math.round(this.livenessAbortMs / 1000)}s` : "disabled"})`,
+        + ` (phase ${verdict.phase}, ${threshold})`,
       );
       this.emit({
         type: "agent_stalled",
@@ -1072,14 +1148,40 @@ export class AgentSessionWrapper {
         waitingForMcp: flags.waitingForMcp,
         noticeMs: this.livenessNoticeMs,
         abortMs: this.livenessAbortMs,
+        toolNoticeMs: this.livenessToolNoticeMs,
+        runningTool: watch.runningTool,
+        unboundedCommand: watch.unboundedCommand,
+        reason: "stalled",
       });
       return;
     }
     this.stallAborted = true;
-    console.error(
-      `[pi-web] session ${this.sessionId}: stopping a run with no progress for ${seconds}s while ${verdict.phase}`
-      + ` (PI_WEB_RUN_STALL_ABORT_MS=${this.livenessAbortMs})`,
-    );
+    if (verdict.kind === "bound") {
+      console.error(
+        `[pi-web] session ${this.sessionId}: stopping a run on a shell command with no timeout that has been `
+        + `silent for ${seconds}s while ${verdict.phase} (PI_WEB_RUN_UNBOUNDED_COMMAND_MS=${this.livenessUnboundedCommandMs})`,
+      );
+      // Said before the abort, so the window shows why the run ended rather than learning
+      // it from a card that stopped moving.
+      this.emit({
+        type: "agent_stalled",
+        phase: verdict.phase,
+        noProgressMs: verdict.noProgressMs,
+        at: Date.now(),
+        waitingForMcp: flags.waitingForMcp,
+        noticeMs: this.livenessNoticeMs,
+        abortMs: this.livenessAbortMs,
+        toolNoticeMs: this.livenessToolNoticeMs,
+        runningTool: watch.runningTool,
+        unboundedCommand: true,
+        reason: "unbounded_command",
+      });
+    } else {
+      console.error(
+        `[pi-web] session ${this.sessionId}: stopping a run with no progress for ${seconds}s while ${verdict.phase}`
+        + ` (PI_WEB_RUN_STALL_ABORT_MS=${this.livenessAbortMs})`,
+      );
+    }
     void this.send({ type: "abort" }).catch((error: unknown) => {
       console.error(
         `[pi-web] the stalled-run abort for ${this.sessionId} failed:`,
@@ -3041,6 +3143,12 @@ export class AgentSessionWrapper {
             excludeFromContext: command.excludeFromContext as boolean | undefined,
             operations: createProjectCommandBashOperations({
               shellPath: this.inner.settingsManager.getShellPath(),
+              // A `!` command is a shell command like any other: the same installation
+              // default and the same ceiling go into the spawn, so the composer cannot
+              // bypass the bound the bash tool carries. Stated explicitly because a call
+              // site that passed 0 here would silently remove the bound.
+              defaultTimeoutMs: COMMAND_TIMEOUT_MS,
+              ceilingMs: COMMAND_CEILING_MS,
             }),
           },
         );
@@ -5248,6 +5356,10 @@ export async function startRpcSession(
       // A background run that stops on a printed tool call is invisible, so the
       // note that keeps it going matters more here than in a watched session.
       createUnparsedToolCallExtension(),
+      // pi-desk owns shell execution: the host bash tool is the implementation behind the
+      // `bash` name, so a command in this session carries the installation's default and
+      // ceiling. A user extension that owns the name stays in front (preferUserBashExtension).
+      createProjectCommandBashExtension({ cwd: sessionCwd, settings: settingsManager }),
       ...(subagentCodemode ? [subagentCodemode] : []),
       ...(subagentMcp && subagentResources
         ? [...subagentMcp.extensions, createSubagentMcpPolicyExtension(() => subagentResources)]
@@ -5295,6 +5407,9 @@ export async function startRpcSession(
               systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: Boolean(backgroundTasksSource.entryPath) }),
               extensionFactories: [
                 ...(builtins?.extensions ?? []),
+                // pi-desk owns shell execution: an unlocked chat's `bash` is this tool, with
+                // the installation's default and ceiling; a locked chat's policy withholds it.
+                createProjectCommandBashExtension({ cwd: sessionCwd, settings: settingsManager }),
                 createArtifactGuideExtension(),
                 // A chat with a folder saves into it; only a legacy chat still saves to Downloads.
                 ...(chatGrants && !chatFolder

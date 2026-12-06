@@ -202,6 +202,12 @@ export interface AgentRunStall {
   phase: AgentRunPhase;
   noProgressMs: number;
   at: number;
+  /**
+   * A shell command is running that no timeout will ever reach, so the silence has no
+   * bound. The status line says that, not the generic sentence: "no progress" alone does not
+   * tell the reader that waiting longer changes nothing and that Stop is the only end.
+   */
+  unboundedCommand?: boolean;
 }
 
 export interface CompactResultInfo {
@@ -343,6 +349,9 @@ const MODELS_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
 /** Longest the model list waits for the session read before it is requested anyway. */
 const MODELS_AFTER_SESSION_MAX_WAIT_MS = 1_500;
 const MAX_NOTICES = 5;
+/** The empty set of live tool call ids. One instance, so an idle session's state never
+ * changes identity and the cards that read it never re-render for a run that is not running. */
+const NO_TOOL_CALL_IDS: string[] = [];
 const NOTICE_VISIBLE_MS = 5000;
 const NOTICE_EXIT_ANIMATION_MS = 180;
 function createNoticeId(): string {
@@ -576,9 +585,35 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setRunStall((previous) => (previous === null ? previous : null));
       return;
     }
-    const next: AgentRunStall = { phase: liveness.phase, noProgressMs: liveness.stalledMs, at: Date.now() };
+    const next: AgentRunStall = {
+      phase: liveness.phase,
+      noProgressMs: liveness.stalledMs,
+      at: Date.now(),
+      unboundedCommand: liveness.unboundedCommand === true,
+    };
     setRunStall((previous) => (
       previous && previous.phase === next.phase && previous.noProgressMs === next.noProgressMs
+        && previous.unboundedCommand === next.unboundedCommand
+        ? previous
+        : next
+    ));
+  }, []);
+
+  /**
+   * The tool calls the server says this run is holding, from the same liveness read.
+   *
+   * A tool card with no result concludes "cancelled" from `!isStreaming && !result`, and the
+   * client's own `agentPhase` only knows the calls **its** event stream opened: a reload
+   * replays no events, so a page that opens a session mid-command paints a finished card
+   * over a live process. This is the half that survives the reload.
+   */
+  const [serverToolCallIds, setServerToolCallIds] = useState<string[]>(NO_TOOL_CALL_IDS);
+  const syncRunningToolCallIds = useCallback((state?: AgentStateResponse | null) => {
+    const ids = state?.runLiveness?.runningToolCallIds;
+    const next = ids && ids.length > 0 ? ids : NO_TOOL_CALL_IDS;
+    setServerToolCallIds((previous) => (
+      previous === next
+      || (previous.length === next.length && previous.every((id, index) => id === next[index]))
         ? previous
         : next
     ));
@@ -587,6 +622,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [compactResult, setCompactResult] = useState<CompactResultInfo | null>(null);
   const { compactNotice, setCompactNotice, reportCompactFailure } = useCompactNotice({ compactError, setCompactError, setCompactResult });
   const [agentPhase, setAgentPhase] = useState<AgentPhase>(null);
+
+  /**
+   * Every tool call the app has a right to paint as running: the calls this view's event
+   * stream opened (`agentPhase`), plus the calls the server says the run holds
+   * (`serverToolCallIds`, the half a reload has). A tool card that has no result asks this
+   * set before it says "cancelled" — the inference it used to make was a lie about a command
+   * the runtime is still running.
+   */
+  const runningToolCallIds = useMemo<ReadonlySet<string>>(() => {
+    const ids = new Set<string>(serverToolCallIds);
+    if (agentPhase?.kind === "running_tools") {
+      for (const tool of agentPhase.tools) ids.add(tool.id);
+    }
+    return ids;
+  }, [agentPhase, serverToolCallIds]);
   const [promptAnchorActive, setPromptAnchorActive] = useState(false);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [slashCommands, setSlashCommands] = useState<SlashCommandInfo[]>([]);
@@ -949,6 +999,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setSummarizationRetry(null);
     setAgentPhase(null);
     setRunStall(null);
+    setServerToolCallIds(NO_TOOL_CALL_IDS);
     setContextUsage(null);
     setSystemPrompt(null);
     setExtensionStatuses([]);
@@ -2020,6 +2071,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // (wrapper destroyed) means nothing is compacting.
       setIsCompacting(state?.isCompacting ?? false);
       syncRunStall(state);
+      syncRunningToolCallIds(state);
       setQueuedMessages(previous => mergeQueuedMessages(previous, state?.queuedMessages));
       const busy = data.running && state
         && (state.isStreaming || state.isPromptRunning || state.isCompacting);
@@ -2039,7 +2091,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch {
       // Network still down — the next poll / visibility / online tick retries.
     }
-  }, [finishPromptWithoutStream, seedStreamingSnapshot, syncLiveModel, syncRunStall]);
+  }, [finishPromptWithoutStream, seedStreamingSnapshot, syncLiveModel, syncRunStall, syncRunningToolCallIds]);
 
   // Recovery net for missed SSE events: while the agent is running, verify
   // against the server periodically and whenever the tab returns to the
@@ -2116,6 +2168,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         beginRunTiming();
         // A run begins: the last run's silence is over, whatever it was.
         setRunStall(null);
+        setServerToolCallIds(NO_TOOL_CALL_IDS);
         sdkAgentActiveRef.current = true;
         agentRunningRef.current = true;
         setAgentRunning(true);
@@ -2132,7 +2185,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (!agentRunningRef.current) break;
         const noProgressMs = typeof event.noProgressMs === "number" && event.noProgressMs > 0 ? event.noProgressMs : 0;
         const phase = (typeof event.phase === "string" ? event.phase : "waiting_model") as AgentRunPhase;
-        setRunStall({ phase, noProgressMs, at: Date.now() });
+        setRunStall({
+          phase,
+          noProgressMs,
+          at: Date.now(),
+          unboundedCommand: event.reason === "unbounded_command" || event.unboundedCommand === true,
+        });
         addNotice({
           type: "warning",
           message: t("chat.stalledNotice", { duration: formatTurnDurationCompact(noProgressMs, { withSeconds: true }) }),
@@ -2148,6 +2206,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         toolUpdateStatesRef.current.clear();
         setAgentPhase(null);
         setRunStall(null);
+        setServerToolCallIds(NO_TOOL_CALL_IDS);
         setRetryInfo(null);
         dispatch({ type: "end" });
         {
@@ -2183,6 +2242,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const agentWasActive = sdkAgentActiveRef.current;
         sdkAgentActiveRef.current = false;
         setRunStall(null);
+        setServerToolCallIds(NO_TOOL_CALL_IDS);
         if (!agentWasActive || rpcPromptPendingRef.current) break;
 
         const sid = sessionIdRef.current;
@@ -2201,6 +2261,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const promptWasPending = rpcPromptPendingRef.current;
           rpcPromptPendingRef.current = false;
           setRunStall(null);
+          setServerToolCallIds(NO_TOOL_CALL_IDS);
           optimisticUserMessageKeyRef.current = null;
           const firstNotification = notifyPromptStage(runId, event.aborted === true);
           if (!promptWasPending && !firstNotification) break;
@@ -3779,6 +3840,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     defaultModel: newSessionDefaultModel,
     savedDefaultThinkingLevel,
     agentPhase,
+    runningToolCallIds,
     runStall,
     isNew,
     editEntryId,

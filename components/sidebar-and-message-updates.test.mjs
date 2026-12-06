@@ -41,13 +41,31 @@ test("rename and delete failures surface an error instead of being swallowed", (
   assert.doesNotMatch(sidebarSource, /\/\* ignore \*\//);
 });
 
-test("interrupted tool calls render a cancelled marker instead of success styling", () => {
-  // Loaded (non-streaming) message + no paired result ⇒ aborted.
-  assert.match(messageSource, /aborted=\{!isStreaming && !result\}/);
+test("a tool call is cancelled only when the run is not inside it", () => {
+  // Loaded (non-streaming) message + no paired result used to be the whole rule. It is half
+  // true: a command the runtime is still running has no result by definition, so a build
+  // eight hours into its run painted "cancelled" over a live process — and a reload of that
+  // session had no events to correct it, because the row's events are never replayed. The
+  // card now asks which calls are live: the ones this view's events opened, plus the ones the
+  // server says the run holds.
+  assert.match(messageSource, /aborted=\{!isStreaming && !result && !held\}/);
+  assert.match(messageSource, /runningToolCallIds\?\.has\(tc\.toolCallId\)/);
+  // Membership decides the card, so the comparator compares it — by content, because the set
+  // is rebuilt whenever the run's phase object changes and no row re-renders for that.
+  assert.match(messageSource, /haveSameRunningToolCalls\(prev\.runningToolCallIds, next\.runningToolCallIds\)/);
+
+  const chatWindowSource = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+  assert.match(chatWindowSource, /runningToolCallIds=\{runningToolCallIds\}/, "the row is handed the set");
+  const hookSource = readFileSync(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8");
+  assert.match(hookSource, /const runningToolCallIds = useMemo<ReadonlySet<string>>/, "the set is the union of both halves");
+  assert.match(hookSource, /state\?\.runLiveness\?\.runningToolCallIds/, "the server's list is the half a reload has");
+  const rpcSource = readFileSync(new URL("../lib/rpc-manager.ts", import.meta.url), "utf8");
+  assert.match(rpcSource, /runningToolCallIds: watch\.toolCallIds/, "the run's own tool events answer it");
+
   assert.match(messageSource, /t\("chat\.toolCancelled"\)/);
   // Aborted styling is neutral slate, distinct from success: the card names its state
   // and the app's stylesheet paints that state (deeper than the 6% wash that read as
-  // a blank row on a phone).
+  // a blank row on a phone). A held call gets neither: it is neither cancelled nor done.
   assert.match(messageSource, /className=\{`tool-call-card\$\{isError \? " is-error" : aborted \? " is-aborted" : ""\}`\}/);
   const themeCss = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
   assert.match(themeCss, /\.tool-call-card\.is-aborted\s*\{[^}]*rgba\(148, 163, 184, 0\.11\)/);

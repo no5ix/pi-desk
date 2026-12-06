@@ -40,6 +40,7 @@ import { createSubagentSkillsBinding } from "./subagent-skills";
 import { appendSubagentInputFiles, loadSubagentInputFiles, subagentInputLimits } from "./subagent-input";
 import { projectTrustReloadOptions } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
+import { createProjectCommandBashExtension } from "./project-command-env";
 import type { McpHost } from "./mcp-host";
 import { createSubagentMcpPolicyExtension } from "./mcp-read-only-policy";
 import { resolveShellTools } from "./powershell-settings";
@@ -688,6 +689,10 @@ export function createSubagentController(
           })
         : undefined;
       const extensionFactories = [
+        // pi-desk owns shell execution: a subagent's `bash` runs the same operations as the
+        // parent's, so the installation's command default and ceiling apply here too. The
+        // loader's override keeps a user extension that owns the name in front of it.
+        createProjectCommandBashExtension({ cwd: childCwd, settings: settingsManager }),
         ...(codemodeExtension ? [codemodeExtension] : []),
         ...(mcp ? [...mcp.extensions, createSubagentMcpPolicyExtension(() => mcpScope)] : []),
         ...(skillsBinding.loaderOptions.extensionFactories ?? []),

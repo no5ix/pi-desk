@@ -410,6 +410,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     defaultModel,
     savedDefaultThinkingLevel,
     agentPhase,
+    runningToolCallIds,
     runStall,
     addNotice,
     isNew,
@@ -2201,6 +2202,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                     onOpenFileDiff={onOpenFileDiff}
                     onOpenSession={onOpenSession}
                     entryId={entryIds[idx]}
+                    // A tool call with no result is not a finished one: this is what says so.
+                    // The row used to conclude "cancelled" from `!isStreaming && !result`, so a
+                    // command the runtime is still running painted a finished card over a live
+                    // process, and a reload of that session had no events to correct it.
+                    runningToolCallIds={runningToolCallIds}
                     // A row that grows the page (a long prompt's "Expand", a report's
                     // header) keeps its place: the handler is stable, and the row's own
                     // entry id travels with the control.
@@ -2473,7 +2479,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
               );
             })()}
             {streamState.isStreaming && hasStreamingContent && streamState.streamingMessage && (
-              <MessageView message={streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} isStreaming cwd={messageCwd} onOpenFile={openFile} onOpenSession={onOpenSession} expandLatestThinking />
+              <MessageView message={streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} isStreaming runningToolCallIds={runningToolCallIds} cwd={messageCwd} onOpenFile={openFile} onOpenSession={onOpenSession} expandLatestThinking />
             )}
 
             {agentRunning && !hasStreamingContent && (agentPhase || isCompacting) && (

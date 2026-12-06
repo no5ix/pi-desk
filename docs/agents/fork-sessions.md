@@ -408,10 +408,38 @@ one) and applies it when the model left `timeout` out — `PI_WEB_COMMAND_TIMEOU
 minutes, `0` restores pi's behaviour. The default goes *into* the spawn, so pi kills the process
 tree at the deadline; the operations' existing grace (`#647`) then bounds a descendant the kill
 missed, and its grace timer is `unref`ed so it can never hold a quitting process. The model's own
-timeout always wins, longer or shorter: a long build is not a hang. Both entry points are covered
-— the tool (`createProjectCommandBashExtension`) and the composer's `!command`
-(`createProjectCommandBashOperations`). Pinned by `lib/command-timeout.test.mjs` and the added
-cases in `lib/project-command-env.test.mjs`.
+timeout always wins, longer or shorter: a long build is not a hang, and an argument over the
+installation's **ceiling** (`PI_WEB_COMMAND_CEILING_MS`, default 60 minutes, `0` = no ceiling) is
+clamped to the ceiling rather than run as asked — pi's built-in tool takes any number and sets no
+timer at all, so an explicit bound that the spawn does not enforce is a claim, not a bound.
+
+The bound belongs to the implementation, so **registration owns the name**: the host tool is
+registered in every session that can run a shell — a project session, a subagent-driven session,
+a subagent's own child session, a chat with a folder, a side chat (the project branch) — and
+pi's tool registry is keyed by name and extension tools are written over the built-ins, so
+`bash` resolves to the bounded implementation wherever pi-desk serves it. `defaultActive` stays
+false: a preset that left `bash` out (Chat only, a locked chat, `PRESET_NONE`) gains no shell
+tool, and `set_tools` behaves as it did. A user extension that owns `bash` keeps precedence
+(`preferUserBashExtension` drops pi-desk's tool and scrubs the conflict pi reports), which is
+why the extension is not forced in with `defaultActive: true`: that makes two tools whose names
+are `bash` **active at once** — pi keeps both (`tools.ts` dedups by name and activates by name),
+the model sees a duplicate schema, and pi reports an extension conflict. Both entry points are
+covered — the tool (`createProjectCommandBashExtension`) and the composer's `!command`
+(`createProjectCommandBashOperations`, which states the same default and ceiling at the call
+site). Pinned by `lib/command-timeout.test.mjs`, the added cases in
+`lib/project-command-env.test.mjs` and `lib/shell-execution-ownership.test.mjs` (the registered
+tool's schema, the registration at each session shape, a child session's loader scope, the
+user's precedence, the `!` call site, and that the watchdog sits behind the bound).
+
+Behind that, the run liveness rule catches a shell command **nothing** bounds: a user extension
+that owns `bash` and imposes no default, an explicit `PI_WEB_COMMAND_TIMEOUT_MS=0`. A `tool`
+phase is notice-only — a long build is not a hang — and a shell call with no bound in its
+**arguments** is stopped after `RUN_UNBOUNDED_COMMAND_MS` (45 minutes, above the 30-minute
+default) with `AgentStallVerdict.kind: "bound"`, a sentence that says the command had no bound
+(`chat.stalledUnboundedCommand`). Bound detection reads only `tool_execution_start.args`, because
+crediting the app's default to an implementation that never reads it (pi's built-in, a user
+extension) hides exactly the command the net exists for. Pinned by
+`lib/rpc-manager-unbounded-command.test.mjs` and `lib/agent-run-liveness.test.mjs`.
 
 ## A Markdown image with no address draws nothing (`lib/markdown.ts`, `components/FileViewer.tsx`, `components/MarkdownBody.tsx`)
 

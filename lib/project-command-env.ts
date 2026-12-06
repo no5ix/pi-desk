@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import {
+  COMMAND_CEILING_MS,
   COMMAND_TIMEOUT_MS,
   commandTimeoutDescriptionSuffix,
   commandTimeoutParametersSchema,
@@ -37,6 +38,11 @@ type ProjectCommandBashOperationsOptions = {
    * `0` runs it with no default, pi's own behaviour.
    */
   defaultTimeoutMs?: number;
+  /**
+   * The longest one command may hold the run, in ms, whether the bound came from the
+   * model's `timeout` or from `defaultTimeoutMs`. `0` removes the ceiling.
+   */
+  ceilingMs?: number;
 };
 
 type BashExecResult = Awaited<ReturnType<BashOperations["exec"]>>;
@@ -89,6 +95,7 @@ export function createProjectCommandBashOperations(
     localOperations = createLocalBashOperations({ shellPath: options.shellPath }),
     platform = process.platform,
     defaultTimeoutMs = COMMAND_TIMEOUT_MS,
+    ceilingMs = COMMAND_CEILING_MS,
   } = options;
 
   return {
@@ -102,8 +109,10 @@ export function createProjectCommandBashOperations(
       // pi's shell tool has no default timeout, so a command that never returns holds
       // the whole run (lib/command-timeout.ts). The default goes *into* the spawn: pi
       // then kills the process tree at the deadline, which a promise-side timer alone
-      // cannot do — it would abandon a live child and orphan it.
-      const effectiveTimeoutSeconds = resolveEffectiveTimeoutSeconds(timeout, defaultTimeoutMs);
+      // cannot do — it would abandon a live child and orphan it. The ceiling goes into
+      // the same spawn for the same reason: a bound the spawn does not enforce is a
+      // bound the command is free to ignore.
+      const effectiveTimeoutSeconds = resolveEffectiveTimeoutSeconds(timeout, defaultTimeoutMs, ceilingMs);
       let released = false;
       const execution = localOperations.exec(command, cwd, {
         ...executionOptions,
@@ -170,6 +179,8 @@ export function createProjectCommandBashExtension(options: {
   settings: ProjectShellSettings;
   /** Timeout for a command that asked for none, in ms; `0` leaves pi's no-default behaviour. */
   defaultTimeoutMs?: number;
+  /** The longest one command may hold the run, in ms; `0` removes the ceiling. */
+  ceilingMs?: number;
 }): InlineExtension {
   return {
     name: HOST_EXTENSION_NAME,
@@ -177,17 +188,28 @@ export function createProjectCommandBashExtension(options: {
     factory: (pi) => {
       const displayDefinition = createBashToolDefinition(options.cwd);
       const defaultTimeoutMs = options.defaultTimeoutMs ?? COMMAND_TIMEOUT_MS;
+      const ceilingMs = options.ceilingMs ?? COMMAND_CEILING_MS;
       pi.registerTool({
         ...displayDefinition,
         // pi's schema says "no default timeout", and the operations below impose one. The
         // parameter description is the model's whole contract about timeouts, so it is
         // restated here: a model that reads a default asks for more time for a long build.
-        description: `${displayDefinition.description.split("Optionally provide a timeout in seconds.")[0].trimEnd()}${commandTimeoutDescriptionSuffix(defaultTimeoutMs)}`.trim(),
-        parameters: commandTimeoutParametersSchema(defaultTimeoutMs),
+        description: `${displayDefinition.description.split("Optionally provide a timeout in seconds.")[0].trimEnd()}${commandTimeoutDescriptionSuffix(defaultTimeoutMs, ceilingMs)}`.trim(),
+        parameters: commandTimeoutParametersSchema(defaultTimeoutMs, ceilingMs),
         // This stands in for pi's built-in bash, so like it, it is active only when named:
         // by `defaultTools` (pi's default list names it), a preset or `set_tools`. Otherwise
         // pi turns it on at every start and reload, as it does any extension tool, whatever
         // `defaultTools` leaves out (#1235).
+        //
+        // Registration, not activation, is what makes pi-desk own shell execution: pi's tool
+        // registry is keyed by name and extension tools are written over the built-ins, so in
+        // every session that registers this tool the implementation behind `bash` is this one,
+        // and pi's built-in — which imposes no default and reads no ceiling — cannot execute a
+        // command. That is why every branch that can run a shell registers it (the project
+        // session, a chat with a folder, a subagent session and its child sessions); a side
+        // chat goes through the project branch. `defaultActive` stays false so a preset that
+        // left `bash` out — PRESET_NONE, read-only, a locked chat's policy — does not gain a
+        // shell tool it was asked not to have.
         defaultActive: false,
         execute(toolCallId, params, signal, onUpdate, context) {
           const executionDefinition = createBashToolDefinition(options.cwd, {
@@ -195,6 +217,7 @@ export function createProjectCommandBashExtension(options: {
             operations: createProjectCommandBashOperations({
               shellPath: options.settings.getShellPath(),
               defaultTimeoutMs,
+              ceilingMs,
             }),
           });
           return executionDefinition.execute(toolCallId, params, signal, onUpdate, context);

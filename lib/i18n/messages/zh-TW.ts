@@ -840,6 +840,7 @@ export const zhTWLocale: LocalePlugin = {
     "chat.stalledModel": "正在等待模型 — 已 {duration} 沒有進展",
     "chat.stalledMcp": "正在連線 MCP 伺服器 — 已 {duration} 沒有進展",
     "chat.stalledAdmission": "正在啟動本次執行 — 已 {duration} 沒有進展",
+    "chat.stalledUnboundedCommand": "正在執行沒有時間限制的命令 — 已 {duration} 沒有進展。點擊「停止」可結束本次執行。",
     "chat.stalled": "已 {duration} 沒有進展",
     "chat.stalledNotice": "已 {duration} 沒有任何回應。請求可能已卡住 —— 點擊「停止」可結束本次執行並取回你的訊息。",
     "chat.thinking": "正在思考...",

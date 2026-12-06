@@ -25,18 +25,20 @@ export function runStatePhase(prev: AgentPhase, isStreaming: boolean): AgentPhas
  * While compacting, messages queued for after it count beside it (`chat.compactingQueued`).
  *
  * `stall` is the server's word that the run has produced no event at all in one of the
- * phases where only a request the app cannot see inside is outstanding (lib/agent-run-liveness.ts).
- * It replaces the bare "Waiting for model…", which is the sentence that makes a stuck run
- * indistinguishable from a slow one: the same phase, said with the silence attached. The
- * phase still chooses the words, so a user reads *what* is silent, and a run that is
- * streaming, running a tool, compacting or waiting on a person is never described this way.
+ * phases where a request the app cannot see inside is outstanding, plus the tool phases
+ * where a command has gone quiet (lib/agent-run-liveness.ts). It replaces the bare
+ * "Waiting for model…", which is the sentence that makes a stuck run indistinguishable from
+ * a slow one: the same phase, said with the silence attached. The phase still chooses the
+ * words, so a user reads *what* is silent — and a command nothing will ever stop says so,
+ * because "no progress" alone does not tell a reader that waiting longer changes nothing.
+ * A run that is streaming, compacting, or waiting on a person is never described this way.
  */
 export function phaseLabel(
   phase: AgentPhase,
   t: Translate,
   isCompacting?: boolean,
   queuedCount = 0,
-  stall?: { phase: AgentRunPhase; noProgressMs: number } | null,
+  stall?: { phase: AgentRunPhase; noProgressMs: number; unboundedCommand?: boolean } | null,
 ): string | null {
   if (isCompacting) return queuedCount > 0 ? t("chat.compactingQueued", { count: queuedCount }) : t("chat.compacting");
   if (stall) {
@@ -44,6 +46,9 @@ export function phaseLabel(
     if (stall.phase === "mcp_wait") return t("chat.stalledMcp", { duration });
     if (stall.phase === "prompt_admission") return t("chat.stalledAdmission", { duration });
     if (stall.phase === "waiting_model") return t("chat.stalledModel", { duration });
+    // A command nothing will ever stop: "no progress" alone is not the news here. The
+    // reader has to learn that waiting longer changes nothing, and that Stop is the end.
+    if (stall.unboundedCommand) return t("chat.stalledUnboundedCommand", { duration });
     return t("chat.stalled", { duration });
   }
   if (phase?.kind === "running_tools") {
