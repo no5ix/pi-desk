@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { getRpcSession } from "@/lib/runtime-client";
+import { getRpcSession, getSessionIdsWithUnsettledSubagentRuns } from "@/lib/runtime-client";
 import { recordPageMemory, type DebugPageMemory } from "@/lib/server-memory";
-import { hasUnsettledSubagentRun } from "@/lib/subagent-runtime";
 
 const MAX_COUNT = 10_000_000;
 
@@ -57,6 +56,16 @@ export async function POST(
   const alive = Boolean(session?.isAlive());
   // A wrapper built before a hot reload lacks the method; its own timer still runs.
   if (alive && typeof session!.renewIdleTimer === "function") session!.renewIdleTimer();
+  // The run map belongs to the Pi SDK runtime, which is where subagents run: asked of
+  // `lib/subagent-runtime.ts` in this process it is always empty, which silently turned
+  // the page's "a subagent can still start a turn here" signal off (it feeds
+  // `shouldKeepStream` in lib/agent-event-connection.ts). Asked of the runtime client's
+  // cached status it is the runtime's own answer, read from the snapshot the client
+  // already holds: the running route polls the runtime on this same 30 s cadence, and a
+  // per-lease round trip would put a runtime call on a route every open tab polls, on the
+  // page's critical path. A runtime that is not answering has no cached list, which is
+  // the same "nothing is active" this route answered before.
+  const subagentsActive = getSessionIdsWithUnsettledSubagentRuns().includes(id);
   return NextResponse.json({
     success: true,
     // A run, a queued prompt, a `!` command or a compaction (isRunning()).
@@ -64,6 +73,6 @@ export async function POST(
     // An extension dialog waiting for an answer.
     awaitingInput: alive && session!.isAwaitingInput(),
     // A subagent under this session, at any depth, whose end starts a turn here.
-    subagentsActive: hasUnsettledSubagentRun(id),
+    subagentsActive,
   }, { headers: { "Cache-Control": "no-store" } });
 }

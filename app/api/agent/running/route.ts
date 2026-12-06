@@ -4,9 +4,9 @@ import {
   getAwaitingInputRpcSessionIds,
   getCompletionNotificationSuppressedRpcSessionIds,
   getRunningRpcSessionIds,
+  getSessionIdsWithUnsettledSubagentRuns,
 } from "@/lib/runtime-client";
 import { getSessionUiStateRevision } from "@/lib/session-ui-state";
-import { getSessionIdsWithUnsettledSubagentRuns } from "@/lib/subagent-runtime";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +15,16 @@ export const dynamic = "force-dynamic";
 // archive changed elsewhere; it costs one stat while the file is unchanged.
 // subagentsActiveSessionIds: sessions whose subagents can still start a run
 // there, so the sidebar announces their completion only after the last one.
+//
+// The subagent answer comes from the runtime client, not from
+// `lib/subagent-runtime.ts`. That module owns the run map, and the runs are made in
+// the Pi SDK runtime process: read in *this* process its map is always empty, so the
+// route answered "no subagents active" for every session (the sidebar's completion
+// gate and the stream-keep hint both lost their signal). Importing it here also put
+// the whole subagent chain — the SDK's AgentSession factory, the profile resolver,
+// the prompt planner, the skills binding, the input loader — into a route every
+// visible tab polls: measured +157 MB RSS and +392 ms of module load over the SDK
+// import alone, for an answer that can only be empty.
 export async function GET() {
   return NextResponse.json(
     {
