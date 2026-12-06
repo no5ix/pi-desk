@@ -11993,7 +11993,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
    clears the New Session plate above. The height is untouched: 30px from
    `.sidebar-header-row`, 44px on a finger. */
 .sidebar-scheduled-row {
-  margin-top: 4px;
+  margin-top: 3px;
 }
 
 .sidebar-scheduled-row.is-active {
