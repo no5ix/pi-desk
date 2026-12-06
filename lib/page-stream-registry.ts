@@ -12,7 +12,20 @@ import { describeStreamClient, type StreamClient } from "./stream-client";
  * (see lib/file-watch-registry.ts): Symbol.for + globalThis shares one registry.
  */
 
-export type PageStreamKind = "terminal" | "file-watch" | "app-events" | "git";
+export type PageStreamKind =
+  | "terminal"
+  | "file-watch"
+  | "dir:watch"
+  | "app-events"
+  | "git"
+  // The four per-page feeds the shared app-events stream superseded for the browser, and
+  // which e2e, phone and panel clients still open. Registered so their backlog is a number
+  // in `streams.queued`: an unregistered stream reports 0 bytes, and a store the meter
+  // cannot name is a store the valve cannot release.
+  | "agent-running"
+  | "background-tasks"
+  | "background-tasks-running"
+  | "scheduled-tasks";
 
 export interface PageStreamLabel extends StreamClient {
   kind: PageStreamKind;

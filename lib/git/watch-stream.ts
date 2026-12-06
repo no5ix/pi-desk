@@ -69,11 +69,16 @@ export function createGitWatchResponse(options: GitWatchStreamOptions, request: 
   // browser): the Debug panel counts these per page with the agent's, because the
   // browser's HTTP/1.1 pool is what the panel's own reads compete with.
   // The queue is metered through this once the stream exists (lib/server-memory.ts).
+  //
+  // Registered **inside** `start()`, and released by `cleanup()`. Registered before the
+  // stream exists, a request whose client vanished before streaming began kept a label
+  // entry forever, and nothing else released it.
   let queuedBytes: (() => number) | null = null;
-  const releasePageStream = registerPageStream(pageStreamLabel("git", request), () => queuedBytes?.() ?? 0);
+  let closeStream: (() => void) | null = null;
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      const releasePageStream = registerPageStream(pageStreamLabel("git", request), () => queuedBytes?.() ?? 0);
       const writer = createSseWriter(controller, { label: "git", onClose: () => cleanup() });
       queuedBytes = writer.queuedBytes;
       const watchers: FSWatcher[] = [];
@@ -167,7 +172,28 @@ export function createGitWatchResponse(options: GitWatchStreamOptions, request: 
       }, KEEP_ALIVE_MS);
 
       writer.send(`event: connected\ndata: ${JSON.stringify({ repoId: options.repoId })}\n\n`);
+      closeStream = cleanup;
+      // Asked after everything is armed, exactly as the other long-lived streams do it
+      // (`lib/file-watch-stream.ts:247`, `app/api/terminal/[id]/events/route.ts:64`):
+      // a signal that is **already** aborted fires no event, so arming the watchers, the
+      // bus listener and the keep-alive interval and then registering the listener that
+      // can never fire strands all of them - 24 `fs.watch` slots, 24 debounce timers, a
+      // 25 s interval that keeps the loop alive, and the page-stream entry - for every
+      // git-panel open/close that raced a disconnect. Grew with panel use and never decayed.
+      if (request.signal.aborted) {
+        cleanup();
+        return;
+      }
       request.signal.addEventListener("abort", cleanup, { once: true });
+    },
+    // A consumer that cancels the body never fires `abort` on the request signal, and
+    // `createSseWriter`'s `onClose` runs only when the writer closes the stream. Without
+    // this, that disconnect leaves the same set alive for the process's life. (No `return()`:
+    // with it, the `ReadableStream<Uint8Array>` constructor picks the byte-stream overload and
+    // the enqueue call no longer type-checks - `cancel()` is the shape the app's other streams
+    // use, and it is the one a disconnect reaches.)
+    cancel() {
+      closeStream?.();
     },
   }, sseQueuingStrategy());
 

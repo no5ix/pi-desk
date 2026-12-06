@@ -1120,7 +1120,10 @@ export async function GET(
             });
             // Counted, and listed under the page that opened it (`?holder=`).
             const releaseCount = registerFileWatch();
-            const releasePage = registerPageStream(pageStreamLabel("file-watch", request));
+            // Metered, not just counted: `streams.queued` sums what the registry can
+            // name, and a stream registered without a meter reports 0 bytes (the 5.9 GB
+            // field leak was invisible for exactly this reason - lib/sse-backpressure.ts).
+            const releasePage = registerPageStream(pageStreamLabel("file-watch", request), () => writer.queuedBytes());
             releaseWatch = () => {
               releaseCount();
               releasePage();
@@ -1167,6 +1170,27 @@ export async function GET(
       }
       let watcher: fs.FSWatcher | null = null;
       let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+      // One release for every way this stream can end (writer close, body cancel, request
+      // abort). Counted and metered like the per-file watch: an unregistered stream is
+      // invisible to `streams.queued`, and an uncounted watcher is invisible to the
+      // debug panel's watch list.
+      let released = false;
+      let releaseCount: (() => void) | null = null;
+      let releasePage: (() => void) | null = null;
+      const release = () => {
+        if (released) return;
+        released = true;
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = null;
+        try {
+          watcher?.close();
+        } catch {
+          // Closed by the filesystem already.
+        }
+        watcher = null;
+        releaseCount?.();
+        releasePage?.();
+      };
       const isIgnoredEventPath = (eventPath: string | Buffer | null | undefined): boolean => {
         if (typeof eventPath !== "string" || eventPath.length === 0) return false;
         return eventPath
@@ -1178,11 +1202,10 @@ export async function GET(
         start(controller) {
           const writer = createSseWriter(controller, {
             label: "dir:watch",
-            onClose: () => {
-              if (debounceTimer) clearTimeout(debounceTimer);
-              try { watcher?.close(); } catch { /* ignore */ }
-            },
+            onClose: () => release(),
           });
+          releaseCount = registerFileWatch();
+          releasePage = registerPageStream(pageStreamLabel("dir:watch", request), () => writer.queuedBytes());
           const send = (eventName: string, data: Record<string, unknown>) => {
             const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
             // Not droppable: one coalesced frame per burst is the notice that the
@@ -1222,12 +1245,25 @@ export async function GET(
             }
           }
           watcher.on("error", () => {
+            release();
             try { controller.close(); } catch { /* ignore */ }
           });
+          // The per-file watch above has this pair; this stream did not, so a client that
+          // went away without cancelling the body (a phone off the network, a tab that
+          // never read) kept the `fs.watch` fd and its 400 ms debounce timer alive for the
+          // life of the process, in no registry, with no count.
+          if (request.signal.aborted) {
+            release();
+            try { controller.close(); } catch { /* ignore */ }
+            return;
+          }
+          request.signal.addEventListener("abort", () => {
+            release();
+            try { controller.close(); } catch { /* ignore */ }
+          }, { once: true });
         },
         cancel() {
-          if (debounceTimer) clearTimeout(debounceTimer);
-          try { watcher?.close(); } catch { /* ignore */ }
+          release();
         },
       }, sseQueuingStrategy());
       return new Response(stream, {

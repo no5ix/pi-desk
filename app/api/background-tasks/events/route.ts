@@ -1,5 +1,6 @@
 import { subscribeBackgroundTasksChanges } from "@/lib/background-tasks/client";
 import { createSseWriter, sseQueuingStrategy } from "@/lib/sse-backpressure";
+import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,10 @@ export async function GET(request: Request) {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       const writer = createSseWriter(controller, { label: "background-tasks/events", onClose: () => cleanup() });
+      // Registered and metered: the shared app-events stream took over from this one for
+      // the browser, and a stream the registry cannot name is a stream whose backlog the
+      // memory meter reports as 0 bytes (lib/page-stream-registry.ts).
+      const releasePage = registerPageStream(pageStreamLabel("background-tasks", request), () => writer.queuedBytes());
       let closed = false;
       let unsubscribe = () => {};
       let heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -40,6 +45,7 @@ export async function GET(request: Request) {
         closed = true;
         if (heartbeat) clearInterval(heartbeat);
         unsubscribe();
+        releasePage();
         request.signal?.removeEventListener("abort", cleanup);
         try { controller.close(); } catch { /* already closed */ }
       };
@@ -77,6 +83,16 @@ export async function GET(request: Request) {
           if (closed) return;
           writer.send(":\n\n", { droppable: true });
         }, 30_000);
+      }
+      // A signal that is **already** aborted fires no event. Arming the subscription and
+      // the 30 s heartbeat and then registering the listener that can never fire keeps both
+      // alive, with the global listeners they hold, for the life of the process - the check
+      // every long-lived stream in the app makes (`lib/file-watch-stream.ts`,
+      // `app/api/terminal/[id]/events/route.ts`). Cheap to state, and the leak it closes
+      // grows with every open and close that races a disconnect.
+      if (request.signal?.aborted) {
+        dispose();
+        return;
       }
     },
     cancel() {
