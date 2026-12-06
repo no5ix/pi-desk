@@ -2000,6 +2000,17 @@ function TextFileViewer({
    * is how a keystroke typed during a save disappeared. Now a response names the
    * buffer revision it wrote: the disk holding `a` never makes the buffer `a`.
    */
+  /**
+   * `refreshDiff`, reached through a ref, so the save machine is not asked to name it.
+   *
+   * The machine's deps are `[filePath, writeBuffer, writeThroughShell, fetchContent]` on
+   * purpose: a machine rebuilt on a render has lost the buffer it protects, the revision
+   * count, the write in flight and the disk's version. `refreshDiff`'s identity moves with
+   * the tab's diff coordinates, so the settled write reaches it the way it reaches the
+   * other two — through a ref, assigned during render.
+   */
+  const refreshDiffRef = useRef<() => void>(() => {});
+
   const autoSave = useMemo(() => createAutoSave({
     delayMs: AUTO_SAVE_MS,
     // The gates the toolbar's own save loop had, in the machine's words. A buffer with
@@ -2061,10 +2072,18 @@ function TextFileViewer({
       // file was written through its handle, the bytes the write put there *are* the
       // document, and a read of the empty path answers with an error and paints it over
       // the words the reader just saved.
-      if (filePath) void fetchContent(filePath, {
-        reason: "save-confirmation",
-        diskIsUnversioned: !settledBase?.version,
-      });
+      if (filePath) {
+        void fetchContent(filePath, {
+          reason: "save-confirmation",
+          diskIsUnversioned: !settledBase?.version,
+        });
+        // The write is what moved the working tree, and the working tree is what answers
+        // whether this file has a diff at all. The watcher's frame for this very write is
+        // swallowed as our own echo, so nothing else asks: without this, a file edited and
+        // saved in the panel kept answering "no changes", and the header's File Mode list
+        // kept no `Diff` row over bytes git calls modified.
+        refreshDiffRef.current();
+      }
     },
     onStaleSave: () => {
       // The disk has the text that was written; the buffer is newer. The machine
@@ -2489,13 +2508,30 @@ function TextFileViewer({
     };
   }, [filePath, fetchContent, sourceSessionId, diffSessionId, compareWith, untitled]);
 
+  /**
+   * Ask again about this file's diff: the working tree, the comparison pair, the session's
+   * record — whichever of them this tab reads.
+   *
+   * Two gestures ask it. The watcher's frame, through `synchronize` below, because the disk
+   * moved under a buffer with none of our words in it. And the header's File Mode button, as
+   * its list opens (2026-01, by request), because that list's rows are the views this file
+   * **has**, and `Diff` is one of them only while an answer says there is a change: a tab
+   * opened on a clean file answered "no diff", the reader then edited the file (auto save
+   * wrote it, the agent wrote it, a second window wrote it), and the click opened the same
+   * list as before — no `Diff` row on a file the repository calls modified.
+   */
+  const refreshDiff = useCallback(() => {
+    if (compareWith) void fetchCompareDiff(filePath, compareWith);
+    else void fetchGitDiff(filePath);
+    if (diffSessionId) void fetchSessionDiff(filePath, diffSessionId);
+  }, [compareWith, fetchCompareDiff, fetchGitDiff, filePath, diffSessionId, fetchSessionDiff]);
+  refreshDiffRef.current = refreshDiff;
+
   const synchronize = () => {
     // The watcher reported a disk the editor has not seen, for a buffer with nothing of
     // ours in it: this read is the disk's word, and it moves the base.
     void fetchContent(filePath, { reason: "watcher" });
-    if (compareWith) void fetchCompareDiff(filePath, compareWith);
-    else void fetchGitDiff(filePath);
-    if (diffSessionId) void fetchSessionDiff(filePath, diffSessionId);
+    refreshDiff();
   };
 
   useFileWatch(filePath, sourceSessionId, watchEnabled && !untitled, {
@@ -2604,11 +2640,37 @@ function TextFileViewer({
     : "files.compareLoadFailed";
   /** Both sides of a comparison, in the pane and in the tab's tooltip. */
   const compareLabel = compareWith ? `${filePath} \u2194 ${compareWith}` : "";
-  // Which record the diff view shows. The session's own wins when it exists: the
-  // `Edited files` card that opened this tab counted those calls, and a change the
-  // agent committed leaves no git diff to show. A file with both offers the switch.
-  const diffSource: "session" | "git" = hasSessionDiff && !preferGitDiff ? "session" : "git";
-  const activeDiff: GitFileDiffResponse | null = diffSource === "session" ? sessionDiff : gitDiff;
+  /**
+   * The reader's own unsaved words, against the disk's bytes this tab read.
+   *
+   * "Is there a diff" used to be asked only of the repository and of the session, and
+   * neither of them knows about a buffer with edits: type into a clean file and
+   * `/api/git/diff` keeps answering the file as it lies on disk, so the File Mode list
+   * offered Source, Preview and Edit and no Diff — over a document whose words are not the
+   * disk's. The buffer is the third record, and by default it wins: it is the text the
+   * reader is looking at. `files.diffSwitchToGit` (the row's own switch) lifts the working
+   * tree above it, because that press is a named choice of the repository over the buffer.
+   *
+   * Only a complete read is a base. A truncated read is a prefix, and a prefix beside a
+   * whole buffer is a diff that is one enormous deletion; the preview view applies the same
+   * `!data.truncated` rule for the same reason.
+   */
+  const diskContent = data?.content ?? "";
+  const hasBufferDiff = dirty && draft !== null && !data?.truncated && draft !== diskContent;
+  // Which record the diff view shows. The reader's own buffer leads while it has edits;
+  // then the session's record, because the `Edited files` card that opened this tab counted
+  // those calls and a change the agent committed leaves no git diff to show. A file with
+  // both offers the switch.
+  const diffSource: "session" | "git" | "buffer" = preferGitDiff
+    ? "git"
+    : hasBufferDiff
+      ? "buffer"
+      : hasSessionDiff
+        ? "session"
+        : "git";
+  const activeDiff: GitFileDiffResponse | null = diffSource === "buffer"
+    ? { supported: true, original: diskContent, modified: draft ?? "" }
+    : diffSource === "session" ? sessionDiff : gitDiff;
 
   /**
    * When the diff's two sides travel with the answer, the Monaco diff editor
@@ -2617,7 +2679,7 @@ function TextFileViewer({
    * session's record of a file).
    */
   const diffHasSides = typeof activeDiff?.original === "string" && typeof activeDiff?.modified === "string";
-  const hasDiff = diffSource === "session" ? hasSessionDiff : hasGitDiff;
+  const hasDiff = diffSource === "git" ? hasGitDiff : diffSource === "session" ? hasSessionDiff : hasBufferDiff;
   const diffResolved = gitDiffResolved && compareSettled && (!diffSessionId || sessionDiffResolved);
   const diffLoading = gitDiffLoading || (Boolean(diffSessionId) && sessionDiffLoading);
   const isDeletedDiff = hasDiff && activeDiff?.status === "deleted";
@@ -2626,11 +2688,14 @@ function TextFileViewer({
     // A refusal is not "this file has no change": the diff mode stays, and the
     // pane says what the refusal was. The same rule covers a comparison whose
     // pair could not be read: `Compare with X` that quietly became a text editor
-    // is the regression this line guards.
-    if (diffResolved && !hasDiff && !gitDiffDenial && !compareFailed && displayMode === "diff") {
+    // is the regression this line guards. A re-check that is still out is not an
+    // answer either: the button's open asks one on a file the reader believes is
+    // changed, and a mode that demotes on the way to the news is a view that
+    // blinks out under a click.
+    if (diffResolved && !diffLoading && !hasDiff && !gitDiffDenial && !compareFailed && displayMode === "diff") {
       updateDisplayMode("source");
     }
-  }, [displayMode, diffResolved, hasDiff, gitDiffDenial, compareFailed, updateDisplayMode]);
+  }, [displayMode, diffResolved, diffLoading, hasDiff, gitDiffDenial, compareFailed, updateDisplayMode]);
 
   // Wait for the diff requests before restoring diff mode so the unresolved
   // placeholder cannot immediately demote it back to source.
@@ -3491,15 +3556,18 @@ function TextFileViewer({
               control whose reach the row never showed. The strip's four tabs are the row's
               own choice, so they are the row's controls. */}
           {/* A file the agent changed and the working tree also changed: both
-              records exist, so the diff view says which one it shows and swaps. */}
+              records exist, so the diff view says which one it shows and swaps.
+              The row names the record the press **takes you to**, so it reads
+              straight from a buffer with unsaved edits too: that press is the
+              named choice of the repository over the reader's own words. */}
           {effectiveDisplayMode === "diff" && hasSessionDiff && hasGitDiff && (
             <button
               type="button"
               className="file-viewer-mode-button"
               onClick={() => setPreferGitDiff((value) => !value)}
-              title={t(diffSource === "session" ? "files.diffSwitchToGit" : "files.diffSwitchToSession")}
+              title={t(diffSource === "git" ? "files.diffSwitchToSession" : "files.diffSwitchToGit")}
             >
-              {t(diffSource === "session" ? "files.diffSwitchToGit" : "files.diffSwitchToSession")}
+              {t(diffSource === "git" ? "files.diffSwitchToSession" : "files.diffSwitchToGit")}
             </button>
           )}
 
@@ -3642,13 +3710,19 @@ function TextFileViewer({
                   mode: DISPLAY_MODE_GLYPHS[mode],
                   label: t(DISPLAY_MODE_LABEL_KEYS[mode]),
                   title: mode === "diff"
-                    ? t(diffSource === "session" ? "files.diffFromSessionTitle" : "i18n.compareHead")
+                    ? t(diffSource === "session"
+                      ? "files.diffFromSessionTitle"
+                      : diffSource === "buffer" ? "files.diffFromBufferTitle" : "i18n.compareHead")
                     : t(DISPLAY_MODE_LABEL_KEYS[mode]),
                 }))}
                 current={DISPLAY_MODE_GLYPHS[effectiveDisplayMode]}
                 // A row of this menu is the reader's own choice: it is the one gesture
                 // whose view the tab's record carries as a pick.
                 onSelect={(mode) => updateDisplayMode(mode, { picked: true })}
+                // Opening the list asks what this file has **now**: the diff answers are
+                // what makes the `Diff` row exist, and a fresh read of them is the whole
+                // point of the click.
+                onOpen={refreshDiff}
                 label={t("files.fileMode")}
                 title={t("i18n.fileViewMode")}
               />
@@ -3761,6 +3835,11 @@ function TextFileViewer({
             {diffSource === "session" && (
               <div className="file-diff-source-note">
                 {t("files.diffFromSession", { count: sessionDiff?.changes ?? 0 })}
+              </div>
+            )}
+            {diffSource === "buffer" && (
+              <div className="file-diff-source-note">
+                {t("files.diffFromBuffer")}
               </div>
             )}
             {diffHasSides ? (

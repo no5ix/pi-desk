@@ -69,6 +69,18 @@ interface Props {
   label: string;
   /** The button's tooltip and the list's accessible name. */
   title: string;
+  /**
+   * Asked as the list **opens**, before it is placed: the caller re-checks what this file
+   * has, because the rows are read from the state that check updates (2026-01, by request).
+   *
+   * The list is a question the reader is asking now — "what can I see of this file?" — and
+   * the answer computed when they last asked is stale. `Diff` is one of the rows only while
+   * some record says the file changed, and a tab opened on a clean file keeps that answer
+   * while the file moves underneath it: the reader edits it, the agent writes it, another
+   * window writes it, and the click opened a list with no `Diff` row on a file the
+   * repository calls modified. The click is the moment the ask is made, so the click asks.
+   */
+  onOpen?: () => void;
 }
 
 /**
@@ -78,7 +90,7 @@ interface Props {
  * means (the tab's restored state, the panel's scroll, the editor's mount); this component
  * only asks.
  */
-export function FileViewModeMenu({ modes, current, onSelect, label, title }: Props) {
+export function FileViewModeMenu({ modes, current, onSelect, label, title, onOpen }: Props) {
   const menu = useAnchoredMenu({ minWidth: 208, maxHeight: 320 });
   const items = useMemo<AppPopoverMenuItem[]>(
     () => modes.map((option) => ({
@@ -98,7 +110,12 @@ export function FileViewModeMenu({ modes, current, onSelect, label, title }: Pro
         type="button"
         data-mode={current}
         className={`file-viewer-mode-button file-viewer-mode-menu${menu.open ? " is-active" : ""}`}
-        onClick={(event) => menu.toggle(event.currentTarget)}
+        onClick={(event) => {
+          // Opening, never closing: the press that shuts the list asks for nothing.
+          // The check lands after the list is painted, and `modes` re-renders its rows.
+          if (!menu.open) onOpen?.();
+          menu.toggle(event.currentTarget);
+        }}
         aria-haspopup="menu"
         aria-expanded={menu.open}
         title={title}

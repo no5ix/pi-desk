@@ -766,6 +766,39 @@ and is not this row. The glyph set, the words behind each glyph
 (`DISPLAY_MODE_LABEL_KEYS`) and the diff row's tooltip (`files.diffFromSessionTitle`) are
 unchanged.
 
+**The `Diff` row is a question the click asks, and the buffer is a diff record of its own**
+(2026-01, by request). The list's rows are the views this file **has**, and `Diff` is one of them
+only while some record says the file changed. Two answers were stale at the moment the reader
+asked: the tab opened on a clean file, the file was edited (auto save wrote it, the agent wrote
+it, a second window wrote it), and the click opened the same list as the first — no `Diff` row on
+bytes git calls modified; and a buffer with **unsaved** edits contributed nothing at all, because
+`/api/git/diff` and `/api/sessions/[id]/file-diff` are both asked of the disk, so typing into a
+clean file left the list with Source, Preview and Edit over words that are not the disk's. So:
+
+- `FileViewModeMenu` takes `onOpen`, fired as the list opens (never on the press that closes it),
+  and `FileViewer` answers with `refreshDiff()` — the working tree, the comparison pair, the
+  session's record, whichever this tab reads. The rows re-render when the answer lands; the
+  fetch keeps the previous answer in state, so a re-check never blanks the pane, and the
+  demote-to-`Source` effect now waits on `!diffLoading` (a re-check on its way is not an answer).
+- A settled write calls `refreshDiff()` through `refreshDiffRef`. The watcher's frame for the
+  app's own save is swallowed as our own echo, so nothing else re-reads the working tree after
+  the panel's own save — and the save machine must not gain a dependency whose identity moves
+  (a rebuilt machine has lost the buffer it protects), which is why the ref, not the callback,
+  is what `onSettled` calls.
+- `diffSource` is `"buffer" | "session" | "git"`. The reader's buffer leads while it is dirty and
+  its words differ from the read that produced them (`hasBufferDiff`), the session's record next,
+  the working tree last; `preferGitDiff` — the header's `files.diffSwitchToGit` press, a named
+  choice of the repository — lifts git above both. A buffer diff is synthesized as
+  `{ supported: true, original: <disk bytes>, modified: <draft> }`, so it rides the existing
+  two-sided `MonacoDiffView` branch with no new renderer, and it is offered only over a
+  **complete** read (`!data.truncated`): a prefix beside a whole buffer is a diff that is one
+  enormous deletion, the same rule the preview view applies.
+
+The pane and the row say which record is on screen: `files.diffFromBuffer` ("Unsaved changes in
+this editor") as the diff's source note, `files.diffFromBufferTitle` as the row's tooltip, and the
+row's switch names the record the press **takes you to** (`diffSource === "git"` asks for the
+session's, anything else asks for the working tree's).
+
 **The outline's column is the reader's, and its floor is the header's.** Its width is dragged
 from the column's left edge (`panel-resize-handle` + `hooks/useResizablePanel`, the width kept
 per device in `pi-file-toc-width`, written as `--file-toc-width`, 268px by default) and capped
