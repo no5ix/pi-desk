@@ -24151,9 +24151,13 @@ button.workspace-search-file-head:hover {
   flex-wrap: wrap;
 }
 
+/* The header's controls are plates, not boxes: they are told apart by their fill and
+   the gap between them, so the hairline around each is dropped here. The border box is
+   kept transparent so a control's measured size never moves with its border. */
 .res-range-select {
   min-width: 96px;
   font-size: var(--fs-caption);
+  border-color: transparent;
 }
 
 .res-button {
@@ -24162,7 +24166,7 @@ button.workspace-search-file-head:hover {
   gap: 6px;
   height: 28px;
   padding: 0 10px;
-  border: var(--hairline) solid var(--border);
+  border: var(--hairline) solid transparent;
   border-radius: var(--radius-sm);
   background: var(--bg-panel);
   color: var(--text-muted);
@@ -24180,15 +24184,15 @@ button.workspace-search-file-head:hover {
   gap: 4px;
   padding: 2px 8px;
   border-radius: var(--radius-sm);
-  border: var(--hairline) solid var(--border);
+  border: var(--hairline) solid transparent;
   background: var(--surface-muted);
   color: var(--text-muted);
   font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.res-chip--elevated { color: var(--warning); border-color: var(--warning); }
-.res-chip--critical { color: var(--danger); border-color: var(--danger); }
+.res-chip--elevated { color: var(--warning); }
+.res-chip--critical { color: var(--danger); }
 
 /* The line under the header: which process, how long, how much history. */
 .res-meta {
@@ -24217,12 +24221,11 @@ button.workspace-search-file-head:hover {
   gap: 10px;
   margin-top: 12px;
   padding: 10px 12px;
-  border: var(--hairline) solid var(--warning);
+  border: var(--hairline) solid transparent;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--warning) 10%, var(--bg-panel));
 }
 .res-pressure--critical {
-  border-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, var(--bg-panel));
 }
 .res-pressure svg { flex: none; margin-top: 2px; color: var(--warning); }
