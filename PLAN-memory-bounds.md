@@ -258,8 +258,32 @@ pruners' self-report.
   same assertion, the same 7-minute delta on `idle.lastResetAt`, with
   `git show HEAD:app/api/agent/[id]/lease/route.ts` in place): a pre-existing failure in
   this tree, classified, not caused by these changes and not weakened.
-- Live measurement on this checkout's dev server, port and runtime as recorded in the
-  final report.
+- Live measurement on this checkout's dev server (`npm run dev`, port 30142, Pi SDK
+  runtime adopted at pid 43197), one identical 2-round soak before and after:
+
+  | number (MB) | BEFORE | AFTER |
+  | --- | --- | --- |
+  | RSS peak | 4416 | 2740 |
+  | RSS settled | 3776 | 2534 |
+  | managed peak | 1261 | 1128 |
+  | managed settled | 745 | 761 |
+  | heapUsed settled | 558 | 305 |
+  | external settled | 307 | 307 |
+  | arrayBuffers settled | 184 | 184 |
+  | pressure seen | `none` at every sample | `spike` / `rising`; valve ran 6x |
+
+  The valve fired live and said what it did:
+  `memory pressure (spike): reported 24 MB, managed 1016 MB → 1016 MB: session path
+  lookups -0 MB, read-only session views -24 MB, calendar prompt cache -0 MB`, then
+  `2 runs freed under 4 MB — backing off`. The heartbeat file for the port carries the
+  peaks, the trend, the runtime's pid/rss/session count and `lastPressure`, which is the
+  part that outlives the process.
+
+- One wrinkle the run exposed, recorded rather than papered over: the debug route's
+  `pressure.lastPressureRun` is per module instance. Under `next dev` the sampler runs in
+  the instrumentation's instance of `lib/server-memory.ts` while a route bundle gets its
+  own, so the route can report `none` while the heartbeat file reports the run. The
+  heartbeat file is the process-wide record; the log line is the one a person sees.
 
 ## Acceptance criteria
 
