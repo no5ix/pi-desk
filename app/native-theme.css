@@ -21695,31 +21695,40 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   border-color: transparent !important;
 }
 
-/* The Edit panel's scrollbar is the app's scrollbar, not Monaco's. The ink is already
-   one token — `scripts/build-ayu-monokai.mjs` paints the light slider with
-   `--scroll-thumb` — but Monaco draws it 10px wide, square and behind a shadow, so on
-   paper it read as a heavy bar beside the Source view's thin rounded thumb. The slider
-   takes the app's thumb: the same ink, the 2px transparent border that thins it, the pill
-   radius, no shadow. Three-class selectors outrank the two-class rules the theme
+/* Monaco's scrollbars are the app's scrollbars, not Monaco's — the `Edit` panel and the
+   `Diff` tab alike. The ink is already one token — `scripts/build-ayu-monokai.mjs` paints
+   the light slider with `--scroll-thumb` — but Monaco draws it 10px wide, square and behind
+   a shadow, so on paper it read as a heavy bar beside the Source view's thin rounded thumb.
+   The slider takes the app's thumb: the same ink, the 2px transparent border that thins it,
+   the pill radius, no shadow. Three-class selectors outrank the two-class rules the theme
    generates for `.slider`; the shadow needs `!important` because Monaco injects its theme
-   stylesheet after this one, at equal specificity. */
-.code-editor-monaco .monaco-editor .scrollbar > .slider {
+   stylesheet after this one, at equal specificity.
+   The `Diff` tab is in this group because it is a Monaco surface too
+   (`components/MonacoDiffView.tsx`): the widget's two side editors each render their own
+   scrollbar — the split pair is the bar at the original side's right edge and the bar at the
+   modified side's — and a side editor is a `.monaco-editor`, so the same rules reach it once
+   the diff host is named beside the editor host. The geometry already matches: the Settings ›
+   Editor record (`useShadows: false`, both sizes 10) is handed to the two side editors the
+   same way it is handed to the Edit panel; only the paint was missing. The diff editor's own
+   sheet paints `.modified-in-monaco-diff-editor .slider.active` at two classes, and its
+   `.vs .scrollbar` rule only clears a background, so nothing there outranks these. */
+:is(.code-editor-monaco, .file-diff-monaco) .monaco-editor .scrollbar > .slider {
   background: var(--scroll-thumb);
   background-clip: padding-box;
   border: 2px solid transparent;
   border-radius: 999px;
 }
 
-.code-editor-monaco .monaco-editor .scrollbar > .slider:hover {
+:is(.code-editor-monaco, .file-diff-monaco) .monaco-editor .scrollbar > .slider:hover {
   background: color-mix(in srgb, var(--scroll-thumb) 78%, var(--text-muted));
 }
 
-.code-editor-monaco .monaco-editor .scrollbar > .slider.active {
+:is(.code-editor-monaco, .file-diff-monaco) .monaco-editor .scrollbar > .slider.active {
   background: color-mix(in srgb, var(--scroll-thumb) 62%, var(--text-muted));
 }
 
-.code-editor-monaco .monaco-editor .scrollbar > .shadow,
-.code-editor-monaco .monaco-editor .scrollbar.shadow {
+:is(.code-editor-monaco, .file-diff-monaco) .monaco-editor .scrollbar > .shadow,
+:is(.code-editor-monaco, .file-diff-monaco) .monaco-editor .scrollbar.shadow {
   box-shadow: none !important;
 }
 
