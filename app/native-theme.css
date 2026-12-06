@@ -11963,6 +11963,16 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
    New fork classes only; nothing here overrides an upstream rule.
    ========================================================================== */
 
+/* The three page rows under New Session (Tasks / Scheduled / Artifacts) are
+   navigation, not conversation rows, and they sit as a group of three: one step
+   below the 30px the New Session row carries keeps the group from eating the
+   session list. Declared after `.sidebar-header-row`, so the equal-specificity
+   class wins. A finger keeps the 44px it needs: the coarse-pointer
+   `.app-sidebar .sidebar-header-row` rule outranks this single class. */
+.sidebar-scheduled-row {
+  height: 27px;
+}
+
 .sidebar-scheduled-row.is-active {
   background: var(--bg-selected);
 }
