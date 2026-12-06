@@ -465,6 +465,11 @@ export function GitWarningIcon() {
  * it — the panel sits in a column that transforms and clips — and it is opened by hover
  * **or a tap** (`useTopbarTip`), which is the only way the full text is reachable there.
  *
+ * It opens only when it has something to add. When git's whole answer is the one line the
+ * row already prints, the hover paints that sentence a second time in a box over the
+ * panel — the report was "don't show the small tip" — and a box that repeats the row
+ * carries no news (2026-12).
+ *
  * The press beside the words is the move the refusal offers: a failed read's "Read again",
  * a refused command's dismissal (2026-12, by request). The failure rows that used to print
  * under the rows carried that press in the red block; moving the sentence down to the foot
@@ -489,9 +494,16 @@ export function GitStatusWarningItem({
 }) {
   const { tipId, pop, pos, tipRef, hoverProps } = useTopbarTip<HTMLSpanElement>();
   const tipBody = fullText ?? text;
+  /** The tip exists for what the row cannot fit, and for nothing else. git's answer is
+   *  often exactly the one line the row already prints — a refused merge whose whole
+   *  sentence is `Merging x failed: the working tree has uncommitted changes…` — and a
+   *  hover that paints that same sentence in a second box over the panel is noise, not
+   *  news (2026-12, by request: "don't show the small tip"). The tip opens only when it
+   *  carries more than the row does: a multi-line answer, the `hint:` lines, a recovery. */
+  const tipCarriesNews = tipBody.trim() !== text.trim();
   return (
     <>
-      <span className="git-status-warning" role="alert" {...hoverProps}>
+      <span className="git-status-warning" role="alert" {...(tipCarriesNews ? hoverProps : {})}>
         <GitWarningIcon />
         <span className="git-status-item">{text}</span>
         {onAction && actionLabel ? (
@@ -500,7 +512,7 @@ export function GitStatusWarningItem({
           </button>
         ) : null}
       </span>
-      {pop.mounted
+      {tipCarriesNews && pop.mounted
         ? createPortal(
           <TopbarTip tipId={tipId} pos={pos} tipRef={tipRef} closing={pop.closing}>
             <span className="app-topbar-tip-label">{title}</span>

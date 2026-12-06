@@ -303,7 +303,13 @@ host, the browser does it here.
   `GitWarningIcon` + `.git-status-item` in `--warning`), and a hover, a focus **or a tap**
   opens the app's own tip (`components/TopbarTip.tsx`, portalled — the same surface the
   commit row's ref chips open from inside this panel) with git's answer whole, line breaks
-  kept by `.git-operation-tip-value`. The one line is `gitOperationErrorSummary`
+  kept by `.git-operation-tip-value`. **The tip opens only when it carries more than the row
+  already prints** (`tipCarriesNews`: a trimmed comparison of `fullText` and `text`). git's
+  answer is often exactly the one line the row shows — a refused merge whose whole sentence
+  is `Merging x failed: The working tree has uncommitted changes…` — and a hover that paints
+  that sentence a second time in a box over the panel repeats news the reader is looking at
+  (2026-12, by request: "don't show the small tip"). A refusal the row can print whole is
+  printed and nothing opens; the anchor keeps no `hoverProps`, so there is no tip to dismiss. The one line is `gitOperationErrorSummary`
   (`lib/git/operation-labels.ts`): the first line naming the failure, taken from the word
   `error`/`fatal`/`warning` so git's `Rebasing (1/39)` progress token — which the banner
   says better — is cut, and a `hint:`-only answer falls back to its first non-`hint:` line.
