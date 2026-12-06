@@ -5015,10 +5015,18 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   }
 }
 
-.app-topbar-supervisor:hover,
+.app-topbar-supervisor:not(:disabled):hover,
 .app-topbar-supervisor:focus-visible {
-  /* The row's own wash: every tappable chip in this band lights the plate it stands on. */
+  /* The row's own wash: every tappable chip in this band lights the plate it stands on. The new
+     session's dot is not a chip to tap (no conversation exists to write a record for), so it lights
+     nothing — a plate promises a click the dot will not take. */
   background: var(--bg-hover);
+}
+
+.app-topbar-supervisor:disabled {
+  /* The new-session page's dot: it shows the state the conversation is born with (supervised), and the
+     click is inert because the record is keyed by a session id that does not exist yet. */
+  cursor: default;
 }
 
 .app-topbar-supervisor:focus-visible {
@@ -14471,6 +14479,51 @@ html.native-desktop :is(
   .native-primary-button.composer-send-button:active:not(:disabled) {
     transform: none;
   }
+}
+
+
+/* ---- The Send disc's background is the conversation's supervisor ink --------------------
+   The header's supervisor dot (`.app-topbar-supervisor`) is the app's one "this conversation is
+   watched" mark, and the composer's Send is the reader's own act on that same conversation, so the
+   disc takes the dot's ink **token for token**: `--success` supervised, the dot's neutral
+   `--text-dim` silenced, `--border` while the state is being read or a flip is unanswered,
+   `--warning` when a flip never reached the server. `components/TopbarSupervisorSwitch.tsx`
+   publishes the ink it paints as `data-supervisor` on the document root, and the token is declared
+   once per state below, so the pair cannot drift and no component carries a colour.
+
+   The root — not an ancestor of the composer — is the scope that reaches every composer: the dock's
+   card, the row's "Edit from here" card, the quote dialog's compact box, a side chat; some of those
+   are portalled, so a shared ancestor of the composer is not enough. Nothing here sits inside a
+   media query, which is what makes it true on **any device**: the coarse-pointer and 640px tiers
+   change the disc's box, never its ink.
+
+   The rule names no state of the row, deliberately. A running subagent, running background tasks,
+   the queue state and a disabled disc all keep the supervisor's ink — the **glyph** names what is
+   running, the **background** says whether the conversation is watched, and one is never made to
+   contradict the other. */
+:root[data-supervisor="on"] {
+  --composer-send-ink: var(--success);
+}
+:root[data-supervisor="off"] {
+  --composer-send-ink: var(--text-dim);
+}
+:root[data-supervisor="pending"],
+:root[data-supervisor="saving"] {
+  --composer-send-ink: var(--border);
+}
+:root[data-supervisor="failed"] {
+  --composer-send-ink: var(--warning);
+}
+
+/* The selector covers both shapes of the row's tail: the round disc (`composer-send-button`) and the
+   compact tier's labelled Send button, the only child of `.chat-composer-actions`. Hover, press and
+   the disabled state repeat the same ink so no interaction takes the disc off the supervisor's colour. */
+:root[data-supervisor] :is(.native-primary-button.composer-send-button, .chat-composer-actions > .native-primary-button),
+:root[data-supervisor] :is(.native-primary-button.composer-send-button, .chat-composer-actions > .native-primary-button):hover:not(:disabled),
+:root[data-supervisor] :is(.native-primary-button.composer-send-button, .chat-composer-actions > .native-primary-button):disabled {
+  background: var(--composer-send-ink);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--composer-send-ink) 24%, transparent);
+  color: var(--accent-contrast);
 }
 
 

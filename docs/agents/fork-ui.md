@@ -944,6 +944,24 @@ is asked **before** the report-run exclusion that mutes the announcer (`takeSuba
 a report run is a real turn of this conversation — the completion of what its subagents were doing — and
 `subagentsRunning` keeps the check owed for every report before the last one.
 
+**The dot is on the new-session page, and the composer's Send disc wears its ink.** A conversation with
+no id has no supervision record — the record is keyed by the session id — yet the reader asked to see
+the state **before the first prompt**, so the header renders the dot for `showChat && !pageOpen` and
+passes `selectedSession?.id ?? null`: the dot shows the default the conversation is born with
+(supervised) and is `disabled`, because the click has nothing to write. A page (Settings, Artifacts,
+Scheduled) names no conversation, so it renders nothing. The dot's own ink is then published as
+`data-supervisor` on the **document root** (`on`/`off`/`pending`/`saving`/`failed`, computed in the
+cascade's order: failed over saving over pending over the record) and `--composer-send-ink` maps it to
+the dot's own token — `--success`, `--text-dim`, `--border`, `--warning` — which `.composer-send-button`
+and the compact tier's `.chat-composer-actions > .native-primary-button` both take, in the idle, queue,
+running-Stop and disabled states and on hover, with no media query in the rule. The **root** is the
+scope that reaches every composer (the dock's card, the row's "Edit from here" card, the quote dialog's
+compact box, a side chat — some are portalled), and the token is declared once per state, so the pair
+cannot drift and no component carries a colour. The glyph on the disc names what is running (a subagent,
+the task list, the plain square); the **background** says whether the conversation is watched, and a
+running subagent or running background tasks never repaints it. Pinned by
+`components/AppShell.supervisor.test.mjs`.
+
 Pinned by `components/AppShell.supervisor.test.mjs` (position on the title's own row and before its
 text, never a child of the bar's row, the dot button's
 attributes, the ink and size tokens, the state's path to the announcer, the bounded request that

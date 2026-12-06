@@ -6,7 +6,10 @@ import test from "node:test";
 //
 // What this file pins is the shape the user asked for and the rules the answer depends on:
 //   - the dot is **before** the session title and on the **title's own row** (`.app-topbar-title-line`),
-//     never centred in the header band; it is for a conversation and nothing else;
+//     never centred in the header band; it is for a conversation and nothing else — and a conversation
+//     includes the **new session page**, where no prompt has been sent and there is no id yet;
+//   - the ink the dot paints is the composer's **Send disc's background**, in every state of the row
+//     and on every device (`--composer-send-ink` in `app/native-theme.css`);
 //   - it is a real button, and its **default is on** (on is the absence of a record);
 //   - its ink is the file header's live-sync dot's ink (`--success`), not a colour of its own;
 //   - its box is the **session title's own height** (`--fs-small`, the token the title's
@@ -44,9 +47,45 @@ test("the dot is the header's first thing in front of the session title, for a c
   assert.ok(!/<TopbarSupervisorSwitch[\s\S]*?<div className="app-topbar-title">/.test(appShell),
     "the switch is never a child of the bar's row: placed outside the title block, the bar's `align-items: center` centres it in the band, and the dot stops belonging to the session name");
   const gate = appShell.slice(appShell.lastIndexOf("\n", appShell.lastIndexOf("{", at)) , at);
-  assert.match(gate, /showChat && !pageOpen && selectedSession !== null/,
-    "it appears for an open conversation: a page (Settings, Artifacts, Scheduled) has no conversation to supervise");
-  assert.match(appShell.slice(at, at + 120), /sessionId=\{selectedSession\.id\}/, "the switch belongs to the conversation whose name it leads");
+  assert.match(gate, /showChat && !pageOpen &&/,
+    "it appears for a conversation: the open one, and the new-session page the reader has not sent a first prompt from (supervision is on by default, so the dot says the default the conversation is born with); a page (Settings, Artifacts, Scheduled) has no conversation to supervise");
+  assert.ok(!/selectedSession !== null/.test(gate),
+    "the dot is not gated on a session that already exists: a new session has no id, and the reader asked to see the dot before the first prompt");
+  assert.match(appShell.slice(at, at + 160), /sessionId=\{selectedSession\?\.id \?\? null\}/,
+    "the switch belongs to the conversation whose name it leads, and is told `null` for the conversation that has not started");
+});
+
+test("the new session's dot shows, and its ink paints the composer's Send on every device", () => {
+  assert.match(switchSource, /export function TopbarSupervisorSwitch\(\{ sessionId \}: \{ sessionId: string \| null \}\)/,
+    "the dot is rendered for a conversation that has no id yet");
+  assert.match(switchSource, /disabled=\{sessionId === null\}/,
+    "a conversation with no id has no record to write, so the dot shows the default and takes no click — it never pretends to flip a state the server cannot hold");
+  assert.match(switchSource, /const ink = failed \? "failed" : saving \? "saving" : pending \? "pending" : on \? "on" : "off";/,
+    "the published ink is the ink the sheet's cascade actually paints (failed over saving over pending over the record)");
+  assert.match(switchSource, /document\.documentElement\.dataset\.supervisor = ink;/,
+    "the ink is published on the document root, so every composer reads one state: the dock's card, the row's edit card, the quote dialog's compact box, a side chat — some are portalled, so an ancestor of the composer is not enough");
+  assert.match(switchSource, /delete document\.documentElement\.dataset\.supervisor;/, "a dot that leaves the page stops publishing");
+
+  // The disc's ink is the dot's ink, token for token: the live-sync green, the dot's neutral ink, the
+  // neutral reading ink, the "this did not go through" ink.
+  assert.match(block(':root[data-supervisor="on"]'), /--composer-send-ink: var\(--success\);/);
+  assert.match(block(':root[data-supervisor="off"]'), /--composer-send-ink: var\(--text-dim\);/);
+  const neutral = css.slice(css.indexOf(':root[data-supervisor="pending"],'));
+  assert.ok(neutral.startsWith(':root[data-supervisor="pending"],\n:root[data-supervisor="saving"] {'),
+    "the state not yet read and the flip not yet answered share one neutral rule, as they do on the dot");
+  assert.match(neutral, /--composer-send-ink: var\(--border\);/,
+    "neutral on the disc exactly as on the dot");
+  assert.match(block(':root[data-supervisor="failed"]'), /--composer-send-ink: var\(--warning\);/);
+
+  const discStart = css.indexOf("\n:root[data-supervisor] :is(.native-primary-button.composer-send-button");
+  assert.ok(discStart >= 0, "the Send disc takes the supervisor's ink");
+  const disc = css.slice(discStart, css.indexOf("\n}", discStart) + 2);
+  assert.match(disc, /background: var\(--composer-send-ink\);/);
+  assert.match(disc, /color: var\(--accent-contrast\);/, "the glyph stays readable on the ink it wears");
+  assert.match(disc, /:hover:not\(:disabled\)/, "hover never takes the disc off the supervisor's colour");
+  assert.match(disc, /\):disabled/, "nor does the disabled disc — the running Stop, the queue and a blocked send all keep the same background");
+  assert.ok(!/@media/.test(disc), "no media query in the rule: the ink is the same on a phone and a desktop");
+  assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(disc), "no literal colour in the disc's rule");
 });
 
 test("the switch is a dot button whose default is on", () => {

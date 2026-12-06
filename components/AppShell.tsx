@@ -4808,8 +4808,12 @@ export function AppShell() {
                 text, never the bar's vertical centre, where it read as a control of the band. The
                 row exists so the dot has a line to share — the title's height, not the band's. */}
             <span className="app-topbar-title-line">
-              {showChat && !pageOpen && selectedSession !== null && (
-                <TopbarSupervisorSwitch sessionId={selectedSession.id} />
+              {/* The dot is for a conversation: the open one, **and the new session the reader has not
+                  sent a first prompt from** — supervision is on by default, so the dot shows that
+                  default from the moment the page opens, and the composer's Send disc takes the same
+                  ink. A page (Settings, Artifacts, Scheduled) names no conversation, so nothing shows. */}
+              {showChat && !pageOpen && (
+                <TopbarSupervisorSwitch sessionId={selectedSession?.id ?? null} />
               )}
               <span title={topBarTitle}>{topBarTitle}</span>
             </span>

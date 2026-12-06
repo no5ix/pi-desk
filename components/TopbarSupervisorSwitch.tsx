@@ -1,4 +1,5 @@
 "use client";
+import { useEffect } from "react";
 import { useConversationSupervisor } from "@/hooks/useConversationSupervisor";
 import { useI18n } from "@/hooks/useI18n";
 
@@ -33,6 +34,19 @@ import { useI18n } from "@/hooks/useI18n";
  * reaches every device attached to this app: the web process writes it, and the process that supervises
  * re-reads its file. `hooks/useConversationSupervisor.ts` is the browser's half of that state.
  *
+ * The dot is **for a conversation the reader is in the middle of, and for one they are about to
+ * start**. On the new-session page there is no session id — supervision is a record keyed by that id,
+ * so there is nothing to write before the first prompt — and the dot shows the default (on) with the
+ * click inert. A page (Settings, Artifacts, Scheduled) names no conversation at all, so the dot is not
+ * rendered there.
+ *
+ * The ink the dot paints is published as `data-supervisor` on the document root, because the
+ * composer's **Send disc wears the same ink** (`--composer-send-ink` in `app/native-theme.css`): the
+ * dot is the app's one "this conversation is watched" mark and Send is the reader's act on that same
+ * conversation, so the two are one colour by construction, on a phone exactly as on a desktop. The
+ * root — not an ancestor of the composer — is what reaches every composer: the dock's card, the row's
+ * edit card, the quote dialog's compact box and a side chat, some of which are portalled.
+ *
  * And the supervisor is patient: it never acts in the middle of work. A run that ends while this
  * conversation's subagents are unsettled, or its background tasks are running, owes a check that is
  * taken when that work settles — the same question the announcer's quiet window answers, in the same
@@ -46,7 +60,7 @@ import { useI18n } from "@/hooks/useI18n";
  * that lights green on a write that never landed is a switch that lies, and "the supervisor is on, why
  * did nothing come out?" becomes unanswerable.
  */
-export function TopbarSupervisorSwitch({ sessionId }: { sessionId: string }) {
+export function TopbarSupervisorSwitch({ sessionId }: { sessionId: string | null }) {
   const { t } = useI18n();
   const { on, synced, saving, failed, toggle } = useConversationSupervisor(sessionId);
   // A flip in flight is a request, not a state: the dot stays neutral and breathes until the server
@@ -55,10 +69,25 @@ export function TopbarSupervisorSwitch({ sessionId }: { sessionId: string }) {
   // the neutral ink however the record reads, and a conversation the reader silenced never flashes green
   // on a reload.
   const pending = !synced || saving;
+  // The ink the sheet paints, in the cascade's own order (`failed` over `saving` over `pending` over
+  // the record): published so the Send disc takes exactly the dot's background, in every state of the
+  // row — a running subagent, running background tasks, the queue state, a disabled disc all keep it.
+  // The glyph names what is running; the background says whether the conversation is watched.
+  const ink = failed ? "failed" : saving ? "saving" : pending ? "pending" : on ? "on" : "off";
+  useEffect(() => {
+    document.documentElement.dataset.supervisor = ink;
+    return () => {
+      delete document.documentElement.dataset.supervisor;
+    };
+  }, [ink]);
   return (
     <button
       type="button"
       className="app-topbar-supervisor"
+      // A conversation that does not exist yet has no supervision record to flip, so the dot shows the
+      // default it will be born with and the gesture is inert. It never silently claims a write: the
+      // tip names the state the dot paints, and the dot paints the default.
+      disabled={sessionId === null}
       data-pending={pending ? "true" : undefined}
       data-saving={saving ? "true" : undefined}
       data-failed={failed ? "true" : undefined}
