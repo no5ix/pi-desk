@@ -417,14 +417,24 @@ function rgba(value, alpha) {
  *  Ayu variants and grays the app does not use. The app's palette (the
  *  `--editor-*` tokens in app/native-theme.css, which paint the file panel, the
  *  source view and the Markdown preview) is the source of truth, so Monaco's
- *  chrome is written from the same values: the page #0b0e14, the ink #bfbdb6,
- *  the current line #131721, the selection #409fff4d and the inactive one
+ *  chrome is written from the same values: the page #1e1e1e, the ink #bfbdb6,
+ *  the current line #262626, the selection #409fff4d and the inactive one
  *  #409fff21, the caret #e6b450, whitespace and the gutter #6c738099, the guides
  *  #6c738033 with #6c738080 for the active one. A file opened in the editor, read
  *  in the source view and previewed as Markdown is one surface with one caret.
+ *
+ *  The page is the app's neutral #1e1e1e, not the vendored theme's blue-black
+ *  #0b0e14 (2026-12, by request), and the plates that sit on the page move with
+ *  it: the current line #262626, the widget card #2b2b2d with its #3a3a3a
+ *  hairline, the chosen row #333333 — every one a step **above** the page, since
+ *  on a night page a plate is a lift. Keep these numbers equal to the stylesheet's
+ *  `--editor-bg`, `--editor-current-line`, `--editor-suggest-plate`,
+ *  `--editor-suggest-border` and `--editor-plate-selected`:
+ *  `lib/ayu-palette.test.mjs` fails the pair on a drift, and a drift is the `Edit`
+ *  tab painting one surface while the `Source` tab paints another.
  */
 const EDITOR_SURFACE_OVERRIDES = {
-  "editor.background": "#0b0e14",
+  "editor.background": "#1e1e1e",
   "editor.foreground": "#bfbdb6",
   "editorLineNumber.foreground": "#6c738099",
   "editorLineNumber.activeForeground": "#6c7380e6",
@@ -433,11 +443,11 @@ const EDITOR_SURFACE_OVERRIDES = {
   "editor.inactiveSelectionBackground": "#409fff21",
   "editor.selectionHighlightBackground": "#409fff21",
   "editor.wordHighlightBackground": "#409fff21",
-  "editor.lineHighlightBackground": "#131721",
+  "editor.lineHighlightBackground": "#262626",
   "editorWhitespace.foreground": "#6c738099",
   "editorIndentGuide.background1": "#6c738033,#6c738033,#6c738080",
   "editorIndentGuide.activeBackground1": "#6c738080",
-  "editorGutter.background": "#0b0e14",
+  "editorGutter.background": "#1e1e1e",
   "editorBracketMatch.background": "#409fff21",
   "editorBracketMatch.border": "#e6b450",
   "editorGutter.foreground": "#6c738099",
@@ -476,14 +486,14 @@ const EDITOR_SURFACE_OVERRIDES = {
   "editorGuideType.activeBracketPair": "#6c738080",
   "editor.findMatchBackground": "#e6b45033",
   "editor.findMatchHighlightBackground": "#409fff33",
-  "editorWidget.background": "#131721",
-  "editorWidget.border": "#1c212e",
-  "editorSuggestWidget.background": "#131721",
-  "editorSuggestWidget.border": "#1c212e",
+  "editorWidget.background": "#2b2b2d",
+  "editorWidget.border": "#3a3a3a",
+  "editorSuggestWidget.background": "#2b2b2d",
+  "editorSuggestWidget.border": "#3a3a3a",
   "editorSuggestWidget.highlightForeground": "#FFB454",
-  "editorSuggestWidget.selectedBackground": "#161c28",
-  "editorHoverWidget.background": "#131721",
-  "editorHoverWidget.border": "#1c212e",
+  "editorSuggestWidget.selectedBackground": "#333333",
+  "editorHoverWidget.background": "#2b2b2d",
+  "editorHoverWidget.border": "#3a3a3a",
   "scrollbarSlider.background": "rgba(108, 115, 128, 0.36)",
   "scrollbarSlider.hoverBackground": "rgba(108, 115, 128, 0.5)",
   "scrollbarSlider.activeBackground": "rgba(108, 115, 128, 0.6)",

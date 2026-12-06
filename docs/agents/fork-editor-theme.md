@@ -94,11 +94,26 @@ hand-written theme misses:
 The gutter's ink is set in CSS as well (`.monaco-editor .line-numbers`): the
 generated theme alone does not win that element.
 
+**The dark page is the app's neutral `#1e1e1e`** (asked 2026-12), not the vendored
+theme's blue-black `#0b0e14`. One number paints the right panel's whole document:
+the `Source` view, the Markdown `Preview`, the `Diff` editor and Monaco in `Edit`,
+plus the file's header rows and the four mode tabs, because `--file-header-bg` is
+`var(--editor-bg)` in **both** themes. When the page moves, every plate that sits
+**on** it moves with it — on a night page a plate is a **lift**, so a plate left
+darker than the page reads as a hole: the current line is `#262626`, the widget
+card `#2b2b2d` with its `#3a3a3a` hairline, the chosen row `#333333`. The syntax
+inks stay the theme's hues, which are chosen for a dark page. The panel's side
+columns (`--file-list-bg`, `#131314`) stay a notch **under** the page, which is the
+same shape paper takes (`#e8e8ea` under `#f4f4f7`), so the columns frame the
+document in both themes.
+
 The completion card is a declared pair for the same reason:
 `--editor-suggest-plate` and `--editor-suggest-border`. On paper the card is
 `#fcfcfd` with a `#f0f0f1` hairline — a card lying a hair **above** the editor's
 own `#f4f4f7`, so the elevation separates it from the page and not a grey rule;
-on night it is Ayu Monokai's `#131721` with its `#1c212e`. Monaco paints the card
+on night it is the palette's neutral grey `#2b2b2d` with its `#3a3a3a`, a step
+above the `#1e1e1e` page and its `#262626` current line, because a plate on a
+night page is a lift. Monaco paints the card
 from its theme (`.monaco-editor .suggest-widget, .monaco-editor
 .suggest-details { background-color: var(--vscode-editorSuggestWidget-background);
 border-color: …-border }` in `media/suggest.css`), and the generator builds those
@@ -135,7 +150,8 @@ cannot drift. One role answers the three Monaco keys that carry the same news �
 `body .monaco-editor .bracket-match` rule paints the same token on the bracket, the
 `body` term answering Monaco's later sheet exactly as the completion card's rule does.
 The plate the reader **chose** is its one-step-stronger sibling,
-`--editor-plate-selected` (`#ccd6f8` on paper, `#161c28` at night): the palette names it
+`--editor-plate-selected` (`#ccd6f8` on paper, `#333333` at night, one step above
+the card it sits in): the palette names it
 and the generator reads it into the four list keys, because a row's plate is a literal
 in Monaco's runtime stylesheet and cannot be a `var(--…)` there — which is why
 `lib/ayu-palette.test.mjs` counts a role the generator reads as a painted role.

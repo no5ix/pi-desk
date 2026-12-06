@@ -1943,8 +1943,10 @@ html.dark {
   --bg: #19191a;
   --bg-panel: #19191a;
   /* The panel's two side columns step back from the page here too: one notch under the
-     page's own near-black (#19191a), and still a step above the document's page (#0b0e14),
-     so the file's page reads as the deepest surface and the columns frame it. */
+     page's own near-black (#19191a), and a clear notch under the document's page (#1e1e1e).
+     The document's page moved to the neutral #1e1e1e (2026-12, by request), and the step that
+     leaves is the same shape the light theme takes — `--file-list-bg` #e8e8ea under the file's
+     page #f4f4f7 — so in both themes the columns sit back from the document and frame it. */
   --file-list-bg: #131314;
   --bg-hover: rgba(255, 255, 255, 0.05);
   --bg-selected: rgba(255, 255, 255, 0.10);
@@ -1957,9 +1959,10 @@ html.dark {
   --separator: rgba(255, 255, 255, 0.09);
   --surface: #242424;
   --workbench-bg: #242424;
-  /* The file's header rows ride the file's page here too: the editor's near-black, the exact
-     number the open file's text sits on. The panel's page (#242424) belongs to the tab strip
-     above, not to the file. */
+  /* The file's header rows ride the file's page here too: the editor's page (#1e1e1e), the
+     exact number the open file's text sits on, so the `Preview` / `Diff` / `Source` / `Edit`
+     strip is the top of the file and not a band over it. The panel's page (#242424) belongs
+     to the tab strip above, not to the file. */
   --file-header-bg: var(--editor-bg);
   --surface-muted: rgba(36, 36, 36, 0.72);
   --surface-elevated: #262626;
@@ -2080,17 +2083,29 @@ html.dark {
   --diff-added-bg: rgba(127, 217, 98, 0.12);
   --diff-deleted: #F26D78;
   --diff-deleted-bg: rgba(242, 109, 120, 0.14);
-  /* The editor surface, exactly as the palette names it: the page #0b0e14, the
-     ink #bfbdb6, the current line #131721, the selection #409fff4d, the caret
+  /* The editor surface, exactly as the palette names it: the page #1e1e1e, the
+     ink #bfbdb6, the current line #262626, the selection #409fff4d, the caret
      #e6b450, the whitespace, gutters and indent guides in the palette's gray.
      Everything below and every `--vscode-*` role is written from these, so the
      palette exists once. The file panel (`app/native-theme.css`, the
      `.file-viewer-panel` scope) paints with them, and Monaco, Prism and the
-     Markdown preview inherit them. */
-  --editor-bg: #0b0e14;
+     Markdown preview inherit them.
+     The page is the neutral #1e1e1e (2026-12, by request): the right panel's
+     document, its header rows and its four mode tabs, and Monaco in the `Edit`
+     tab, all read that one number. The page moved off Ayu Monokai's blue-black
+     (#0b0e14) and the plates that sit **on** it moved with it — the current
+     line, the widget card and the chosen row are neutral steps **above** the
+     page now, because on a night page a plate is a lift, and a plate darker
+     than the page it lies on reads as a hole. The syntax inks stay the theme's
+     own hues: they are chosen to sit on a dark page, and they do. The generator
+     (`scripts/build-ayu-monokai.mjs`, `EDITOR_SURFACE_OVERRIDES`) spells the
+     same numbers, so `Edit` paints the surface the `Source` tab paints. */
+  --editor-bg: #1e1e1e;
   --editor-fg: #bfbdb6;
   --code-fg: var(--editor-fg);
-  --editor-current-line: #131721;
+  /* One clear lift over the page — the same notch the app's `--surface-elevated`
+     takes — so the caret's line is a band of light, not a darker stripe. */
+  --editor-current-line: #262626;
   --editor-selection: #409fff4d;
   --editor-selection-inactive: #409fff21;
   --editor-cursor: #e6b450;
@@ -2100,20 +2115,23 @@ html.dark {
   --editor-line-number: #6c738099;
   --editor-line-number-active: #6c7380e6;
   --editor-border: rgba(108, 115, 128, 0.36);
-  /* The completion card, as Ayu Monokai paints it: the widget plate #131721 and
-     its hairline #1c212e. These are the values Monaco's generated theme carries,
-     spelled as the two roles the light page spells as a lifted card, so the pair is
-     declared in both themes and the completion card is painted from one place. */
-  --editor-suggest-plate: #131721;
-  --editor-suggest-border: #1c212e;
+  /* The completion card: the palette's neutral grey plate #2b2b2d with its hairline
+     #3a3a3a — the same grey the composer's card wears, one step above the current line
+     and two above the page, because on a night page the card is a lift off the document.
+     These are the values Monaco's generated theme carries, spelled as the two roles the
+     light page spells as a lifted card, so the pair is declared in both themes and the
+     completion card is painted from one place. */
+  --editor-suggest-plate: #2b2b2d;
+  --editor-suggest-border: #3a3a3a;
   /* The same two plates as the palette paints them at night: the plate the cursor
      raises is Ayu Monokai's own selection wash `#409fff21`, spelled as that role so
      the pair cannot drift apart, and the plate the reader chose is the widget's row
-     the generated theme carries, `#161c28`. Both are declared here so the light page
+     the generated theme carries, `#333333` — one step above the card it sits in.
+     Both are declared here so the light page
      and the dark page carry the same set of roles and the generator answers a bracket
      pair, a word and a chosen row in either theme. */
   --editor-highlight-plate: var(--editor-selection-inactive);
-  --editor-plate-selected: #161c28;
+  --editor-plate-selected: #333333;
   /* The same four roles at night, spelled as Ayu Monokai paints them: the field's well
      is the widget's own current line, the current hit is the theme's amber wash and the
      other hits its blue wash, and the find card's rail keeps the widget's hairline. The
@@ -2142,9 +2160,9 @@ html.dark {
   --vscode-editor-font-family: var(--font-mono);
   --vscode-editor-font-size: 13px;
   --vscode-editor-font-weight: 400;
-  --vscode-editor-widget-background: #0f131a;
+  --vscode-editor-widget-background: #2b2b2d;
   --vscode-editor-widget-border: var(--editor-border);
-  --vscode-editor-hover-background: #0f131a;
+  --vscode-editor-hover-background: #2b2b2d;
   --vscode-editor-hover-border: var(--editor-border);
   --vscode-editor-find-match: #6c5980;
   --vscode-editor-bracket-match: var(--editor-highlight-plate);
@@ -2163,14 +2181,14 @@ html.dark {
   --vscode-scrollbar-shadow: #000000;
   --vscode-side-bar-background: var(--editor-bg);
   --vscode-terminal-background: var(--editor-bg);
-  --vscode-tooltip-background: #0f131a;
+  --vscode-tooltip-background: #2b2b2d;
   --vscode-tooltip-foreground: var(--editor-fg);
   --vscode-text-link-foreground: var(--editor-cursor);
   /* The terminal panel and the file panels sit on the page. */
   --workspace-terminal-background: var(--editor-bg);
   --workspace-terminal-foreground: var(--editor-fg);
-  --workspace-terminal-background-muted: rgba(19, 23, 33, 0.85);
-  --workspace-terminal-background-panel: rgba(19, 23, 33, 0.72);
+  --workspace-terminal-background-muted: rgba(30, 30, 30, 0.85);
+  --workspace-terminal-background-panel: rgba(30, 30, 30, 0.72);
   --workspace-terminal-border: rgba(108, 115, 128, 0.3);
   --workspace-terminal-text: var(--editor-fg);
   --workspace-terminal-text-muted: rgba(172, 182, 191, 0.72);
