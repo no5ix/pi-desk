@@ -1042,3 +1042,186 @@ uses and this round's budget went to the byte budgets above.
    records until the view is shown and the new read lands; `CommitDetail` keeps the
    last commit's `files`/`patch` (≤ 2 MiB) after `commit` goes null;
    `GitPanel.fileFilter` and `serverProjects` are not in the `cwd` reset.
+
+## The web process's own bound: a peak, a slope, a ratio, and a valve that can arrive
+
+The runtime has its own memory story (above). This is the **Next.js web process's**,
+and it had the same three failures at once: the meter could not say what was held, the
+valve could not arrive, and nothing bounded admission. A soak on this checkout measured
+a dev server at **3 776 MB settled RSS** (peak **4 416 MB**) with
+`pressure: { active: false, reasons: [] }` at **every one of 24 samples** — the app
+knew it was holding 745 MB of named stores and had no rule that acted on it.
+
+**1. The meter says what the process is holding, and when it stopped being a surprise.**
+`lib/server-memory.ts` keeps a bounded sample ring, a **peak** per number, a
+least-squares **slope** over the recent window (`trend.bytesPerMinute`,
+`risingMs`, `direction`), `pressureRatio` (managed bytes over the **V8 heap limit**, not
+over RSS), the **process identity** of both processes, and per-store bytes with a named
+pruner behind every store that can grow. Two ways out, because nobody watches the debug
+panel at 3 a.m.: a one-line **log heartbeat** every 120 samples
+(`PI_WEB_MEMORY_LOG_INTERVAL_MS`, `0` off) printed by the process itself, and a
+**heartbeat file** at `PI_WEB_MEMORY_HEARTBEAT` written on the sampler's beat. The file
+exists for the moment the process is *gone*: a heap OOM takes the heap with it, and the
+debug route is answered by the process that died, so the supervisor reads the last
+sample back and prints it with the crash.
+
+**2. The valve has triggers that can arrive, a cadence that adapts, and a release that
+is measured.** Pressure is `over-budget` **or** `near-heap-limit` (85 % of the heap
+limit — the trigger that fires before V8 stops the world for itself) **or** `spike`
+(≥ 192 MB arriving inside the last 90 s) **or** `rising` (≥ 32 MB/min over a
+qualifying window). `spike` is a fix to this module's first cut: the live re-measure-
+ment showed six concurrent 48 MB bodies taking managed memory from 386 MB to 631 MB in
+**eight seconds** while the 10-minute least-squares slope printed **2 MB/min**, so a
+trigger that reads the long window alone is blind to the load that actually grows this
+process. A step needs no span floor; a rate does; `rising` keeps its 3-minute span so a
+spike never masquerades as a trend. The sampler adapts: 30 s at rest, 10 s while
+rising, 5 s over budget or near the limit — **detection latency is the interval**, so a
+meter that samples every 30 s cannot see a spike. Runs are serialized, the minimum gap
+is a function of the reason, a run that frees nothing **backs off**, and every run
+records **observed freed bytes** (managed bytes before and after). The idle-session
+sweep is asked for a **short grace (5 s), never zero**: an empty grace releases a
+session the moment the page switches away, and that is a running agent's state, not a
+cache. Active sessions are never evicted and no agent is ever killed — the runtime is
+not the launcher's child.
+
+**2b. The valve's own plumbing, found by measuring it instead of reading it.** Three
+defects survived the first implementation and each is now pinned:
+
+- **A swallowed rejection.** The sampler called the valve with `.catch(() => {})`, so a
+  valve that threw printed nothing and the soak's `last pressure run: none` was the only
+  trace. The failure is now named on the console, once per beat, and the beat goes on.
+- **The first sample was not acted on.** The sampler sampled, scheduled the next beat, and
+  only checked pressure on the *next* beat — so a process that starts over budget (a big
+  workspace, a restored panel, a machine that was never idle) waited a whole beat, 5 s at
+  the fast interval and 30 s at rest, to have its stores released. The first sample is
+  checked immediately now.
+- **The runtime step could block, and could spawn.** Step 1 asks the runtime for its idle
+  cap sweep, and that call goes through `ensureRuntime` — which will **adopt or start** a
+  Pi SDK runtime for a process that has none. Measured: calling the valve in a bare Node
+  process sat in that path past a 300 s probe budget. A memory-pressure path, a
+  diagnostics path and a test process must never be the thing that spawns the user's
+  daemon, so the step is asked only of a runtime this process is **already connected to**
+  (and the run's actions say `sessions (runtime idle: not asked)` rather than pretending
+  it looked and found nothing), with a 5 s deadline instead of the 30 s a user-facing call
+  gets — a serialized run that waits 30 s is the release path blocked for 30 s.
+
+`lib/server-memory.test.mjs` runs this chain end to end (a fake `process.memoryUsage`,
+the sampler started at a 20 ms beat, a registering pruner): the trigger, the beat, the
+pruner, and the before/after pair that `observedFreedBytes` is computed from.
+
+**3. The budget must sit where the trigger can reach it.** The dev budget equalled the
+dev heap ceiling (2048 MB). `heapUsed` is under `--max-old-space-size` **by
+definition**, so `managed = heap + external` crossed the budget only once the external
+stores grew past the headroom V8 leaves above the heap — measured: 558 MB heap in a
+902 MB commit, 307 MB external, 184 MB ArrayBuffers, over budget by 0 MB. The dev valve,
+the one that protects the machine an agent is working on, **never fired**. The dev
+default is now **70 % of the ceiling** (`DEFAULT_DEV_MEMORY_BUDGET_RATIO` → 1434 MB at
+2048), derived from the ceiling so the pair cannot drift, clamped for a small ceiling,
+and never above it. Above the 745 MB a loaded dev server settles at, below the 1261 MB
+the soak's SSE phase peaked at. `--expose-gc` stays opt-in (`PI_WEB_EXPOSE_GC=1`) and
+the meter reports `gcAvailable`: with it off, `collected` printed identical to
+`settled` (307 MB external, 184 MB arrayBuffers, nothing handed back) — on by default
+the valve would run a full main-thread stop-the-world collection, on a heap of up to the
+ceiling, inside the request that asked for pressure, on a server streaming to open tabs.
+
+**4. Pruning is prioritised, and admission is bounded.** `lib/cache-registry.ts` gained
+`priority`: derived, rebuildable stores go first (session views 1, session path lookups
+1, file listings / calendar prompt cache / artifact index / daily usage 2), the user's
+unsent work last (terminals 5, composer queues 5). Prunable-under-pressure was the
+existing design and pressure never arrived, so the load-bearing change is the **ceiling
+at the door**: session path lookups (20 000 entries — the pair grew with every session
+ever opened, and a 4 GB web process held 68-77 MB of it), the artifact index (32 MB
+**total** — the per-file cap was 32 MB and the store is persisted and reloaded at boot),
+consumed subagent marks (2 000 — one per subagent session, never removed), and the
+composer outbox (**192 MB** of queued prompt + attachment characters, refused at
+enqueue with the reason; the 100-item cap is not a memory bound: one image is the file's
+size × 1.37 in the heap and 20 ride on one message).
+
+**5. A crash restarts the web process and leaves the runtime alone.**
+`bin/process-lifecycle.js` distinguishes four exits and labels a crash by shape:
+`SIGKILL` → killed from outside / the system's out-of-memory killer / `kill -9`;
+`SIGABRT` → the shape of a V8 heap OOM; `SIGSEGV`/`SIGBUS`/`SIGILL` → native code, not
+the heap. A crash is restarted with an escalating backoff (1 s, 3 s, 10 s, 30 s, 60 s)
+inside a 30-minute budget of 6, and past the budget the launcher **stops and says why**
+— a server that cannot stay up is not a server that needs reboots. The crash line
+carries the child's last memory sample. All four launchers pass `crashRestart` and name
+the heartbeat file to the child. An overnight OOM is a UI that comes back in seconds,
+not an app that stays dead until someone wakes up: the sessions, running generations,
+MCP children and background tasks live in the detached Pi SDK runtime, which a web
+restart does not touch, and what the restart interrupted is in `agent-runs.jsonl`
+(`lib/agent-runtime-state.ts`), named in the message.
+
+**6. Two polled routes were paying 157 MB for an answer that is always empty.**
+`app/api/agent/running` and `app/api/agent/[id]/lease` imported
+`lib/subagent-runtime.ts`. Importing the SDK measured **46 MB → 139 MB RSS** on a fresh
+process; the subagent chain on top took RSS to ~295 MB and heapUsed to 112 MB
+(**+157 MB, +392 ms** over the SDK alone) because it drags in the SDK's AgentSession
+factory, the profile resolver, the prompt planner, the skills binding and the input
+loader. And the run map is built in the **runtime** process, so read in the web process
+it is always empty: both routes answered "no subagents active" for every session, which
+silently switched off the sidebar's completion gate and the page's stream-keep hint
+(`shouldKeepStream` in `lib/agent-event-connection.ts`). Both ask the runtime client
+now; `lib/subagent-runtime.ts` keeps its exports for the runtime's own callers. Pinned
+by `app/api/agent/hot-routes-imports.test.mjs`.
+
+**7. `proxyClientMaxBodySize` is a real buffer, and 128 MB is the app's need, not a
+typo.** Next's own doc: when `proxy.ts` is present Next **clones the request body and
+buffers it in memory** so proxy and route handler can each read it, and
+`proxyClientMaxBodySize` is that buffer's ceiling (Next's default 10 MB). Measured
+against this app's dev server: a **48 MB** JSON `POST` to an app route costs
+**external 4 → 196 MB, arrayBuffers 0 → 144 MB, managed 101 → 360 MB**, answered in
+52 ms, and 4 concurrent bodies of that size is ~800 MB of external — which is exactly
+the settled shape the BEFORE soak printed (external 307 MB, arrayBuffers 184 MB, heap
+558 MB). The number is **kept at 128 MB** because the app's own largest legitimate body
+is a composer prompt with 20 attached images (~107 MB base64; the desktop picker's
+`MAX_SELECTION_BYTES` is 50 MB) — a lower ceiling breaks attachments. What is fixed is
+visibility and reaction: the buffering now shows up as named bytes on the sampler's
+beat, and `near-heap-limit` / `rising` can act on it. A per-route body cap (the
+composer's ~128 MB, everything else ~10 MB) is the follow-up that would reduce the
+ceiling; it needs the route inventory, and the old comment's justification
+(`e2e/devtools-client-limit.mjs`) does not exist in this tree.
+
+**8. Next 16.4.6 / Turbopack specifics, verified not assumed.**
+`experimental.devMemoryThresholdRestart` stays **`false`** (the launcher prints
+`⨯ devMemoryThresholdRestart`): Next's dev memory-threshold restart exits the server
+with code 77, which drops every SSE stream, and the web process is the one holding the
+page's live session wrappers; the app's bound is the valve, which reports what it freed
+(Next's own dev-only `DevMemoryMonitor` was removed in favour of it). `turbopackGc` is
+on. `NEXT_DISABLE_MEM_OVERRIDE` is **not** set — it disables Next's
+`--max-old-space-size` override, and `bin/server-flags.js` depends on that override
+reaching the server child. `next dev` runs the server in-process, so the heap ceiling
+the launcher sets **is** the web process's ceiling.
+
+Measure with `node scripts/memory-soak.mjs --base-url http://127.0.0.1:<port>
+--rounds 2 --detail 12 --sse 6 --body-mb 24 --body-concurrency 4 --label <name>`: it
+drives the shapes that grew (session polling, session detail, the running route,
+models/skills/tasks, the file/artifact/calendar indexes, navigation, SSE streams, large
+JSON bodies), samples the meter per round, and prints peak, slope, pressure reasons and
+the runtime side. Start the server with `PI_WEB_EXPOSE_GC=1` when the `collected` figure matters:
+without it `gcAvailable: false` is printed and `collected` equals `settled`. Note for a worktree: this shell exports `PI_RUNTIME_*` for the **main**
+checkout, so unset those four variables before measuring a checkout's own runtime, and
+read the launcher's `adopted` / `started` line.
+
+Files: `lib/server-memory.ts`, `lib/cache-registry.ts`, `lib/runtime-client.ts`, `bin/server-flags.js`,
+`bin/process-lifecycle.js`, `bin/memory-heartbeat.js`, `lib/session-reader.ts`
+(the path caches), `lib/artifact-index.ts`, `lib/composer-queue.ts`,
+`lib/subagent-runtime.ts`, `lib/session-prompts.ts`, `lib/terminal-manager.ts`,
+`lib/usage-daily/store.ts`, `app/api/file-index/route.ts`,
+`app/api/agent/running/route.ts`, `app/api/agent/[id]/lease/route.ts`,
+`scripts/memory-soak.mjs`, `scripts/{dev-server,web-dev,start-server,lan-server}.mjs`,
+`lib/server-memory.test.mjs`, `lib/memory-heartbeat.test.mjs`,
+`app/api/agent/hot-routes-imports.test.mjs`, `scripts/server-flags.test.mjs`,
+`lib/composer-queue.test.mjs`, `next.config.ts`.
+
+### Audited this round, deliberately not fixed
+
+- **Per-route request body caps.** The proxy buffers up to 128 MB per concurrent
+  request because the composer needs ~107 MB; every other route needs ~10 MB. The cap
+  belongs at the route, with the inventory, not in the global setting.
+- **`__piGitWatchers`** (`lib/git/watchers.ts`) has no ceiling — it is bounded by open
+  pages, and a watcher holds a file-descriptor, so it is worth a bound when a report
+  names it.
+- **`__piUsageDailyStore`** (16 MB) and the file-listing index's TTL: bounded already.
+- **The web process's floor is the SDK.** ~140 MB of the web process is the imported Pi
+  SDK, and routes reach it on purpose. The measured lever is not to load less, it is to
+  not load the *session-creation* chain into routes that only read a map.
