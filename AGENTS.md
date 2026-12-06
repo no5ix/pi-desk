@@ -869,6 +869,25 @@ changes to shared choices also run `node e2e/option-controls.mjs`.
 --font-mono
 ```
 
+## Borderless Surface-Based UI Design
+
+For all new features and UI components, prefer a borderless, surface-based visual design.
+
+**Core principle:** Use subtle background-color differences, tonal hierarchy, spacing, and component shapes to distinguish UI elements instead of relying on visible borders or outlines.
+
+1. **Prefer background contrast over borders.** Panels, cards, buttons, input fields, dropdowns, popovers, and other components should use appropriately differentiated surface colors.
+2. **Minimize decorative borders.** Do not add borders simply to make components visually distinct. Use spacing, background contrast, and radius instead.
+3. **Use consistent interactive states.** Hover, active, selected, disabled, and focused states must be visually distinguishable through appropriate background changes, opacity, accent colors, or accessible focus indicators.
+4. **Use semantic design tokens.** Reuse the existing theme system and CSS variables. Do not introduce arbitrary hardcoded colors or duplicate design tokens.
+5. **Keep shadows subtle.** Reserve shadows primarily for elevated elements such as dialogs, popovers, dropdowns, and floating panels.
+6. **Use consistent corner radii.** Follow the existing radius scale and maintain consistency across similar component types.
+7. **Prefer whitespace over dividers.** Use separators only when they meaningfully improve information hierarchy or readability.
+8. **Preserve functional borders when necessary.** Borders or outlines remain acceptable for accessibility, keyboard focus, validation errors, meaningful component boundaries, and other functional requirements.
+9. **Support both dark and light themes.** Surface hierarchy must remain visually coherent in both themes.
+10. **Maintain visual consistency.** Before implementing a new component, inspect existing components and reuse established visual patterns rather than introducing a different design language.
+
+These are default design principles, not absolute restrictions. Prioritize usability, accessibility, visual consistency, and the purpose of each component.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
