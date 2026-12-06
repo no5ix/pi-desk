@@ -24158,6 +24158,15 @@ button.workspace-search-file-head:hover {
   min-width: 96px;
   font-size: var(--fs-caption);
   border-color: transparent;
+  /* With no hairline, the fill is the only thing that says "this is a control": the
+     shared select's `--surface-muted` is a *lighter* plate than the page on the light
+     themes, so the range control read as flat background. The plate is the buttons'
+     `--bg-panel` and the press one step deeper, so the control stays a plate in both themes. */
+  background: var(--bg-panel);
+}
+.res-range-select:hover:not(:disabled),
+.res-range-select[data-state="open"] {
+  background: var(--bg-selected);
 }
 
 .res-button {
