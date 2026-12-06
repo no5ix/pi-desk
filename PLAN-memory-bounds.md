@@ -250,6 +250,25 @@ sampler at a 20 ms beat, a registering pruner — and asserts the trigger, the b
 pruner, and that `observedFreedBytes` is the before/after difference and not the
 pruners' self-report.
 
+## Second pass: three audits, then the fixes they agreed on
+
+Three read-only audits of the web process ran after the first pass landed (request-payload
+paths, long-lived resources, a store inventory). Where all three agreed, the item was
+implemented; each is pinned by a test.
+
+| Finding | Fix | Test |
+| --- | --- | --- |
+| The runtime client's **session mirrors** are the process's largest unbounded store: every frame of every session, with no browser attached; count-bound (400) not byte-bound; `streamingMessage` never cleared; mirrors never released; no pruner; invisible in the report (the session bucket is the runtime's RSS) | `SESSION_BUFFER_MAX_BYTES` beside the count cap, charged per event and given back per drop; events + streamed-message copy released on `destroyed`/`agent_settled` with `streamCount === 0`; pruner at priority 2; new bucket `sessions.mirrors (web)` with the releasable figure | `lib/runtime-mirror-bounds.test.mjs` |
+| `lib/git/watch-stream.ts` cleanup unreachable from an already-aborted signal and from a body cancel: 24 watchers, per-scope timers, a non-unref'd 25 s interval, a bus listener, a page-stream entry - stranded per racing open/close | arm, then `aborted` pre-check, then `cancel()`/`return()`; the page-stream entry is registered inside `start()` so a request that never streams registers nothing | `lib/git/watch-stream.test.mjs` |
+| `?type=watch-dir` had the same shape for one `fs.watch` + debounce timer, in no registry | one `release()` for every exit, `aborted` pre-check + abort listener, `registerFileWatch()` + a metered `registerPageStream` | `app/api/files/watch-dir-route.test.mjs` |
+| A stream the registry cannot name, or a stream registered without a meter, reports **0 bytes** in `streams.queued` | the terminal stream is metered from the queue bound its own strategy enforces; `agent-running`, `background-tasks`, `background-tasks-running`, `scheduled-tasks` are registered and metered; the per-file watch got a meter; all four gained the `aborted` pre-check | `lib/server-memory.test.mjs` (bucket list), `app/api/files/watch-dir-route.test.mjs` |
+
+Not fixed, with the reason recorded above in `docs/agents/fork-memory.md`: the per-request
+body-copy peaks (the upload path's ~6 copies, `type=read` reading a whole file, the export's
+`readFileSync`, caps enforced after the full read, `proxyClientMaxBodySize`'s 2x per
+concurrent request) - each needs a product decision, and each is a transient peak, not
+resident growth.
+
 ## Verification
 
 - `node_modules/.bin/tsc --noEmit` → exit 0.

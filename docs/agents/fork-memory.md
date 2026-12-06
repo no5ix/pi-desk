@@ -1121,6 +1121,55 @@ file and the log line read `spike`: the heartbeat file is the process-wide recor
 route's figure is per instance, and the pressure reasons and the buckets are read live and
 carry no such gap.
 
+**2c. The stores the report could not see, and the streams that leaked.** Three read-only
+audits of this process (payload paths, long-lived resources, store inventory) were run
+after the valve landed, and the three that agreed on the biggest items agreed on these:
+
+- **The runtime client's session mirrors are the web process's own largest unbounded
+  store.** The web process subscribes to the runtime's whole event feed and pushes every
+  frame of every session into that session's mirror - with **no browser attached**, so
+  scheduled tasks, subagents and background runs fill it overnight. It was bounded by a
+  **count** (400 events), and these are full agent events: one 2 MB tool result parks 2 MB
+  per session, per session the process ever opened. `streamingMessage` was never cleared,
+  mirrors were never released, no pruner was registered, and the meter's only session
+  bucket was `sessions.live (runtime)` - the *runtime's* RSS - so this process's report
+  read ~0 for it. It now has a byte bound beside the count bound (charged as events
+  arrive, never a walk), releases its events on a destroyed session with no stream
+  attached and on a settled run with no stream attached, is a registered pruner
+  (priority 2: the runtime re-sends what a page needs on the next subscribe), and has a
+  bucket of its own, `sessions.mirrors (web)`, with the releasable figure in its note.
+  **The shell is never deleted** - the gap contract in `ensureMirror` needs a mirror that
+  reports a drop, so a reopen re-snapshots instead of replaying a timeline with a hole.
+- **A stream the registry cannot name reports 0 bytes, and a stream with no meter is the
+  same.** The rule this repo already states is that a store the meter cannot name is a
+  store the valve cannot release; four per-page feeds (`agent-running`,
+  `background-tasks`, `background-tasks-running`, `scheduled-tasks`) were not in
+  `page-stream-registry` at all, the terminal's stream was registered without a meter, and
+  `?type=watch-dir` was in neither registry. All are metered now, and the per-tab,
+  per-terminal stream is the one that multiplies (`N` tabs x `N` terminals x a 256 KB queue).
+- **Two streams whose cleanup was unreachable.** `lib/git/watch-stream.ts` reached
+  `cleanup()` from the writer's close and the request's `abort` event only. A
+  `start()` on a signal that is **already** aborted fires no event, so it armed up to 24
+  `fs.watch` slots, a debounce timer per scope, a listener on the Git bus and a **25 s
+  keep-alive interval that is not unref'd**, and registered a listener that can never
+  fire; a consumer that cancels the body never fires `abort` either. Every git-panel
+  open/close that raced a disconnect stranded all of it, forever. `?type=watch-dir` in the
+  files route had the same shape for one `fs.watch` and its debounce timer. Both now
+  carry the app's three-part rule - arm, `aborted` pre-check, `cancel()` - and the four
+  feeds above gained the pre-check too. Pinned by `lib/git/watch-stream.test.mjs` and
+  `app/api/files/watch-dir-route.test.mjs`, measured against the registries the leak
+  lands in (watch count, page-stream entries, bus listeners).
+
+Audited, deliberately **not** fixed, with the reason: the payload audits' ranked list of
+per-request body copies (the upload path's ~6 simultaneous copies, `type=read` reading a
+whole file, the export's `readFileSync`, caps enforced after the body is read in full,
+`proxyClientMaxBodySize` costing **2x per concurrent request** because
+`next-server` clones every non-GET body for `proxy.ts`, which never reads it). Each is
+real and each needs a product decision (a smaller upload cap, a paged file read with the
+viewer's `nextOffset`, a per-route body cap, moving bulk upload off the proxy matcher) -
+they are per-request peaks, not resident growth, and the resident stores above are what
+an idle process accumulates overnight. `PLAN-memory-bounds.md` keeps the inventory.
+
 **3. The budget must sit where the trigger can reach it.** The dev budget equalled the
 dev heap ceiling (2048 MB). `heapUsed` is under `--max-old-space-size` **by
 definition**, so `managed = heap + external` crossed the budget only once the external
