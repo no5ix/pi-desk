@@ -750,7 +750,7 @@ function applyFrame(frame: RuntimeEventFrame): void {
           // empty mirror with a drop count makes a reopen re-snapshot instead of replaying
           // a timeline with a hole). The events and the streamed-message copy are not: the
           // session is gone, no page is reading it, and nothing else ever releases them.
-          if (mirror.streamCount === 0) releaseMirrorEvents(mirror, "destroyed");
+          if (mirror.streamCount === 0) releaseMirrorEvents(mirror);
           for (const listener of [...mirror.gapListeners]) {
             try { listener(); } catch { /* closing */ }
           }
@@ -873,7 +873,7 @@ function ensureMirror(sessionId: string, info?: SessionInfo): SessionMirror {
  * pruner, and from the meter's own release; never from a live stream, which is what the
  * buffer exists for.
  */
-function releaseMirrorEvents(mirror: SessionMirror, _reason: string): number {
+function releaseMirrorEvents(mirror: SessionMirror): number {
   const freed = mirror.bufferBytes + mirror.streamingBytes;
   if (mirror.buffer.length > 0) {
     mirror.bufferDropped += mirror.buffer.length;
@@ -932,7 +932,7 @@ export function pruneRuntimeMirrors(targetBytes?: number): number {
     .sort((a, b) => a.lastEventAt - b.lastEventAt);
   for (const mirror of candidates) {
     if (target > 0 && freed >= target) break;
-    freed += releaseMirrorEvents(mirror, "pressure");
+    freed += releaseMirrorEvents(mirror);
   }
   return freed;
 }

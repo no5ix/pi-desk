@@ -304,6 +304,24 @@ resident growth.
   own, so the route can report `none` while the heartbeat file reports the run. The
   heartbeat file is the process-wide record; the log line is the one a person sees.
 
+### Live wiring, in a real Next bundle
+
+A route-bundle check, because a bucket that exists only in a jiti test instance is the
+module-instance gap in miniature. On this checkout's dev server (port 30142, the runtime
+adopted at pid 43197), `GET /api/agent/debug?memory=1` answered:
+
+```
+buckets: sessions.live (runtime), sessions.mirrors (web), caches.sessionManager,
+         streams.queued, mcp.servers (runtime), caches.artifactIndex, caches.fileIndex,
+         caches.prompts, caches.sessionList, queues.composer, terminals
+sessions.mirrors (web): { count: 1, bytes: 9520, note: "web-heap mirror buffers +
+                         streamed-message copies; 9520 releasable under pressure" }
+```
+
+The bucket is in the report a person reads, with a count, bytes, and the releasable
+figure in its note. Teardown: the server and its detached `next-server` child were stopped
+(port 30142 verified free), the adopted runtime (pid 43197) was left running.
+
 ## Acceptance criteria
 
 - [x] Root causes identified by measurement, not by reading (BEFORE soak, module-cost
