@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { lastAppEventFrame, subscribeAppEvent } from "@/lib/app-events/bus";
 import { conversationSupervisorEnabled, type SessionUiStateRequest } from "@/lib/session-ui-state-shared";
+import { NEW_SESSION_SUPERVISOR_DEFAULT, readNewSessionSupervisor, writeNewSessionSupervisor } from "@/lib/new-session-supervisor";
 import { useSessionUiState } from "./useSessionUiState";
 
 /** The `running` topic's frame, as this tab hears it. */
@@ -39,6 +40,31 @@ export interface ConversationSupervisorApi {
 }
 
 /**
+ * The new-session page's half of the switch: the choice for a conversation that has **no id yet**.
+ *
+ * Supervision is a per-conversation record on the server, keyed by a session id, and the new-session
+ * page has no id to key it by — so this is the browser's standing answer for the conversation it is
+ * about to start. It is known at once (no server round trip, so never `pending`, `saving` or `failed`),
+ * it survives a reload, and `hooks/useAgentSession.ts` hands it to `/api/agent/new`, which writes the
+ * real record as soon as it names the id. Reading is deferred one step (an effect, after mount) so a
+ * server render and the browser's first paint agree — the same reason every `localStorage` pref in
+ * `lib/app-prefs.ts` is read after mount.
+ */
+export function useNewSessionSupervisor(): { enabled: boolean; toggle: () => boolean } {
+  const [enabled, setEnabled] = useState(NEW_SESSION_SUPERVISOR_DEFAULT);
+  useEffect(() => {
+    setEnabled(readNewSessionSupervisor());
+  }, []);
+  const toggle = useCallback(() => {
+    const next = !enabled;
+    setEnabled(next);
+    writeNewSessionSupervisor(next);
+    return next;
+  }, [enabled]);
+  return { enabled, toggle };
+}
+
+/**
  * The conversation header's supervisor switch (`components/TopbarSupervisorSwitch.tsx`).
  *
  * The state is the server's, in `pi-web-session-state.json` beside the sidebar's pins
@@ -60,9 +86,17 @@ export interface ConversationSupervisorApi {
  * supervision and no notice, and the log says nothing. The write is bounded
  * (`SESSION_UI_STATE_REQUEST_TIMEOUT_MS`), the dot shows the server's answer, and a flip that did not
  * land says so.
+ *
+ * With **no conversation** (`sessionId === null`, the new-session page) the switch is not inert: a reader
+ * who switched the supervisor off does not want to start a supervised conversation just because the
+ * session id is not minted yet. The dot then reads and writes `useNewSessionSupervisor()` — the
+ * browser's standing choice for the conversation about to be born — and nothing is POSTed, because there
+ * is no id to write a record for. Once the conversation exists the dot is back to the server's record
+ * for that id, which `/api/agent/new` seeded from this same choice.
  */
 export function useConversationSupervisor(sessionId: string | null): ConversationSupervisorApi {
-  const { state, apply, noteRevision, refresh, synced, saving } = useSessionUiState();
+  const { state, apply, noteRevision, refresh, synced: serverSynced, saving: serverSaving } = useSessionUiState();
+  const nextConversation = useNewSessionSupervisor();
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -77,11 +111,17 @@ export function useConversationSupervisor(sessionId: string | null): Conversatio
     });
   }, [noteRevision, refresh]);
 
-  const enabled = sessionId === null ? true : conversationSupervisorEnabled(state, sessionId);
+  const enabled = sessionId === null
+    ? nextConversation.enabled
+    : conversationSupervisorEnabled(state, sessionId);
+  // A conversation with no id has a local answer that needs no server, so it is settled the moment
+  // it is read; the dot paints its ink and takes the next click.
+  const synced = sessionId === null ? true : serverSynced;
+  const saving = sessionId === null ? false : serverSaving;
   const on = enabled && synced;
 
   const toggle = useCallback(() => {
-    if (sessionId === null) return Promise.resolve(false);
+    if (sessionId === null) return Promise.resolve(nextConversation.toggle());
     setFailed(false);
     const request: SessionUiStateRequest = {
       action: "set-supervisor",
@@ -101,7 +141,7 @@ export function useConversationSupervisor(sessionId: string | null): Conversatio
       setFailed(!ok);
       return ok;
     });
-  }, [apply, on, sessionId]);
+  }, [apply, nextConversation, on, sessionId]);
 
   return useMemo(() => ({ enabled, on, synced, saving, failed, toggle }), [enabled, on, synced, saving, failed, toggle]);
 }

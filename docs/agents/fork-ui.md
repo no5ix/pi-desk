@@ -945,11 +945,22 @@ a report run is a real turn of this conversation — the completion of what its 
 `subagentsRunning` keeps the check owed for every report before the last one.
 
 **The dot is on the new-session page, and the composer's Send disc wears its ink.** A conversation with
-no id has no supervision record — the record is keyed by the session id — yet the reader asked to see
-the state **before the first prompt**, so the header renders the dot for `showChat && !pageOpen` and
-passes `selectedSession?.id ?? null`: the dot shows the default the conversation is born with
-(supervised) and is `disabled`, because the click has nothing to write. A page (Settings, Artifacts,
-Scheduled) names no conversation, so it renders nothing. The dot's own ink is then published as
+no id has no supervision record — the record is keyed by the session id — yet the reader asked to
+control that state **before the first prompt**, so the header renders the dot for `showChat && !pageOpen`
+and passes `selectedSession?.id ?? null`. There the dot is **not inert**: it reads and writes the
+browser's standing choice for the conversation about to be born (`lib/new-session-supervisor.ts`, the
+`pi-web:new-session-supervisor` pref, read after mount so a server render and the first paint agree, and
+— like the server's record — only "off" is stored). `hooks/useConversationSupervisor.ts` answers a
+`null` id from `useNewSessionSupervisor()` and POSTs nothing, and because a local answer needs no server
+the hook reports it `synced: true` with `saving: false`: the dot paints real ink, never the neutral
+"reading" ink, and it never wears `failed`. The choice reaches the server with the id that mints the
+conversation: `hooks/useAgentSession.ts` puts `supervisor: false` (only off) in the `ensure_session`
+body, and `app/api/agent/new/route.ts` strips the field from the command forwarded to the session and
+writes `set-supervisor` for `realSessionId` before any run of that conversation can end — so the
+conversation is unsupervised from its first run, and the dot's ink never promises what the record denies.
+A record that will not write never breaks the session: the conversation keeps the app's default
+(supervised) and the dot reads the record. A page (Settings, Artifacts, Scheduled) names no conversation,
+so it renders nothing. The dot's own ink is published as
 `data-supervisor` on the **document root** (`on`/`off`/`pending`/`saving`/`failed`, computed in the
 cascade's order: failed over saving over pending over the record) and `--composer-send-ink` maps it to
 the dot's own token — `--success`, `--text-dim`, `--border`, `--warning` — which `.composer-send-button`
@@ -965,7 +976,8 @@ running subagent or running background tasks never repaints it. Pinned by
 Pinned by `components/AppShell.supervisor.test.mjs` (position on the title's own row and before its
 text, never a child of the bar's row, the dot button's
 attributes, the ink and size tokens, the state's path to the announcer, the bounded request that
-carries the flip) and measured in Chromium and
+carries the flip, and the whole new-session hand-off: the dot is never `disabled`, the `null` id answers
+from the pref, the pref is read in the create call, the route writes the record with the minted id) and measured in Chromium and
 WebKit by `e2e/topbar-supervisor.mjs`: the dot's box equals the title's font-size, its computed
 colour equals the file header's live dot, it sits before the title and rides the **title's** line and
 not the band's centre, and

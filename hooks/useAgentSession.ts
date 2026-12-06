@@ -28,6 +28,7 @@ import {
 import { createLoadSequence } from "@/lib/session-load-order";
 import { clearDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
+import { readNewSessionSupervisor } from "@/lib/new-session-supervisor";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
 import type { ContextUsage, SessionStatsInfo } from "@/lib/pi-types";
 import { mergeSessionStats, type SessionFileStats } from "@/lib/session-stats";
@@ -1436,12 +1437,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // so pi resolves settings.json defaultTools instead of being pinned to ours (#700).
       const toolNames = chatWorkspace ? [] : getToolNamesForPreset(toolPreset);
       sessionToolsPinnedRef.current = chatWorkspace || toolNames !== undefined;
+      // The new-session page's dot is a choice for a conversation with no id, so it travels with the
+      // request that mints the id: `/api/agent/new` writes the supervision record with it, and the
+      // conversation is supervised (or not) from its first run. Only "off" is sent — on is the absence
+      // of a record in the browser exactly as on the server.
+      const supervisor = readNewSessionSupervisor();
       const res = await fetch("/api/agent/new", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           cwd: newSessionCwd,
           type: "ensure_session",
+          ...(supervisor ? {} : { supervisor: false }),
           ...(toolNames !== undefined ? { toolNames } : {}),
           ...(selectedModel ? { provider: selectedModel.provider, modelId: selectedModel.modelId } : {}),
           ...(selectedThinkingLevel

@@ -5015,18 +5015,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   }
 }
 
-.app-topbar-supervisor:not(:disabled):hover,
+.app-topbar-supervisor:hover,
 .app-topbar-supervisor:focus-visible {
-  /* The row's own wash: every tappable chip in this band lights the plate it stands on. The new
-     session's dot is not a chip to tap (no conversation exists to write a record for), so it lights
-     nothing — a plate promises a click the dot will not take. */
+  /* The row's own wash: every tappable chip in this band lights the plate it stands on. The dot is
+     tappable on every page it appears on — the new-session page's dot switches the browser's standing
+     choice for the conversation about to start — so it lights on every page, and nothing is inert. */
   background: var(--bg-hover);
-}
-
-.app-topbar-supervisor:disabled {
-  /* The new-session page's dot: it shows the state the conversation is born with (supervised), and the
-     click is inert because the record is keyed by a session id that does not exist yet. */
-  cursor: default;
 }
 
 .app-topbar-supervisor:focus-visible {

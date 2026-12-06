@@ -35,10 +35,14 @@ import { useI18n } from "@/hooks/useI18n";
  * re-reads its file. `hooks/useConversationSupervisor.ts` is the browser's half of that state.
  *
  * The dot is **for a conversation the reader is in the middle of, and for one they are about to
- * start**. On the new-session page there is no session id — supervision is a record keyed by that id,
- * so there is nothing to write before the first prompt — and the dot shows the default (on) with the
- * click inert. A page (Settings, Artifacts, Scheduled) names no conversation at all, so the dot is not
- * rendered there.
+ * start**. On the new-session page there is no session id — the server's supervision record is keyed by
+ * that id, so there is nothing to write before the first prompt — and the dot switches the **browser's
+ * standing choice** for the conversation about to be born (`lib/new-session-supervisor.ts`): it is
+ * clickable from the moment the page opens, it is settled at once (a local answer needs no server), and
+ * `hooks/useAgentSession.ts` hands the choice to `/api/agent/new`, which writes the real record for the
+ * id the moment it exists. The dot is never inert: a reader who switched the supervisor off does not
+ * want to start a supervised conversation because a prompt has not been sent yet. A page (Settings,
+ * Artifacts, Scheduled) names no conversation at all, so the dot is not rendered there.
  *
  * The ink the dot paints is published as `data-supervisor` on the document root, because the
  * composer's **Send disc wears the same ink** (`--composer-send-ink` in `app/native-theme.css`): the
@@ -84,10 +88,10 @@ export function TopbarSupervisorSwitch({ sessionId }: { sessionId: string | null
     <button
       type="button"
       className="app-topbar-supervisor"
-      // A conversation that does not exist yet has no supervision record to flip, so the dot shows the
-      // default it will be born with and the gesture is inert. It never silently claims a write: the
-      // tip names the state the dot paints, and the dot paints the default.
-      disabled={sessionId === null}
+      // Never inert. A conversation that does not exist yet has no server record to flip, so the click
+      // writes the browser's standing choice for the conversation it is about to start, and the route
+      // that mints the id writes that choice into the record with the id. The tip names which of the
+      // two the reader is switching, because the promise is the same in both cases.
       data-pending={pending ? "true" : undefined}
       data-saving={saving ? "true" : undefined}
       data-failed={failed ? "true" : undefined}
@@ -98,7 +102,9 @@ export function TopbarSupervisorSwitch({ sessionId }: { sessionId: string | null
         ? "topbar.supervisorSaving"
         : failed
           ? "topbar.supervisorFailed"
-          : on ? "topbar.supervisorOn" : "topbar.supervisorOff")}
+          : sessionId === null
+            ? on ? "topbar.supervisorNewOn" : "topbar.supervisorNewOff"
+            : on ? "topbar.supervisorOn" : "topbar.supervisorOff")}
       onClick={() => {
         void toggle();
       }}

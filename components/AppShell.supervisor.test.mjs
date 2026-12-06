@@ -7,7 +7,9 @@ import test from "node:test";
 // What this file pins is the shape the user asked for and the rules the answer depends on:
 //   - the dot is **before** the session title and on the **title's own row** (`.app-topbar-title-line`),
 //     never centred in the header band; it is for a conversation and nothing else — and a conversation
-//     includes the **new session page**, where no prompt has been sent and there is no id yet;
+//     includes the **new session page**, where no prompt has been sent and there is no id yet; there the
+//     dot is **clickable** and switches the browser's standing choice for the conversation about to be
+//     born, which `/api/agent/new` writes into the server's record with the id it mints;
 //   - the ink the dot paints is the composer's **Send disc's background**, in every state of the row
 //     and on every device (`--composer-send-ink` in `app/native-theme.css`);
 //   - it is a real button, and its **default is on** (on is the absence of a record);
@@ -24,6 +26,10 @@ const appShell = readFileSync(new URL("./AppShell.tsx", import.meta.url), "utf8"
 const switchSource = readFileSync(new URL("./TopbarSupervisorSwitch.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const hookSource = readFileSync(new URL("../hooks/useConversationSupervisor.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const storeSource = readFileSync(new URL("../hooks/useSessionUiState.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const agentSessionSource = readFileSync(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const prefSource = readFileSync(new URL("../lib/new-session-supervisor.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const prefsSource = readFileSync(new URL("../lib/app-prefs.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const routeSource = readFileSync(new URL("../app/api/agent/new/route.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const sharedSource = readFileSync(new URL("../lib/session-ui-state-shared.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const announcer = readFileSync(new URL("../lib/task-completion-server.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -58,8 +64,8 @@ test("the dot is the header's first thing in front of the session title, for a c
 test("the new session's dot shows, and its ink paints the composer's Send on every device", () => {
   assert.match(switchSource, /export function TopbarSupervisorSwitch\(\{ sessionId \}: \{ sessionId: string \| null \}\)/,
     "the dot is rendered for a conversation that has no id yet");
-  assert.match(switchSource, /disabled=\{sessionId === null\}/,
-    "a conversation with no id has no record to write, so the dot shows the default and takes no click — it never pretends to flip a state the server cannot hold");
+  assert.ok(!/\bdisabled=/.test(switchSource),
+    "the dot is never inert: a reader who switched the supervisor off does not want to start a supervised conversation just because no prompt has been sent yet — the new-session page's click writes the browser's standing choice");
   assert.match(switchSource, /const ink = failed \? "failed" : saving \? "saving" : pending \? "pending" : on \? "on" : "off";/,
     "the published ink is the ink the sheet's cascade actually paints (failed over saving over pending over the record)");
   assert.match(switchSource, /document\.documentElement\.dataset\.supervisor = ink;/,
@@ -92,8 +98,8 @@ test("the switch is a dot button whose default is on", () => {
   assert.match(switchSource, /<button\n\s*type="button"\n\s*className="app-topbar-supervisor"/, "a real <button>, styled by a class");
   assert.match(switchSource, /aria-pressed=\{on\}/, "a toggle announces its state; the accessible name does not repeat it");
   assert.match(switchSource, /aria-label=\{t\("topbar\.supervisor"\)\}/, "an icon-only control names itself");
-  assert.match(switchSource, /title=\{t\(saving\s*\? "topbar\.supervisorSaving"\s*:\s*failed\s*\? "topbar\.supervisorFailed"\s*:\s*on \? "topbar\.supervisorOn" : "topbar\.supervisorOff"\)\}/,
-    "the tip says which of the four states the dot is in, including the two in-between ones");
+  assert.match(switchSource, /title=\{t\(saving[\s\S]*?"topbar\.supervisorSaving"[\s\S]*?"topbar\.supervisorFailed"[\s\S]*?sessionId === null[\s\S]*?"topbar\.supervisorNewOn" : "topbar\.supervisorNewOff"[\s\S]*?"topbar\.supervisorOn" : "topbar\.supervisorOff"\)\}/,
+    "the tip says which state the dot is in — the four of a live conversation, the two in-between ones, and the pair that says the choice is for the conversation about to start");
   assert.ok(!/style=\{\{/.test(switchSource), "no inline style: the sheet owns the dot");
   // On is the absence of a record, and the dot says so before the server has answered. The dot's own
   // answer lives in the store's hook, so the ink and the flip read one definition and not two: a
@@ -190,7 +196,38 @@ test("the state is the server's, per conversation, one stream carries its news, 
 });
 
 test("every locale names the switch and says what each state does", () => {
-  for (const key of ["topbar.supervisor", "topbar.supervisorOn", "topbar.supervisorOff", "topbar.supervisorSaving", "topbar.supervisorFailed"]) {
+  for (const key of ["topbar.supervisor", "topbar.supervisorOn", "topbar.supervisorOff", "topbar.supervisorSaving", "topbar.supervisorFailed", "topbar.supervisorNewOn", "topbar.supervisorNewOff"]) {
     assert.equal(locales.split(`"${key}"`).length - 1, 3, `${key} exists in en, zh-CN and zh-TW`);
   }
+});
+
+test("a conversation with no id answers from the browser's standing choice, and the choice lands in the record at birth", () => {
+  // The new-session page's dot. Supervision is a server record keyed by a session id, so before the
+  // first prompt there is no id to write — and the answer to that must not be "no click". The dot
+  // reads and writes `lib/new-session-supervisor.ts` (settled at once: a local answer needs no server,
+  // so it is never pending/saving/failed), and the request that mints the id carries the choice so the
+  // route writes the real record with the id, before any run of that conversation can end.
+  assert.match(hookSource, /export function useNewSessionSupervisor\(/, "the no-id half of the switch is a hook of its own");
+  assert.match(hookSource, /const \[enabled, setEnabled\] = useState\(NEW_SESSION_SUPERVISOR_DEFAULT\);\n\s*useEffect\(() => \{\n\s*setEnabled\(readNewSessionSupervisor\(\)\);/,
+    "read after mount, so a server render and the browser's first paint agree (every localStorage pref is)");
+  assert.match(hookSource, /writeNewSessionSupervisor\(next\)/);
+  assert.match(hookSource, /const enabled = sessionId === null\n\s*\? nextConversation\.enabled\n\s*: conversationSupervisorEnabled\(state, sessionId\);/,
+    "one switch, two answers: the record for a conversation that has an id, the standing choice for one that does not");
+  assert.match(hookSource, /const synced = sessionId === null \? true : serverSynced;/,
+    "a local answer is settled the moment it is read, so the new-session dot paints real ink, never the neutral 'reading' ink");
+  assert.match(hookSource, /const saving = sessionId === null \? false : serverSaving;/);
+  assert.match(hookSource, /if \(sessionId === null\) return Promise\.resolve\(nextConversation\.toggle\(\)\);/,
+    "and its click writes nothing to a server that has no id to key a record by");
+
+  assert.match(prefSource, /getPref\(APP_PREF_KEYS\.newSessionSupervisor\) === "false" \? false : NEW_SESSION_SUPERVISOR_DEFAULT/,
+    "on is the default, and only the one stored word mutes a conversation");
+  assert.match(prefSource, /removePref\(APP_PREF_KEYS\.newSessionSupervisor\)/,
+    "on is the absence of a record in the browser exactly as on the server");
+  assert.match(prefsSource, /newSessionSupervisor: "pi-web:new-session-supervisor"/, "the pref key is in the app's one key list");
+
+  assert.match(agentSessionSource, /const supervisor = readNewSessionSupervisor\(\);/, "read at the instant the session is created, not cached in component state");
+  assert.match(agentSessionSource, /\.\.\.\(supervisor \? \{\} : \{ supervisor: false \}\)/, "only the off choice travels: on is the absence of a record");
+  assert.match(routeSource, /supervisor: requestedSupervisor, \.\.\.promptCommand/, "the field is taken out of the command forwarded to the session");
+  assert.match(routeSource, /if \(requestedSupervisor === false\) \{[\s\S]*?action: "set-supervisor", ids: \[realSessionId\], supervisor: false/,
+    "the route writes the record with the id it just minted, so the conversation is unsupervised from its first run");
 });

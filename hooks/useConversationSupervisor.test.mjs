@@ -22,7 +22,8 @@ import { createJiti } from "jiti";
  *   - a flip the server does not answer rolls back to the server's record and reports `failed`, so the
  *     dot's ink is always the state the supervisor will read;
  *   - a flip that lands becomes the server's record, and `failed` clears;
- *   - a hook with no conversation flips nothing.
+ *   - a hook with no conversation flips the browser's **standing choice** for the conversation about to
+ *     be born, is settled at once (a local answer needs no server), and POSTs nothing (no id, no record).
  *
  * The bus's revision path (a switch flipped in another window) is pinned by
  * `components/AppShell.supervisor.test.mjs` and exercised at the store level by
@@ -147,13 +148,27 @@ test("a flip that lands clears the failure of the flip before it", async () => {
   assert.equal(hook.result.enabled, false, "and the conversation is now muted, in the server as in the dot");
 });
 
-test("a hook with no conversation has nothing to switch", async () => {
+test("a hook with no conversation flips the standing choice for the conversation about to start", async () => {
+  // The new-session page: the reader is there, the dot is there, and no id exists yet. The click answers
+  // locally — this is the choice `hooks/useAgentSession.ts` carries to `/api/agent/new`, which writes the
+  // real record with the id — so the dot is never inert and never claims a write it did not make.
   answers.push(served(1));
   const hook = render(null);
   await settle(hook);
-  assert.equal(hook.result.enabled, true, "no conversation, nothing to mute");
-  assert.equal(await hook.result.toggle(), false);
-  assert.equal(requests.filter(({ method }) => method === "POST").length, 0, "and nothing is written");
+  assert.equal(hook.result.enabled, true, "the standing choice is on until a reader switches it off");
+  assert.equal(hook.result.synced, true, "a local answer is settled at once, so the dot paints real ink, never the neutral 'reading' ink");
+  assert.equal(hook.result.on, true, "and the ink is the choice, not a default behind a pending read");
+  assert.equal(hook.result.saving, false, "there is no write to wait for");
+
+  assert.equal(await hook.result.toggle(), false, "the click answers with the new choice");
+  hook.flush();
+  assert.equal(hook.result.enabled, false, "the dot moves with the click");
+  assert.equal(hook.result.failed, false);
+
+  assert.equal(await hook.result.toggle(), true, "and a second click switches it back");
+  hook.flush();
+  assert.equal(hook.result.enabled, true);
+  assert.equal(requests.filter(({ method }) => method === "POST").length, 0, "nothing is written for an id that does not exist");
 });
 
 test("a click before the server's state has landed flips to on, not off", async () => {

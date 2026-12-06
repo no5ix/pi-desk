@@ -7,6 +7,7 @@ import { invalidateSessionListCache } from "@/lib/session-reader";
 import { startRpcSession } from "@/lib/runtime-client";
 import { runtimeHttpFailure } from "@/lib/runtime-http";
 import { ensureChatWorkspace, isChatWorkspacePath } from "@/lib/chat-workspace";
+import { updateSessionUiState } from "@/lib/session-ui-state";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { isThinkingLevel } from "@/lib/thinking-levels";
 import { errorMessage } from "@/lib/errors";
@@ -20,6 +21,9 @@ function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {
 // Spawns a brand-new pi session. Most calls immediately send the first command;
 // type:"ensure_session" only creates the runtime so clients can query commands.
 // Returns pi's real session id plus the model/thinking state selected at startup.
+// A `supervisor: false` in the body is the new-session page's dot: the reader switched the supervisor
+// off for a conversation that had no id to write a record for, and this is the call that mints the id,
+// so the record is written here — with the id, before any run of that conversation can end.
 export async function POST(req: Request) {
   let commandType: string | undefined;
   let promptAccepted = false;
@@ -48,7 +52,7 @@ export async function POST(req: Request) {
     }
 
     // Use a one-time key so startRpcSession's lock doesn't conflict with real session ids
-    const { provider, modelId, toolNames: requestedToolNames, thinkingLevel, ...promptCommand } = command as { provider?: string; modelId?: string; toolNames?: string[]; thinkingLevel?: unknown; [key: string]: unknown };
+    const { provider, modelId, toolNames: requestedToolNames, thinkingLevel, supervisor: requestedSupervisor, ...promptCommand } = command as { provider?: string; modelId?: string; toolNames?: string[]; thinkingLevel?: unknown; supervisor?: unknown; [key: string]: unknown };
     if ((provider && !modelId) || (!provider && modelId)) {
       throw new Error("provider and modelId must be provided together");
     }
@@ -73,6 +77,19 @@ export async function POST(req: Request) {
     // A new chat was requested with the chat root and runs in a folder of its own.
     allowFileRoot(session.cwd || cwd);
     invalidateSessionListCache();
+
+    // The new-session page's dot flipped off: record it for the id this call just minted, so the
+    // conversation is unsupervised from its first run — the announcer (`lib/task-completion-server.ts`)
+    // and the runtime's supervisor (`lib/agent-supervisor.ts`) both read this file at a run's end. On is
+    // the absence of a record, so only off is written. A record that will not write never breaks the
+    // session: the conversation keeps the app's default (supervised), and the dot reads the record.
+    if (requestedSupervisor === false) {
+      try {
+        await updateSessionUiState({ action: "set-supervisor", ids: [realSessionId], supervisor: false });
+      } catch (error) {
+        console.warn(`[pi-web] the new session ${realSessionId} could not be stored as unsupervised: ${errorMessage(error)}`);
+      }
+    }
 
     const state = await session.send({ type: "get_state" }) as {
       model?: { id: string; provider: string };
