@@ -55,6 +55,9 @@ const FileExplorer = dynamic(() => import("./FileExplorer").then((m) => m.FileEx
 const WorkspaceSearchPanel = dynamic(() => import("./WorkspaceSearchPanel").then((m) => m.WorkspaceSearchPanel), { ssr: false });
 const TasksView = dynamic(() => import("./tasks/TasksView").then((m) => m.TasksView), { ssr: false });
 const ScheduledView = dynamic(() => import("./scheduled/ScheduledView").then((m) => m.ScheduledView), { ssr: false });
+// The Resource dashboard is a page, so it is a chunk: Monaco's model registry and the runtime's
+// report are only pulled by the reader who opens it, never by the conversation's own bundle.
+const ResourceDashboard = dynamic(() => import("./resources/ResourceDashboard").then((m) => m.ResourceDashboard), { ssr: false });
 import { openFileTab, saveFileViewerState, setTabDraft, setTabDirty, setTabIndent, setTabLanguage } from "./file-tab-state";
 import { SettingsPanel } from "./SettingsPanel";
 import { keepDocumentTitle } from "@/lib/document-title";
@@ -225,10 +228,10 @@ import {
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 /** A page covering the chat area, named by `?view=`. */
-type WorkspaceView = "tasks" | "scheduled" | "artifacts" | null;
+type WorkspaceView = "tasks" | "scheduled" | "artifacts" | "resources" | null;
 
 function parseWorkspaceView(value: string | null | undefined): WorkspaceView {
-  return value === "tasks" || value === "scheduled" || value === "artifacts" ? value : null;
+  return value === "tasks" || value === "scheduled" || value === "artifacts" || value === "resources" ? value : null;
 }
 type AutoNameStatus =
   | { kind: "idle" }
@@ -404,6 +407,7 @@ export function AppShell() {
   const tasksOpen = workspaceView === "tasks";
   const scheduledOpen = workspaceView === "scheduled";
   const artifactsOpen = workspaceView === "artifacts";
+  const resourcesOpen = workspaceView === "resources";
   const pageOpen = workspaceView !== null;
   // Read by restoreWorkspaceContext and handleSelectSession; those identities
   // must not change when a page opens.
@@ -2373,6 +2377,17 @@ export function AppShell() {
     openWorkspaceView("scheduled");
   }, [openWorkspaceView]);
   const handleOpenArtifacts = useCallback(() => openWorkspaceView("artifacts"), [openWorkspaceView]);
+  // The Resource Management Dashboard, opened from the sidebar row under Artifacts. Same page
+  // mechanism as every other page of this row: `workspaceView` holds at most one page, the URL
+  // carries it, and picking a session leaves it (`handleSelectSession`).
+  const handleOpenResource = useCallback(() => openWorkspaceView("resources"), [openWorkspaceView]);
+  // The page's own Close. It does what picking a session does to the view, and clears the URL the
+  // way `openWorkspaceView` wrote it — a page that leaves `?view=resources` behind reopens itself
+  // on the next reload.
+  const handleCloseResource = useCallback(() => {
+    setWorkspaceView(null);
+    router.replace(typeof window !== "undefined" ? window.location.pathname : "/", { scroll: false });
+  }, [router]);
 
   // Validated and allow-listed like any project pick, which /api/models needs for the new folder.
   const handleBrowseScheduledFolder = useCallback(
@@ -4388,14 +4403,17 @@ export function AppShell() {
     ? translate("scheduled.title")
     : artifactsOpen
       ? translate("artifacts.page.title")
+    : resourcesOpen
+      ? translate("resources.title")
     : selectedSession
       ? selectedSession.name || selectedSession.firstMessage || translate("appshell.untitledTask")
       : showChat
         ? translate(isChatWorkspaceActive ? "sidebar.newChatTitle" : "appshell.newTask")
         : PRODUCT_NAME;
-  // The page's own glyph, in front of its title. The three workspace pages name themselves with
-  // one word ("Tasks", "Scheduled", "Artifacts") and no project row under it, so the header band
-  // is a bare noun; the glyph the reader clicked in the sidebar is what says which page this is.
+  // The page's own glyph, in front of its title. The four workspace pages name themselves with
+  // one word ("Tasks", "Scheduled", "Artifacts", "Resources") and no project row under it, so the
+  // header band is a bare noun; the glyph the reader clicked in the sidebar is what says which page
+  // this is.
   // Asked from the same `?view=` the title is, and drawn by the same file the sidebar's rows draw
   // with (components/PageKindIcon.tsx), so the entry and the page are one mark.
   const topBarPageIcon: PageKind | null = tasksOpen
@@ -4404,7 +4422,9 @@ export function AppShell() {
       ? "scheduled"
       : artifactsOpen
         ? "artifacts"
-        : null;
+        : resourcesOpen
+          ? "resources"
+          : null;
   const topBarSubtitle = pageOpen
     ? ""
     : isChatWorkspaceActive
@@ -4541,6 +4561,8 @@ export function AppShell() {
           scheduledOpen={scheduledOpen}
           onOpenArtifacts={handleOpenArtifacts}
           artifactsOpen={artifactsOpen}
+          onOpenResource={handleOpenResource}
+          resourceOpen={resourcesOpen}
           onChatWorkspaceCwdChange={setChatWorkspaceCwd}
         />
       </BackgroundTasksRunningProvider>
@@ -4821,25 +4843,27 @@ export function AppShell() {
                 text, never the bar's vertical centre, where it read as a control of the band. The
                 row exists so the dot has a line to share — the title's height, not the band's. */}
             <span className="app-topbar-title-line">
-              {/* The dot is for a conversation: the open one, **and the new session the reader has not
-                  sent a first prompt from** — supervision is on by default, so the dot shows that
-                  default from the moment the page opens, and the composer's Send disc takes the same
-                  ink. A new session has no id, so the dot is told the fresh composer's key: the choice
-                  it reads belongs to a saved draft, and a page that opens with no saved prompt and no
-                  attachment has none, so it is on. A page (Settings, Artifacts, Scheduled) names no
-                  conversation, so nothing shows. */}
-              {showChat && !pageOpen && (
-                <TopbarSupervisorSwitch
-                  sessionId={selectedSession?.id ?? null}
-                  newSessionDraftKey={newSessionDraftKey}
-                />
-              )}
-              {/* The page's glyph leads its title, as the sidebar's row leads with it. An `svg`,
+              {/* The page's glyph leads its title, as the sidebar's row leads with it — every page of
+                  the row (Tasks, Scheduled, Artifacts, the Resource dashboard) draws through one
+                  `PageKindGlyph`, so the entry and the page stay one mark. An `svg`,
                   never a wrapping span: `.app-topbar-title-line > span` is the title's text, and
                   the header's title readers (components/AppShell.topbar-branch.test.mjs,
                   e2e/title-feedback.mjs) read that selector. */}
               {topBarPageIcon && (
                 <PageKindGlyph view={topBarPageIcon} size={14} className="app-topbar-page-icon" />
+              )}
+              {/* The dot is for a conversation: the open one, **and the new session the reader has not
+                  sent a first prompt from** — supervision is on by default, so the dot shows that
+                  default from the moment the page opens, and the composer's Send disc takes the same
+                  ink. A new session has no id, so the dot is told the fresh composer's key: the choice
+                  it reads belongs to a saved draft, and a page that opens with no saved prompt and no
+                  attachment has none, so it is on. A page (Settings, Artifacts, Scheduled, Resources)
+                  names no conversation, so nothing shows. */}
+              {showChat && !pageOpen && (
+                <TopbarSupervisorSwitch
+                  sessionId={selectedSession?.id ?? null}
+                  newSessionDraftKey={newSessionDraftKey}
+                />
               )}
               <span title={topBarTitle}>{topBarTitle}</span>
             </span>
@@ -5751,6 +5775,7 @@ export function AppShell() {
             onContinueInNewChat={handleContinueArtifact}
           />
         )}
+        {resourcesOpen && <ResourceDashboard onClose={handleCloseResource} />}
       </div>
         </div>
       </div>

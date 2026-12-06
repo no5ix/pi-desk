@@ -1,0 +1,320 @@
+/**
+ * The Resource dashboard, in a browser, with the app's own CSS and a snapshot the page cannot invent.
+ *
+ * The dashboard's promises are visual, and a source-text test cannot see them:
+ *
+ *   - A metric the app does not collect renders as the unavailable mark with its reason, and nothing
+ *     marked missing prints a `0`. The fixture's machine reports used/free/percent as unavailable
+ *     (the macOS shape), and watched paths is a metric the app does not collect at all.
+ *   - The system, web and runtime scopes are three cards with three sources, and the two RSS figures
+ *     are the two processes' own numbers — the page never merges them into one total.
+ *   - An estimate carries a mark in the figure, and its state chip is a word, not a protocol enum.
+ *   - Each chart series is its own path, and a series with a hole is drawn as **two** segments: a
+ *     missing sample is a gap, not a slope.
+ *   - The pressure banner carries the monitor's level and names the resource that tripped.
+ *   - The page paints with the app's tokens, in light and in dark.
+ *   - At a phone width the page fits, keeps every card and chart, and stays reachable.
+ *   - Closing the page stops its polling.
+ */
+import { build } from "esbuild";
+import { mkdir, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { chromium } from "playwright";
+
+const out = "test-results/resources-dashboard";
+await mkdir(out, { recursive: true });
+await build({
+  entryPoints: ["e2e/resources-dashboard.fixture.jsx"],
+  bundle: true,
+  platform: "browser",
+  outfile: `${out}/fixture.js`,
+  jsx: "automatic",
+  alias: { "@": process.cwd() },
+  define: { "process.env.NODE_ENV": '"production"' },
+  logLevel: "warning",
+});
+const js = await readFile(`${out}/fixture.js`);
+const css = (
+  await Promise.all(["app/globals.css", "app/settings.css", "app/native-theme.css"].map((path) => readFile(path, "utf8")))
+).map((text) => text.replace(/^@import[^;]*;/gm, "")).join("\n");
+
+function serve() {
+  const server = createServer((req, res) => {
+    if (req.url === "/fixture.js") {
+      res.setHeader("Content-Type", "text/javascript");
+      res.end(js);
+      return;
+    }
+    if (req.url === "/styles.css") {
+      res.setHeader("Content-Type", "text/css");
+      res.end(css);
+      return;
+    }
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"></head>
+<body style="margin:0;background:var(--bg)"><div id="root"></div><script src="/fixture.js"></script></body></html>`);
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+/** Everything the page shows, read out of the live DOM. Plain JS: it runs in the browser. */
+const MEASURE = () => {
+  const text = (el) => (el ? (el.textContent ?? "").replace(/\s+/g, " ").trim() : null);
+  const box = (el) => {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+  };
+  /** The value a token paints with, in the same form the computed styles report it in. */
+  const probe = (property, use) => {
+    const el = document.createElement("div");
+    el.style[use] = `var(${property})`;
+    document.body.appendChild(el);
+    const value = getComputedStyle(el)[use];
+    el.remove();
+    return value;
+  };
+  const view = document.querySelector(".res-view");
+  const figuresOf = (scope) =>
+    Object.fromEntries(
+      [...scope.querySelectorAll(".res-metric")].map((item) => [
+        text(item.querySelector(".res-metric-label")),
+        text(item.querySelector(".res-metric-value")),
+      ]),
+    );
+  const figuresByLabel = {};
+  for (const card of document.querySelectorAll(".res-card")) Object.assign(figuresByLabel, figuresOf(card));
+  for (const row of document.querySelectorAll(".res-row")) {
+    figuresByLabel[text(row.querySelector(".res-row-label")) ?? ""] = text(row.querySelector(".res-row-value"));
+  }
+  const paths = [...document.querySelectorAll(".res-chart-line")].map((path) => ({
+    segments: (path.getAttribute("d") ?? "").split("M").filter((part) => part.trim().length > 0).length,
+    stroke: getComputedStyle(path).stroke,
+  }));
+  const values = [...document.querySelectorAll(".res-metric-value, .res-row-value")];
+  return {
+    viewport: window.innerWidth,
+    docScrollWidth: document.documentElement.scrollWidth,
+    bodyOverflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+    view: box(view),
+    sections: [...document.querySelectorAll(".res-section-title")].map(text),
+    cards: [...document.querySelectorAll(".res-card")].map((card) => ({
+      title: text(card.querySelector(".res-card-title")),
+      scope: text(card.querySelector(".res-card-scope")),
+      figures: figuresOf(card),
+      background: getComputedStyle(card).backgroundColor,
+      border: getComputedStyle(card).borderColor,
+      rows: card.querySelectorAll(".res-row").length,
+      metrics: card.querySelectorAll(".res-metric").length,
+      hasHead: card.querySelector(".res-card-head") !== null,
+    })),
+    figures: values.map(text),
+    figuresByLabel,
+    missingMetrics: [...document.querySelectorAll(".res-metric--missing")].map((el) => ({
+      label: text(el.querySelector(".res-metric-label")),
+      value: text(el.querySelector(".res-metric-value")),
+      title: el.getAttribute("title"),
+    })),
+    missingRows: [...document.querySelectorAll(".res-row--missing")].map((row) => ({
+      label: text(row.querySelector(".res-row-label")),
+      value: text(row.querySelector(".res-row-value")),
+      note: text(row.querySelector(".res-row-note")),
+    })),
+    stateChips: [...document.querySelectorAll(".res-metric-state")].map(text),
+    estimated: values.filter((el) => (el.textContent ?? "").includes("≈")).length,
+    bars: [...document.querySelectorAll(".res-bar")].map((el) => ({
+      missing: el.classList.contains("res-bar--missing"),
+      fill: el.querySelector(".res-bar-fill")?.getAttribute("style") ?? null,
+    })),
+    paths,
+    swatches: [...document.querySelectorAll(".res-legend-swatch")].map((el) => getComputedStyle(el).backgroundColor),
+    axis: [...document.querySelectorAll(".res-chart-tick")].map(text),
+    chartBoxes: [...document.querySelectorAll(".res-chart")].map(box),
+    chartTitles: [...document.querySelectorAll(".res-chart-title")].map(text),
+    legend: [...document.querySelectorAll(".res-legend-row")].map(text),
+    tableRows: [...document.querySelectorAll(".res-table-row")].length,
+    pressure: text(document.querySelector(".res-pressure")),
+    pressureLevel: text(document.querySelector(".res-pressure-level")),
+    pressureClass: document.querySelector(".res-pressure")?.className ?? null,
+    pressureReasons: [...document.querySelectorAll(".res-pressure-reason")].map(text),
+    meta: text(document.querySelector(".res-meta")),
+    cardNotes: [...document.querySelectorAll(".res-card-note")].map(text),
+    close: box(document.querySelector(".res-button--close")),
+    ink: {
+      view: getComputedStyle(view).backgroundColor,
+      viewToken: probe("--bg", "backgroundColor"),
+      figure: getComputedStyle(document.querySelector(".res-metric-value")).color,
+      textToken: probe("--text", "color"),
+      dimToken: probe("--text-dim", "color"),
+      series: paths.map((path) => path.stroke),
+      seriesTokens: ["--res-series-web-rss", "--res-series-web-heap", "--res-series-web-external", "--res-series-runtime-rss", "--res-series-system-used"].map((name) => probe(name, "stroke")),
+    },
+  };
+};
+
+const server = await serve();
+const port = server.address().port;
+const browser = await chromium.launch();
+const failures = [];
+function check(name, ok, detail) {
+  if (!ok) failures.push(`${name}${detail === undefined ? "" : ` — ${JSON.stringify(detail)}`}`);
+}
+const cardByTitle = (measure, pattern) => measure.cards.find((card) => pattern.test(card.title ?? ""));
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".res-chart-line", { timeout: 15_000 });
+  const desktop = await page.evaluate(MEASURE);
+
+  // --- an uncollected metric never reads as a zero -------------------------------------------
+  check("the page renders its sections and its cards", desktop.sections.length >= 6 && desktop.cards.length >= 4, {
+    sections: desktop.sections,
+    cards: desktop.cards.length,
+  });
+  check("the machine's used, available and used-% are unavailable marks",
+    desktop.figuresByLabel.used === "—" && desktop.figuresByLabel.available === "—" && desktop.figuresByLabel["used %"] === "—",
+    desktop.figuresByLabel);
+  check("nothing marked missing prints a zero, and each carries its source in its title",
+    desktop.missingMetrics.length >= 3
+      && desktop.missingMetrics.every((item) => item.value === "—" && (item.title ?? "").length > 4),
+    desktop.missingMetrics);
+  check("watched paths is an unavailable row that says why it is not collected",
+    desktop.missingRows.some((row) => /watched paths/i.test(row.label ?? "") && row.value === "—" && /file-watch-registry/.test(row.note ?? "")),
+    desktop.missingRows);
+  check("an estimate carries its mark in the figure",
+    desktop.estimated >= 1 && (desktop.figuresByLabel["loaded transcript bytes"] ?? "").startsWith("≈"),
+    { estimated: desktop.estimated, loaded: desktop.figuresByLabel["loaded transcript bytes"] });
+  check("a state chip is a word, not a protocol enum",
+    desktop.stateChips.every((chip) => /^(estimate|at least|measured|not collected)$/.test(chip ?? "")),
+    desktop.stateChips);
+  check("a bar exists only for a percentage that exists",
+    desktop.bars.some((bar) => bar.missing) && desktop.bars.some((bar) => !bar.missing && /%/.test(bar.fill ?? "")),
+    desktop.bars);
+
+  // --- three scopes, three cards, three sources; nothing summed -------------------------------
+  const systemCard = cardByTitle(desktop, /System memory/);
+  const webCard = cardByTitle(desktop, /Next\.js server/);
+  const runtimeCard = cardByTitle(desktop, /Pi runtime/);
+  check("the system, web and runtime scopes are three separate cards",
+    Boolean(systemCard) && Boolean(webCard) && Boolean(runtimeCard),
+    desktop.cards.map((card) => card.title));
+  check("the web card carries this process's own counters",
+    webCard.figures.RSS === "312 MB" && webCard.figures["heap used"] === "96.0 MB"
+      && webCard.figures["heap total"] === "128 MB" && webCard.figures.external === "40.0 MB"
+      && webCard.figures.arrayBuffers === "12.0 MB",
+    webCard.figures);
+  check("the runtime card carries the runtime's own RSS, and the page never merges the two",
+    runtimeCard.figures.RSS === "512 MB" && webCard.figures.RSS === "312 MB",
+    { web: webCard.figures.RSS, runtime: runtimeCard.figures.RSS });
+  check("the system card reports the machine's total and nothing of the process",
+    systemCard.figures.total === "32.00 GB" && systemCard.figures.used === "—",
+    systemCard.figures);
+  check("every card with a head names the scope its numbers come from, and the scope names a process",
+    desktop.cards.every((card) => !card.hasHead || (card.title ?? "").length > 2)
+      && desktop.cards.filter((card) => card.hasHead).every((card) => (card.scope ?? "").length > 3)
+      && desktop.cards.filter((card) => /pid|this page|totalmem/i.test(card.scope ?? "")).length >= 4
+      && desktop.cards.filter((card) => !card.hasHead).every((card) => card.rows + card.metrics > 0),
+    desktop.cards.map((card) => [card.title, card.scope, card.hasHead]));
+  check("a card states the summing rule it obeys",
+    desktop.cardNotes.some((note) => /not parts of one total/i.test(note ?? "")), desktop.cardNotes);
+  check("the meta line names the pid and the sample count",
+    /pid 4,?242/.test(desktop.meta ?? "") && /samples/.test(desktop.meta ?? ""), desktop.meta);
+  check("the budget row is in megabytes, the unit the setting is written in",
+    desktop.figuresByLabel["managed-memory budget"] === "1,024 MB",
+    desktop.figuresByLabel["managed-memory budget"]);
+
+  // --- the chart: separate series, and a real gap where the history has a hole -----------------
+  check("each series is its own path", desktop.paths.length >= 4, desktop.paths.length);
+  check("a series with a hole is drawn as two segments, not one slope",
+    desktop.paths.some((path) => path.segments >= 2), desktop.paths.map((path) => path.segments));
+  check("the series inks are distinguishable", new Set(desktop.ink.series).size >= 2, desktop.ink.series);
+  check("the legend swatches carry the series inks", new Set(desktop.swatches).size >= 2, desktop.swatches);
+  check("the axis labels carry a unit", desktop.axis.some((label) => /(MB|GB)\b/.test(label ?? "")), desktop.axis);
+  check("a chart's title names the processes it belongs to",
+    desktop.chartTitles.filter((title) => /Next\.js|runtime/i.test(title ?? "")).length >= 2, desktop.chartTitles);
+  check("the legend names every series", desktop.legend.length >= desktop.paths.length, {
+    legend: desktop.legend.length,
+    paths: desktop.paths.length,
+  });
+  check("the runtime's retention rows and the cache rows are tables, not prose",
+    desktop.tableRows >= 4, desktop.tableRows);
+
+  // --- pressure: the banner is the monitor's level and names the resource ---------------------
+  check("the banner carries the critical band", /Critical/.test(desktop.pressureLevel ?? ""), desktop.pressureLevel);
+  check("the banner names the resource that tripped",
+    desktop.pressureReasons.some((reason) => /buffered in SSE/i.test(reason ?? "")), desktop.pressureReasons);
+  check("the banner explains what that band means", /backlog limit/.test(desktop.pressure ?? ""), desktop.pressure);
+  check("the page wears the band it was given", /--critical/.test(desktop.pressureClass ?? ""), desktop.pressureClass);
+
+  // --- layout: the page fits, and nothing is clipped ------------------------------------------
+  check("the page fits the 1440 viewport", !desktop.bodyOverflowX && desktop.view.width <= desktop.viewport, desktop.view);
+  check("the close control is inside the page box",
+    desktop.close.right <= desktop.view.right + 1 && desktop.close.left >= desktop.view.left,
+    { close: desktop.close, view: desktop.view });
+  check("no page error and no console error", errors.length === 0, errors);
+
+  // --- the page paints with the app's tokens, in light and in dark -----------------------------
+  check("the page and its figures paint the app's tokens",
+    desktop.ink.view === desktop.ink.viewToken && desktop.ink.figure === desktop.ink.textToken, desktop.ink);
+  check("the five chart series inks are five distinct tokens",
+    desktop.ink.seriesTokens.filter(Boolean).length === 5 && new Set(desktop.ink.seriesTokens).size === 5,
+    desktop.ink.seriesTokens);
+  const darkPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await darkPage.goto(`http://127.0.0.1:${port}/?theme=dark`, { waitUntil: "domcontentloaded" });
+  await darkPage.waitForSelector(".res-chart-line", { timeout: 15_000 });
+  const dark = await darkPage.evaluate(MEASURE);
+  check("the dark page paints different ink than the light page",
+    dark.ink.figure !== desktop.ink.figure && dark.ink.view !== desktop.ink.view,
+    { dark: dark.ink, light: desktop.ink });
+  check("the dark page paints its own series inks",
+    dark.ink.seriesTokens.join() !== desktop.ink.seriesTokens.join()
+      && new Set(dark.ink.seriesTokens).size === 5,
+    { dark: dark.ink.seriesTokens, light: desktop.ink.seriesTokens });
+  check("the dark page renders the same figures", dark.figures.length === desktop.figures.length, {
+    dark: dark.figures.length,
+    light: desktop.figures.length,
+  });
+
+  // --- a phone: the page stacks and never widens the document ---------------------------------
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await phone.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+  await phone.waitForSelector(".res-chart-line", { timeout: 15_000 });
+  const small = await phone.evaluate(MEASURE);
+  check("the phone page does not widen the document", !small.bodyOverflowX, { view: small.view, doc: small.docScrollWidth });
+  check("the phone page keeps every card and every chart",
+    small.cards.length === desktop.cards.length && small.chartBoxes.length === desktop.chartBoxes.length,
+    { cards: small.cards.length, charts: small.chartBoxes.length });
+  check("the phone charts fit the viewport", small.chartBoxes.every((box) => box.width <= small.viewport && box.left >= 0), small.chartBoxes);
+  check("the phone's close control is reachable", small.close.width >= 28 && small.close.height >= 24, small.close);
+  check("the phone renders the same unavailable marks", small.figuresByLabel.used === "—", small.figuresByLabel);
+
+  // --- closing the page releases its polling ---------------------------------------------------
+  const polling = await page.evaluate(async () => {
+    const beats = window.__beats;
+    const before = beats.length;
+    document.querySelector(".res-button--close").click();
+    const atClose = beats.length;
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    return { before, atClose, after: beats.length, gone: document.querySelector(".res-view") === null };
+  });
+  check("the page polled while it was open", polling.before >= 2, polling);
+  check("closing the page stops its polling", polling.after === polling.atClose, polling);
+  check("the page is gone after Close", polling.gone, polling);
+
+  if (failures.length > 0) {
+    console.log(JSON.stringify({ desktop, small, dark }, null, 2));
+    throw new Error(`resource dashboard e2e failed:\n- ${failures.join("\n- ")}`);
+  }
+  console.log(
+    `resource dashboard e2e: ${desktop.cards.length} cards, ${desktop.paths.length} series, ${desktop.figures.length} figures, `
+      + `${desktop.missingMetrics.length} unavailable metrics, ${desktop.missingRows.length} uncollected rows, `
+      + `${desktop.estimated} estimates, phone fits=${!small.bodyOverflowX}`,
+  );
+} finally {
+  await browser.close();
+  server.close();
+}

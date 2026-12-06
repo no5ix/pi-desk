@@ -104,6 +104,26 @@ export interface DebugPressureState {
 }
 
 /**
+ * One memory tick of this process, in the compact shape a chart draws from.
+ *
+ * The five fields are the five V8/libuv counters `process.memoryUsage()` names, and
+ * they are kept apart on purpose: `heapUsed` is what JavaScript is holding, `heapTotal`
+ * is what V8 reserved for it, `external` is native objects bound to JS, `arrayBuffers`
+ * is the part of `external` Node also reports separately, and `rss` is the whole
+ * resident process — the library mappings and the mmap'd module graph included. Adding
+ * them produces a number that is the sum of nothing, and RSS is the one number this
+ * process cannot act on (see {@link DebugMemoryReport.rss}).
+ */
+export interface MemorySample {
+  at: number;
+  rss: number;
+  heapUsed: number;
+  heapTotal: number;
+  external: number;
+  arrayBuffers: number;
+}
+
+/**
  * PI_WEB_MEMORY_BUDGET_MB: the managed memory (the V8 heap plus the external
  * stores bound to JS — what releasing and collecting can act on) above which the
  * server starts releasing what it is holding. Unset is 1024, `0` switches the
@@ -360,6 +380,7 @@ export function sampleServerMemory(now: number = Date.now()): DebugMemoryReport 
   const heap = getHeapStatistics();
   peakRss = Math.max(peakRss, usage.rss);
   samples += 1;
+  recordMemorySample(now, usage);
   const budgetMb = resolveMemoryBudgetMb();
   // What the valve can reach: the heap V8 collects, plus the external stores
   // bound to JS. Node reports arrayBuffers inside external; the max keeps them
@@ -402,6 +423,47 @@ const SAMPLER_INTERVAL_MS = 30_000;
 let samplerTimer: ReturnType<typeof setInterval> | null = null;
 
 /**
+ * The cadence the sampler runs at, and the size of its ring — both exported for the
+ * Resource dashboard, which draws its Next.js charts from this history rather than
+ * running a sampler of its own. One process, one sample, one page or none: a second
+ * sampler in the app would re-read the same counters the first one already read, and
+ * a page that polled faster than this would only multiply the reads.
+ */
+export const MEMORY_SAMPLE_INTERVAL_MS = SAMPLER_INTERVAL_MS;
+
+/**
+ * Samples kept, oldest first. 120 at 30 s is an hour of history, and ~100 bytes each —
+ * the history is a ring, so it cannot grow with uptime, which is the failure mode every
+ * "keep some history for the chart" feature has. A restart empties it: the history is
+ * in-memory on purpose (see the Resource dashboard's note on `generation`).
+ */
+export const MEMORY_HISTORY_LIMIT = 120;
+const memoryHistory: MemorySample[] = [];
+
+function recordMemorySample(at: number, usage: NodeJS.MemoryUsage): void {
+  memoryHistory.push({
+    at,
+    rss: usage.rss,
+    heapUsed: usage.heapUsed,
+    heapTotal: usage.heapTotal,
+    external: usage.external,
+    arrayBuffers: usage.arrayBuffers,
+  });
+  while (memoryHistory.length > MEMORY_HISTORY_LIMIT) memoryHistory.shift();
+}
+
+/**
+ * This process's memory history, oldest first, as copies (a caller cannot write into
+ * the sampler's ring). Empty until the first sample lands: `startServerMemorySampler`
+ * takes one at once, and a page that opens in a process where it never ran gets a
+ * fresh sample from the Resource route's own read.
+ */
+export function getMemoryHistory(limit = MEMORY_HISTORY_LIMIT): MemorySample[] {
+  const max = Math.max(0, Math.min(Math.trunc(limit), MEMORY_HISTORY_LIMIT));
+  return memoryHistory.slice(Math.max(0, memoryHistory.length - max)).map((sample) => ({ ...sample }));
+}
+
+/**
  * Keep the process metered for as long as the process lives. Unref'd, so a
  * sampler never holds the server open, and idempotent, so a hot reload does not
  * stack timers.
@@ -424,6 +486,11 @@ export function startServerMemorySampler(intervalMs: number = SAMPLER_INTERVAL_M
 export function stopServerMemorySampler(): void {
   if (samplerTimer) clearInterval(samplerTimer);
   samplerTimer = null;
+}
+
+/** The ring emptied — a restart's history is gone, and a test starts from nothing. */
+export function clearMemoryHistory(): void {
+  memoryHistory.length = 0;
 }
 
 export function noteGarbageCollection(at: number = Date.now()): void {

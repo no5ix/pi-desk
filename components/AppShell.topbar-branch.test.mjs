@@ -169,11 +169,14 @@ test("the hydration render shows no branch, so React keeps the tree", () => {
   assert.ok(!/useState<string \| null>\(\(\) =>/.test(hook), "the first render reads no cache");
   assert.match(hook, /const fresh = cache\.get\(cwd\);\n\s*if \(fresh && Date\.now\(\) - fresh\.at < CLIENT_CACHE_TTL_MS\) \{\n\s*setBranch\(fresh\.branch\);/,
     "the cache is still served, from the effect");
-  assert.match(appShell, /<div className="app-topbar-title">\n\s*(?:\/\*[^]*?\*\/\s*)?<span className="app-topbar-title-line">/,
+  // A JSX element comment is `{/* … */}`, braces and all, so the optional comment group must carry
+  // them: written as a bare `/* … */` the group never matches a real JSX comment and this assertion
+  // fails on a title block that does open with its own row.
+  assert.match(appShell, /<div className="app-topbar-title">\n\s*(?:\{?\/\*[^]*?\*\/\}?\s*)?<span className="app-topbar-title-line">/,
     "the title block opens with the title's **own row**: the supervisor dot rides the name's line, never the bar's vertical centre");
   assert.match(appShell, /<span className="app-topbar-title-line">[\s\S]*?<span title=\{topBarTitle\}>\{topBarTitle\}<\/span>/,
     "the title stays the row's label: e2e/title-feedback reads it as `.app-topbar-title-line > span`");
-  assert.match(appShell, /<span className="app-topbar-subtitle-row">\n\s*(?:\/\*[^]*?\*\/\s*)?\{topBarProjectIcon \? \(/);
+  assert.match(appShell, /<span className="app-topbar-subtitle-row">\n\s*(?:\{?\/\*[^]*?\*\/\}?\s*)?\{topBarProjectIcon \? \(/);
 });
 
 test("the branch name wears the branch glyph, and the folder is the words' job", () => {

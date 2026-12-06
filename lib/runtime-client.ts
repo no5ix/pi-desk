@@ -39,6 +39,7 @@ import {
   type RuntimeEventFrame,
   type RuntimeLeafEntry,
   type RuntimeMethod,
+  type RuntimeMemoryReport,
   type RuntimeStatus,
 } from "./runtime-protocol.ts";
 import {
@@ -1270,9 +1271,34 @@ export async function getRpcSessionLifecycle(sessionId: string): Promise<unknown
   return requestRuntime("debug.lifecycle", { sessionId });
 }
 
-/** The runtime meters the process that holds the sessions; the debug panel shows both. */
-export async function getRuntimeDiagnostics(): Promise<RuntimeStatus | null> {
+/**
+ * The runtime's own memory report, over the method it already answers (`runtime.memory`).
+ *
+ * The Pi runtime is a **separate process**, so this web process's `process.memoryUsage()` says
+ * nothing about it; the only supported way to see those bytes is the runtime's own socket, which
+ * is how `npm run runtime:memory` reads them. This is the web-side call of the same method, added
+ * for the Resource dashboard: no new runtime code, no new protocol verb, and no polling of a
+ * collection the runtime already meters on its own beat (`RUNTIME_MEMORY_SAMPLE_INTERVAL_MS`).
+ *
+ * `samples` is the runtime's bounded sample ring, oldest first — the runtime keeps 2,880 of them
+ * and the dashboard asks for an hour's worth. `limit` bounds the per-session retention rows.
+ * Returns null when the runtime is not answering: a missing runtime is reported as unavailable,
+ * never as a process at zero bytes.
+ */
+export async function requestRuntimeMemoryReport(options: { limit?: number; samples?: number } = {}): Promise<RuntimeMemoryReport | null> {
   try {
+    return await requestRuntime<RuntimeMemoryReport>(
+      "runtime.memory",
+      { ...(options.limit === undefined ? {} : { limit: options.limit }), ...(options.samples === undefined ? {} : { samples: options.samples }) },
+      { timeoutMs: 8_000, retries: 0 },
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** The runtime meters the process that holds the sessions; the debug panel shows both. */
+export async function getRuntimeDiagnostics(): Promise<RuntimeStatus | null> {  try {
     const status = await requestRuntime<RuntimeStatus>("status", {}, { timeoutMs: 5_000 });
     // An answer is a connection: the status is the proof, so the state is recorded with it. A panel
     // that reads the runtime's numbers must not report "idle" while naming its pid. The `seq` is

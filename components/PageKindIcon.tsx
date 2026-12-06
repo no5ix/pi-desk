@@ -20,8 +20,9 @@
 
 import { ArtifactsGridIcon } from "./artifacts/ArtifactsIcon";
 import { ClockIcon } from "./ClockIcon";
+import { ResourceGlyph } from "./resources/ResourceGlyph";
 
-export type PageKind = "tasks" | "scheduled" | "artifacts";
+export type PageKind = "tasks" | "scheduled" | "artifacts" | "resources";
 
 interface GlyphProps {
   /** Pixel box. A row glyph and a header glyph cannot share one size, so it is a prop. */
@@ -60,9 +61,17 @@ export function ArtifactsPageIcon({ size = 14, strokeWidth = 2, className }: Gly
   return <ArtifactsGridIcon size={size} strokeWidth={strokeWidth} className={className} />;
 }
 
+/** The Resources glyph: the gauge the Resource dashboard's own header paints beside its words. The
+ * stroke is the row glyph's 2, not the dashboard's 1.75: in the sidebar and the header this mark
+ * sits at 14 px next to the other pages' glyphs, and a lighter stroke reads as a thinner drawing. */
+export function ResourcesPageIcon({ size = 14, strokeWidth = 2, className }: GlyphProps) {
+  return <ResourceGlyph name="gauge" size={size} strokeWidth={strokeWidth} className={className} />;
+}
+
 /** The glyph of the page the reader is standing in, for the header's title. */
 export function PageKindGlyph({ view, size = 14, className }: { view: PageKind; size?: number; className?: string }) {
   if (view === "tasks") return <TasksPageIcon size={size} className={className} />;
   if (view === "scheduled") return <ScheduledPageIcon size={size} className={className} />;
-  return <ArtifactsPageIcon size={size} className={className} />;
+  if (view === "artifacts") return <ArtifactsPageIcon size={size} className={className} />;
+  return <ResourcesPageIcon size={size} className={className} />;
 }

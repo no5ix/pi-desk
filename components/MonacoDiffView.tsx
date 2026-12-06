@@ -16,6 +16,7 @@ import { languageForPath } from "@/lib/editor/language";
 import { useDiffViewMode } from "@/hooks/useDiffViewMode";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { editorOptionsOf, readEditorSettings } from "@/lib/editor/settings/apply";
+import { registerDiffEditor } from "@/lib/editor/diff-editor-registry";
 import { installCancellationGate } from "@/lib/cancellation-gate";
 import { diffModelUri, disposeDiffModels, type DiffModel } from "./monaco-diff-models";
 import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
@@ -208,6 +209,9 @@ export function MonacoDiffView({ original, modified, filePath, modifiedPath }: M
   // header's row learned (`components/AppShell.tsx`: the window is not the header).
   const [hostWidth, setHostWidth] = useState(0);
   const editorRef = useRef<MonacoDiffEditor | null>(null);
+  // The Resource dashboard's count of live diff widgets. A release callback, not a ref to the
+  // widget: the registry that holds an editor is a registry that keeps it and its two models alive.
+  const releaseDiffEditorRef = useRef<(() => void) | null>(null);
   const monacoRef = useRef<MonacoModule | null>(null);
   const modelsRef = useRef<DiffModel[] | null>(null);
   const [ready, setReady] = useState(false);
@@ -277,6 +281,7 @@ export function MonacoDiffView({ original, modified, filePath, modifiedPath }: M
         enableSplitViewResizing: true,
       });
       editorRef.current = editor;
+      releaseDiffEditorRef.current = registerDiffEditor();
       monaco.editor.setTheme(themeId);
       setReady(true);
     }).catch(() => {
@@ -286,6 +291,8 @@ export function MonacoDiffView({ original, modified, filePath, modifiedPath }: M
       cancelled = true;
       editorRef.current?.dispose();
       editorRef.current = null;
+      releaseDiffEditorRef.current?.();
+      releaseDiffEditorRef.current = null;
       monacoRef.current = null;
       // The widget's disposal releases the pair from the editor; the documents
       // themselves are this component's, created with `createModel`, and Monaco
