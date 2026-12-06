@@ -20,10 +20,16 @@ import { chromium, webkit } from "playwright";
  * over the unconfirmed flip — and expects the measurement to break, so the check cannot pass by being
  * blind.
  *
- * The dot's in-between states are measured too, and they are the states that keep the switch honest:
- * an unanswered flip is neutral ink and breathing (`?saving=1`), and a flip the server never answered
- * wears the warning ink **over** `aria-pressed="true"` (`?failed=1`) — a green dot over a record the
- * runtime never received is what makes "the supervisor is on, why did nothing come out?" unanswerable.
+ * The dot's in-between states are measured too, and they are the states that keep the switch honest
+ * **and instant** (the report: a click goes "to black and then yellow and then gray, which is
+ * weird"). A flip paints the state it **asked for** in the frame the click lands — the ink has no
+ * transition to crossfade and no neutral fill sits between the two colours (`?saving=1`, where only
+ * the breath marks the write the server has not answered) — a record the app has not read paints no
+ * ink at all (`?pending=1`, so a silenced conversation never flashes supervision yellow on a reload),
+ * and a flip the server never answered rolls back to the record and wears the warning ink **over**
+ * `aria-pressed="true"` (`?failed=1`) — a lit dot over a record the runtime never received is what
+ * makes "the supervisor is on, why did nothing come out?" unanswerable. The dot's **box** is measured
+ * hovered as well: it never wears the row's wash, because a plate around a 12px dot is a grey disc.
  */
 const out = "test-results/topbar-supervisor";
 await mkdir(out, { recursive: true });
@@ -75,6 +81,8 @@ const MEASURE = () => {
     dotBackground: dot.backgroundColor,
     dotShadow: dot.boxShadow,
     dotAnimation: dot.animationName,
+    dotTransitionDuration: dot.transitionDuration,
+    buttonBackground: getComputedStyle(button).backgroundColor,
     ariaPressed: button.getAttribute("aria-pressed"),
     ariaBusy: button.getAttribute("aria-busy"),
     buttonWidth: buttonBox.width,
@@ -143,6 +151,8 @@ function sameColour(a, b) {
   const near = (p, q) => Math.abs(p - q) <= 1;
   return near(x.r, y.r) && near(x.g, y.g) && near(x.b, y.b) && Math.abs(x.a - y.a) < 0.01;
 }
+/** No ink at all: what `background: transparent` and `background: none` compute to in both engines. */
+const TRANSPARENT = "rgba(0, 0, 0, 0)";
 
 const server = await serve(css);
 const url = `http://127.0.0.1:${server.address().port}`;
@@ -153,6 +163,11 @@ await page.goto(`${url}/`);
 await page.waitForSelector(".app-topbar-supervisor");
 const on = await page.evaluate(MEASURE);
 await page.screenshot({ path: `${out}/on.png`, clip: { x: 0, y: 0, width: 720, height: 96 } });
+// The box the dot stands on is measured **hovered** too: the reader's report is "a grayish background
+// colour around the supervisor dot itself" when hovering over it or clicking it.
+await page.hover(".app-topbar-supervisor");
+const hovered = await page.evaluate(MEASURE);
+await page.mouse.move(700, 700);
 
 // The three things that were asked for.
 assert.ok(on.dotWidth > 0 && Math.abs(on.dotWidth - on.dotHeight) < 0.5, `a circle (${on.dotWidth}×${on.dotHeight})`);
@@ -168,6 +183,10 @@ assert.ok(Math.abs(on.buttonCenterY - on.barCenterY) > 3,
   `and not the header band's centre, where the chips under the name live (${on.buttonCenterY} against ${on.barCenterY})`);
 assert.ok(on.buttonWidth >= 24 && on.buttonHeight >= 24, `a 12px dot needs a real hit box (${on.buttonWidth}×${on.buttonHeight})`);
 assert.ok(on.liveWidth < on.dotWidth, `the dot is the title's height, not the live dot's 6px (${on.dotWidth} > ${on.liveWidth})`);
+assert.ok(on.dotShadow !== "none", "the lit dot carries its halo");
+assert.equal(on.dotTransitionDuration, "0s", "the ink has no transition: a flip changes it in one frame, crossing no colour between the two");
+assert.ok(sameColour(hovered.buttonBackground, TRANSPARENT),
+  `the dot's box never lights under a pointer (${hovered.buttonBackground}): the hit box stays, the row's wash does not`);
 
 // Off: a state, not a light that is always on.
 await page.goto(`${url}/?off=1`);
@@ -181,20 +200,27 @@ assert.equal(off.dotShadow, "none", "no halo while muted");
 assert.equal(off.dotWidth, on.dotWidth, "the state changes the ink, never the size");
 await page.screenshot({ path: `${out}/off.png`, clip: { x: 0, y: 0, width: 720, height: 96 } });
 
-// Reading: the conversation's state is not known yet, so the dot says so.
+// Reading: the conversation's state is not known yet, so the dot paints **nothing** — no ink of the
+// record's default to flash on a reload of a conversation the reader silenced, and no neutral fill
+// that would read as the grey plate this row must not wear.
 await page.goto(`${url}/?pending=1`);
 await page.waitForSelector(".app-topbar-supervisor");
 const pending = await page.evaluate(MEASURE);
-assert.equal(pending.dotBackground, pending.borderInk, "a state not yet read is neutral ink, so a silenced conversation never flashes green on reload");
+assert.ok(sameColour(pending.dotBackground, TRANSPARENT), "a state not yet read paints no ink at all");
+assert.equal(pending.dotShadow, "none", "and no halo");
 
-// A flip in flight: the write left this tab and the server has not answered, so the ink a reader
-// trusts is not painted yet. The dot is the state the **runtime's** supervisor will read, and the
-// runtime has not been told anything, so the dot breathes in the neutral ink instead of lighting green.
+// A flip in flight paints the state the switch **asked for**, in the frame the click lands: the colour
+// goes from the active ink to the final one with nothing between them (the report: "it changes to
+// black and then yellow and then gray, which is weird"). What is open is the **write**, and the breath
+// says so in the target's own ink.
 await page.goto(`${url}/?saving=1`);
 await page.waitForSelector(".app-topbar-supervisor");
 const saving = await page.evaluate(MEASURE);
-assert.equal(saving.dotBackground, saving.borderInk, "an unanswered flip is neutral ink, not the live-sync green");
-assert.equal(saving.dotAnimation, "supervisor-dot-save-pulse", "and it breathes, so the dot reads as moving");
+assert.ok(sameColour(saving.dotBackground, toRgb(saving.supervisorOn)), "the flip's target ink is painted at once, never a neutral colour between the two states");
+assert.notEqual(saving.dotShadow, "none", "with the target's halo, because the state shown is the state asked for");
+assert.equal(saving.dotTransitionDuration, "0s", "and in one frame: there is no crossfade to read as a third state");
+assert.equal(saving.dotAnimation, "supervisor-dot-save-pulse", "the open write is the breath");
+assert.ok(sameColour(saving.buttonBackground, TRANSPARENT), "and the box stays unlit while it breathes");
 assert.equal(saving.ariaPressed, "true", "the flip's target is announced to a screen reader…");
 assert.equal(saving.ariaBusy, "true", "…with the state that it is not settled");
 assert.equal(saving.dotWidth, on.dotWidth, "the state changes the ink, never the size");
@@ -264,4 +290,4 @@ assert.notEqual(wrongFailed.dotBackground, wrongFailed.warningInk,
 
 await browser.close();
 server.close();
-console.log(`supervisor dot: ${on.dotWidth}×${on.dotHeight}px = the session title's ${on.titleFontSize}px, in the supervision ink ${on.dotBackground} (the asked-for token ${on.supervisorOn}; the file header's live dot answers ${on.liveBackground}), ${on.buttonWidth}×${on.buttonHeight}px target on a pointer and ${thumb.buttonWidth}×${thumb.buttonHeight}px under a thumb, off state ${off.dotBackground}, reading state ${pending.dotBackground}, a flip in flight ${saving.dotBackground} breathing ${saving.dotAnimation}, an unconfirmed flip ${failed.dotBackground}, WebKit agrees at ${safariMeasure.dotWidth}px`);
+console.log(`supervisor dot: ${on.dotWidth}×${on.dotHeight}px = the session title's ${on.titleFontSize}px, in the supervision ink ${on.dotBackground} (the asked-for token ${on.supervisorOn}; the file header's live dot answers ${on.liveBackground}), ${on.buttonWidth}×${on.buttonHeight}px target on a pointer and ${thumb.buttonWidth}×${thumb.buttonHeight}px under a thumb, its box unlit under a pointer (${hovered.buttonBackground}), ink transition ${on.dotTransitionDuration}, off state ${off.dotBackground}, reading state ${pending.dotBackground}, a flip in flight ${saving.dotBackground} breathing ${saving.dotAnimation}, an unconfirmed flip ${failed.dotBackground}, WebKit agrees at ${safariMeasure.dotWidth}px`);

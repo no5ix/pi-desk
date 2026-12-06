@@ -898,13 +898,26 @@ write: the state file is the source of truth and the runtime re-reads it at ever
 that is down costs the arm-now and not the record. Pinned by `runtime/supervisor-switch.test.mjs`, which
 drives the real host's dispatch, and by the coordinator cases in `lib/agent-supervisor.test.mjs`.
 
-**The ink a reader trusts is the state the runtime has, so the dot is settled only when the server
-answered.** The switch decides what the **runtime** process does at a run's end, and the browser only
-asks for that. A flip is applied at once and marked as a request (`saving`): the dot stays in the
-neutral ink and breathes (`data-saving`, `aria-busy`, the `supervisor-dot-save-pulse` keyframes, off
-under `prefers-reduced-motion`) until the answer lands. A flip the server never answered rolls back to
-the server's record and wears the app's `--warning` ink (`data-failed`, painted **over**
-`aria-pressed="true"` — the case that would lie), and the tip says so. Both requests are bounded by
+**The dot paints the state at once, and the open write is a breath, never a colour between two
+states.** The switch decides what the **runtime** process does at a run's end, and the browser only
+asks for that. The flip is applied to the record at once and the dot takes the target's ink **in the
+frame the click lands**: on → off goes yellow → the faded off ink, off → on goes the faded ink →
+yellow, with nothing in between. The report this answers is "I click a supervisor dot, it would change
+to black and then yellow and then gray, which is weird": the old shape painted the neutral `--border`
+ink while the write was open and transitioned the ink and the halo over `--dur-fast`, so one click
+swept the reader through near-black and the halo's own yellow on the way to the state they asked for.
+What is still open is the **write**, and it is marked the way a write is marked: the ink stays the
+target's and the dot breathes (`data-saving`, `aria-busy`, the `supervisor-dot-save-pulse` keyframes,
+off under `prefers-reduced-motion`); the `::before` carries **no transition**, so the change has no
+in-between to read as a third state. Two states paint no ink at all: a record the app has not read yet
+(`data-pending`, `:not([data-saving])`) paints **nothing**, so a conversation the reader silenced
+never flashes supervision yellow on a reload, and a flip the server never answered rolls back to the
+record and wears the app's `--warning` ink (`data-failed`, painted **over** `aria-pressed="true"` — the
+case that would lie), and the tip says so. The dot's **box** never wears the row's wash: the header's
+chips light the plate they stand on, and this one is a state mark inside the session name's text, so
+the plate around a 12px dot read as "a grayish background colour around the supervisor dot itself";
+the 24px/40px hit box and the cursor stay, and `:focus-visible`'s ring is the only box affordance.
+Both requests are bounded by
 `SESSION_UI_STATE_REQUEST_TIMEOUT_MS` (`lib/fetch-timeout.ts`): the page spends its browser connection
 pool on long-lived SSE streams, so over HTTP/1.1 this small JSON read/write can sit **queued inside the
 browser** with no server to time it out, and an unbounded write leaves the dot green over a record the
@@ -979,8 +992,9 @@ conversation is unsupervised from its first run, and the dot's ink never promise
 A record that will not write never breaks the session: the conversation keeps the app's default
 (supervised) and the dot reads the record. A page (Settings, Artifacts, Scheduled) names no conversation,
 so it renders nothing. The dot's own ink is published as
-`data-supervisor` on the **document root** (`on`/`off`/`pending`/`saving`/`failed`, computed in the
-cascade's order: failed over saving over pending over the record) and `--composer-send-ink` maps it to
+`data-supervisor` on the **document root** (`on`/`off`/`pending`/`failed`, computed in the cascade's
+order: failed over the record-not-read over the record; a flip in flight publishes the record's own
+answer, because it is painted at once) and `--composer-send-ink` maps it to
 the dot's own token — `--supervisor-on-ink` (the asked-for `#cdc12d`), `--supervisor-off-ink` (the
 neutral `--text-dim` at 60%, i.e.
 **40% shallower**), `--border`, `--warning` — which `.composer-send-button`
@@ -1005,8 +1019,10 @@ WebKit by `e2e/topbar-supervisor.mjs`: the dot's box equals the title's font-siz
 colour equals the file header's live dot, **the off dot computes to the neutral ink at 60% — 40%
 shallower, and not the full-strength neutral ink**, it sits before the title and rides the **title's** line and
 not the band's centre, and
-the target is 24px/40px at the two tiers, and the two in-between states are the neutral breathing ink
-and the warning ink over the pressed state — with a demoted pass (a 6px dot in a literal green, and a
+the target is 24px/40px at the two tiers; the ink's computed transition is **0s** and the box computes
+to no background **under a pointer**, and the in-between states are the blank of a record not read, the
+target's ink painted at once with the breath over it, and the warning ink over the pressed state — with
+a demoted pass (a 6px dot in a literal green, and a
 literal green painted over the unconfirmed flip) that
 must break, so the measurement cannot pass by being blind.
 

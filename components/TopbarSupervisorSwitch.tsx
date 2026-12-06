@@ -59,13 +59,18 @@ import { useI18n } from "@/hooks/useI18n";
  * taken when that work settles — the same question the announcer's quiet window answers, in the same
  * shape (`docs/agents/background-tasks.md` item 6).
  *
- * The dot is **settled only when the server answered**. A flip is applied at once, so the dot breathes
- * in the neutral ink while the write is in flight (`data-saving`, `aria-busy`); when the answer lands
- * it takes the real state's ink. A flip the server never answered — the request queued behind the
- * page's long-lived streams, a runtime that restarted under it — rolls back to the server's state and
- * wears `data-failed`, because the switch controls a decision made in the **runtime** process: a dot
- * that lights green on a write that never landed is a switch that lies, and "the supervisor is on, why
- * did nothing come out?" becomes unanswerable.
+ * The dot takes the state's ink **immediately**, in the frame the click lands. A flip is applied to
+ * the record at once and the dot paints the state it asked for, so the colour goes from the active
+ * ink straight to the final one: no neutral middle and no crossfade between them, because the reader
+ * reads a colour between the two as a third state ("it changes to black and then yellow and then
+ * gray, which is weird"). What is still open is the **write**, and the dot says that the only way a
+ * write says it: the ink stays the target's and the dot breathes (`data-saving`, `aria-busy`, the
+ * `supervisor-dot-save-pulse` keyframes). Two states paint no ink at all: a conversation whose record
+ * the app has not read yet (`data-pending`), so a silenced conversation never flashes supervision
+ * yellow on a reload, and a flip the server never answered (`data-failed`), which rolls the dot back
+ * to the record and wears the app's "this did not go through" ink — because the switch controls a
+ * decision made in the **runtime** process, and a dot that lights on a write that never landed is a
+ * switch that lies: "the supervisor is on, why did nothing come out?" becomes unanswerable.
  */
 export function TopbarSupervisorSwitch({
   sessionId,
@@ -73,17 +78,17 @@ export function TopbarSupervisorSwitch({
 }: { sessionId: string | null; newSessionDraftKey?: string | null }) {
   const { t } = useI18n();
   const { on, synced, saving, failed, toggle } = useConversationSupervisor(sessionId, newSessionDraftKey);
-  // A flip in flight is a request, not a state: the dot stays neutral and breathes until the server
-  // answers, so the ink a reader trusts is always the ink the supervisor will read. `on` is the store's
-  // own answer — the record, and only once the server has answered for it — so an unsettled dot wears
-  // the neutral ink however the record reads, and a conversation the reader silenced never flashes green
-  // on a reload.
+  // A flip in flight is a request, not a state. The record's answer is applied at once, so the dot
+  // paints the state the reader asked for in that same frame, and the breath marks the open write; the
+  // ink is "not settled" only while the record has never been read, when there is no ink to paint.
   const pending = !synced || saving;
-  // The ink the sheet paints, in the cascade's own order (`failed` over `saving` over `pending` over
-  // the record): published so the Send disc takes exactly the dot's background, in every state of the
-  // row — a running subagent, running background tasks, the queue state, a disabled disc all keep it.
+  // The ink the sheet paints, in the cascade's own order (`failed` over the not-yet-read record over
+  // the record itself): published so the Send disc takes exactly the dot's background, in every state
+  // of the row — a running subagent, running background tasks, the queue state, a disabled disc all
+  // keep it. The dot's box never paints a state: a 24px plate around a 12px dot is a grey disc, so the
+  // row's chips keep the washes and the dot keeps only the keyboard's focus ring.
   // The glyph names what is running; the background says whether the conversation is watched.
-  const ink = failed ? "failed" : saving ? "saving" : pending ? "pending" : on ? "on" : "off";
+  const ink = failed ? "failed" : !synced ? "pending" : on ? "on" : "off";
   useEffect(() => {
     document.documentElement.dataset.supervisor = ink;
     return () => {

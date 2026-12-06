@@ -18,9 +18,11 @@ import test from "node:test";
 //     `font-size` uses), while the **hit box** stays a target a thumb can hit;
 //   - the state is the server's and per conversation, and it reaches the announcer
 //     (`lib/task-completion-server.ts`) that it controls;
-//   - the dot is **settled only when the server answered**: a flip breathes in the neutral ink while
-//     the write is open, and a flip that never reached the server rolls back to the server's record
-//     and wears `data-failed` — the ink must be the state the runtime's supervisor will read.
+//   - the dot is **settled by the server, and painted at once**: a flip takes the target's ink in the
+//     frame the click lands (no neutral colour between the two, no crossfade) and breathes while the
+//     write is open (`data-saving`); a record not read yet paints no ink, and a flip that never reached
+//     the server rolls back to the record and wears `data-failed` — the ink the reader sees is the
+//     state the runtime's supervisor will read, and the dot's box never wears a hover plate.
 
 const appShell = readFileSync(new URL("./AppShell.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const switchSource = readFileSync(new URL("./TopbarSupervisorSwitch.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -68,14 +70,14 @@ test("the new session's dot shows, and its ink paints the composer's Send on eve
     "the dot is rendered for a conversation that has no id yet, and is told the fresh composer whose standing choice it reads");
   assert.ok(!/\bdisabled=/.test(switchSource),
     "the dot is never inert: a reader who switched the supervisor off does not want to start a supervised conversation just because no prompt has been sent yet — the new-session page's click writes the browser's standing choice");
-  assert.match(switchSource, /const ink = failed \? "failed" : saving \? "saving" : pending \? "pending" : on \? "on" : "off";/,
-    "the published ink is the ink the sheet's cascade actually paints (failed over saving over pending over the record)");
+  assert.match(switchSource, /const ink = failed \? "failed" : !synced \? "pending" : on \? "on" : "off";/,
+    "the published ink is the ink the sheet's cascade actually paints (failed over the not-yet-read record over the record): a flip in flight publishes the state it asked for, so the Send disc changes colour with the dot in the same frame");
   assert.match(switchSource, /document\.documentElement\.dataset\.supervisor = ink;/,
     "the ink is published on the document root, so every composer reads one state: the dock's card, the row's edit card, the quote dialog's compact box, a side chat — some are portalled, so an ancestor of the composer is not enough");
   assert.match(switchSource, /delete document\.documentElement\.dataset\.supervisor;/, "a dot that leaves the page stops publishing");
 
-  // The disc's ink is the dot's ink, token for token: the live-sync green, the dot's neutral ink, the
-  // neutral reading ink, the "this did not go through" ink.
+  // The disc's ink is the dot's ink, token for token: the supervision yellow, the dot's faded off ink,
+  // the blank of a record not read yet, the "this did not go through" ink.
   assert.match(block(':root[data-supervisor="on"]'), /--composer-send-ink: var\(--supervisor-on-ink\);/,
     "the disc wears the supervision yellow when the conversation is watched — the dot's own ink, token for token")
 ;
@@ -85,9 +87,9 @@ test("the new session's dot shows, and its ink paints the composer's Send on eve
     "the disc wears the dot's faded off ink: one off ink for both surfaces, never two rules that drift");
   const neutral = css.slice(css.indexOf(':root[data-supervisor="pending"],'));
   assert.ok(neutral.startsWith(':root[data-supervisor="pending"],\n:root[data-supervisor="saving"] {'),
-    "the state not yet read and the flip not yet answered share one neutral rule, as they do on the dot");
+    "the record not read and a flip the app stopped publishing share one neutral rule on the disc (the dot paints nothing while it reads, and paints the target at once while it writes)");
   assert.match(neutral, /--composer-send-ink: var\(--border\);/,
-    "neutral on the disc exactly as on the dot");
+    "the disc cannot wear the ink of a state the app has not read, so it stays neutral there");
   assert.match(block(':root[data-supervisor="failed"]'), /--composer-send-ink: var\(--warning\);/);
 
   const discStart = css.indexOf("\n:root[data-supervisor] :is(.native-primary-button.composer-send-button");
@@ -120,22 +122,35 @@ test("the switch is a dot button whose default is on", () => {
   assert.match(hookSource, /conversationSupervisorEnabled\(state, sessionId\)/);
   assert.match(sharedSource, /return entry\?\.supervisor !== false;/, "a session nobody switched off is supervised");
   assert.match(switchSource, /const pending = !synced \|\| saving;/,
-    "a state not yet read, and a flip not yet answered, are both 'not settled': the dot is neutral");
+    "a state not yet read, and a flip not yet answered, are both 'not settled' for the dot's box");
   assert.match(switchSource, /data-pending=\{pending \? "true" : undefined\}/,
-    "before the state is read the dot is neutral, so a silenced conversation never flashes green on reload");
+    "before the state is read the dot paints no ink, so a silenced conversation never flashes supervision yellow on reload");
   assert.match(switchSource, /data-saving=\{saving \? "true" : undefined\}/);
   assert.match(switchSource, /data-failed=\{failed \? "true" : undefined\}/);
   assert.match(switchSource, /aria-busy=\{saving \|\| undefined\}/, "the in-flight flip is announced to a screen reader too");
 });
 
-test("the dot's ink is the state the supervisor reads: pending, saving and failed are all named", () => {
-  // The switch decides what the **runtime** does at a run's end, so a green dot is a claim about the
-  // server's record. The three not-settled states must paint something other than the live-sync ink.
-  const pending = block(".app-topbar-supervisor[data-pending=\"true\"]::before");
-  assert.match(pending, /background: var\(--border\);/, "a state not yet read is neutral");
+test("the dot's ink is the state the supervisor reads, and a flip changes it in one frame", () => {
+  // The switch decides what the **runtime** does at a run's end, so the ink is a claim about the
+  // server's record. The claim is made the moment the click lands — the target's ink, painted at once —
+  // and the report names the in-between colour: "it changes to black and then yellow and then gray,
+  // which is weird". So nothing paints an ink between the two states: no neutral fill during the write,
+  // and no crossfade sweeping the halo's own yellow out.
+  const pending = block(".app-topbar-supervisor[data-pending=\"true\"]:not([data-saving=\"true\"])::before");
+  assert.match(pending, /background: transparent;/, "a state not yet read paints no ink, so a silenced conversation never flashes supervision yellow on reload");
+  assert.match(pending, /:not\(\[data-saving="true"\]\)/, "and the not-yet-read ink never swallows a flip in flight, which sets data-pending too");
   const saving = block(".app-topbar-supervisor[data-saving=\"true\"]::before");
-  assert.match(saving, /background: var\(--border\);/, "a flip the server has not answered is neutral");
-  assert.match(saving, /animation: supervisor-dot-save-pulse/, "and breathes, so it reads as moving");
+  assert.ok(!/background:/.test(saving), "a flip in flight paints the state it asked for — never a neutral colour between the two");
+  assert.match(saving, /animation: supervisor-dot-save-pulse/, "the open write is the breath, in that same ink");
+  const dot = block(".app-topbar-supervisor::before");
+  assert.ok(!/transition:/.test(dot), "no crossfade on the ink: the click goes from the active colour to the final one in one frame");
+  const box = block(".app-topbar-supervisor");
+  assert.match(box, /background: none;/, "the dot's box carries no fill of its own");
+  assert.ok(!/transition:/.test(box), "…and never animates one");
+  assert.ok(!css.includes(".app-topbar-supervisor:hover"),
+    "the box never lights: a wash around a 12px dot is the grey disc the reader asked to remove");
+  const focus = block(".app-topbar-supervisor:focus-visible");
+  assert.ok(!/background:/.test(focus), "focus is a ring, not a plate");
   const failed = block(".app-topbar-supervisor[data-failed=\"true\"]::before");
   assert.match(failed, /background: var\(--warning\);/, "a flip that did not land is the app's 'this did not go through' ink");
   assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(saving + failed), "no literal colour in the dot's rules");
@@ -239,7 +254,7 @@ test("a conversation with no id answers from the browser's standing choice, and 
   assert.match(hookSource, /const enabled = sessionId === null\n\s*\? nextConversation\.enabled\n\s*: conversationSupervisorEnabled\(state, sessionId\);/,
     "one switch, two answers: the record for a conversation that has an id, the standing choice for one that does not");
   assert.match(hookSource, /const synced = sessionId === null \? true : serverSynced;/,
-    "a local answer is settled the moment it is read, so the new-session dot paints real ink, never the neutral 'reading' ink");
+    "a local answer is settled the moment it is read, so the new-session dot paints real ink, never the 'reading' blank");
   assert.match(hookSource, /const saving = sessionId === null \? false : serverSaving;/);
   assert.match(hookSource, /if \(sessionId === null\) return Promise\.resolve\(nextConversation\.toggle\(\)\);/,
     "and its click writes nothing to a server that has no id to key a record by");

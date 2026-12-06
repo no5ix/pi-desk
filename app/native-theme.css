@@ -5011,6 +5011,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * it keeps the room the 38px band gives it. A 24px box with no negative margin is 5px taller than
  * the name's line box, and those 5px are what pushed the project row into the bar's lower border.
  * Horizontally the row's own 4px gap spaces the dot from the name.
+ *
+ * The box **never lights**. The row's chips wear a plate because they are chips; this is a state
+ * mark standing inside the session name's text, and a wash painted around a 12px dot reads as a
+ * grey disc with a dot on it — the reader's own words: "there is a grayish background around the
+ * supervisor dot". The hit box stays (a 12px target is not a target), the cursor stays a pointer,
+ * and the keyboard's focus ring is the only box affordance left.
  */
 .app-topbar-supervisor {
   display: inline-flex;
@@ -5030,7 +5036,6 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   background: none;
   outline: none;
   cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-native);
 }
 
 .app-topbar-supervisor::before {
@@ -5044,7 +5049,11 @@ html:not(.dark) .session-item.is-selected .session-item-time {
      sends into it fades with it. Mixed from the theme's own `--text-dim` (see the supervisor ink group
      further down this sheet), so every theme's palette moves and no rule carries a literal colour. */
   background: var(--supervisor-off-ink);
-  transition: background var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
+  /* **No transition.** The ink is the state and a flip is one change of state, so it happens in the
+     frame the click lands. The fast crossfade is what the reader saw as a fake middle: yellow →
+     `--border` (near black on the dark theme) → the halo's own yellow fading out → the target's ink,
+     i.e. "it changes to black and then yellow and then gray, which is weird". The in-flight write is
+     marked by the breath below, in the target's ink, and never by a colour between the two. */
 }
 
 /* On: the supervision yellow in the live-sync halo (`components/FileViewer.tsx`'s leading dot
@@ -5056,19 +5065,22 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   box-shadow: 0 0 4px var(--supervisor-on-ink);
 }
 
-/* The conversation's state has not been read yet, so "no record" is not yet an answer: the dot
-   says it is reading, so a conversation the reader silenced never flashes green on reload. */
-.app-topbar-supervisor[data-pending="true"]::before {
-  background: var(--border);
+/* The conversation's state has not been read yet, so "no record" is not yet an answer. The dot paints
+   **nothing** until the read lands: an ink of the record's default would flash supervision yellow on
+   a reload of a conversation the reader silenced, and a neutral fill in the title's row is the grey
+   plate the row must not wear. Nothing to show is shown as nothing.
+   `data-pending` is set for a flip in flight too (`!synced || saving`), and a flip is answered: the
+   `:not([data-saving])` guard keeps the writing dot on the target's ink. */
+.app-topbar-supervisor[data-pending="true"]:not([data-saving="true"])::before {
+  background: transparent;
   box-shadow: none;
 }
 
-/* A flip in flight: the write left this tab and the server has not answered, so the ink a reader
-   trusts is not painted yet. The dot breathes in the neutral ink and settles to the state the
-   supervisor will read — this is the same "waiting on an answer" breath the running marks use. */
+/* A flip in flight paints the state the switch **asked for**, at once — the colour goes from the
+   active ink to the final ink in one frame, which is what the reader asked for. What is still open is
+   the write, and the breath says so in that same ink (the running marks' "waiting on an answer"
+   rhythm); a flip the server never answered rolls back to the record and wears `data-failed` below. */
 .app-topbar-supervisor[data-saving="true"]::before {
-  background: var(--border);
-  box-shadow: none;
   animation: supervisor-dot-save-pulse 1.2s var(--ease-native) infinite;
 }
 
@@ -5091,14 +5103,6 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   .app-topbar-supervisor[data-saving="true"]::before {
     animation: none;
   }
-}
-
-.app-topbar-supervisor:hover,
-.app-topbar-supervisor:focus-visible {
-  /* The row's own wash: every tappable chip in this band lights the plate it stands on. The dot is
-     tappable on every page it appears on — the new-session page's dot switches the browser's standing
-     choice for the conversation about to start — so it lights on every page, and nothing is inert. */
-  background: var(--bg-hover);
 }
 
 .app-topbar-supervisor:focus-visible {
