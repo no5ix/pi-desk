@@ -263,6 +263,38 @@ stack. Every light token rule's ink is a value the light block declares, so
 `lib/ayu-palette.test.mjs` holds it to that, down to "no dark hue survives the
 move".
 
+### The find card, and a wash that has to be hex+alpha
+
+Monaco reads a theme colour through `Color.fromHex`, which knows `#rgb`,
+`#rrggbb` and `#rrggbbaa` and nothing else. The paper palette names its
+translucent plates in `rgba(...)`, and a raw `rgba(...)` in a theme's colour
+table parses to nothing, so Monaco paints the surface in **its own red** —
+measured in a page: the find card's 2px resize rail solid red beside the input
+box, `--vscode-editorWidget-border` and both find-match plates `#ff0000`, the
+indent guides red on a light page. So `scripts/build-ayu-monokai.mjs` converts
+the **whole** light colour table on the way out (`rgbaToHexAlpha`, which handles
+the multi-part `editorIndentGuide.background1` series too): a wash added to the
+light block in the palette's own notation cannot reach the page as red. One raw
+value left in that table is a red surface somewhere on the page.
+
+The find card's plates are palette roles — `--editor-find-field-plate` (the two
+fields, wells pressed into the card, on the card's own surface),
+`--editor-find-plate-current` (`#acc0f8`, the hit the reader is on),
+`--editor-find-plate-match` (`#c6d1f5`, every other hit) and
+`--editor-find-rail` (the platform's blue, the card's 2px `editorWidget.resizeBorder`
+sash). All four are declared in both theme blocks; the generator reads the light
+block for the find keys, and the current hit's 2px border is its own plate ink,
+so a hit is one rectangle and not a framed one. At night the same roles answer
+Ayu Monokai's amber and blue washes and the rail keeps the widget's hairline.
+
+The two fields are the one place in the editor where a sheet rule needs
+`!important` for a reason that is not ordering: `InputBox.applyStyles()`
+(`vs/base/browser/ui/inputbox/inputBox.js`) stamps `backgroundColor` and
+`1px solid …` onto the element's `style` every time the theme is applied, and an
+inline style outranks any sheet rule. The focus ring is a class
+(`.find-widget .monaco-inputbox.synthetic-focus`) drawn from Monaco's sheet, so
+the app's five-class selector answers it on specificity.
+
 ## Markdown in the `Edit` panel
 
 The `Edit` panel shows the same document as `Source` and `Preview`, so the reading

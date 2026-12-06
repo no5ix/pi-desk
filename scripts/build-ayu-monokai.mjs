@@ -666,20 +666,23 @@ const light = (token) => lightPalette.value(token).trim();
 
 /**
  * An `rgba(r, g, b, a)` plate as the hex+alpha Monaco's theme service can read.
- * Every color in a theme runs through `Color.fromHex`, and an `rgba(...)` string
- * parses to nothing there and falls back to Monaco's own red — measured: the
- * whole diff washed red. The paper palette names its translucent plates in rgba,
- * so the washes are converted here rather than carried as a string the editor
- * cannot use.
+ * Every color in a theme runs through `Color.fromHex`, which reads `#rgb`, `#rrggbb`
+ * and `#rrggbbaa` and nothing else: an `rgba(...)` string parses to nothing there and
+ * falls back to Monaco's own red — measured: the whole diff washed red, the find card's
+ * 2px resize rail painted solid red beside the input box, the indent guides red on a
+ * light page. The paper palette names its translucent plates in rgba, so every value in
+ * the light theme is converted on the way out (the whole table, because one raw wash
+ * left in the table is a red surface somewhere on the page). Multi-part values —
+ * `editorIndentGuide.background1` names a series — are converted part by part.
  */
 const rgbaToHexAlpha = (value) => {
-  const m = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)$/.exec(value.trim());
-  if (!m) return value.trim();
   const hex = (n) => Math.round(Number(n)).toString(16).padStart(2, "0");
-  const alpha = Math.round(Math.min(1, Math.max(0, Number(m[4]))) * 255).toString(16).padStart(2, "0");
-  return `#${hex(m[1])}${hex(m[2])}${hex(m[3])}${alpha}`;
+  return String(value).replace(
+    /rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/g,
+    (_match, r, g, b, a) => `#${hex(r)}${hex(g)}${hex(b)}${hex(Math.round(Math.min(1, Math.max(0, Number(a))) * 255))}`,
+  );
 };
-const lightMonacoColors = {
+const lightMonacoColorWashes = {
   "editor.background": light("--editor-bg"),
   "editor.foreground": light("--editor-fg"),
   "editorLineNumber.foreground": light("--editor-line-number"),
@@ -708,11 +711,18 @@ const lightMonacoColors = {
   // token, so `Edit` and `Source` cannot drift.
   "editorBracketMatch.background": light("--editor-highlight-plate"),
   "editorBracketMatch.border": light("--code-function"),
-  // Find and replace: the keyword's own plate, and the selection blue one step
-  // lighter than the selection — the paper has no token for a search hit.
-  "editor.findMatchBackground": "rgba(164, 98, 42, 0.22)",
-  "editor.findMatchBorder": light("--code-keyword"),
-  "editor.findMatchHighlightBackground": "rgba(59, 108, 246, 0.16)",
+  // Find and replace: the card's own plates, read out of the paper palette. The hit
+  // the reader is on is one step deeper than the other hits, and the current hit's border
+  // is the same ink as its plate — Monaco gives the current hit a 2px border, and a border
+  // in a second hue draws a frame around a plate that is one rectangle.
+  "editor.findMatchBackground": light("--editor-find-plate-current"),
+  "editor.findMatchBorder": light("--editor-find-plate-current"),
+  "editor.findMatchHighlightBackground": light("--editor-find-plate-match"),
+  // The 2px rail at the find card's left edge is Monaco's resize sash, painted from
+  // this key with `editorWidget.border` as its fallback. Unnamed, the rail is the widget
+  // hairline; on paper it is the platform's blue, so the card shows where its parts
+  // begin.
+  "editorWidget.resizeBorder": light("--editor-find-rail"),
   // The widgets are the page's own card: the surface, the page's hairline, a row
   // pressed one step, the function hue on the matched letters. The completion card is
   // the widget the palette names by its own roles: `--editor-suggest-plate` is a card
@@ -778,14 +788,21 @@ const lightMonacoColors = {
   "editorGuideType.bracketPair": light("--editor-indent-guide"),
   "editorGuideType.activeBracketPair": light("--editor-indent-active-guide"),
   // The patch's gutter and text, in the file panel's own diff inks. The paper
-  // palette names these plates in rgba; Monaco's theme service reads hex+alpha
-  // only, so they are converted (a raw rgba() washes the diff Monaco's red).
-  "diffEditor.insertedTextBackground": rgbaToHexAlpha(light("--diff-added-bg")),
-  "diffEditor.removedTextBackground": rgbaToHexAlpha(light("--diff-deleted-bg")),
-  "diffEditor.insertedLineBackground": rgbaToHexAlpha(light("--diff-added-bg")),
-  "diffEditor.removedLineBackground": rgbaToHexAlpha(light("--diff-deleted-bg")),
+  // palette names these plates in rgba; the table below is converted on the way out,
+  // because a raw rgba() washes whatever Monaco paints with it (the diff, once, red).
+  "diffEditor.insertedTextBackground": light("--diff-added-bg"),
+  "diffEditor.removedTextBackground": light("--diff-deleted-bg"),
+  "diffEditor.insertedLineBackground": light("--diff-added-bg"),
+  "diffEditor.removedLineBackground": light("--diff-deleted-bg"),
   "textLink.foreground": light("--md-link"),
 };
+
+/** The light theme's color table, in the only notation Monaco's theme service reads.
+ *  Conversion happens once, over the whole table, so a wash added to the block above
+ *  in the palette's own notation cannot reach the page as Monaco's fallback red. */
+const lightMonacoColors = Object.fromEntries(
+  Object.entries(lightMonacoColorWashes).map(([key, value]) => [key, rgbaToHexAlpha(value)]),
+);
 
 const cssVariables = {
   ...CSS_VARS,

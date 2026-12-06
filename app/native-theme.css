@@ -1795,6 +1795,20 @@
      four list keys and `editorSuggestWidget.selectedBackground`. */
   --editor-plate-selected: #ccd6f8;
 
+  /* The find card's plates. The card is a popover lying on the editor's page, so its
+     two fields are wells pressed into the card (`--editor-highlight-plate`, the plate
+     role the palette already names) and the hits are plates in the same periwinkle
+     family: the hit the reader is on is one step deeper than the other hits, because
+     that is the only difference the row can show. The rail is the 2px strip Monaco
+     draws at the card's left edge (its resize sash); on paper it is the platform's
+     blue, the same `#3b6cf6` the menu's chosen row wears — restated as a literal
+     because Monaco's theme is a stylesheet it generates at runtime, where a `var()`
+     parses to nothing and the rail paints Monaco's fallback red. */
+  --editor-find-field-plate: var(--editor-highlight-plate);
+  --editor-find-plate-current: #acc0f8;
+  --editor-find-plate-match: #c6d1f5;
+  --editor-find-rail: #3b6cf6;
+
   /* Typography. "Noto Sans SC" backstops CJK on Linux builds (deb target in
      release.yml), which this stack otherwise has no CJK fallback for once it
      falls past the macOS/Windows-only names above it. */
@@ -2080,6 +2094,16 @@ html.dark {
      pair, a word and a chosen row in either theme. */
   --editor-highlight-plate: var(--editor-selection-inactive);
   --editor-plate-selected: #161c28;
+  /* The same four roles at night, spelled as Ayu Monokai paints them: the field's well
+     is the widget's own current line, the current hit is the theme's amber wash and the
+     other hits its blue wash, and the find card's rail keeps the widget's hairline. The
+     light block is the painter for the generated theme (the dark theme comes from the
+     vendored file); these are declared so a light page and a dark page carry the same
+     set of roles and the sheet's find rules answer either theme. */
+  --editor-find-field-plate: var(--editor-current-line);
+  --editor-find-plate-current: #e6b45033;
+  --editor-find-plate-match: #409fff33;
+  --editor-find-rail: var(--editor-border);
   /* The editor surface: the palette's page, current line, selection, cursor,
      gutters and indent guides, published under the names Monaco, the CodeMirror
      panels and the terminal chrome read (components/CodeEditor.tsx). */
@@ -21766,6 +21790,26 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 .code-editor-monaco .monaco-editor .find-widget {
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);
+}
+
+/* The card's two fields are wells, not framed inputs. `⌘F` puts the caret in the Find
+   field, and Monaco draws a focus ring around a box that already sits inside a bordered
+   card — a second outline, one pixel off the card's own. No border, no ring, one plate:
+   the palette's `--editor-find-field-plate`, so the field reads as pressed into the card
+   in both themes.
+   `!important` is load-bearing here and not a specificity shortcut: `InputBox.applyStyles()`
+   (`vs/base/browser/ui/inputbox/inputBox.js`) stamps `backgroundColor` and
+   `1px solid …` directly onto the element's `style` every time the theme is applied, and
+   an inline style outranks any sheet rule. The focus ring is a class
+   (`.monaco-inputbox.synthetic-focus`, three classes) drawn from Monaco's own sheet, which
+   is appended after this one — the five-class selector is what answers it. */
+.code-editor-monaco .monaco-editor .find-widget .monaco-inputbox {
+  border: none !important;
+  background-color: var(--editor-find-field-plate) !important;
+}
+
+.code-editor-monaco .monaco-editor .find-widget .monaco-inputbox.synthetic-focus {
+  outline: none;
 }
 
 /* Monaco's find widget: the row's buttons are boxes Monaco sizes by hand, and its
