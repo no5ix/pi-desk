@@ -7788,6 +7788,18 @@ html.dark {
     flex-direction: row;
     gap: 0;
     align-items: flex-end;
+    /* The card's one inset read on every side. The row's first item is the `+` disc, it is
+       the tallest thing in the row, and it rides the row's bottom edge (`align-self:
+       flex-end`), so its top gap IS the card's `--composer-inset` (8px) — while the editor's
+       own 4px of left padding stacked on top of the card's 8px and made the left gap 12px.
+       The disc read shoved into the card's left edge, not centred in the band the card draws.
+       The 4px is the gap in front of the PROMPT in the shapes that have no disc in front of
+       it (the quote dialog's compact column) and it is what stands the stacked card's first
+       character on the `+` glyph below; in this shape the prompt's gap is carried by the
+       textarea's own 6px margins, so all the 4px bought was an unequal inset. Zero it and the
+       `+` sits the card's own number from the left border as from the top one, and Send keeps
+       the same number from the right. */
+    padding-left: 0 !important;
   }
   .chat-composer-editor[data-inline] > .chat-input-textarea {
     flex: 1 1 auto;
