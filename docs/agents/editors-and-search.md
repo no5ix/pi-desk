@@ -128,6 +128,25 @@ remembers its own layout is the disagreement this rule prevents.
   viewers' `gitRefreshKey` from the same event that refreshes the file list (the bump is
   untyped state — it moves no `useMemo` cache of file paths).
 
+- **A pair's two documents are tokenized as the two files they are.** "Select for
+  Compare" is a gesture across kinds of file: `config.json` beside `schema.ts` is one
+  pair and **two** languages. The view is handed the right file (`modifiedPath`), and the
+  loader takes a list: both tokenizers are loaded (one language loads once), the right
+  model is created with the right file's language and addressed by its path. A git or
+  session diff passes nothing, so both sides keep one language, as they should. The
+  widget's rebuild key is a **string** (`languageKey`), not a fresh array: an array is a
+  new value every render, and a diff editor rebuilt per render is a pane that never
+  settles.
+- **The panel's editors are bounded where the list is written.** `MAX_PANEL_FILE_TABS`
+  (60) bounds what a reload **restores**; the live list had no bound, and the cost is not
+  the strip — the model registry's closer is the tab list, so a day of clicking through a
+  large tree grew the strip, the parked text and Monaco's live models together. The live
+  bound (`MAX_LIVE_EDITOR_TABS`, 80) sits **above** the record's cap, so it never drops a
+  tab the panel would restore; it never takes the tab just opened, and never one with a
+  draft or the dirty mark — closing the reader's typing to make room is data loss, so an
+  all-dirty overflow goes over the cap by design. Shells, artifacts, the Git view, side
+  chats and chats are not editors and are never taken.
+
 Tests: `lib/diff-view-mode.test.mjs`, `components/patch-layout.test.mjs`,
 `components/FileViewer.diff-sides.test.mjs` (the answer is accepted for a patch **or**
 the two sides; one module answers Monaco's worker ask, and both Monaco loaders ask
@@ -143,7 +162,9 @@ direction, and the comparison's id in either order), `lib/git-changes.commit-dif
 (a commit's own record for added, modified, deleted, renamed, initial, merge, binary, and a
 commit that never touched the file), `lib/file-compare.test.mjs` (existence before
 authorization, a folder named as a folder, a git failure as a code, the pair's text beside
-the patch, `no-store`), `e2e/file-diff-large.mjs` with
+the patch, `no-store`), `components/file-tab-state.tab-cap.test.mjs` (the live bound: the
+newest tab kept, a draft and a dirty tab never closed for room, the non-editors untouched,
+the bound above the record's cap), `e2e/file-diff-large.mjs` with
 `e2e/file-diff-large.fixture.jsx` (the real `FileViewer` over the app's own 795 KB
 stylesheet: the Monaco widget, its first line and its change marks inside a budget,
 both changes marked in both panes — the second is a trailing-space edit — the Source
@@ -160,6 +181,7 @@ Files: `lib/diff-view-mode.ts`, `hooks/useDiffViewMode.ts`, `components/DiffView
 `components/MonacoDiffView.tsx`, `components/monaco-diff-models.ts`,
 `components/monaco-worker-environment.ts`,
 `components/editor-worker.js`, `components/FileViewer.tsx`, `lib/patch.ts`,
+`lib/editor/language.ts` (`languageForPath`, the pair's two tokenizers),
 `lib/git-changes.ts`, `lib/git-types.ts`, `app/api/git/diff/route.ts`,
 `lib/git-log.ts` (a commit's file records, with both sides of a rename),
 `lib/file-compare.ts`, `lib/file-compare-ui.ts`, `components/file-tab-state.ts`,

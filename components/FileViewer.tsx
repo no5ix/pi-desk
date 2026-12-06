@@ -3746,6 +3746,11 @@ function TextFileViewer({
                 original={activeDiff?.original ?? ""}
                 modified={activeDiff?.modified ?? ""}
                 filePath={filePath}
+                // A comparison is two files, and they need not be of the same
+                // kind: `config.json` beside `schema.ts` is one pair and two
+                // languages, and painting the right file in the left one's
+                // tokenizer is a second file the reader cannot read.
+                modifiedPath={compareWith}
               />
             ) : (
               <DiffView patch={activeDiff?.patch ?? ""} />

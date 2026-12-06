@@ -35,10 +35,51 @@ function tabCarriesDiffSource(tab: Pick<Tab, "diffSessionId" | "diffCommitSha" |
   return Boolean(tab.diffSessionId || tab.diffCommitSha || tab.compareWith);
 }
 
+/**
+ * A **live** bound on the panel's editors, beside the record's
+ * `MAX_PANEL_FILE_TABS` (60) which only bounds what a reload restores.
+ *
+ * The strip is not the cost. Each open editor is a Monaco document, and the model
+ * registry's closer is the tab list: a tab that stays open keeps its model, and one
+ * day of clicking through a large tree grows the strip, the parked text and the live
+ * models together with no ceiling. So the list is bounded where it is written, by the
+ * same function every opener goes through.
+ *
+ * It sits **above** the record's cap on purpose: a tab the panel would restore is
+ * never the one this evicts, so the bound cannot quietly discard a document the
+ * reader expects to find after a reload.
+ */
+export const MAX_LIVE_EDITOR_TABS = 80;
+
+/** The tabs that carry a document: a file, a comparison, an untitled buffer. A
+ * shell, an artifact, a Git view, a side chat and a chat tab own no document. */
+function isEditorTab(tab: Tab): boolean {
+  return tab.kind === "untitled" || (!tab.kind && typeof tab.filePath === "string" && tab.filePath.length > 0);
+}
+
+/**
+ * Evict the oldest editors over the bound.
+ *
+ * Never the tab just opened (the reader is looking at it), and never one with
+ * unsaved words: a tab with a draft is the reader's typing, and closing it to make
+ * room is data loss the reader never asked for. When every over-cap tab is dirty,
+ * the list goes over the cap by design: the bound is a memory rule, not a licence to
+ * discard a buffer.
+ */
+function capEditorTabs(tabs: Tab[], keepId: string): Tab[] {
+  const editors = tabs.filter(isEditorTab);
+  const overflow = editors.length - MAX_LIVE_EDITOR_TABS;
+  if (overflow <= 0) return tabs;
+  const closable = editors.filter((tab) => tab.id !== keepId && !tab.dirty && !tab.draft);
+  if (closable.length === 0) return tabs;
+  const drop = new Set(closable.slice(0, Math.min(overflow, closable.length)).map((tab) => tab.id));
+  return tabs.filter((tab) => !drop.has(tab.id));
+}
+
 export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
   const existing = tabs.find((tab) => tab.id === input.tabId);
   if (!existing) {
-    return [...tabs, {
+    return capEditorTabs([...tabs, {
       id: input.tabId,
       label: input.fileName,
       filePath: input.filePath,
@@ -58,7 +99,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
         tocOpen: false,
       } : undefined,
       viewerRevision: 0,
-    }];
+    }], input.tabId);
   }
 
   const sourceChanged = Boolean(

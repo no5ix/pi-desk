@@ -81,10 +81,19 @@ let themesConfigured = false;
  * editor.
  */
 
-/** Load Monaco for the diff editor: the core, the contributions, the file's tokenizer. */
-function loadMonacoForDiff(language: string): Promise<MonacoModule> {
+/**
+ * Load Monaco for the diff editor: the core, the contributions, the tokenizers.
+ *
+ * A **pair** of languages, because a comparison is two files: `config.json`
+ * compared with `defaults.json` is one language, and `a.ts` compared with
+ * `notes.md` — the "Select for Compare" gesture across two kinds of file — is two
+ * documents, and a right side tokenized as the left's language paints the reader's
+ * second file in the first file's colors.
+ */
+function loadMonacoForDiff(languages: readonly string[]): Promise<MonacoModule> {
+  const unique = [...new Set(languages.filter(Boolean))];
   if (monacoPromise) {
-    return monacoPromise.then((monaco) => loadLanguageTokenizer(language).then(() => monaco));
+    return monacoPromise.then((monaco) => Promise.all(unique.map(loadLanguageTokenizer)).then(() => monaco));
   }
   const request: Promise<MonacoModule> = (async () => {
     ensureMonacoWorkerEnvironment();
@@ -93,7 +102,7 @@ function loadMonacoForDiff(language: string): Promise<MonacoModule> {
     // registered with the same import the Edit panel already pays for.
     await Promise.all([
       import("monaco-editor/esm/vs/editor/editor.all"),
-      loadLanguageTokenizer(language),
+      ...unique.map(loadLanguageTokenizer),
     ]);
     if (!themesConfigured) {
       themesConfigured = true;
@@ -168,15 +177,26 @@ export interface MonacoDiffViewProps {
   modified: string;
   /** The file's path — the tokenizer's language and the models' names come from it. */
   filePath: string | null;
+  /**
+   * The comparison's **right** file, when this view is a pair: its language
+   * tokenizes the right document and its path names that model. Empty for a git
+   * or session diff, where both sides are the same file.
+   */
+  modifiedPath?: string | null;
 }
 
-export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewProps) {
+export function MonacoDiffView({ original, modified, filePath, modifiedPath }: MonacoDiffViewProps) {
   const { t } = useI18n();
   const { theme: appTheme } = useTheme();
   const themeId = editorThemeIdFor(appTheme);
   const mode = useDiffViewMode().mode;
   const isMobile = useIsMobile();
   const language = languageForPath(filePath ?? "");
+  // The comparison's right file, when the view is one: its own tokenizer, and the
+  // address built from its own path. A git or session diff has one file, so the
+  // left side's language is the pair's language and nothing changes there.
+  const modifiedLanguage = modifiedPath ? languageForPath(modifiedPath) : language;
+  const languageKey = `${language}\u0000${modifiedLanguage}`;
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   // The widget box, measured — not the window. The layout's phone clamp
@@ -223,7 +243,7 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
     let cancelled = false;
     setReady(false);
     setFailed(false);
-    loadMonacoForDiff(language).then((monaco) => {
+    loadMonacoForDiff(languageKey.split("\u0000")).then((monaco) => {
       if (cancelled || !hostRef.current) return;
       monacoRef.current = monaco;
       const editor = monaco.editor.createDiffEditor(hostRef.current, {
@@ -279,7 +299,7 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
     // `sideBySide` and `themeId` arrive through updateOptions / setTheme below;
     // neither is a reason to rebuild the widget.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filePath, language]);
+  }, [filePath, modifiedPath, languageKey]);
 
   // The two sides. Every swap owns the pair it hands over and releases the pair
   // it replaces, and the component releases the last pair when it goes away — a
@@ -293,11 +313,13 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
     const pairId = ++modelPairSeq;
     const created: DiffModel[] = [];
     for (const side of ["original", "modified"] as const) {
+      const sidePath = side === "modified" ? (modifiedPath ?? filePath) : filePath;
+      const sideLanguage = side === "modified" ? modifiedLanguage : language;
       try {
         created.push(monaco.editor.createModel(
           side === "original" ? original : modified,
-          language,
-          monaco.Uri.parse(diffModelUri(filePath, side, pairId)),
+          sideLanguage,
+          monaco.Uri.parse(diffModelUri(sidePath, side, pairId)),
         ));
       } catch {
         // A pair is created as a unit. A side that got registered is released and
@@ -312,7 +334,7 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
     modelsRef.current = created;
     editor.setModel({ original: created[0], modified: created[1] });
     disposeDiffModels(previous);
-  }, [original, modified, filePath, language, ready]);
+  }, [original, modified, filePath, modifiedPath, language, modifiedLanguage, ready]);
 
   // The layout switch moves the render mode in place — a rebuild would throw
   // away the reader's scroll and expanded regions. `sideBySide` is the reader's

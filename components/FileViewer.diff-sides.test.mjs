@@ -78,7 +78,7 @@ test("the renderer is chosen by what the answer carries", async () => {
 
 test("the diff loader installs Monaco's worker environment before the core", async () => {
   const diff = await read("./MonacoDiffView.tsx");
-  const loader = diff.match(/function loadMonacoForDiff\(language: string\)[\s\S]*?\n\}/);
+  const loader = diff.match(/function loadMonacoForDiff\(languages: readonly string\[\]\)[\s\S]*?\n\}/);
   assert.ok(loader, "the diff view loads Monaco through one loader");
   const call = loader[0].indexOf("ensureMonacoWorkerEnvironment()");
   const core = loader[0].indexOf('import("monaco-editor/esm/vs/editor/editor.api")');

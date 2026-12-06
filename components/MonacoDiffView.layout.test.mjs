@@ -57,3 +57,18 @@ test("the widget is created once per file and the content arrives as models", ()
   assert.match(source, /editor\.setModel\(\{ original: created\[0\], modified: created\[1\] \}\)/, "one atomic pair per file, handed to the editor in one call");
   assert.match(source, /originalEditable: false/);
 });
+
+test("a pair's two documents are tokenized as the two files they are", () => {
+  // "Select for Compare" is a gesture across kinds of file: `config.json` beside
+  // `schema.ts` is one pair and two languages. Painting the right file in the left
+  // one's tokenizer is a second file the reader cannot read.
+  assert.match(source, /modifiedPath\?: string \| null;/, "the view is told the right file");
+  assert.match(source, /const modifiedLanguage = modifiedPath \? languageForPath\(modifiedPath\) : language;/);
+  assert.match(source, /function loadMonacoForDiff\(languages: readonly string\[\]\)/, "both tokenizers are loaded");
+  assert.match(source, /\.\.\.unique\.map\(loadLanguageTokenizer\)/, "and a pair of one language is loaded once");
+  assert.match(source, /const sidePath = side === "modified" \? \(modifiedPath \?\? filePath\) : filePath;/,
+    "the right model is addressed by the right path");
+  assert.match(source, /sideLanguage,/);
+  assert.match(source, /\[filePath, modifiedPath, languageKey\]/,
+    "the widget is rebuilt for a pair whose languages changed, and the key is a string, not a fresh array");
+});

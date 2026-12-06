@@ -76,3 +76,9 @@ test("a comparison the reader left is cancelled, and its silence is not a refusa
     "a cancelled pair is not a failed pair — the pane does not answer a request the app retired with 'the comparison did not load'");
   assert.match(viewer, /useEffect\(\(\) => \(\) => compareAbortRef\.current\?\.abort\(\), \[\]\);/, "closing the tab cancels it");
 });
+
+test("a comparison hands the diff view its right file, not the left one's identity", async () => {
+  const viewer = await read("./FileViewer.tsx");
+  assert.match(viewer, /modifiedPath=\{compareWith\}/,
+    "the pair's second file names the second model and picks its tokenizer; a git or session diff passes null and keeps one language");
+});
