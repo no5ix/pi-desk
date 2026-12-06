@@ -24542,6 +24542,9 @@ button.workspace-search-file-head:hover {
   color: var(--text-dim);
   font-size: var(--fs-caption);
 }
+/* The window line of the chart's footnote: what the chosen range really contains, on its own line
+   under the standing note, in the ink that is quieter than the note above it. */
+.res-section-foot-window { display: block; margin-top: 4px; color: var(--text-muted); }
 
 .res-card-grid {
   display: grid;

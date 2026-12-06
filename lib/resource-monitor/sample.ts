@@ -28,12 +28,15 @@
  *    becomes `state: "unavailable"` with `value: null`. A zero is only ever printed for a metric
  *    that is genuinely zero.
  *
- * Every source is read through {@link read}: a store that throws reads as its fallback, so one
- * broken meter never fails the page — the rule `lib/debug-snapshot.ts` runs.
+ * Every source is read through {@link read}, which reports **what happened** rather than papering
+ * over it: a registry that throws is a failed read, and the metric that would have come from it is
+ * `unavailable` with the source's own message. The old shape — `read(source, 0)` — turned a broken
+ * registry into `measured: 0`, the one reading a dashboard must never print, because "0 watchers" and
+ * "nobody counted the watchers" look identical on a card.
  */
 
 import { countAgentEventStreams, listAgentEventStreams } from "../agent-event-stream";
-import { listCachePruners } from "../cache-registry";
+import { listCachePruners, type CachePruner } from "../cache-registry";
 import { countFileWatches } from "../file-watch-registry";
 import { listPageStreamQueues, listPageStreams } from "../page-stream-registry";
 import { getRuntimeStatus, requestRuntimeMemoryReport } from "../runtime-client";
@@ -57,13 +60,74 @@ import type {
   SystemMemory,
 } from "./protocol.ts";
 
-/** Each source on its own: one that throws reads as its fallback, never as a failed request. */
-function read<T>(source: () => T, fallback: T): T {
+/**
+ * One source, read on its own: a store that throws is recorded as a failed read with its error, so
+ * the caller can mark the metric `unavailable`. It never hands back a value that stands in for a
+ * measurement.
+ */
+export type ReadResult<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+function read<T>(source: () => T): ReadResult<T> {
   try {
-    return source();
-  } catch {
-    return fallback;
+    return { ok: true, value: source() };
+  } catch (error) {
+    return { ok: false, error };
   }
+}
+
+/** Re-read a value that came from a source that already failed, keeping the failure. */
+function mapped<T>(result: ReadResult<T>, project: (value: T) => number): ReadResult<number> {
+  return result.ok ? { ok: true, value: project(result.value) } : { ok: false, error: result.error };
+}
+
+/** A part of a derived figure whose read failed, narrowed so its error is readable. */
+interface FailedPart { source: string; result: { ok: false; error: unknown } }
+
+function isFailedPart(part: { source: string; result: ReadResult<unknown> }): part is FailedPart {
+  return part.result.ok === false;
+}
+
+/** The reason a failed read prints under the metric, in the words the card shows. */
+function failureReason(error: unknown): string {
+  return `the source threw: ${error instanceof Error ? error.message : String(error)}`;
+}
+
+function countMetric(result: ReadResult<number>, source: string, note?: string): Metric {
+  return result.ok
+    ? measured(result.value, source, "count", note)
+    : unavailable(source, "count", failureReason(result.error));
+}
+
+/**
+ * A figure derived from several reads. Every part has to answer: a sum with a missing addend is an
+ * unknown total, not the partial sum, so it reads as `unavailable` and names the parts that failed.
+ */
+function sumMetric(
+  parts: { source: string; result: ReadResult<number> }[],
+  source: string,
+  unit: Metric["unit"],
+  note?: string,
+): Metric {
+  const failed = parts.filter(isFailedPart);
+  if (failed.length > 0) {
+    return unavailable(source, unit, `${failed.map((part) => `${part.source} ${failureReason(part.result.error)}`).join("; ")}`);
+  }
+  let total = 0;
+  for (const part of parts) {
+    if (part.result.ok) total += part.result.value;
+  }
+  return measured(total, source, unit, note);
+}
+
+/** The metric a derived figure becomes when the reads it is built from did not all answer. */
+function unavailableFrom(
+  parts: { source: string; result: ReadResult<unknown> }[],
+  source: string,
+  unit: Metric["unit"],
+  what: string,
+): Metric {
+  const failed = parts.filter(isFailedPart);
+  return unavailable(source, unit, `${failed.map((part) => `${part.source} ${failureReason(part.result.error)}`).join("; ")}: ${what} is unknown`);
 }
 
 function measured(value: number, source: string, unit: Metric["unit"] = "bytes", note?: string): Metric {
@@ -151,56 +215,114 @@ export function webProcessMemory(report: DebugMemoryReport | null, at: number): 
 // Connections and buffers
 // ---------------------------------------------------------------------------
 
-export function connectionsSection(now: number): ConnectionsSection {
-  const agentStreams = read(() => listAgentEventStreams(), []);
-  const agentTotal = read(() => countAgentEventStreams(), agentStreams.length);
-  const pageStreams = read(() => listPageStreams(), []);
-  const pageQueues = read(() => listPageStreamQueues(), []);
-  const fileWatches = read(() => countFileWatches(), 0);
-  const terminals = read(
-    () => getTerminalStats(now),
-    { count: 0, listeners: 0, detached: 0, exited: 0, nextCleanupAt: null },
-  );
+/**
+ * The registries this section reads, as a seam. Defaults are the app's own registries; a caller (a
+ * test) can hand in one that throws, which is the case this section is judged on: the metrics that
+ * registry feeds become `unavailable`, and the sections it does not feed stay measured.
+ */
+export interface ConnectionSources {
+  agentStreams: () => readonly { queuedBytes: number; droppedEvents: number }[];
+  agentStreamCount: () => number;
+  pageStreams: () => readonly { kind: string }[];
+  pageStreamQueues: () => readonly { queuedBytes: number }[];
+  fileWatches: () => number;
+  terminalStats: (now: number) => { count: number; listeners: number; detached: number; exited: number };
+  backlogLimit: () => number;
+}
+
+const CONNECTION_SOURCES: ConnectionSources = {
+  agentStreams: listAgentEventStreams,
+  agentStreamCount: countAgentEventStreams,
+  pageStreams: listPageStreams,
+  pageStreamQueues: listPageStreamQueues,
+  fileWatches: countFileWatches,
+  terminalStats: getTerminalStats,
+  backlogLimit: resolveSseBacklogLimitBytes,
+};
+
+export function connectionsSection(now: number = Date.now(), overrides: Partial<ConnectionSources> = {}): ConnectionsSection {
+  const sources: ConnectionSources = { ...CONNECTION_SOURCES, ...overrides };
+  const agentStreams = read(sources.agentStreams);
+  const agentCount = read(sources.agentStreamCount);
+  const pageStreams = read(sources.pageStreams);
+  const pageQueues = read(sources.pageStreamQueues);
+  const fileWatches = read(sources.fileWatches);
+  const terminals = read(() => sources.terminalStats(now));
+  const backlogLimit = read(sources.backlogLimit);
   const source = "lib/agent-event-stream.ts · lib/page-stream-registry.ts";
 
   const queues: number[] = [];
-  for (const stream of agentStreams) queues.push(stream.queuedBytes);
-  for (const page of pageQueues) queues.push(page.queuedBytes);
-  const queued = queues.reduce((total, bytes) => total + bytes, 0);
+  if (agentStreams.ok) for (const stream of agentStreams.value) queues.push(stream.queuedBytes);
+  if (pageQueues.ok) for (const page of pageQueues.value) queues.push(page.queuedBytes);
+  const queuesKnown = agentStreams.ok && pageQueues.ok;
 
   const kinds: Record<string, number> = {};
-  for (const stream of pageStreams) kinds[stream.kind] = (kinds[stream.kind] ?? 0) + 1;
+  if (pageStreams.ok) {
+    for (const stream of pageStreams.value) kinds[stream.kind] = (kinds[stream.kind] ?? 0) + 1;
+  }
 
   const highWaterMark = SSE_HIGH_WATER_MARK_BYTES;
-  const backlogLimit = resolveSseBacklogLimitBytes();
+  const backlogLimitBytes = backlogLimit.ok ? backlogLimit.value : resolveSseBacklogLimitBytes();
   const nearThreshold = queues.filter((bytes) => bytes > highWaterMark).length;
-  const overBacklogLimit = queues.filter((bytes) => bytes > backlogLimit).length;
-  let droppedEvents = 0;
-  for (const stream of agentStreams) droppedEvents += stream.droppedEvents;
+  const overBacklogLimit = queues.filter((bytes) => bytes > backlogLimitBytes).length;
+  const agentDropped = mapped(agentStreams, (streams) => streams.reduce((total, stream) => total + stream.droppedEvents, 0));
+  const droppingStreams = mapped(agentStreams, (streams) => streams.filter((stream) => stream.droppedEvents > 0).length);
 
-  // Every connection of the browser's HTTP/1.1 pool, counted the way the debug panel counts it:
-  // agent event streams, terminal / file-watch / app-events / git page streams.
-  const sseTotal = agentTotal + terminals.listeners + fileWatches
-    + (kinds["app-events"] ?? 0) + (kinds.git ?? 0);
+  // Every connection of the browser's HTTP/1.1 pool, counted the way the debug panel counts it: agent
+  // event streams, terminal / file-watch / app-events / git page streams. A part that did not answer
+  // makes the total unknown, so the card prints the em-dash, not the partial sum.
+  const sseTotal = sumMetric([
+    { source: "lib/agent-event-stream.ts", result: agentCount },
+    { source: "lib/terminal-manager.ts", result: mapped(terminals, (stats) => stats.listeners) },
+    { source: "lib/file-watch-registry.ts", result: fileWatches },
+    { source: "lib/page-stream-registry.ts", result: mapped(pageStreams, (streams) => streams.filter((stream) => stream.kind === "app-events").length) },
+    { source: "lib/page-stream-registry.ts", result: mapped(pageStreams, (streams) => streams.filter((stream) => stream.kind === "git").length) },
+  ], source, "count", "agent event streams, page streams, file watches and terminal listeners");
 
   return {
-    sseConnections: measured(sseTotal, source, "count"),
-    agentEventStreams: measured(agentTotal, "lib/agent-event-stream.ts", "count"),
-    pageStreams: { ...measured(pageStreams.length, "lib/page-stream-registry.ts", "count"), kinds },
-    sseQueuedBytes: measured(queued, source, "bytes", "bytes each live stream is holding for a client that is not reading"),
+    sseConnections: sseTotal,
+    agentEventStreams: countMetric(agentCount, "lib/agent-event-stream.ts"),
+    pageStreams: pageStreams.ok
+      ? { ...measured(pageStreams.value.length, "lib/page-stream-registry.ts", "count"), kinds }
+      : { ...unavailable("lib/page-stream-registry.ts", "count", failureReason(pageStreams.error)), kinds },
+    sseQueuedBytes: queuesKnown
+      ? measured(queues.reduce((total, bytes) => total + bytes, 0), source, "bytes", "bytes each live stream is holding for a client that is not reading")
+      : unavailableFrom([
+        { source: "lib/agent-event-stream.ts", result: agentStreams },
+        { source: "lib/page-stream-registry.ts", result: pageQueues },
+      ], source, "bytes", "the bytes the streams hold"),
     sseHighWaterMarkBytes: measured(highWaterMark, "lib/sse-backpressure.ts · SSE_HIGH_WATER_MARK_BYTES"),
-    sseBacklogLimitBytes: measured(backlogLimit, "lib/sse-backpressure.ts · resolveSseBacklogLimitBytes()", "bytes", "past this the app closes the stream"),
-    streamsNearThreshold: measured(nearThreshold, source, "count"),
-    streamsOverBacklogLimit: measured(overBacklogLimit, source, "count", "streams the app closes to protect the process"),
-    streamsDroppingFrames: measured(agentStreams.filter((stream) => stream.droppedEvents > 0).length, source, "count"),
-    droppedEvents: measured(droppedEvents, "lib/agent-event-stream.ts", "count", "frames no client read in time"),
-    fileWatchers: measured(fileWatches, "lib/file-watch-registry.ts", "count", "open watch streams; the paths each watches are not counted by that registry"),
-    terminals: {
-      ...measured(terminals.count, "lib/terminal-manager.ts", "count"),
-      listeners: terminals.listeners,
-      detached: terminals.detached,
-      exited: terminals.exited,
-    },
+    sseBacklogLimitBytes: backlogLimit.ok
+      ? measured(backlogLimit.value, "lib/sse-backpressure.ts · resolveSseBacklogLimitBytes()", "bytes", "past this the app closes the stream")
+      : unavailable("lib/sse-backpressure.ts · resolveSseBacklogLimitBytes()", "bytes", failureReason(backlogLimit.error)),
+    streamsNearThreshold: queuesKnown
+      ? measured(nearThreshold, source, "count")
+      : unavailableFrom([
+        { source: "lib/agent-event-stream.ts", result: agentStreams },
+        { source: "lib/page-stream-registry.ts", result: pageQueues },
+      ], source, "count", "the streams over the high-water mark"),
+    streamsOverBacklogLimit: queuesKnown
+      ? measured(overBacklogLimit, source, "count", "streams the app closes to protect the process")
+      : unavailableFrom([
+        { source: "lib/agent-event-stream.ts", result: agentStreams },
+        { source: "lib/page-stream-registry.ts", result: pageQueues },
+      ], source, "count", "the streams over the backlog limit"),
+    streamsDroppingFrames: countMetric(droppingStreams, source, "streams that dropped a frame at least once"),
+    droppedEvents: countMetric(agentDropped, "lib/agent-event-stream.ts", "frames no client read in time"),
+    fileWatchers: countMetric(fileWatches, "lib/file-watch-registry.ts", "open watch streams; the paths each watches are not counted by that registry"),
+    terminals: terminals.ok
+      ? {
+        ...measured(terminals.value.count, "lib/terminal-manager.ts", "count"),
+        listeners: terminals.value.listeners,
+        detached: terminals.value.detached,
+        exited: terminals.value.exited,
+      }
+      : {
+        ...unavailable("lib/terminal-manager.ts", "count", failureReason(terminals.error)),
+        listeners: null,
+        detached: null,
+        exited: null,
+      },
   };
 }
 
@@ -216,9 +338,13 @@ export function connectionsSection(now: number): ConnectionsSection {
  * accordingly. It is never presented as memory the operating system has taken back: releasing a
  * store makes the bytes unreachable, and V8 returns pages to the OS only when its heap is tight.
  */
-export function cachesSection(buckets: DebugMemoryBucket[], pressure: DebugMemoryReport["pressure"]): CachesSection {
-  const pruners = read(() => listCachePruners(), []);
-  const prunable = new Set(pruners.map((pruner) => pruner.name));
+export function cachesSection(
+  buckets: DebugMemoryBucket[],
+  pressure: DebugMemoryReport["pressure"],
+  sources: { pruners?: () => CachePruner[]; meterCollected?: boolean } = {},
+): CachesSection {
+  const pruners = read(sources.pruners ?? listCachePruners);
+  const prunable = pruners.ok ? new Set(pruners.value.map((pruner) => pruner.name)) : null;
   const rows: ResourceCacheRow[] = buckets.map((bucket) => {
     const notes = bucket.note ?? "";
     const estimated = /estimat/i.test(notes);
@@ -231,7 +357,9 @@ export function cachesSection(buckets: DebugMemoryBucket[], pressure: DebugMemor
       name: bucket.name,
       count: bucket.count,
       bytes,
-      prunable: prunable.has(bucket.name),
+      // A registry that threw answers nothing: the row is not marked prunable, and the section says
+      // the pruner list is unknown, so the card never claims a store the valve may not release.
+      prunable: prunable ? prunable.has(bucket.name) : false,
       ...(bucket.partial ? { partial: true } : {}),
       ...(notes ? { note: notes } : {}),
     };
@@ -242,12 +370,20 @@ export function cachesSection(buckets: DebugMemoryBucket[], pressure: DebugMemor
     total += row.bytes.value ?? 0;
     if (row.bytes.state !== "measured") estimated = true;
   }
+  // The buckets come from the memory meter. When that meter threw there is nothing to sum, and a
+  // sum of an empty list is a zero that reads as "this app caches nothing".
+  const meterCollected = sources.meterCollected ?? true;
   return {
     caches: rows,
-    totalBytes: estimated
-      ? estimate(total, "sum of the rows", "a mix of measured and estimated rows: bytes the app can name, not memory returned to the OS")
-      : measured(total, "sum of the rows"),
-    pruners: measured(pruners.length, "lib/cache-registry.ts", "count", "stores the pressure valve may release"),
+    totalBytes: !meterCollected
+      ? unavailable("lib/server-memory.ts buckets", "bytes", "the memory meter did not answer, so there are no buckets to sum")
+      : estimated
+        ? estimate(total, "sum of the rows", "a mix of measured and estimated rows: bytes the app can name, not memory returned to the OS")
+        : measured(total, "sum of the rows"),
+    pruners: pruners.ok
+      ? measured(pruners.value.length, "lib/cache-registry.ts", "count", "stores the pressure valve may release")
+      : unavailable("lib/cache-registry.ts", "count", failureReason(pruners.error)),
+    ...(pruners.ok ? {} : { prunersUnknown: true }),
     pressure: pressure
       ? {
         at: pressure.at,
@@ -300,7 +436,10 @@ function runtimeRetentionRow(row: RuntimeMemoryReport["retention"]["sessions"][n
  * not answering" and never draws a process at zero bytes.
  */
 export function buildRuntimeSection(report: RuntimeMemoryReport | null): RuntimeSection {
-  const state = read(() => getRuntimeStatus().state, "unknown");
+  // The connection state is a label, not a measurement: a read that throws is "unknown", which the
+  // section already renders as "the runtime is not answering".
+  const stateRead = read(() => getRuntimeStatus().state);
+  const state = stateRead.ok ? stateRead.value : "unknown";
   const source = "runtime.memory · the runtime's own socket";
   if (!report) {
     return {
@@ -422,13 +561,72 @@ export interface ResourceSampleResult {
   runtimeReport: RuntimeMemoryReport | null;
 }
 
-const SYSTEM_UNAVAILABLE = {
-  total: unavailable("os.totalmem()", "bytes", "unavailable"),
-  used: unavailable("os.totalmem()", "bytes", "unavailable"),
-  free: unavailable("os.totalmem()", "bytes", "unavailable"),
-  percentUsed: unavailable("os.totalmem()", "percent", "unavailable"),
-  source: "unavailable",
-} satisfies SystemMemory;
+const SYSTEM_UNAVAILABLE_SOURCE = "os.totalmem()";
+
+/** The machine section for a read that failed: every figure null, with the read's own reason. */
+function unavailableSystem(error: unknown): SystemMemory {
+  const note = failureReason(error);
+  const missing = (unit: Metric["unit"]): Metric => ({ value: null, state: "unavailable", unit, source: SYSTEM_UNAVAILABLE_SOURCE, note });
+  return {
+    total: missing("bytes"),
+    used: missing("bytes"),
+    free: missing("bytes"),
+    percentUsed: missing("percent"),
+    source: `${SYSTEM_UNAVAILABLE_SOURCE} · ${note}`,
+  };
+}
+
+/** One machine read, reported as a result: a platform with no source is a value, a throw is a failure. */
+async function systemReadingResult(): Promise<ReadResult<SystemMemoryReading>> {
+  try {
+    return { ok: true, value: await readSystemMemory() };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+export interface HistoryPointInput {
+  at: number;
+  /** The web process's meter; null when it threw, in which case the web series is a gap. */
+  report: DebugMemoryReport | null;
+  runtimeReport: RuntimeMemoryReport | null;
+  /** The machine reading, null where the read failed. */
+  system: SystemMemoryReading | null;
+  connections: ConnectionsSection;
+}
+
+/**
+ * The history point for one sample, built from the readings the snapshot already has — so the store
+ * never asks a source twice, and nothing here invents a number for a source that did not answer.
+ *
+ * The shape is the chart's: `null` is a gap, `0` is a measurement. A meter that threw leaves the
+ * web series null (the beat is still recorded, because the runtime and machine series are real), and
+ * a derived SSE figure whose registries threw is null, not the sum of the registries that answered.
+ */
+export function buildHistoryPoint(input: HistoryPointInput): ResourceHistoryPoint {
+  const { at, report, runtimeReport, system, connections } = input;
+  return {
+    at,
+    web: report
+      ? { rss: report.rss, heapUsed: report.heapUsed, heapTotal: report.heapTotal, external: report.external }
+      : null,
+    runtime: runtimeReport
+      ? { rss: runtimeReport.process.rss, heapUsed: runtimeReport.process.heapUsed }
+      : null,
+    system: system
+      ? {
+        used: system.usedBytes,
+        free: system.availableBytes,
+        total: system.totalBytes,
+        // The percentage is thresholds' arithmetic, so it is read from the metric the same reading
+        // produced rather than computed a second time here.
+        percentUsed: toSystemMemoryMetric(system).percentUsed.value,
+      }
+      : null,
+    sseQueuedBytes: connections.sseQueuedBytes.value,
+    sseConnections: connections.sseConnections.value,
+  };
+}
 
 /**
  * Build one snapshot. The only async part is the runtime (its report comes over its own socket);
@@ -442,11 +640,15 @@ export async function sampleResources(
   now: number = Date.now(),
   options: ResourceSampleOptions = {},
 ): Promise<ResourceSampleResult> {
-  const report = read(() => getServerMemoryReport(5_000, now), null);
-  const systemReading = options.system === undefined
-    ? await readSystemMemory().catch(() => null)
-    : options.system;
-  const system = systemReading ? toSystemMemoryMetric(systemReading) : SYSTEM_UNAVAILABLE;
+  const meter = read(() => getServerMemoryReport(5_000, now));
+  const report = meter.ok ? meter.value : null;
+  const systemResult: ReadResult<SystemMemoryReading> = options.system === undefined
+    ? await systemReadingResult()
+    : options.system === null
+      ? { ok: false, error: new Error("the machine read on this cadence failed") }
+      : { ok: true, value: options.system };
+  const systemReading = systemResult.ok ? systemResult.value : null;
+  const system = systemResult.ok ? toSystemMemoryMetric(systemResult.value) : unavailableSystem(systemResult.error);
   const connections = connectionsSection(now);
   const runtimeReport = await requestRuntimeMemoryReport({
     limit: options.retentionLimit ?? 12,
@@ -466,8 +668,10 @@ export async function sampleResources(
     sse: {
       highWaterMarkBytes: connections.sseHighWaterMarkBytes.value ?? SSE_HIGH_WATER_MARK_BYTES,
       backlogLimitBytes: connections.sseBacklogLimitBytes.value ?? resolveSseBacklogLimitBytes(),
-      nearThreshold: connections.streamsNearThreshold.value ?? 0,
-      overBacklogLimit: connections.streamsOverBacklogLimit.value ?? 0,
+      // A registry that threw is not "0 streams near the threshold": null means unknown, and the
+      // classifier raises no band for a figure it cannot name.
+      nearThreshold: connections.streamsNearThreshold.value,
+      overBacklogLimit: connections.streamsOverBacklogLimit.value,
     },
     runtime: runtimeReport
       ? {
@@ -496,34 +700,14 @@ export async function sampleResources(
     web,
     runtime,
     connections,
-    caches: cachesSection(report?.buckets ?? [], report?.pressure ?? null),
+    caches: cachesSection(report?.buckets ?? [], report?.pressure ?? null, { meterCollected: meter.ok }),
     pressure,
     // The editor models are a *browser* registry (Monaco lives in the page), so the page reads them
     // itself. The server has no model to count, and shipping a zero from here would be a fake.
     client: { editors: true },
   };
 
-  const point: ResourceHistoryPoint = {
-    at: now,
-    web: report
-      ? { rss: report.rss, heapUsed: report.heapUsed, heapTotal: report.heapTotal, external: report.external }
-      // A sample with no meter records the point (the chart needs the beat) with the web series
-      // absent, which the client draws as a gap. `null` in the runtime field is exactly that.
-      : { rss: -1, heapUsed: -1, heapTotal: -1, external: -1 },
-    runtime: runtimeReport
-      ? { rss: runtimeReport.process.rss, heapUsed: runtimeReport.process.heapUsed }
-      : null,
-    system: systemReading
-      ? {
-        used: systemReading.usedBytes,
-        free: systemReading.availableBytes,
-        total: systemReading.totalBytes,
-        percentUsed: system.percentUsed.value,
-      }
-      : null,
-    sseQueuedBytes: connections.sseQueuedBytes.value ?? 0,
-    sseConnections: connections.sseConnections.value ?? 0,
-  };
+  const point: ResourceHistoryPoint = buildHistoryPoint({ at: now, report, runtimeReport, system: systemReading, connections });
 
   return { snapshot, point, runtimeReport };
 }

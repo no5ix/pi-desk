@@ -329,6 +329,7 @@ try {
       figures: document.querySelectorAll(".res-metric-value").length,
     };
     document.querySelector(".res-button--stop").click();
+    await new Promise((resolve) => setTimeout(resolve, 200));
     const resumed = { label: document.querySelector(".res-button--stop").textContent, beats: beats.length };
     window.__unmount();
     const atUnmount = beats.length;
@@ -343,6 +344,74 @@ try {
     polling.stopped);
   check("Resume starts the polling again", polling.resumed.beats > polling.atStop && /Stop/.test(polling.resumed.label ?? ""), polling.resumed);
   check("unmounting the page releases its polling", polling.afterUnmount === polling.atUnmount, polling);
+  // --- the chart's range: a window over the history, and never a new sample ---------------------
+  // The page's own judgement: the range select changes what the chart plots and nothing else. It
+  // reads a wider window, it never asks the server to sample the meters, it leaves the polling on the
+  // same 15 s beat, and while the reader has stopped the page it asks for nothing at all.
+  const rangePage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await rangePage.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+  await rangePage.waitForSelector(".res-chart-line", { timeout: 15_000 });
+  const range = await rangePage.evaluate(async () => {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const pick = async (label) => {
+      document.querySelector(".res-range-select").click();
+      await wait(250);
+      const option = [...document.querySelectorAll('[role="option"]')].find((entry) => label.test(entry.textContent ?? ""));
+      const stamp = Date.now();
+      option?.click();
+      await wait(1200);
+      return { option: Boolean(option), stamp };
+    };
+    const summary = () => {
+      const snapshots = window.__requests.filter((entry) => entry.path === "snapshot");
+      const histories = window.__requests.filter((entry) => entry.path === "history");
+      const stamps = snapshots.map((entry) => entry.at);
+      const memorySection = [...document.querySelectorAll(".res-section")].find((section) => section.querySelector(".res-chart"));
+      return {
+        snapshots: snapshots.length,
+        histories: histories.length,
+        historyUrls: histories.map((entry) => entry.url),
+        // The gap between two samples: a range switch must not add a beat, and must not move the beat.
+        cadence: stamps.slice(1).map((at, index) => at - stamps[index]),
+        samples: memorySection?.querySelector(".res-section-note")?.textContent ?? null,
+        foot: memorySection?.querySelector(".res-section-foot-window")?.textContent ?? null,
+        label: document.querySelector(".res-range-select")?.textContent ?? null,
+        lines: document.querySelectorAll(".res-chart-line").length,
+      };
+    };
+    const first = summary();
+    const six = await pick(/6 hour/i);
+    const atSix = summary();
+    document.querySelector(".res-button--stop").click();
+    await wait(150);
+    const stoppedFrom = window.__requests.length;
+    const fifteen = await pick(/15 min/i);
+    const stopped = summary();
+    return {
+      first,
+      six: { ...six, ...atSix, snapshotsAfter: atSix.snapshots },
+      snapshotsBefore: first.snapshots,
+      stopped: { ...fifteen, ...stopped, asked: window.__requests.length - stoppedFrom },
+    };
+  });
+  check("the range control offers six hours", range.six.option, range.six);
+  check("choosing six hours reads the six-hour window",
+    range.six.historyUrls.some((url) => url.includes("range=6h")), range.six.historyUrls.slice(-3));
+  check("a range change asks the server for no new sample",
+    range.six.snapshotsAfter === range.snapshotsBefore, { before: range.snapshotsBefore, after: range.six.snapshotsAfter });
+  check("the polling stays on its own beat across a range switch",
+    range.six.cadence.every((delta) => delta >= 14_000), range.six.cadence);
+  check("the wider window is answered at the response's bound, one point a minute",
+    /360 samples/.test(range.six.samples ?? "") && /~(1 min|5[0-9] s) apart/.test(range.six.samples ?? ""), range.six.samples);
+  check("the chart's footnote names the window it actually holds",
+    /History begins at/.test(range.first.foot ?? "") && /1 h/.test(range.first.foot ?? ""), range.first.foot);
+  check("the six-hour chart keeps every series it drew at one hour", range.six.lines >= range.first.lines, {
+    atSix: range.six.lines, atOneHour: range.first.lines,
+  });
+  check("while stopped, a range change asks the server for nothing", range.stopped.asked === 0, range.stopped);
+  check("while stopped, the range switch still redraws the chart",
+    /15 min/.test(range.stopped.label ?? "") && range.stopped.lines > 0, range.stopped);
+  await rangePage.close();
 
   if (failures.length > 0) {
     console.log(JSON.stringify({ desktop, small, dark }, null, 2));

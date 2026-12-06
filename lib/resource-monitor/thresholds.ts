@@ -61,10 +61,14 @@ export interface PressureInput {
   sse: {
     highWaterMarkBytes: number;
     backlogLimitBytes: number;
-    /** Streams whose queue is past the high-water mark. */
-    nearThreshold: number;
-    /** Streams past the backlog limit — the app is closing them. */
-    overBacklogLimit: number;
+    /**
+     * Streams whose queue is past the high-water mark. Null when the stream registries did not
+     * answer: an unknown count raises no band, because "the monitor cannot see the streams" is not
+     * news about pressure.
+     */
+    nearThreshold: number | null;
+    /** Streams past the backlog limit — the app is closing them. Null when the read failed. */
+    overBacklogLimit: number | null;
   };
   runtime: {
     /** Null when the runtime is not answering: no runtime band, and the card says unavailable. */
@@ -149,14 +153,14 @@ export function classifyPressure(input: PressureInput): PressureState {
   }
 
   // Streams: the app's own backpressure thresholds, read from the module that enforces them.
-  if (sse.overBacklogLimit > 0) {
+  if (sse.overBacklogLimit !== null && sse.overBacklogLimit > 0) {
     reasons.push({
       label: `${sse.overBacklogLimit} SSE ${sse.overBacklogLimit === 1 ? "stream is" : "streams are"} over the backlog limit (${bytes(sse.backlogLimitBytes)})`,
       level: "critical",
       metric: "sse.overBacklogLimit",
       detail: "Past this limit the app closes the stream: a client that cannot read is not allowed to keep the queue.",
     });
-  } else if (sse.nearThreshold > 0) {
+  } else if (sse.nearThreshold !== null && sse.nearThreshold > 0) {
     reasons.push({
       label: `${sse.nearThreshold} SSE ${sse.nearThreshold === 1 ? "stream is" : "streams are"} past the high-water mark (${bytes(sse.highWaterMarkBytes)})`,
       level: "elevated",

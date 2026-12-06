@@ -112,6 +112,7 @@ export function ResourceDashboard() {
     error,
     lastSuccessAt,
     historyPid,
+    historyMeta,
     serverPid,
     refresh,
     range,
@@ -126,6 +127,32 @@ export function ResourceDashboard() {
   }, [setRange]);
 
   const times = useMemo(() => history.map((point) => point.at), [history]);
+
+  /**
+   * What the window the reader chose actually contains. A range is a promise about the axis; the
+   * samples are the truth, and the two differ whenever the process restarted, the page had been
+   * closed, or the ring has not lived as long as the chart asks. The line says so in the section's
+   * own footnote, so a six-hour chart never implies six hours of history that was never sampled.
+   */
+  const coverage = useMemo(() => {
+    if (!historyMeta || history.length < 2) return null;
+    const oldest = times[0] ?? historyMeta.oldestAt;
+    const newest = times[times.length - 1] ?? historyMeta.oldestAt;
+    if (oldest === null || newest === null) return null;
+    const covered = Math.max(0, newest - oldest);
+    if (covered >= historyMeta.windowMs * 0.9) {
+      return t("resources.section.memory.coverage.full", {
+        window: formatDuration(historyMeta.windowMs),
+        resolution: formatDuration(historyMeta.resolutionMs),
+      });
+    }
+    return t("resources.section.memory.coverage.partial", {
+      from: formatTime(oldest),
+      covered: formatDuration(covered),
+      window: formatDuration(historyMeta.windowMs),
+      resolution: formatDuration(historyMeta.resolutionMs),
+    });
+  }, [history.length, historyMeta, t, times]);
 
   const webSeries = useMemo<ChartSeries[]>(() => (snapshot ? [
     { id: "web-rss", label: "Next.js RSS", points: history.map((point) => point.web?.rss ?? null), color: SERIES_COLORS.webRss },
@@ -329,7 +356,10 @@ export function ResourceDashboard() {
                 emptyLabel={t("resources.chart.empty.runtime")}
               />
             </div>
-            <p className="res-section-foot">{t("resources.section.memory.foot")}</p>
+            <p className="res-section-foot">
+              {t("resources.section.memory.foot")}
+              {coverage ? <span className="res-section-foot-window">{coverage}</span> : null}
+            </p>
           </Section>
 
           {/* C. Runtime and sessions */}
@@ -537,7 +567,9 @@ export function ResourceDashboard() {
 
           {/* F. Caches and memory management */}
           <Section icon={<ResourceGlyph name="layers" />} title={t("resources.section.caches")}
-            note={t("resources.section.caches.note", { count: formatCount(snapshot.caches.pruners.value) })}>
+            note={snapshot.caches.prunersUnknown
+              ? t("resources.section.caches.noteUnknown")
+              : t("resources.section.caches.note", { count: formatCount(snapshot.caches.pruners.value) })}>
             <Card>
               <div className="res-table">
                 <div className="res-table-head">

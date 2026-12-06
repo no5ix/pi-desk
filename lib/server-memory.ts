@@ -432,12 +432,15 @@ let samplerTimer: ReturnType<typeof setInterval> | null = null;
 export const MEMORY_SAMPLE_INTERVAL_MS = SAMPLER_INTERVAL_MS;
 
 /**
- * Samples kept, oldest first. 120 at 30 s is an hour of history, and ~100 bytes each —
- * the history is a ring, so it cannot grow with uptime, which is the failure mode every
- * "keep some history for the chart" feature has. A restart empties it: the history is
- * in-memory on purpose (see the Resource dashboard's note on `generation`).
+ * Samples kept, oldest first. 720 at 30 s is **six hours** of history, which is the widest window
+ * the Resource dashboard's charts offer, and ~100 bytes each — 72 KB, fixed. The history is a ring,
+ * so it cannot grow with uptime, which is the failure mode every "keep some history for the chart"
+ * feature has. Widening it is what makes a 6-hour web series real rather than a one-hour curve
+ * stretched over an axis labelled six hours; no second sampler is involved, because the beat is
+ * unchanged. A restart empties it: the history is in-memory on purpose (see the Resource dashboard's
+ * note on `generation`).
  */
-export const MEMORY_HISTORY_LIMIT = 120;
+export const MEMORY_HISTORY_LIMIT = 720;
 const memoryHistory: MemorySample[] = [];
 
 function recordMemorySample(at: number, usage: NodeJS.MemoryUsage): void {

@@ -17,14 +17,27 @@ export const RESOURCE_SAMPLE_INTERVAL_MS = 15_000;
 export const RESOURCE_REFRESH_INTERVAL_MS = 15_000;
 
 /**
- * The history's two bounds. A ring bounded by **count and span** both, because each bound alone
- * fails: a count bound at a cadence that can speed up is unbounded in time, and a span bound with
- * no count is unbounded in size. 240 samples at 15 s is an hour of curve at ~40 bytes a point.
- * The client keeps its own copy of the same window so an app restart never leaves a chart drawing
- * a slope across the gap.
+ * The store's ring: 15 s samples kept for six hours. Bounded by **count and span** both, because
+ * each bound alone fails: a count bound at a cadence that can speed up is unbounded in time, and a
+ * span bound with no count is unbounded in size.
+ *
+ * 1,440 points of a dozen numbers is ~220 KB in the web process, fixed — it cannot grow with
+ * uptime, and a point is appended only when a sample is taken. Six hours is the widest range the
+ * page offers, so the ring reaches exactly as far as a chart can ask. It is not persisted: an app
+ * restart empties it and the chart draws the gap, because a history that survives a restart is a
+ * history that needs a store, a format, and a story about the bytes on the other side of it.
  */
-export const RESOURCE_HISTORY_MAX_SAMPLES = 240;
-export const RESOURCE_HISTORY_MAX_SPAN_MS = 60 * 60 * 1000;
+export const RESOURCE_HISTORY_MAX_SAMPLES = 1_440;
+export const RESOURCE_HISTORY_MAX_SPAN_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * The most points **one response** carries, and so the most the page keeps: 360, which is one a
+ * minute over the widest range. The ring is 15 s resolution; a window wider than that is served by
+ * uniform bucketed downsampling (the newest sample of each bucket wins, and a bucket with no sample
+ * is absent, which the chart draws as a gap). That is what keeps a 6-hour chart 360 points and a
+ * few dozen KB of JSON instead of 1,440 points re-sent to every open tab every 15 s.
+ */
+export const RESOURCE_HISTORY_MAX_POINTS = 360;
 
 /** A chart's selectable ranges, in ms. The default is the first entry. */
 export const RESOURCE_RANGES = [
@@ -128,7 +141,8 @@ export interface ConnectionsSection {
   /** Frames no client read in time, across every agent event stream. */
   droppedEvents: Metric;
   fileWatchers: Metric;
-  terminals: Metric & { listeners?: number; detached?: number; exited?: number };
+  /** The extras are the same read as `terminals.count`; null when that read threw. */
+  terminals: Metric & { listeners?: number | null; detached?: number | null; exited?: number | null };
 }
 
 /** The editor's models and the file watchers, as the page that owns them reports them. */
@@ -156,6 +170,8 @@ export interface CachesSection {
   totalBytes: Metric;
   /** Registered pruners — the stores the valve is allowed to release. */
   pruners: Metric;
+  /** True when the pruner registry threw, so no row's `prunable` is known (the card says so). */
+  prunersUnknown?: boolean;
   pressure: {
     /** When the valve last ran, null when it never has. */
     at: number | null;
@@ -279,15 +295,23 @@ export interface RuntimeRetentionRow {
   eligibleForIdleEviction: boolean;
 }
 
-/** One point in the dashboard's history. A source that did not answer is null, never zero. */
+/**
+ * One point in the dashboard's history.
+ *
+ * A source that did not answer is `null`, never zero and never a negative sentinel: `null` is the
+ * gap the chart breaks at, `0` is a measurement that says "nothing", and `-1` is a magic number
+ * every reader has to memorise. A field is nullable where its source can be missing while the
+ * sample itself is real (the web meter threw, the runtime was silent, the platform reports no
+ * machine memory); a whole series object is null where that process was not read at all.
+ */
 export interface ResourceHistoryPoint {
   at: number;
   /** The web (Next.js) process; null for a sample where the memory meter did not answer. */
   web: {
-    rss: number;
-    heapUsed: number;
-    heapTotal: number;
-    external: number;
+    rss: number | null;
+    heapUsed: number | null;
+    heapTotal: number | null;
+    external: number | null;
   } | null;
   /** The Pi runtime process, null for the samples where it was not answering. */
   runtime: {
@@ -301,10 +325,10 @@ export interface ResourceHistoryPoint {
     total: number;
     percentUsed: number | null;
   } | null;
-  /** Bytes queued in SSE streams at the sample. */
-  sseQueuedBytes: number;
-  /** Live SSE connections at the sample. */
-  sseConnections: number;
+  /** Bytes queued in SSE streams at the sample; null when a stream registry did not answer. */
+  sseQueuedBytes: number | null;
+  /** Live SSE connections at the sample; null when one of their registries did not answer. */
+  sseConnections: number | null;
 }
 
 /** The pressure a snapshot carries, classified in one place (see thresholds.ts). */
@@ -356,14 +380,23 @@ export interface ResourceSnapshotResponse {
 /** What `GET /api/resources/history` answers. */
 export interface ResourceHistoryResponse {
   at: number;
+  /** The cadence the store samples at. Wider than `resolutionMs` only when nothing was sampled. */
   intervalMs: number;
+  /** The bound on this response's point count (`RESOURCE_HISTORY_MAX_POINTS`). */
   maxSamples: number;
+  /** The store's span bound — how far the ring reaches at all. */
   maxSpanMs: number;
   pid: number;
   startedAt: number;
   points: ResourceHistoryPoint[];
   /** The range the request asked for, echoed for the chart's own label. */
   range?: ResourceRangeId;
-  /** Samples the store dropped for its span bound, so the page can say "history began at". */
+  /** The window the request asked for, in ms. */
+  windowMs: number;
+  /** The per-point step of the returned points: the cadence, widened by downsampling. */
+  resolutionMs: number;
+  /** The oldest sample this response carries (null when it carries none) — where the history begins. */
+  oldestAt: number | null;
+  /** Samples the store dropped for its bounds, so the page can say "history began at". */
   truncatedBefore: number | null;
 }

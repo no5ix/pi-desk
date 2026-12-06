@@ -135,12 +135,17 @@ test("the thresholds live in the monitoring layer, and the cards only render the
   assert.match(dashboard, /reason\.detail/);
 });
 
-test("the page releases its polling, its listeners and its request when it closes", () => {
+test("the page releases its polling, its listeners and its requests when it closes", () => {
   // One timer, created with the page, cleared when the page leaves.
   assert.match(hook, /const timer = setInterval\(/);
-  assert.match(hook, /return \(\) => \{\s*mountedRef\.current = false;\s*clearInterval\(timer\);\s*document\.removeEventListener\("visibilitychange", onVisible\);\s*inFlightRef\.current\?\.abort\(\);\s*inFlightRef\.current = null;\s*\};/);
-  // A beat never stacks: on HTTP/1.1 the dashboard must not starve the session it is watching.
+  assert.match(hook, /return \(\) => \{\s*mountedRef\.current = false;\s*clearInterval\(timer\);\s*document\.removeEventListener\("visibilitychange", onVisible\);/);
+  // Both request slots are called off: the snapshot's and the history window's. A page that closed
+  // with a request still open answers a beat later into a tree that is not there.
+  assert.match(hook, /for \(const controller of \[inFlightRef\.current, historyInFlightRef\.current\]\) \{\s*controller\?\.abort\(\);\s*\}/);
+  assert.match(hook, /inFlightRef\.current = null;\s*historyInFlightRef\.current = null;/);
+  // Neither request stacks: on HTTP/1.1 the dashboard must not starve the session it is watching.
   assert.match(hook, /if \(inFlightRef\.current\) return;/);
+  assert.match(hook, /if \(historyInFlightRef\.current\) return;/);
   // A hidden tab asks for nothing; a tab made visible samples at once.
   assert.match(hook, /document\.visibilityState === "hidden"\) return;/);
   // The editor metrics are read once per beat, in the page that owns Monaco's registry.
@@ -150,6 +155,62 @@ test("the page releases its polling, its listeners and its request when it close
   // No chart instance exists to leak: the chart is markup, and no observer is registered.
   assert.doesNotMatch(chart, /new ResizeObserver|document\.createElement\("canvas"\)|createElement\("canvas"\)/);
   assert.doesNotMatch(dashboard, /new ResizeObserver|setInterval\(/, "the page opens no second poller and no observer of its own");
+});
+
+test("changing the chart range is a window over the history, never a resource sample", () => {
+  // The two responsibilities are separate functions: the beat reads the meters, the history read
+  // reads a window. The beat never sees the range, so a range change cannot recreate it.
+  const beatBody = hook.match(/const beat = useCallback\(async \(options: \{ force\?: boolean \} = \{\}\) => \{[\s\S]*?\}, \[[^\]]*\]\);/)?.[0] ?? "";
+  assert.ok(beatBody.length > 0, "the beat is a callback of its own");
+  assert.ok(beatBody.includes('/api/resources'), "the beat fetches the snapshot");
+  assert.doesNotMatch(beatBody, /history\?range|currentRange|rangeRef/, "the beat knows nothing about the chart's range");
+  // The window read is the only place a range reaches the network, and it reads the range from a
+  // ref — a dependency on the render's value is what used to rebuild the polling effect on a switch.
+  assert.match(hook, /const loadHistory = useCallback\(async \(\) => \{[\s\S]*?\/api\/resources\/history\?range=\$\{rangeRef\.current\}/);
+  assert.doesNotMatch(hook, /range=\$\{currentRange\}/);
+  // The polling effect depends on the two stable callbacks and on no range: switching a range leaves
+  // the interval, its cadence, and the in-flight beat exactly where they were.
+  assert.match(hook, /\}, \[beat, loadHistory\]\);/);
+  assert.doesNotMatch(hook, /useEffect\(\(\) => \{[\s\S]*?setInterval\([\s\S]*?\}, \[[^\]]*range[^\]]*\]\);/);
+  // The range switch asks for a window, abandons the answer for the range the reader left, and never
+  // calls the beat. A stopped page asks for nothing: it redraws from the samples it holds.
+  const rangeBody = hook.match(/const setRange = useCallback\(\(next: ResourceRangeId\) => \{[\s\S]*?\}, \[[^\]]*\]\);/)?.[0] ?? "";
+  assert.ok(rangeBody.length > 0, "setRange is a callback of its own");
+  assert.match(rangeBody, /rangeRef\.current = next;/);
+  assert.match(rangeBody, /pending\?\.abort\(\);/);
+  assert.match(rangeBody, /if \(!pausedRef\.current\) void loadHistory\(\);/);
+  assert.doesNotMatch(rangeBody, /\bbeat\(/, "a range change never samples the meters");
+  // The newest ask wins: a response for the range the reader left cannot paint over the new one.
+  assert.match(hook, /const ask = \+\+historyAskRef\.current;/);
+  assert.match(hook, /if \(ask !== historyAskRef\.current\) return;/);
+  // The page keeps the server's bound on one response, not the server's ring.
+  assert.match(hook, /merged\.length > RESOURCE_HISTORY_MAX_POINTS/);
+  // The window the chart was answered with is on screen, so a range that reaches back further than
+  // the data says so: a six-hour axis never implies six hours that were never sampled.
+  assert.match(dashboard, /className="res-section-foot-window"/);
+  assert.match(dashboard, /historyMeta\.windowMs/);
+  for (const key of ["resources.section.memory.coverage.full", "resources.section.memory.coverage.partial", "resources.section.caches.noteUnknown"]) {
+    assert.equal(i18n.split(`"${key}":`).length - 1, 3, `${key} is in en, zh-CN and zh-TW`);
+  }
+});
+
+test("the monitoring layer never writes a negative sentinel for a metric it could not read", () => {
+  const sampleSource = read("lib/resource-monitor/sample.ts");
+  const storeSource = read("lib/resource-monitor/store.ts");
+  const historyRoute = read("app/api/resources/history/route.ts");
+  assert.doesNotMatch(sampleSource, /:\s*-\d/, "no `-1` stands in for a missing web counter");
+  assert.doesNotMatch(storeSource, /sseQueuedBytes: 0|sseConnections: 0/, "a web-only sample carries nulls, not zeros, for the series it did not sample");
+  assert.match(storeSource, /sseQueuedBytes: null,/);
+  // The response is bounded by the points a chart can draw, not by the ring's depth: a wide window is
+  // downsampled, so switching to six hours never ships the whole ring to every open tab.
+  assert.match(historyRoute, /RESOURCE_HISTORY_MAX_POINTS/);
+  assert.match(storeSource, /export function downsampleResourceHistory\(/);
+  assert.match(storeSource, /runtimeSamples: 0/, "the snapshot never carries the runtime's own ring: the store keeps the chart's history");
+  // The chart's gap rule reads the null contract: a value that is not a number breaks the line.
+  assert.match(chart, /if \(value === null \|\| value === undefined \|\| !Number\.isFinite\(value\) \|\| value < 0\)/);
+  assert.match(dashboard, /point\.web\?\.rss \?\? null/);
+  assert.match(dashboard, /point\.runtime\?\.rss \?\? null/);
+  assert.match(dashboard, /point\.system\?\.used \?\? null/);
 });
 
 test("the dashboard reads its numbers from the monitoring layer, not from a copy of them", () => {
@@ -180,7 +241,7 @@ test("the header's Stop switch stops the polling and keeps the page open", () =>
   // is untouched by it.
   assert.match(hook, /if \(pausedRef\.current\) return;/);
   assert.match(hook, /document\.visibilityState === "visible" && !pausedRef\.current\)/);
-  assert.match(hook, /if \(next\) \{[\s\S]*?inFlightRef\.current\?\.abort\(\);\s*inFlightRef\.current = null;\s*\} else \{\s*void beat\(\);/);
+  assert.match(hook, /if \(next\) \{[\s\S]*?controller\?\.abort\(\);[\s\S]*?inFlightRef\.current = null;\s*historyInFlightRef\.current = null;\s*\} else \{\s*void beat\(\);/);
   // Stopped, the page still samples when the reader puts a hand on it.
   assert.match(hook, /refresh: \(\) => void beat\(\{ force: true \}\)/);
   // Every locale carries the words of both states.

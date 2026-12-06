@@ -16,8 +16,15 @@ nothing, and interrupts no agent work.
 Chromium over the app's real stylesheets, on a fixed snapshot: the unavailable marks, the two RSS
 figures kept apart, a chart that breaks on a hole, the band, the phone width, both themes, the
 header's Stop switch (it silences the polling and keeps the page and its figures, and Resume samples
-at once), the unmount that releases the polling, and the reserved scrollbar gutter that keeps the
-header's rows from stepping sideways when the page grows).
+at once), the range select measured as a **window, not a sample** (choosing 6 hours issues one
+`history?range=6h` and no new snapshot request, the 15 s cadence is unchanged, the 360-point bound
+shows up in the section's own note, and a stopped page asks for nothing on a range change), the
+unmount that releases the polling and aborts both request slots, and the reserved scrollbar gutter
+that keeps the header's rows from stepping sideways when the page grows). The monitoring suite is
+the honesty suite: a registry that reads zero is a measured zero, a registry that **throws** is
+`unavailable` with the source's own message, a sum with a missing addend is unknown, a history point
+carries `null` and never a negative sentinel, and every advertised range is a window the rings can
+answer.
 
 ## It is the Artifacts page's shape, not a new navigation
 
@@ -60,6 +67,25 @@ the only shape an uncollected metric has, and `formatMetric` turns it into `—`
 only for a metric that is genuinely zero.** Two shapes the browser check caught and the unit tests
 now pin:
 
+- **A source that throws is a failed read, not a zero.** Every source in `sample.ts` is read through
+  `read()`, which returns `ReadResult<T>` (`{ ok, value }` / `{ ok, error }`), and the metric built
+  from it is `unavailable` carrying `the source threw: <message>` and the source's own file. The
+  shape this replaced — `read(source, 0)` — made a registry that exploded print "0 watchers", "0
+  streams", "0 bytes queued": the misleading nil in a measurement's clothing. A **derived** figure is
+  stricter than its parts: `sumMetric` and `unavailableFrom` refuse to add a missing addend, so the
+  total SSE connection count and the queued-bytes total go unknown when one registry feeding them
+  fails, while the sections those registries do not feed stay measured (one broken meter never greys
+  out the page). `cachesSection` marks no row prunable and sets `prunersUnknown` when the pruner
+  registry throws, and the caches card says the pruner list is unknown. `lib/resource-monitor/
+  thresholds.ts` takes `nearThreshold`/`overBacklogLimit` as `number | null`: an unknown count raises
+  no band, because "the monitor cannot see the streams" is not news about pressure.
+- **A history point is nulls, never sentinels.** `web` / `runtime` / `system` are null (whole series
+  absent) and `sseQueuedBytes` / `sseConnections` are null when their read failed; a real zero stays
+  `0`. `ResourceChart` breaks the path on a non-number, so the reader sees the hole.
+- the state chip is a translated word (`resources.state.*`), never the protocol enum painted into
+  the UI, and the unavailable figure is one exported `UNAVAILABLE_MARK`, so the cards, the rows and
+  the chart cannot disagree about what "not measured" looks like;
+
 - the state chip is a translated word (`resources.state.*`), never the protocol enum painted into
   the UI, and the unavailable figure is one exported `UNAVAILABLE_MARK`, so the cards, the rows and
   the chart cannot disagree about what "not measured" looks like;
@@ -75,8 +101,14 @@ Uncollected today, and the smallest change that would expose each:
   widget. `lib/editor/diff-editor-registry.ts` counts the **live diff widgets** (a triple of counters,
   never a reference: a registry that holds a widget keeps it and its two models alive), and each
   widget is documented as owning a base and a modified model.
-- **System used/free on macOS** — no Node binding, and spawning `vm_stat` from a dashboard poll is
-  the expensive instrumentation this page must not add.
+- **System used/free on macOS** — investigated and declined, and `lib/resource-monitor/system-memory.ts`
+  keeps the reasoning. Node's only system-memory call is `os.freemem()`, and it is the **free-page
+  count**: measured on a 128 GB Apple Silicon machine under load it answered **450 MB**, so
+  `total − freemem` prints 99-100 % used and the 92 % band fires on every Mac, forever. A metric that
+  manufactures an alarm is worse than the em-dash, so it is not imported (pinned by a test that greps
+  the import list). `vm_stat`/`sysctl`/`memory_pressure` need a child process per read and print
+  localised labels; an N-API binding (`host_statistics64`) is the right mechanism and means a compiled
+  add-on per platform, for three numbers on a card. So macOS stays total-only with the reason printed.
 
 ## Pressure is classified in one file
 
@@ -98,11 +130,30 @@ The page has no controls that act on the process: no release, no restart, no ses
   snapshot fresher than 15 s from its cache and joins an in-flight sample, so five tabs on the page
   cost one read of the meters, and the runtime's report crosses the process boundary at most once per
   interval. `?fresh=1` forces a sample.
-- **The history is bounded by count and span both** (`RESOURCE_HISTORY_MAX_SAMPLES` = 240,
-  `RESOURCE_HISTORY_MAX_SPAN_MS` = 1 h; the client keeps the same window). ~40 bytes a point, so a
-  page left open for a week costs the same as a page opened for a minute. It is in-memory by
-  design: a restart empties it, `server.startedAt`/`pid` are in every response, and the chart **draws
-  the gap** (`historyPid !== server.pid`) instead of joining two processes with a slope.
+- **The history is bounded by count and span both** (`RESOURCE_HISTORY_MAX_SAMPLES` = 1,440 at the
+  15 s cadence, `RESOURCE_HISTORY_MAX_SPAN_MS` = 6 h — the widest range the page offers, so an
+  advertised range is a supported range). That is ~220 KB in the web process, fixed, and the web
+  series' own sampler ring reaches the same six hours (`MEMORY_HISTORY_LIMIT` = 720 at 30 s, ~72 KB);
+  no sampler runs faster for it.
+- **A response is bounded separately from the ring** (`RESOURCE_HISTORY_MAX_POINTS` = 360, one point a
+  minute over the widest window). A window wider than the cadence is answered by
+  `downsample()` in the store: equal-width buckets, the newest sample of each wins, a bucket with no
+  sample is **absent** (downsampling never fills a hole), and the newest point always survives. The
+  page keeps the same 360-point bound, so switching to six hours costs the chart its drawing, never a
+  copy of the ring — and the runtime's own 48-hour ring is never shipped in a snapshot
+  (`runtimeSamples: 0`: the page charts the store's history, and the card prints only the ring's size).
+- **A range is a window, never a sample.** `hooks/useResourceMonitor.ts` splits the two duties: `beat`
+  fetches the snapshot and reads no range, `loadHistory` fetches the window through a `rangeRef`, and
+  the polling effect depends on the two stable callbacks and on no range — so switching a range
+  recreates no timer, aborts no beat, and makes the server sample nothing. The newest ask wins
+  (`historyAskRef` + the abort of the replaced range), each kind of request has its own one-at-a-time
+  slot, and the teardown aborts both. While the reader has stopped the page, a range change asks for
+  nothing: it redraws from the samples the page holds. The section's footnote prints what the window
+  actually contains (`windowMs` / `resolutionMs` / `oldestAt`), so a six-hour axis never implies six
+  hours that were never sampled.
+- The history is in-memory by design: a restart empties it, `server.startedAt`/`pid` are in every
+  response, and the chart **draws the gap** (`historyPid !== server.pid`) instead of joining two
+  processes with a slope.
 - **The charts are markup.** The app ships no chart library, so `ResourceChart` is an SVG polyline
   with its labels in HTML over the plot: no instance to dispose, no `ResizeObserver`, no canvas
   buffer. A series with a hole ends the path there.
@@ -135,7 +186,9 @@ The page has no controls that act on the process: no release, no restart, no ses
 
 - `Overview` — four cards, four scopes, never summed.
 - `Memory over time` — the web process's RSS / heap used / external, and the runtime's RSS against
-  the machine's used bytes (where the platform reports them), as separate series.
+  the machine's used bytes (where the platform reports them), as separate series. Under the charts a
+  footnote states the range's own coverage — how far back the samples go and what step they are at —
+  so a window the store cannot fill says so instead of drawing a full axis over an empty ring.
 - `Runtime and sessions` — the runtime's counters, its idle valve, its retention reasons and rows.
   Memory above them is labelled process-level.
 - `Connections and buffers` — live SSE, buffered bytes, streams past the high-water mark, streams

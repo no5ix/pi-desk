@@ -22,6 +22,7 @@ import { I18nProvider } from "@/hooks/useI18n";
 import { ResourceDashboard } from "@/components/resources/ResourceDashboard";
 
 const beats = (window.__beats = []);
+const requests = (window.__requests = []);
 const params = new URLSearchParams(window.location.search);
 if (params.get("theme") === "dark") document.documentElement.classList.add("dark");
 
@@ -205,12 +206,15 @@ const snapshot = {
 const history = {
   at: NOW,
   intervalMs: 15_000,
-  maxSamples: 240,
-  maxSpanMs: 3600_000,
+  maxSamples: 360,
+  maxSpanMs: 6 * 3600_000,
   pid: 4242,
   startedAt: NOW - 3 * 3600_000,
   range: "1h",
   truncatedBefore: null,
+  windowMs: 3600_000,
+  resolutionMs: 15_000,
+  oldestAt: NOW - 40 * 15_000,
   points: Array.from({ length: 40 }, (_, i) => {
     const at = NOW - (40 - i) * 15_000;
     // A hole in the runtime series (it was not answering) and one in the web series (the meter
@@ -228,15 +232,59 @@ const history = {
   }),
 };
 
+/**
+ * The window a range asks for, answered the way the store answers it: a wider window is served by
+ * more points at a coarser step, and `windowMs`/`resolutionMs`/`oldestAt` say what was covered. The
+ * one-hour payload above (with its holes) is the fixture's default, because the gap checks are built
+ * on it; `6h` is the range the chart must be able to stretch to.
+ */
+function historyForRange(range) {
+  if (range !== "6h" && range !== "15m") return history;
+  const wide = range === "6h";
+  const windowMs = wide ? 6 * 3600_000 : 15 * 60 * 1000;
+  const resolutionMs = wide ? 60_000 : 15_000;
+  const count = wide ? 360 : 60;
+  return {
+    at: NOW,
+    intervalMs: 15_000,
+    maxSamples: 360,
+    maxSpanMs: 6 * 3600_000,
+    pid: 4242,
+    startedAt: NOW - 3 * 3600_000,
+    range,
+    truncatedBefore: wide ? NOW - 7 * 3600_000 : null,
+    windowMs,
+    resolutionMs,
+    oldestAt: NOW - count * resolutionMs,
+    points: Array.from({ length: count }, (_, i) => {
+      const at = NOW - (count - i) * resolutionMs;
+      return {
+        at,
+        web: { rss: 300 * MB + i * (wide ? 120 * 1024 : MB), heapUsed: 90 * MB + i * (wide ? 60 * 1024 : MB), heapTotal: 128 * MB, external: 40 * MB },
+        runtime: { rss: 500 * MB + i * (wide ? 200 * 1024 : MB), heapUsed: 170 * MB + i * (wide ? 90 * 1024 : MB) },
+        system: { used: null, free: null, total: 32 * GB, percentUsed: null },
+        sseQueuedBytes: 300 * 1024 + (i % 20) * 40 * 1024,
+        sseConnections: 6 + (i % 3),
+      };
+    }),
+  };
+}
+
 const native = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input?.url ?? String(input);
   if (url.includes("/api/resources/history")) {
+    // The window read is recorded apart from the sample: the dashboard is judged on the fact that a
+    // range change reads history and never asks the server to sample the meters again. `beats` counts
+    // the page's requests (what a tab that left would stop producing), `requests` splits the two.
     beats.push(Date.now());
-    return new Response(JSON.stringify(history), { status: 200, headers: { "content-type": "application/json" } });
+    requests.push({ path: "history", url, at: Date.now() });
+    const range = new URL(url, "http://localhost").searchParams.get("range");
+    return new Response(JSON.stringify(historyForRange(range)), { status: 200, headers: { "content-type": "application/json" } });
   }
   if (url.includes("/api/resources")) {
     beats.push(Date.now());
+    requests.push({ path: "snapshot", url, at: Date.now() });
     return new Response(JSON.stringify(snapshot), { status: 200, headers: { "content-type": "application/json" } });
   }
   // The i18n provider tells the server the locale; there is no server here.

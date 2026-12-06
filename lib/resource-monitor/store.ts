@@ -12,20 +12,24 @@
  *  2. **In-flight requests join the sample running.** No request starts a second read of the same
  *     sources.
  *  3. **The history is bounded by count and span both** (`RESOURCE_HISTORY_MAX_SAMPLES`,
- *     `RESOURCE_HISTORY_MAX_SPAN_MS`), and a point is appended only when a sample is taken. It
- *     costs ~40 bytes a point and cannot grow with uptime. It is not persisted: an app restart
- *     empties it, and the chart draws the gap, because a history that survives a restart is a
- *     history that needs a store, a format, and a story about the bytes on the other side of it.
+ *     `RESOURCE_HISTORY_MAX_SPAN_MS`), and a point is appended only when a sample is taken. 15 s
+ *     samples kept for six hours is 1,440 points and ~220 KB, and it cannot grow with uptime. A
+ *     **response** is bounded separately (`RESOURCE_HISTORY_MAX_POINTS` = 360): a window wider than
+ *     the cadence is downsampled to one point a bucket, so a 6-hour chart costs the page a few dozen
+ *     KB and never the whole ring. The history is not persisted: an app restart empties it, and the
+ *     chart draws the gap, because a history that survives a restart is a history that needs a
+ *     store, a format, and a story about the bytes on the other side of it.
  *
  * Nothing here starts a timer. The web process's numbers come from `lib/server-memory.ts`'s sampler
  * (which the server already starts), the runtime's from the runtime's own sample ring, and this
  * store is read on demand. A dashboard that is never opened costs exactly nothing.
  */
 
-import { getMemoryHistory } from "../server-memory";
+import { getMemoryHistory, MEMORY_SAMPLE_INTERVAL_MS } from "../server-memory";
 import { sampleResources, type ResourceSampleResult } from "./sample.ts";
 import { readSystemMemory, type SystemMemoryReading } from "./system-memory.ts";
 import {
+  RESOURCE_HISTORY_MAX_POINTS,
   RESOURCE_HISTORY_MAX_SAMPLES,
   RESOURCE_HISTORY_MAX_SPAN_MS,
   RESOURCE_SAMPLE_INTERVAL_MS,
@@ -126,9 +130,11 @@ export async function getResourceSnapshot(options: { force?: boolean; now?: numb
   }
   const system = await systemReading(now);
   const run = sampleResources(now, {
-    // An hour of the runtime's own ring at its own beat, and a dozen rows for the section that
-    // names which sessions are holding the runtime's heap.
-    runtimeSamples: RESOURCE_HISTORY_MAX_SAMPLES,
+    // The retention rows name which sessions hold the runtime's heap. The runtime's **own** sample
+    // ring is not asked for: this store keeps the dashboard's history, and the page charts that, so
+    // shipping the runtime's 48-hour ring inside every snapshot would put a few hundred KB of
+    // duplicate history on the wire every 15 s for a card that only prints the ring's size.
+    runtimeSamples: 0,
     retentionLimit: 12,
     system,
   });
@@ -150,32 +156,85 @@ export function getCachedResourceSnapshot(): ResourceSnapshotResponse | null {
 }
 
 /**
- * The history, oldest first: the web process's ring (the server-memory sampler, up to an hour)
+ * Keep at most `limit` points, spread evenly over the window: equal-width buckets, and the newest
+ * sample of each bucket wins. A bucket with no sample stays absent — downsampling never fills a hole,
+ * so the chart still breaks where the data is missing — and the newest point of the window always
+ * survives, so a live chart never ends on a sample from an earlier bucket.
+ *
+ * Two rings are merged into one series, and they are not equals. The dashboard's own points carry the
+ * runtime, machine and SSE series; the web sampler's points carry the web counters and nothing else.
+ * If the newest sample in a bucket won outright, the 30 s sampler (twice the dashboard's cadence)
+ * would take most buckets of a six-hour window and blank the runtime series, so a bucket prefers the
+ * dashboard's point and takes the web figure from the sampler's point when the dashboard's was
+ * missing. One point per bucket, every series as full as the two rings together can make it.
+ *
+ * Exported as the rule's own door, the way `pushResourceHistoryPoint` is the ring's: the two rings are
+ * filled by two different processes' beats, so a test that wants a sample in one ring and not the
+ * other asks this rule directly instead of sampling the meters for six hours.
+ */
+export function downsampleResourceHistory(points: ResourceHistoryPoint[], limit: number, ownTimes: Set<number>): ResourceHistoryPoint[] {
+  if (points.length <= limit) return points;
+  const first = points[0].at;
+  const last = points[points.length - 1].at;
+  const step = Math.max(1, (last - first) / limit);
+  const own: (ResourceHistoryPoint | undefined)[] = new Array(limit).fill(undefined);
+  const webOnly: (ResourceHistoryPoint | undefined)[] = new Array(limit).fill(undefined);
+  for (const point of points) {
+    const index = Math.min(limit - 1, Math.floor((point.at - first) / step));
+    if (ownTimes.has(point.at)) own[index] = point;
+    else webOnly[index] = point;
+  }
+  const out: ResourceHistoryPoint[] = [];
+  for (let index = 0; index < limit; index += 1) {
+    const primary = own[index];
+    const secondary = webOnly[index];
+    if (primary && secondary) out.push({ ...secondary, ...primary, web: primary.web ?? secondary.web });
+    else if (primary) out.push(primary);
+    else if (secondary) out.push(secondary);
+  }
+  return out;
+}
+
+/**
+ * The history, oldest first: the web process's ring (the server-memory sampler, six hours at 30 s)
  * merged with the dashboard's own points, which are the only source for the runtime, SSE and
  * system series.
  *
  * The merge is by timestamp because the two rings tick on different beats: the web sampler runs at
  * `MEMORY_SAMPLE_INTERVAL_MS` (30 s) and the dashboard samples at 15 s. A chart point is the
- * dashboard's point; the web series is filled from the server ring at the nearest sample at or
- * before it, and a web-only stretch (the page closed, the sampler kept running) still draws.
+ * dashboard's point; the web series is filled from the server ring at the same instant, and a
+ * web-only stretch (the page closed, the sampler kept running) still draws.
+ *
+ * A **window** is what the caller asks for (`windowMs`, `limit`), and the response never carries
+ * more than `RESOURCE_HISTORY_MAX_POINTS`: a range wider than the cadence is served by bucketed
+ * downsampling, and the sampler's ring is read with the same bound so a 15-minute chart never copies
+ * 720 samples out of it. `windowMs`, `resolutionMs` and `oldestAt` are what the page prints as
+ * "history began at …", so a range that reaches back further than the data says so out loud.
  */
-export function getResourceHistory(options: { limit?: number; sinceAt?: number } = {}): ResourceHistoryResponse {
+export function getResourceHistory(options: { limit?: number; sinceAt?: number; windowMs?: number } = {}): ResourceHistoryResponse {
   const current = state();
   const now = Date.now();
-  const limit = Math.max(0, Math.min(options.limit ?? RESOURCE_HISTORY_MAX_SAMPLES, RESOURCE_HISTORY_MAX_SAMPLES));
-  const floor = options.sinceAt ?? now - RESOURCE_HISTORY_MAX_SPAN_MS;
+  const windowMs = Math.max(
+    RESOURCE_SAMPLE_INTERVAL_MS,
+    Math.min(options.windowMs ?? RESOURCE_HISTORY_MAX_SPAN_MS, RESOURCE_HISTORY_MAX_SPAN_MS),
+  );
+  const maxPoints = Math.max(2, Math.min(options.limit ?? RESOURCE_HISTORY_MAX_POINTS, RESOURCE_HISTORY_MAX_POINTS));
+  const floor = options.sinceAt ?? now - windowMs;
+  // The sampler's ring is read with the bound the window needs, not the ring's whole depth.
+  const webLimit = Math.min(RESOURCE_HISTORY_MAX_SAMPLES, Math.ceil(windowMs / MEMORY_SAMPLE_INTERVAL_MS) + 1);
   // Keyed by timestamp: the dashboard's own point for the same instant wins, because it carries
   // the runtime, SSE and system series the sampler's ring cannot know.
   const byTime = new Map<number, ResourceHistoryPoint>();
-  for (const point of getMemoryHistory(RESOURCE_HISTORY_MAX_SAMPLES)) {
+  for (const point of getMemoryHistory(webLimit)) {
     if (point.at < floor) continue;
     byTime.set(point.at, {
       at: point.at,
       web: { rss: point.rss, heapUsed: point.heapUsed, heapTotal: point.heapTotal, external: point.external },
+      // The sampler knows nothing about these series: null is "not sampled here", not "zero".
       runtime: null,
       system: null,
-      sseQueuedBytes: 0,
-      sseConnections: 0,
+      sseQueuedBytes: null,
+      sseConnections: null,
     });
   }
   for (const point of current.history) {
@@ -184,14 +243,24 @@ export function getResourceHistory(options: { limit?: number; sinceAt?: number }
     byTime.set(point.at, { ...point, web: point.web ?? existing?.web ?? null });
   }
   const merged = [...byTime.values()].sort((a, b) => a.at - b.at);
+  // The timestamps the dashboard sampled itself, so downsampling knows which points carry the
+  // runtime, machine and SSE series and which carry only the web counters.
+  const ownTimes = new Set<number>(current.history.map((point) => point.at));
+  const points = downsampleResourceHistory(merged, maxPoints, ownTimes);
+  const span = points.length > 1 ? points[points.length - 1].at - points[0].at : 0;
   return {
     at: now,
     intervalMs: RESOURCE_SAMPLE_INTERVAL_MS,
-    maxSamples: RESOURCE_HISTORY_MAX_SAMPLES,
+    maxSamples: RESOURCE_HISTORY_MAX_POINTS,
     maxSpanMs: RESOURCE_HISTORY_MAX_SPAN_MS,
     pid: process.pid,
     startedAt: now - Math.round(process.uptime() * 1000),
-    points: merged.slice(Math.max(0, merged.length - limit)),
+    points,
+    windowMs,
+    resolutionMs: points.length > 1
+      ? Math.max(RESOURCE_SAMPLE_INTERVAL_MS, Math.round(span / (points.length - 1)))
+      : RESOURCE_SAMPLE_INTERVAL_MS,
+    oldestAt: points[0]?.at ?? null,
     truncatedBefore: current.truncatedBefore,
   };
 }
@@ -209,11 +278,12 @@ export function resetResourceMonitor(): void {
 }
 
 /** The store's live bounds, for the page's footnote and the test. */
-export function getResourceMonitorLimits(): { intervalMs: number; maxSamples: number; maxSpanMs: number; points: number } {
+export function getResourceMonitorLimits(): { intervalMs: number; maxSamples: number; maxPoints: number; maxSpanMs: number; points: number } {
   const current = state();
   return {
     intervalMs: RESOURCE_SAMPLE_INTERVAL_MS,
     maxSamples: RESOURCE_HISTORY_MAX_SAMPLES,
+    maxPoints: RESOURCE_HISTORY_MAX_POINTS,
     maxSpanMs: RESOURCE_HISTORY_MAX_SPAN_MS,
     points: current.history.length,
   };
