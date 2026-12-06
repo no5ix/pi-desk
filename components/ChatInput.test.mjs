@@ -947,6 +947,8 @@ test("handleSend sends exactly once and routes builtin commands through the pend
     let builtinCalls = 0;
     const handler = script.runInNewContext({
       value, attachedImages, isStreaming: false, workspaceUnavailable,
+      // The dock card's blank Send gate: the component's value for an idle, docked card.
+      canSendBlankPrompt: !workspaceUnavailable,
       attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
       onAudioUnlock() {},
       runBuiltinCommand: async () => {
@@ -993,7 +995,7 @@ test("handleSend sends exactly once and routes builtin commands through the pend
 test("a missing workspace replaces the model error and disables Send", () => {
   const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   assert.match(source, /workspaceUnavailable\s*\?\s*<WorkspaceUnavailableBanner[\s\S]*?:\s*<ModelErrorBanner error=\{modelError\} \/>/);
-  assert.match(source, /const canSend = canQueueStreamingMessage && !workspaceUnavailable;/);
+  assert.match(source, /const canSend = \(canQueueStreamingMessage \|\| canSendBlankPrompt\) && !workspaceUnavailable;/);
   assert.match(source, /disabled=\{!showStop && \(!canSend/);
 });
 

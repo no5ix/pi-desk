@@ -959,6 +959,7 @@ export const zhTWLocale: LocalePlugin = {
     "chat.modelScopeWarning": "模型範圍警告",
     "chat.modelScopeWarnings": "模型範圍警告",
     "chat.send": "傳送",
+    "chat.sendContinue": "繼續對話",
     "chat.askSelection": "詢問選取的文字",
     "chat.quoteSelection": "引用",
     "chat.askInSideChat": "在側聊詢問",

@@ -1808,17 +1808,27 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
   }, [draftKey, clearInput, sessionMentionTargetsRef]);
 
+  // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
+  // the conversation's last reply back up, so the reader never hunts for a filler message to type.
+  // The row's "Edit from here" card rewrites one prompt, so a blank arrow there would overwrite a
+  // real prompt with "Continue"; the compact quote card asks a side chat one question. Neither
+  // gets the blank send, and a live turn never does: the empty card wears the run's Stop.
+  const canSendBlankPrompt = !compact && !inlinePlacement && !isStreaming && !workspaceUnavailable;
+
   const handleSend = useCallback(async () => {
+    const CONTINUE_PROMPT = "Continue";
     const msg = value.trim();
-    if (!msg && !attachedImages.length && !attachedFilesRef.current.length) return;
+    const blank = !msg && !attachedImages.length && !attachedFilesRef.current.length;
+    if (blank && !canSendBlankPrompt) return;
     onAudioUnlock?.();
-    const builtinAllowed = !isStreaming || offersBuiltinSlashCommandWhileStreaming(msg);
-    if (builtinAllowed && await runBuiltinCommand(msg)) return;
+    const prompt = blank ? CONTINUE_PROMPT : msg;
+    const builtinAllowed = !isStreaming || offersBuiltinSlashCommandWhileStreaming(prompt);
+    if (builtinAllowed && await runBuiltinCommand(prompt)) return;
     if (isStreaming) return;
     // A run cannot start in a cwd that is gone; keep the draft until it is back or another project is picked.
     if (workspaceUnavailable) return;
-    await submitResolvedMessage(msg, attachedImages, onSend);
-  }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onAudioUnlock, submitResolvedMessage]);
+    await submitResolvedMessage(prompt, attachedImages, onSend);
+  }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onAudioUnlock, submitResolvedMessage, canSendBlankPrompt, compact, inlinePlacement]);
 
   const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
     ? value.slice(1).toLowerCase()
@@ -1854,7 +1864,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     : t(slashQuery ? "chat.matches" : "chat.commands", { count: filteredSlashCommands.length });
   const hasInputText = Boolean(value.trim());
   const canQueueStreamingMessage = hasInputText || attachedImages.length > 0 || attachedFiles.length > 0;
-  const canSend = canQueueStreamingMessage && !workspaceUnavailable;
+  const canSend = (canQueueStreamingMessage || canSendBlankPrompt) && !workspaceUnavailable;
+  // The arrow is a "Continue" only when the card is empty and the conversation idle: that is
+  // the click whose tooltip must say what lands in the conversation, not a blank prompt.
+  const sendIsContinue = canSendBlankPrompt && !canQueueStreamingMessage;
   // Stop covers the family's live runs, not only this session's turn: a background
   // subagent leaves the main session idle, and an idle composer answered an empty card
   // with a send arrow while a run was going. With a draft in the card the arrow keeps
@@ -3502,8 +3515,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             data-action={showStop ? "stop" : isStreaming ? "queue" : "send"}
             onClick={showStop ? stopRuns : isStreaming ? () => void sendQueued(onFollowUp ? "followup" : "steer") : handleSend}
             disabled={!showStop && (!canSend || (isStreaming && !onFollowUp && !onSteer))}
-            title={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : t("chat.send")}
-            aria-label={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : t("chat.send")}
+            title={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
+            aria-label={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
             style={{ flexShrink: 0, alignSelf: "flex-end", ...(compact ? { display: "flex", alignItems: "center", gap: 6 } : null) }}
           >
             {showStop ? (
