@@ -14988,17 +14988,20 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    so scrolling never moves the controls or adds searchable text to the results.
    Match colors intentionally keep dark text on an opaque warm surface in both
    themes; active orange distinguishes keyboard navigation from passive matches.
-   All other surfaces, focus rings and typography use the shared theme tokens. */
+   All other surfaces, focus rings and typography use the shared theme tokens.
+   No border: the bar floats over the transcript on a shallow shadow, the same
+   card treatment as the composer (`--shadow-composer`), so its edge is the
+   shadow's falloff and never a hairline outline. */
 .conversation-find {
   z-index: 45;
   flex: 0 0 auto;
   width: min(520px, calc(100% - 24px));
   margin: 8px 12px 0 auto;
   padding: 6px 8px;
-  border: var(--hairline) solid var(--border);
+  border: 0;
   border-radius: var(--radius-lg);
   background: var(--bg-panel);
-  box-shadow: var(--shadow-control);
+  box-shadow: var(--shadow-composer);
   color: var(--text);
   font-size: var(--fs-small);
 }
