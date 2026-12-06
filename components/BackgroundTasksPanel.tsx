@@ -438,17 +438,18 @@ export function BackgroundTasksPanel({ sessionId, open, onClose, translate }: Ba
                   title={`${backgroundTaskTitle(view)} · ${shortenBackgroundTaskCommand(view.task.command)}`}
                 >
                   <span className={`bg-tasks-status is-${view.task.status}`}>{statusGlyph(view.task.status)}</span>
-                  <span className="bg-tasks-row-text">
-                    <span className="bg-tasks-row-title">{backgroundTaskTitle(view)}</span>
-                    <span className="bg-tasks-row-command">{shortenBackgroundTaskCommand(view.task.command)}</span>
-                  </span>
+                  <span className="bg-tasks-row-title">{backgroundTaskTitle(view)}</span>
+                  <span className="bg-tasks-row-command">{shortenBackgroundTaskCommand(view.task.command)}</span>
+                  {/* One line, and the status is its last word: the clock, the process and the
+                      state read left to right beside the title, so nothing stacks over the
+                      two-line text block and no label is cut to `11m…` / `exit…`. */}
                   <span className="bg-tasks-row-state">
-                    <span className="bg-tasks-row-status-label">{translate(STATUS_KEYS[view.task.status])}</span>
                     <span className="bg-tasks-row-clock">{rowClock(view, now)}</span>
                     <span className="bg-tasks-row-activity">
                       {typeof view.task.pid === "number" && `pid ${String(view.task.pid)} · `}
                       {backgroundTaskExitLabel(view) ?? rowActivity(view, translate)}
                     </span>
+                    <span className="bg-tasks-row-status-label">{translate(STATUS_KEYS[view.task.status])}</span>
                   </span>
                   {isBusy && <span className="bg-tasks-row-busy">{translate("backgroundTasks.stopping")}</span>}
                   {!isBusy && view.task.status === "running" && (

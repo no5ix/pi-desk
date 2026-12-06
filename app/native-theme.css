@@ -22821,12 +22821,17 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 .bg-tasks-row {
-  --bg-tasks-state-column: 92px;
   --bg-tasks-action-column: 56px;
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) var(--bg-tasks-state-column) var(--bg-tasks-action-column);
+  /* Two lines: the title and the command on the left, the state on one line at the right. The
+     state column is `auto` and the text column is `minmax(0, 1fr)`, so a long command is what
+     gets cut off — a fixed state column truncated the clock and the exit code instead. */
+  grid-template-columns: 18px minmax(0, 1fr) auto var(--bg-tasks-action-column);
+  grid-template-areas:
+    "icon title state action"
+    "icon command state action";
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   width: 100%;
   min-height: 46px;
   padding: 5px 6px;
@@ -22853,6 +22858,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 .bg-tasks-status {
+  grid-area: icon;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -22896,12 +22902,9 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   vertical-align: middle;
 }
 
-.bg-tasks-row-text {
-  display: block;
-  min-width: 0;
-}
-
 .bg-tasks-row-title {
+  grid-area: title;
+  min-width: 0;
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -22911,28 +22914,55 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 .bg-tasks-row-command {
+  grid-area: command;
+  min-width: 0;
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-top: 2px;
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
 }
 
+/* One line, reading right up to the status word: the clock, the process and the state. The
+   column spans both text lines and sits at their centre, so neither line is offset. */
 .bg-tasks-row-state {
+  grid-area: state;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
   text-align: right;
   font-size: var(--fs-micro);
   color: var(--text-dim);
 }
 
+/* The three facts read as one sentence, separated by the app's middot. */
+.bg-tasks-row-activity::before,
+.bg-tasks-row-status-label::before {
+  content: "·";
+  margin-right: 6px;
+  opacity: 0.5;
+}
+
 .bg-tasks-row-status-label {
+  flex: 0 0 auto;
   color: var(--text-muted);
   font-weight: var(--fw-medium);
+}
+
+.bg-tasks-row-clock {
+  flex: 0 0 auto;
+}
+
+/* The pid and the exit code are the first thing to give way; the clock and the status word stay. */
+.bg-tasks-row-activity {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .bg-tasks-row-clock,
@@ -22945,6 +22975,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 .bg-tasks-row-busy,
 .bg-tasks-row-actions {
+  grid-area: action;
   display: inline-flex;
   justify-content: flex-end;
   color: var(--text-dim);
