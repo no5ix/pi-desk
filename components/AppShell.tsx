@@ -73,6 +73,7 @@ import { useBackgroundTasksRunning } from "../hooks/useBackgroundTasksRunning";
 import { BackgroundTasksPanel } from "./BackgroundTasksPanel";
 import { TopbarBranchChip } from "./TopbarBranchChip";
 import { TopbarProjectChip } from "./TopbarProjectChip";
+import { ResourceGlyph } from "./resources/ResourceGlyph";
 import { TopbarContextChip } from "./TopbarContextChip";
 import { UpdateReminder } from "./UpdateReminder";
 import { useTheme } from "@/hooks/useTheme";
@@ -4391,6 +4392,8 @@ export function AppShell() {
     ? translate("scheduled.title")
     : artifactsOpen
       ? translate("artifacts.page.title")
+    : resourcesOpen
+      ? translate("resources.title")
     : selectedSession
       ? selectedSession.name || selectedSession.firstMessage || translate("appshell.untitledTask")
       : showChat
@@ -4814,6 +4817,11 @@ export function AppShell() {
                 text, never the bar's vertical centre, where it read as a control of the band. The
                 row exists so the dot has a line to share — the title's height, not the band's. */}
             <span className="app-topbar-title-line">
+              {/* The page's name leads with the page's own glyph, the gauge the dashboard's own
+                  header paints beside the same words. */}
+              {resourcesOpen && (
+                <ResourceGlyph name="gauge" size={14} className="app-topbar-title-glyph" />
+              )}
               {showChat && !pageOpen && selectedSession !== null && (
                 <TopbarSupervisorSwitch sessionId={selectedSession.id} />
               )}

@@ -4705,6 +4705,13 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   text-overflow: ellipsis;
 }
 
+/* A page's title glyph (the Resource dashboard's gauge) leads the title's text on its own row.
+   It is the row's fixed part: the name is the label that gives way, so the glyph never shrinks
+   and never takes a share of the free space. Its ink is the title's own, inherited. */
+.app-topbar-title-glyph {
+  flex: 0 0 auto;
+}
+
 
 .app-topbar-title > small {
   min-width: 0;

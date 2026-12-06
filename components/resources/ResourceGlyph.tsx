@@ -48,9 +48,18 @@ const GLYPHS = {
 
 export type ResourceGlyphName = keyof typeof GLYPHS;
 
-export function ResourceGlyph({ name, size = 14 }: { name: ResourceGlyphName; size?: number }) {
+export function ResourceGlyph({
+  name,
+  size = 14,
+  className,
+}: {
+  name: ResourceGlyphName;
+  size?: number;
+  className?: string;
+}) {
   return (
     <svg
+      className={className}
       width={size}
       height={size}
       viewBox="0 0 24 24"
