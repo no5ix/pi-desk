@@ -14918,6 +14918,9 @@ html.native-desktop :is(
    rather than packing a filled button into a 28px sidebar row. */
 .chat-confirm-dialog {
   width: 400px;
+  /* The card is the elevation, not a framed box: the popover shadow separates it from
+     the backdrop, so the trust dialog's 1px frame is decoration on top of a lift. */
+  border: 0;
   border-radius: var(--radius-xl);
   background: var(--surface-elevated);
   box-shadow: var(--shadow-popover);
@@ -14943,8 +14946,19 @@ html.native-desktop :is(
   border-top: 0;
 }
 .chat-confirm-dialog .project-trust-button {
+  border: 0;
   border-radius: var(--radius-sm);
   font-family: var(--font-ui);
+}
+/* Cancel is a plate on the card, told from the surface by depth alone; the danger
+   action below keeps its own tinted treatment. */
+.chat-confirm-dialog .project-trust-button:not(.is-primary) {
+  background: color-mix(in srgb, var(--text) 8%, var(--surface-elevated));
+  color: var(--text-muted);
+}
+.chat-confirm-dialog .project-trust-button:not(.is-primary):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 14%, var(--surface-elevated));
+  color: var(--text);
 }
 .chat-confirm-dialog .project-trust-button:focus-visible {
   outline: 2px solid var(--focus-ring);
