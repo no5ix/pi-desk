@@ -597,6 +597,23 @@ export function formatLogDate(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/**
+ * The Log's date column on a phone: `11-25 23:21` — the same moment, minus the year.
+ *
+ * A phone's panel is 390px and a commit row is one line: the full
+ * `2026-11-25 23:21` costs the row 104px, and the column that pays for it is the
+ * subject, which is the row's reason. The year is the half a thumb never reads
+ * while scrolling a branch; the full form stays as the cell's title, and CSS (not
+ * JavaScript) picks which of the two a device paints.
+ */
+export function formatLogDateCompact(iso: string): string {
+  const time = Date.parse(iso);
+  if (!Number.isFinite(time)) return "";
+  const date = new Date(time);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function formatFullTime(iso: string): string {
   const time = Date.parse(iso);
   if (!Number.isFinite(time)) return iso;

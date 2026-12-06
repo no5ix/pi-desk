@@ -562,7 +562,14 @@ message or the hash*.
 **The date column states the moment.** `formatLogDate` (`components/git/git-ui.tsx`)
 renders `2026-11-25 23:21`, local time, zero padded, so the column sorts as it
 reads; the full time stays as the cell's title. The relative form (`14h`) belongs
-to a feed, not to a list read across a week.
+to a feed, not to a list read across a week. A **phone** paints the short form of
+the same moment, `formatLogDateCompact` → `11-25 23:21`, and shows the date **instead
+of the short hash**: at 390px the hash's eight mono characters and the date's 104px
+together took most of the row from the subject, and a hash is not what a thumb
+scrolls for (the row's ⋮ menu, the commit detail, and the search box all carry it).
+Both forms are in the cell and the phone media query picks one, so no JavaScript
+watches the viewport and the virtualised list never re-renders a row mid-scroll
+(`app/native-theme.css`, `@media (max-width: 640px)`).
 
 **The filter chip is on the row that names the view** (`.git-panel-section-header`),
 not in a row of its own: a row under the title cost the log a line of commits, and

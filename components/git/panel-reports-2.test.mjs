@@ -163,6 +163,24 @@ await test("5. the row states the date and the time, not “14h”", () => {
     "YYYY-MM-DD HH:MM, built from local time");
   assert.match(logPanel, /\{formatLogDate\(commit\.authorDate\)\}/, "the row's date column uses it");
   assert.match(logPanel, /<span className="git-log-date" title=\{formatFullTime\(commit\.authorDate\)\}>/, "with the full time as its title");
+
+  // A phone's row is the subject and the moment: it shows the date in the short form
+  // and drops the short hash, which is the column a thumb never scrolls for (the row's
+  // ⋮ menu, the commit detail and the search box all carry it). Both forms are in the
+  // cell and CSS picks one, so no JavaScript watches the viewport and the virtualised
+  // list never re-renders a row mid-scroll.
+  assert.match(gitUi, /export function formatLogDateCompact\(iso: string\): string/, "the phone's form of the same moment exists");
+  assert.match(gitUi, /`\$\{pad\(date\.getMonth\(\) \+ 1\)\}-\$\{pad\(date\.getDate\(\)\)\} \$\{pad\(date\.getHours\(\)\)\}:\$\{pad\(date\.getMinutes\(\)\)\}`/,
+    "MM-DD HH:MM, zero padded, the year dropped");
+  assert.match(logPanel, /<span className="git-log-date-short">\{formatLogDateCompact\(commit\.authorDate\)\}<\/span>/,
+    "the row carries both forms of the moment");
+  assert.match(css, /\.git-log-date-short \{\s*\n\s*display: none;/, "and the wide layout paints only the full one");
+  const phone = phoneRule(".git-log-hash");
+  assert.match(phone, /\.git-log-hash \{\s*\n\s*display: none;/, "the phone hides the row's hash");
+  assert.doesNotMatch(phone, /\.git-log-author,\s*\n\s*\.git-log-date \{/, "and no longer hides the date with the author");
+  assert.match(phone, /\.git-log-date \{\s*\n\s*min-width: 0;/, "the short form is not held open at the full column's 104px");
+  assert.match(phone, /\.git-log-date-full \{\s*\n\s*display: none;/, "the phone paints the short form, not the full one");
+  assert.match(phone, /\.git-log-date-short \{\s*\n\s*display: inline;/, "and the short form is the painted one");
 });
 
 await test("6. the search box says what it searches, and the server reads a hash", async () => {

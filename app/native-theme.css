@@ -20732,6 +20732,14 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   text-align: right;
 }
 
+/* The two forms of the row's moment (see `formatLogDateCompact`): a device paints
+   one. The full form is the resting one; the phone's media query swaps them, so no
+   JavaScript has to watch the viewport and the virtual list never re-renders a row
+   mid-scroll. */
+.git-log-date-short {
+  display: none;
+}
+
 .git-log-more {
   padding: 6px 8px;
   text-align: center;
@@ -21714,9 +21722,28 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
     display: block;
   }
 
+  /* A phone's commit row is the subject and the moment the commit landed. The short
+     hash is the column that goes: eight mono characters buy a thumb nothing it scrolls
+     for — the hash is in the row's ⋮ menu, in the commit detail, and searchable in the
+     filter — while the subject, the row's reason, is the column that pays for it. The
+     date stays, in the form built for this width (`11-25 23:21`): the full
+     `2026-11-25 23:21` is a quarter of the row. The author is the one that stays hidden. */
   .git-log-author,
-  .git-log-date {
+  .git-log-hash {
     display: none;
+  }
+
+  /* Shortened, the column is the time, not a 104px block that pushes the subject out. */
+  .git-log-date {
+    min-width: 0;
+  }
+
+  .git-log-date-full {
+    display: none;
+  }
+
+  .git-log-date-short {
+    display: inline;
   }
 
   .git-conflict-body {

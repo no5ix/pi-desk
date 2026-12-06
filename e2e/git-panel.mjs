@@ -181,7 +181,17 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   await page.waitForSelector("#git-panel .git-log-row");
   const commits = page.locator("#git-panel .git-log-row");
   assert.ok(await commits.count() >= 2, `${label}: the commit list has rows (${await commits.count()})`);
-  assert.ok(await page.locator("#git-panel .git-log-hash").first().innerText() !== "", `${label}: a row shows the short hash`);
+  assert.ok(await page.locator("#git-panel .git-log-hash").first().innerText() !== "", `${label}: a row carries the short hash`);
+  if (touch) {
+    // A phone's row is the subject and the moment, not the hash: eight mono characters
+    // in a 390px row cost the subject a third of its line, and the hash is in the row's
+    // menu, in the detail, and searchable. `innerText` answers a hidden node's text, so
+    // the text assertion above says the hash is in the row; visibility says it is not painted.
+    assert.ok(!(await page.locator("#git-panel .git-log-hash").first().isVisible()),
+      `${label}: a phone's row does not paint the hash`);
+  } else {
+    assert.ok(await page.locator("#git-panel .git-log-hash").first().isVisible(), `${label}: a desktop row shows the short hash`);
+  }
   assert.ok(await page.locator("#git-panel .git-graph-layer").count() === 1, `${label}: the graph is drawn behind the list`);
   await expectNoSidewaysScroll(page, label, "the commit list");
   if (touch) {
@@ -441,7 +451,14 @@ async function panel(label, { width, height, touch, theme = "light" }) {
     }
     // The column says when, not “14h”: a commit list is read across a week.
     const dateText = (await page.locator("#git-panel .git-log-date").first().innerText()).trim();
-    assert.match(dateText, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, `${label}: the row states the date and the time (${dateText})`);
+    if (touch) {
+      // A phone paints the short form of the same moment (`11-25 23:21`): the year is
+      // the half of `2026-11-25 23:21` a thumb never reads, and its 104px is the room
+      // the subject keeps instead.
+      assert.match(dateText, /^\d{2}-\d{2} \d{2}:\d{2}$/, `${label}: the phone's row states the moment (${dateText})`);
+    } else {
+      assert.match(dateText, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, `${label}: the row states the date and the time (${dateText})`);
+    }
     const filteredRows = await page.locator("#git-panel .git-log-row").count();
     assert.ok(filteredRows < allRows, `${label}: the list is that branch's history, not every branch's (${filteredRows} of ${allRows})`);
     const firstSubject = (await page.locator("#git-panel .git-log-subject").first().innerText()).trim();
@@ -557,12 +574,14 @@ async function wideLog(label, { width, height, theme, touch }) {
   assert.ok(rows.subjectText.startsWith("commit 0"), `${label} (wide): the subject is on screen — "${rows.subjectText.slice(0, 30)}"`);
 
   // One line, no overlap: the columns of a commit row are one line of reading.
-  // A phone drops the author and the date on purpose (the subject is the row's
-  // reason); anything else that vanishes is a layout that lost a column.
+  // A phone drops the author and the hash on purpose (the row is the subject and the
+  // moment it happened — the date stays, in its short form); anything else that vanishes
+  // is a layout that lost a column.
   const line = rows.children.filter((child) => child.cls.includes("git-log") || child.cls.includes("git-row-menu"));
   const hidden = line.filter((child) => child.display === "none").map((child) => child.cls);
+  const mayHide = touch ? ["git-log-author", "git-log-hash"] : ["git-log-author", "git-log-date"];
   for (const cls of hidden) {
-    assert.ok(cls === "git-log-author" || cls === "git-log-date", `${label} (wide): ${cls} is hidden, and only the author and the date may be`);
+    assert.ok(mayHide.includes(cls), `${label} (wide): ${cls} is hidden, and only ${mayHide.join(" and ")} may be`);
   }
   const shown = line.filter((child) => child.display !== "none");
   for (const child of shown) {

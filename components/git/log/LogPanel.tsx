@@ -13,6 +13,7 @@ import {
   GitTabs,
   formatFullTime,
   formatLogDate,
+  formatLogDateCompact,
   pointerFrom,
   useGitMenu,
   type GitMenuItem,
@@ -1179,9 +1180,12 @@ export function LogPanel({
                 <span className="git-log-author" title={commit.authorEmail}>
                   {commit.authorName}
                 </span>
+                {/* The phone drops the hash and keeps the moment (the CSS decides), so the
+                    date cell carries the same moment in both widths and only one is painted. */}
                 <span className="git-log-hash">{commit.shortHash}</span>
                 <span className="git-log-date" title={formatFullTime(commit.authorDate)}>
-                  {formatLogDate(commit.authorDate)}
+                  <span className="git-log-date-full">{formatLogDate(commit.authorDate)}</span>
+                  <span className="git-log-date-short">{formatLogDateCompact(commit.authorDate)}</span>
                 </span>
                 <GitRowMenuButton
                   label={t("git.rowMenu")}
