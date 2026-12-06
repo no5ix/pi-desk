@@ -1,0 +1,250 @@
+/* eslint-disable */
+/**
+ * The fixture for `e2e/resources-dashboard.mjs`.
+ *
+ * It renders the real `ResourceDashboard` over the app's real stylesheets and answers
+ * `/api/resources` and `/api/resources/history` with one fixed snapshot. The snapshot is built to
+ * contain the shapes the dashboard is judged on:
+ *
+ *   - a machine that reports total memory and **no** used/free (the macOS shape), so those figures
+ *     must render as the unavailable mark;
+ *   - watched paths, which the app does not collect at all;
+ *   - estimates (the loaded transcript bytes) that must carry a mark;
+ *   - a history with holes in the runtime series and in the web series, so the chart must break;
+ *   - SSE bytes over the app's backlog limit, which the monitor classifies as critical.
+ *
+ * The page is unmounted through its own Close control, which is what exercises the polling cleanup.
+ */
+import { createRoot } from "react-dom/client";
+import { I18nProvider } from "@/hooks/useI18n";
+import { ResourceDashboard } from "@/components/resources/ResourceDashboard";
+
+const beats = (window.__beats = []);
+const params = new URLSearchParams(window.location.search);
+if (params.get("theme") === "dark") document.documentElement.classList.add("dark");
+
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+const NOW = Date.parse("2026-03-04T10:00:00.000Z");
+
+const metric = (value, unit, source, state = "measured", note) => {
+  const out = { value, state, unit, source };
+  if (note) out.note = note;
+  return out;
+};
+const missing = (source, unit = "bytes", note = "not collected by this application") => ({
+  value: null,
+  state: "unavailable",
+  unit,
+  source,
+  note,
+});
+
+const snapshot = {
+  at: NOW,
+  server: { pid: 4242, startedAt: NOW - 3 * 3600_000, nodeVersion: "v24.22.1", uptimeMs: 3 * 3600_000 },
+  system: {
+    total: metric(32 * GB, "bytes", "os.totalmem()"),
+    used: missing("/proc/meminfo is Linux-only; Node reports no system used/free on macOS", "bytes"),
+    free: missing("/proc/meminfo is Linux-only; Node reports no system used/free on macOS", "bytes"),
+    percentUsed: missing("no used/free reading on this platform", "percent"),
+    source: "os.totalmem() · /proc/meminfo where present",
+  },
+  web: {
+    rss: metric(312 * MB, "bytes", "process.memoryUsage().rss"),
+    heapUsed: metric(96 * MB, "bytes", "v8 heap"),
+    heapTotal: metric(128 * MB, "bytes", "v8 heap"),
+    external: metric(40 * MB, "bytes", "process.memoryUsage().external"),
+    arrayBuffers: metric(12 * MB, "bytes", "process.memoryUsage().arrayBuffers, a subset of external"),
+    heapUtilization: metric(75, "percent", "heapUsed / heapTotal"),
+    heapLimit: metric(4 * GB, "bytes", "bin/server-flags.js"),
+    budgetMb: metric(1024, "count", "PI_WEB_MEMORY_BUDGET_MB"),
+    overBudget: false,
+    peakRss: metric(380 * MB, "bytes", "peak RSS since start"),
+    samples: metric(240, "count", "the sampler's own ring"),
+    gcAvailable: true,
+    uptimeMs: metric(3 * 3600_000, "ms", "this process"),
+  },
+  runtime: {
+    state: "connected",
+    pid: 9911,
+    uptimeMs: metric(2 * 3600_000, "ms", "the runtime's own clock"),
+    process: {
+      rss: metric(512 * MB, "bytes", "the runtime's own report"),
+      heapUsed: metric(180 * MB, "bytes", "the runtime's own report"),
+      heapTotal: metric(224 * MB, "bytes", "the runtime's own report"),
+      external: metric(28 * MB, "bytes", "the runtime's own report"),
+      arrayBuffers: metric(9 * MB, "bytes", "the runtime's own report"),
+      heapUtilization: metric(80, "percent", "the runtime's own report"),
+    },
+    sessions: {
+      total: metric(24, "count", "the runtime's registry"),
+      loaded: metric(6, "count", "the runtime's registry"),
+      running: metric(2, "count", "the runtime's registry"),
+      idle: metric(4, "count", "the runtime's registry"),
+      evictable: metric(1, "count", "the runtime's idle valve"),
+      viewerOnly: metric(2, "count", "opened to be read"),
+      loadedBytes: metric(41 * MB, "bytes", "the loaded session files' bytes on disk", "estimate",
+        "the proxy the runtime's idle cap spends — not a heap measurement"),
+      retainedBy: { browser_listener: 3, grace: 2, pending_extension_request: 1 },
+    },
+    resources: {
+      streams: metric(5, "count", "the runtime's streams"),
+      pendingRpc: metric(0, "count", "the runtime's RPC queue"),
+      toolCalls: metric(3, "count", "tools running in the runtime right now"),
+      mcpProcesses: metric(2, "count", "children of the runtime, not of this web process"),
+      eventListeners: metric(40, "count", "the runtime's listeners"),
+      watchedSessions: metric(6, "count", "the runtime's file watchers"),
+      backgroundTaskFeeds: metric(2, "count", "the extension's feeds"),
+      subagentRuns: metric(1, "count", "the runtime's subagents"),
+    },
+    replay: {
+      events: metric(120, "count", "the runtime's replay window"),
+      bytes: metric(3 * MB, "bytes", "the runtime's replay window"),
+      dropped: metric(4, "count", "events a reconnect could not be given"),
+      maxBytes: metric(8 * MB, "bytes", "the runtime's bound"),
+    },
+    idempotency: {
+      entries: metric(30, "count", "the runtime's idempotency cache"),
+      bytes: metric(60 * 1024, "bytes", "the runtime's idempotency cache"),
+      maxBytes: metric(2 * MB, "bytes", "the runtime's bound"),
+    },
+    valve: {
+      idleTimeoutMs: 600_000,
+      capBytes: 512 * MB,
+      lastSweepAt: NOW - 90_000,
+      lastSweepReleased: 2,
+      totalReleased: 11,
+      pressureEnabled: true,
+      pressureHighWaterBytes: 300 * MB,
+      pressureActive: false,
+      pressureReleased: 5,
+    },
+    sampleIntervalMs: 60_000,
+    sampleCount: 40,
+    samples: Array.from({ length: 20 }, (_, i) => ({
+      at: NOW - (20 - i) * 60_000,
+      rss: 500 * MB + i * MB,
+      heapUsed: 170 * MB + i * MB,
+      heapTotal: 224 * MB,
+      external: 28 * MB,
+      arrayBuffers: 9 * MB,
+      sessions: 24,
+      loaded: 6,
+      running: i % 3 === 0 ? 2 : 1,
+      listeners: 40,
+      streams: 5,
+      replayBytes: 3 * MB,
+    })),
+    retentionRows: [
+      { sessionLabel: "resource-dashboard", state: "idle", viewer: false, bytes: 18 * MB, listeners: 2, retentionReason: "browser_listener", idleForMs: 120_000, eligibleForIdleEviction: false },
+      { sessionLabel: "reading a transcript", state: "idle", viewer: true, bytes: 12 * MB, listeners: 0, retentionReason: "grace", idleForMs: 40_000, eligibleForIdleEviction: true },
+      { sessionLabel: "a queued composer", state: "idle", viewer: false, bytes: 11 * MB, listeners: 1, retentionReason: "queued_composer", idleForMs: 5_000, eligibleForIdleEviction: false },
+    ],
+    retentionCovered: 6,
+    at: NOW,
+  },
+  connections: {
+    sseConnections: metric(7, "count", "the page stream registry"),
+    agentEventStreams: metric(3, "count", "lib/agent-event-stream.ts"),
+    pageStreams: { ...metric(4, "count", "lib/page-stream-registry.ts"), kinds: { "app-events": 1, "file-watch": 2, git: 1 } },
+    sseQueuedBytes: metric(3 * MB, "bytes", "each writer meters its own queue"),
+    sseHighWaterMarkBytes: metric(256 * 1024, "bytes", "lib/sse-backpressure.ts"),
+    sseBacklogLimitBytes: metric(1 * MB, "bytes", "lib/sse-backpressure.ts"),
+    streamsNearThreshold: metric(2, "count", "streams over the high-water mark", "measured"),
+    streamsOverBacklogLimit: metric(1, "count", "streams the app closes to protect the process"),
+    streamsDroppingFrames: metric(1, "count", "streams that dropped a droppable frame"),
+    droppedEvents: metric(12, "count", "frames no client read in time"),
+    fileWatchers: metric(2, "count", "lib/file-watch-registry.ts"),
+    terminals: { ...metric(1, "count", "lib/terminal-manager.ts"), listeners: 3, detached: 0, exited: 1 },
+  },
+  caches: {
+    caches: [
+      { name: "session-view", count: 4, bytes: metric(24 * MB, "bytes", "the view cache's own byte meter", "estimate"), prunable: true },
+      { name: "directory-listing", count: 31, bytes: metric(4 * MB, "bytes", "the listing cache's own byte meter", "estimate"), prunable: true },
+      { name: "editor-models", count: 9, bytes: metric(2 * MB, "bytes", "the model registry's parked text", "partial"), partial: true, prunable: false, note: "a bounded walk, so a floor" },
+    ],
+    totalBytes: metric(30 * MB, "bytes", "the sum of the rows", "estimate"),
+    pruners: metric(2, "count", "lib/cache-registry.ts"),
+    pressure: {
+      at: NOW - 5 * 60_000,
+      reason: "over the managed-memory budget",
+      actions: [{ name: "session-view", bytesFreed: 12 * MB }, { name: "directory-listing", bytesFreed: 2 * MB }],
+      freedBytes: 14 * MB,
+      collected: true,
+    },
+  },
+  pressure: {
+    level: "critical",
+    reasons: [
+      {
+        label: "buffered in SSE",
+        level: "critical",
+        metric: "connections.sseQueuedBytes",
+        detail: "3 MB queued, over the 1 MB backlog limit the app closes streams at",
+      },
+    ],
+    thresholds: {
+      webBudgetMb: 1024,
+      webHeapUtilizationWarn: 85,
+      webHeapUtilizationCritical: 95,
+      systemPercentWarn: 80,
+      systemPercentCritical: 92,
+      sseHighWaterMarkBytes: 256 * 1024,
+      sseBacklogLimitBytes: 1 * MB,
+      runtimePressureEnabled: true,
+      runtimePressureHighWaterBytes: 300 * MB,
+      runtimePressureActive: false,
+    },
+  },
+  client: { editors: true },
+};
+
+const history = {
+  at: NOW,
+  intervalMs: 15_000,
+  maxSamples: 240,
+  maxSpanMs: 3600_000,
+  pid: 4242,
+  startedAt: NOW - 3 * 3600_000,
+  range: "1h",
+  truncatedBefore: null,
+  points: Array.from({ length: 40 }, (_, i) => {
+    const at = NOW - (40 - i) * 15_000;
+    // A hole in the runtime series (it was not answering) and one in the web series (the meter
+    // threw): the chart must break there, not draw a slope through the missing samples.
+    const runtimeDown = i >= 12 && i < 17;
+    const webDown = i >= 26 && i < 30;
+    return {
+      at,
+      web: webDown ? null : { rss: 300 * MB + i * MB, heapUsed: 90 * MB + i * MB, heapTotal: 128 * MB, external: 40 * MB },
+      runtime: runtimeDown ? null : { rss: 500 * MB + i * MB, heapUsed: 170 * MB + i * MB },
+      system: { used: null, free: null, total: 32 * GB, percentUsed: null },
+      sseQueuedBytes: 300 * 1024 + i * 40 * 1024,
+      sseConnections: 6 + (i % 3),
+    };
+  }),
+};
+
+const native = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const url = typeof input === "string" ? input : input?.url ?? String(input);
+  if (url.includes("/api/resources/history")) {
+    beats.push(Date.now());
+    return new Response(JSON.stringify(history), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  if (url.includes("/api/resources")) {
+    beats.push(Date.now());
+    return new Response(JSON.stringify(snapshot), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  // The i18n provider tells the server the locale; there is no server here.
+  return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+};
+void native;
+
+const root = createRoot(document.getElementById("root"));
+root.render(
+  <I18nProvider>
+    <ResourceDashboard onClose={() => root.unmount()} />
+  </I18nProvider>,
+);

@@ -15,6 +15,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { languageForPath } from "@/lib/editor/language";
 import { useEffectiveDiffViewMode } from "@/hooks/useDiffViewMode";
 import { editorOptionsOf, readEditorSettings } from "@/lib/editor/settings/apply";
+import { registerDiffEditor } from "@/lib/editor/diff-editor-registry";
 import { installCancellationGate } from "@/lib/cancellation-gate";
 import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
 /**
@@ -161,6 +162,9 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<MonacoDiffEditor | null>(null);
+  // The Resource dashboard's count of live diff widgets. A release callback, not a ref to the
+  // widget: the registry that holds an editor is a registry that keeps it and its two models alive.
+  const releaseDiffEditorRef = useRef<(() => void) | null>(null);
   const monacoRef = useRef<MonacoModule | null>(null);
   const modelsRef = useRef<{ original: MonacoTextModel; modified: MonacoTextModel } | null>(null);
   const [ready, setReady] = useState(false);
@@ -191,6 +195,7 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
         enableSplitViewResizing: true,
       });
       editorRef.current = editor;
+      releaseDiffEditorRef.current = registerDiffEditor();
       monaco.editor.setTheme(themeId);
       setReady(true);
     }).catch(() => {
@@ -200,6 +205,8 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
       cancelled = true;
       editorRef.current?.dispose();
       editorRef.current = null;
+      releaseDiffEditorRef.current?.();
+      releaseDiffEditorRef.current = null;
       monacoRef.current = null;
       modelsRef.current = null;
     };

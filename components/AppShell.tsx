@@ -55,6 +55,9 @@ const FileExplorer = dynamic(() => import("./FileExplorer").then((m) => m.FileEx
 const WorkspaceSearchPanel = dynamic(() => import("./WorkspaceSearchPanel").then((m) => m.WorkspaceSearchPanel), { ssr: false });
 const TasksView = dynamic(() => import("./tasks/TasksView").then((m) => m.TasksView), { ssr: false });
 const ScheduledView = dynamic(() => import("./scheduled/ScheduledView").then((m) => m.ScheduledView), { ssr: false });
+// The Resource dashboard is a page, so it is a chunk: Monaco's model registry and the runtime's
+// report are only pulled by the reader who opens it, never by the conversation's own bundle.
+const ResourceDashboard = dynamic(() => import("./resources/ResourceDashboard").then((m) => m.ResourceDashboard), { ssr: false });
 import { openFileTab, saveFileViewerState, setTabDraft, setTabDirty, setTabIndent, setTabLanguage } from "./file-tab-state";
 import { SettingsPanel } from "./SettingsPanel";
 import { keepDocumentTitle } from "@/lib/document-title";
@@ -224,10 +227,10 @@ import {
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 /** A page covering the chat area, named by `?view=`. */
-type WorkspaceView = "tasks" | "scheduled" | "artifacts" | null;
+type WorkspaceView = "tasks" | "scheduled" | "artifacts" | "resources" | null;
 
 function parseWorkspaceView(value: string | null | undefined): WorkspaceView {
-  return value === "tasks" || value === "scheduled" || value === "artifacts" ? value : null;
+  return value === "tasks" || value === "scheduled" || value === "artifacts" || value === "resources" ? value : null;
 }
 type AutoNameStatus =
   | { kind: "idle" }
@@ -403,6 +406,7 @@ export function AppShell() {
   const tasksOpen = workspaceView === "tasks";
   const scheduledOpen = workspaceView === "scheduled";
   const artifactsOpen = workspaceView === "artifacts";
+  const resourcesOpen = workspaceView === "resources";
   const pageOpen = workspaceView !== null;
   // Read by restoreWorkspaceContext and handleSelectSession; those identities
   // must not change when a page opens.
@@ -2366,6 +2370,17 @@ export function AppShell() {
     openWorkspaceView("scheduled");
   }, [openWorkspaceView]);
   const handleOpenArtifacts = useCallback(() => openWorkspaceView("artifacts"), [openWorkspaceView]);
+  // The Resource Management Dashboard, opened from the sidebar row under Artifacts. Same page
+  // mechanism as every other page of this row: `workspaceView` holds at most one page, the URL
+  // carries it, and picking a session leaves it (`handleSelectSession`).
+  const handleOpenResource = useCallback(() => openWorkspaceView("resources"), [openWorkspaceView]);
+  // The page's own Close. It does what picking a session does to the view, and clears the URL the
+  // way `openWorkspaceView` wrote it — a page that leaves `?view=resources` behind reopens itself
+  // on the next reload.
+  const handleCloseResource = useCallback(() => {
+    setWorkspaceView(null);
+    router.replace(typeof window !== "undefined" ? window.location.pathname : "/", { scroll: false });
+  }, [router]);
 
   // Validated and allow-listed like any project pick, which /api/models needs for the new folder.
   const handleBrowseScheduledFolder = useCallback(
@@ -4517,6 +4532,8 @@ export function AppShell() {
           scheduledOpen={scheduledOpen}
           onOpenArtifacts={handleOpenArtifacts}
           artifactsOpen={artifactsOpen}
+          onOpenResource={handleOpenResource}
+          resourceOpen={resourcesOpen}
           onChatWorkspaceCwdChange={setChatWorkspaceCwd}
         />
       </BackgroundTasksRunningProvider>
@@ -5710,6 +5727,7 @@ export function AppShell() {
             onContinueInNewChat={handleContinueArtifact}
           />
         )}
+        {resourcesOpen && <ResourceDashboard onClose={handleCloseResource} />}
       </div>
         </div>
       </div>
