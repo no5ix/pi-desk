@@ -91,6 +91,7 @@ const MEASURE = () => {
     textDimInk: getComputedStyle(document.querySelector('[data-role="token-text-dim"]')).backgroundColor,
     warningInk: getComputedStyle(document.querySelector('[data-role="token-warning"]')).backgroundColor,
     success: root.getPropertyValue("--success").trim(),
+    supervisorOn: root.getPropertyValue("--supervisor-on-ink").trim(),
     textDim: root.getPropertyValue("--text-dim").trim(),
     border: root.getPropertyValue("--border").trim(),
   };
@@ -122,8 +123,8 @@ assert.ok(on.dotWidth > 0 && Math.abs(on.dotWidth - on.dotHeight) < 0.5, `a circ
 assert.equal(on.dotRadius, "50%");
 assert.ok(Math.abs(on.dotWidth - on.titleFontSize) < 0.5,
   `the dot is the session title's height: ${on.dotWidth}px against a ${on.titleFontSize}px title`);
-assert.equal(on.dotBackground, on.liveBackground, "the dot wears the file header's live-sync colour");
-assert.equal(on.dotBackground, toRgb(on.success), "which is the --success token, in both dots, by construction");
+assert.equal(on.dotBackground, toRgb(on.supervisorOn), "the lit dot paints the asked-for supervision yellow, `--supervisor-on-ink`");
+assert.notEqual(on.dotBackground, on.liveBackground, "and it is its own ink, not the file header's live-sync green");
 assert.ok(on.buttonRight <= on.titleLeft, `the dot sits before the title (${on.buttonRight} ≤ ${on.titleLeft})`);
 assert.ok(Math.abs(on.buttonCenterY - on.titleCenterY) <= 1.5,
   `the dot rides the **session title's own line** (${on.buttonCenterY} against the title's ${on.titleCenterY})`);
@@ -198,7 +199,7 @@ await webkitPage.waitForSelector(".app-topbar-supervisor");
 const safariMeasure = await webkitPage.evaluate(MEASURE);
 assert.ok(Math.abs(safariMeasure.dotWidth - safariMeasure.titleFontSize) < 0.5,
   `WebKit lays the dot at the title's height (${safariMeasure.dotWidth}px / ${safariMeasure.titleFontSize}px)`);
-assert.equal(safariMeasure.dotBackground, safariMeasure.liveBackground, "WebKit paints it in the live-sync ink");
+assert.equal(safariMeasure.dotBackground, toRgb(safariMeasure.supervisorOn), "WebKit paints it in the supervision yellow");
 assert.ok(safariMeasure.buttonRight <= safariMeasure.titleLeft, "and before the title");
 assert.ok(Math.abs(safariMeasure.buttonCenterY - safariMeasure.titleCenterY) <= 1.5,
   `WebKit puts the dot on the title's line (${safariMeasure.buttonCenterY} against ${safariMeasure.titleCenterY})`);
@@ -221,9 +222,10 @@ await badFailed.close();
 await bad.close();
 assert.ok(Math.abs(wrong.dotWidth - wrong.titleFontSize) > 1, `a 6px dot is not the title's height (${wrong.dotWidth}px / ${wrong.titleFontSize}px)`);
 assert.notEqual(wrong.dotBackground, wrong.liveBackground, "a literal green is not the live-sync token");
+assert.notEqual(wrong.dotBackground, toRgb(wrong.supervisorOn), "and it is not the supervision token either — the lit ink is a real rule the measurement can see");
 assert.notEqual(wrongFailed.dotBackground, wrongFailed.warningInk,
   "the unconfirmed flip's ink is a real rule the measurement can see, not a value it assumes");
 
 await browser.close();
 server.close();
-console.log(`supervisor dot: ${on.dotWidth}×${on.dotHeight}px = the session title's ${on.titleFontSize}px, in the live-sync ink ${on.dotBackground} (the file header's own dot answers the same), ${on.buttonWidth}×${on.buttonHeight}px target on a pointer and ${thumb.buttonWidth}×${thumb.buttonHeight}px under a thumb, off state ${off.dotBackground}, reading state ${pending.dotBackground}, a flip in flight ${saving.dotBackground} breathing ${saving.dotAnimation}, an unconfirmed flip ${failed.dotBackground}, WebKit agrees at ${safariMeasure.dotWidth}px`);
+console.log(`supervisor dot: ${on.dotWidth}×${on.dotHeight}px = the session title's ${on.titleFontSize}px, in the supervision ink ${on.dotBackground} (the asked-for token ${on.supervisorOn}; the file header's live dot answers ${on.liveBackground}), ${on.buttonWidth}×${on.buttonHeight}px target on a pointer and ${thumb.buttonWidth}×${thumb.buttonHeight}px under a thumb, off state ${off.dotBackground}, reading state ${pending.dotBackground}, a flip in flight ${saving.dotBackground} breathing ${saving.dotAnimation}, an unconfirmed flip ${failed.dotBackground}, WebKit agrees at ${safariMeasure.dotWidth}px`);

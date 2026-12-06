@@ -24,6 +24,13 @@
      commit. The colour is an asked-for one, and it lives here so the panel's
      section of this file names tokens and carries no literal colour. */
   --git-ref-synced: #cdc12d;
+  /* The supervisor dot's **on** ink, and the ink of what sits on it. The yellow is an asked-for
+     one — the same tone the Git panel's synced chip carries — and it is named here so the dot's
+     rule, the composer's Send disc and every theme carry no literal colour of their own. The glyph
+     ink is its own dark olive: a light fill needs a dark glyph in **both** modes, so the disc's
+     `--accent-contrast` (white on paper) cannot be the ink of the Send's glyph. */
+  --supervisor-on-ink: #cdc12d;
+  --supervisor-on-glyph-ink: #24230f;
 }
 @media (min-resolution: 2dppx) {
   :root { --hairline: 0.5px; }
@@ -4956,8 +4963,9 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 /* The conversation's **supervisor switch**: the dot in front of the session title, drawn by
  * `components/TopbarSupervisorSwitch.tsx`.
  *
- * Its ink is the file header's live-sync dot's — `--success` with the same halo, because the
- * app has one colour for "this is live, and watched" — and its box is the **session title's
+ * Its **on** ink is the app's asked-for supervision yellow, `--supervisor-on-ink`, painted in the
+ * file header's live-sync halo — the live-sync dot's shape (`--success` with `0 0 4px` its ink),
+ * in the colour that says *this conversation is watched* — and its box is the **session title's
  * own height**: `--fs-small`, the very token the title's `font-size` is declared with, so the
  * dot is sized by the label it leads and moves with it, never with a size of its own.
  *
@@ -5007,12 +5015,13 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   transition: background var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
 }
 
-/* On: the live-sync ink and the live-sync halo (`components/FileViewer.tsx`'s leading dot
-   paints `--success` with `0 0 4px --success`). Off keeps the dot's neutral ink, so the switch
-   reads as a state and not as a light that is always on. */
+/* On: the supervision yellow in the live-sync halo (`components/FileViewer.tsx`'s leading dot
+   paints `--success` with `0 0 4px --success`; the lit supervisor takes that halo in `--supervisor-on-ink`,
+   so the app has one shape for "this is live, and watched" and one colour for the watching). Off
+   keeps the dot's neutral ink, so the switch reads as a state and not as a light that is always on. */
 .app-topbar-supervisor[aria-pressed="true"]::before {
-  background: var(--success);
-  box-shadow: 0 0 4px var(--success);
+  background: var(--supervisor-on-ink);
+  box-shadow: 0 0 4px var(--supervisor-on-ink);
 }
 
 /* The conversation's state has not been read yet, so "no record" is not yet an answer: the dot
@@ -14528,11 +14537,15 @@ html.native-desktop :is(
 /* ---- The Send disc's background is the conversation's supervisor ink --------------------
    The header's supervisor dot (`.app-topbar-supervisor`) is the app's one "this conversation is
    watched" mark, and the composer's Send is the reader's own act on that same conversation, so the
-   disc takes the dot's ink **token for token**: `--success` supervised, the dot's neutral
+   disc takes the dot's ink **token for token**: `--supervisor-on-ink` supervised (the app's
+   asked-for supervision yellow), the dot's neutral
    `--text-dim` silenced, `--border` while the state is being read or a flip is unanswered,
    `--warning` when a flip never reached the server. `components/TopbarSupervisorSwitch.tsx`
    publishes the ink it paints as `data-supervisor` on the document root, and the token is declared
-   once per state below, so the pair cannot drift and no component carries a colour.
+   once per state below, so the pair cannot drift and no component carries a colour. The disc's
+   **glyph** is a token of its own per state (`--composer-send-glyph-ink`): the on fill is a light
+   yellow, so what sits on it is the palette's dark olive in every mode, while the faded, neutral
+   and warning fills keep the accent's contrast ink.
 
    The root — not an ancestor of the composer — is the scope that reaches every composer: the dock's
    card, the row's "Edit from here" card, the quote dialog's compact box, a side chat; some of those
@@ -14556,17 +14569,21 @@ html.native-desktop :is(
 }
 
 :root[data-supervisor="on"] {
-  --composer-send-ink: var(--success);
+  --composer-send-ink: var(--supervisor-on-ink);
+  --composer-send-glyph-ink: var(--supervisor-on-glyph-ink);
 }
 :root[data-supervisor="off"] {
   --composer-send-ink: var(--supervisor-off-ink);
+  --composer-send-glyph-ink: var(--accent-contrast);
 }
 :root[data-supervisor="pending"],
 :root[data-supervisor="saving"] {
   --composer-send-ink: var(--border);
+  --composer-send-glyph-ink: var(--accent-contrast);
 }
 :root[data-supervisor="failed"] {
   --composer-send-ink: var(--warning);
+  --composer-send-glyph-ink: var(--accent-contrast);
 }
 
 /* The selector covers both shapes of the row's tail: the round disc (`composer-send-button`) and the
@@ -14577,7 +14594,7 @@ html.native-desktop :is(
 :root[data-supervisor] :is(.native-primary-button.composer-send-button, .chat-composer-actions > .native-primary-button):disabled {
   background: var(--composer-send-ink);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--composer-send-ink) 24%, transparent);
-  color: var(--accent-contrast);
+  color: var(--composer-send-glyph-ink);
 }
 
 

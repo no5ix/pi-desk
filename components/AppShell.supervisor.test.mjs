@@ -76,7 +76,11 @@ test("the new session's dot shows, and its ink paints the composer's Send on eve
 
   // The disc's ink is the dot's ink, token for token: the live-sync green, the dot's neutral ink, the
   // neutral reading ink, the "this did not go through" ink.
-  assert.match(block(':root[data-supervisor="on"]'), /--composer-send-ink: var\(--success\);/);
+  assert.match(block(':root[data-supervisor="on"]'), /--composer-send-ink: var\(--supervisor-on-ink\);/,
+    "the disc wears the supervision yellow when the conversation is watched — the dot's own ink, token for token")
+;
+  assert.match(block(':root[data-supervisor="on"]'), /--composer-send-glyph-ink: var\(--supervisor-on-glyph-ink\);/,
+    "and the glyph on that light fill takes the palette's dark olive, not the accent's white");
   assert.match(block(':root[data-supervisor="off"]'), /--composer-send-ink: var\(--supervisor-off-ink\);/,
     "the disc wears the dot's faded off ink: one off ink for both surfaces, never two rules that drift");
   const neutral = css.slice(css.indexOf(':root[data-supervisor="pending"],'));
@@ -90,7 +94,8 @@ test("the new session's dot shows, and its ink paints the composer's Send on eve
   assert.ok(discStart >= 0, "the Send disc takes the supervisor's ink");
   const disc = css.slice(discStart, css.indexOf("\n}", discStart) + 2);
   assert.match(disc, /background: var\(--composer-send-ink\);/);
-  assert.match(disc, /color: var\(--accent-contrast\);/, "the glyph stays readable on the ink it wears");
+  assert.match(disc, /color: var\(--composer-send-glyph-ink\);/,
+    "the glyph takes its own per-state ink, so it stays readable on the ink it wears — a light yellow fill needs a dark glyph");
   assert.match(disc, /:hover:not\(:disabled\)/, "hover never takes the disc off the supervisor's colour");
   assert.match(disc, /\):disabled/, "nor does the disabled disc — the running Stop, the queue and a blocked send all keep the same background");
   assert.ok(!/@media/.test(disc), "no media query in the rule: the ink is the same on a phone and a desktop");
@@ -141,20 +146,23 @@ test("the dot's ink is the state the supervisor reads: pending, saving and faile
     "a failed flip is painted over the pressed state: the dot cannot claim a supervision the server refused");
 });
 
-test("the dot's ink is the live-sync dot's ink", () => {
-  // The file header's live-sync dot is the app's one "this is live and watched" mark.
+test("the dot's on ink is the asked-for supervision yellow, in the live-sync halo", () => {
+  // The file header's live-sync dot is the app's "this is live" mark and keeps its green; the
+  // supervisor is the app's "this conversation is watched" mark, and its lit colour is an
+  // asked-for yellow of its own, painted in the live-sync dot's halo.
   const live = block(".file-viewer-live-status.is-live .file-viewer-live-indicator");
-  assert.match(live, /background: var\(--success\);/);
+  assert.match(live, /background: var\(--success\);/, "the live dot keeps the live-sync green");
   const on = css.match(/\.app-topbar-supervisor\[aria-pressed="true"\]::before \{[\s\S]*?\n\}/);
   assert.ok(on, "the on state is a named rule");
-  assert.match(on[0], /background: var\(--success\);/, "the same token, so the two dots are one colour by construction");
+  assert.match(on[0], /background: var\(--supervisor-on-ink\);/, "the lit dot paints one named token, so the composer's Send disc takes the same colour by construction");
   assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(on[0]), "no literal colour in the dot's rule");
   const base = block(".app-topbar-supervisor::before");
   assert.match(base, /background: var\(--supervisor-off-ink\);/, "off is the live indicator's neutral ink, so the switch reads as a state");
   // Off is that ink **40% shallower**, mixed from the theme's own token, and declared once so the dot
   // and the composer's Send disc fade together in every theme.
-  const offInk = css.slice(css.indexOf("\n:root {\n  --supervisor-off-ink:"));
-  assert.ok(offInk.length > 0, "the off ink is one named token in the sheet");
+  const offInkStart = css.indexOf("\n:root {\n  --supervisor-off-ink:");
+  const offInk = css.slice(offInkStart, css.indexOf("\n}", offInkStart) + 2);
+  assert.ok(offInk.length > 2, "the off ink is one named token in the sheet");
   assert.match(offInk, /--supervisor-off-ink: color-mix\(in srgb, var\(--text-dim\) 60%, transparent\);/,
     "the neutral ink at 60% — 40% shallower — and nothing else");
   assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(base + offInk), "no literal colour in the off ink's rules");
@@ -251,4 +259,19 @@ test("a conversation with no id answers from the browser's standing choice, and 
   assert.match(routeSource, /supervisor: requestedSupervisor, \.\.\.promptCommand/, "the field is taken out of the command forwarded to the session");
   assert.match(routeSource, /if \(requestedSupervisor === false\) \{[\s\S]*?action: "set-supervisor", ids: \[realSessionId\], supervisor: false/,
     "the route writes the record with the id it just minted, so the conversation is unsupervised from its first run");
+});
+
+test("the supervision yellow is a palette token, shared by the dot and the Send disc", () => {
+  // The colour is an asked-for one (#CDC12D), so it is pinned at its one declaration — in the
+  // palette block at the top of the sheet, above every rule — and the rules take it as a token.
+  const palette = css.slice(0, css.indexOf("\n:root {\n  --supervisor-off-ink:"));
+  assert.ok(palette.length > 0, "the supervisor tokens are declared above the off-ink group");
+  assert.match(palette, /\n  --supervisor-on-ink: #cdc12d;\n/,
+    "the lit supervisor's ink is exactly the asked-for #CDC12D, declared once, so no rule carries a literal");
+  assert.match(palette, /\n  --supervisor-on-glyph-ink: #[0-9a-f]{6};\n/,
+    "the glyph ink for that light fill is its own dark token — a light yellow needs a dark glyph in both modes");
+  const on = block('.app-topbar-supervisor[aria-pressed="true"]::before');
+  assert.match(on, /box-shadow: 0 0 4px var\(--supervisor-on-ink\);/, "the halo is the same ink, in the live-sync dot's shape");
+  assert.match(block(':root[data-supervisor="on"]'), /--composer-send-ink: var\(--supervisor-on-ink\);/,
+    "the disc takes the dot's yellow, so the two surfaces are one colour by construction");
 });

@@ -842,9 +842,11 @@ size, so the target never grows the name's line and the 38px band never loses it
 
 It is a **dot**, not a labelled chip: the band is `--app-topbar-h` (38px) and the session title is
 that band's only label, so a second word here is what pushed the header's actions off the end of the
-row before. Its ink is the **file header's live-sync dot's** — `--success` with the same halo —
-because the app has one colour for "this is live, and watched", and the two dots answering the same
-token is what keeps them the same colour in both themes. **Off is that live dot's neutral ink
+row before. Its lit ink is the app's **asked-for supervision yellow** — `--supervisor-on-ink`,
+declared as `#cdc12d` in the palette block at the top of `app/native-theme.css` (the tone the Git
+panel's synced chip carries) — painted in the **file header's live-sync halo** (`0 0 4px` in the
+dot's own ink), so the app has one shape for "this is live, and watched" and one colour for the
+watching; the file header's live dot keeps its `--success`. **Off is that live dot's neutral ink
 (`--text-dim`) 40% shallower** — the app's one `--supervisor-off-ink` token, `color-mix(in srgb,
 var(--text-dim) 60%, transparent)` — so a muted conversation fades out of the title's row instead of
 holding a full-strength state beside the green, and the composer's Send disc fades with it because the
@@ -979,13 +981,17 @@ A record that will not write never breaks the session: the conversation keeps th
 so it renders nothing. The dot's own ink is published as
 `data-supervisor` on the **document root** (`on`/`off`/`pending`/`saving`/`failed`, computed in the
 cascade's order: failed over saving over pending over the record) and `--composer-send-ink` maps it to
-the dot's own token — `--success`, `--supervisor-off-ink` (the neutral `--text-dim` at 60%, i.e.
+the dot's own token — `--supervisor-on-ink` (the asked-for `#cdc12d`), `--supervisor-off-ink` (the
+neutral `--text-dim` at 60%, i.e.
 **40% shallower**), `--border`, `--warning` — which `.composer-send-button`
 and the compact tier's `.chat-composer-actions > .native-primary-button` both take, in the idle, queue,
 running-Stop and disabled states and on hover, with no media query in the rule. The **root** is the
 scope that reaches every composer (the dock's card, the row's "Edit from here" card, the quote dialog's
 compact box, a side chat — some are portalled), and the token is declared once per state, so the pair
-cannot drift and no component carries a colour. The glyph on the disc names what is running (a subagent,
+cannot drift and no component carries a colour. The disc's **glyph** has its own per-state token
+(`--composer-send-glyph-ink`): the on fill is a light yellow, so its glyph is the palette's dark
+olive (`--supervisor-on-glyph-ink`) in **both** modes, while the faded, neutral and warning fills keep
+`--accent-contrast`. The glyph on the disc names what is running (a subagent,
 the task list, the plain square); the **background** says whether the conversation is watched, and a
 running subagent or running background tasks never repaints it. Pinned by
 `components/AppShell.supervisor.test.mjs`.
