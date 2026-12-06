@@ -26,7 +26,7 @@
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { getHeapStatistics } from "node:v8";
-import { getRuntimeDiagnostics, getRuntimeStatus, requestIdleSessionCapSweep } from "./runtime-client";
+import { getRuntimeDiagnostics, getRuntimeStatus, requestIdleSessionCapSweep, runtimeMirrorBytes, runtimeMirrorCount, runtimeMirrorReleasableBytes } from "./runtime-client";
 import { listAgentEventStreams } from "./agent-event-stream";
 import { listPageStreamQueues } from "./page-stream-registry";
 
@@ -305,8 +305,27 @@ function liveSessionBucket(): DebugMemoryBucket {
   };
 }
 
-/** The read-only SessionManager cache: it already knows each entry's on-disk size. */
-function sessionManagerCacheBucket(): DebugMemoryBucket {
+/**
+ * The web process's own copy of runtime state: one mirror per session it has ever opened,
+ * each keeping an event buffer (the replay window for a page that reopens) plus the last
+ * streamed-message copy.
+ *
+ * Its own bucket, deliberately not folded into `sessions.live (runtime)`: that one is the
+ * **runtime's** RSS, and folding the web's mirrors into it is how the largest store this
+ * process keeps read as ~0 in its own report while every session's event feed accumulated
+ * in it. `releasable` is what pressure can take back (a mirror with a live stream is never
+ * touched).
+ */
+function runtimeMirrorBucket(): DebugMemoryBucket {
+  return {
+    name: "sessions.mirrors (web)",
+    count: runtimeMirrorCount(),
+    bytes: runtimeMirrorBytes(),
+    note: `web-heap mirror buffers + streamed-message copies; ${runtimeMirrorReleasableBytes()} releasable under pressure`,
+  };
+}
+
+/** The read-only SessionManager cache: it already knows each entry's on-disk size. */function sessionManagerCacheBucket(): DebugMemoryBucket {
   const cache = asMap((globalThis as Record<PropertyKey, unknown>).__piSmCache);
   if (!cache) return { name: "caches.sessionManager", count: 0, bytes: 0 };
   let bytes = 0;
@@ -442,6 +461,7 @@ function mcpBucket(): DebugMemoryBucket {
 function collectBuckets(): DebugMemoryBucket[] {
   return [
     liveSessionBucket(),
+    runtimeMirrorBucket(),
     sessionManagerCacheBucket(),
     streamBucket(),
     mcpBucket(),

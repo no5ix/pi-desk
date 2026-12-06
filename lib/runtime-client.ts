@@ -55,6 +55,8 @@ import type { AgentEventLike } from "./agent-event-wire.ts";
 import type { ComposerQueueSnapshot, PendingComposerMessage } from "./composer-queue-types.ts";
 import { rebuildSessionTree, type FlatSessionTreeNode, type SessionTreeWireNode } from "./session-tree-wire.ts";
 import type { NoticeModelLookup } from "./transcript-notices-server.ts";
+import { estimateEntryBytes } from "./byte-estimate.ts";
+import { registerCachePruner } from "./cache-registry.ts";
 import type { SessionViewParams, SessionViewPayload } from "./session-view.ts";
 
 /** How the web process's connection to the runtime is doing, in the words the UI uses. */
@@ -124,6 +126,16 @@ interface SessionMirror {
   seqAtSubscribe: number | null;
   /** Events kept to fill the gap between the subscribe answer and a listener attaching. */
   buffer: { seq: number; event: AgentEventLike }[];
+  /** Running estimate of `buffer` in bytes, charged as events arrive (never a walk). */
+  bufferBytes: number;
+  /**
+   * `streamingMessage` charged once, when the runtime's snapshot set it. The meter runs on
+   * the sampler's beat, so the byte figures here are additions, never a walk of a partial
+   * message that can be megabytes long.
+   */
+  streamingBytes: number;
+  /** The last frame that touched this mirror: what the sweep and the pruner evict by. */
+  lastEventAt: number;
   /**
    * Events this session had to drop because the buffer hit its cap.
    *
@@ -146,6 +158,20 @@ interface BgRunningMirror {
 }
 
 const SESSION_BUFFER_LIMIT = 400;
+
+/**
+ * The same buffer's second bound, in bytes.
+ *
+ * 400 is a *count*, and these are full agent events: an assistant `message_end`, a tool
+ * result, a `tool_execution_update` with a chunk of output. A run that streams a 2 MB tool
+ * result parks that payload in the mirror of a session nobody is watching - the web process
+ * subscribes to the runtime's **whole** feed and pushes every frame of every session into
+ * that session's mirror, with no browser attached (scheduled tasks, subagents and background
+ * runs keep producing overnight). Count-bound, byte-unbounded, and metered under
+ * `sessions.live (runtime)` which is the *runtime's* RSS, so the web process's own report
+ * read ~0 for the largest store it keeps.
+ */
+export const SESSION_BUFFER_MAX_BYTES = 4 * 1024 * 1024;
 
 /**
  * The client, one per web process.
@@ -675,10 +701,25 @@ function applyFrame(frame: RuntimeEventFrame): void {
         try { listener(event); } catch { /* a browser stream ended */ }
       }
       mirror.buffer.push({ seq: frame.seq, event });
+      mirror.bufferBytes += estimateEntryBytes(event);
+      mirror.lastEventAt = frame.at ?? Date.now();
       if (payload?.leafAfter) mirror.leaf = payload.leafAfter;
-      while (mirror.buffer.length > SESSION_BUFFER_LIMIT) {
-        mirror.buffer.shift();
+      // Two bounds, and the byte one is what a long run actually hits. Every drop is
+      // counted, and a reopen that sees a count takes the gap path (the page re-snapshots)
+      // rather than a timeline with a hole in it - the rule documented on `bufferDropped`.
+      while (mirror.buffer.length > SESSION_BUFFER_LIMIT || mirror.bufferBytes > SESSION_BUFFER_MAX_BYTES) {
+        const dropped = mirror.buffer.shift();
+        if (!dropped) break;
+        mirror.bufferBytes -= estimateEntryBytes(dropped.event);
         mirror.bufferDropped += 1;
+      }
+      // A settled run with no stream attached: the partial-message snapshot belongs to a
+      // page that is reading it. The next subscribe re-seeds it from the runtime's own
+      // snapshot (`subscribe` copies it), so keeping it for an unwatched session is only
+      // a copy of the last streamed message of every session this process ever opened.
+      if (event.type === "agent_settled" && mirror.streamCount === 0) {
+        mirror.streamingMessage = undefined;
+        mirror.streamingBytes = 0;
       }
       return;
     }
@@ -705,6 +746,11 @@ function applyFrame(frame: RuntimeEventFrame): void {
         if (mirror) {
           mirror.alive = false;
           mirror.running = false;
+          // The shell is kept (it is tiny, and `ensureMirror`'s gap contract needs it: an
+          // empty mirror with a drop count makes a reopen re-snapshot instead of replaying
+          // a timeline with a hole). The events and the streamed-message copy are not: the
+          // session is gone, no page is reading it, and nothing else ever releases them.
+          if (mirror.streamCount === 0) releaseMirrorEvents(mirror, "destroyed");
           for (const listener of [...mirror.gapListeners]) {
             try { listener(); } catch { /* closing */ }
           }
@@ -792,7 +838,8 @@ function ensureMirror(sessionId: string, info?: SessionInfo): SessionMirror {
       existing.cwd = info.cwd ?? existing.cwd;
     }
     return existing;
-  }  const mirror: SessionMirror = {
+  }
+  const mirror: SessionMirror = {
     sessionId,
     sessionFile: info?.path ?? null,
     cwd: info?.cwd ?? "",
@@ -804,6 +851,9 @@ function ensureMirror(sessionId: string, info?: SessionInfo): SessionMirror {
     leaf: null,
     seqAtSubscribe: null,
     buffer: [],
+    bufferBytes: 0,
+    streamingBytes: 0,
+    lastEventAt: Date.now(),
     bufferDropped: 0,
     listeners: new Set(),
     gapListeners: new Set(),
@@ -812,6 +862,89 @@ function ensureMirror(sessionId: string, info?: SessionInfo): SessionMirror {
   current.sessions.set(sessionId, mirror);
   return mirror;
 }
+
+/**
+ * Give back what a mirror holds *for a page that is not reading it*: the event buffer and
+ * the last streamed-message copy. The shell stays, with a drop count so the gap contract
+ * keeps its teeth - a reopen of a mirror whose events are gone takes the gap path (the page
+ * re-snapshots) instead of replaying a timeline with a hole in it.
+ *
+ * Reached from `session_lifecycle: destroyed` with no stream attached, from the pressure
+ * pruner, and from the meter's own release; never from a live stream, which is what the
+ * buffer exists for.
+ */
+function releaseMirrorEvents(mirror: SessionMirror, _reason: string): number {
+  const freed = mirror.bufferBytes + mirror.streamingBytes;
+  if (mirror.buffer.length > 0) {
+    mirror.bufferDropped += mirror.buffer.length;
+    mirror.buffer = [];
+  }
+  mirror.bufferBytes = 0;
+  mirror.streamingMessage = undefined;
+  mirror.streamingBytes = 0;
+  return freed;
+}
+
+/**
+ * Estimated bytes the web process keeps in its session mirrors: the event buffers of every
+ * session it has ever opened, plus their last streamed-message copies. This is the web's own
+ * heap - not the runtime's RSS - which is why it is a bucket of its own next to
+ * `sessions.live (runtime)` in `lib/server-memory.ts`.
+ */
+export function runtimeMirrorBytes(): number {
+  const current = state();
+  let total = 0;
+  for (const mirror of current.sessions.values()) {
+    total += mirror.bufferBytes + mirror.streamingBytes;
+  }
+  return total;
+}
+
+/** Mirrors this process holds: one per session it has ever opened (the shells are tiny). */
+export function runtimeMirrorCount(): number {
+  return state().sessions.size;
+}
+
+/** Mirrors keeping events while no page is reading them - the block the pruner can free. */
+export function runtimeMirrorReleasableBytes(): number {
+  const current = state();
+  let total = 0;
+  for (const mirror of current.sessions.values()) {
+    if (mirror.streamCount === 0 && !mirror.running) {
+      total += mirror.bufferBytes + mirror.streamingBytes;
+    }
+  }
+  return total;
+}
+
+/**
+ * Pressure: release the mirrors no page is reading, oldest event first, until the estimate
+ * halves. A mirror with a live stream is never touched (that buffer is what a reopen
+ * replays), and a running session is never touched, so this releases only cache the runtime
+ * can refill on the next subscribe.
+ */
+export function pruneRuntimeMirrors(targetBytes?: number): number {
+  const current = state();
+  const target = targetBytes ?? Math.floor(runtimeMirrorBytes() / 2);
+  let freed = 0;
+  const candidates = [...current.sessions.values()]
+    .filter((mirror) => mirror.streamCount === 0 && !mirror.running && (mirror.bufferBytes > 0 || mirror.streamingBytes > 0))
+    .sort((a, b) => a.lastEventAt - b.lastEventAt);
+  for (const mirror of candidates) {
+    if (target > 0 && freed >= target) break;
+    freed += releaseMirrorEvents(mirror, "pressure");
+  }
+  return freed;
+}
+
+registerCachePruner({
+  name: "runtime session mirrors",
+  // Derived: the runtime re-sends what a page needs when the page subscribes again, and the
+  // events kept here are for a stream that is not attached.
+  priority: 2,
+  bytes: runtimeMirrorBytes,
+  prune: (targetBytes) => pruneRuntimeMirrors(targetBytes),
+});
 
 // ---------------------------------------------------------------------------
 // Session proxies
@@ -968,9 +1101,15 @@ export class RuntimeSessionProxy {
     const mirror = ensureMirror(this.sessionId);
     mirror.isStreaming = snapshot.isStreaming === true;
     mirror.streamingMessage = snapshot.streamingMessage;
+    // Charged once, here, so the meter and the pruner add numbers instead of walking a
+    // partial message that can be megabytes long on the sampler's beat.
+    mirror.streamingBytes = snapshot.streamingMessage === undefined
+      ? 0
+      : estimateEntryBytes(snapshot.streamingMessage);
     mirror.leaf = snapshot.leaf ?? null;
     mirror.seqAtSubscribe = snapshot.seq;
     mirror.buffer = [];
+    mirror.bufferBytes = 0;
     // The fresh `seqAtSubscribe` is a hole-free starting point; the drops are the *old* window's
     // news and the streams that had to hear them are the ones that just re-subscribed.
     mirror.bufferDropped = 0;
