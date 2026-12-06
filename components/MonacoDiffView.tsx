@@ -15,7 +15,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { languageForPath } from "@/lib/editor/language";
 import { useDiffViewMode } from "@/hooks/useDiffViewMode";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { editorOptionsOf, readEditorSettings } from "@/lib/editor/settings/apply";
+import { editorOptionsOf, readEditorSettings, registerEditorCommands } from "@/lib/editor/settings/apply";
 import { registerDiffEditor } from "@/lib/editor/diff-editor-registry";
 import { installCancellationGate } from "@/lib/cancellation-gate";
 import { diffModelUri, disposeDiffModels, type DiffModel } from "./monaco-diff-models";
@@ -42,6 +42,14 @@ import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
  * the same object), following the app's light/dark theme, with the diff's own
  * washes (`diffEditor.insertedTextBackground` and the rest) already in the
  * generated palette.
+ *
+ * **The right column can be the file.** A working-tree diff's right side is the
+ * file as it lies on disk, so the pane that shows it is the place to fix it: with
+ * `editable` the right column takes keystrokes, every change is handed to the
+ * viewer as the buffer's words (auto save, Cmd/S+S, the tab's unsaved dot — the
+ * whole save machine of the `Edit` tab, with no second writer of the file), and the
+ * left column stays the record the diff was read from. The baseline is never typed
+ * in, in any shape of this widget.
  */
 
 /**
@@ -145,8 +153,10 @@ function loadMonacoForDiff(languages: readonly string[]): Promise<MonacoModule> 
  * an editor's options are fed into the page's shared model configuration, so a
  * read-only diff writing its own indentation would move the numbers every other
  * editor's document is measured with — the fight the Edit panel's registration
- * re-asserts against (`lib/editor/settings/apply.ts`). A diff is never typed
- * into, so it carries the typography and drops the indentation.
+ * re-asserts (`lib/editor/settings/apply.ts`). A diff carries the typography and
+ * drops the indentation: the numbers belong to the document, and the Edit tab (or,
+ * for an editable Diff, the right column of this same widget) is the surface that
+ * owns them.
  */
 const INDENTATION_OPTION_KEYS = new Set(["tabSize", "insertSpaces", "indentSize", "detectIndentation"]);
 
@@ -184,9 +194,85 @@ export interface MonacoDiffViewProps {
    * or session diff, where both sides are the same file.
    */
   modifiedPath?: string | null;
+  /**
+   * The **right** side is the reader's own document, and they can type in it.
+   *
+   * A working-tree diff's right column is the file as it lies on disk, and a buffer
+   * diff's is the reader's unsaved words: in both cases the pane is showing the
+   * document the reader is editing, so the pane is the place to edit it — the report
+   * that a file opened in `Diff` is read-only while its right column *is* the file.
+   * The left side stays a baseline in every shape: it is the record the diff was read
+   * from, never a buffer.
+   */
+  editable?: boolean;
+  /** The right side's text, as the reader changed it. */
+  onModifiedChange?: (value: string) => void;
+  /** The gesture that writes the buffer: the editor's own Cmd/Ctrl+S. */
+  onModifiedSave?: () => void;
+  /**
+   * The pane's undo and redo, handed to the viewer so its window-level key gesture can
+   * reach them. Monaco's own chord cannot: its `undo` is a `MultiCommand` whose first
+   * implementation asks the code editor service which editor has text focus, and in a
+   * standalone page that service does not know a diff editor's sub-editors, so the keystroke
+   * falls through to the browser's textarea undo (`UNDO_COMMAND_ID`). `null` when the widget
+   * has nothing to offer: a read-only column.
+   */
+  onUndoRedoHandle?: (handle: { undo: () => void; redo: () => void } | null) => void;
 }
 
-export function MonacoDiffView({ original, modified, filePath, modifiedPath }: MonacoDiffViewProps) {
+/** The app's save command, the id `CodeEditor` registers in the `Edit` tab. */
+const SAVE_FILE_COMMAND_ID = "pi.editor.save";
+/**
+ * The app's undo and redo, offered in the Diff pane's right column.
+ *
+ * Monaco's core `undo` is a `MultiCommand` whose first implementation asks the **code
+ * editor service** which editor has text focus. In a standalone page that service does not
+ * know a diff editor's two sub-editors, so the keystroke falls through to the
+ * `generic-dom-input-textarea` implementation and runs the browser's `execCommand('undo')`
+ * on Monaco's hidden textarea. Measured in the Diff pane's right column: twelve
+ * `Cmd/Ctrl+Z` pressings, `model.canUndo()` true throughout, nothing given back — and the
+ * textarea's native undo can hand an old snapshot of one line back to the buffer, which is
+ * a mangling, not an undo.
+ *
+ * The command asked of the editor directly works, and so does the document's own stack, so
+ * the pane registers the app's commands on the writable side, on the chords the Keyboard
+ * Shortcuts record gives them (`PI_DESK_COMMANDS`). A side that is not writable registers
+ * neither: nothing moves the baseline.
+ */
+const UNDO_COMMAND_ID = "pi.editor.undo";
+const REDO_COMMAND_ID = "pi.editor.redo";
+
+/**
+ * The undo stack, which Monaco's public `ITextModel` does not declare: the standalone API
+ * types a model by its read and write surface, while the stack belongs to the document
+ * (`model.canUndo()` answers at runtime, and the e2e reads it). One named cast is the door
+ * the Diff pane's undo and redo go through, so the cast is in one place and says why.
+ */
+type UndoableTextModel = { undo?: () => unknown; redo?: () => unknown };
+
+/**
+ * Whether the right column takes keystrokes.
+ *
+ * The pane's `editable` is the app's decision about this document, and the Settings ›
+ * Editor record's `editor.readOnly` is the reader's standing order about every editor
+ * in the app. Both must agree, so an editable Diff column is exactly as writable as
+ * the `Edit` tab of the same file — never a pane advertising a document the reader's
+ * own record said not to type into.
+ */
+function modifiedSideEditable(editable: boolean): boolean {
+  return editable && readEditorSettings().global["editor.readOnly"] !== true;
+}
+
+export function MonacoDiffView({
+  original,
+  modified,
+  filePath,
+  modifiedPath,
+  editable = false,
+  onModifiedChange,
+  onModifiedSave,
+  onUndoRedoHandle,
+}: MonacoDiffViewProps) {
   const { t } = useI18n();
   const { theme: appTheme } = useTheme();
   const themeId = editorThemeIdFor(appTheme);
@@ -214,6 +300,28 @@ export function MonacoDiffView({ original, modified, filePath, modifiedPath }: M
   const releaseDiffEditorRef = useRef<(() => void) | null>(null);
   const monacoRef = useRef<MonacoModule | null>(null);
   const modelsRef = useRef<DiffModel[] | null>(null);
+  /**
+   * The right side's text as this widget last reported it, and the flag that marks a
+   * programmatic write to the pair.
+   *
+   * A keystroke in the right column travels the long way: the widget reports it, the
+   * viewer puts it in the buffer, the buffer comes back as the pane's `modified`.
+   * Rebuilding the pair on that round trip takes the caret, the selection and the undo
+   * stack away from the hand that typed, so the pair recognises its own text and lets
+   * only the baseline move. The flag keeps the widget's own `setValue` from being
+   * reported back to the viewer as a keystroke.
+   */
+  const selfReportedRef = useRef<string | null>(null);
+  const applyingRef = useRef(false);
+  // The viewer's callbacks, through refs: the widget's listeners are Monaco's and are
+  // created once, and a listener closed over a render's arrow reports into a stale
+  // render.
+  const onModifiedChangeRef = useRef(onModifiedChange);
+  const onModifiedSaveRef = useRef(onModifiedSave);
+  const onUndoRedoHandleRef = useRef(onUndoRedoHandle);
+  onModifiedChangeRef.current = onModifiedChange;
+  onModifiedSaveRef.current = onModifiedSave;
+  onUndoRedoHandleRef.current = onUndoRedoHandle;
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -252,7 +360,12 @@ export function MonacoDiffView({ original, modified, filePath, modifiedPath }: M
       monacoRef.current = monaco;
       const editor = monaco.editor.createDiffEditor(hostRef.current, {
         originalEditable: false,
-        readOnly: true,
+        // The left side is a baseline and is never typed in. The right side is the
+        // file the reader has open whenever the pane says so, and Monaco's `readOnly`
+        // reaches the right column (the left one is forced read-only by
+        // `originalEditable`), so the one option is the whole difference between a
+        // diff you read and a diff you fix.
+        readOnly: !modifiedSideEditable(editable),
         renderSideBySide: sideBySide,
         // Monaco has a rule of its own for dropping a split layout to a single
         // merged column (`renderSideBySideInlineBreakpoint`, default 900px), and
@@ -303,8 +416,11 @@ export function MonacoDiffView({ original, modified, filePath, modifiedPath }: M
       disposeDiffModels(modelsRef.current ?? []);
       modelsRef.current = null;
     };
-    // `sideBySide` and `themeId` arrive through updateOptions / setTheme below;
-    // neither is a reason to rebuild the widget.
+    // `sideBySide` and `themeId` arrive through updateOptions / setTheme below; neither is
+    // a reason to rebuild the widget. `editable` is read at creation for its first verdict,
+    // and a verdict that moves (the read lands truncated, the record's read-only switch is
+    // flipped) is a live option, taken by the effect below — the reader's caret and undo
+    // stack are the widget's, not the verdict's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath, modifiedPath, languageKey]);
 
@@ -316,6 +432,25 @@ export function MonacoDiffView({ original, modified, filePath, modifiedPath }: M
     const monaco = monacoRef.current;
     const editor = editorRef.current;
     if (!monaco || !editor || !ready) return;
+    const current = modelsRef.current;
+    if (editable && current) {
+      const [currentOriginal, currentModified] = current;
+      // The incoming right side is this widget's own text: the reader's keystroke
+      // made it, the viewer put it in the buffer, and the buffer has come back as a
+      // prop. A pair rebuilt here is a caret, a selection and an undo stack taken
+      // away in the middle of a word, so the pair stays and only the baseline moves
+      // (`setValue` on the left document is enough: Monaco recomputes the diff on a
+      // model change).
+      if (modified === (selfReportedRef.current ?? currentModified.getValue())) {
+        applyingRef.current = true;
+        try {
+          if (currentOriginal.getValue() !== original) currentOriginal.setValue(original);
+        } finally {
+          applyingRef.current = false;
+        }
+        return;
+      }
+    }
     const previous = modelsRef.current ?? [];
     const pairId = ++modelPairSeq;
     const created: DiffModel[] = [];
@@ -339,9 +474,100 @@ export function MonacoDiffView({ original, modified, filePath, modifiedPath }: M
       }
     }
     modelsRef.current = created;
-    editor.setModel({ original: created[0], modified: created[1] });
+    applyingRef.current = true;
+    try {
+      editor.setModel({ original: created[0], modified: created[1] });
+    } finally {
+      applyingRef.current = false;
+    }
+    // The pair's right document is now the widget's own text, whatever it was
+    // before: the recognition above answers to this value and to nothing older.
+    selfReportedRef.current = modified;
     disposeDiffModels(previous);
-  }, [original, modified, filePath, modifiedPath, language, modifiedLanguage, ready]);
+  }, [original, modified, filePath, modifiedPath, language, modifiedLanguage, ready, editable]);
+
+  // The right column's keystrokes, handed to the viewer as the buffer's words.
+  // The listener is on the **editor**, so it follows a model swap: a watcher's
+  // refetch hands over a new pair and the next keystroke is reported just the same.
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || !ready || !editable) return;
+    const sub = editor.getModifiedEditor().onDidChangeModelContent(() => {
+      if (applyingRef.current) return;
+      const value = editor.getModifiedEditor().getValue();
+      selfReportedRef.current = value;
+      onModifiedChangeRef.current?.(value);
+    });
+    return () => sub.dispose();
+  }, [editable, ready]);
+
+  // The reader's gestures inside the widget, on the side that owns the buffer. The ids are
+  // the app's (`PI_DESK_COMMANDS`), so the Keyboard Shortcuts page owns every chord: the save
+  // is the id `CodeEditor` registers in the `Edit` tab, and the window's capture-phase
+  // `Cmd/S+S` answers first, so the command is the second door to the one write path and never
+  // a press that does nothing. The undo and the redo run the document's own stack, and are
+  // handed up to the viewer, whose capture-phase gesture is the door that answers the key
+  // (`UNDO_COMMAND_ID` for why Monaco's own chord is not).
+  useEffect(() => {
+    const widget = editorRef.current;
+    if (!widget || !ready || !editable) return;
+    const modified = widget.getModifiedEditor();
+    const writable = modifiedSideEditable(editable);
+    // The model is read when the gesture is made, never captured: a refresh swaps the pair
+    // under this widget, and an undo asked of a model the swap released is an undo that
+    // answers nothing (or throws in a page that has just closed a Diff tab).
+    const step = (direction: "undo" | "redo") => {
+      (modified.getModel() as UndoableTextModel | null)?.[direction]?.();
+    };
+    const undo = () => step("undo");
+    const redo = () => step("redo");
+    const unregister = registerEditorCommands(modified, [
+      {
+        id: SAVE_FILE_COMMAND_ID,
+        label: t("editor.command.save"),
+        precondition: "editorTextFocus",
+        contextMenuGroupId: "1_modification",
+        contextMenuOrder: 5,
+        run: () => onModifiedSaveRef.current?.(),
+      },
+      ...(writable
+        ? [
+            {
+              id: UNDO_COMMAND_ID,
+              label: t("editor.command.undo"),
+              precondition: "editorTextFocus",
+              contextMenuGroupId: "1_undo",
+              contextMenuOrder: 1,
+              run: undo,
+            },
+            {
+              id: REDO_COMMAND_ID,
+              label: t("editor.command.redo"),
+              precondition: "editorTextFocus",
+              contextMenuGroupId: "1_undo",
+              contextMenuOrder: 2,
+              run: redo,
+            },
+          ]
+        : []),
+    ]);
+    // The viewer's window-level gesture is the door that answers the key (see
+    // `onUndoRedoHandle`); the registration above is the menu's and the palette's.
+    onUndoRedoHandleRef.current?.(writable ? { undo, redo } : null);
+    return () => {
+      onUndoRedoHandleRef.current?.(null);
+      unregister();
+    };
+  }, [editable, ready, t]);
+
+  // The pane's verdict on this document can move under a live widget: the file's
+  // read lands truncated, or the record's read-only switch is flipped. `readOnly` is
+  // a live option, so the column changes without throwing the reader's caret away.
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || !ready) return;
+    editor.updateOptions({ readOnly: !modifiedSideEditable(editable) } as never);
+  }, [editable, ready]);
 
   // The layout switch moves the render mode in place — a rebuild would throw
   // away the reader's scroll and expanded regions. `sideBySide` is the reader's
@@ -371,14 +597,26 @@ export function MonacoDiffView({ original, modified, filePath, modifiedPath }: M
     if (!editor || !ready) return;
     const file = readEditorSettings();
     const options = diffEditorOptionsOf(editorOptionsOf(file, { languageId: language, fileName: filePath ?? undefined }));
-    for (const side of [editor.getOriginalEditor(), editor.getModifiedEditor()]) {
-      side.updateOptions({ ...options, wordWrap: "off" } as never);
+    const sideEditable = modifiedSideEditable(editable);
+    for (const [side, sideEditor] of [
+      ["original", editor.getOriginalEditor()],
+      ["modified", editor.getModifiedEditor()],
+    ] as const) {
+      // The record's `editor.readOnly` is the app-wide standing order; the pane's
+      // editable fact is the local one. The widget recomputes the left column's
+      // read-only state from `originalEditable`, and stating both here keeps a
+      // record-wide read-only switch from being undone by an editable right column.
+      sideEditor.updateOptions({
+        ...options,
+        wordWrap: "off",
+        readOnly: side === "original" ? true : !sideEditable,
+      } as never);
     }
     // The record reaches the page's shared editor configuration, and the diff
     // widget reads that configuration too: the layout is re-asserted after the
     // record is applied, so the record's defaults cannot take the split away.
-    editor.updateOptions({ renderSideBySide: sideBySide } as never);
-  }, [language, filePath, ready, sideBySide]);
+    editor.updateOptions({ renderSideBySide: sideBySide, readOnly: !sideEditable } as never);
+  }, [language, filePath, ready, sideBySide, editable]);
 
   if (failed) {
     return <div className="file-diff-empty">{t("files.diffDenied.unresolvable")}</div>;

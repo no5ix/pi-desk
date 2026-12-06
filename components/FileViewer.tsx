@@ -32,6 +32,8 @@ import {
 } from "@/lib/editor/auto-save";
 import { readEditorAutoSave, subscribeEditorAutoSave } from "@/lib/editor/auto-save-settings";
 import { readOutcomeOf, type ReadReason } from "@/lib/editor/document-sync";
+import { currentPlatform, parseKeybinding } from "@/lib/editor/settings/keys";
+import { piDeskChords } from "@/lib/editor/settings/apply";
 import { SOURCE_HIGHLIGHT_MAX_LINES, sourceHighlightWindow } from "@/lib/source-highlight-window";
 import { perf } from "@/lib/perf-marks";
 import ReactMarkdown from "react-markdown";
@@ -1552,6 +1554,20 @@ function TextFileViewer({
   /** Read by the machine's gates without re-creating the machine. */
   const untitledRef = useRef(untitled);
   const displayModeRef = useRef<DisplayMode>(requestedInitialDisplayMode);
+  /**
+   * The Diff pane's verdict: its right column **is this file**, and the reader can
+   * type in it. Read by the save machine's gate and by the Cmd/S+S gesture exactly as
+   * `displayModeRef` is — both are asked of a machine and a listener that outlive the
+   * render which decided them.
+   */
+  const editableDiffRef = useRef(false);
+  /**
+   * The Diff pane's undo and redo, handed up by the widget. The window's key gesture is the
+   * door that answers `Cmd/Ctrl+Z` there — Monaco's own chord cannot reach a diff editor's
+   * sub-editors in a standalone page (see `UNDO_COMMAND_ID` in `MonacoDiffView.tsx`) — so it
+   * needs the pane's gesture, not Monaco's command id.
+   */
+  const diffUndoRedoRef = useRef<{ undo: () => void; redo: () => void } | null>(null);
   untitledRef.current = untitled;
   /**
    * The shell's writer, and the path, read through refs, exactly as the gates read
@@ -2022,8 +2038,14 @@ function TextFileViewer({
     // whose target is gone.
     enabled: () => {
       if (untitledRef.current && !shellWriterRef.current) return false;
-      if (displayModeRef.current !== "edit") return false;
-      return true;
+      // The editor owns the buffer in `Edit`, and in `Diff` whenever the pane's right
+      // column is the file: there the reader types into the very change they opened the
+      // diff to read, and the same machine writes it, with the same version rule and
+      // the same refusals. Every other view is a reading view, where a buffer change
+      // can only be words typed somewhere else and not on screen.
+      if (displayModeRef.current === "edit") return true;
+      if (displayModeRef.current === "diff") return editableDiffRef.current;
+      return false;
     },
     // Settings › Editor › Auto save. Read per decision, so a flip takes the next
     // keystroke: off means the machine never writes by itself — the timer, the
@@ -2248,6 +2270,20 @@ function TextFileViewer({
   }, [dirty, setDraftAndDirty]);
 
   /**
+   * Does this key event belong to **this** viewer: its target sits in the row, or the focused
+   * element is inside it. The window's capture-phase listener runs in every viewer the panel
+   * keeps mounted, so ownership is the whole gate — a listener that answers for all of them
+   * writes, undoes and redoes every open file at once.
+   */
+  const aimsAtThisViewer = useCallback((target: EventTarget | null) => {
+    const row = viewerRowRef.current;
+    if (!row) return false;
+    const node = target instanceof Element ? target : null;
+    const focused = document.activeElement;
+    return (node?.closest(".file-viewer-shell") ?? null) === row || (focused != null && row.contains(focused));
+  }, []);
+
+  /**
    * Cmd/Ctrl+S, for the whole of the viewer.
    *
    * This used to be a `keydown` listener on `window`, in **capture**, in every viewer
@@ -2275,16 +2311,9 @@ function TextFileViewer({
    * to answer nothing at all.
    */
   const saveFromGesture = useCallback((event: KeyboardEvent) => {
-    if (displayModeRef.current !== "edit") return;
+    if (displayModeRef.current !== "edit" && !editableDiffRef.current) return;
     if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
-    const row = viewerRowRef.current;
-    if (!row) return;
-    const target = event.target instanceof Element ? event.target : null;
-    const focused = document.activeElement;
-    const aimedHere =
-      (target?.closest(".file-viewer-shell") ?? null) === row ||
-      (focused != null && row.contains(focused));
-    if (!aimedHere) return;
+    if (!aimsAtThisViewer(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     // A document the shell can write where it lies (a file with a path, the browser's
@@ -2297,7 +2326,61 @@ function TextFileViewer({
       return;
     }
     void saveDraft();
-  }, [saveDraft, saveUntitled]);
+  }, [aimsAtThisViewer, saveDraft, saveUntitled]);
+
+  /**
+   * Undo and redo in the Diff pane's right column, on the chords the record gives the app's
+   * `pi.editor.undo` / `pi.editor.redo` (the Keyboard Shortcuts page edits those; the shipped
+   * defaults sit under them).
+   *
+   * Monaco's own chord cannot do this here: its `undo` is a `MultiCommand` whose first
+   * implementation asks the **code editor service** which editor has text focus, and in a
+   * standalone page that service does not know a diff editor's sub-editors, so the keystroke
+   * falls through to the browser's `execCommand('undo')` on Monaco's hidden textarea. Measured
+   * in the pane: twelve pressings, `model.canUndo()` true throughout, nothing given back — and
+   * the textarea's native undo can hand an old snapshot of one line back to the buffer, which is
+   * a mangling, not an undo. The pane hands over its two gestures, and the reader's document
+   * moves by its own undo stack.
+   *
+   * The `Edit` tab is not in this gate: it is a `CodeEditor`, and Monaco's chord reaches it.
+   * The app has never intercepted its undo, and does not start.
+   */
+  const undoRedoFromGesture = useCallback((event: KeyboardEvent) => {
+    if (!editableDiffRef.current) return;
+    const key = event.key.toLowerCase();
+    if (key !== "z") return;
+    if (!aimsAtThisViewer(event.target)) return;
+    const step = diffUndoRedoRef.current;
+    if (!step) return;
+    const mac = currentPlatform() === "mac";
+    // `mod` is the platform's primary key (⌘ on the Mac, Ctrl elsewhere) and the other one
+    // names a different chord; a chord that does not name a pressed key does not match.
+    const primary = mac ? event.metaKey : event.ctrlKey;
+    const foreign = mac ? event.ctrlKey : event.metaKey;
+    const chords = piDeskChords();
+    const matches = (id: string, fallback: string) => {
+      const parsed = parseKeybinding(chords[id]?.[0] ?? fallback);
+      const chord = parsed.error ? null : parsed.chords[0];
+      if (!chord || chord.key !== key || foreign) return false;
+      const wants = new Set(chord.modifiers);
+      if (wants.has("mod") ? !primary : primary) return false;
+      if (wants.has("shift") !== event.shiftKey) return false;
+      if (wants.has("alt") !== event.altKey) return false;
+      if (wants.has("ctrl") && !event.ctrlKey) return false;
+      return true;
+    };
+    if (matches("pi.editor.undo", "mod+z")) {
+      event.preventDefault();
+      event.stopPropagation();
+      step.undo();
+      return;
+    }
+    if (matches("pi.editor.redo", "mod+shift+z")) {
+      event.preventDefault();
+      event.stopPropagation();
+      step.redo();
+    }
+  }, [aimsAtThisViewer]);
 
   const viewerRowRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -2313,8 +2396,12 @@ function TextFileViewer({
     // replaced saved every open file at once and opened the OS panel for every scratch
     // buffer in the strip.
     window.addEventListener("keydown", saveFromGesture, true);
-    return () => window.removeEventListener("keydown", saveFromGesture, true);
-  }, [saveFromGesture]);
+    window.addEventListener("keydown", undoRedoFromGesture, true);
+    return () => {
+      window.removeEventListener("keydown", saveFromGesture, true);
+      window.removeEventListener("keydown", undoRedoFromGesture, true);
+    };
+  }, [saveFromGesture, undoRedoFromGesture]);
 
   // The editor saves itself, one second after the typing stops. A Save button in a
   // row of its own asked the reader to press it for every keystroke they made; the
@@ -2900,6 +2987,84 @@ function TextFileViewer({
         : displayMode;
 
   /**
+   * The Diff pane's right column **is this file**, so the pane is the place to edit
+   * it.
+   *
+   * The working tree's diff answers with the file's own bytes on the right, and a
+   * buffer diff answers with the reader's unsaved words: the left side is a record,
+   * the right side is the document. A pane that shows a document and refuses keystrokes
+   * is the report this answers — a file opened in `Diff` could not be edited, and the
+   * change the reader came to read could not be fixed where it was written.
+   *
+   * What is **not** in this list is each shape where the right column is somebody
+   * else's text: a **commit** tab (its pair is the commit's copy and its parent's, and
+   * writing those bytes to the working file would paste history into the present), a
+   * comparison (`a ↔ b` — two files on disk, neither the reader's
+   * document, and a second live draft of the left file is the regression that note
+   * names), a session's record (its right side is the bytes that session wrote, not
+   * the file now), a deleted file, a binary, a read that has not landed or stopped at
+   * a prefix (the pane's right column is the viewer's read of the file, so a prefix
+   * would paint a truncated document and answer "is this buffer clean?" against a
+   * prefix), and a path the editor will not hold.
+   */
+  const diffEditable = effectiveDisplayMode === "diff"
+    && !diffCommitSha
+    && !isCompareTab
+    && canEdit
+    && !isDeletedDiff
+    && data !== null
+    && !data.truncated
+    && diffHasSides
+    && (diffSource === "git" || diffSource === "buffer");
+  editableDiffRef.current = diffEditable;
+
+  /** The working tree's answer carries a usable pair, so it can be the baseline. */
+  const gitDiffHasSides = typeof gitDiff?.original === "string" && typeof gitDiff?.modified === "string";
+  /**
+   * The pair the pane paints, and the record it is read from.
+   *
+   * The source rule above lets a buffer with edits outrank the working tree, and for a
+   * reading view that is right: the words on screen are the reader's. In a pane you type
+   * in the same rule moves the **left** column from HEAD's copy to the disk's on the
+   * first keystroke, so the diff changes shape under the hand that is editing it. While
+   * the pane is editable the baseline stays the record's and only the right side follows
+   * the buffer. `diffPaneSource` is what the pane says about itself in the same breath —
+   * its note row, its switch, and the pair, always one story.
+   */
+  const diffPaneSource: "session" | "git" | "buffer" = diffEditable && gitDiffHasSides ? "git" : diffSource;
+  const diffPaneBasis = diffPaneSource === "git" ? gitDiff : diffPaneSource === "session" ? sessionDiff : null;
+  const diffPane = diffPaneSource === "buffer"
+    ? { original: diskContent, modified: draft ?? diskContent }
+    : typeof diffPaneBasis?.original === "string" && typeof diffPaneBasis?.modified === "string"
+      ? { original: diffPaneBasis.original, modified: diffPaneBasis.modified }
+      : null;
+  /**
+   * The right column: the document's own words.
+   *
+   * While the pane is editable, the text it shows is the viewer's read of the file
+   * plus whatever the reader has typed — never the diff answer's `modified`. The two
+   * are the same bytes a moment later, but a write's settle clears the buffer a full
+   * beat before the working tree's answer is re-read: painted from the record, the
+   * column shows the **pre-write** text for that beat, which is the reader's words
+   * vanishing at the moment they are saved, and a pair rebuilt under the typing hand.
+   */
+  const diffPaneModified = diffEditable ? (draft ?? diskContent) : (diffPane?.modified ?? "");
+
+  /**
+   * A keystroke in the Diff pane's right column is a keystroke in the file.
+   *
+   * One rule with the `Edit` tab, on purpose: the words are the buffer, the buffer is
+   * what auto save writes, the tab's dot is the unsaved mark, and the disk's text is
+   * the thing a keystroke has to return to before the buffer counts as clean again.
+   */
+  const handleDiffEdit = useCallback((value: string) => {
+    if (!editableDiffRef.current) return;
+    const disk = dataRef.current?.content ?? "";
+    if (value === (draftRef.current ?? disk)) return;
+    setDraftAndDirty(value === disk ? null : value);
+  }, [setDraftAndDirty]);
+
+  /**
    * The document's language and indentation, as the header shows them.
    *
    * The **choices** are the tab's (`languageOverride`, `indentOverride`), because the
@@ -3254,9 +3419,9 @@ function TextFileViewer({
    * A read that failed joins whichever of the two is on the row, and takes the row only
    * when neither has anything more urgent to say.
    */
-  const saveNews = effectiveDisplayMode === "edit"
+  const saveNews = (effectiveDisplayMode === "edit" || diffEditable)
     && (externalChange || saveState === "conflict" || saveState === "error");
-  const bufferNews = effectiveDisplayMode === "edit" && (untitled || !autoSaveOn);
+  const bufferNews = (effectiveDisplayMode === "edit" || diffEditable) && (untitled || !autoSaveOn);
 
   /**
    * The row's sentence about a read of this document that failed, and the one gesture
@@ -3442,8 +3607,10 @@ function TextFileViewer({
               changed until a hand writes it, so the row carries the writing. With auto
               save on, nothing needs pressing and no control is drawn. One icon on the
               row's square-chip family, the word kept as its tooltip and accessible name;
-              it presses the same route as Command-S. */}
-          {effectiveDisplayMode === "edit" && !untitled && !autoSaveOn ? (
+              it presses the same route as Command-S. The editable **Diff** pane owns the
+              same buffer, so the chip is drawn there too — the row writes the document the
+              pane is showing, whichever of the two surfaces the words were typed into. */}
+          {(effectiveDisplayMode === "edit" || diffEditable) && !untitled && !autoSaveOn ? (
             <button
               type="button"
               className="file-viewer-icon-button file-viewer-save-button"
@@ -3565,9 +3732,9 @@ function TextFileViewer({
               type="button"
               className="file-viewer-mode-button"
               onClick={() => setPreferGitDiff((value) => !value)}
-              title={t(diffSource === "git" ? "files.diffSwitchToSession" : "files.diffSwitchToGit")}
+              title={t(diffPaneSource === "git" ? "files.diffSwitchToSession" : "files.diffSwitchToGit")}
             >
-              {t(diffSource === "git" ? "files.diffSwitchToSession" : "files.diffSwitchToGit")}
+              {t(diffPaneSource === "git" ? "files.diffSwitchToSession" : "files.diffSwitchToGit")}
             </button>
           )}
 
@@ -3710,9 +3877,9 @@ function TextFileViewer({
                   mode: DISPLAY_MODE_GLYPHS[mode],
                   label: t(DISPLAY_MODE_LABEL_KEYS[mode]),
                   title: mode === "diff"
-                    ? t(diffSource === "session"
+                    ? t(diffPaneSource === "session"
                       ? "files.diffFromSessionTitle"
-                      : diffSource === "buffer" ? "files.diffFromBufferTitle" : "i18n.compareHead")
+                      : diffPaneSource === "buffer" ? "files.diffFromBufferTitle" : "i18n.compareHead")
                     : t(DISPLAY_MODE_LABEL_KEYS[mode]),
                 }))}
                 current={DISPLAY_MODE_GLYPHS[effectiveDisplayMode]}
@@ -3832,26 +3999,44 @@ function TextFileViewer({
             {isCompareTab && (
               <div className="file-diff-source-note">{compareLabel}</div>
             )}
-            {diffSource === "session" && (
+            {diffPaneSource === "session" && (
               <div className="file-diff-source-note">
                 {t("files.diffFromSession", { count: sessionDiff?.changes ?? 0 })}
               </div>
             )}
-            {diffSource === "buffer" && (
+            {diffPaneSource === "buffer" && (
               <div className="file-diff-source-note">
                 {t("files.diffFromBuffer")}
               </div>
             )}
-            {diffHasSides ? (
+            {/* The one sentence the pane owes the reader before they type: the column on
+                the right is not a picture of the change, it *is* the file, and a
+                keystroke in it is a keystroke in the document. Named for the record it
+                is read from — a buffer diff's own row already says the words are
+                unsaved. */}
+            {diffEditable && diffPaneSource !== "buffer" && (
+              <div className="file-diff-source-note">
+                {t(autoSaveOn ? "files.diffEditableAuto" : "files.diffEditableManual")}
+              </div>
+            )}
+            {diffPane ? (
               <MonacoDiffView
-                original={activeDiff?.original ?? ""}
-                modified={activeDiff?.modified ?? ""}
+                original={diffPane.original}
+                modified={diffPaneModified}
                 filePath={filePath}
                 // A comparison is two files, and they need not be of the same
                 // kind: `config.json` beside `schema.ts` is one pair and two
                 // languages, and painting the right file in the left one's
                 // tokenizer is a second file the reader cannot read.
                 modifiedPath={compareWith}
+                // The right column is the document: keystrokes go to the buffer, the
+                // machine auto-saves them, and the editor's own Cmd/S+S writes them.
+                editable={diffEditable}
+                onModifiedChange={handleDiffEdit}
+                onModifiedSave={() => void saveDraft()}
+                onUndoRedoHandle={(handle) => {
+                  diffUndoRedoRef.current = handle;
+                }}
               />
             ) : (
               <DiffView patch={activeDiff?.patch ?? ""} />

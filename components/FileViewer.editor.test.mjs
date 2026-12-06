@@ -98,15 +98,16 @@ await test("Cmd and Ctrl+S save while the file is open in the editor", async () 
   // not met consumes the key, and a press the reader made reached no handler at all
   // while the row's Save chip kept writing. So the viewer listens on the window in
   // **capture** and answers only for the document it owns.
-  assert.match(viewer, /if \(displayModeRef\.current !== "edit"\) return;/, "outside the edit view the key is the reader's");
+  assert.match(viewer, /if \(displayModeRef\.current !== "edit" && !editableDiffRef\.current\) return;/,
+    "outside a view that owns a buffer the key is the reader's. The editable Diff pane owns one — its right column is the file (`FileViewer.diff-edit.test.mjs`) — so it answers for the same document the `Edit` tab does, and no other view does");
   assert.match(viewer, /event\.key\.toLowerCase\(\) !== "s"/);
-  assert.match(viewer, /const aimedHere =[\s\S]*?=== row \|\|\s*\(focused != null && row\.contains\(focused\)\);/,
-    "the press belongs to the viewer that owns it: its target's row, or the focus that row holds");
-  assert.match(viewer, /if \(!aimedHere\) return;/,
+  assert.match(viewer, /const aimsAtThisViewer = useCallback\(\(target: EventTarget \| null\) => \{[\s\S]*?=== row \|\|\s*\(focused != null && row\.contains\(focused\)\);/,
+    "the press belongs to the viewer that owns it: its target's row, or the focus that row holds — one rule, read by every gesture the viewer answers");
+  assert.match(viewer, /if \(!aimsAtThisViewer\(event\.target\)\) return;/,
     "a panel the key is not aimed at saves nothing: one press, one document");
   assert.match(viewer, /window\.addEventListener\("keydown", saveFromGesture, true\)/,
     "capture on the window: the viewer is asked before an editor chord can swallow the press");
-  assert.match(viewer, /return \(\) => window\.removeEventListener\("keydown", saveFromGesture, true\);/,
+  assert.match(viewer, /return \(\) => \{[\s\S]*?window\.removeEventListener\("keydown", saveFromGesture, true\);[\s\S]*?\};/,
     "and the listener is taken back");
   assert.doesNotMatch(viewer, /closest?\("\.monaco-editor"\)/,
     "the row no longer steps aside for Monaco: a chord that answers nothing left the reader's Command-S inert");

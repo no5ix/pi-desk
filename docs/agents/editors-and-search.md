@@ -1237,6 +1237,97 @@ opens the editor and is never reloaded; a poisoned page reloads **exactly** its 
 of times, lands on the row (`role="alert"`, the stale wording, the Reload button), stops
 reloading there, leaves the record at the budget, and reports no uncaught error.
 
+## 11. The Diff pane's right column is the file
+
+The report: a file opened in the `Diff` view mode **cannot be edited** — not by typing, not
+by `Cmd/S+S`, not by auto save — while the pane's right column is the file's own bytes. The
+reader came to the change to read it, and could not fix it where it was written.
+
+- The rule: the Diff pane is editable exactly when its **right column is the reader's
+  document** — the working tree's diff (its right side is the file as it lies on disk) and
+  the buffer diff (its right side is the reader's unsaved words). One named verdict,
+  `diffEditable` in `components/FileViewer.tsx`, and it refuses every shape whose right side
+  is somebody else's text: a **commit** tab (its pair is the commit's copy and its
+  parent's — writing those bytes to the working file pastes history into the present), a
+  **comparison** (`a ↔ b`: two files on disk, neither the reader's document, and a second
+  live draft of the left file is the regression section 2 names), a **session's record**
+  (the bytes that session wrote, not the file as it is now), a deleted file, a binary, a
+  read that has not landed or stopped at a prefix, a path the editor will not hold — and the
+  app-wide `editor.readOnly` of Settings › Editor, which is the reader's standing order
+  about every editor: an editable Diff column is exactly as writable as the `Edit` tab of
+  the same file, never more.
+- **One buffer, one writer.** A keystroke in the right column is reported —
+  `onDidChangeModelContent` on the *modified* editor, so it follows a model swap — into
+  `setDraftAndDirty`, the same setter the `Edit` tab's `onChange` uses. Auto save, the
+  version base (section 6), the tab's unsaved dot, the Save chip, the conflict row, the
+  watcher's `externalChange` and the closing flush all answer to it unchanged. The machine's
+  `enabled` gate names `diff` beside `edit` — no other view writes anything — and
+  `saveFromGesture`, the window's capture-phase `Cmd/S+S`, widens the same way. Inside the
+  widget the app's own `pi.editor.save` is registered on the modified editor, on the
+  record's chord, exactly as `CodeEditor` registers it, so there is no second write path and
+  no press that answers nothing.
+- **The baseline does not move under the typing hand.** The source rule lets a dirty buffer
+  outrank the working tree, and for a reading view that is right. In a pane you type in, the
+  same rule moves the **left** column from HEAD's copy to the disk's on the first keystroke:
+  the diff changes shape under the hand that is editing it. While the pane is editable the
+  pair is read from one source (`diffPaneSource`), the left side stays the record's copy and
+  only the right side follows the buffer (`diffPaneModified`). The pane's note row, its
+  record switch and the File Mode list's title are read from that same source, so the pane
+  tells one story about what it shows.
+- **The round trip never rebuilds the pair.** A keystroke travels widget → buffer → prop.
+  Rebuilding the model pair on that return takes the caret, the selection and the undo stack
+  away in the middle of a word, so `components/MonacoDiffView.tsx` recognises its own text
+  (`selfReportedRef`; the pair's URI names the pair, which is what the e2e reads) and moves
+  only the baseline, with `setValue` on the left document. The right side is the **viewer's
+  read of the file** under the reader's words (`draft ?? diskContent`), never the diff
+  answer's `modified`: a write's settle clears the buffer a beat before the working tree is
+  re-read, and painted from the record the column shows the **pre-write** text for that beat
+  — the reader's words vanishing at the moment they are saved.
+- The left side is never typed in: `originalEditable: false` in every shape, and Monaco's
+  `readOnly` reaches only the right column. The revert arrows and the gutter menu that an
+  editable side brings apply changes **into** the right side (discard a change), and the save
+  machine treats that as typing, which is what it is.
+- **`Cmd/S+S` writes, and `Cmd/Ctrl+Z` gives words back.** The window's capture-phase
+  handler answers the save for the Diff pane's Monaco textarea as it does for the editor, and
+  the pane registers the app's `pi.editor.save` on the writable column, so there is no press
+  that answers nothing. Undo is the harder half: Monaco's core `undo` is a `MultiCommand`
+  whose first implementation asks the **code editor service** which editor has text focus,
+  and in a standalone page that service does not know a diff editor's sub-editors — the
+  keystroke falls through to the `generic-dom-input-textarea` implementation and runs the
+  browser's `execCommand('undo')` on Monaco's hidden textarea. Measured: twelve `Cmd/Ctrl+Z`
+  in the right column, `model.canUndo()` true the whole time, nothing given back, and the
+  textarea's own undo occasionally handing an old snapshot of one line back to the buffer —
+  a mangling, not an undo. (Asked of the editor directly — `modified.trigger("undo")` — the
+  command works, and so does the document's own `model.undo()`. It is the **keystroke** that
+  cannot find the editor.) So the widget registers `pi.editor.undo` / `pi.editor.redo` on the
+  writable side, running the document's `undo()` / `redo()`, and **hands the two gestures up to
+  the viewer**: `undoRedoFromGesture` answers the key in the capture phase, the same family as
+  the save, behind the same ownership gate (`aimsAtThisViewer`) and the pane's verdict
+  (`editableDiffRef`), reading the chord from the record (`piDeskChords()`) with the shipped
+  `mod+z` / `mod+shift+z` under it. `PI_DESK_COMMANDS` names those chords, so the Keyboard
+  Shortcuts page edits them and a rebind moves both doors — the key and the context menu, the
+  command palette and the widget's registration. The `Edit` tab is outside this gate: it is a
+  `CodeEditor`, Monaco's chord reaches it, and the app has never intercepted its undo.
+- The pane says what it is before the reader types: the note row (`files.diffEditableAuto`
+  / `files.diffEditableManual`) names the right column as the file and how it gets written.
+  A buffer diff's own row already says the words are unsaved, so the sentence is not said twice.
+
+Tests: `components/FileViewer.diff-edit.test.mjs` (the verdict and every exclusion, the
+auto-save, `Cmd/S+S` and undo/redo gates, one buffer with one writer, the stable baseline and
+the round-trip guard, which side is writable, the chords in the Pi Desk table, the sentence in
+all three locales) and `e2e/file-diff-edit.mjs` with `e2e/file-diff-edit.fixture.jsx`, which
+types into the real
+`FileViewer`'s Diff pane over a disk the page owns and asserts: the typed bytes on the disk,
+the pair's URI and the caret's column unchanged across the typing and the save, HEAD's copy
+unmoved on the left, the unsaved mark lighting and clearing, undo giving the words back and
+the machine writing that, the redo giving them back and the machine writing that too, `Cmd/S+S` and the Save chip each writing with auto save off, and a
+commit tab's and a comparison's columns closed. The undo press is taken from the **page's**
+platform (`navigator.platform` → `Meta` on the Mac, `Control` elsewhere) because `mod` is the
+platform's primary key: a run that hard-codes `Control+z` on a Mac host measures the browser's
+textarea undo and nothing else. The undo assertions carry Monaco's own facts in their failure
+detail (`__undoFacts`: text focus, `model.canUndo()`, the side's `readOnly`), because the three
+doors an undo can take fail for three different reasons.
+
 ## What is not verified
 
 - `e2e/editor-find.mjs` needs a Chromium download and an esbuild bundle of the

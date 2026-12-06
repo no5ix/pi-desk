@@ -137,6 +137,13 @@ export interface PiDeskCommand {
 export const PI_DESK_COMMANDS: readonly PiDeskCommand[] = [
   { id: "pi.editor.save", label: "Save file", labelKey: "editor.command.save", key: "mod+s", when: "editorTextFocus" },
   { id: "pi.editor.find", label: "Find in file", labelKey: "editor.command.find", key: "mod+f", when: "editorTextFocus" },
+  // Undo and redo in the Diff pane's right column, where Monaco's core `undo` cannot reach:
+  // it is a `MultiCommand` whose first implementation asks the code editor service which
+  // editor has text focus, and in a standalone page that service does not know a diff
+  // editor's sub-editors, so the keystroke falls through to the browser's textarea undo.
+  // The pane registers these in its place (see `MonacoDiffView.tsx`), on these chords.
+  { id: "pi.editor.undo", label: "Undo", labelKey: "editor.command.undo", key: "mod+z", when: "editorTextFocus" },
+  { id: "pi.editor.redo", label: "Redo", labelKey: "editor.command.redo", key: "mod+shift+z", when: "editorTextFocus" },
 ];
 
 const PI_DESK_BY_ID = new Map(PI_DESK_COMMANDS.map((command) => [command.id, command] as const));

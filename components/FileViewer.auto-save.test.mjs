@@ -133,8 +133,8 @@ test("a document that goes away writes what it is holding", () => {
     "the closing report carries the machine's last word on the buffer, after the flush answers");
   assert.match(viewer, /onDirtyChangeRef\.current\?\.\(autoSave\.isPending\(\)\);/,
     "the word is the machine's own — the buffer against the revision the disk is known to hold — clean for a flush that wrote, dirty for a flush auto save refused");
-  assert.match(viewer, /if \(untitledRef\.current && !shellWriterRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
-    "a scratch buffer and a paused editor never save themselves — the two guards, read off the refs the machine lives past. A pathless document the shell can write where it lies (the browser's picked file and its live handle) is not in that class: it saves itself, and a gate that named only `untitled` left it silently unsaved");
+  assert.match(viewer, /if \(untitledRef\.current && !shellWriterRef\.current\) return false;[\s\S]*?if \(displayModeRef\.current === "edit"\) return true;\n\s*if \(displayModeRef\.current === "diff"\) return editableDiffRef\.current;\n\s*return false;/,
+    "a scratch buffer and a view with no buffer of its own never save themselves — the guards, read off the refs the machine lives past. A pathless document the shell can write where it lies (the browser's picked file and its live handle) is not in that class: it saves itself, and a gate that named only `untitled` left it silently unsaved. The mode guard names `diff` because the Diff pane's right column is the file and is typed in (`FileViewer.diff-edit.test.mjs`); every other view writes nothing.");
 });
 
 test("the app's auto save switch gates the machine's own writes, and is read at the decision", () => {
@@ -190,13 +190,13 @@ test("Command-S is answered by the viewer that owns the key, in capture", () => 
   // open file at once and opened the OS panel for every scratch buffer in the strip.
   assert.match(viewer, /window\.addEventListener\("keydown", saveFromGesture, true\)/,
     "capture on the window: a chord Monaco consumes, and a press on the toolbar, reach the viewer");
-  assert.match(viewer, /const aimedHere =\s*\n\s*\(target\?\.closest\("\.file-viewer-shell"\) \?\? null\) === row \|\|\s*\(focused != null && row\.contains\(focused\)\);/,
-    "ownership decides: the target's row, or the focus this row holds — never every mounted viewer");
-  assert.match(viewer, /if \(!aimedHere\) return;/,
+  assert.match(viewer, /const aimsAtThisViewer = useCallback\(\(target: EventTarget \| null\) => \{[\s\S]*?\(node\?\.closest\("\.file-viewer-shell"\) \?\? null\) === row \|\|\s*\(focused != null && row\.contains\(focused\)\);/,
+    "ownership decides: the target's row, or the focus this row holds — never every mounted viewer, and one rule shared by the save, the undo and the redo");
+  assert.match(viewer, /if \(!aimsAtThisViewer\(event\.target\)\) return;/,
     "a viewer the key is not aimed at says nothing");
   assert.match(viewer, /event\.preventDefault\(\);\s*event\.stopPropagation\(\);/,
     "the browser's Save dialog and an inert editor chord are both taken out of the press");
-  assert.match(viewer, /void saveDraft\(\);\s*\}, \[saveDraft, saveUntitled\]\);/,
+  assert.match(viewer, /void saveDraft\(\);\s*\}, \[aimsAtThisViewer, saveDraft, saveUntitled\]\);/,
     "and the press routes by the document: a scratch buffer asks the shell for a place, a file writes through the machine");
 });
 

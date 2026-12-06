@@ -70,8 +70,8 @@ test("the renderer is chosen by what the answer carries", async () => {
   const viewer = await read("./FileViewer.tsx");
   assert.match(viewer, /const diffHasSides = typeof activeDiff\?\.original === "string" && typeof activeDiff\?\.modified === "string";/,
     "one rule names the pair's presence");
-  assert.match(viewer, /diffHasSides \? \(\s*\n\s*<MonacoDiffView/,
-    "the pair goes to Monaco's diff editor");
+  assert.match(viewer, /diffPane \? \(\s*\n\s*<MonacoDiffView/,
+    "the pair goes to Monaco's diff editor. The condition names the pair the pane paints, not the record's raw pair: the reader's own words belong on the right side of a pane they can type in (`FileViewer.diff-edit.test.mjs`), and the pair is null exactly when no answer carries a pair");
   assert.match(viewer, /<DiffView patch=\{activeDiff\?\.patch \?\? ""\} \/>/,
     "an answer with only a patch keeps the patch renderer (a session's own record of a file)");
 });
