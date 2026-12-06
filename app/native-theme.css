@@ -24256,18 +24256,21 @@ button.workspace-search-file-head:hover {
   gap: 12px;
 }
 
+/* Cards are the dashboard's sections. They are separated by their own panel fill
+   on the page's `--bg`, never by a border — the page is a wall of sections and the
+   rules made it read as a grid of boxes. The `--missing-source` class stays as the
+   styling hook; a source that is not answering already says so in its own note. */
 .res-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border: var(--hairline) solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-panel);
   min-width: 0;
 }
-/* A card whose source is not answering: the frame says so, and its note gives the reason. */
-.res-card--missing-source { border-style: dashed; }
+/* A source that is not answering says so in its own note; the hook only dims its title. */
+.res-card--missing-source .res-card-title { color: var(--text-muted); }
 
 .res-card-head {
   display: flex;
@@ -24441,7 +24444,6 @@ button.workspace-search-file-head:hover {
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px 12px;
-  border: var(--hairline) solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-panel);
   min-width: 0;
