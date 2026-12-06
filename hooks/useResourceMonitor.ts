@@ -20,6 +20,11 @@
  *  - **A server restart is a gap, not a slope.** The snapshot carries the server's pid and start
  *    time; a change in either means the history on the other side of it describes a dead process,
  *    and the chart breaks there.
+ *  - **Stopping the polling is the reader's, and it is not leaving the page.** The header's Stop
+ *    switch silences the timer and the visible-tab sample and keeps the last snapshot on screen with
+ *    the freshness label saying *paused*: a reader who wants the meters to stop moving does not want
+ *    to lose the reading they are looking at, and closing is the sidebar's job. Starting it again
+ *    samples at once, so the page is live on the first beat.
  *
  * The editor metrics are read here, not from the server: Monaco's model registry is a browser
  * registry, so the page is the only place that can name those numbers (`lib/resource-monitor/client-metrics.ts`).
@@ -59,6 +64,10 @@ export interface ResourceMonitorState {
   refresh: () => void;
   setRange: (range: ResourceRangeId) => void;
   range: ResourceRangeId;
+  /** True while the reader has stopped the page's polling. The snapshot stays on screen. */
+  paused: boolean;
+  setPaused: (paused: boolean) => void;
+  togglePaused: () => void;
 }
 
 function describeError(error: unknown, response: Response | null): string {
@@ -78,9 +87,12 @@ export function useResourceMonitor(initialRange: ResourceRangeId = RESOURCE_DEFA
   const [serverStartedAt, setServerStartedAt] = useState<number | null>(null);
   const [historyPid, setHistoryPid] = useState<number | null>(null);
   const [currentRange, setRange] = useState<ResourceRangeId>(initialRange);
+  const [paused, setPausedState] = useState(false);
 
   // A beat in flight, and the abort for the page's teardown.
   const inFlightRef = useRef<AbortController | null>(null);
+  // The pause is read by the timer's tick, which must never hold a stale render's value.
+  const pausedRef = useRef(false);
   const mountedRef = useRef(true);
   const lastSuccessRef = useRef<number | null>(null);
   const pidRef = useRef<number | null>(null);
@@ -137,16 +149,34 @@ export function useResourceMonitor(initialRange: ResourceRangeId = RESOURCE_DEFA
     }
   }, [currentRange]);
 
+  const setPaused = useCallback((next: boolean) => {
+    if (pausedRef.current === next) return;
+    pausedRef.current = next;
+    setPausedState(next);
+    if (next) {
+      // Stopped means stopped: a beat already in flight is called off, and the snapshot the page
+      // already holds is the reading it keeps, stamped with the beat that produced it.
+      inFlightRef.current?.abort();
+      inFlightRef.current = null;
+    } else {
+      void beat();
+    }
+  }, [beat]);
+
+  const togglePaused = useCallback(() => setPaused(!pausedRef.current), [setPaused]);
+
   useEffect(() => {
     mountedRef.current = true;
     void beat({ force: true });
     const timer = setInterval(() => {
-      // A hidden tab is not a viewer: the page asks for nothing until it is seen again.
+      // A stopped page asks for nothing, and a hidden tab is not a viewer: the page asks for nothing
+      // until it is seen again.
+      if (pausedRef.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void beat();
     }, RESOURCE_REFRESH_INTERVAL_MS);
     const onVisible = () => {
-      if (document.visibilityState === "visible") void beat();
+      if (document.visibilityState === "visible" && !pausedRef.current) void beat();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
@@ -168,9 +198,14 @@ export function useResourceMonitor(initialRange: ResourceRangeId = RESOURCE_DEFA
     serverPid,
     serverStartedAt,
     historyPid,
+    // "Sample now" is the reader's own hand on the page: a stopped page samples when it is asked to,
+    // and stays stopped.
     refresh: () => void beat({ force: true }),
     range: currentRange,
     setRange,
+    paused,
+    setPaused,
+    togglePaused,
   };
 }
 

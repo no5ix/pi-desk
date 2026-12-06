@@ -2381,13 +2381,6 @@ export function AppShell() {
   // mechanism as every other page of this row: `workspaceView` holds at most one page, the URL
   // carries it, and picking a session leaves it (`handleSelectSession`).
   const handleOpenResource = useCallback(() => openWorkspaceView("resources"), [openWorkspaceView]);
-  // The page's own Close. It does what picking a session does to the view, and clears the URL the
-  // way `openWorkspaceView` wrote it — a page that leaves `?view=resources` behind reopens itself
-  // on the next reload.
-  const handleCloseResource = useCallback(() => {
-    setWorkspaceView(null);
-    router.replace(typeof window !== "undefined" ? window.location.pathname : "/", { scroll: false });
-  }, [router]);
 
   // Validated and allow-listed like any project pick, which /api/models needs for the new folder.
   const handleBrowseScheduledFolder = useCallback(
@@ -5775,7 +5768,7 @@ export function AppShell() {
             onContinueInNewChat={handleContinueArtifact}
           />
         )}
-        {resourcesOpen && <ResourceDashboard onClose={handleCloseResource} />}
+        {resourcesOpen && <ResourceDashboard />}
       </div>
         </div>
       </div>

@@ -13,7 +13,9 @@
  *   - a history with holes in the runtime series and in the web series, so the chart must break;
  *   - SSE bytes over the app's backlog limit, which the monitor classifies as critical.
  *
- * The page is unmounted through its own Close control, which is what exercises the polling cleanup.
+ * The page's Stop switch is exercised through its own control (it stops the polling and keeps the
+ * page on screen), and `window.__unmount` is how the harness takes the page off the tree, which is
+ * what exercises the polling cleanup.
  */
 import { createRoot } from "react-dom/client";
 import { I18nProvider } from "@/hooks/useI18n";
@@ -243,8 +245,9 @@ window.fetch = async (input, init) => {
 void native;
 
 const root = createRoot(document.getElementById("root"));
+window.__unmount = () => root.unmount();
 root.render(
   <I18nProvider>
-    <ResourceDashboard onClose={() => root.unmount()} />
+    <ResourceDashboard />
   </I18nProvider>,
 );

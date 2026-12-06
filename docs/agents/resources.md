@@ -14,8 +14,10 @@ nothing, and interrupts no agent work.
 **Checks:** `lib/resource-monitor/resource-monitor.test.mjs`,
 `components/resources/ResourceDashboard.test.mjs`, `e2e/resources-dashboard.mjs` (the page in
 Chromium over the app's real stylesheets, on a fixed snapshot: the unavailable marks, the two RSS
-figures kept apart, a chart that breaks on a hole, the band, the phone width, both themes, and the
-polling stopping on Close).
+figures kept apart, a chart that breaks on a hole, the band, the phone width, both themes, the
+header's Stop switch (it silences the polling and keeps the page and its figures, and Resume samples
+at once), the unmount that releases the polling, and the reserved scrollbar gutter that keeps the
+header's rows from stepping sideways when the page grows).
 
 ## It is the Artifacts page's shape, not a new navigation
 
@@ -25,8 +27,9 @@ same classes (`sidebar-header-row sidebar-scheduled-row` + `is-active`) — no C
 so its size, hover and active ink are the sidebar's. The page is a lazy chunk (like `TasksView` and
 `ScheduledView`) rendered over the chat column as an in-canvas `--z-sticky` overlay, `?view=resources`
 in the URL, `openWorkspaceView("resources")` to open, and picking a session (`handleSelectSession`)
-leaves it. Its Close clears the `?view=` the opener wrote, so a reload does not reopen a page the
-reader left.
+leaves it. Like `ArtifactsView` it owns **no Close control**: the shared closers clear the `?view=`
+the opener wrote, so a reload does not reopen a page the reader left. The header's `Stop` is the
+page's polling switch, not a way out of it (see below).
 
 ## Three processes, and the numbers are never summed
 
@@ -103,10 +106,27 @@ The page has no controls that act on the process: no release, no restart, no ses
 - **The charts are markup.** The app ships no chart library, so `ResourceChart` is an SVG polyline
   with its labels in HTML over the plot: no instance to dispose, no `ResizeObserver`, no canvas
   buffer. A series with a hole ends the path there.
-- **The page owns its polling.** `hooks/useResourceMonitor.ts` runs one interval, skips a beat while
-  one is in flight, asks for nothing while the tab is hidden, samples on the tab becoming visible,
-  and on unmount clears the interval, drops the `visibilitychange` listener and aborts the request.
-  A failed beat keeps the last snapshot and moves the label to *stale*.
+- **The page owns its polling, and the reader owns the switch.** `hooks/useResourceMonitor.ts` runs
+  one interval, skips a beat while one is in flight, asks for nothing while the tab is hidden, samples
+  on the tab becoming visible, and on unmount clears the interval, drops the `visibilitychange`
+  listener and aborts the request. A failed beat keeps the last snapshot and moves the label to
+  *stale*.
+  The header's **Stop / Resume** control (`aria-pressed`) is the reader's hand on that timer: stopped,
+  the tick and the visible-tab sample return without asking, an in-flight beat is aborted, and the
+  last snapshot stays on screen with the chip reading *paused* — stopping the meters never closes the
+  page, which is what the reader who reaches for the button wants. Starting it again samples at once.
+  "Sample now" is explicit and samples even while stopped. `pausedRef` (not a captured render value)
+  is what the tick reads.
+- **The header's rows never step sideways.** The page opens short (the header over a *reading the
+  meters* line) and is long the moment the first sample lands, so its scrollbar appears by itself a
+  beat after the reader opens it; a bar that takes layout space used to steal 8px from every row and
+  the header's controls slid left under the reader's eyes. `.res-view` reserves the gutter
+  (`scrollbar-gutter: stable`) and names it `--res-gutter`, and the `@supports not` fallback (WebKit
+  before 26, i.e. the desktop app on an older macOS) removes the bar's footprint and pads by the same
+  number — the Git panel's pattern, one number in both engines. `.res-header-status` is the line the
+  title leaves (`flex: 1 1 auto; min-width: 0; justify-content: flex-end`, `width: 100%` with
+  `flex-start` under 900px), never a box its own content sizes: a content-sized block anchored on the
+  right moves every row in it the moment the chip grows from "reading" to "live · 06:50:59 PM".
 - The dashboard starts **no** timer of its own in the server: the web numbers come from
   `lib/server-memory.ts`'s existing sampler and the runtime's own ring. A dashboard never opened
   costs nothing.

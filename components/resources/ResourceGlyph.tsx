@@ -43,7 +43,9 @@ const GLYPHS = {
     "M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16",
     "M16 16h5v5",
   ],
-  close: ["M18 6 6 18", "m6 6 12 12"],
+  // The polling switch's pair: two bars stop the timer, the triangle starts it again.
+  pause: ["M15 4v16", "M9 4v16"],
+  play: ["m6 4 13 8-13 8V4z"],
 } as const;
 
 export type ResourceGlyphName = keyof typeof GLYPHS;

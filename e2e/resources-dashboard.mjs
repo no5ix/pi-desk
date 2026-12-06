@@ -138,7 +138,9 @@ const MEASURE = () => {
     pressureReasons: [...document.querySelectorAll(".res-pressure-reason")].map(text),
     meta: text(document.querySelector(".res-meta")),
     cardNotes: [...document.querySelectorAll(".res-card-note")].map(text),
-    close: box(document.querySelector(".res-button--close")),
+    close: box(document.querySelector(".res-button--stop")),
+    gutter: getComputedStyle(view).scrollbarGutter,
+    status: box(document.querySelector(".res-header-status")),
     ink: {
       view: getComputedStyle(view).backgroundColor,
       viewToken: probe("--bg", "backgroundColor"),
@@ -252,9 +254,27 @@ try {
 
   // --- layout: the page fits, and nothing is clipped ------------------------------------------
   check("the page fits the 1440 viewport", !desktop.bodyOverflowX && desktop.view.width <= desktop.viewport, desktop.view);
-  check("the close control is inside the page box",
+  check("the stop control is inside the page box",
     desktop.close.right <= desktop.view.right + 1 && desktop.close.left >= desktop.view.left,
     { close: desktop.close, view: desktop.view });
+
+  // The page opens short — the header over a "reading the meters" line — and is long the moment the
+  // first sample lands, so its scrollbar appears by itself. A bar that takes layout space steals the
+  // width from every row, and the header's rows stepped left under the reader's eyes.
+  const gutter = await page.evaluate(() => {
+    const view = document.querySelector(".res-view");
+    const status = document.querySelector(".res-header-status");
+    const previous = view.style.overflowY;
+    view.style.overflowY = "hidden";
+    const barless = { width: view.clientWidth, left: status.getBoundingClientRect().left, right: status.getBoundingClientRect().right };
+    view.style.overflowY = "auto";
+    const barred = { width: view.clientWidth, left: status.getBoundingClientRect().left, right: status.getBoundingClientRect().right };
+    view.style.overflowY = previous;
+    return { gutter: getComputedStyle(view).scrollbarGutter, barless, barred, dx: barred.left - barless.left, rightDx: barred.right - barless.right };
+  });
+  check("the page reserves its scrollbar gutter, so its rows never step sideways",
+    /stable/.test(gutter.gutter) && gutter.dx === 0 && gutter.rightDx === 0 && gutter.barless.width === gutter.barred.width,
+    gutter);
   check("no page error and no console error", errors.length === 0, errors);
 
   // --- the page paints with the app's tokens, in light and in dark -----------------------------
@@ -289,21 +309,40 @@ try {
     small.cards.length === desktop.cards.length && small.chartBoxes.length === desktop.chartBoxes.length,
     { cards: small.cards.length, charts: small.chartBoxes.length });
   check("the phone charts fit the viewport", small.chartBoxes.every((box) => box.width <= small.viewport && box.left >= 0), small.chartBoxes);
-  check("the phone's close control is reachable", small.close.width >= 28 && small.close.height >= 24, small.close);
+  check("the phone's stop control is reachable", small.close.width >= 28 && small.close.height >= 24, small.close);
   check("the phone renders the same unavailable marks", small.figuresByLabel.used === "—", small.figuresByLabel);
 
-  // --- closing the page releases its polling ---------------------------------------------------
+  // --- Stop stops the polling and keeps the page; Resume starts it; unmount releases it ---------
   const polling = await page.evaluate(async () => {
     const beats = window.__beats;
+    const stop = document.querySelector(".res-button--stop");
     const before = beats.length;
-    document.querySelector(".res-button--close").click();
-    const atClose = beats.length;
+    stop.click();
+    const atStop = beats.length;
     await new Promise((resolve) => setTimeout(resolve, 4000));
-    return { before, atClose, after: beats.length, gone: document.querySelector(".res-view") === null };
+    const stopped = {
+      after: beats.length,
+      onScreen: document.querySelector(".res-view") !== null,
+      pressed: document.querySelector(".res-button--stop").getAttribute("aria-pressed"),
+      label: document.querySelector(".res-button--stop").textContent,
+      chip: document.querySelector(".res-chip")?.textContent ?? null,
+      figures: document.querySelectorAll(".res-metric-value").length,
+    };
+    document.querySelector(".res-button--stop").click();
+    const resumed = { label: document.querySelector(".res-button--stop").textContent, beats: beats.length };
+    window.__unmount();
+    const atUnmount = beats.length;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    return { before, atStop, stopped, resumed, atUnmount, afterUnmount: beats.length };
   });
   check("the page polled while it was open", polling.before >= 2, polling);
-  check("closing the page stops its polling", polling.after === polling.atClose, polling);
-  check("the page is gone after Close", polling.gone, polling);
+  check("Stop stops the polling", polling.stopped.after === polling.atStop, polling);
+  check("Stop keeps the page and every figure on it", polling.stopped.onScreen && polling.stopped.figures > 0, polling.stopped);
+  check("the switch says what state the page is in",
+    polling.stopped.pressed === "true" && /Resume/.test(polling.stopped.label ?? "") && /paused/.test(polling.stopped.chip ?? ""),
+    polling.stopped);
+  check("Resume starts the polling again", polling.resumed.beats > polling.atStop && /Stop/.test(polling.resumed.label ?? ""), polling.resumed);
+  check("unmounting the page releases its polling", polling.afterUnmount === polling.atUnmount, polling);
 
   if (failures.length > 0) {
     console.log(JSON.stringify({ desktop, small, dark }, null, 2));

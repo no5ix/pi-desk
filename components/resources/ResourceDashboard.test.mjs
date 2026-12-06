@@ -30,6 +30,7 @@ const chart = read("components/resources/ResourceChart.tsx");
 const format = read("components/resources/resource-format.ts");
 const hook = read("hooks/useResourceMonitor.ts");
 const theme = read("app/native-theme.css");
+const i18n = read("lib/i18n/locale-plugins.ts");
 
 test("the Resource row sits directly under the Artifacts row and is the Artifacts row's shape", () => {
   const rows = sidebar.slice(
@@ -66,7 +67,15 @@ test("the Resource page is a workspace view, opened and closed the way the Artif
   assert.match(appShell, /const handleOpenResource = useCallback\(\(\) => openWorkspaceView\("resources"\), \[openWorkspaceView\]\);/);
   assert.match(appShell, /onOpenResource=\{handleOpenResource\}/);
   assert.match(appShell, /resourceOpen=\{resourcesOpen\}/);
-  assert.match(appShell, /\{resourcesOpen && <ResourceDashboard onClose=\{handleCloseResource\} \/>\}/);
+  assert.match(appShell, /\{resourcesOpen && <ResourceDashboard \/>\}/);
+
+  // The page owns no Close, exactly like the Artifacts page it is the shape of: its header controls
+  // are the page's meters, and leaving a page of this row is the shared rule (picking a conversation,
+  // opening another row). A Close that reads as "stop the meters" is the button the reader of the
+  // Resource page pressed to make the numbers stand still, and it took the page with it.
+  assert.doesNotMatch(appShell, /handleCloseResource/, "the shell has no Close handler for this page");
+  assert.doesNotMatch(dashboard, /onClose|resources\.close/, "the page mounts with no closing prop");
+  assert.ok(!i18n.includes('"resources.close"'), "and no locale carries the word");
 
   // The page is a chunk, like Tasks and Scheduled: Monaco's model registry and the runtime's report
   // are pulled by the reader who opens the page, never by the conversation's bundle.
@@ -76,9 +85,9 @@ test("the Resource page is a workspace view, opened and closed the way the Artif
   );
 
   // Closing clears the URL the opener wrote, so a reload does not reopen a page the reader left.
-  const close = appShell.slice(appShell.indexOf("const handleCloseResource"), appShell.indexOf("const handleCloseResource") + 700);
-  assert.match(close, /setWorkspaceView\(null\)/);
-  assert.match(close, /router\.replace\(/);
+  // The rule lives in the shared closers, not in a per-page handler.
+  const url = appShell.slice(appShell.indexOf("if (!pageOpenRef.current) {"), appShell.indexOf("if (!pageOpenRef.current) {") + 300);
+  assert.match(url, /router\.replace\(/);
 
   // Picking a session leaves every page, this one included — the rule is the shared one, not a copy.
   assert.match(appShell, /if \(!isRestore\) setWorkspaceView\(null\);/);
@@ -156,6 +165,45 @@ test("the dashboard reads its numbers from the monitoring layer, not from a copy
   assert.match(dashboard, /label: "Pi runtime RSS", points: history\.map\(\(point\) => point\.runtime\?\.rss \?\? null\)/);
   // A restart breaks the series instead of joining it.
   assert.match(dashboard, /historyPid !== null && snapshot && historyPid !== snapshot\.server\.pid \? snapshot\.server\.startedAt : null/);
+});
+
+test("the header's Stop switch stops the polling and keeps the page open", () => {
+  // One control, two states, and neither of them closes anything: the switch belongs to the timer.
+  assert.match(dashboard, /className="res-button res-button--stop"/);
+  assert.match(dashboard, /onClick=\{togglePaused\}/);
+  assert.match(dashboard, /aria-pressed=\{paused\}/);
+  assert.match(dashboard, /t\(paused \? "resources\.resume" : "resources\.stop"\)/);
+  assert.match(dashboard, /ResourceGlyph name=\{paused \? "play" : "pause"\}/);
+  // The reading stays on screen and says it was stopped, in the chip that carries its age.
+  assert.match(dashboard, /if \(paused\) return \{ label: t\("resources\.freshness\.paused"\), level: "normal" \};/);
+  // The timer's tick and the visible-tab sample answer the switch; the teardown is the page's own and
+  // is untouched by it.
+  assert.match(hook, /if \(pausedRef\.current\) return;/);
+  assert.match(hook, /document\.visibilityState === "visible" && !pausedRef\.current\)/);
+  assert.match(hook, /if \(next\) \{[\s\S]*?inFlightRef\.current\?\.abort\(\);\s*inFlightRef\.current = null;\s*\} else \{\s*void beat\(\);/);
+  // Stopped, the page still samples when the reader puts a hand on it.
+  assert.match(hook, /refresh: \(\) => void beat\(\{ force: true \}\)/);
+  // Every locale carries the words of both states.
+  for (const key of ["resources.stop", "resources.stop.tip", "resources.resume", "resources.resume.tip", "resources.freshness.paused"]) {
+    assert.equal(i18n.split(`"${key}":`).length - 1, 3, `${key} is in en, zh-CN and zh-TW`);
+  }
+});
+
+test("opening the page never steps its header rows sideways", () => {
+  // The page opens short and is long the moment the first sample lands, so its scrollbar appears by
+  // itself a beat after the reader opens it. The gutter is reserved from the first render — and named
+  // once, because the engine without `scrollbar-gutter` (the desktop app's WebKit) pads by the same
+  // number it would have taken.
+  assert.match(theme, /\.res-view \{[\s\S]*?overflow-x: hidden;[\s\S]*?scrollbar-gutter: stable;[\s\S]*?padding: 20px calc\(24px \+ var\(--res-gutter\)\) 56px 24px;/);
+  assert.match(theme, /@supports not \(scrollbar-gutter: stable\) \{\s*\.res-view \{\s*--res-gutter: 8px;/);
+  assert.match(theme, /\.res-view::-webkit-scrollbar \{\s*width: 0;/);
+  // The narrow page pads by the same reserved gutter, in the same shorthand.
+  assert.match(theme, /\.res-view \{ padding: 16px calc\(12px \+ var\(--res-gutter\)\) 48px 12px; \}/);
+  // The header's control block is the line the title leaves, so a row's edge belongs to the page box
+  // and not to the width of the words in it ("reading" → "live · 06:50:59 PM" grew the chip and moved
+  // every row under it).
+  assert.match(theme, /\.res-header-status \{[\s\S]*?flex: 1 1 auto;\s*min-width: 0;\s*justify-content: flex-end;/);
+  assert.match(theme, /\.res-header-status \{ margin-left: 0; width: 100%; justify-content: flex-start; \}/);
 });
 
 test("the page's styles are the app's tokens, and no literal appearance is written inline", () => {

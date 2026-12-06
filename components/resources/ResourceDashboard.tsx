@@ -29,7 +29,15 @@
  * to a threshold of its own.
  *
  * The page costs nothing when it is closed: the polling timer, the in-flight request and the
- * listeners belong to `useResourceMonitor`, and its cleanup runs on unmount.
+ * listeners belong to `useResourceMonitor`, and its cleanup runs on unmount. While it is open, the
+ * header's **Stop** switch is the reader's own control over that polling: it silences the timer and
+ * keeps every figure on screen, stamped with the beat that produced it, and the same switch starts
+ * the polling again. Stopping the meters is not leaving the page — the page is left the way every
+ * page of this row is left, by the sidebar row and by picking a conversation.
+ *
+ * The header's control block is a box the content never resizes: the rows sit in a box whose edges
+ * come from the page's own padding and its reserved scrollbar gutter, so opening the page (whose
+ * content grows the moment the first sample lands) never steps the controls sideways.
  */
 
 import { useCallback, useMemo, type ReactNode } from "react";
@@ -94,7 +102,7 @@ function Card({ children, className }: { children: ReactNode; className?: string
   return <div className={`res-card${className ? ` ${className}` : ""}`}>{children}</div>;
 }
 
-export function ResourceDashboard({ onClose }: { onClose: () => void }) {
+export function ResourceDashboard() {
   const { t } = useI18n();
   const {
     snapshot,
@@ -108,6 +116,8 @@ export function ResourceDashboard({ onClose }: { onClose: () => void }) {
     refresh,
     range,
     setRange,
+    paused,
+    togglePaused,
   } = useResourceMonitor();
 
   const changeRange = useCallback((next: string) => {
@@ -137,6 +147,8 @@ export function ResourceDashboard({ onClose }: { onClose: () => void }) {
   // `Date.now()` here would make the render impure, and the label would move on its own.
   const ageMs = useElapsedSince(lastSuccessAt);
   const freshness: { label: string; level: PressureLevel } = (() => {
+    // A stopped page is not a broken page: the reading is the last one, and the reader stopped it.
+    if (paused) return { label: t("resources.freshness.paused"), level: "normal" };
     if (state === "loading" && !snapshot) return { label: t("resources.freshness.loading"), level: "normal" };
     if (state === "error" || state === "stale") {
       return { label: t("resources.freshness.stale"), level: "critical" };
@@ -170,9 +182,17 @@ export function ResourceDashboard({ onClose }: { onClose: () => void }) {
             <ResourceGlyph name="refresh" />
             <span>{t("resources.refresh")}</span>
           </button>
-          <button type="button" className="res-button res-button--close" onClick={onClose} title={t("resources.close.tip")}>
-            <ResourceGlyph name="close" />
-            <span>{t("resources.close")}</span>
+          {/* The reader's switch over the polling, in Close's place: stopping the meters keeps the
+              page and every figure on it, and the same switch starts the polling again. */}
+          <button
+            type="button"
+            className="res-button res-button--stop"
+            onClick={togglePaused}
+            aria-pressed={paused}
+            title={t(paused ? "resources.resume.tip" : "resources.stop.tip")}
+          >
+            <ResourceGlyph name={paused ? "play" : "pause"} />
+            <span>{t(paused ? "resources.resume" : "resources.stop")}</span>
           </button>
         </div>
       </header>
