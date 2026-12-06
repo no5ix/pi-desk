@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { existsSync, statSync } from "fs";
 import { isAbsolute } from "path";
 import { CONCRETE_TOOL_PRESET_VALUES, isConcreteToolPreset } from "../tool-presets";
+import { MAX_ATTACHED_IMAGES, isBase64ImageWithinLimits } from "../image-attachments";
 import { systemTimezone, validateCron } from "./cron";
 import {
   DEFAULT_MAX_DURATION_MINUTES,
@@ -12,6 +13,7 @@ import {
   MAX_PROMPT_LENGTH,
   ScheduledTaskValidationError,
   type ScheduledTask,
+  type ScheduledTaskImage,
   type ScheduledThinkingLevel,
   type TaskSchedule,
 } from "./types";
@@ -32,10 +34,36 @@ function parseName(value: unknown, otherNames: readonly string[]): string {
   return name;
 }
 
-function parsePrompt(value: unknown): string {
-  if (typeof value !== "string" || !value.trim()) fail("prompt is required");
+function parsePrompt(value: unknown, hasImages = false): string {
+  // A prompt with images attached is a complete message: the composer sends "look at this"
+  // with the picture and no words at all.
+  if (typeof value !== "string" || (!value.trim() && !hasImages)) fail("prompt is required");
   if (value.length > MAX_PROMPT_LENGTH) fail(`prompt must be at most ${MAX_PROMPT_LENGTH} characters`);
   return value.trim();
+}
+
+/** The task's images, validated as the composer validates a message's. */
+function parseImages(value: unknown): ScheduledTaskImage[] | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (!Array.isArray(value)) fail("images must be an array");
+  if (value.length > MAX_ATTACHED_IMAGES) fail(`images must hold at most ${MAX_ATTACHED_IMAGES} images`);
+  const images: ScheduledTaskImage[] = [];
+  for (const entry of value) {
+    if (!isBase64ImageWithinLimits(entry)) {
+      fail("each image must be base64 image data within the composer's size limit", "scheduled.error.imageInvalid");
+    }
+    images.push({ data: entry.data, mimeType: entry.mimeType });
+  }
+  return images.length ? images : undefined;
+}
+
+/** The conversation a run prompts, set by the composer's Send Later. */
+function parseTargetSessionId(value: unknown): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value !== "string" || !value.trim()) fail("targetSessionId must be a string");
+  const id = value.trim();
+  if (id.length > 200) fail("targetSessionId is too long");
+  return id;
 }
 
 function parseCwd(value: unknown): string {
@@ -108,6 +136,8 @@ export function buildTask(input: unknown, context: TaskInputContext): ScheduledT
 
   const now = context.now.toISOString();
   const model = input.model === undefined ? undefined : parseModel(input.model);
+  const images = parseImages(input.images);
+  const targetSessionId = parseTargetSessionId(input.targetSessionId);
   const thinkingLevel = input.thinkingLevel === undefined ? undefined : parseThinking(input.thinkingLevel);
   const description = typeof input.description === "string" && input.description.trim()
     ? input.description.trim()
@@ -116,9 +146,11 @@ export function buildTask(input: unknown, context: TaskInputContext): ScheduledT
     id: randomUUID(),
     name: parseName(input.name, context.otherNames),
     ...(description ? { description } : {}),
-    prompt: parsePrompt(input.prompt),
+    prompt: parsePrompt(input.prompt, Boolean(images)),
+    ...(images ? { images } : {}),
     cwd: parseCwd(input.cwd),
     schedule: parseSchedule(input.schedule, context.now),
+    ...(targetSessionId ? { targetSessionId } : {}),
     ...(model ? { model } : {}),
     ...(thinkingLevel ? { thinkingLevel } : {}),
     toolPreset,
@@ -169,7 +201,18 @@ export function applyTaskPatch(existing: ScheduledTask, patch: unknown, context:
       fail("description must be a string");
     }
   }
-  if (patch.prompt !== undefined) next.prompt = parsePrompt(patch.prompt);
+  // Images are read before the prompt: a prompt of nothing but a picture is a complete message.
+  if (patch.images !== undefined) {
+    const images = parseImages(patch.images);
+    if (images) next.images = images;
+    else delete next.images;
+  }
+  if (patch.prompt !== undefined) next.prompt = parsePrompt(patch.prompt, Boolean(next.images));
+  if (patch.targetSessionId !== undefined) {
+    const targetSessionId = parseTargetSessionId(patch.targetSessionId);
+    if (targetSessionId) next.targetSessionId = targetSessionId;
+    else delete next.targetSessionId;
+  }
   if (patch.cwd !== undefined) next.cwd = parseCwd(patch.cwd);
   if (patch.model !== undefined) {
     const model = parseModel(patch.model);

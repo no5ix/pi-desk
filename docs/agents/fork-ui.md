@@ -221,6 +221,18 @@ the other composer menus, and the panel is placed by `lib/composer-panel-placeme
 `getVisibleTopBoundary`), so it is never under the sidebar and never behind the header.
 The row keeps one line at any window width; nothing in it is cut off at a narrow width.
 
+**Send Later** is the hub's row for a prompt that waits (`components/ComposerSendLater.tsx`,
+`lib/send-later.ts`). Its page offers quick moments and a `datetime-local` field checked by the same rule the send
+applies; the chosen moment rides above the card as a pill (`.composer-send-later-pill`, on the queue tray's band,
+pressing it opens the page again) and the card wears a dashed edge (`[data-send-later]`): the prompt is written, the
+send is what waits. Pressing Send then writes the prompt into the chat as an optimistic user message and hands it to
+`handleSendLater` (`hooks/useAgentSession.ts`), which creates the `Once` scheduled task pointed at this conversation
+([scheduled-tasks](scheduled-tasks.md)) and starts no run. Every composer of the conversation offers it — the dock's
+and the "Edit from here" row's — in any session state, because the moment is what is scheduled, never the
+conversation's state. **Add files** opens the composer's hidden picker, and the pair it feeds (the image strip and
+the file chips, `components/ComposerAttachments.tsx`) is the same pair the Scheduled task editor's prompt box
+uses: one pipeline, three boxes.
+
 The old desktop cluster is gone with its markup and CSS: `.chat-composer-controls`,
 `.composer-controls-strip`, `modelControl`, the icon-only `ModelSelector` toolbar variant
 in the composer, the reasoning/tool/automation dropdowns and their `usePopTransition`

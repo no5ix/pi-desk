@@ -81,6 +81,8 @@ import {
   type ClientAssistantMessageEvent,
 } from "@/lib/streaming-message";
 import { errorMessage } from "@/lib/errors";
+import { scheduledApi } from "@/lib/scheduled-tasks/client";
+import { buildSendLaterTaskInput, formatSendLaterTime, sendLaterTimeIsValid } from "@/lib/send-later";
 
 export interface SessionData {
   sessionId: string;
@@ -2676,6 +2678,89 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId]);
 
+  /**
+   * Send Later: the prompt is scheduled, not sent. It becomes a `Scheduled task` of the
+   * `Once` kind pointed at this conversation (`lib/send-later.ts`, `targetSessionId`), so
+   * the existing scheduler, lease, run index and the Scheduled page all describe it — the
+   * feature is the `Once` task with a target, not a second timer.
+   *
+   * The prompt shows in the chat now, exactly as a normal send shows it, and the run at
+   * the chosen moment delivers it into the conversation. Nothing about the conversation's
+   * state decides whether a send can be scheduled: a running, completed, existing or
+   * brand-new session all take it, and so does the composer a prompt's row opens
+   * ("Edit from here") — that one schedules the text as a new prompt of the conversation,
+   * since the branch a rewrite makes has to happen when the prompt is sent, not hours later.
+   */
+  const handleSendLater = useCallback(async (
+    message: string,
+    images?: AttachedImage[],
+    at?: string,
+    source: "dock" | "edit" = "dock",
+  ) => {
+    const trimmed = message.trim();
+    if (!trimmed && !images?.length) return;
+    const sendDraftKey = source === "edit" ? editDraftKey : composerDraftKey;
+    const atMs = at ? new Date(at).getTime() : Number.NaN;
+    const cwdForTask = session?.cwd ?? newSessionCwd;
+    if (!cwdForTask) {
+      // Nothing to schedule into: the task's folder is the conversation's own, and a task with
+      // no folder would run in a folder the reader never chose.
+      addNotice({ type: "error", message: t("chat.sendLaterUnavailable") });
+      restoreSubmission(message, images, sendDraftKey);
+      return;
+    }
+    if (!sendLaterTimeIsValid(atMs)) {
+      addNotice({ type: "error", message: t("chat.sendLaterPast") });
+      restoreSubmission(message, images, sendDraftKey);
+      return;
+    }
+
+    const imageBlocks = images?.map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mimeType, data: img.data } }));
+    const userMsg: AgentMessage = {
+      role: "user",
+      content: imageBlocks?.length
+        ? [...(message.trim() ? [{ type: "text" as const, text: message }] : []), ...imageBlocks]
+        : message,
+      timestamp: Date.now(),
+    };
+
+    try {
+      // A prompt can only be scheduled into a conversation that exists, so a brand new one
+      // is created first — the same call a normal send makes, without the prompt.
+      let targetSessionId = session?.id ?? null;
+      if (!targetSessionId && isNew && newSessionCwd) {
+        const sid = await ensureNewSession();
+        if (!sid) throw new Error("Unable to create a session for the prompt");
+        targetSessionId = sid;
+      }
+      await scheduledApi.create(buildSendLaterTaskInput({
+        prompt: message,
+        ...(images?.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
+        cwd: cwdForTask,
+        atMs,
+        sessionId: targetSessionId,
+        model: displayModel,
+        // The conversation's own level. `displayThinkingLevel` is the concrete one (the
+        // composer's "auto" is resolved before it reaches here), and null means the session's
+        // default — what a normal send of this prompt would use.
+        thinkingLevel: displayThinkingLevel,
+      }));
+      // The bubble the reader expects from a send, now. No run machinery: the conversation
+      // is not running, the prompt is waiting. When the scheduled run delivers it, the
+      // stream's own user message lands as the delivered copy of the same prompt.
+      setMessages((prev) => [...prev, userMsg]);
+      queueLiveEntryId("");
+      optimisticUserMessageKeyRef.current = userMessageKey(userMsg);
+      pendingScrollToUserRef.current = true;
+      if (!session && isNew && targetSessionId) promoteNewSession(1, message);
+      addNotice({ type: "success", message: t("chat.sendLaterScheduled", { time: formatSendLaterTime(atMs) }) });
+    } catch (error) {
+      console.error("Failed to schedule the prompt:", error);
+      addNotice({ type: "error", message: errorMessage(error) });
+      restoreSubmission(message, images, sendDraftKey);
+    }
+  }, [addNotice, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, ensureNewSession, isNew, newSessionCwd, promoteNewSession, queueLiveEntryId, restoreSubmission, session, t]);
+
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
     const inputText = `${excludeFromContext ? "!!" : "!"}${command}`;
@@ -3853,7 +3938,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions
     branchSummaryPending, handleAbortBranchSummary, routedModel,
-    handleSend, handleAbort, handleAbortRetry, startSideChat, handleFork, handleBranchInNewChat, handleNavigate, handleModelChange,
+    handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleFork, handleBranchInNewChat, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     handleRecallQueue,
     handleBuiltinSlashCommand,

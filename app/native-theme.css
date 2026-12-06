@@ -12370,6 +12370,49 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   line-height: 1.5;
 }
 
+/* The Scheduled page's prompt box carries the chat composer's attachments: the previews sit
+ * above the text, the `+` sits in the box's lower-left corner inside the textarea's own
+ * bottom padding, and a pasted image lands in that strip (components/ComposerAttachments.tsx
+ * draws the strip, components/ChatInput.tsx is its origin). One box, one `+`, one picker —
+ * the rule that keeps the row's glyph from ever needing its own look. */
+.scheduled-prompt-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.scheduled-prompt-textarea {
+  padding-bottom: 40px;
+}
+.scheduled-prompt-attachments {
+  margin-bottom: 0;
+}
+.scheduled-prompt-attach {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+}
+.scheduled-prompt-attach:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.scheduled-prompt-attach[data-active] {
+  color: var(--accent);
+}
+
 /* List */
 .scheduled-list {
   list-style: none;
@@ -13427,6 +13470,150 @@ html.native-desktop :is(
 }
 .composer-queue-recall:hover {
   background: var(--bg-selected);
+}
+
+/* ── The composer's attachments, above every box that takes a prompt ─────────────
+ * One strip, one picker, one pair of previews, shared by the composer card, the composer a
+ * prompt's row opens with "Edit from here", and the Scheduled task editor's prompt box
+ * (components/ComposerAttachments.tsx). The box's own layout stays where it is; only these
+ * parts are common, so an image reads the same in all three. */
+.composer-attachment-input {
+  display: none;
+}
+.composer-attachments,
+.composer-file-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+  min-width: 0;
+}
+.composer-attachment-image {
+  position: relative;
+  flex: 0 0 auto;
+}
+.composer-attachment-thumb {
+  display: block;
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: var(--hairline) solid var(--border);
+}
+.composer-attachment-remove {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--bg-panel);
+  border: var(--hairline) solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text-muted);
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+}
+.composer-attachment-remove:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* ── Send Later ─────────────────────────────────────────────────────────────────
+ * The moment a composer prompt waits for. The pill rides above the card, on the queue
+ * tray's band, and the card's edge goes dashed while the moment is armed: the prompt is
+ * written, the send is what is scheduled. The `+` page picks the moment. */
+.composer-send-later-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+.composer-send-later-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 10px;
+  border: var(--hairline) solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  font-family: var(--font-mono);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+}
+.composer-send-later-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.composer-send-later-pill-time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-send-later-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  border: var(--hairline) solid var(--border);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+}
+.composer-send-later-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.composer-send-later-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px 8px;
+}
+.composer-send-later-field-label {
+  font-size: var(--fs-micro);
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.composer-send-later-input {
+  width: 100%;
+  padding: 5px 8px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+}
+.composer-send-later-notice {
+  padding: 0 10px 6px;
+  font-size: var(--fs-caption);
+  color: var(--warning);
+}
+.composer-send-later-actions {
+  border-top: var(--hairline) solid var(--border);
+}
+
+/* Send Later is armed: the card's edge goes dashed. The border is already the card's own
+ * (1px, `!important` for the surface rules above), so this only changes its stroke; the
+ * card never changes size, and the accent keeps the moment readable in both themes. */
+.chat-composer[data-send-later="true"] {
+  border: var(--composer-border-width) dashed color-mix(in srgb, var(--accent) 55%, var(--border)) !important;
 }
 
 .composer-stop-button {

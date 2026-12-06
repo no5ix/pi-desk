@@ -47,6 +47,13 @@ export interface RunnerDeps {
       allowInitialModelFallback: boolean;
     },
   ): Promise<{ session: RunnerSession; sessionId: string }>;
+  /**
+   * Open an existing conversation so the run can prompt it — the composer's Send Later.
+   * The session keeps its own tools, name and history: the run adds one prompt to it and
+   * nothing else. Absent, a task with a `targetSessionId` runs in a new session, the
+   * older shape, so a runner without this seam never misdirects a prompt.
+   */
+  startTargetSession?(task: ScheduledTask): Promise<{ session: RunnerSession; sessionId: string }>;
   now(): Date;
   /** Override of task.maxDurationMin, for tests. */
   durationMs?: number;
@@ -93,6 +100,15 @@ export async function executeRun(
   onAttention?: () => void,
 ): Promise<RunOutcome> {
   const toolNames = getToolNamesForPreset(task.toolPreset) ?? [];
+  // A Send Later run belongs to a conversation the reader already has; a Scheduled page
+  // task opens a session of its own. The two differ in everything a run writes around the
+  // prompt — the marker, the session's name — and in nothing the prompt itself does.
+  const targetSessionId = typeof task.targetSessionId === "string" && task.targetSessionId
+    ? task.targetSessionId
+    : null;
+  const promptImages = task.images?.length
+    ? task.images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }))
+    : undefined;
   let sessionId: string | undefined;
   let unsubscribe: (() => void) | undefined;
   let abortTimer: ReturnType<typeof setTimeout> | undefined;
@@ -121,12 +137,14 @@ export async function executeRun(
   });
 
   try {
-    const starting = deps.startSession(task.cwd, {
-      toolNames,
-      ...(task.model ? { initialModel: task.model } : {}),
-      ...(task.thinkingLevel ? { thinkingLevel: task.thinkingLevel } : {}),
-      allowInitialModelFallback: true,
-    });
+    const starting = targetSessionId && deps.startTargetSession
+      ? deps.startTargetSession(task)
+      : deps.startSession(task.cwd, {
+        toolNames,
+        ...(task.model ? { initialModel: task.model } : {}),
+        ...(task.thinkingLevel ? { thinkingLevel: task.thinkingLevel } : {}),
+        allowInitialModelFallback: true,
+      });
     const started = await Promise.race([starting, gaveUp.then(() => undefined)]);
     if (!started) {
       // The session may still arrive; nothing will use it, so close it before it does anything.
@@ -136,19 +154,23 @@ export async function executeRun(
     session = started.session;
     sessionId = started.sessionId;
 
-    await appendRunEntry(session, SCHEDULED_RUN_ENTRY_TYPE, {
-      version: 1,
-      taskId: task.id,
-      runId: info.runId,
-      taskName: task.name,
-      trigger: info.trigger,
-      ...(info.scheduledFor ? { scheduledFor: info.scheduledFor } : {}),
-    });
-    // A missing title only costs a less readable sidebar row.
-    await Promise.race([
-      session.send({ type: "set_session_name", name: runSessionName(task, deps.now()) }).catch(() => undefined),
-      gaveUp,
-    ]);
+    if (!targetSessionId) {
+      // Only a run that made the session may mark it and name it. A Send Later run joins a
+      // conversation the reader named themselves, so it leaves both alone.
+      await appendRunEntry(session, SCHEDULED_RUN_ENTRY_TYPE, {
+        version: 1,
+        taskId: task.id,
+        runId: info.runId,
+        taskName: task.name,
+        trigger: info.trigger,
+        ...(info.scheduledFor ? { scheduledFor: info.scheduledFor } : {}),
+      });
+      // A missing title only costs a less readable sidebar row.
+      await Promise.race([
+        session.send({ type: "set_session_name", name: runSessionName(task, deps.now()) }).catch(() => undefined),
+        gaveUp,
+      ]);
+    }
     if (timedOut) return timeLimit();
     onSessionReady?.(sessionId);
 
@@ -176,7 +198,11 @@ export async function executeRun(
 
     // send() resolves once the prompt is accepted; the run itself ends with prompt_done.
     const admitted = await Promise.race([
-      session.send({ type: "prompt", message: task.prompt }).then(() => true),
+      session.send({
+        type: "prompt",
+        message: task.prompt,
+        ...(promptImages ? { images: promptImages } : {}),
+      }).then(() => true),
       gaveUp.then(() => false),
     ]);
     if (timedOut) {

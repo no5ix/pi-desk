@@ -47,6 +47,10 @@ export interface TaskInput {
     | { kind: "cron"; expr: string; timezone?: string }
     | { kind: "once"; at: string };
   model?: { provider: string; modelId: string } | null;
+  /** The prompt's images, base64 as the composer carries them. `null` clears them. */
+  images?: { data: string; mimeType: string }[] | null;
+  /** The conversation a run prompts (the composer's Send Later). `null` drops it. */
+  targetSessionId?: string | null;
   thinkingLevel?: string | null;
   toolPreset?: "none" | "read-only" | "default" | "full";
   maxDurationMin?: number;

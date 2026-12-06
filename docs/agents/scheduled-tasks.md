@@ -26,6 +26,19 @@ Design record: [ADR 0007](../adr/0007-scheduled-tasks.md). Full spec and impleme
   row, `runNow()`. `runner.ts` runs one task: starts a session, tags it, names it, sends the
   prompt and waits for `prompt_done`; a model error in the last reply fails the run, a manual Stop
   does not count against the task, and a run past its time limit is aborted.
+- A task with `targetSessionId` is the chat composer's **Send Later** (`lib/send-later.ts`): the run opens that
+  conversation the way the web app opens one — id plus its file, through `liveRunnerDeps.startTargetSession`
+  (`runtime.ts`) — and sends the prompt into it. It writes no run marker and renames nothing: the conversation is
+  the reader's, named already, and a targeted run that tore the wrapper down would tell their open page to drop its
+  stream, so the app's idle lifecycle keeps owning it. `startTargetSession` is optional on `RunnerDeps`: a runner
+  without it runs such a task in a new session, never in the wrong place. A conversation that has been deleted is an
+  ordinary failed run, said in the run's own record.
+- A task's `prompt` carries the composer's `<attached_file>` blocks and its `images` array carries base64
+  screenshots (`ScheduledTask.images`), so a scheduled prompt is the same message the reader would send now
+  (`lib/chat-attachments.ts`, `lib/image-attachments.ts`; the size cap is checked in `task-input.ts`).
+  `splitMessageForComposer()` splits them back out when the editor opens and `composeMessageWithAttachedFiles()`
+  composes the same text on save, so an edit never accumulates blocks. `targetSessionId` is validated as a UUID, and
+  a task's `images` are replaced wholesale on edit (absent in the body means "not changed", like every other field).
 - `cron.ts` wraps croner. croner works in whole seconds and leaves out a slot equal to the
   reference time, so `previousCronRun()` looks one second ahead. Only five-field expressions
   are accepted, and runs must be at least 5 minutes apart.
@@ -50,6 +63,21 @@ Design record: [ADR 0007](../adr/0007-scheduled-tasks.md). Full spec and impleme
 - `components/scheduled/`: `ScheduledSidebarRow`, `ScheduledView` (list, detail, delete dialog),
   `ScheduledTaskEditor`, `ScheduledRunHistory`, `scheduled-helpers.ts`.
   `lib/scheduled-tasks/schedule-presets.ts` converts between the editor's presets and cron.
+- The editor's prompt box takes attachments the way the chat composer does: a `+` in the box's lower-left corner
+  opens the composer's own picker, a pasted image joins the strip above the text, and text files join the chips
+  (`components/ComposerAttachments.tsx` — `useComposerImageAttachments`, `useComposerTextAttachments`,
+  `AttachedImageStrip`, `AttachedFileChips`, `AttachmentFileInput`; the pipeline is the composer's, in
+  `components/ChatInput.tsx`, with compression in `lib/image-compress.ts`). The composer card, the "Edit from here"
+  row's card and this box are the three boxes that share it.
+- **Send Later** (`lib/send-later.ts`, `components/ComposerSendLater.tsx`): the `+` hub's row opens a page of quick
+  moments and a `datetime-local` field; the chosen moment rides above the composer card as a pill and the card wears
+  a dashed edge (`data-send-later`) while it is armed. Pressing Send writes the prompt into the chat as an optimistic
+  user message and creates the `Once` task pointed at this conversation (`handleSendLater` in
+  `hooks/useAgentSession.ts`) — it starts no run, so a running, completed, brand-new or not-yet-created session and
+  the editing row's card all schedule: the moment is what is scheduled, never the conversation's state. A brand-new
+  session is created first (a task can only point at a conversation that exists), the composer's `cwd` becomes the
+  task's folder, and the task's `toolPreset` stays `read-only` — in a targeted run the conversation's own tools are
+  what run, so the write acknowledgement belongs to the conversation, not to the prompt.
 - AppShell shows `ScheduledView` over the chat area without unmounting the chat, and makes the
   chat `inert` meanwhile. `?view=scheduled` keeps it open across reloads. Picking a session or
   starting a new one closes it; the cold-start restore does not (`scheduledOpenRef`), and does not
