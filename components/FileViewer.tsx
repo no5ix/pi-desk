@@ -3254,8 +3254,30 @@ function TextFileViewer({
    * be the document's `error`, and the card. The first paint keeps its cards; a
    * failure after that is said in the header's row, where the bytes and the caret stay.
    */
-  const firstPaint = !data && !isDeletedDiff;
-  if ((loading && firstPaint) || (requestedInitialDisplayMode === "diff" && diffLoading && !data)) {
+  /**
+   * A tab opened as a diff carries its own answer: the pair for Monaco, or the patch,
+   * and for a refusal the reason. **The file's bytes are not part of it**, so the pane
+   * must neither wait for the content read nor fall back to the file while the diff
+   * request is out.
+   *
+   * The shape this replaces did both. `hasDiff` is false until `/api/git/diff` lands,
+   * the diff branch below is `effectiveDisplayMode === "diff" && hasDiff`, and the
+   * `firstPaint` gate demanded `data` — so a click on `app/native-theme.css` in the
+   * Git panel's Commit tab (807 KB, 24,000 lines) answered by painting the whole
+   * Source/editor tree: ten seconds of a view nobody asked for, and only then the
+   * diff. Expected behaviour, same row: the diff, directly.
+   *
+   * "Resolved and empty" is not this card: the effect above hands the tab to the
+   * source view, a refusal names itself, and a comparison says which of its five
+   * answers it is — each of those renders, and none of them waits.
+   */
+  const wantsDiff = effectiveDisplayMode === "diff" && !isDeletedDiff;
+  const diffHasAnAnswer = hasDiff
+    || gitDiffDenial !== null
+    || compareFailed
+    || compareIdentical;
+  const firstPaint = !data && !isDeletedDiff && !(wantsDiff && diffHasAnAnswer);
+  if ((loading && firstPaint) || (wantsDiff && !diffHasAnAnswer && (diffLoading || !diffResolved))) {
     return (
       <div className="file-viewer-loading">
         {t("i18n.loading")}
