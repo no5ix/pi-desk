@@ -40,7 +40,7 @@ import {
   type EditorLayout,
 } from "@/lib/editor-groups";
 import { TabBar, type Tab } from "./TabBar";
-import { compareActionFor, compareTabLabel } from "@/lib/file-compare-ui";
+import { compareActionFor, compareTabId, compareTabLabel } from "@/lib/file-compare-ui";
 import { LazyTerminalPanel as TerminalPanel, preloadTerminalPanel } from "./LazyTerminalPanel";
 import { errorMessage } from "@/lib/errors";
 
@@ -607,6 +607,12 @@ export function AppShell() {
    */
   const handleGitRepositoryChanged = useCallback(() => {
     fileExplorerRef.current?.refresh();
+    // The file tabs' diffs are the same news. A commit, a stage, an unstage, a
+    // stash or a checkout moves what `git diff` answers for every open file, and
+    // moves no file-watcher event, so a Diff tab left open after the reader
+    // committed kept painting the change the commit had just retired. This is an
+    // event — the Git view says it ran a command — not a poll.
+    setExplorerRefreshKey((key) => key + 1);
   }, []);
   const rightPanelFullWidth = rightPanelOpen && rightPanelExpanded && !isMobile;
   /**
@@ -2615,8 +2621,10 @@ export function AppShell() {
     const compareWith = options?.compareWith;
     const page = options?.page;
     // A compare tab is its own view: the same file opened plainly is a different
-    // question, and one tab id cannot carry both.
-    const tabId = compareWith ? `compare:${filePath}:${compareWith}` : `file:${filePath}`;
+    // question, and one tab id cannot carry both. The id is the pair's canonical
+    // form, so marking B and comparing it with A lands on the tab that already
+    // shows A and B, rather than opening a second viewer over the same pair.
+    const tabId = compareWith ? compareTabId(filePath, compareWith) : `file:${filePath}`;
     setFileTabs((prev) => openFileTab(prev, {
       fileName,
       filePath,

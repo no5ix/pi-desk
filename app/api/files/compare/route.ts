@@ -21,10 +21,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "a and b are both required", code: "BAD_REQUEST" }, { status: 400 });
   }
   const result = await compareFiles(left, right);
+  // The pair is disk state, and the answer is read the moment the reader asks: a
+  // cached comparison is a pane showing bytes the disk no longer holds. The
+  // app's other disk reads say the same (`Cache-Control: no-store`).
+  const headers = { "Cache-Control": "no-store" };
   if (!result.ok) {
     return NextResponse.json(
       { error: result.message, code: result.code },
-      { status: COMPARE_FAILURE_STATUS[result.code] },
+      { status: COMPARE_FAILURE_STATUS[result.code], headers },
     );
   }
   return NextResponse.json({
@@ -37,5 +41,5 @@ export async function GET(request: NextRequest) {
     // editor instead of painting the patch as DOM rows.
     aContent: result.aContent,
     bContent: result.bContent,
-  });
+  }, { headers });
 }

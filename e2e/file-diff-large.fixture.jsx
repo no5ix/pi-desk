@@ -1,4 +1,5 @@
 /* @jsx runtime:automatic */
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nProvider } from "../hooks/useI18n";
 import { FileViewer } from "../components/FileViewer";
@@ -35,11 +36,44 @@ const ORIGINAL = CONTENT
   .replace("answer on each one.\n", "answer on each one. \n");
 if (ORIGINAL === CONTENT) throw new Error("the fixture's changed line is not in the served file");
 
+/**
+ * `?lab=1` is the model-lifecycle page: several Diff views, small files, and a
+ * window function that reads Monaco's page-global model registry.
+ *
+ * `monaco.editor.createModel(uri)` registers a document for the whole page, and
+ * the URI is its key. Two shapes this measures: a Diff view that never disposes
+ * its pair leaves one pair per open in the registry forever (the panel's Diff tab
+ * opened and closed all day), and a URI that names only the file's last segment
+ * makes `src/index.ts` and `tests/index.ts` ask for the same key, which throws.
+ * The files here are small so the registry, not the diff, is what the run costs.
+ */
+const LAB = new URLSearchParams(location.search).has("lab");
+const LAB_FILES = {
+  "/repo/src/index.ts": { original: "export const a = 1;\nexport const b = 2;\n", modified: "export const a = 1;\nexport const b = 3;\n" },
+  "/repo/tests/index.ts": { original: "export const t = 1;\n", modified: "export const t = 2;\n" },
+  "/repo/app/small.css": { original: "a { color: red; }\n", modified: "a { color: blue; }\n" },
+};
+const labSides = (target) => LAB_FILES[target] ?? null;
+
 const MTIME = new Date("2026-12-05T16:00:00Z").toISOString();
+// What the pane asked for, in its own words. The audit's commit-tab bug is invisible
+// to a fixture that only checks what was painted: the request carried the ref the tab
+// opened with, forever, so a commit switch painted commit A's diff under commit B.
+const diffRequests = [];
+// The commit the tab was opened from, for the commit-tab check: the pane's own
+// request is what is read, so a fetch that ignores the tab's commit is caught.
+const LAB_COMMIT = new URLSearchParams(location.search).get("commit");
 const realFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input, init) => {
   const url = new URL(String(input?.url ?? input), "http://fixture.local");
   if (url.pathname === "/api/git/diff") {
+    diffRequests.push(`${url.pathname}${url.search}`);
+    if (LAB) {
+      const sides = labSides(url.searchParams.get("path") ?? "");
+      return new Response(JSON.stringify(sides
+        ? { supported: true, status: "modified", ...sides }
+        : { supported: false }), { status: 200, headers: { "content-type": "application/json" } });
+    }
     // The large-file answer: the pair, and no patch.
     return new Response(JSON.stringify({
       supported: true,
@@ -52,11 +86,13 @@ globalThis.fetch = async (input, init) => {
     if (url.searchParams.get("type") === "watch") {
       return new Response("", { status: 501, headers: { "content-type": "text/event-stream" } });
     }
+    const labText = LAB ? labSides(url.searchParams.get("path") ?? "")?.modified : null;
+    const served = labText ?? CONTENT;
     return new Response(JSON.stringify({
-      content: CONTENT,
+      content: served,
       language: "css",
-      size: CONTENT.length,
-      nextOffset: CONTENT.length,
+      size: served.length,
+      nextOffset: served.length,
       truncated: false,
       mtime: MTIME,
     }), { status: 200, headers: { "content-type": "application/json" } });
@@ -116,16 +152,69 @@ const watch = setInterval(() => {
   if (window.__painted.linesAt !== null && window.__painted.signsAt !== null) clearInterval(watch);
 }, 16);
 
+/**
+ * The lifecycle lab: N Diff views, mounted and unmounted on command.
+ *
+ * A set of paths is one **mount generation**: every command remounts the viewers
+ * under fresh keys, because that is the reader's gesture. The panel's tab opens a
+ * viewer (mount), closes it (unmount), and switching commits bumps the tab's
+ * `viewerRevision` — a remount, not a prop edit on a component that already chose
+ * its mode. A viewer that is asked to change file in place is a harness gesture no
+ * tab makes, and it measures the wrong thing.
+ */
+function Lab() {
+  const [generation, setGeneration] = useState({ seq: 0, paths: [] });
+  window.__setPaths = (paths) => setGeneration((prev) => ({ seq: prev.seq + 1, paths }));
+  window.__setCommit = (sha) => setGeneration((prev) => ({ seq: prev.seq + 1, paths: prev.paths, sha }));
+  return (
+    <div style={{ display: "flex" }}>
+      {generation.paths.map((path, index) => (
+        <div key={`g${generation.seq}-${path}#${index}`} style={{ width: "620px", height: "420px", display: "block" }}>
+          <FileViewer
+            key={`g${generation.seq}-${path}#${index}`}
+            filePath={path}
+            cwd="/repo"
+            initialDisplayMode="diff"
+            diffCommitSha={generation.sha ?? null}
+            watchEnabled={false}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// The same module the app's loader asks for, obtained the same way (a dynamic
+// import, not a static one): the harness must host ONE copy of Monaco's service
+// registry. A static import here evaluates Monaco's modules at bundle load, and the
+// widget then reads a registry its contributions never filled — the "UNKNOWN
+// service" graph the app's own `lib/editor/start-failure.ts` names. Measuring a
+// leak on a page whose widget cannot dispose cleanly measures the harness.
+let monaco = null;
+const monacoReady = import("monaco-editor/esm/vs/editor/editor.api").then((mod) => { monaco = mod; });
+window.__monacoReady = monacoReady;
+window.__diffRequests = () => diffRequests.slice();
+/** Monaco's registry, as the page sees it: the URIs of every live model. */
+window.__diffModels = () => (monaco ? monaco.editor.getModels().map((model) => model.uri.toString()) : []);
+/** Every model the registry holds. A Diff view's pair is two; anything left after
+ * the views closed is a leak — the registry is page-global and only the owner releases. */
+window.__modelCount = () => (monaco ? monaco.editor.getModels().length : -1);
+
+if (LAB) {
+  createRoot(host).render(<I18nProvider><Lab /></I18nProvider>);
+} else {
 createRoot(host).render(
   <I18nProvider>
     <FileViewer
       filePath="/repo/app/native-theme.css"
       cwd="/repo"
       initialDisplayMode="diff"
+      diffCommitSha={LAB_COMMIT}
       watchEnabled={false}
     />
   </I18nProvider>,
 );
+}
 
 window.__report = () => ({
   mounted: true,

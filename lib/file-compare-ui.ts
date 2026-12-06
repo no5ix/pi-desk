@@ -41,9 +41,21 @@ export function compareActionFor(baseline: string | null, target: string): Compa
   return same ? { kind: "clear", path: target } : { kind: "compare", left: marked, right: target };
 }
 
-/** The comparison's tab id, so the same pair lands in the same tab. */
+/**
+ * The comparison's tab id, so the same pair lands in the same tab.
+ *
+ * The pair is canonical (the two paths in a fixed order), because `a ↔ b` and
+ * `b ↔ a` are the same two files: `isSameComparePair` below says so in words, and
+ * the shell built its ids inline and order-sensitively, so marking B and
+ * comparing it with A opened a **second** tab on the same pair — two viewers, each
+ * reading both files, each holding both sides and a patch. One id, one tab, one
+ * fetch.
+ */
 export function compareTabId(left: string, right: string): string {
-  return `compare:${left}:${right}`;
+  const a = normalizePath(left);
+  const b = normalizePath(right);
+  const [first, second] = a <= b ? [a, b] : [b, a];
+  return `compare:${first}:${second}`;
 }
 
 /** Is this tab a comparison? The shell asks, because a comparison tab is not a file tab. */

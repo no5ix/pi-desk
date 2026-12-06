@@ -6,6 +6,7 @@ import { TEXT_PREVIEW_MAX_BYTES } from "./file-types";
 import type {
   GitFileDiffResponse,
   GitFileStatus,
+  GitFileStatusKind,
   GitStatusResponse,
 } from "./git-types";
 import {
@@ -315,7 +316,156 @@ async function readSideBlob(repositoryRoot: string, spec: string, gitConfig: rea
   try {
     const size = await runGit(repositoryRoot, [...gitConfig, "cat-file", "-s", spec]);
     if (Number(size.trim()) > DIFF_SIDE_MAX_BYTES) return null;
-    return await runGit(repositoryRoot, [...gitConfig, "show", spec], DIFF_SIDE_MAX_BYTES + 1024);
+    const text = await runGit(repositoryRoot, [...gitConfig, "show", spec], DIFF_SIDE_MAX_BYTES + 1024);
+    // A NUL byte is a binary file, and binary bytes painted as text are a pane of
+    // mojibake the reader reads as a diff. No side, and no text patch for it
+    // either: the answer says there is nothing to show.
+    return text.includes("\0") ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The working-tree diff's left side: the file as **HEAD** has it.
+ *
+ * The panel's own words are "compare the working tree with HEAD", and the patch in
+ * the same answer is `git diff HEAD`. Reading the left side from the *index* (the
+ * shape this replaces) put the two halves of one answer on two bases, and it broke
+ * the case a Git-view row opens: stage a change and the index copy equals the
+ * disk copy, so the pane painted two identical columns — "no changes" — under a
+ * row the panel listed as changed, with the real patch sitting unused in the same
+ * answer. A staged deletion was worse: the index has no copy at all, so the answer
+ * carried no sides.
+ *
+ * The empty string is the honest side for a file that entered the repository in
+ * this change (HEAD has no copy), and the index stays the last witness for a path
+ * HEAD does not name and git calls modified.
+ */
+async function readWorkingOriginalSide(
+  repositoryRoot: string,
+  relativePath: string,
+  oldPath: string | null,
+  status: GitFileStatusKind,
+  gitConfig: readonly string[],
+): Promise<string | null> {
+  const specPath = toGitPath(oldPath ?? relativePath);
+  const atHead = await readSideBlob(repositoryRoot, `HEAD:${specPath}`, gitConfig);
+  if (atHead !== null) return atHead;
+  if (status === "added" || status === "untracked") return "";
+  return await readSideBlob(repositoryRoot, `:${specPath}`, gitConfig);
+}
+
+/**
+ * git's status letter for a file, as one commit's `--name-status` prints it.
+ *
+ * The twin of `NAME_STATUS_KINDS` in `lib/git-log.ts`, kept here because the
+ * dependency runs the other way (git-log imports git-changes, and its header
+ * documents that direction): the file panel's vocabulary is `GitFileStatusKind`,
+ * and a copy is a rename for it, exactly as there.
+ */
+const COMMIT_RECORD_KIND: Record<string, GitFileStatusKind> = {
+  M: "modified",
+  A: "added",
+  D: "deleted",
+  R: "renamed",
+  C: "renamed",
+  T: "modified",
+  U: "conflict",
+};
+
+/** How many parents a commit has: 0 is a root commit, 2 is a merge. */
+async function readCommitParentCount(repositoryRoot: string, sha: string): Promise<number> {
+  try {
+    const line = await runGit(repositoryRoot, ["rev-list", "--parents", "-n", "1", sha]);
+    return line.trim().split(/\s+/).slice(1).filter(Boolean).length;
+  } catch {
+    // A commit git will not describe has no diff to show; the calls that follow
+    // answer for themselves.
+    return 1;
+  }
+}
+
+/**
+ * What one commit did to one path: the letter, and the two paths a rename names.
+ *
+ * This is the authority on a historical commit's change. The working tree's
+ * status — the shape this file used — says nothing about a commit three hundred
+ * commits back: it cannot name a file the commit deleted (it is not on disk), and
+ * a rename's earlier side lives at the **old** path, which the working tree no
+ * The record is read for the whole commit and matched in code, because a pathspec
+ * filters *before* rename detection: `show --name-status -M <sha> -- notes-v2.md`
+ * answers `A` and `-- notes.md` answers `D`, and the pair the reader needs is
+ * never named (measured). Matching in code on either side of a rename is what
+ * lets the reader open the path that no longer survives and still see the rename.
+ * `-c core.quotepath=false` keeps a non-ASCII path in the form a git argument takes.
+ */
+async function readCommitRecordForPath(
+  repositoryRoot: string,
+  sha: string,
+  parentCount: number,
+  relative: string,
+): Promise<{ status: GitFileStatusKind; oldPath: string | null; newPath: string } | null> {
+  // A merge has no diff of its own; the first parent is the base the merge was
+  // made against, the way a hosting site shows one file of one merge.
+  const args = parentCount > 1
+    ? ["diff", "--find-renames", "--name-status", "--end-of-options", `${sha}^1`, sha]
+    : ["show", "--format=", "--name-status", "--find-renames", "--end-of-options", sha];
+  let out: string;
+  try {
+    out = await runGit(repositoryRoot, ["-c", "core.quotepath=false", ...args]);
+  } catch {
+    return null;
+  }
+  for (const row of out.split(/\r?\n/)) {
+    const line = row.trim();
+    if (!line) continue;
+    const fields = line.split("\t");
+    const letter = fields[0]?.[0];
+    const status = letter ? COMMIT_RECORD_KIND[letter] : undefined;
+    if (!status) continue;
+    if (status === "renamed") {
+      const oldPath = fields[1] ?? "";
+      const newPath = fields[2] ?? "";
+      if (!newPath) continue;
+      if (newPath === relative || oldPath === relative) {
+        return { status, oldPath: oldPath || null, newPath };
+      }
+      continue;
+    }
+    const only = fields[1] ?? "";
+    if (only && only === relative) return { status, oldPath: null, newPath: only };
+  }
+  return null;
+}
+
+/**
+ * The commit's patch for one path, scoped by pathspec.
+ *
+ * Scope is the whole point: the shape this file used asked for the commit's
+ * patch unscoped as a fallback, so a file the commit did not touch got the whole
+ * commit's patch — every other file's change painted under one file's name.
+ * A rename's scope names **both** paths, because a pathspec of one side of a pair
+ * switches git's rename detection off for it and prints every line as added.
+ * `null` means no text hunks: a pure rename, a binary file, or nothing changed.
+ */
+async function runCommitPatch(
+  repositoryRoot: string,
+  sha: string,
+  parentCount: number,
+  pathspecs: readonly string[],
+): Promise<string | null> {
+  const scoped = pathspecs.filter((spec, index) => spec.length > 0 && pathspecs.indexOf(spec) === index);
+  const range = parentCount > 0
+    ? ["--end-of-options", `${sha}^`, sha]
+    : ["--format=", "--end-of-options", sha];
+  try {
+    const stdout = await runGit(repositoryRoot, [
+      parentCount > 0 ? "diff" : "show",
+      "--no-color", "--no-ext-diff", "--find-renames", "--unified=3", ...range,
+      ...(scoped.length > 0 ? ["--", ...scoped] : []),
+    ]);
+    return stdout.includes("@@") ? stdout : null;
   } catch {
     return null;
   }
@@ -338,29 +488,62 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
   const repositoryRoot = await findFileRepositoryRoot(cwd, filePath);
   if (!repositoryRoot) return { supported: false };
   if (ref) {
-    // The commit's own change to this file: `ref` against its first parent, the
-    // way a hosting site shows one file of one commit. A root commit has no
-    // parent, and `git show` answers that case with the same patch shape.
+    // One file of one commit: the commit's own record for the path is what
+    // decides — added, deleted, renamed, modified — and its two sides are the
+    // commit's blob and its first parent's. The working tree's status is not the
+    // question: it cannot see a file the commit deleted, and a rename's earlier
+    // side lives at the old path.
     const relative = toGitPath(path.relative(resolveExistingPath(repositoryRoot), resolveExistingPath(filePath)));
     if (!relative || relative.startsWith("..")) return { supported: false };
-    const run = async (range: string[]) => {
-      try {
-        const stdout = await runGit(repositoryRoot, ["--no-pager", "diff", "--no-color", "--no-ext-diff", "--unified=3", ...range, "--", relative]);
-        return stdout.includes("@@") ? stdout : null;
-      } catch {
-        return null;
+    const sha = ref.trim();
+    const parentCount = await readCommitParentCount(repositoryRoot, sha);
+    const record = await readCommitRecordForPath(repositoryRoot, sha, parentCount, relative);
+    // A commit that did not touch this file has no diff of this file. The shape
+    // this replaced asked for the commit's patch unscoped when the path-scoped
+    // call found nothing, so the reader got the whole commit — every other file's
+    // change — painted under one file's name.
+    if (!record) return { supported: false };
+    const parentPath = record.oldPath ?? relative;
+    const patch = await runCommitPatch(
+      repositoryRoot,
+      sha,
+      parentCount,
+      record.status === "renamed" && record.oldPath ? [record.oldPath, record.newPath] : [relative],
+    );
+
+    if (record.status === "deleted") {
+      // The file is gone from the commit, and usually from the working tree, and
+      // it is still displayable: the parent's blob is the whole left side, and the
+      // right side is empty. Reading the commit's own blob for it (the shape this
+      // replaced did) answers "no side", and the pane lost the deletion.
+      const original = await readSideBlob(repositoryRoot, `${sha}^:${parentPath}`, []);
+      if (original !== null) {
+        return { supported: true, status: "deleted", ...(patch ? { patch } : {}), original, modified: "" };
       }
-    };
-    const change = (await run([ref + "^", ref])) ?? (await run(["show", "--format=", ref]));
-    if (!change) return { supported: false };
-    // Both sides for Monaco's diff editor: the commit's copy and its parent's.
-    // A file the commit adds has no parent side, and the empty string is that
-    // answer — not a missing side. A side too large to carry leaves the patch
-    // as the answer, which is the file panel's fallback.
-    const modified = await readSideBlob(repositoryRoot, `${ref}:${relative}`, []);
-    if (modified === null) return { supported: true, status: "modified", patch: change };
-    const original = (await readSideBlob(repositoryRoot, `${ref}^:${relative}`, [])) ?? "";
-    return { supported: true, status: "modified", patch: change, original, modified };
+      return patch
+        ? { supported: true, status: "deleted", patch }
+        : { supported: false };
+    }
+
+    const modified = await readSideBlob(repositoryRoot, `${sha}:${record.newPath}`, []);
+    if (modified === null) {
+      // A side that cannot be carried — over the size cap, or binary. The patch is
+      // the answer then, and a binary change has no text patch either, so the
+      // answer says there is nothing to show rather than painting bytes as text.
+      return patch
+        ? { supported: true, status: record.status, patch }
+        : { supported: false };
+    }
+    const original = record.status === "added"
+      // A file the commit added has no earlier side: the empty string is the
+      // honest answer, and it is what paints the file as wholly added.
+      ? ""
+      : (await readSideBlob(repositoryRoot, `${sha}^:${parentPath}`, [])) ?? "";
+    return patch
+      ? { supported: true, status: record.status, patch, original, modified }
+      // A pure rename has no hunks: `similarity index 100%` is git's whole patch,
+      // and the pair — the old path's text beside the new path's — is the diff.
+      : { supported: true, status: record.status, original, modified };
   }
   // Git names the repository by its real path, while the file and the cwd may be named
   // through a link: compare real paths. A file whose real path leaves the repository
@@ -384,10 +567,8 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
   if (status === "deleted") {
     const patch = await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig);
     if (!patch?.includes("\n@@ ")) return { supported: false };
-    // A deletion's Monaco sides: the blob as it was, and nothing as it is now.
-    // The revision is the index (`":"`); `readSideBlob` builds `<rev>:<path>`.
-    const oldSide = (await readSideBlob(repositoryRoot, `:${entry.originalPath ?? relativePath}`, gitConfig))
-      ?? (await readSideBlob(repositoryRoot, `:${relativePath}`, gitConfig));
+    // A deletion's Monaco sides: the copy HEAD has, and nothing as it is now.
+    const oldSide = await readWorkingOriginalSide(repositoryRoot, relativePath, entry.originalPath ?? null, status, gitConfig);
     return oldSide === null
       ? { supported: true, status, patch }
       : { supported: true, status, patch, original: oldSide, modified: "" };
@@ -431,8 +612,8 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
     // The sides-only answer: git produced no patch (a large change, or none the
     // patch view could carry) and the file is over the cap, so the pair is the
     // whole answer. A file git says changed always has hunks for Monaco to find.
-    const oldPath = entry.originalPath && entry.originalPath !== relativePath ? entry.originalPath : relativePath;
-    const original = await readSideBlob(repositoryRoot, `:${oldPath}`, gitConfig);
+    const oldPath = entry.originalPath && entry.originalPath !== relativePath ? entry.originalPath : null;
+    const original = await readWorkingOriginalSide(repositoryRoot, relativePath, oldPath, status, gitConfig);
     return original === null
       ? { supported: false }
       : { supported: true, status, original, modified: newContent };
@@ -450,11 +631,11 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
   }
 
   if (!patch.includes("\n@@ ")) return { supported: false };
-  // The tracked file's earlier side, from the index (a rename's is the old
-  // path's). A side that cannot be read leaves the pair out of the answer, and
-  // the panel paints the patch as it always did.
-  const oldPath = entry.originalPath && entry.originalPath !== relativePath ? entry.originalPath : relativePath;
-  const original = await readSideBlob(repositoryRoot, `:${oldPath}`, gitConfig);
+  // The tracked file's earlier side, from HEAD (a rename's is the old path's). A
+  // side that cannot be read leaves the pair out of the answer, and the panel
+  // paints the patch as it always did.
+  const oldPath = entry.originalPath && entry.originalPath !== relativePath ? entry.originalPath : null;
+  const original = await readWorkingOriginalSide(repositoryRoot, relativePath, oldPath, status, gitConfig);
   return original === null
     ? { supported: true, status, patch }
     : { supported: true, status, patch, original, modified: newContent };

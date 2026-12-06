@@ -1,5 +1,6 @@
 import type { DocumentPersistence } from "./editor/document-persistence.ts";
 import type { PersistedEditorGroup } from "./editor-groups.ts";
+import { compareTabId } from "./file-compare-ui.ts";
 import type { FileViewerDisplayMode } from "./file-viewer-state.ts";
 
 /**
@@ -182,8 +183,11 @@ export const EMPTY_PANEL_WORKSPACE: PanelWorkspace = {
 
 /** A file tab's address, exactly as the shell builds it in `handleOpenFile`. */
 export function panelFileTabId(tab: Pick<PersistedPanelFileTab, "filePath" | "compareWith">): string {
+  // The comparison's id is the pair's canonical form (`lib/file-compare-ui.ts`),
+  // so a restored `b ↔ a` record lands on the same address the shell opens for
+  // `a ↔ b` — two spellings of one pair, one tab.
   return tab.compareWith
-    ? `compare:${tab.filePath}:${tab.compareWith}`
+    ? compareTabId(tab.filePath, tab.compareWith)
     : `file:${tab.filePath}`;
 }
 

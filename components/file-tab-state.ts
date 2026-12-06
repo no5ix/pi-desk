@@ -26,6 +26,15 @@ interface OpenFileTabInput {
   tabId: string;
 }
 
+/**
+ * Does this tab carry a diff source — a session's record, a commit's change, or a
+ * comparison pair? The three are one choice (`openFileTab`), so they are asked for
+ * and cleared together, and a plain open has to notice it is clearing one.
+ */
+function tabCarriesDiffSource(tab: Pick<Tab, "diffSessionId" | "diffCommitSha" | "compareWith">): boolean {
+  return Boolean(tab.diffSessionId || tab.diffCommitSha || tab.compareWith);
+}
+
 export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
   const existing = tabs.find((tab) => tab.id === input.tabId);
   if (!existing) {
@@ -64,10 +73,16 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
     && (input.revealToken !== undefined
       ? existing.revealToken !== input.revealToken
       : existing.revealLine !== input.revealLine);
+  const namesDiffSource = input.diffSessionId !== undefined
+    || input.diffCommitSha !== undefined
+    || input.compareWith !== undefined;
   const diffSourceChanged =
     (input.diffSessionId !== undefined && existing.diffSessionId !== input.diffSessionId)
     || (input.diffCommitSha !== undefined && existing.diffCommitSha !== input.diffCommitSha)
-    || (input.compareWith !== undefined && existing.compareWith !== input.compareWith);
+    || (input.compareWith !== undefined && existing.compareWith !== input.compareWith)
+    // A plain open (no mode hint) of a tab that carries a diff is the reader
+    // asking for the file, and the answer must be the file.
+    || (!input.modeHint && !namesDiffSource && tabCarriesDiffSource(existing));
   if (sourceUnchanged && !input.modeHint && !pageChanged && !diffSourceChanged && !revealChanged) return tabs;
 
   return tabs.map((tab) => {
@@ -78,15 +93,42 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       next.sourceSessionId = input.sourceSessionId;
       bumpRevision = true;
     }
-    if (input.diffSessionId !== undefined && tab.diffSessionId !== input.diffSessionId) {
-      next.diffSessionId = input.diffSessionId;
+    // The diff's source is one choice, not three fields. A session's record, a
+    // commit's change and a comparison pair are three answers to the same request,
+    // and a tab carrying two has nothing that says which one the reader just asked
+    // for: the pane's own rule prefers the session, so clicking a commit's row on a
+    // tab that came from an `Edited files` card kept showing the session's diff,
+    // and a session card opening a tab that remembered a commit kept the commit.
+    // Naming one source therefore writes all three, and a plain open (no mode
+    // hint) clears them — the reader clicked a file, so the reader gets the file.
+    const namedSession = input.diffSessionId !== undefined ? input.diffSessionId : null;
+    const namedCommit = input.diffCommitSha !== undefined ? input.diffCommitSha : null;
+    const namedCompare = input.compareWith !== undefined ? input.compareWith : null;
+    if (namesDiffSource) {
+      if (tab.diffSessionId !== namedSession) next.diffSessionId = namedSession;
+      if (tab.diffCommitSha !== namedCommit) {
+        next.diffCommitSha = namedCommit;
+        bumpRevision = true;
+      }
+      if (tab.compareWith !== namedCompare) {
+        next.compareWith = namedCompare;
+        bumpRevision = true;
+      }
     }
-    if (input.diffCommitSha !== undefined && tab.diffCommitSha !== input.diffCommitSha) {
-      next.diffCommitSha = input.diffCommitSha;
-      bumpRevision = true;
-    }
-    if (input.compareWith !== undefined && tab.compareWith !== input.compareWith) {
-      next.compareWith = input.compareWith;
+    if (!input.modeHint && !namesDiffSource && tabCarriesDiffSource(tab)) {
+      // Clearing is a source change with a mode in it: the tab stops being a diff
+      // view, so its recorded mode stops claiming one.
+      next.diffSessionId = null;
+      next.diffCommitSha = null;
+      next.compareWith = null;
+      next.initialDisplayMode = "source";
+      next.viewerState = {
+        displayMode: "source",
+        wrapLines: tab.viewerState?.wrapLines ?? false,
+        scrollTop: tab.viewerState?.scrollTop ?? 0,
+        scrollLeft: tab.viewerState?.scrollLeft ?? 0,
+        tocOpen: tab.viewerState?.tocOpen ?? false,
+      };
       bumpRevision = true;
     }
     if (pageChanged) {

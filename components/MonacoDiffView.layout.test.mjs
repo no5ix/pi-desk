@@ -54,6 +54,6 @@ test("the widget is created once per file and the content arrives as models", ()
   // reader's scroll, expanded regions and split ratio survive a watcher's
   // refetch. `originalEditable` stays false: the left pane is a baseline.
   assert.match(source, /monaco\.editor\.createDiffEditor\(/);
-  assert.match(source, /editor\.setModel\(\{ original: \w+, modified: \w+ \}\)/);
+  assert.match(source, /editor\.setModel\(\{ original: created\[0\], modified: created\[1\] \}\)/, "one atomic pair per file, handed to the editor in one call");
   assert.match(source, /originalEditable: false/);
 });

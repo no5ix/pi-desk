@@ -371,13 +371,17 @@ type CompareState =
   | { status: "failed"; code?: CompareFailureCode };
 
 /** The codes `app/api/files/compare` answers a refused comparison with. */
-type CompareFailureCode = "DENIED" | "NOT_FOUND" | "TOO_LARGE" | "BINARY";
+type CompareFailureCode = "DENIED" | "NOT_FOUND" | "TOO_LARGE" | "BINARY" | "DIFF_FAILED";
 
 const COMPARE_FAILURE_KEYS: Record<CompareFailureCode, string> = {
   DENIED: "files.compareDenied",
   NOT_FOUND: "files.compareMissing",
   TOO_LARGE: "files.compareTooLarge",
   BINARY: "files.compareBinary",
+  // The pair read and the patch failed: the app's existing "the comparison did not
+  // load" sentence, because that is what happened, and inventing a permission
+  // story for a git failure is the bug this line refuses.
+  DIFF_FAILED: "files.compareLoadFailed",
 };
 
 const FILE_CODE_STYLE: CSSProperties = {
@@ -1571,6 +1575,11 @@ function TextFileViewer({
   const contentRequestRef = useRef(0);
   const gitDiffRequestRef = useRef(0);
   const sessionDiffRequestRef = useRef(0);
+  // The in-flight comparison, so leaving the pair cancels it. The counter decides
+  // which answer is allowed to paint; this is the half that stops paying for an
+  // answer nobody will read — a pair is two file reads and a `git diff --no-index`,
+  // up to 2 MB per side.
+  const compareAbortRef = useRef<AbortController | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const autoDiffAppliedRef = useRef(false);
   const scrollRestorePendingRef = useRef(true);
@@ -2297,61 +2306,86 @@ function TextFileViewer({
   // effect here: an effect keyed on `saveState` re-armed on the saving→saved
   // transition, which is the shape that lost the keystroke typed mid-save.
 
+  /**
+   * The comparison pair, read from disk.
+   *
+   * Its own fetcher, because its own reasons: the working tree's fetcher is keyed
+   * on the panel's folder and on the finished-run signal, and a pair of files on
+   * disk has no working tree — the shape that shared one callback refetched the
+   * whole pair (two files read, one `git diff --no-index` run, up to 4 MB
+   * transferred) every time the panel changed folder or an agent run ended.
+   */
+  const fetchCompareDiff = useCallback(async (targetPath: string, pairWith: string) => {
+    const requestId = ++gitDiffRequestRef.current;
+    compareAbortRef.current?.abort();
+    const controller = new AbortController();
+    compareAbortRef.current = controller;
+    setGitDiffLoading(true);
+    setCompareState({ status: "pending" });
+    try {
+      const params = new URLSearchParams({ a: targetPath, b: pairWith });
+      // Disk state, asked now: a comparison answered from the browser's cache is a
+      // pane showing bytes the disk no longer holds.
+      const response = await fetch(`/api/files/compare?${params.toString()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const next = await response.json() as {
+        patch?: string;
+        identical?: boolean;
+        aContent?: string;
+        bContent?: string;
+        error?: string;
+        code?: CompareFailureCode;
+      };
+      if (requestId !== gitDiffRequestRef.current) return;
+      // The pair's two sides, when the answer carries them: the Diff mode hands
+      // them to Monaco's diff editor instead of the patch's rows.
+      const sides = typeof next.aContent === "string" && typeof next.bContent === "string"
+        ? { original: next.aContent, modified: next.bContent }
+        : null;
+      if (!response.ok) {
+        // A refusal is the answer, not a missing diff: the pane names it and the
+        // tab stays a comparison.
+        setGitDiff(null);
+        setCompareState({ status: "failed", code: next.code });
+        return;
+      }
+      setGitDiff(response.ok && (typeof next.patch === "string" || sides)
+        ? {
+            supported: true,
+            ...(typeof next.patch === "string" ? { patch: next.patch } : {}),
+            ...(sides ?? {}),
+          }
+        : null);
+      setCompareState(typeof next.patch === "string"
+        ? { status: next.identical ? "identical" : "ok" }
+        : { status: "failed" });
+    } catch (error) {
+      // A cancelled pair is not a failed pair: the reader moved to another file,
+      // another partner, or closed the tab, and saying "the comparison did not
+      // load" over that is a refusal about a request the app itself retired.
+      if (controller.signal.aborted) return;
+      if (requestId === gitDiffRequestRef.current) {
+        setGitDiff(null);
+        setCompareState({ status: "failed" });
+      }
+    } finally {
+      if (compareAbortRef.current === controller) compareAbortRef.current = null;
+      if (requestId === gitDiffRequestRef.current) {
+        setGitDiffLoading(false);
+        setGitDiffResolved(true);
+      }
+    }
+  }, []);
+
+  // The tab closing, the panel closing, a session switch that unmounts this viewer:
+  // the request goes with it, and the answer that never arrives changes no state.
+  useEffect(() => () => compareAbortRef.current?.abort(), []);
+
   const fetchGitDiff = useCallback(async (targetPath: string) => {
     const requestId = ++gitDiffRequestRef.current;
     setGitDiffLoading(true);
-    // A "Select for Compare" tab has no working-tree story to tell: it compares
-    // two files as they sit on disk, which `/api/files/compare` answers with
-    // `git diff --no-index`. The same Diff mode renders it.
-    if (compareWith) {
-      setCompareState({ status: "pending" });
-      try {
-        const params = new URLSearchParams({ a: targetPath, b: compareWith });
-        const response = await fetch(`/api/files/compare?${params.toString()}`);
-        const next = await response.json() as {
-          patch?: string;
-          identical?: boolean;
-          aContent?: string;
-          bContent?: string;
-          error?: string;
-          code?: CompareFailureCode;
-        };
-        if (requestId !== gitDiffRequestRef.current) return;
-        // The pair's two sides, when the answer carries them: the Diff mode hands
-        // them to Monaco's diff editor instead of the patch's rows.
-        const sides = typeof next.aContent === "string" && typeof next.bContent === "string"
-          ? { original: next.aContent, modified: next.bContent }
-          : null;
-        if (!response.ok) {
-          // A refusal is the answer, not a missing diff: the pane names it and the
-          // tab stays a comparison.
-          setGitDiff(null);
-          setCompareState({ status: "failed", code: next.code });
-          return;
-        }
-        setGitDiff(response.ok && (typeof next.patch === "string" || sides)
-          ? {
-              supported: true,
-              ...(typeof next.patch === "string" ? { patch: next.patch } : {}),
-              ...(sides ?? {}),
-            }
-          : null);
-        setCompareState(typeof next.patch === "string"
-          ? { status: next.identical ? "identical" : "ok" }
-          : { status: "failed" });
-      } catch {
-        if (requestId === gitDiffRequestRef.current) {
-          setGitDiff(null);
-          setCompareState({ status: "failed" });
-        }
-      } finally {
-        if (requestId === gitDiffRequestRef.current) {
-          setGitDiffLoading(false);
-          setGitDiffResolved(true);
-        }
-      }
-      return;
-    }
     if (!cwd) {
       setGitDiff(null);
       setGitDiffLoading(false);
@@ -2387,7 +2421,7 @@ function TextFileViewer({
         setGitDiffResolved(true);
       }
     }
-  }, [cwd, compareWith]);
+  }, [cwd, diffCommitSha]);
 
   // The session's own record of the file, for the same diff view. A committed
   // change, or a file outside the repository, has no git diff; the session's
@@ -2459,7 +2493,8 @@ function TextFileViewer({
     // The watcher reported a disk the editor has not seen, for a buffer with nothing of
     // ours in it: this read is the disk's word, and it moves the base.
     void fetchContent(filePath, { reason: "watcher" });
-    void fetchGitDiff(filePath);
+    if (compareWith) void fetchCompareDiff(filePath, compareWith);
+    else void fetchGitDiff(filePath);
     if (diffSessionId) void fetchSessionDiff(filePath, diffSessionId);
   };
 
@@ -2516,9 +2551,40 @@ function TextFileViewer({
     void fetchSessionDiff(filePath, diffSessionId);
   }, [diffSessionId, fetchSessionDiff, filePath, gitRefreshKey]);
 
+  // The diff's own identity: the file, the repository, the comparison pair, the
+  // session whose record is offered, and the commit the tab was opened from. Any
+  // of them moving means the answer on screen describes something else, so it is
+  // dropped before the next request lands. Two shapes of the report live here:
+  // clicking the same path in another commit kept the first commit's diff (the
+  // fetch callback did not name the commit, so nothing asked again), and a
+  // refusal for one path — a link that escapes the root — was shown as the state
+  // of the next file the tab opened, because the denial was the one piece of diff
+  // state no reset touched.
+  const diffIdentity = `${cwd ?? ""}|${filePath ?? ""}|${compareWith ?? ""}|${diffCommitSha ?? ""}|${diffSessionId ?? ""}`;
   useEffect(() => {
+    setGitDiff(null);
+    setGitDiffDenial(null);
+    setGitDiffLoading(false);
+    setGitDiffResolved(false);
+    setSessionDiff(null);
+    setSessionDiffResolved(diffSessionId ? false : true);
+    setPreferGitDiff(false);
+  }, [diffIdentity, diffSessionId]);
+
+  // The working tree's diff, and the pair's comparison, are asked on their own
+  // reasons. The panel's folder and the finished-run signal move a working-tree
+  // diff and say nothing about two files on disk, so the two fetches are separate
+  // effects: the shared shape re-read the whole comparison pair on every folder
+  // switch and every agent run that ended.
+  useEffect(() => {
+    if (compareWith) return;
     void fetchGitDiff(filePath);
-  }, [fetchGitDiff, filePath, gitRefreshKey]);
+  }, [compareWith, fetchGitDiff, filePath, gitRefreshKey, diffCommitSha]);
+
+  useEffect(() => {
+    if (!compareWith) return;
+    void fetchCompareDiff(filePath, compareWith);
+  }, [compareWith, fetchCompareDiff, filePath]);
 
   // A large file's answer carries the two sides and no patch (the patch-to-DOM
   // renderer is what a large file could never finish painting), so "there is a
@@ -2748,7 +2814,13 @@ function TextFileViewer({
    * (bytes, a deleted file) must not open in a tab with no editor. Above the
    * loading, error and empty returns below, as every hook is.
    */
-  const canEdit = untitled || (!isBinary && !isDeletedDiff && isEditableExtension(filePath));
+  // A comparison is a reading view: the pair sits side by side, and neither file
+  // is the reader's document to edit. The shape this replaced offered Edit, which
+  // opened a **second** live draft of the left file — the plain `file:<path>` tab
+  // keeps its own — each on its own auto-save, so whichever saved last answered
+  // the other, and the tab labelled "a ↔ b" wrote a file.
+  const canEdit = !compareWith
+    && (untitled || (!isBinary && !isDeletedDiff && isEditableExtension(filePath)));
   // Only the first chunk of a large file is loaded, so preview is unavailable
   // until the rest arrives; a preview default falls back to source instead of
   // rendering a partial document. The mode returns to preview once the whole

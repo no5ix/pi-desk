@@ -17,6 +17,7 @@ import { useDiffViewMode } from "@/hooks/useDiffViewMode";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { editorOptionsOf, readEditorSettings } from "@/lib/editor/settings/apply";
 import { installCancellationGate } from "@/lib/cancellation-gate";
+import { diffModelUri, disposeDiffModels, type DiffModel } from "./monaco-diff-models";
 import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
 /**
  * The file panel's Diff view, painted by Monaco's own diff editor.
@@ -58,8 +59,6 @@ const DIFF_SPLIT_MIN_WIDTH = 300;
 
 type MonacoModule = typeof import("monaco-editor/esm/vs/editor/editor.api");
 type MonacoDiffEditor = import("monaco-editor/esm/vs/editor/editor.api").editor.IStandaloneDiffEditor;
-type MonacoTextModel = import("monaco-editor/esm/vs/editor/editor.api").editor.ITextModel;
-
 let monacoPromise: Promise<MonacoModule> | null = null;
 let themesConfigured = false;
 
@@ -150,12 +149,17 @@ function diffEditorOptionsOf(options: Record<string, unknown>): Record<string, u
   return out;
 }
 
-function modelUri(filePath: string | null, side: "original" | "modified"): string {
-  const base = filePath && filePath.length > 0 ? filePath.split("/").pop() || filePath : side;
-  return side === "original"
-    ? `diff-original://${encodeURIComponent(base)}`
-    : `file://${encodeURIComponent(base)}`;
-}
+/**
+ * One model pair per Diff view, named by a page-wide counter.
+ *
+ * The address of a pair's two documents, and their release, are the rules in
+ * `monaco-diff-models.ts` — a Diff view's models live in Monaco's page-global
+ * registry, keyed by URI, and only their owner disposes them. The counter is here
+ * because it is this page's: every pair the widget builds takes the next number, so
+ * two views of one path (the same file in two editor groups, a comparison beside a
+ * git diff) and every refresh of a pair get addresses nobody holds.
+ */
+let modelPairSeq = 0;
 
 export interface MonacoDiffViewProps {
   /** The file as it was: the index's blob, the commit's parent, or the compare pair's first side. */
@@ -185,7 +189,7 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
   const [hostWidth, setHostWidth] = useState(0);
   const editorRef = useRef<MonacoDiffEditor | null>(null);
   const monacoRef = useRef<MonacoModule | null>(null);
-  const modelsRef = useRef<{ original: MonacoTextModel; modified: MonacoTextModel } | null>(null);
+  const modelsRef = useRef<DiffModel[] | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -263,6 +267,13 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
       editorRef.current?.dispose();
       editorRef.current = null;
       monacoRef.current = null;
+      // The widget's disposal releases the pair from the editor; the documents
+      // themselves are this component's, created with `createModel`, and Monaco
+      // keeps a model in its page-global registry until its owner disposes it.
+      // Dropping the reference here (the shape this file had) left one pair per
+      // Diff tab opened, and re-opening the same file's Diff tab asked for the
+      // URI the leak still held.
+      disposeDiffModels(modelsRef.current ?? []);
       modelsRef.current = null;
     };
     // `sideBySide` and `themeId` arrive through updateOptions / setTheme below;
@@ -270,29 +281,37 @@ export function MonacoDiffView({ original, modified, filePath }: MonacoDiffViewP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath, language]);
 
-  // The two sides. Every swap owns the models it hands over and disposes the
-  // pair it replaces — a model left in Monaco's registry is a document the
-  // page can never release.
+  // The two sides. Every swap owns the pair it hands over and releases the pair
+  // it replaces, and the component releases the last pair when it goes away — a
+  // model left in Monaco's registry is a document the page can never free, and a
+  // URI the registry still holds is a key the next pair cannot take.
   useEffect(() => {
     const monaco = monacoRef.current;
     const editor = editorRef.current;
     if (!monaco || !editor || !ready) return;
-    const previous = modelsRef.current;
-    const originalModel = monaco.editor.createModel(original, language, monaco.Uri.parse(modelUri(filePath, "original")));
-    const modifiedModel = monaco.editor.createModel(modified, language, monaco.Uri.parse(modelUri(filePath, "modified")));
-    modelsRef.current = { original: originalModel, modified: modifiedModel };
-    editor.setModel({ original: originalModel, modified: modifiedModel });
-    if (previous) {
-      // The widget may have taken ownership of the pair it replaced; a second
-      // dispose of an already-disposed model is a no-op in Monaco, but a
-      // disposed model must never throw out of this effect.
+    const previous = modelsRef.current ?? [];
+    const pairId = ++modelPairSeq;
+    const created: DiffModel[] = [];
+    for (const side of ["original", "modified"] as const) {
       try {
-        previous.original.dispose();
-        previous.modified.dispose();
+        created.push(monaco.editor.createModel(
+          side === "original" ? original : modified,
+          language,
+          monaco.Uri.parse(diffModelUri(filePath, side, pairId)),
+        ));
       } catch {
-        // Already gone with the widget's swap. Nothing to release.
+        // A pair is created as a unit. A side that got registered is released and
+        // the widget stays on the pair it already had, so a failure never leaves
+        // one document of a half-built pair in the registry and never tears the
+        // pane down around a live widget. With a fresh pair id per swap this is
+        // unreachable in practice: the URI is never one the registry holds.
+        disposeDiffModels(created);
+        return;
       }
     }
+    modelsRef.current = created;
+    editor.setModel({ original: created[0], modified: created[1] });
+    disposeDiffModels(previous);
   }, [original, modified, filePath, language, ready]);
 
   // The layout switch moves the render mode in place — a rebuild would throw

@@ -232,6 +232,59 @@ check(
 );
 check("the page reported no script errors", pageErrors.length === 0, pageErrors.slice(0, 2).join(" | "));
 
+// 5. The model addresses, on the same widget with small files. A Diff view's two
+//    documents live in Monaco's page-global registry, keyed by URI, and the shape
+//    this measures named a model by the file's last segment: `src/index.ts` beside
+//    `tests/index.ts` asked for one URI, `createModel` threw, and the pane fell to
+//    its "no diff" state.
+//
+//    What is NOT measured here: disposal. esbuild's bundle of a partial Monaco puts
+//    this harness's widget in the graph the app's own `lib/editor/start-failure.ts`
+//    names (`[createInstance] … depends on UNKNOWN service IOutlineModelService`),
+//    and a widget built on that graph throws `InstantiationService has been
+//    disposed` out of its cleanup — so the registry count here measures the
+//    harness, not the app. The release rule is pinned where it can be measured:
+//    `components/monaco-diff-models.test.mjs` (the address rule and the release
+//    walk) and `components/MonacoDiffView.layout.test.mjs` (the pair is created,
+//    swapped and released by the view that owns it).
+{
+  await page.goto(`${base}?lab=1`, { waitUntil: "domcontentloaded" });
+  // React's root renders asynchronously, so the lab's controls exist a moment after
+  // the document does. Asking before they are there is the harness's race, not the app's.
+  await page.waitForFunction(() => typeof window.__setPaths === "function" && typeof window.__diffModels === "function", null, { timeout: 20000 });
+  await page.evaluate(() => window.__setPaths(["/repo/src/index.ts", "/repo/tests/index.ts"]));
+  await page.waitForFunction(() => document.querySelectorAll(".monaco-diff-editor").length >= 2, null, { timeout: 20000 });
+  await page.evaluate(() => window.__monacoReady);
+  const twins = await page.evaluate(() => window.__diffModels());
+  check("two files with the same name live in the panel at once", twins.length >= 4 && new Set(twins).size === twins.length,
+    `${twins.length} documents, ${new Set(twins).size} addresses: ${twins.join(", ")}`);
+  check("a model's address carries the path, so a basename cannot collide",
+    twins.filter((uri) => uri.includes("/src/")).length >= 2 && twins.filter((uri) => uri.includes("/tests/")).length >= 2,
+    twins.join(", "));
+  check("a pair's two sides and a second view never share an address",
+    twins.filter((uri) => uri.startsWith("diff-original://")).length >= 2
+      && twins.filter((uri) => uri.startsWith("diff-modified://")).length >= 2
+      && new Set(twins.map((uri) => uri.split("/").slice(0, 3).join("/"))).size >= 2,
+    twins.join(", "));
+  await page.screenshot({ path: `${out}/lab-same-basename.png` }).catch(() => {});
+
+  // 6. The commit tab, on a page of its own (no unmount involved): the pane's own
+  //    request must name the commit the tab was opened from. The audit's repro was
+  //    a tab that asked for the commit it first opened with, forever, and painted
+  //    commit A's diff under commit B.
+  await page.goto(`${base}?commit=abc1234`, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => window.__diffRequests().length > 0, null, { timeout: 20000 });
+  const asked = await page.evaluate(() => window.__diffRequests());
+  check("a Diff tab opened from a commit asks for that commit", asked.some((request) => request.includes("ref=abc1234")),
+    asked.slice(-2).join(" | "));
+
+  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => window.__diffRequests().length > 0, null, { timeout: 20000 });
+  const working = await page.evaluate(() => window.__diffRequests());
+  check("the working tree's Diff tab asks with no ref", working.every((request) => !request.includes("ref=")),
+    working.slice(-2).join(" | "));
+}
+
 await page.screenshot({ path: `${out}/diff-large-dark.png` }).catch(() => {});
 await browser.close();
 server.close();

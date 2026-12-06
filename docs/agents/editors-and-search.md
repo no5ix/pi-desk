@@ -73,24 +73,97 @@ remembers its own layout is the disagreement this rule prevents.
   header repainting every diff in the app read as a per-tab control, which is the
   disagreement the store above exists to prevent.
 - The split layout's CSS is `.diff-split-*` in `app/native-theme.css`.
+- **A tab's diff is one source, written and cleared as a unit.** A file tab can carry
+  the diff a session recorded, the change a commit made, and a comparison pair; the pane
+  shows one (`diffSource` prefers the session, then the commit, then the pair). The shape
+  that merged the three fields made a commit row clicked on a tab from an `Edited files`
+  card keep showing the **session's** diff, silently, and the card opening a tab that
+  remembered a commit kept the commit. `components/file-tab-state.ts` treats them as one
+  choice: naming one source writes all three, and a plain open (no mode hint) clears them,
+  because clicking a file is the reader asking for the file.
+- **A commit's diff is that commit's record, and the tab's SHA is a dependency.** The
+  working tree's status cannot describe a commit in history: a file the commit added has
+  no working-tree entry, a deleted one is gone from disk, and a rename has its old path in
+  the parent and its new one in the commit. `getGitFileDiff(ref:)` reads
+  `git show --name-status --find-renames` for the commit and answers sides from the two
+  blobs (parent → commit); a commit that did not touch the file answers `supported: false`
+  and **borrows no unscoped patch**. Rename records are matched in code, because a pathspec
+  filters **before** rename detection (`show -M <sha> -- new.md` reports `A`, not `R`), and
+  a rename's patch scopes **both** paths or git's `similarity index` block becomes a full
+  add/delete pair. Binary sides are refused (a side containing NUL is not text), never
+  shipped as mojibake. `FileViewer` reads the SHA from **state**, and `diffCommitSha` is
+  in the fetch's and the effect's dependencies: a SHA read from a ref is not a dependency,
+  and the tab asked for the commit it opened with, forever.
+- **A comparison is a pair, in one tab, read-only, with codes that name the refusal.**
+  `compareTabId` is order-insensitive, so `b ↔ a` lands on the tab `a ↔ b` opened (two
+  spellings, two live tabs, two pairs of models, two copies of both files), and the panel's
+  own record (`lib/panel-workspace.ts`) asks the same builder. A comparison tab has no
+  `Edit`: a tab labelled `a ↔ b` that offered Edit opened a second live draft of the left
+  file, each on its own auto-save. Existence is asked **before** the authorization gate —
+  the gate resolves symlinks, `fs.realpath` throws on a path that is not there, and the
+  app's "the file is not on disk" sentence was unreachable: a file deleted between marking
+  and comparing answered "Both files must be inside a browsable folder". A git failure is a
+  code (`DIFF_FAILED`), never an exception escaping into a route with no handler (a 500
+  with no JSON body). The pair is fetched by its own fetcher: the panel's folder and the
+  finished-run signal move a **working-tree** diff and say nothing about two files on disk,
+  and the shared shape re-read the whole pair on every folder switch. Both ends say
+  `no-store`: a cached comparison is a pane showing bytes the disk no longer holds.
+- **A Diff view's two documents have one address rule and one owner.**
+  `components/monaco-diff-models.ts` builds the URI from the whole normalized path, per
+  segment, under a side's own scheme, inside a pair id from a monotonic counter
+  (`diff-original://pair7/repo/src/index.ts`), and releases models in one walk. A URI built
+  from the **basename** made `src/index.ts` and `tests/index.ts` ask for one key —
+  `createModel` throws on a URI the registry holds, and the pane fell to its "no diff"
+  state; the counter is what lets the same path sit in two editor groups, a comparison
+  beside a git diff, and a refreshed pair take its address over. Models created with
+  `monaco.editor.createModel` live in Monaco's **page-global** registry until their owner
+  disposes them: the widget's disposal is not enough, so the pair is created as a unit
+  (a half-built pair is released), the pair a swap replaces is released, and the pair the
+  view holds is released at unmount. A model left there is a document the page can never
+  free **and** a key the next pair cannot take.
+- **A git command the Git view ran is a reason for every open diff to be re-read.** A
+  commit, a stage, an unstage, a stash or a checkout moves what `git diff` answers for
+  every open file, and moves **no** file-watcher event, so a Diff tab left open after the
+  reader committed kept painting the change the commit had retired. `AppShell` bumps the
+  viewers' `gitRefreshKey` from the same event that refreshes the file list (the bump is
+  untyped state — it moves no `useMemo` cache of file paths).
 
 Tests: `lib/diff-view-mode.test.mjs`, `components/patch-layout.test.mjs`,
 `components/FileViewer.diff-sides.test.mjs` (the answer is accepted for a patch **or**
 the two sides; one module answers Monaco's worker ask, and both Monaco loaders ask
 it), `components/MonacoDiffView.layout.test.mjs` (the layout's measured-box rule, Monaco's
 own width rule off, the phone clamp kept, a whitespace-only change marked,
-`automaticLayout`, the model swap), `e2e/file-diff-large.mjs` with
+`automaticLayout`, the model swap and its release), `components/monaco-diff-models.test.mjs`
+(the pair's address: one basename two directories, two views of one path, a refreshed pair,
+a side's own scheme, the per-segment escape, and a release walk that survives a model disposed
+first), `components/FileViewer.diff-identity.test.mjs` (the commit's SHA is a dependency, a
+new identity clears the previous diff and its denial, the late-reply guards stay, a comparison
+is read-only), `components/file-tab-state.diff-source.test.mjs` (one source per tab, in every
+direction, and the comparison's id in either order), `lib/git-changes.commit-diff.test.mjs`
+(a commit's own record for added, modified, deleted, renamed, initial, merge, binary, and a
+commit that never touched the file), `lib/file-compare.test.mjs` (existence before
+authorization, a folder named as a folder, a git failure as a code, the pair's text beside
+the patch, `no-store`), `e2e/file-diff-large.mjs` with
 `e2e/file-diff-large.fixture.jsx` (the real `FileViewer` over the app's own 795 KB
 stylesheet: the Monaco widget, its first line and its change marks inside a budget,
 both changes marked in both panes — the second is a trailing-space edit — the Source
-column absent, the painted rows bounded by virtualization, and the layout swept by
-resizing the panel's box).
+column absent, the painted rows bounded by virtualization, the layout swept by resizing
+the panel's box, the model addresses of two same-named files open at once, and the
+commit tab's own request carrying `ref=`). Disposal is **not** measured in that harness:
+esbuild's bundle of a partial Monaco puts the widget in the graph
+`lib/editor/start-failure.ts` names (`[createInstance] … depends on UNKNOWN service`),
+and a widget built there throws `InstantiationService has been disposed` out of its
+cleanup, so a registry count there measures the harness. The release rule is pinned by
+the two unit files above.
 
 Files: `lib/diff-view-mode.ts`, `hooks/useDiffViewMode.ts`, `components/DiffView.tsx`,
-`components/MonacoDiffView.tsx`, `components/monaco-worker-environment.ts`,
+`components/MonacoDiffView.tsx`, `components/monaco-diff-models.ts`,
+`components/monaco-worker-environment.ts`,
 `components/editor-worker.js`, `components/FileViewer.tsx`, `lib/patch.ts`,
 `lib/git-changes.ts`, `lib/git-types.ts`, `app/api/git/diff/route.ts`,
-`lib/file-compare.ts`, `app/api/files/compare/route.ts`,
+`lib/git-log.ts` (a commit's file records, with both sides of a rename),
+`lib/file-compare.ts`, `lib/file-compare-ui.ts`, `components/file-tab-state.ts`,
+`lib/panel-workspace.ts` (`panelFileTabId`), `app/api/files/compare/route.ts`,
 `app/native-theme.css` (`.file-diff-monaco*`).
 
 ## 2. Select for Compare, Compare With

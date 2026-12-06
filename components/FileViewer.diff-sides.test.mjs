@@ -27,8 +27,10 @@ const read = async (file) => (await readFile(new URL(file, import.meta.url), "ut
 
 test("a diff answer is accepted for a patch OR for the two sides", async () => {
   const viewer = await read("./FileViewer.tsx");
-  const fetch = viewer.match(/const fetchGitDiff = useCallback\([\s\S]*?\n  \}, \[cwd, compareWith\]\);/);
+  const fetch = viewer.match(/const fetchGitDiff = useCallback\([\s\S]*?\n  \}, \[cwd, diffCommitSha\]\);/);
   assert.ok(fetch, "the viewer's git-diff fetch is one callback");
+  assert.match(fetch[0], /if \(diffCommitSha\) params\.set\("ref", diffCommitSha\);/,
+    "the commit the tab was opened from is in the callback's own dependencies, so a commit switch is a new request — the shape that omitted it kept showing commit A's diff under commit B");
   const body = fetch[0];
   assert.match(body, /typeof next\.patch === "string"\s*\n?\s*\|\| \(typeof next\.original === "string" && typeof next\.modified === "string"\)/,
     "a sides-only answer is a diff: the cap drops the patch for a large file, so a rule that asks only for a patch throws that answer away");
@@ -39,13 +41,29 @@ test("a diff answer is accepted for a patch OR for the two sides", async () => {
 
 test("the compare answer is accepted for a patch OR for the two sides", async () => {
   const viewer = await read("./FileViewer.tsx");
-  const fetch = viewer.match(/const fetchGitDiff = useCallback\([\s\S]*?\n  \}, \[cwd, compareWith\]\);/)[0];
-  const compare = fetch.match(/if \(compareWith\)[\s\S]*?\n      return;\n    \}/);
-  assert.ok(compare, "the comparison branch lives in the same fetch");
-  assert.match(compare[0], /typeof next\.patch === "string" \|\| sides/,
+  const fetch = viewer.match(/const fetchCompareDiff = useCallback\([\s\S]*?\n  \}, \[\]\);/);
+  assert.ok(fetch, "the comparison has its own fetcher, with no working-tree dependency");
+  const compare = fetch[0];
+  assert.match(compare,/cache: "no-store"/, "a comparison is disk state, asked now");
+  assert.match(compare, /typeof next\.patch === "string" \|\| sides/,
     "a comparison whose answer carries the pair is rendered, not refused for the missing patch");
-  assert.match(compare[0], /const sides = typeof next\.aContent === "string" && typeof next\.bContent === "string"/,
+  assert.match(compare, /const sides = typeof next\.aContent === "string" && typeof next\.bContent === "string"/,
     "the pair is read from the compare route's field names and handed over as the diff's two sides");
+});
+
+test("the two diffs are asked on their own reasons", async () => {
+  // A comparison is two files on disk. Keying its fetch on the panel's folder and
+  // on the finished-run signal — the working tree's reasons — re-read the whole
+  // pair (two files, one `git diff --no-index`, megabytes) every time the panel
+  // changed folder or an agent run ended.
+  const viewer = await read("./FileViewer.tsx");
+  const gitEffect = viewer.match(/useEffect\(\(\) => \{\s*\n\s*if \(compareWith\) return;\s*\n\s*void fetchGitDiff\(filePath\);\s*\n\s*\}, \[([^\]]*)\]\);/);
+  assert.ok(gitEffect, "the working-tree fetch is its own effect, off for a comparison");
+  assert.match(gitEffect[1], /gitRefreshKey/);
+  assert.match(gitEffect[1], /diffCommitSha/);
+  const compareEffect = viewer.match(/useEffect\(\(\) => \{\s*\n\s*if \(!compareWith\) return;\s*\n\s*void fetchCompareDiff\(filePath, compareWith\);\s*\n\s*\}, \[([^\]]*)\]\);/);
+  assert.ok(compareEffect, "the comparison fetch is its own effect");
+  assert.doesNotMatch(compareEffect[1], /gitRefreshKey|cwd/, "the pair is not re-read on the working tree's reasons");
 });
 
 test("the renderer is chosen by what the answer carries", async () => {

@@ -127,7 +127,7 @@ test("a temp file is created un-named, edited, and written where the OS panel po
     "the row's gesture is Save As only for a document with no place of its own; a file, and the browser's picked file with a live handle, are written where they lie — never a write beside a path it does not have");
   assert.match(fileViewer, /onSave=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/,
     "and the editor's own Ctrl+S routes the same way");
-  assert.match(fileViewer, /const canEdit = untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\);/, "a nameless buffer is editable: there is no extension to refuse it");
+  assert.match(fileViewer, /const canEdit = !compareWith\n?\s*&& \(untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\)\);/, "a nameless buffer is editable: there is no extension to refuse it, and a comparison tab is read-only, so it opens no second draft of its left file");
 
   const saver = block("const handleSaveUntitledAs = useCallback", "const handleOpenFileFromComputer = useCallback", "the Save As callback");
   assert.match(saver, /convertUntitledTabToFile\(tabId, targetPath, buffer\);/,

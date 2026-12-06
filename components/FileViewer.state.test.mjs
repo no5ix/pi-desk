@@ -116,7 +116,9 @@ test("the shell decides the mode a file opens in", () => {
   // An editor default never opens a tab with no editor: the mode falls back to source
   // for a file the editor cannot hold, exactly as a preview default does for a file
   // with no rendered form.
-  assert.match(block, /const canEdit = untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\);/);
+  // A comparison is a reading view: a tab labelled "a ↔ b" that offered Edit
+  // opened a second live draft of the left file, each on its own auto-save.
+  assert.match(block, /const canEdit = !compareWith\n?\s*&& \(untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\)\);/);
   assert.match(block, /displayMode === "edit" && !canEdit\s*\? "source"/);
 });
 
