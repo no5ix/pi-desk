@@ -508,6 +508,42 @@ export function getDraft(key: string): ChatDraft | null {
   return draft ? cloneDraft(draft) : null;
 }
 
+/** The key and the durable copy it stands for: the two places one composer's prompt is kept. */
+function draftProbeKeys(key: string): string[] {
+  const durable = mirrorKeyFor(key) ?? parkedKeyForFreshComposerKey(key);
+  return durable && durable !== key ? [key, durable] : [key];
+}
+
+/**
+ * Whether a key's draft holds anything the reader left: prompt text, screenshots, or attached files.
+ *
+ * Words are read synchronously — this page's memory, else the stored copy — so a composer that opens
+ * onto a saved prompt says so on the tick it mounts, with no IndexedDB round trip in front of it. A
+ * fresh composer (`new:<id>:<cwd>`) keeps no stored copy of its own, so its prompt is found under the
+ * project's parked key it mirrors (or will mirror).
+ */
+export function hasStoredDraftContent(key: string): boolean {
+  for (const probe of draftProbeKeys(key)) {
+    const draft = getDraft(probe);
+    if (draft && !isEmptyDraft(draft)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a key's attachments are on disk. The bytes live in IndexedDB and arrive a step after the
+ * text, so a draft that is only a screenshot answers here and never in `hasStoredDraftContent`.
+ *
+ * This only reads: it never takes ownership of the record, so a probe cannot be the page entitled to
+ * delete the bytes it never showed (see dropDurableRecord).
+ */
+export async function hasStoredDraftAttachments(key: string): Promise<boolean> {
+  const durable = durableAttachmentsKeyForRead(key);
+  if (!durable) return false;
+  const stored = await loadDraftAttachments(durable);
+  return Boolean(stored && (stored.images.length > 0 || stored.files.length > 0));
+}
+
 /**
  * A draft write's options. Only a page moving a draft between two of its own keys asks for this:
  * a parked draft's bytes live under the durable key the composer inherits, and the page doing the

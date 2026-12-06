@@ -41,7 +41,10 @@ import { useI18n } from "@/hooks/useI18n";
  * clickable from the moment the page opens, it is settled at once (a local answer needs no server), and
  * `hooks/useAgentSession.ts` hands the choice to `/api/agent/new`, which writes the real record for the
  * id the moment it exists. The dot is never inert: a reader who switched the supervisor off does not
- * want to start a supervised conversation because a prompt has not been sent yet. A page (Settings,
+ * want to start a supervised conversation because a prompt has not been sent yet. That standing choice
+ * belongs to a **draft**, so the page names the composer it is answering for (`newSessionDraftKey`): a
+ * page that opens with no saved prompt and no attachment has no switch-off to carry and is **on**.
+ * A page (Settings,
  * Artifacts, Scheduled) names no conversation at all, so the dot is not rendered there.
  *
  * The ink the dot paints is published as `data-supervisor` on the document root, because the
@@ -64,9 +67,12 @@ import { useI18n } from "@/hooks/useI18n";
  * that lights green on a write that never landed is a switch that lies, and "the supervisor is on, why
  * did nothing come out?" becomes unanswerable.
  */
-export function TopbarSupervisorSwitch({ sessionId }: { sessionId: string | null }) {
+export function TopbarSupervisorSwitch({
+  sessionId,
+  newSessionDraftKey = null,
+}: { sessionId: string | null; newSessionDraftKey?: string | null }) {
   const { t } = useI18n();
-  const { on, synced, saving, failed, toggle } = useConversationSupervisor(sessionId);
+  const { on, synced, saving, failed, toggle } = useConversationSupervisor(sessionId, newSessionDraftKey);
   // A flip in flight is a request, not a state: the dot stays neutral and breathes until the server
   // answers, so the ink a reader trusts is always the ink the supervisor will read. `on` is the store's
   // own answer — the record, and only once the server has answered for it — so an unsettled dot wears

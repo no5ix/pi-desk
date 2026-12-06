@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { lastAppEventFrame, subscribeAppEvent } from "@/lib/app-events/bus";
 import { conversationSupervisorEnabled, type SessionUiStateRequest } from "@/lib/session-ui-state-shared";
-import { NEW_SESSION_SUPERVISOR_DEFAULT, readNewSessionSupervisor, writeNewSessionSupervisor } from "@/lib/new-session-supervisor";
+import { NEW_SESSION_SUPERVISOR_DEFAULT, resolveNewSessionSupervisor, writeNewSessionSupervisor } from "@/lib/new-session-supervisor";
+import { hasStoredDraftAttachments, hasStoredDraftContent } from "@/lib/draft-store";
 import { useSessionUiState } from "./useSessionUiState";
 
 /** The `running` topic's frame, as this tab hears it. */
@@ -49,14 +50,49 @@ export interface ConversationSupervisorApi {
  * real record as soon as it names the id. Reading is deferred one step (an effect, after mount) so a
  * server render and the browser's first paint agree — the same reason every `localStorage` pref in
  * `lib/app-prefs.ts` is read after mount.
+ *
+ * The stored choice is the reader's answer **about a draft they left**: the dot switched off while a
+ * prompt sat in the box is a choice about that prompt. So the page is told which composer it is
+ * answering for (`newSessionDraftKey`), and the choice is adopted only when that composer opens onto
+ * a saved prompt or attachment. A page that opens onto nothing has no such choice, is **on** (the
+ * app's default), and the stale switch-off of the draft that is gone is cleared — so the dot, the
+ * Send disc's ink and the field that mints the conversation all read one record and say the same
+ * thing. A flip the reader makes after the page opened always stands: the dot unmounts when a page
+ * overlay opens, and a remount never re-decides a key this page has already resolved.
  */
-export function useNewSessionSupervisor(): { enabled: boolean; toggle: () => boolean } {
+export function useNewSessionSupervisor(
+  newSessionDraftKey: string | null = null,
+): { enabled: boolean; toggle: () => boolean } {
   const [enabled, setEnabled] = useState(NEW_SESSION_SUPERVISOR_DEFAULT);
-  useEffect(() => {
-    setEnabled(readNewSessionSupervisor());
-  }, []);
+  const flippedRef = useRef(false);
+  // The words are read in a **layout** effect, before the first paint: the dot's ink is also the
+  // composer's Send ink, so a page that opens onto a saved prompt with the supervisor off must not
+  // paint one frame of green first.
+  useLayoutEffect(() => {
+    if (!newSessionDraftKey) return;
+    const key = newSessionDraftKey;
+    let active = true;
+    // Words are synchronous (memory, else the stored copy), so a page that opens onto a saved prompt
+    // adopts its choice on this tick. The bytes are IndexedDB, so a draft that is only a screenshot
+    // is answered one step later — and only then is a page found empty allowed to clear the choice,
+    // never before the pictures are known.
+    const hasSavedText = hasStoredDraftContent(key);
+    if (hasSavedText && !flippedRef.current) setEnabled(resolveNewSessionSupervisor(key, true));
+    void hasStoredDraftAttachments(key)
+      .then((hasSavedAttachments) => {
+        if (!active || flippedRef.current) return;
+        setEnabled(resolveNewSessionSupervisor(key, hasSavedText || hasSavedAttachments));
+      })
+      .catch(() => {
+        // A byte store that will not open (private mode, a blocked API) says nothing about the draft.
+      });
+    return () => {
+      active = false;
+    };
+  }, [newSessionDraftKey]);
   const toggle = useCallback(() => {
     const next = !enabled;
+    flippedRef.current = true;
     setEnabled(next);
     writeNewSessionSupervisor(next);
     return next;
@@ -92,11 +128,16 @@ export function useNewSessionSupervisor(): { enabled: boolean; toggle: () => boo
  * session id is not minted yet. The dot then reads and writes `useNewSessionSupervisor()` — the
  * browser's standing choice for the conversation about to be born — and nothing is POSTed, because there
  * is no id to write a record for. Once the conversation exists the dot is back to the server's record
- * for that id, which `/api/agent/new` seeded from this same choice.
+ * for that id, which `/api/agent/new` seeded from this same choice. The page hands over its fresh
+ * composer's key (`newSessionDraftKey`) so the standing choice is read for the draft it belongs to:
+ * a page with no saved prompt and no attachment has no such choice and is on.
  */
-export function useConversationSupervisor(sessionId: string | null): ConversationSupervisorApi {
+export function useConversationSupervisor(
+  sessionId: string | null,
+  newSessionDraftKey: string | null = null,
+): ConversationSupervisorApi {
   const { state, apply, noteRevision, refresh, synced: serverSynced, saving: serverSaving } = useSessionUiState();
-  const nextConversation = useNewSessionSupervisor();
+  const nextConversation = useNewSessionSupervisor(newSessionDraftKey);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {

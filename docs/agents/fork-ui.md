@@ -955,7 +955,18 @@ control that state **before the first prompt**, so the header renders the dot fo
 and passes `selectedSession?.id ?? null`. There the dot is **not inert**: it reads and writes the
 browser's standing choice for the conversation about to be born (`lib/new-session-supervisor.ts`, the
 `pi-web:new-session-supervisor` pref, read after mount so a server render and the first paint agree, and
-— like the server's record — only "off" is stored). `hooks/useConversationSupervisor.ts` answers a
+— like the server's record — only "off" is stored). The written choice belongs to a **draft**, so the
+dot is also handed the page's fresh composer key (`newSessionDraftKey`) and `resolveNewSessionSupervisor`
+decides per composer: a page that opens onto a saved prompt, screenshot or attached file keeps the
+choice made for it, and a page that opens onto **nothing** has no switch-off to carry, is **on**, and
+clears the stale choice of the draft that is gone — so the dot, the Send disc's ink and the
+`supervisor` field that mints the conversation (`readNewSessionSupervisor`, read at the instant the
+session is created) answer from one record and agree. The text is probed in a **layout** effect (the
+dot's ink is the Send disc's ink: a page that reads as off never paints a frame of green first), the
+attachment bytes one step later (IndexedDB), and only a page found empty after that probe may clear —
+never before the pictures are known. A flip the reader makes stands: the resolved composer key is
+remembered for the page, because the dot unmounts when a page overlay opens and a remount that
+re-decided the choice would erase the switch-off made on the page the reader is about to send from. `hooks/useConversationSupervisor.ts` answers a
 `null` id from `useNewSessionSupervisor()` and POSTs nothing, and because a local answer needs no server
 the hook reports it `synced: true` with `saving: false`: the dot paints real ink, never the neutral
 "reading" ink, and it never wears `failed`. The choice reaches the server with the id that mints the

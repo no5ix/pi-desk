@@ -4824,9 +4824,15 @@ export function AppShell() {
               {/* The dot is for a conversation: the open one, **and the new session the reader has not
                   sent a first prompt from** — supervision is on by default, so the dot shows that
                   default from the moment the page opens, and the composer's Send disc takes the same
-                  ink. A page (Settings, Artifacts, Scheduled) names no conversation, so nothing shows. */}
+                  ink. A new session has no id, so the dot is told the fresh composer's key: the choice
+                  it reads belongs to a saved draft, and a page that opens with no saved prompt and no
+                  attachment has none, so it is on. A page (Settings, Artifacts, Scheduled) names no
+                  conversation, so nothing shows. */}
               {showChat && !pageOpen && (
-                <TopbarSupervisorSwitch sessionId={selectedSession?.id ?? null} />
+                <TopbarSupervisorSwitch
+                  sessionId={selectedSession?.id ?? null}
+                  newSessionDraftKey={newSessionDraftKey}
+                />
               )}
               {/* The page's glyph leads its title, as the sidebar's row leads with it. An `svg`,
                   never a wrapping span: `.app-topbar-title-line > span` is the title's text, and
