@@ -4726,6 +4726,14 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   color: var(--text-muted);
   font-size: var(--fs-caption);
   font-weight: var(--fw-medium);
+  /* A chip's floor is its own glyph, kept as two numbers so every tier recomputes it: the
+     glyph's width plus the button's horizontal padding, twice. The chip clips its content at
+     its right edge and the glyph sits at the left, so a chip as wide as its glyph shows the
+     glyph whole and the label at nothing, while a chip *narrower* than that is the half a
+     branch icon the row used to show. Names live in variables because the thumb's tier pads
+     the chips wider and the floor has to follow the padding, never be re-derived by hand. */
+  --topbar-chip-glyph: 13px;
+  --topbar-chip-pad-x: 4px;
 }
 .app-topbar-project {
   /* The project is the line's identity: it keeps a few characters and its icon
@@ -4741,6 +4749,9 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   min-width: 0;
   color: var(--text-dim);
   font-family: var(--font-mono);
+  /* `BranchIcon` is drawn at 12px, the project glyph at 13px: each chip's floor is its own
+     glyph, never an average of the two. */
+  --topbar-chip-glyph: 12px;
 }
 .app-topbar-project svg,
 .app-topbar-branch svg {
@@ -4778,6 +4789,10 @@ html:not(.dark) .session-item.is-selected .session-item-time {
    down to its glyph, and the tip on tap carries the rest of both names. */
 .app-topbar-branch--chip {
   flex-shrink: 4;
+  /* The branch gives way first, and it gives way down to its glyph — not past it. The weight
+     stays shrink alone, so this floor is the row's overflow floor for the chip: below it the
+     row takes the name, never the icon. */
+  min-width: calc(var(--topbar-chip-glyph) + var(--topbar-chip-pad-x) * 2);
 }
 
 .app-topbar-context {
@@ -4805,6 +4820,14 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   font: inherit;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
+}
+
+/* The button's floor is the glyph it leads with. The row clips at the chip, the chip has its
+   own floor, and this is the same floor one level in: a squeezed chip keeps a whole glyph and
+   the whole tap target that belongs to it, never a sliver of ink the tip cannot rescue. */
+.app-topbar-project-hit,
+.app-topbar-branch-hit {
+  min-width: calc(var(--topbar-chip-glyph) + var(--topbar-chip-pad-x) * 2);
 }
 
 .app-topbar-context-hit {
@@ -4876,6 +4899,13 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * same three chips.
  */
 @media (pointer: coarse) {
+  .app-topbar-project,
+  .app-topbar-branch {
+    /* A thumb's chip is padded wider, and the glyph's floor is measured *with* that padding:
+     one number, declared where the padding is, so the two can never drift apart. */
+    --topbar-chip-pad-x: 7px;
+  }
+
   .app-topbar-project-hit,
   .app-topbar-branch-hit {
     min-height: 28px;
@@ -8428,6 +8458,19 @@ html.dark {
     min-width: 0;
   }
 
+  .app-topbar-project--chip {
+    /* `min-width: 0` is the *label's* release, not the chip's. The phone's floor is the folder
+       glyph, not a character count: the name may ellipsize to nothing — the tip on tap carries
+       it whole — and the glyph that says *this is the folder* never reads as a clipped shape. */
+    min-width: calc(var(--topbar-chip-glyph) + var(--topbar-chip-pad-x) * 2);
+  }
+
+  .app-topbar-project:not(.app-topbar-project--chip) {
+    /* The label-only project has no glyph to keep, so its floor is a character: a name that
+       shrinks to nothing is a header that stops saying which folder this conversation is in. */
+    min-width: 1.5em;
+  }
+
   .app-topbar-elapsed {
     gap: 3px;
   }
@@ -8474,6 +8517,18 @@ html.dark {
   /* Same rule as the phone's: a narrow header lets the two labels shrink to their icons, so
      the row's last control — the context ring — is never pushed out of the clipped column. */
   min-width: 0;
+}
+
+.app-topbar[data-compact="true"] .app-topbar-project--chip,
+.app-topbar[data-compact="true"] .app-topbar-branch--chip {
+  /* The chip keeps its glyph, exactly as on a phone. Named with the bar's own attribute so it
+     outranks the `min-width: 0` above, which releases the label and never the icon. */
+  min-width: calc(var(--topbar-chip-glyph) + var(--topbar-chip-pad-x) * 2);
+}
+
+.app-topbar[data-compact="true"] .app-topbar-project:not(.app-topbar-project--chip) {
+  /* A narrow header's label-only project has no glyph to keep, so its floor is a character. */
+  min-width: 1.5em;
 }
 
 .app-topbar[data-compact="true"] .app-topbar-elapsed {

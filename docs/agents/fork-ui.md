@@ -1009,7 +1009,16 @@ folders, a column taller than the phone, hung under a label the row had cut to o
 menu, and the report was "I click the branch and a menu pops out". The phone now gets what
 the desktop gets: the same tap, the same `Path` tip, the same size. Projects are switched in
 the **sidebar** (the header's own first button opens it on a phone) and in the **Git panel's**
-repository switcher; the header's row is labels and tips. The row's labels give way in order —
+repository switcher; the header's row is labels and tips. **A chip's floor is its glyph, never a
+letter.** Each chip clips its own content at its right edge, so a chip narrower than the icon it
+leads with paints *half* an icon — measured on a phone as a branch name reduced to a sliced branch
+glyph beside `sa…`. So both chips carry `--topbar-chip-glyph` (13px project, 12px branch) and
+`--topbar-chip-pad-x` (4px, 7px under a thumb, declared where the padding is declared), and both
+the chip and its button take `min-width: calc(var(--topbar-chip-glyph) + var(--topbar-chip-pad-x) * 2)`.
+The phone's and `data-compact`'s `min-width: 0` releases the **label**, which may ellipsize to
+nothing because the tip carries the whole name and path; the glyph and its tap target never do, and
+the label-only project (no icon) keeps a `1.5em` floor because it has no glyph to protect. The row's
+labels give way in order —
 `.app-topbar-branch--chip { flex-shrink: 4 }` makes the branch the first to ellipsize so the
 project keeps a readable name beside it (a shrink weight, never an intrinsic size: the row's
 overflow floor is unchanged, which is what the `min-width: 0` floors exist to protect). Pinned
