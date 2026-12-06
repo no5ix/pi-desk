@@ -12013,7 +12013,10 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   height: 18px;
   padding: 0 5px;
   box-sizing: border-box;
-  border-radius: var(--radius-md);
+  /* A count plate is a dot, not a chip: at 18px tall a 999px radius is a circle for a
+     single digit and a true pill when the number grows, so the Tasks and Scheduled
+     numbers read as round marks beside their glyphs. */
+  border-radius: 999px;
   background: var(--accent);
   color: var(--accent-contrast);
   font-size: var(--fs-caption);
