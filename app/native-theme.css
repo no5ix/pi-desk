@@ -3683,6 +3683,11 @@ button.sidebar-project-tree-chip:focus-visible {
 @media (pointer: coarse) {
   .app-sidebar .session-item { --session-row-height: 44px; }
   .app-sidebar .sidebar-header-row { height: 44px; }
+  /* The three page rows under New Session (Tasks / Scheduled / Artifacts) ask
+     for a tighter group than the conversation rows, so they keep their own step
+     down from 44px. Same specificity as the rule above and declared later, so
+     this is what a finger gets. */
+  .app-sidebar .sidebar-scheduled-row { height: 38px; }
   .app-sidebar .sidebar-project-tree-row,
   .app-sidebar .sidebar-project-tree-row-main,
   .app-sidebar .sidebar-project-tree-show-more { min-height: 44px; }
@@ -11964,13 +11969,13 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
    ========================================================================== */
 
 /* The three page rows under New Session (Tasks / Scheduled / Artifacts) are
-   navigation, not conversation rows, and they sit as a group of three: one step
-   below the 30px the New Session row carries keeps the group from eating the
-   session list. Declared after `.sidebar-header-row`, so the equal-specificity
-   class wins. A finger keeps the 44px it needs: the coarse-pointer
-   `.app-sidebar .sidebar-header-row` rule outranks this single class. */
+   navigation, not conversation rows, and they sit as a group of three, so they
+   read tighter than the 30px the New Session row carries and the 24px badge
+   plate still clears them. Declared after `.sidebar-header-row`, so the
+   equal-specificity class wins. A finger gets 38px, not the 44px the coarse
+   block gives the other sidebar rows — see that block's own rule. */
 .sidebar-scheduled-row {
-  height: 27px;
+  height: 25px;
 }
 
 .sidebar-scheduled-row.is-active {
