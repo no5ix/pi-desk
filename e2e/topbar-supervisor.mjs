@@ -108,6 +108,42 @@ function toRgb(color, alpha) {
   return alpha === undefined ? `rgb(${rgb})` : `rgba(${rgb}, ${alpha})`;
 }
 
+/** A computed colour in **whatever notation the engine chose**, as `{ r, g, b, a }` (0-255 / 0-1).
+ *  Chrome 153 answers an alpha wash (`--text-dim` at 60%) with the 0..1 `color(srgb r g b / a)`
+ *  form where the older build printed `rgba(110, 110, 115, 0.6)`; the promise is about the ink, so
+ *  the pair is compared as channels and never as a string. `e2e/panel-hover-wash.mjs` and
+ *  `e2e/file-header-active-plate.mjs` read the same two notations. */
+function colour(value) {
+  const text = (value ?? "").trim();
+  const hex = /^#([0-9a-f]{3,8})$/i.exec(text);
+  if (hex) {
+    const digits = hex[1].length === 3 ? hex[1].split("").map((c) => c + c).join("") : hex[1];
+    const n = Number.parseInt(digits.slice(0, 6), 16);
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
+  }
+  const fn = /^(rgba?|color)\((.*)\)$/.exec(text);
+  assert.ok(fn, `unparsed colour ${text}`);
+  const [channels, alphaText] = fn[2].split("/").map((part) => part.trim());
+  const parts = channels.split(/[\s,]+/).filter(Boolean);
+  if (fn[1] === "color") parts.shift(); // the colour space names the scale, it is not a channel
+  const scale = fn[1] === "color" ? 255 : 1;
+  const channel = (n) => (n.endsWith("%") ? (parseFloat(n) / 100) * 255 : Number(n) * scale);
+  const alpha = alphaText ?? (parts.length >= 4 ? parts[3] : undefined);
+  return {
+    r: channel(parts[0]), g: channel(parts[1]), b: channel(parts[2]),
+    a: alpha === undefined ? 1 : alpha.endsWith("%") ? parseFloat(alpha) / 100 : Number(alpha),
+  };
+}
+
+/** One ink in two notations: channels within a unit (the rounding a 0..1 serialisation costs) and
+ *  alpha within a hundredth. */
+function sameColour(a, b) {
+  const x = colour(a);
+  const y = colour(b);
+  const near = (p, q) => Math.abs(p - q) <= 1;
+  return near(x.r, y.r) && near(x.g, y.g) && near(x.b, y.b) && Math.abs(x.a - y.a) < 0.01;
+}
+
 const server = await serve(css);
 const url = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch();
@@ -123,7 +159,7 @@ assert.ok(on.dotWidth > 0 && Math.abs(on.dotWidth - on.dotHeight) < 0.5, `a circ
 assert.equal(on.dotRadius, "50%");
 assert.ok(Math.abs(on.dotWidth - on.titleFontSize) < 0.5,
   `the dot is the session title's height: ${on.dotWidth}px against a ${on.titleFontSize}px title`);
-assert.equal(on.dotBackground, toRgb(on.supervisorOn), "the lit dot paints the asked-for supervision yellow, `--supervisor-on-ink`");
+assert.ok(sameColour(on.dotBackground, toRgb(on.supervisorOn)), "the lit dot paints the asked-for supervision yellow, `--supervisor-on-ink`");
 assert.notEqual(on.dotBackground, on.liveBackground, "and it is its own ink, not the file header's live-sync green");
 assert.ok(on.buttonRight <= on.titleLeft, `the dot sits before the title (${on.buttonRight} ≤ ${on.titleLeft})`);
 assert.ok(Math.abs(on.buttonCenterY - on.titleCenterY) <= 1.5,
@@ -138,7 +174,7 @@ await page.goto(`${url}/?off=1`);
 await page.waitForSelector(".app-topbar-supervisor");
 const off = await page.evaluate(MEASURE);
 assert.notEqual(off.dotBackground, on.liveBackground, "off is not the live-sync ink");
-assert.equal(off.dotBackground, toRgb(off.textDim, 0.6),
+assert.ok(sameColour(off.dotBackground, toRgb(off.textDim, 0.6)),
   "off is the live indicator's neutral ink **40% shallower** — the theme's own `--text-dim` at 60%, so a muted conversation fades out of the title's row");
 assert.notEqual(off.dotBackground, off.textDimInk, "and that is measurably faded, not the full-strength neutral ink");
 assert.equal(off.dotShadow, "none", "no halo while muted");
@@ -199,7 +235,7 @@ await webkitPage.waitForSelector(".app-topbar-supervisor");
 const safariMeasure = await webkitPage.evaluate(MEASURE);
 assert.ok(Math.abs(safariMeasure.dotWidth - safariMeasure.titleFontSize) < 0.5,
   `WebKit lays the dot at the title's height (${safariMeasure.dotWidth}px / ${safariMeasure.titleFontSize}px)`);
-assert.equal(safariMeasure.dotBackground, toRgb(safariMeasure.supervisorOn), "WebKit paints it in the supervision yellow");
+assert.ok(sameColour(safariMeasure.dotBackground, toRgb(safariMeasure.supervisorOn)), "WebKit paints it in the supervision yellow");
 assert.ok(safariMeasure.buttonRight <= safariMeasure.titleLeft, "and before the title");
 assert.ok(Math.abs(safariMeasure.buttonCenterY - safariMeasure.titleCenterY) <= 1.5,
   `WebKit puts the dot on the title's line (${safariMeasure.buttonCenterY} against ${safariMeasure.titleCenterY})`);
@@ -222,7 +258,7 @@ await badFailed.close();
 await bad.close();
 assert.ok(Math.abs(wrong.dotWidth - wrong.titleFontSize) > 1, `a 6px dot is not the title's height (${wrong.dotWidth}px / ${wrong.titleFontSize}px)`);
 assert.notEqual(wrong.dotBackground, wrong.liveBackground, "a literal green is not the live-sync token");
-assert.notEqual(wrong.dotBackground, toRgb(wrong.supervisorOn), "and it is not the supervision token either — the lit ink is a real rule the measurement can see");
+assert.ok(!sameColour(wrong.dotBackground, toRgb(wrong.supervisorOn)), "and it is not the supervision token either — the lit ink is a real rule the measurement can see");
 assert.notEqual(wrongFailed.dotBackground, wrongFailed.warningInk,
   "the unconfirmed flip's ink is a real rule the measurement can see, not a value it assumes");
 
