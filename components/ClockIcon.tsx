@@ -5,8 +5,11 @@
  * conversation header's live time, a finished turn's length beside Copy, and a
  * message's own time beside its model. It inherits the row's colour, so each
  * caller styles it with its label.
+ *
+ * It is also the Scheduled page's glyph — the sidebar's row and the header's title both
+ * draw it through `ScheduledPageIcon` (components/PageKindIcon.tsx), the page's one mark.
  */
-export function ClockIcon({ size = 11 }: { size?: number }) {
+export function ClockIcon({ size = 11, strokeWidth = 2, className }: { size?: number; strokeWidth?: number; className?: string }) {
   return (
     <svg
       width={size}
@@ -14,9 +17,10 @@ export function ClockIcon({ size = 11 }: { size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
+      className={className}
       aria-hidden="true"
       style={{ flex: "0 0 auto" }}
     >

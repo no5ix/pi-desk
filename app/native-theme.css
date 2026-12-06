@@ -4716,6 +4716,15 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   text-overflow: ellipsis;
 }
 
+/* The glyph in front of a workspace page's title (Tasks, Scheduled, Artifacts): the mark the
+   sidebar's row leads with, so the header names the page with the drawing the reader clicked.
+   Muted ink keeps the word the heavier half of the pair, and `flex: 0 0 auto` keeps the title's
+   ellipsis — the text is the label that gives way when the band shortens, never the glyph. */
+.app-topbar-page-icon {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
 
 .app-topbar-title > small {
   min-width: 0;

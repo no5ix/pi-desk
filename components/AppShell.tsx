@@ -62,6 +62,7 @@ import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDial
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { TopbarElapsed } from "./TopbarElapsed";
 import { TopbarSupervisorSwitch } from "./TopbarSupervisorSwitch";
+import { PageKindGlyph, type PageKind } from "./PageKindIcon";
 import { TopbarSubagents, countSubagents, countSideChats } from "./TopbarSubagents";
 import { TopbarBackgroundTasksButton } from "./TopbarBackgroundTasksButton";
 import { TopbarRuntimeStatus } from "./TopbarRuntimeStatus";
@@ -4392,6 +4393,18 @@ export function AppShell() {
       : showChat
         ? translate(isChatWorkspaceActive ? "sidebar.newChatTitle" : "appshell.newTask")
         : PRODUCT_NAME;
+  // The page's own glyph, in front of its title. The three workspace pages name themselves with
+  // one word ("Tasks", "Scheduled", "Artifacts") and no project row under it, so the header band
+  // is a bare noun; the glyph the reader clicked in the sidebar is what says which page this is.
+  // Asked from the same `?view=` the title is, and drawn by the same file the sidebar's rows draw
+  // with (components/PageKindIcon.tsx), so the entry and the page are one mark.
+  const topBarPageIcon: PageKind | null = tasksOpen
+    ? "tasks"
+    : scheduledOpen
+      ? "scheduled"
+      : artifactsOpen
+        ? "artifacts"
+        : null;
   const topBarSubtitle = pageOpen
     ? ""
     : isChatWorkspaceActive
@@ -4814,6 +4827,13 @@ export function AppShell() {
                   ink. A page (Settings, Artifacts, Scheduled) names no conversation, so nothing shows. */}
               {showChat && !pageOpen && (
                 <TopbarSupervisorSwitch sessionId={selectedSession?.id ?? null} />
+              )}
+              {/* The page's glyph leads its title, as the sidebar's row leads with it. An `svg`,
+                  never a wrapping span: `.app-topbar-title-line > span` is the title's text, and
+                  the header's title readers (components/AppShell.topbar-branch.test.mjs,
+                  e2e/title-feedback.mjs) read that selector. */}
+              {topBarPageIcon && (
+                <PageKindGlyph view={topBarPageIcon} size={14} className="app-topbar-page-icon" />
               )}
               <span title={topBarTitle}>{topBarTitle}</span>
             </span>
