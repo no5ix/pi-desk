@@ -1109,6 +1109,18 @@ defects survived the first implementation and each is now pinned:
 the sampler started at a 20 ms beat, a registering pruner): the trigger, the beat, the
 pruner, and the before/after pair that `observedFreedBytes` is computed from.
 
+Two facts to keep when touching this module, both from the soak that followed. The valve's
+own plumbing had three defects that only driving it found (a swallowed rejection, a first
+sample never acted on, and a runtime step that goes through `ensureRuntime` and so can
+adopt **or start** the Pi SDK runtime from a pressure path — it is now asked only of an
+already-connected runtime, with a short deadline); `PLAN-memory-bounds.md` records each
+with the measurement. And under `next dev` the sampler runs in the instrumentation's
+instance of this module while a route bundle gets its own, so
+`GET /api/agent/debug`'s `pressure.lastPressureRun` can read `none` while the heartbeat
+file and the log line read `spike`: the heartbeat file is the process-wide record, the
+route's figure is per instance, and the pressure reasons and the buckets are read live and
+carry no such gap.
+
 **3. The budget must sit where the trigger can reach it.** The dev budget equalled the
 dev heap ceiling (2048 MB). `heapUsed` is under `--max-old-space-size` **by
 definition**, so `managed = heap + external` crossed the budget only once the external
