@@ -4709,6 +4709,7 @@ export function AppShell() {
       {connectionState === "offline" && (
         <div
           role="alert"
+          className="app-connection-banner"
           style={{
             display: "flex",
             alignItems: "center",

@@ -1879,12 +1879,22 @@
     0 12px 32px rgba(0, 0, 0, 0.08);
   --shadow-popover: 0 16px 44px rgba(0, 0, 0, 0.14),
     0 2px 8px rgba(0, 0, 0, 0.06);
-  /* A notice floats over every menu it can open, so it sits a full layer above
-     `--shadow-popover`: a wide, deep falloff plus the near contact shadow, so a
-     passing sentence reads as a plate above the page, not a stripe on it. */
-  --shadow-notice: 0 2px 6px rgba(0, 0, 0, 0.10),
-    0 18px 48px rgba(0, 0, 0, 0.20),
-    0 38px 92px rgba(0, 0, 0, 0.14);
+  /* One shadow for every notification banner: the app's notice shelf, the chat's own
+     shelf (docked and floating) and the update reminder. A banner is a plate that
+     floats over the menus and panels it reports on, so it is one layer under
+     `--shadow-dialog` and above `--shadow-popover`, and it is three layers of its own —
+     the contact edge, the mid lift, the wide ambient falloff — because the light plate
+     (`--notice-bg` = `--surface-elevated` + 6% black) is the page's own tone, so a
+     notice separates from the page by its shadow alone. The dark plate carries a 1px
+     inset top highlight: on a #19191a page a black shadow alone leaves a dark plate
+     edge-less, and the rim is what reads its top edge. Never hand-write a shadow on a
+     notice, and never set one inline — the pair used to be `--shadow-composer` for a
+     docked chat toast, a light-only `rgba(15,23,42,…)` for a floating one, and
+     `--shadow-dialog` for the update reminder, so four banners wore four elevations and
+     the floating one painted a blue-slate shadow on a dark page. */
+  --shadow-notice: 0 1px 2px rgba(12, 14, 18, 0.10),
+    0 8px 18px rgba(12, 14, 18, 0.12),
+    0 28px 62px rgba(12, 14, 18, 0.18);
   --shadow-dialog: 0 28px 80px rgba(0, 0, 0, 0.22),
     0 4px 16px rgba(0, 0, 0, 0.08);
   --ease-native: cubic-bezier(0.2, 0.75, 0.25, 1);
@@ -2205,9 +2215,10 @@ html.dark {
     0 14px 36px rgba(0, 0, 0, 0.3);
   --shadow-popover: 0 18px 48px rgba(0, 0, 0, 0.42),
     0 2px 8px rgba(0, 0, 0, 0.28);
-  --shadow-notice: 0 2px 6px rgba(0, 0, 0, 0.34),
-    0 18px 48px rgba(0, 0, 0, 0.50),
-    0 38px 92px rgba(0, 0, 0, 0.36);
+  --shadow-notice: 0 1px 2px rgba(0, 0, 0, 0.55),
+    0 8px 18px rgba(0, 0, 0, 0.50),
+    0 28px 62px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --shadow-dialog: 0 30px 90px rgba(0, 0, 0, 0.58),
     0 4px 18px rgba(0, 0, 0, 0.36);
 }
@@ -10668,10 +10679,11 @@ body .monaco-editor .bracket-match {
 /* A notice is a plate, not a card: no outline (asked 2026-02 — the hairline read as a
    frame around a sentence that is only passing through), and a plate a shade deeper than
    `--surface-elevated` so it separates from the page by tone alone. Its shadow is the
-   shelf's own `--shadow-notice` — a layer below `--shadow-dialog` and above every popover,
-   because a notice floats over the menus and panels it reports on (asked 2026-02: the old
-   hand-written `-16px` spread shadow read as a stripe laid on the page). The border box
-   stays (a transparent hairline) so the toast's width and the text's inset never move. */
+   shelf's own `--shadow-notice`, the one elevation every notification banner wears (the
+   chat's shelf, the floating chat toasts and the update reminder included) — asked
+   2026-02: the hand-written `-16px` spread shadow read as a stripe laid on the page, and
+   the three banners wore three different shadows. The border box stays (a transparent
+   hairline) so the toast's width and the text's inset never move. */
 .notice-shelf-item {
   border-color: transparent !important;
   background: var(--notice-bg) !important;
@@ -10705,6 +10717,15 @@ body .monaco-editor .bracket-match {
   flex-direction: column;
   align-items: stretch;
   pointer-events: none;
+}
+
+/* The offline alert is a notification banner, so it wears the banner's one elevation
+   (`--shadow-notice`): the shelf's plate, the chat's toasts, the update reminder and
+   this band report the same kind of news and sit at the same height over the page. The
+   band is flush with the window's top edge, so the lift reads below it — which is where
+   a banner that pushes the app down should show it. */
+.app-connection-banner {
+  box-shadow: var(--shadow-notice);
 }
 
 .app-notice-item {

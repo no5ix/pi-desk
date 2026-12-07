@@ -112,7 +112,10 @@ export function UpdateReminder({ onOpenSettings }: { onOpenSettings: () => void 
         border: "var(--hairline) solid var(--border)",
         borderRadius: "var(--radius-lg)",
         background: "var(--bg-panel)",
-        boxShadow: "var(--shadow-dialog)",
+        // No shadow here: `.native-update-reminder` wears `--shadow-notice`, the one
+        // elevation every notification banner wears. This line asked for
+        // `--shadow-dialog`, so the reminder floated a layer above the notices that
+        // report the same update.
         color: "var(--text)",
         overflow: "hidden",
       }}

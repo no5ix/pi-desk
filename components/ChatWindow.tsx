@@ -2758,9 +2758,13 @@ function NoticeShelf({ notices, floating = false, onPauseChange }: { notices: No
               color: "var(--text-muted)",
               width: "fit-content",
               maxWidth: "min(100%, 620px)",
-              boxShadow: floating
-                ? "0 1px 2px rgba(15,23,42,0.05), 0 10px 28px -14px rgba(15,23,42,0.24)"
-                : "var(--shadow-composer)",
+              // The plate's shadow belongs to CSS: `--shadow-notice` in
+              // app/native-theme.css is the one elevation every notification banner
+              // wears (the app's shelf, this shelf docked and floating, the update
+              // reminder). This used to pick a shadow per placement — the composer's
+              // for a docked toast, a light-only `rgba(15,23,42,…)` for a floating one
+              // — so four banners wore four elevations and a floating toast painted a
+              // blue-slate shadow on a dark page.
               fontSize: 14,
               lineHeight: 1.5,
               transformOrigin: "top right",

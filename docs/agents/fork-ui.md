@@ -629,11 +629,19 @@ Generate title uses this shelf after its menu closes, including a Models shortcu
 for failures. Retry reuses the operation's notice and clears the old error action.
 The shelf starts below the 48px toolbar with a 12px gap and sits below menus and
 dialogs, so notices cannot block retry or window controls. Its surface uses the
-shared radius, spacing and semantic colors in both themes. The plate's shadow is the
-shelf's own `--shadow-notice` token (declared in `:root` and `html.dark`, between
-`--shadow-popover` and `--shadow-dialog`) and is worn by `.notice-shelf-item` and
-`.native-update-reminder`; never hand-write a shadow on a notice — a shallow
-spread-clipped one read as a stripe painted on the page.
+shared radius, spacing and semantic colors in both themes. **Every notification banner
+wears the one shadow `--shadow-notice`** — the app shelf's `.notice-shelf-item`, the
+chat shelf's docked and floating toasts, `.native-update-reminder` and the offline
+`.app-connection-banner`. The token is declared per theme (`:root` and `html.dark`) as
+three layers — contact, mid lift, wide ambient falloff — and the dark value adds a 1px
+`inset` top highlight, because a black shadow alone leaves a dark plate edge-less on a
+`#19191a` page. Never set `boxShadow` inline on a banner and never hand-write its numbers:
+the inline pair used to pick `--shadow-composer` for a docked chat toast, a light-only
+`rgba(15,23,42,…)` for a floating one and `--shadow-dialog` for the update reminder, so
+four banners floated at four heights and the floating one painted a blue-slate shadow on
+a dark page. A banner's plate is also the page's own tone in the light theme
+(`--notice-bg` is `--surface-elevated` + 6% black), so its shadow — not a border — is
+what separates it from the page.
 
 `lib/notification-store.ts` and `components/AppNoticeShelf.tsx` own cross-surface shell notices (`appNotify.info/success/warning/error`). They queue and expire automatically, but a notice with an action stays until dismissed so the action cannot vanish. Keep errors beside the affected control when position carries meaning; use the shelf when the action comes from a global surface such as the sidebar or workspace shell. Do not claim Undo in one of these notices unless the data path really restores the original state — session DELETE currently unlinks files and cascades subagents, so it has no safe client-side undo.
 
