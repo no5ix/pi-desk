@@ -76,7 +76,18 @@ export interface RunnerDeps {
    * a newer checkout's task, and the silent fallback there printed the reader's prompt in a
    * brand-new sidebar row instead of their chat.
    */
-  startTargetSession?(task: ScheduledTask): Promise<{ session: RunnerSession; sessionId: string }>;
+  /**
+   * Open the conversation `task.targetSessionId` names and prompt it.
+   *
+   * `targetConfirmed` says the conversation opened **is** that conversation when the id that came
+   * back differs: the seam resolved the target id to a session file, opened that file, and the id
+   * the registry reports for that very file is what it returns. A new session whose file was not
+   * flushed when the prompt was scheduled, and a conversation whose id was re-minted on disk, both
+   * answer with an id the task never stored — the conversation is the same one, and the prompt is
+   * owed to it. An id that resolves to a **different** file leaves this flag false and the run
+   * stays unsent, which is what the guard is for.
+   */
+  startTargetSession?(task: ScheduledTask): Promise<{ session: RunnerSession; sessionId: string; targetConfirmed?: boolean }>;
   now(): Date;
   /** Override of task.maxDurationMin, for tests. */
   durationMs?: number;
@@ -210,11 +221,16 @@ export async function executeRun(
     session = started.session;
     sessionId = started.sessionId;
 
-    if (targetSessionId && sessionId !== targetSessionId) {
+    const targetConfirmed = "targetConfirmed" in started && started.targetConfirmed === true;
+    if (targetSessionId && sessionId !== targetSessionId && !targetConfirmed) {
       // The id the seam came back with is the conversation the prompt is addressed to. A run
-      // that opened anything else (a new session, a fork, an id the runtime re-minted) would
-      // answer in a chat the reader never chose, which is the failure this guard exists for —
-      // so the session this run made is closed and the prompt stays unsent.
+      // that opened anything else (a new session, a fork, an id that resolves to another
+      // conversation's file) would answer in a chat the reader never chose, which is the failure
+      // this guard exists for — so the session this run made is closed and the prompt stays
+      // unsent. A seam that opened the target id's own session file and reports the id that file
+      // carries (`targetConfirmed`) is not a different conversation: the id the composer stored
+      // predates the file (a Send Later scheduled from a session not flushed yet), and refusing
+      // that is what made a prompt the reader scheduled to itself come back unsent.
       session.destroy?.();
       return {
         status: "failed",

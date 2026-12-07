@@ -57,7 +57,7 @@ async function startRunSession(
  * an ordinary failed run. `startRpcSession` here is the **registry's**, so the wrapper the run
  * prompts is the wrapper the page's stream is attached to - one registry, one truth.
  */
-async function startTargetRunSession(task: ScheduledTask): Promise<{ session: RunnerSession; sessionId: string }> {
+async function startTargetRunSession(task: ScheduledTask): Promise<{ session: RunnerSession; sessionId: string; targetConfirmed: boolean }> {
   if (!task.targetSessionId) throw new Error("A targeted run needs a target session id");
   const [{ startRpcSession }, { resolveSessionPath }, { allowFileRoot }] = await Promise.all([
     import("../rpc-manager"),
@@ -77,7 +77,14 @@ async function startTargetRunSession(task: ScheduledTask): Promise<{ session: Ru
   // The rewrite's branch, re-applied to the session as it opens: the leaf the composer moved
   // lives in a wrapper that has likely idled out by the moment this run runs.
   await branchTargetedSession(session as unknown as RunnerSession, task);
-  return { session: session as unknown as RunnerSession, sessionId: realSessionId };
+  // The id the registry reports is the id that session file carries. When it differs from the id
+  // the composer stored, the conversation is still the one this run resolved: the file was found
+  // **by** the stored id (a Send Later scheduled from a session whose file was not flushed yet).
+  // Confirming it by resolving the reported id back to a path keeps the runner's guard aimed at
+  // what it is for — an id that names a **different** conversation is never accepted here.
+  const targetConfirmed = realSessionId === task.targetSessionId
+    || (await resolveSessionPath(realSessionId)) === sessionFile;
+  return { session: session as unknown as RunnerSession, sessionId: realSessionId, targetConfirmed };
 }
 
 /** The runner dependencies of a scheduler that lives in the session registry's own process. */

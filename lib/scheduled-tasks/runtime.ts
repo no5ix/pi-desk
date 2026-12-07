@@ -57,6 +57,13 @@ export const liveRunnerDeps: RunnerDeps = {
     // The rewrite's branch, re-applied as the session opens: pi's leaf is memory-only, so the
     // branch the reader moved when they scheduled the prompt is gone from a session opened fresh.
     await branchTargetedSession(session as unknown as RunnerSession, task);
-    return { session: session as unknown as RunnerSession, sessionId: realSessionId };
+    // The id the registry reports is the id that session file carries. When it differs from the id
+    // the composer stored, the conversation is still the one this run resolved: the file was found
+    // **by** the stored id (a Send Later scheduled from a session whose file was not flushed yet).
+    // Confirming it by resolving the reported id back to a path keeps the runner's guard aimed at
+    // what it is for — an id that names a **different** conversation is never accepted here.
+    const targetConfirmed = realSessionId === task.targetSessionId
+      || (await resolveSessionPath(realSessionId)) === sessionFile;
+    return { session: session as unknown as RunnerSession, sessionId: realSessionId, targetConfirmed };
   },
 };
