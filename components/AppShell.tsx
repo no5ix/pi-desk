@@ -4551,6 +4551,7 @@ export function AppShell() {
           onOpenTasks={handleOpenTasks}
           tasksOpen={tasksOpen}
           onOpenScheduled={handleOpenScheduled}
+          onOpenScheduledTask={handleOpenScheduledTask}
           scheduledOpen={scheduledOpen}
           onOpenArtifacts={handleOpenArtifacts}
           artifactsOpen={artifactsOpen}

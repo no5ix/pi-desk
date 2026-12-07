@@ -4024,6 +4024,41 @@ button.sidebar-project-tree-chip:focus-visible {
   flex: 0 0 auto;
 }
 
+/* A Send Later prompt waiting for its moment, listed as a row of its own in the project it
+   will run in (`lib/sidebar-send-later.ts`). The conversation it belongs to has no file yet, so
+   this row **is** the send: the clock the Scheduled page wears leads it in the send's accent,
+   the title steps back from a real conversation's ink, and the trailing column counts forward
+   to the moment instead of back to the last activity. No dashed box here — the dashed stroke is
+   the promise of the surfaces that hold the prompt's words (the composer's armed card, the
+   conversation's waiting bubble), and this row is a plate in the tree like every other row. */
+.session-item-send-later-glyph {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.session-item.is-send-later .session-item-title {
+  color: var(--text-muted) !important;
+}
+.session-item-send-later-time {
+  font-size: var(--fs-micro) !important;
+  line-height: 1;
+  color: var(--accent);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* Paused: the prompt waits for the reader to switch the task back on, so the row stops naming
+   its moment in the send's accent — it is not going anywhere until they do. */
+.session-item.is-send-later-paused .session-item-send-later-glyph,
+.session-item.is-send-later-paused .session-item-send-later-time {
+  color: var(--text-dim);
+}
+/* On the selection fill the plain timestamp is muted (`html:not(.dark)` above); a waiting send
+   keeps its accent, which is the row's entire news, and the accent clears that fill. */
+html:not(.dark) .session-item.is-send-later .session-item-send-later-time {
+  color: var(--accent) !important;
+}
+
 /* Fold toggle of a row's subagent runs and side chats: robot glyph, count,
    chevron. Folded by default; the chevron turns like a group header's. */
 .session-item-children-toggle {

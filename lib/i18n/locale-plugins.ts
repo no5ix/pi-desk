@@ -1198,6 +1198,12 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "connection.retry": "Reconnect",
       "sidebar.scheduled": "Scheduled",
       "sidebar.scheduledUnread": "{count} unread scheduled runs",
+      /* A Send Later prompt waiting for its moment, listed as a row in the project it will run
+         in: the conversation it belongs to has no file yet, so this row is the only trace of the
+         send outside the chat (lib/sidebar-send-later.ts). */
+      "sidebar.sendLaterRow": "Scheduled prompt · {time}",
+      "sidebar.sendLaterRowPaused": "Paused — it will not send until you switch it back on",
+      "sidebar.sendLaterRowOpens": "Opens the task on the Scheduled page",
       "sidebar.artifacts": "Artifacts",
       "artifacts.page.title": "Artifacts",
       "artifacts.page.searchPlaceholder": "Search titles, content and file paths",
@@ -2941,6 +2947,9 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "connection.retry": "重新连接",
       "sidebar.scheduled": "定时任务",
       "sidebar.scheduledUnread": "{count} 个未读的定时运行",
+      "sidebar.sendLaterRow": "已计划的提示 · {time}",
+      "sidebar.sendLaterRowPaused": "已暂停 — 重新开启前不会发送",
+      "sidebar.sendLaterRowOpens": "在定时任务页面中打开该任务",
       "sidebar.artifacts": "产物",
 "sidebar.resource": "资源",
       "resources.title": "资源管理",
@@ -4679,6 +4688,9 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "chat.modelScopeUnauthenticated": "\"{pattern}\" 已設定，但供應商 {providers} 沒有可用的憑證 (尚未登入，或其 API 金鑰解析失敗).",
       "sidebar.scheduled": "定時任務",
       "sidebar.scheduledUnread": "{count} 個未讀的定時執行",
+      "sidebar.sendLaterRow": "已排定的提示 · {time}",
+      "sidebar.sendLaterRowPaused": "已暫停 — 重新開啟前不會發送",
+      "sidebar.sendLaterRowOpens": "在定時任務頁面中開啟該工作",
       "sidebar.artifacts": "產出",
 "sidebar.resource": "資源",
       "resources.title": "資源管理",

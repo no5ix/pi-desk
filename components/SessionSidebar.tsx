@@ -74,7 +74,10 @@ import { ScheduledSidebarRow } from "./scheduled/ScheduledSidebarRow";
 import { ArtifactsSidebarRow } from "./artifacts/ArtifactsSidebarRow";
 import { ResourceSidebarRow } from "./resources/ResourceSidebarRow";
 import { TasksSidebarRow } from "./tasks/TasksSidebarRow";
-import { isScheduledRunSession } from "@/hooks/useScheduledTasks";
+import { isScheduledRunSession, useScheduledTasks } from "@/hooks/useScheduledTasks";
+import { sendLaterSidebarRows, sendLaterTaskIdOfRow } from "@/lib/sidebar-send-later";
+import { formatSendLaterCompactTime, formatSendLaterRelative, formatSendLaterTime } from "@/lib/send-later";
+import { ClockIcon } from "./ClockIcon";
 import { prefetchSessionData } from "@/lib/session-data-cache";
 import { isImeComposing } from "@/lib/ime";
 import { appNotify } from "@/lib/notification-store";
@@ -126,6 +129,9 @@ interface Props {
   headerControls?: ReactNode;
   /** Opens the Scheduled page; the row under New Session is absent without it. */
   onOpenScheduled?: () => void;
+  /** Opens the Scheduled page on one task. A Send Later row's click: the prompt waits as a task,
+   *  and its page is where the reader changes the moment or takes the prompt back. */
+  onOpenScheduledTask?: (taskId: string) => void;
   scheduledOpen?: boolean;
   /** Opens the Artifacts page; the row under Scheduled is absent without it. */
   onOpenArtifacts?: () => void;
@@ -319,7 +325,7 @@ function readIdSetPref(key: Parameters<typeof getPrefJson>[0]): Set<string> {
     : new Set();
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, onOpenScheduledTask, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
   const { t } = useI18n();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   const [chatWorkspaceCwd, setChatWorkspaceCwd] = useState<string | null>(null);
@@ -1138,10 +1144,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   // works when the prop value won't change — e.g. re-clicking the already
   // open session after manually switching worktrees.
   const handleSelectSessionFromList = useCallback((s: SessionInfo, entryId?: string, blockIndex?: number) => {
+    if (s.sendLater) {
+      // A scheduled prompt, not a conversation the app can open: its session has no file to read,
+      // so the row answers on the task's own page, where the moment is changed and the prompt
+      // taken back. Opening the id would ask the server for a session that does not exist.
+      onOpenScheduledTask?.(s.sendLater.taskId);
+      return;
+    }
     setAllSessions((current) => current.some((session) => session.id === s.id) ? current : [s, ...current]);
     if (s.cwd) setSelectedCwd(s.cwd);
     onSelectSession(s, false, entryId, blockIndex);
-  }, [onSelectSession]);
+  }, [onSelectSession, onOpenScheduledTask]);
 
   const continueChatInProject = useCallback(async (chat: SessionInfo, cwd: string) => {
     setContinueChat(null);
@@ -1398,7 +1411,24 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   // folds and order are left to the code below, which sees only what the query kept.
   // Runs of scheduled tasks live under Scheduled, not in the project tree: an
   // hourly task would otherwise bury the sessions the user started themselves.
-  const treeSessions = allSessions.filter((session) => session.relation?.kind !== "scheduled");
+  //
+  // A Send Later prompt sent from the new-session page is the opposite case: the conversation it
+  // was scheduled into exists only in memory (pi writes nothing for a session it has never
+  // prompted), so the scanner lists no row and the reader's sidebar shows no trace of the send.
+  // The sidebar lists a synthetic row for it, in that conversation's project, for exactly as long
+  // as the prompt waits and no row of its own exists (lib/sidebar-send-later.ts).
+  const { tasks: scheduledTaskList } = useScheduledTasks();
+  const sendLaterRows = useMemo(
+    () => sendLaterSidebarRows(scheduledTaskList, allSessions, { isChatCwd: (cwd) => isChatCwd(cwd) }),
+    [scheduledTaskList, allSessions, isChatCwd],
+  );
+  const treeSessions = useMemo(
+    () => [
+      ...allSessions.filter((session) => session.relation?.kind !== "scheduled"),
+      ...sendLaterRows,
+    ],
+    [allSessions, sendLaterRows],
+  );
   const trimmedSessionQuery = normalizeSessionQuery(sessionQuery);
   const filteredSessions = filterSessionsByQuery(treeSessions, sessionQuery);
   // The tree answers a title and a first prompt instantly. A phrase from the middle of a session
@@ -2892,6 +2922,18 @@ function SessionItem({
   // A stored first message may be an SDK-expanded <skill> block; collapse it
   // back to the compact /skill:name args command the user typed before using
   // it as the auto-name fallback, mirroring MessageView's rendering.
+  // A prompt waiting for its Send Later moment, listed as a row of its own
+  // (lib/sidebar-send-later.ts). It is not a session, so the row says what it is and where the
+  // click goes, and the hover prefetch of a session file is skipped: there is no file to warm.
+  const sendLaterTip = session.sendLater
+    ? [
+        t("sidebar.sendLaterRow", { time: formatSendLaterRelative(session.sendLater.atMs) }),
+        formatSendLaterTime(session.sendLater.atMs, locale),
+        session.sendLater.paused ? t("sidebar.sendLaterRowPaused") : null,
+        t("sidebar.sendLaterRowOpens"),
+      ].filter(Boolean).join("\n")
+    : null;
+
   const displayFirstMessage = skillExpansionToCommand(session.firstMessage) ?? session.firstMessage;
   const title = sideTitle ?? (session.name || displayFirstMessage.slice(0, 50) || session.id.slice(0, 12));
 
@@ -3099,7 +3141,7 @@ function SessionItem({
   return (
     <div
       ref={rowRef}
-      className={`session-item${isSelected ? " is-selected" : ""}${isRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}${isSubagentChild ? " is-subagent-child" : ""}${isSideChat ? " is-side-chat" : ""}${pinnedInk ? " is-pinned" : ""}`}
+      className={`session-item${isSelected ? " is-selected" : ""}${isRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}${isSubagentChild ? " is-subagent-child" : ""}${isSideChat ? " is-side-chat" : ""}${pinnedInk ? " is-pinned" : ""}${session.sendLater ? " is-send-later" : ""}${session.sendLater?.paused ? " is-send-later-paused" : ""}`}
       data-sidebar-tree-row
       tabIndex={0}
       role="treeitem"
@@ -3125,10 +3167,10 @@ function SessionItem({
       onContextMenu={confirmDelete || renaming ? undefined : handleContextMenu}
       onMouseEnter={() => {
         setHovered(true);
-        if (!isRunning && !isSelected) prefetchSessionData(session.id);
+        if (!isRunning && !isSelected && !sendLaterTaskIdOfRow(session)) prefetchSessionData(session.id);
       }}
       onPointerDown={() => {
-        if (!isRunning && !isSelected) prefetchSessionData(session.id);
+        if (!isRunning && !isSelected && !sendLaterTaskIdOfRow(session)) prefetchSessionData(session.id);
       }}
       onFocus={() => setTreeFocused(true)}
       onMouseLeave={() => { setHovered(false); }}
@@ -3186,7 +3228,12 @@ function SessionItem({
               bubble with a plus, its tail at the left) — the same mark the
               composer's own side-chat button uses, from
               components/SideChatIcon.tsx. */}
-          {isRunning ? (
+          {session.sendLater ? (
+            /* A prompt that has not been sent: the clock the Scheduled page wears, in its accent,
+               is the row's mark — the conversation it belongs to has no file yet, so this row is
+               the send itself, not a chat. */
+            <ClockIcon size={14} className="session-item-send-later-glyph" />
+          ) : isRunning ? (
             <RunningSessionIndicator />
           ) : backgroundTasksRunning > 0 ? (
             /* No run of the agent, but the conversation has shell work going in the background:
@@ -3221,6 +3268,7 @@ function SessionItem({
             className={`session-item-title${pin?.pinned || pinnedInk ? " is-pinned" : ""}`}
             title={[
               subtitle ? `${title} · ${subtitle}` : title,
+              sendLaterTip,
               pin?.pinned ? t("sidebar.pinned") : null,
               isSideChat ? t("sideChat.title") : null,
               isFork ? (forkSourceTitle ? t("sidebar.forkedFrom", { title: forkSourceTitle }) : t("sidebar.forkRow")) : null,
@@ -3309,6 +3357,20 @@ function SessionItem({
               laid out (hidden) under the button, so the slot is as wide as the
               wider of the two: a long label ("19小时") never spills over the
               title, and the title never reflows on hover. */}
+          {/* A scheduled prompt has no last-activity time and no disk-backed actions, so the
+              transient rule below hides the whole trailing slot: the row answers with the moment
+              it waits for, in the same column and the same measure, counting forward. */}
+          {session.sendLater && (
+            <div className="session-item-trailing">
+              <span
+                className="session-item-time session-item-send-later-time"
+                title={formatSendLaterTime(session.sendLater.atMs, locale)}
+              >
+                {formatSendLaterCompactTime(session.sendLater.atMs, locale)}
+              </span>
+            </div>
+          )}
+
           {!session.transient && (
             <div
               className="session-item-trailing"

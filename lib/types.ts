@@ -461,6 +461,13 @@ export interface SessionInfo {
   /** True while the runtime session exists only in memory and its JSONL file
    *  has not been created yet. Disk-backed actions must wait until this clears. */
   transient?: boolean;
+  /**
+   * Not a session: a Send Later prompt waiting for its moment in a conversation that has no
+   * row of its own, listed in the sidebar in that conversation's place (`lib/sidebar-send-later.ts`).
+   * The row draws the moment and opens the task on the Scheduled page; it is never opened, renamed,
+   * pinned or deleted as a session, and it is never sent to the server as one.
+   */
+  sendLater?: { taskId: string; atMs: number; paused: boolean };
 }
 
 export type SessionWorkspaceKind = "project" | "chat";
