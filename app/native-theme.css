@@ -6787,6 +6787,18 @@ html.dark {
   color: var(--text);
 }
 
+/* The file the reader clicked stays inked for the whole open window. The caret
+   (`is-active`) follows the pointer, so a row chosen by click has no mark of its
+   own: the highlight slid off the picked file the moment the mouse crossed another
+   row, and the reader could not tell which file "Select this file" would take.
+   The ink is the same surface as the caret's and the inset ring is the part that
+   says "this one is the choice", so a hovered row never out-shines the chosen one. */
+.directory-picker-entry.is-selected {
+  background: var(--bg-selected);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 22%, transparent);
+}
+
 .directory-picker-hidden-tag {
   margin-left: auto;
   flex-shrink: 0;

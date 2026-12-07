@@ -802,10 +802,10 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
                       <button
                         key={entry.path}
                         id={`directory-row-${rowIndex}`}
-                        className={`directory-picker-entry${rowIndex === activeRow ? " is-active" : ""}`}
+                        className={`directory-picker-entry${rowIndex === activeRow ? " is-active" : ""}${isSelected ? " is-selected" : ""}`}
                         type="button"
                         role="option"
-                        aria-selected={isSelected || rowIndex === activeRow}
+                        aria-selected={isSelected}
                         onMouseEnter={() => setActiveIndex(rowIndex)}
                         onClick={() => {
                           setActiveIndex(rowIndex);
