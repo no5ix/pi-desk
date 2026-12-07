@@ -2897,43 +2897,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             {compactError}
           </div>
         )}
-        {/* The band above the card, reserved before anything arrives in it.
+        {/* Image previews: the shared strip, above the box, as the Scheduled prompt box shows them. */}
+        <AttachedImageStrip images={attachedImages} onRemove={removeImage} />
 
-            The composer floats over the transcript and the message list ends with a spacer of
-            the composer's live height (components/ChatWindow.tsx), so every band the composer
-            gains is the conversation sliding up by that band: pick a picture, arm Send Later,
-            and the chat body the reader is looking at jumps. Neither is a reason to move the
-            text, so the row of previews is bought at rest — one row of 56px thumbs plus the
-            overhang their × buttons wear — and the previews and the armed moment appear into
-            a box whose height already exists. A row that genuinely needs more room (an opened
-            file preview) is the reader asking for it and is allowed to grow the band.
-
-            The compact quote box and the card a prompt's row opens are not the overlay: they
-            sit in the flow, so `.is-compact` gives the reservation back and the previews wrap
-            the way they always did (app/native-theme.css). */}
-        <div className={`composer-prep-band${compact || inlinePlacement ? " is-compact" : ""}`}>
-          {/* Image previews: the shared strip, as the Scheduled prompt box shows them. */}
-          <AttachedImageStrip images={attachedImages} onRemove={removeImage} />
-
-          <AttachedFileChips
-            files={attachedFiles}
-            onRemove={removeAttachedFile}
-            onUseAsText={restoreAttachmentAsText}
-            previewFileId={previewFileId}
-            onTogglePreview={setPreviewFileId}
-          />
-          {sendLaterArmed && sendLaterAt !== null && (
-            // The armed moment this prompt waits for, and the way out of it: the pill's own
-            // half of the jump the reserved band removes.
-            <SendLaterPill
-              at={sendLaterAt}
-              locale={sendLaterLocale}
-              onChange={armSendLaterAt}
-              onOpen={() => { setPlusMenuPage("send-later"); setPlusMenuOpen(true); }}
-              past={sendLaterExpired}
-            />
-          )}
-        </div>
+        <AttachedFileChips
+          files={attachedFiles}
+          onRemove={removeAttachedFile}
+          onUseAsText={restoreAttachmentAsText}
+          previewFileId={previewFileId}
+          onTogglePreview={setPreviewFileId}
+        />
         {pasteNotice?.draftKey === draftKey && pasteNotice && (
           <div className="composer-paste-notice" role="status">
             {pasteNotice.message}
@@ -3299,8 +3272,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </div>
             );
           })()}
-          {/* The armed Send Later moment is not here any more: it rides the reserved band above
-              the card, on the row the image previews appear into (`.composer-prep-band`). */}
+          {sendLaterArmed && sendLaterAt !== null && (
+            // The pill above the card: the moment this prompt waits for, and the way out of it.
+            <SendLaterPill
+              at={sendLaterAt}
+              locale={sendLaterLocale}
+              onChange={armSendLaterAt}
+              onOpen={() => { setPlusMenuPage("send-later"); setPlusMenuOpen(true); }}
+              past={sendLaterExpired}
+            />
+          )}
           <ComposerDeviceCopies copies={deviceCopies} onUse={applyDeviceCopy} />
           <ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} />
           <div

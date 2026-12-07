@@ -480,21 +480,6 @@ click and typing and the live card's header still takes a press (the band is not
 disabled), and ends with a pass that hands the pointer back to the bands and expects the wheel
 to do nothing.
 
-Above the card sits one reserved row — `.composer-prep-band` (`components/ChatInput.tsx`,
-`app/native-theme.css`) — and it is reserved **at rest**, before anything arrives in it: one row
-of 56px image thumbs (plus the 6px overhang their × buttons wear) and the text-file chips and the
-armed Send Later pill on the same line. The composer floats over the transcript and the list ends
-with a spacer of the composer's live height, so a band the composer *gains* is the conversation
-sliding up by that band — that was the report: pick a picture, arm Send Later, and the chat body
-"goes up a little bit". Picking a picture is not a reason to move the text a reader is looking at,
-so the height is bought once and the previews appear into a box that already exists; the card's top
-edge never moves. The strip is ONE row that scrolls sideways (a strip that wrapped to a second row
-would grow the band and restore the jump), the pill can shrink to its ellipsis, and only an opened
-file's text is allowed to grow the band, because that row is the reader asking for the room. The
-band is the composer's margin: `pointer-events: none`, children take the pointer back. The compact
-quote box and the card a prompt's row opens are not the floating overlay — they sit in the flow, so
-`.is-compact` gives the reservation back and the previews wrap as they always did.
-
 The row under the card (`.composer-context-row`) is the composer's second line on every
 tier: the project a new session picks, the branch of it, and the model a routed request
 went to. Its left padding is `--composer-ink-inset` (`app/native-theme.css`, declared on
