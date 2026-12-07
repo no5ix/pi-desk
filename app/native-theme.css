@@ -2990,30 +2990,42 @@ pre, code {
   .session-unread-ring { animation: none; }
 }
 
-/* No top padding: the header opens with the 48px .sidebar-controls-row, which
-   must share the 48px topbar's centre line. An 8px pad here pushed the theme
-   and collapse buttons below the topbar's chips on Windows/Linux (#129). */
+/* No top padding: the header opens with the .sidebar-controls-row, which is the
+   window's header band inside the sidebar and must share the topbar's centre line.
+   An 8px pad here pushed the theme and collapse buttons below the topbar's chips on
+   Windows/Linux (#129). */
 .session-sidebar-header {
   padding: 0 6px 4px !important;
   border-bottom: 0 !important;
 }
 
 /* On macOS (titleBarStyle: Overlay) the native traffic lights float over the
-   sidebar's top-left. Keep the sidebar's own 48px chrome row flush with the
-   window top: padding it down made the right-hand menu sit below the lights'
-   24px centre line. The rows below already clear the 16px-tall buttons.
+   sidebar's top-left. Keep the sidebar's own chrome row flush with the window
+   top — the row is `--app-topbar-h`, the same band the topbar and the panel's
+   tab strip are — so its buttons share that band's centre line with the panel's
+   expand button across the window. Padding it down pushed them below both the
+   band and the lights. The rows below already clear the 16px-tall buttons.
    (Now also the base rule's value; kept so the macOS intent stays explicit.) */
 .session-sidebar-header--mac-inset {
   padding-top: 0 !important;
 }
 
-/* Window-chrome controls row at the sidebar's top-right (theme + collapse). */
+/* Window-chrome controls row at the sidebar's top-right (settings + collapse).
+   Its height is the header band's token, not a hand-written 48px: the conversation's
+   header and the right panel's tab strip are one band (`--app-topbar-h`, 38px for a
+   pointer and 48px for a thumb), and the sidebar's own chrome row is that band's third
+   column — its centre line is where the topbar's title and the panel's expand button
+   sit. A fixed 48px beside the pointer tier's 38px bar put the sidebar's settings and
+   expand buttons 5px off the panel's expand button, the pair the eye reads across the
+   window. Both the sidebar and the main column open below the same
+   `env(safe-area-inset-top)`, so the two rows share the inset and stay aligned on a
+   phone, in the installed app, and in the macOS window. */
 .sidebar-controls-row {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
-  height: 48px;
+  height: var(--app-topbar-h);
   padding: 0 2px;
 }
 
@@ -4806,11 +4818,28 @@ html:not(.dark) .session-item.is-selected .session-item-time {
      1.18 — and it frees the room the name needs. The row's chips keep their 1px plate, so the row
      is 17px and the block is 31px: the band finally has room to breathe. */
   line-height: 1.2;
-  /* The air above the name, spent where it was missing. The centring starts 3px below the bar's
-     top border, so the name sits clear of it and the project row keeps the band's lower edge —
-     the one next to the chat surface — clear too. This is the base rule, so it is every device:
-     the pointer's 38px band and the thumb's 48px band get the same border air, and the installed
-     phone app gets it below its own inset, which is padding on the bar, not on this block. */
+  /* The one-line title — a workspace page's name (Tasks, Scheduled, Artifacts, Resource
+     management) or a chat with no project row — is optically centred on the band's centre line,
+     the line the sidebar's expand button and the panel's expand button sit on (both are squares
+     whose glyph is centred in the same band). A block the bar centres is centred by its **box**,
+     and a line box carries its descender half-leading below the baseline: at 1.2 on `--fs-small`
+     the caps' centre sits ~1.2px **above** the box's centre, so a box-centred label reads high
+     beside a centred icon, and the 3px pad the two-line header uses pushed this label ~1.5px
+     **under** the button beside it — the report "the page's title is not at the same height as
+     the sidebar's expand button". 2px repays the half-leading (it moves the label's ink 1px up,
+     by half the pad, because centring shares the pad above and below) and puts the caps on the
+     icon's centre line. The 3px air belongs to the two-line header alone, below. */
+  padding-top: 2px;
+}
+
+/* The two-line header — the session name over the project/branch row — keeps its air. This
+   block is 31px of rows in a 38px band, and at 1.2 line-height the name's box used to begin
+   **at** the bar's top border, so the band's leading sat nowhere above it (2026-12, by request:
+   "the session title is too close to the header's top border"). The 3px spends it where it was
+   missing and keeps the project row on the band's lower edge; a one-line title has no second
+   row to protect, so it keeps the centred line above. `:has` asks the rendered block, so a
+   session with no project row — and every workspace page — takes the centred rule. */
+.app-topbar-title:has(.app-topbar-subtitle-row) {
   padding-top: 3px;
 }
 
