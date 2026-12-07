@@ -25901,8 +25901,8 @@ button.workspace-search-file-head:hover {
 :is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-second-field,
 :is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-millisecond-field,
 :is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-meridiem-field {
-  background-color: transparent;
-  color: inherit;
+  background-color: transparent !important;
+  color: inherit !important;
 }
 
 :is(input[type="datetime-local"], input[type="date"], input[type="time"]):focus-visible {
