@@ -162,19 +162,24 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   `sessionId` with the conversation's own id) and never a copy of the prompt, so one route ends it for every way the
   wait ends: the chat's × deletes the task, the Scheduled page's **Delete** deletes it too and the card goes with it,
   and when the moment arrives the targeted run delivers the prompt into this conversation, the task gains its run, and
-  the prompt reads there as a normal one. That replacement is **immediate, not a round trip later**: the list is
-  refetched on a debounce plus a `GET`, while the prompt itself lands on the *conversation's* event stream, and in
-  that gap the dashed card sat under the bubble of the prompt that had arrived — the reader's words shown twice. So
-  `hooks/useScheduledTasks.ts` also keeps `runDeliveries` (task id → the session its run reached) from the
-  `run_started` / `run_attention` / `run_finished` frames it already receives, and `sendLaterDeliveredTaskIds()`
-  retires the card in the same frame the bubble arrives in; the refetch only confirms what the frame said. A frame
-  names the session the run **reached**, so a run that never opened this conversation records nothing and the card
-  keeps the words. A run that came back from a session that is **not** this conversation, and a
-  run that was `skipped` (the app asleep past the catch-up window), leave the card standing: in both cases the words
-  never arrived here, and the × is how the reader takes them back. (The run's own record is where the reason is read
-  on the Scheduled page.) The card is read
-  off `hooks/useScheduledTasks.ts`, which rides the browser's one shared app-events stream, so the open chat pays no
-  connection for it and a reload of the conversation still shows the wait.
+  the prompt reads there as a normal one. **Arrival is read across the task's run history, never off
+  `lastRun`**: `toTaskView` carries `deliveredSessionIds` (the sessions the task's runs reached, newest first,
+  capped at 12) and `sendLaterPromptArrived()` asks that list. A `skipped` slot — the app asleep past the catch-up
+  window — and a later failed run name **no** session and land on top of the run that delivered, so whoever reads
+  only the newest record answers "nothing arrived" about a prompt the conversation already has, and the dashed box
+  stands over the reader's own words with a × on it (measured on a live store: `succeeded(2e399d) > failed(-)`).
+  A record that names no session says nothing about arrival and must not undo one. The replacement is also
+  **immediate, not a round trip later**: the list is refetched on a debounce plus a `GET`, while the prompt itself
+  lands on the *conversation's* event stream, so `hooks/useScheduledTasks.ts` keeps `runDeliveries` (task id → the
+  sessions its runs reached; newest 200 tasks × 8 sessions) from the `run_started` / `run_attention` /
+  `run_finished` frames it already receives, and `sendLaterDeliveredTaskIds()` retires the card in that same frame.
+  Because that per-browser stream is leader-elected and a throttled leader tab goes quiet, `ChatWindow` also
+  re-reads the list when the conversation starts a run it did not type — a delivered prompt is exactly one of those.
+  A run that came back from a session that is **not** this conversation, and a task whose runs never reached it
+  (every slot `skipped`, or failed before opening the session), leave the card standing: there the words never
+  arrived here, and the × is how the reader takes them back. (The run's own record is where the reason is read on
+  the Scheduled page.) The card is read off `hooks/useScheduledTasks.ts`, which rides the browser's one shared
+  app-events stream, so the open chat pays no connection for it and a reload of the conversation still shows the wait.
   It starts no run, so a running, completed, brand-new or not-yet-created session and
   the editing row's card all schedule: the moment is what is scheduled, never the conversation's state. A brand-new
   session is created first (a task can only point at a conversation that exists), the composer's `cwd` becomes the

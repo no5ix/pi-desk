@@ -110,6 +110,17 @@ export interface ScheduledRun {
 export interface ScheduledTaskView extends ScheduledTask {
   nextRunAt: string | null;
   lastRun: ScheduledRun | null;
+  /**
+   * The sessions any run of this task reached, newest first, capped.
+   *
+   * `lastRun` is a moving window and a task's history is longer than one record: a `Once` task
+   * that delivered its prompt into a conversation and then gained a `skipped` slot (the app
+   * asleep past the catch-up window) or a later failed run has a newest record with **no**
+   * session, which reads as "nothing ever arrived". For a prompt the reader is waiting for that
+   * is the loudest kind of wrong: the conversation's waiting card comes back under a prompt that
+   * landed days ago. Arrival is a fact about the task's whole run history, so it is carried here.
+   */
+  deliveredSessionIds?: string[];
   /** Finished runs whose session the user has not opened yet. */
   unreadRuns: number;
 }

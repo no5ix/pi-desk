@@ -68,6 +68,50 @@ export function formatSendLaterRelative(atMs: number, nowMs: number = Date.now()
   return `in ${Math.round(hours / 24)} d`;
 }
 
+/** The sidebar row's trailing label: the moment as a distance, `25m`, `3h`, `2d`. */
+const SEND_LATER_COMPACT_UNITS: ReadonlyArray<readonly [Intl.NumberFormatOptions["unit"], number]> = [
+  ["minute", 60_000],
+  ["hour", 3_600_000],
+  ["day", 86_400_000],
+  ["week", 7 * 86_400_000],
+  ["month", 30 * 86_400_000],
+  ["year", 365 * 86_400_000],
+];
+
+/**
+ * How far off the moment is, in the width of a sidebar row's time column: `25m`, `3h`, `2d`.
+ *
+ * The sidebar's own compact clock counts backwards from now and clamps a future moment to
+ * "now", which is the wrong news for a prompt that has not been sent — the row would read as a
+ * conversation that was active this second. This counts forwards, on the same unit ladder, in
+ * the reader's locale.
+ */
+export function formatSendLaterCompactTime(
+  atMs: number,
+  locale?: string,
+  nowMs: number = Date.now(),
+): string {
+  const distanceMs = atMs - nowMs;
+  if (!Number.isFinite(distanceMs)) return "";
+  try {
+    if (distanceMs < 60_000) {
+      return new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" }).format(0, "second");
+    }
+    let index = 0;
+    while (
+      index + 1 < SEND_LATER_COMPACT_UNITS.length
+      && distanceMs >= SEND_LATER_COMPACT_UNITS[index + 1][1]
+    ) {
+      index += 1;
+    }
+    const [unit, size] = SEND_LATER_COMPACT_UNITS[index];
+    return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "narrow" })
+      .format(Math.floor(distanceMs / size));
+  } catch {
+    return formatSendLaterRelative(atMs, nowMs);
+  }
+}
+
 /** A moment the app will accept: it has to lie ahead of now. */
 export function sendLaterTimeIsValid(atMs: number, nowMs: number = Date.now()): boolean {
   return Number.isFinite(atMs) && atMs - nowMs >= SEND_LATER_MIN_FUTURE_MS;
@@ -186,7 +230,25 @@ export function sendLaterMomentMs(task: ScheduledTaskView): number | null {
  * not choose, so their chat keeps showing what it never received. A skipped slot says the same —
  * no session, no prompt.
  */
+/**
+ * Whether a run of this task has put its prompt into this conversation.
+ *
+ * A run is the prompt arriving, and the session it names is where the words landed. The id has
+ * to be *this* conversation: a run that opened a session of its own (the fallback an older build
+ * still takes, and a conversation that had gone) delivered the prompt somewhere the reader did
+ * not choose, so their chat keeps showing what it never received.
+ *
+ * Arrival is read across the task's **whole run history** (`deliveredSessionIds`), not off
+ * `lastRun`: a `skipped` slot (the app asleep past the catch-up window) and a later failed run
+ * name no session, and both land on top of the run that delivered. A record that names no session
+ * says nothing about arrival — it must not undo one, and the waiting card must not come back over
+ * a prompt the conversation already has.
+ */
 export function sendLaterPromptArrived(task: ScheduledTaskView, sessionId: string): boolean {
+  const delivered = task.deliveredSessionIds;
+  if (Array.isArray(delivered)) return delivered.includes(sessionId);
+  // A view from an older build names only its newest run, so a skipped slot written after the
+  // delivery can hide the arrival there. That is the whole cost of the older shape.
   const runSessionId = task.lastRun?.sessionId;
   return Boolean(runSessionId) && runSessionId === sessionId;
 }
@@ -205,15 +267,22 @@ export function sendLaterPromptArrived(task: ScheduledTaskView, sessionId: strin
  * A task is recorded only with the session its run **reached**: a run that failed before opening
  * the conversation records nothing, and one that opened a different conversation records that
  * other id, so neither is treated as an arrival here and the card keeps the reader's words.
+ * A task's sessions accumulate, so a skipped slot or a failed re-run after a delivery does not
+ * take the arrival back.
  */
 export function sendLaterDeliveredTaskIds(
-  deliveries: ReadonlyMap<string, string>,
+  deliveries: ReadonlyMap<string, Iterable<string>>,
   sessionId: string | null | undefined,
 ): Set<string> {
   const ids = new Set<string>();
   if (!sessionId) return ids;
-  for (const [taskId, runSessionId] of deliveries) {
-    if (runSessionId === sessionId) ids.add(taskId);
+  for (const [taskId, sessions] of deliveries) {
+    for (const runSessionId of sessions) {
+      if (runSessionId === sessionId) {
+        ids.add(taskId);
+        break;
+      }
+    }
   }
   return ids;
 }

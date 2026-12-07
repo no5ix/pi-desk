@@ -241,9 +241,12 @@ time, clicked Send, and nothing happened". Pressing Send hands the words to
 ([scheduled-tasks](scheduled-tasks.md)) and starts no run. The transcript gets no bubble of its own: the
 conversation shows the prompt as the waiting card (`SendLaterPendingCard`, `pendingSendLaterTasks`), and the
 words enter the chat when the run delivers them. The card is replaced by that ordinary prompt **in the frame the
-delivery arrives in** (`runDeliveries` → `sendLaterDeliveredTaskIds`), never a task-list round trip later: a waiting
+delivery arrives in** (`runDeliveries` → `sendLaterDeliveredTaskIds`, and a re-read of the list when the conversation
+starts a run it did not type), never a task-list round trip later: a waiting
 card that outlives its own prompt shows the reader their words twice, the dashed box under the bubble that already
-carries them. Every composer of the conversation offers it — the dock's
+carries them. Arrival is the task's **whole run history** (`deliveredSessionIds`), never its newest record, so a
+`skipped` slot or a failed re-run that lands after the delivery never raises the dashed box again over a prompt
+the conversation has. Every composer of the conversation offers it — the dock's
 and the "Edit from here" row's — in any session state, because the moment is what is scheduled, never the
 conversation's state. **The row's card is the exception, and the exception is that it is a rewrite:**
 scheduling from it moves the conversation's branch to the edited prompt at the moment of the schedule, exactly

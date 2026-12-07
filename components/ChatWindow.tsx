@@ -19,7 +19,7 @@ import { TurnWrittenFiles } from "./TurnWrittenFiles";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView } from "./MessageView";
 import { SendLaterPendingCard } from "./ComposerSendLater";
-import { useScheduledTasks } from "@/hooks/useScheduledTasks";
+import { refreshScheduledTasks, useScheduledTasks } from "@/hooks/useScheduledTasks";
 import { pendingSendLaterTasks, sendLaterDeliveredTaskIds } from "@/lib/send-later";
 import { MessageBranchAction } from "./message-branch-action";
 import { useReportDesktopReady } from "./desktop";
@@ -458,6 +458,19 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     loadedWindow,
   });
   const sessionBusy = agentRunning || bashRunning;
+  // The prompt a scheduled run delivers starts a run **in this conversation**. The scheduled
+  // store's own event frames are the fast path for retiring that prompt's waiting card, and this
+  // is the guarantee under it: the conversation began working, so a prompt scheduled into it may
+  // have just landed, and the list is re-read. A shared per-browser stream can go quiet (its leader
+  // tab is throttled, a reconnect is mid-flight), and a card that keeps waiting after its prompt
+  // arrived shows the reader their words twice — one of them a dashed box with a × on it.
+  // One `GET` per run start, on the store's own debounce, so a send from this composer is no cost.
+  const conversationRunningRef = useRef(agentRunning);
+  useEffect(() => {
+    const wasRunning = conversationRunningRef.current;
+    conversationRunningRef.current = agentRunning;
+    if (!wasRunning && agentRunning) void refreshScheduledTasks();
+  }, [agentRunning]);
   // A background subagent keeps working after the main turn ends. The header counts it;
   // the composer must act on it: an idle card with a send arrow asked for a prompt while
   // a run was going, and the only Stop in the app was in the Agents panel.

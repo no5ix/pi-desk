@@ -4,10 +4,32 @@ import { nextCronRun } from "./cron";
 import { listRuns } from "./store";
 import {
   isValidationError,
+  type ScheduledRun,
   type ScheduledTask,
   type ScheduledTaskView,
 } from "./types";
 import { errorMessage } from "../errors.ts";
+
+/** How far back a task's arrival list is read: a conversation the prompt reached is one entry, and a Send Later prompt goes to one conversation. */
+const MAX_DELIVERED_SESSIONS = 12;
+
+/**
+ * The sessions this task's runs reached, newest first.
+ *
+ * A prompt is *in* a conversation once any run put it there, and that fact must outlive the
+ * records that follow it: the `skipped` slot written when the app wakes late, and a re-run that
+ * failed before opening anything, both land on top of the run that delivered. Reading only
+ * `lastRun` turns those into "nothing arrived", and the conversation's waiting card reappears
+ * under a prompt the reader already has.
+ */
+function deliveredSessions(runs: readonly ScheduledRun[]): string[] {
+  const ids: string[] = [];
+  for (let index = runs.length - 1; index >= 0 && ids.length < MAX_DELIVERED_SESSIONS; index -= 1) {
+    const sessionId = runs[index]?.sessionId;
+    if (sessionId && !ids.includes(sessionId)) ids.push(sessionId);
+  }
+  return ids;
+}
 
 export function toTaskView(task: ScheduledTask, now = new Date()): ScheduledTaskView {
   const runs = listRuns(task.id);
@@ -28,6 +50,7 @@ export function toTaskView(task: ScheduledTask, now = new Date()): ScheduledTask
     ...task,
     nextRunAt,
     lastRun: runs.length ? runs[runs.length - 1] : null,
+    deliveredSessionIds: deliveredSessions(runs),
     unreadRuns: finished.filter((run) => run.sessionId && !run.seenAt).length,
   };
 }

@@ -25,12 +25,14 @@ export interface ScheduledTasksState {
   /** Task ids with a run in progress, from the event stream. */
   runningTaskIds: ReadonlySet<string>;
   /**
-   * Task id → the session its run reached, as far as this window has heard (events plus the list).
+   * Task id → the sessions its runs reached, as far as this window has heard (events plus the list).
    * A Send Later prompt is *in* that conversation once its run got there, and the frames that say
    * so arrive on the bus the page already holds — long before the task-list refetch lands. Read by
    * `sendLaterDeliveredTaskIds` so the conversation's waiting card retires with the prompt's bubble.
+   * A task's sessions accumulate: a skipped slot or a failed re-run after a delivery names no
+   * session and must not take the arrival back.
    */
-  runDeliveries: ReadonlyMap<string, string>;
+  runDeliveries: ReadonlyMap<string, readonly string[]>;
 }
 
 const INITIAL: ScheduledTasksState = {
@@ -63,25 +65,40 @@ const eventHandlers = new Set<(event: ScheduledTaskEvent) => void>();
 const scheduledSessionIds = new Set<string>();
 
 /**
- * Task id → the session its run reached, kept across refetches so the arrival of a prompt never
- * un-becomes known. Bounded: a task is recorded once per run, so this is the running set of the
- * scheduler's history, not a per-run log, and the oldest entries leave first (an old arrival is
- * already carried by the task's own `lastRun`).
+ * Task id → the sessions its runs reached, kept across refetches so an arrival never un-becomes
+ * known. Bounded twice: the newest sessions per task, and the newest tasks (a task's arrival older
+ * than that is already carried by the list's own `deliveredSessionIds`).
  */
-const runDeliveries = new Map<string, string>();
-const MAX_RUN_DELIVERIES = 200;
+const runDeliveries = new Map<string, Set<string>>();
+const MAX_DELIVERING_TASKS = 200;
+const MAX_DELIVERED_SESSIONS_PER_TASK = 8;
 
-/** Remember the session a run reached. True when that is news, so callers re-render only on news. */
+/** Remember that this task's prompt reached that session. True when that is news, so callers re-render only on news. */
 function recordDelivery(taskId: string, sessionId: string): boolean {
-  if (runDeliveries.get(taskId) === sessionId) return false;
-  runDeliveries.delete(taskId);
-  runDeliveries.set(taskId, sessionId);
-  while (runDeliveries.size > MAX_RUN_DELIVERIES) {
-    const oldest = runDeliveries.keys().next();
+  const sessions = runDeliveries.get(taskId) ?? new Set<string>();
+  if (sessions.has(sessionId)) return false;
+  sessions.add(sessionId);
+  while (sessions.size > MAX_DELIVERED_SESSIONS_PER_TASK) {
+    const oldest = sessions.keys().next();
     if (oldest.done) break;
-    runDeliveries.delete(oldest.value);
+    sessions.delete(oldest.value);
+  }
+  // Re-set so the task is the newest entry: eviction reads the map's insertion order.
+  runDeliveries.delete(taskId);
+  runDeliveries.set(taskId, sessions);
+  while (runDeliveries.size > MAX_DELIVERING_TASKS) {
+    const oldestTask = runDeliveries.keys().next();
+    if (oldestTask.done) break;
+    runDeliveries.delete(oldestTask.value);
   }
   return true;
+}
+
+/** The store's snapshot shape: fresh map, fresh arrays, so `useSyncExternalStore` sees a real change. */
+function snapshotDeliveries(): ReadonlyMap<string, readonly string[]> {
+  const copy = new Map<string, readonly string[]>();
+  for (const [taskId, sessions] of runDeliveries) copy.set(taskId, [...sessions]);
+  return copy;
 }
 
 /** A run frame: the three that name the session the run reached, and so where its prompt landed. */
@@ -117,8 +134,13 @@ export async function refreshScheduledTasks(): Promise<void> {
       // event may have recorded that id before the task list was loaded, so this pass both
       // adds and takes away.
       const runSessionId = task.lastRun?.sessionId;
+      // Every session the task's runs reached is an arrival, not just the newest run's: the
+      // chat's waiting card asks "did this prompt get here", and a skipped slot or a failed
+      // re-run that landed after the delivery must not answer that with "no".
+      for (const sessionId of task.deliveredSessionIds ?? (runSessionId ? [runSessionId] : [])) {
+        recordDelivery(task.id, sessionId);
+      }
       if (!runSessionId) continue;
-      recordDelivery(task.id, runSessionId);
       if (task.targetSessionId) scheduledSessionIds.delete(runSessionId);
       else scheduledSessionIds.add(runSessionId);
     }
@@ -130,7 +152,7 @@ export async function refreshScheduledTasks(): Promise<void> {
       schedulerOwnerInfo: data.scheduler.ownerInfo,
       schedulerOwnerKind: data.scheduler.ownerKind ?? null,
       schedulerOwnerReason: data.scheduler.reason ?? null,
-      runDeliveries: new Map(runDeliveries),
+      runDeliveries: snapshotDeliveries(),
     });
   } catch (error) {
     if (id !== loadId) return;
@@ -168,17 +190,17 @@ function handleEvent(event: ScheduledTaskEvent): void {
   if (event.type === "run_started") {
     setState({
       runningTaskIds: new Set([...state.runningTaskIds, event.taskId]),
-      ...(deliveryRecorded ? { runDeliveries: new Map(runDeliveries) } : {}),
+      ...(deliveryRecorded ? { runDeliveries: snapshotDeliveries() } : {}),
     });
   } else if (event.type === "run_finished") {
     const next = new Set(state.runningTaskIds);
     next.delete(event.taskId);
     setState({
       runningTaskIds: next,
-      ...(deliveryRecorded ? { runDeliveries: new Map(runDeliveries) } : {}),
+      ...(deliveryRecorded ? { runDeliveries: snapshotDeliveries() } : {}),
     });
   } else if (deliveryRecorded) {
-    setState({ runDeliveries: new Map(runDeliveries) });
+    setState({ runDeliveries: snapshotDeliveries() });
   }
   scheduleRefetch();
 }
