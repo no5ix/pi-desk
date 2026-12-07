@@ -7,6 +7,13 @@
   --fs-small: 12px;
   --fs-body: 13px;
   --fs-title: 15px;
+  /* The conversation header's **second line** — the project, the branch, the runs, the clock and the
+     context ring under the session name — at the scale's 11px `--fs-micro`: a step under the name's
+     `--fs-small`, by request (2026-08: "on the conversation header, the info on the second line should
+     have a slightly smaller font size"). Named once because the row is one line of type whose labels,
+     chips and counts live in four rules, and never below the scale's 11px floor where CJK strokes
+     merge. The row's icons keep their own 13px: the request is about the type, not the glyphs. */
+  --topbar-subtitle-size: var(--fs-micro);
   /* Weights: four tiers only. PingFang SC ships 400/500/600 (no 650), and
      font-synthesis is off, so an in-between weight renders Latin and CJK at
      different weights in one line. */
@@ -5067,7 +5074,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-muted);
-  font-size: var(--fs-caption);
+  font-size: var(--topbar-subtitle-size);
   font-weight: var(--fw-medium);
 }
 
@@ -5075,11 +5082,18 @@ html:not(.dark) .session-item.is-selected .session-item-time {
    branch. The `> small` rule above stops matching once the labels live inside this
    row, so the labels repeat it. The branch is dim monospace, like the sidebar's
    `.sidebar-project-tree-branch`, and takes the remaining width last. */
-.app-topbar-subtitle-row {
+.app-topbar-subtitle-row,
+.app-topbar-title > .app-topbar-subtitle-row {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  /* The row's **one type size**, a step under the session name above it. It is declared here, on the
+     row, and the row's labels repeat it from their own rules because `.app-topbar-title > span` (the
+     name's 12px) outranks a bare `.app-topbar-subtitle-row` selector — so the row's own selector is
+     carried twice, and the second form is the one that wins. Everything the row inherits (the runs'
+     counts, the side-chat group) takes this size with it. */
+  font-size: var(--topbar-subtitle-size);
   /* A hair of indent, so the project/branch line reads as the session name's subordinate
      instead of a second row that starts dead level with the name and its supervisor dot
      above it. 4px is the smallest step that reads at all, and it is the chips' own
@@ -5100,7 +5114,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   margin: 0;
   overflow: hidden;
   color: var(--text-muted);
-  font-size: var(--fs-caption);
+  font-size: var(--topbar-subtitle-size);
   font-weight: var(--fw-medium);
   /* A chip's floor is its own glyph, kept as two numbers so every tier recomputes it: the
      glyph's width plus the button's horizontal padding, twice. The chip clips its content at
@@ -5324,16 +5338,29 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * upper one. So the pair of negative margins is half of (line box − box height) at each tier:
  * −5px against the 24px box, −13px against the thumb's 40px box. A tier that changes the box's
  * height changes its margin with it, and the line never grows.
- * Horizontally the dot is **right-aligned in its own box**, not centred: the 24px target is 12px
- * wider than the 1em dot, and centred that surplus sat in the one place it must not — between the
- * dot and the session name (6px of invisible box plus the row's 4px gap = a 10px gap of nothing).
- * Right-aligned, the surplus moves to the empty space in front of the dot, the hit box keeps its
- * 24px, the title's text is never under the target, and the name-to-dot gap is exactly the row's
- * 4px gap. The leftward nudge that was asked for is the **row's**, not the dot's:
- * `.app-topbar-title-line` carries `margin-left: -9px` (the box's 12px surplus, less the 3px the
- * reader asked back) and the column `margin-left: -4px`, so the dot's ink lands 3px inside the title
- * column's left edge — the edge the project row under it is stepped 4px in from. The row's `gap` stays
- * the only ink-to-text spacing.
+ * Horizontally the dot is **right-aligned in its own box**, not centred: the 24px target is wider
+ * than the dot, and centred that surplus sat in the one place it must not — between the dot and the
+ * session name (6px of invisible box plus the row's 4px gap = a 10px gap of nothing). Right-aligned,
+ * the surplus moves to the empty space in front of the dot, the hit box keeps its 24px, the title's
+ * text is never under the target, and the name-to-dot gap is exactly the row's 4px gap. The shift is
+ * the **row's**, not the dot's: `.app-topbar-title-line` carries the `margin-left`, and the column
+ * `margin-left: -4px`.
+ *
+ * On a **pointer** the dot is a step smaller and stands on the project glyph's column (by request,
+ * 2026-08: "the supervisor dot should be slightly smaller, and slightly move right to align with the
+ * project icon below", then "now the dot is too small, make it a little bit bigger" — so the step is
+ * one pixel, not two). Read as ink, the dot leads a two-line header and the reader expects one
+ * vertical edge down the left of it: the folder glyph under it, not a dot floating 5px to its left.
+ * The ink's left edge is the **box's right edge minus the dot**, so the two numbers set it together:
+ * the dot is `--fs-small − 1px` (11px, in the title's own unit) leaving a 13px surplus in the 24px
+ * box, and the row's `margin-left` is `-5px` — the surplus less the 8px the project glyph is in from
+ * the column (its row's `padding-left: 4px` plus the chip's own 4px of horizontal padding). The ink
+ * lands exactly on the glyph's left edge, and the session name moves with the dot, so their 4px gap
+ * is untouched. The closed-sidebar tier keeps its protective `-1px` row (its box must stay 5px clear
+ * of the sidebar's reopen plate) and pays the same alignment inside the box: 4px of `padding-right`
+ * pulls the ink back onto the glyph's column while the hit box stays where the safety rule wants it.
+ * Under a thumb the phone's tier is untouched — its 12px ink, its `-9px` row, its chips padded 7px:
+ * a finger's tier was tuned on its own and the request is a desktop's.
  *
  * The box **never lights**. The row's chips wear a plate because they are chips; this is a state
  * mark standing inside the session name's text, and a wash painted around a 12px dot reads as a
@@ -5447,6 +5474,32 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   }
 }
 
+/* A **pointer's** tier: the dot steps a size down and lands on the project glyph's column. The
+   ink's left edge is the hit box's right edge less the dot, so the size and the row's shift are one
+   calculation — see the block above `.app-topbar-supervisor`. The hit box never shrinks: an 11px dot
+   still needs the 24px target, only the ink it draws gets smaller. */
+@media (pointer: fine) {
+  .app-topbar-supervisor {
+    /* One pixel under the session title, in the title's own token: the dot stays sized by the label
+       it leads and moves with the type scale, and no rule carries a literal dot size. Two pixels was
+       asked back ("now the dot is too small, make it a little bit bigger"). */
+    font-size: calc(var(--fs-small) - 1px);
+  }
+
+  .app-topbar-title-line {
+    /* The 13px surplus less the 8px the project glyph sits in from the column: the dot's ink and the
+       folder glyph below it start on one vertical line, and the session name rides with the dot. */
+    margin-left: -5px;
+  }
+
+  /* Sidebar closed: this row keeps `-1px` (the bar's first control is the sidebar's reopen plate and
+     the dot's 24px box must stay 5px clear of it), so the ink is moved **inside** the box — 4px of
+     right padding takes the same 4px back and puts it on the glyph's column. */
+  .app-topbar:has(> .native-icon-button) .app-topbar-supervisor {
+    padding-right: 4px;
+  }
+}
+
 .app-topbar-tip {
   position: fixed;
   z-index: var(--z-popover);
@@ -5522,7 +5575,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   margin: 0;
   color: var(--text-dim);
   font-family: var(--font-mono);
-  font-size: var(--fs-caption);
+  font-size: var(--topbar-subtitle-size);
   font-variant-numeric: tabular-nums;
   font-weight: var(--fw-medium);
   white-space: nowrap;

@@ -16,9 +16,14 @@ import { useI18n } from "@/hooks/useI18n";
  * app already has one colour for "this is live and watched", and its box is the session
  * title's own height (`--fs-small`, the token the title's font-size uses) — the dot is sized
  * by the label it stands in front of, so it reads as part of the title and not as a chip of
- * the row below. The **button** is wider and taller than the dot (`.app-topbar-supervisor`): a 12px
- * dot is not a target a thumb can hit, so the hit box is 24px and 40px under a thumb, and its
- * negative vertical margins keep that box from growing the title's line.
+ * the row below. On a **pointer** it is a pixel smaller still (`calc(var(--fs-small) - 1px)`) and the
+ * title's row carries the shift that puts its ink on the **project glyph's** column in the row under
+ * it: the header's left edge is read as one vertical line down two rows, and a dot 5px left of the
+ * folder icon floats beside that line. The **button** is wider and taller than the dot
+ * (`.app-topbar-supervisor`): a 12px dot is not a target a thumb can hit, so the hit box is 24px and
+ * 40px under a thumb, and its negative vertical margins keep that box from growing the title's line.
+ * The size and the row's `margin-left` are one calculation — the ink's left edge is the hit box's
+ * right edge less the dot — and the phone's tier keeps the 12px ink it was tuned on.
  *
  * On is the default, and it is the **absence of a record**: a conversation nobody has
  * switched off is supervised. Off means the app stops supervising this conversation on the

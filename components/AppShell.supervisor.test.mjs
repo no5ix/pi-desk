@@ -15,7 +15,9 @@ import test from "node:test";
 //   - it is a real button, and its **default is on** (on is the absence of a record);
 //   - its ink is the file header's live-sync dot's ink (`--success`), not a colour of its own;
 //   - its box is the **session title's own height** (`--fs-small`, the token the title's
-//     `font-size` uses), while the **hit box** stays a target a thumb can hit;
+//     `font-size` uses), while the **hit box** stays a target a thumb can hit; on a **pointer** the
+//     ink is a pixel under that height and stands on the **project glyph's** column in the row under
+//     it (the dot's size and the name's row shift are one equation, pinned below);
 //   - the state is the server's and per conversation, and it reaches the announcer
 //     (`lib/task-completion-server.ts`) that it controls;
 //   - the dot is **settled by the server, and painted at once**: a flip takes the target's ink in the
@@ -192,7 +194,7 @@ test("the dot is the session title's height, and the button stays a target", () 
 
   const box = block(".app-topbar-supervisor");
   assert.match(box, /font-size: var\(--fs-small\);/, "the button takes the title's own font-size, so the dot is one em of the title");
-  assert.match(box, /margin: -2\.5px 0;/,
+  assert.match(box, /margin: -5px 0;/,
     "the 24px hit box is centred on the title's line and gives its own padding back to the row, so it never grows the name's line");
   const dot = block(".app-topbar-supervisor::before");
   assert.match(dot, /width: 1em;\n  height: 1em;/, "the dot's box is the title's height, in the title's own unit");
@@ -207,6 +209,44 @@ test("the dot is the session title's height, and the button stays a target", () 
   assert.ok(thumb, "a finger's tier grows the hit box, not the ink");
   assert.ok(Number(thumb[0].match(/width: (\d+)px/)[1]) >= 40, thumb[0]);
   assert.match(thumb[0], /margin: -13px 0;/, "the thumb's 40px box stays on the title's line, so the header stays two lines tall");
+});
+
+test("on a pointer the dot's ink stands on the project glyph's column", () => {
+  // The dot is **right-aligned** in its 24px hit box, so the ink's left edge is the box's right edge
+  // less the dot, and the box's left edge is the title column's left edge plus the name's row shift.
+  // The project glyph's left edge is that same column plus the project row's own indent plus the
+  // chip's horizontal padding. The promise is pinned as an equation over the sheet's own numbers, not
+  // as four literals: the reader's "make it a little bit bigger" moves the dot, and the row's shift
+  // has to move with it or the ink slides off the glyph's column.
+  const fsSmall = Number(css.match(/\n  --fs-small: (\d+)px;/)[1]);
+  const boxWidth = Number(block(".app-topbar-supervisor").match(/width: (\d+)px;/)[1]);
+  const fine = css.match(/@media \(pointer: fine\) \{[\s\S]*?\n\}/);
+  assert.ok(fine, "a pointer's tier styles the dot");
+  const step = Number(fine[0].match(/\.app-topbar-supervisor \{[\s\S]*?font-size: calc\(var\(--fs-small\) - (\d+)px\);/)[1]);
+  const dot = fsSmall - step;
+  assert.ok(step >= 1 && step <= 2, `the pointer's dot is a small step under the ${fsSmall}px title, not a size of its own (${step}px)`);
+  const rowShift = Number(fine[0].match(/\.app-topbar-title-line \{[\s\S]*?margin-left: (-\d+)px;/)[1]);
+  const indent = Number(block(".app-topbar-subtitle-row").match(/padding-left: (\d+)px;/)[1]);
+  const chipRule = css.slice(css.indexOf(".app-topbar-project-hit,\n.app-topbar-branch-hit,\n.app-topbar-context-hit {"));
+  assert.ok(chipRule.length > 0, "the row's chips name their own padding");
+  const chipPad = Number(chipRule.slice(0, chipRule.indexOf("\n}")).match(/padding: 1px (\d+)px;/)[1]);
+  const glyphLeft = indent + chipPad;
+  const inkLeft = rowShift + boxWidth - dot;
+  assert.equal(inkLeft, glyphLeft,
+    `the dot's ink and the folder glyph below it start on one vertical line (ink at column+${inkLeft}, glyph at column+${glyphLeft})`);
+
+  // Sidebar closed: the row keeps the protective `-1px` (the dot's box must stay 5px clear of the
+  // sidebar's reopen plate), so the alignment is paid **inside** the box and the hit box never moves.
+  const closedShift = Number(block(".app-topbar:has(> .native-icon-button) .app-topbar-title-line").match(/margin-left: (-\d+)px;/)[1]);
+  const closedPad = Number(fine[0].match(/\.app-topbar:has\(> \.native-icon-button\) \.app-topbar-supervisor \{[\s\S]*?padding-right: (\d+)px;/)[1]);
+  assert.ok(closedShift > rowShift, "the closed-sidebar row's shift stays protective, so its hit box stays clear of the reopen plate");
+  assert.equal(closedShift + boxWidth - closedPad - dot, glyphLeft,
+    `the closed-sidebar ink is moved inside the box onto the same line (ink at column+${closedShift + boxWidth - closedPad - dot}, glyph at column+${glyphLeft})`);
+
+  const coarse = css.match(/@media \(pointer: coarse\) \{\n\s*\.app-topbar-supervisor \{[\s\S]*?\n  \}\n\}/);
+  assert.ok(coarse, "a finger's tier");
+  assert.ok(!/font-size/.test(coarse[0]),
+    "under a thumb the ink keeps the title's height — the phone's tier is untouched, and the request was a desktop's");
 });
 
 test("the state is the server's, per conversation, one stream carries its news, and every request is bounded", () => {
