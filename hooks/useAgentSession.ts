@@ -82,7 +82,7 @@ import {
 } from "@/lib/streaming-message";
 import { errorMessage } from "@/lib/errors";
 import { scheduledApi } from "@/lib/scheduled-tasks/client";
-import { buildSendLaterTaskInput, formatSendLaterTime, sendLaterTimeIsValid } from "@/lib/send-later";
+import { buildSendLaterTaskInput, sendLaterTimeIsValid } from "@/lib/send-later";
 
 export interface SessionData {
   sessionId: string;
@@ -2755,7 +2755,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the chat, one of them a lie about the moment, is what the reader has to reconcile.
       // When the moment arrives the run delivers the prompt here and the card goes away.
       if (!session && isNew && targetSessionId) promoteNewSession(1, message);
-      addNotice({ type: "success", message: t("chat.sendLaterScheduled", { time: formatSendLaterTime(atMs) }) });
+      // No success toast: the conversation shows the waiting card the instant the task exists,
+      // so the toast repeated the same news in a plate that covered the composer's own words.
     } catch (error) {
       console.error("Failed to schedule the prompt:", error);
       addNotice({ type: "error", message: errorMessage(error) });

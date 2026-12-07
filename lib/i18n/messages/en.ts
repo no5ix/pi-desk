@@ -981,7 +981,6 @@ export const enLocale: LocalePlugin = {
     "chat.sendLaterChange": "Change the time",
     "chat.sendLaterPast": "Pick a moment in the future",
     "chat.sendLaterUnavailable": "This conversation has no folder to schedule a prompt into yet",
-    "chat.sendLaterScheduled": "Scheduled to send at {time}",
     /* The waiting prompt shown inside the conversation it is scheduled into: the same pill and ×
      * the composer's card carries, and the words of the prompt in a dashed bubble. */
     "chat.sendLaterPendingLabel": "Scheduled prompt · {time}",

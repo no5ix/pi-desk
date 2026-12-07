@@ -981,7 +981,6 @@ export const zhTWLocale: LocalePlugin = {
     "chat.sendLaterChange": "變更時間",
     "chat.sendLaterPast": "請選擇將來的時間",
     "chat.sendLaterUnavailable": "此對話還沒有可安排提示的專案資料夾",
-    "chat.sendLaterScheduled": "已排定於 {time} 傳送",
     /* 顯示在目標對話中的待傳送提示：與編輯器卡片相同的時間膠囊和 ×，提示文字在虛線氣泡中。 */
     "chat.sendLaterPendingLabel": "已排定的提示 · {time}",
     "chat.sendLaterPendingLabelNoTime": "已排定的提示",
