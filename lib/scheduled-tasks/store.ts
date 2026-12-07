@@ -198,15 +198,18 @@ export function updateTask(
 }
 
 export function deleteTask(id: string, options: { removeRuns?: boolean } = {}, agentDir = getAgentDir()): boolean {
-  const removed = mutateTasks((tasks) => {
-    const next = tasks.filter((task) => task.id !== id);
-    return { tasks: next, result: next.length !== tasks.length };
-  }, agentDir);
-  if (removed && options.removeRuns) {
-    rmSync(runsFile(agentDir, id), { force: true });
-    rmSync(archiveFile(agentDir, id), { force: true });
-  }
-  return removed;
+  return withStoreLock(agentDir, () => {
+    const path = scheduledTasksFile(agentDir);
+    const stored = readStored(path);
+    const next = stored.tasks.filter((task) => task.id !== id);
+    if (next.length === stored.tasks.length) return false;
+    writeStored(path, { ...stored, tasks: next });
+    if (options.removeRuns) {
+      rmSync(runsFile(agentDir, id), { force: true });
+      rmSync(archiveFile(agentDir, id), { force: true });
+    }
+    return true;
+  });
 }
 
 function readRuns(agentDir: string, taskId: string): ScheduledRun[] {
