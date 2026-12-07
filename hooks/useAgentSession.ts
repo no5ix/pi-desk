@@ -81,8 +81,9 @@ import {
   type ClientAssistantMessageEvent,
 } from "@/lib/streaming-message";
 import { errorMessage } from "@/lib/errors";
-import { scheduledApi } from "@/lib/scheduled-tasks/client";
-import { buildSendLaterTaskInput, sendLaterTimeIsValid } from "@/lib/send-later";
+import { scheduledApi, ScheduledApiError, type TaskInput } from "@/lib/scheduled-tasks/client";
+import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
+import { buildSendLaterTaskInput, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
 
 export interface SessionData {
   sessionId: string;
@@ -458,6 +459,44 @@ type ModelsResponse = {
 type SlashCommandsResponse = {
   commands?: SlashCommandInfo[];
 };
+
+/** The names every scheduled task holds right now; none when the list cannot be read. */
+async function takenScheduledTaskNames(): Promise<string[]> {
+  try {
+    const { tasks } = await scheduledApi.list();
+    return tasks.map((task) => task.name);
+  } catch {
+    // A schedule this tab cannot read is no reason to refuse the send. The server's own
+    // validation stays the authority, and the create below retries once for the race this hides.
+    return [];
+  }
+}
+
+/** The answer the scheduler gives when two tasks would carry one name. */
+function isScheduledNameTakenError(error: unknown): boolean {
+  return error instanceof ScheduledApiError
+    && (error.key === "scheduled.error.nameTaken" || /already exists/i.test(error.message));
+}
+
+/**
+ * Create a Send Later task under a name no other task holds.
+ *
+ * The name is generated from the send's minute and the conversation, so scheduling a second
+ * prompt into the same conversation in the same minute produces a name the scheduler refuses, and
+ * the reader's prompt came back with a complaint about a name they never typed. The list is read
+ * first, so the common case never meets the refusal, and one **bounded** retry covers the race
+ * between the read and the create (a second tab, a Send Later fired from another window).
+ */
+async function createSendLaterTask(input: TaskInput): Promise<{ task: ScheduledTaskView }> {
+  for (let attempt = 0; ; attempt += 1) {
+    const name = uniqueSendLaterName(input.name ?? "", await takenScheduledTaskNames());
+    try {
+      return await scheduledApi.create({ ...input, name });
+    } catch (error) {
+      if (attempt > 0 || !isScheduledNameTakenError(error)) throw error;
+    }
+  }
+}
 
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
@@ -2770,7 +2809,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (!sid) throw new Error("Unable to create a session for the prompt");
         targetSessionId = sid;
       }
-      const createdTask = await scheduledApi.create(buildSendLaterTaskInput({
+      const createdTask = await createSendLaterTask(buildSendLaterTaskInput({
         prompt: message,
         ...(images?.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
         cwd: cwdForTask,

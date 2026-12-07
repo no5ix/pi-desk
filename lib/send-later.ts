@@ -175,6 +175,41 @@ export function sendLaterTaskName(prompt: string, atMs: number, locale?: string,
   return name.slice(0, MAX_NAME_LENGTH);
 }
 
+/** The room the collision counter keeps in `uniqueSendLaterName` (` (1000)` is the widest). */
+const NAME_UNIQUE_SUFFIX_RESERVE = 8;
+/** Past this counter the name is built from the clock instead of counting further. */
+const NAME_UNIQUE_MAX_SUFFIX = 1000;
+
+/**
+ * The same name, made free of the names other tasks already hold.
+ *
+ * A Send Later name is generated, never typed: the send's moment and the conversation make it,
+ * so two prompts scheduled into one conversation in the same minute are **the same string** (the
+ * stamp is minute-precision, and the composer's own default is the next quarter hour, so two
+ * sends in a row routinely share it). The scheduler refuses a duplicate task name, so the reader
+ * who wrote two prompts was answered with a sentence about a name they never chose and the second
+ * prompt's words fell back into the composer. The counter goes on the name's end:
+ * {@link sendLaterRowTitle} reads everything after the moment as the conversation, so the sidebar
+ * row, the chat's waiting card and the Scheduled page all show the one name the task carries.
+ *
+ * Comparison follows the server's rule — trimmed, case-insensitive.
+ */
+export function uniqueSendLaterName(name: string, takenNames: Iterable<string>): string {
+  const taken = new Set<string>();
+  for (const other of takenNames) {
+    const trimmed = other.trim().toLowerCase();
+    if (trimmed) taken.add(trimmed);
+  }
+  const isFree = (candidate: string) => !taken.has(candidate.trim().toLowerCase());
+  if (isFree(name)) return name;
+  const base = name.slice(0, MAX_NAME_LENGTH - NAME_UNIQUE_SUFFIX_RESERVE);
+  for (let n = 2; n <= NAME_UNIQUE_MAX_SUFFIX; n += 1) {
+    const candidate = `${base} (${n})`;
+    if (isFree(candidate)) return candidate;
+  }
+  return `${base} (${Date.now().toString(36)})`;
+}
+
 /**
  * The `Once` task that carries a composer prompt into a conversation at the chosen
  * moment. Every Send Later prompt is the reader's own message, sent later, so it carries the
