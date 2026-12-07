@@ -4987,6 +4987,76 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   color: var(--text-muted);
 }
 
+/* ── A workspace page's header: the title sits at the centre of the bar ────────────────
+   Tasks, Scheduled, Artifacts, Resource management: these pages name themselves with one glyph
+   and one word — `AppShell.tsx` gives a page no project row (`topBarSubtitle` is `""` when
+   `pageOpen`) and no supervisor dot — so the bar carries one label plus the page's controls.
+   Left-aligned beside the sidebar's chrome that label read as a conversation title that lost its
+   chips; by request (2026-12) it is centred **horizontally and vertically, on every device**.
+
+   The centre is the **bar's**, not the space left beside the actions. The actions group, the
+   panel toggle and the window buttons sit to the right of the title in the flex row, so centring
+   the label inside the title column would land it left of the bar's middle by half their width.
+   The name's row therefore leaves the column's flow and spans the bar (`inset: 0`; `.app-topbar`
+   is `position: relative`), and its `padding-inline` reserves the chrome on **both** sides —
+   symmetric, so the centre stays the centre and a long word ellipsizes before it reaches a
+   control. The column keeps its place in the row (`min-width: 72px`, no content height) and the
+   actions keep their `margin-left: auto`, so no other control moves an eye-width.
+
+   Vertically the row centres in the band **under the notch**: the bar's height grows by the
+   safe-area inset (`html[data-standalone-safe-area] .app-topbar`, and the shell's inline
+   `padding-top: env(safe-area-inset-top)` elsewhere), and an absolute box's insets resolve
+   against the **padding** box, so the row's own `padding-top` is the inset itself plus the 2px
+   optical-centring pad the title block already pays (see `.app-topbar-title` above) — a notched
+   phone, a mobile tab and a desktop window all land on the band's centre line. `pointer-events:
+   none`: the row is a label, and the bar is the desktop window's drag region. */
+.app-topbar:has(.app-topbar-page-icon) .app-topbar-title-line {
+  /* Half of what the bar's right end can hold: the actions group plus the panel toggle, and the
+     Windows/Linux caption buttons — the widest group of the three. Clamped by the viewport so a
+     narrow window never gets a negative content box that would ellipsize the word to nothing. */
+  --topbar-page-title-inset: 96px;
+  position: absolute;
+  inset: 0;
+  /* The base rules give this row `width: 0; min-width: 100%` (a conversation's column-sized
+     ellipsis); an absolute box with both insets set wants `width: auto`. */
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-left: 0;
+  padding-top: calc(var(--app-safe-area-top, 0px) + env(safe-area-inset-top, 0px) + 2px);
+  padding-bottom: 0;
+  padding-inline: min(var(--topbar-page-title-inset), 22vw);
+  pointer-events: none;
+}
+
+/* The compact bar's right end is two small plates — the More trigger and the panel toggle — so
+   its reserve is smaller; `data-compact` is measured on the header, not on the window, which is
+   the state that matters when a wide window carries an open right panel. */
+.app-topbar[data-compact="true"]:has(.app-topbar-page-icon) .app-topbar-title-line {
+  --topbar-page-title-inset: 76px;
+}
+
+/* Windows and Linux draw their caption buttons inside this bar, 46px each, and they are the
+   widest thing right of the title. This rule is last so it wins the tie against the compact tier
+   (equal specificity) on a narrow Windows window; the vw clamp keeps a bar whose mirrored chrome
+   is wider than the bar itself from collapsing the word to nothing, and the words stop short of
+   the buttons at every width where they fit. */
+.app-topbar:has(.app-topbar-page-icon):has(.window-controls) .app-topbar-title-line {
+  --topbar-page-title-inset: 210px;
+}
+
+/* Glyph and word are **one** centred label, and the word is the half that gives way (the base
+   rule's ellipsis, reached by `flex: 0 1 auto`). The conversation rule `flex: 1 1 auto` grows the
+   text to fill the row, which for a centred page label would pin the pair to the reserve's left
+   edge and leave the centring invisible. */
+.app-topbar:has(.app-topbar-page-icon) .app-topbar-title-line > span {
+  flex: 0 1 auto;
+}
+
 
 .app-topbar-title > small {
   min-width: 0;

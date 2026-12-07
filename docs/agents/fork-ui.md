@@ -905,6 +905,37 @@ clock carry the app's `components/TopbarTip.tsx`; the counts and the task chip c
 title). Hovering a chip says about that chip; only the title text says the title. Pinned by
 `components/AppShell.topbar-branch.test.mjs`.
 
+### A workspace page's header centres its title
+
+Tasks, Scheduled, Artifacts and Resource management name themselves with **one glyph and one word**:
+`components/AppShell.tsx` gives a page no project row (`topBarSubtitle` is `""` while `pageOpen`) and
+no supervisor dot, and the glyph is `.app-topbar-page-icon`. Left-aligned beside the sidebar's chrome
+that label read as a conversation title that lost its chips, so by request (2026-12) the page's title
+sits at the **centre of the header, horizontally and vertically, on every device**.
+
+The centre is the **bar's**, not the space left beside the actions: the actions group, the panel
+toggle and the caption buttons all live right of the title in the flex row, so centring the label
+*inside* `.app-topbar-title` would land it left of the bar's middle by half their width. The page
+rule (`.app-topbar:has(.app-topbar-page-icon) .app-topbar-title-line`) takes the name's row out of
+the column's flow and spans the bar (`inset: 0`; `.app-topbar` is `position: relative`), then
+reserves the chrome with a **symmetric** `padding-inline: min(var(--topbar-page-title-inset), 22vw)`
+— symmetric, so the centre stays the centre, and a long word ellipsizes before it reaches a control.
+The `--topbar-page-title-inset` value is 96px, **76px** on a compact bar (`.app-topbar[data-compact="true"]`,
+whose right end is two small plates) and **210px** when the bar carries `.window-controls` (Windows and
+Linux draw 46px caption buttons inside it). The vw clamp is what keeps a narrow window from getting a
+negative content box that ellipsizes the word to nothing.
+
+Nothing else moves: the column keeps its place in the row (`min-width: 72px`, no content height) and
+the actions keep their `margin-left: auto`. The word is `flex: 0 1 auto` in this state so glyph and
+word are **one** centred label — the conversation rule's `flex: 1 1 auto` grows the text to fill the
+row, which would pin the pair to the reserve's left edge and make the centring invisible. Vertical
+centring is the band **under the notch**: an absolute box's insets resolve against the padding box,
+so the row's `padding-top` is `calc(var(--app-safe-area-top, 0px) + env(safe-area-inset-top, 0px) + 2px)`
+— the inset the bar's own height grew by, plus the 2px optical-centring pad `.app-topbar-title` already
+pays. The row is `pointer-events: none`: it is a label, and the bar is the desktop window's drag region.
+The conversation header keeps its left-aligned title (the dot, the name and the project row are one
+left-aligned stack), so `:has(.app-topbar-page-icon)` is the one switch between the two layouts.
+
 ### The supervisor dot in front of the title
 
 The header's first control is the conversation's **supervisor switch**: a dot button in front of the
