@@ -12935,15 +12935,24 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 
 .scheduled-runs:empty { display: none; }
 
+/* The row's content is centred in the row's box, on every device. The taller child is the
+   run's `Open session` plate (`--control-height-sm`), not the words: with the row top-aligned
+   the status, the trigger tag and the time sat at the box's top edge while the button filled
+   the box, so the sentence read above the button's middle. Centring joins them on one line.
+   The dot's 5px nudge existed only to drop it onto the first text line's centre, which the
+   centring now does, so it is zero here and comes back for a multi-line block: a run with a
+   skip reason or an error keeps its dot and its first line at the top edge. */
 .scheduled-run {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
   padding: 11px 14px;
 }
 
 .scheduled-run + .scheduled-run { border-top: var(--hairline) solid var(--separator); }
-.scheduled-run-dot { margin-top: 5px; }
+.scheduled-run-dot { margin-top: 0; }
+.scheduled-run:has(.scheduled-run-main > p) { align-items: flex-start; }
+.scheduled-run:has(.scheduled-run-main > p) .scheduled-run-dot { margin-top: 5px; }
 .scheduled-run--succeeded .scheduled-run-dot { background: var(--success); }
 .scheduled-run--running .scheduled-run-dot { background: var(--success); animation: scheduled-pulse 1.4s ease-in-out infinite; }
 .scheduled-run--failed .scheduled-run-dot { background: var(--danger); }
