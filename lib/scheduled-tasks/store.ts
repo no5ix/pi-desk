@@ -56,13 +56,18 @@ export function claimTaskRun(taskId: string, runId: string, agentDir = getAgentD
   return withStoreLock(agentDir, () => {
     const dir = join(scheduledTasksDir(agentDir), "active"); mkdirSync(dir, { recursive: true, mode: 0o700 });
     const path = join(dir, `${taskId}.lock`);
-    try { writeFileSync(path, JSON.stringify({ pid: process.pid, runId }), { flag: "wx", mode: 0o600 }); return true; }
+    try { writeFileSync(path, JSON.stringify({ pid: process.pid, runId, createdAt: Date.now() }), { flag: "wx", mode: 0o600 }); return true; }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try { const current = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown }; if (typeof current.pid === "number" && isPidAlive(current.pid)) return false; }
+      try { const current = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown; runId?: unknown; createdAt?: unknown };
+        if (typeof current.pid === "number" && isPidAlive(current.pid)) {
+          const prior = typeof current.runId === "string" ? getRun(taskId, current.runId, agentDir) : undefined;
+          const age = typeof current.createdAt === "number" ? Date.now() - current.createdAt : 0;
+          if (prior?.status === "running" || age < 30_000) return false;
+        } }
       catch { /* malformed claim can be recovered while holding the store lock */ }
       try { unlinkSync(path); } catch { return false; }
-      try { writeFileSync(path, JSON.stringify({ pid: process.pid, runId }), { flag: "wx", mode: 0o600 }); return true; } catch { return false; }
+      try { writeFileSync(path, JSON.stringify({ pid: process.pid, runId, createdAt: Date.now() }), { flag: "wx", mode: 0o600 }); return true; } catch { return false; }
     }
   });
 }
