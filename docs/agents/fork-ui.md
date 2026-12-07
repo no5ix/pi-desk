@@ -616,7 +616,11 @@ Generate title uses this shelf after its menu closes, including a Models shortcu
 for failures. Retry reuses the operation's notice and clears the old error action.
 The shelf starts below the 48px toolbar with a 12px gap and sits below menus and
 dialogs, so notices cannot block retry or window controls. Its surface uses the
-shared radius, spacing and semantic colors in both themes.
+shared radius, spacing and semantic colors in both themes. The plate's shadow is the
+shelf's own `--shadow-notice` token (declared in `:root` and `html.dark`, between
+`--shadow-popover` and `--shadow-dialog`) and is worn by `.notice-shelf-item` and
+`.native-update-reminder`; never hand-write a shadow on a notice — a shallow
+spread-clipped one read as a stripe painted on the page.
 
 `lib/notification-store.ts` and `components/AppNoticeShelf.tsx` own cross-surface shell notices (`appNotify.info/success/warning/error`). They queue and expire automatically, but a notice with an action stays until dismissed so the action cannot vanish. Keep errors beside the affected control when position carries meaning; use the shelf when the action comes from a global surface such as the sidebar or workspace shell. Do not claim Undo in one of these notices unless the data path really restores the original state — session DELETE currently unlinks files and cascades subagents, so it has no safe client-side undo.
 
