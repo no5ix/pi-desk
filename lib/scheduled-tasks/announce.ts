@@ -31,7 +31,7 @@ import type { ScheduledTaskEvent } from "./types";
 
 /** How the finished run's sentence reached each channel. A channel that answered nothing is `null`. */
 export interface AnnounceOutcome {
-  /** True when this call owns the notice: the run record was stamped here, and the event carries `announced`. */
+  /** True when this call acquired the in-flight claim for the run. */
   claimed: boolean;
   /** True only when all enabled channels completed; false means the runtime should retry. */
   complete?: boolean;
@@ -183,7 +183,8 @@ export async function deliverScheduledNotice(
     try {
       const raise = env.local ?? ((options) => raiseMacNotification(options));
       outcome.local = await retryDelivery("macOS notification", () => raise({ title: notification.title, body: notification.body, silent }), log);
-      if (!outcome.local) throw new Error("macOS notification was not raised");
+      // `false` is a deliberate skip (for example, onlyWhenUnfocused while the app is focused),
+      // not a transport failure. A rejected call, unlike a false result, is retryable.
       markChannel("local");
     } catch (error) {
       deliveryFailed = true;
