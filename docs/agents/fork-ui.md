@@ -925,9 +925,19 @@ centred: the 24px target is 12px wider than the 1em dot, and centred, that invis
 the dot and the session name — over the row's 4px gap, a 10px gap of nothing the reader called "the
 gap between the supervisor dot and the session title is too big". Right-aligned, the surplus moves to
 the empty space in front of the dot: the hit box keeps its 24px, no part of the target sits under the
-title's text, and the row's `gap` is the only ink-to-text spacing. The title column's own
-`margin-left: -4px` (`app-topbar-title`) spends 4px of the bar's 9px left padding for the leftward
-nudge that was asked for; nothing lives in that padding and the reopen button keeps its 4px gap.
+title's text, and the row's `gap` is the only ink-to-text spacing.
+
+The **leftward** shift belongs to the name's row, not to the dot: `.app-topbar-title-line` carries
+`margin-left: -12px` — the hit box's whole surplus — and `.app-topbar-title` carries `-4px`, spending
+part of the bar's 9px left padding. The dot's ink therefore lands on the title column's left edge,
+which is where the header's leading edge is: the project/branch row under it is stepped in 4px by its
+own `padding-left` ("the project/branch line reads as the session name's subordinate"), so the pair
+reads as the row's leader, not as a control floated in from the bar's padding. Asking for the shift on
+the **dot** would move the project row with it (it lives in the same column) and put the dot's 24px
+box under the sidebar's reopen button, whose plate is 4px from the column: `:has(> .native-icon-button)`
+restores `-4px` in that one state, so the two hit boxes touch and never overlap. By request, twice —
+"the gap between the supervisor dot and the session title is too big, move the session title slightly
+left", then "move the supervisor dot and the session title slightly left".
 
 It is a **dot**, not a labelled chip: the band is `--app-topbar-h` (38px) and the session title is
 that band's only label, so a second word here is what pushed the header's actions off the end of the
