@@ -51,7 +51,14 @@ function LoginForm() {
         <header className="web-login-brand">
           <Image src="/icons/apple-touch-icon.png" width={52} height={52} alt="" priority />
           <div>
-            <h1>Pi Web</h1>
+            {/* The brand is never translated, and `translate="no"` / `notranslate` plus
+                `<meta name="google" content="notranslate">` say so. A translation tool or a
+                heading-anchor extension that ignores all three rewrites this element — measured
+                as `id="Pi-Web"`, its slug of the text it found — and the page is server-rendered,
+                so React reports the foreign attribute as a hydration mismatch it will not patch.
+                Nothing in the app reads an id here, so this element opts out of the comparison;
+                the page's real strings stay covered. */}
+            <h1 suppressHydrationWarning>Pi Web</h1>
             <p>{t("auth.prompt")}</p>
           </div>
         </header>

@@ -17,7 +17,7 @@ import { attachmentAwareTitle, splitAttachedFiles } from "@/lib/chat-attachments
 import { isPromptRejectedError, sendAgentCommand } from "@/lib/agent-client";
 import { mergeComposerQueueSnapshot, type ComposerQueueActionResult, type PendingComposerMessage } from "@/lib/composer-queue-types";
 import { sampleClientMemory } from "@/lib/client-memory";
-import { fetchWithRetry, fetchWithDeadline, readJsonWithDeadline, isRequestTimeout, PANEL_READ_TIMEOUT_MS, STOP_REQUEST_TIMEOUT_MS } from "@/lib/fetch-timeout";
+import { fetchWithRetry, fetchWithDeadline, readJsonWithDeadline, isRequestTimeout, isTransportFailure, PANEL_READ_TIMEOUT_MS, STOP_REQUEST_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import type { ModelScopeWarning } from "@/lib/model-scope-warnings";
 import { rememberScrollPosition, sessionScrollTops } from "@/lib/scroll-memory";
 import {
@@ -81,6 +81,8 @@ import {
   type ClientAssistantMessageEvent,
 } from "@/lib/streaming-message";
 import { errorMessage } from "@/lib/errors";
+import { scheduledApi } from "@/lib/scheduled-tasks/client";
+import { buildSendLaterTaskInput, formatSendLaterTime, sendLaterTimeIsValid } from "@/lib/send-later";
 
 export interface SessionData {
   sessionId: string;
@@ -1441,7 +1443,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       onSystemToolsChange?.(tools);
       return tools;
     } catch (e) {
-      console.error("Failed to load tools:", e);
+      // Two of the three ways this fails are states the reader is told about elsewhere. A
+      // request the page navigated out from under, and a request that never reached a server
+      // that is down or restarting, reject with the engines' transport failure (`TypeError:
+      // Load failed` in WebKit) — the reconnect banner and the runtime-outage notice are where
+      // those are read, and the tool preset simply stays as the session loaded it. A stale
+      // load (the reader switched away) has no one left to report to. A server refusal —
+      // `AgentCommandError` with a status — keeps its line: that is the log this is for.
+      if (isCurrent() && !isTransportFailure(e)) console.error("Failed to load tools:", e);
       return null;
     }
   }, [chatWorkspace, onSystemToolsChange, setToolPresetState]);
@@ -2676,6 +2685,84 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId]);
 
+  /**
+   * Send Later: the prompt is scheduled, not sent. It becomes a `Scheduled task` of the
+   * `Once` kind pointed at this conversation (`lib/send-later.ts`, `targetSessionId`), so
+   * the existing scheduler, lease, run index and the Scheduled page all describe it — the
+   * feature is the `Once` task with a target, not a second timer.
+   *
+   * The prompt is not sent, so it joins no transcript: the conversation shows it as a
+   * waiting card — the moment's pill, the × that cancels, and the words in a dashed bubble —
+   * derived from the task itself (components/ComposerSendLater.tsx `SendLaterPendingCard`),
+   * and the run at the chosen moment delivers it here as an ordinary prompt. Nothing about
+   * the conversation's state decides whether a send can be scheduled: a running, completed,
+   * existing or brand-new session all take it, and so does the composer a prompt's row opens
+   * ("Edit from here") — that one schedules the text as a new prompt of the conversation,
+   * since the branch a rewrite makes has to happen when the prompt is sent, not hours later.
+   */
+  const handleSendLater = useCallback(async (
+    message: string,
+    images?: AttachedImage[],
+    at?: string,
+    source: "dock" | "edit" = "dock",
+  ) => {
+    const trimmed = message.trim();
+    if (!trimmed && !images?.length) return;
+    const sendDraftKey = source === "edit" ? editDraftKey : composerDraftKey;
+    const atMs = at ? new Date(at).getTime() : Number.NaN;
+    const cwdForTask = session?.cwd ?? newSessionCwd;
+    if (!cwdForTask) {
+      // Nothing to schedule into: the task's folder is the conversation's own, and a task with
+      // no folder would run in a folder the reader never chose.
+      addNotice({ type: "error", message: t("chat.sendLaterUnavailable") });
+      restoreSubmission(message, images, sendDraftKey);
+      return;
+    }
+    if (!sendLaterTimeIsValid(atMs)) {
+      addNotice({ type: "error", message: t("chat.sendLaterPast") });
+      restoreSubmission(message, images, sendDraftKey);
+      return;
+    }
+
+    try {
+      // A prompt can only be scheduled into a conversation that exists, so a brand new one
+      // is created first — the same call a normal send makes, without the prompt.
+      let targetSessionId = session?.id ?? null;
+      if (!targetSessionId && isNew && newSessionCwd) {
+        const sid = await ensureNewSession();
+        if (!sid) throw new Error("Unable to create a session for the prompt");
+        targetSessionId = sid;
+      }
+      await scheduledApi.create(buildSendLaterTaskInput({
+        prompt: message,
+        ...(images?.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
+        cwd: cwdForTask,
+        atMs,
+        sessionId: targetSessionId,
+        // The Scheduled page names this row by the conversation it sends into — the row is
+        // how the reader finds their way back to that chat, and "continue" names nothing.
+        sessionTitle: session?.name || session?.firstMessage || null,
+        model: displayModel,
+        // The conversation's own level. `displayThinkingLevel` is the concrete one (the
+        // composer's "auto" is resolved before it reaches here), and null means the session's
+        // default — what a normal send of this prompt would use.
+        thinkingLevel: displayThinkingLevel,
+      }));
+      // Nothing is added to the transcript: the prompt waits as a task, and the conversation
+      // shows it as a waiting card derived from that task (components/ComposerSendLater.tsx
+      // `SendLaterPendingCard`, `pendingSendLaterTasks`). The bubble a normal send appends is
+      // the prompt itself, and this prompt has not been sent — a second copy of the words in
+      // the chat, one of them a lie about the moment, is what the reader has to reconcile.
+      // When the moment arrives the run delivers the prompt here and the card goes away.
+      if (!session && isNew && targetSessionId) promoteNewSession(1, message);
+      addNotice({ type: "success", message: t("chat.sendLaterScheduled", { time: formatSendLaterTime(atMs) }) });
+    } catch (error) {
+      console.error("Failed to schedule the prompt:", error);
+      addNotice({ type: "error", message: errorMessage(error) });
+      restoreSubmission(message, images, sendDraftKey);
+    }
+  }, [addNotice, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, ensureNewSession, isNew, newSessionCwd, promoteNewSession, restoreSubmission, session, t]);
+
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
     const inputText = `${excludeFromContext ? "!!" : "!"}${command}`;
@@ -3853,7 +3940,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions
     branchSummaryPending, handleAbortBranchSummary, routedModel,
-    handleSend, handleAbort, handleAbortRetry, startSideChat, handleFork, handleBranchInNewChat, handleNavigate, handleModelChange,
+    handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleFork, handleBranchInNewChat, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     handleRecallQueue,
     handleBuiltinSlashCommand,

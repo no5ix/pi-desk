@@ -26,10 +26,10 @@ import {
 import type { ComposerDeviceCopy } from "@/lib/composer-copy-store";
 import type { ComposerHistoryEntry } from "@/lib/composer-history";
 import {
-  MAX_ATTACHED_IMAGE_BYTES,
   MAX_ATTACHED_IMAGES,
   isBase64ImageWithinLimits,
 } from "@/lib/image-attachments";
+import { compressImageFile, pickImageFiles } from "@/lib/image-compress";
 import {
   buildEntriesFromFiles, buildAtInsertText, buildSessionMentionText, extractAtQuery, extractHashQuery,
   filterFileEntries,
@@ -42,7 +42,6 @@ import { quoteSeparator } from "@/lib/quoted-selection";
 import { isBareMcpCommand, isBuiltinMcpCommand } from "@/lib/mcp-command";
 import { formatCompactCount } from "@/lib/session-stats-format";
 import { FolderIcon, getFileIcon } from "./FileIcons";
-import { ImagePreview } from "./ImagePreview";
 import { useCoarsePointer, useIsMobile } from "@/hooks/useIsMobile";
 import { useMenuNavigation } from "@/hooks/useMenuNavigation";
 import { useEnterSendMode } from "@/hooks/useEnterSendMode";
@@ -67,8 +66,17 @@ import type { ChatAccessControls } from "@/hooks/useChatAccess";
 import { ComposerProjectChip, getProjectLabel } from "./ComposerProjectChip";
 import { ComposerBranchChip } from "./ComposerBranchMenu";
 import { ComposerOutbox, type ComposerQueueAction } from "./ComposerOutbox";
+import {
+  AttachmentFileInput,
+  AttachedFileChips,
+  AttachedImageStrip,
+  revokeImagePreview,
+  type AttachedImage,
+} from "./ComposerAttachments";
+import { SendLaterPill, sendLaterValueLabel } from "./ComposerSendLater";
+import { sendLaterTimeIsValid } from "@/lib/send-later";
 import { ComposerDeviceCopies } from "./ComposerDeviceCopies";
-import { ComposerPlusMenu } from "./ComposerPlusMenu";
+import { ComposerPlusMenu, type ComposerPlusPage } from "./ComposerPlusMenu";
 import { applyComposerTextareaHeight, growComposerTextarea, measureComposerTextLines, prefersReducedMotion } from "@/lib/composer-textarea-height";
 import { TOOL_PRESET_MAP, type ThinkingLevelChoice } from "@/lib/composer-option-data";
 import { ComposerExpandIcon } from "./ComposerExpandIcon";
@@ -79,14 +87,21 @@ import { useComposerCaret } from "@/hooks/useComposerCaret";
 import { armComposerCaret, isTouchPointer, repaintComposerCaret } from "@/lib/composer-caret";
 
 
-export interface AttachedImage {
-  data: string;   // base64, no prefix
-  mimeType: string;
-  previewUrl: string; // object URL for display
-}
+/** One attached image. The type lives with the shared attachment surface
+ *  (components/ComposerAttachments.tsx) so every box that takes a prompt — the composer
+ *  card, the editing row's card, the Scheduled prompt box — speaks the same shape. */
+export type { AttachedImage } from "./ComposerAttachments";
 
 interface Props {
   onSend: (message: string, images?: AttachedImage[]) => void;
+  /**
+   * Send Later: schedule this prompt into this conversation at an ISO moment, showing the
+   * prompt in the chat now and sending it then. Absent means the box cannot schedule (a
+   * quote card, a panel with no folder); the `+` then shows no Send Later row.
+   * A running, completed, existing or not-yet-created session all take it: the moment is
+   * what is scheduled, not the conversation's state.
+   */
+  onSendLater?: (message: string, images: AttachedImage[] | undefined, at: string) => void | Promise<void>;
   /** Files picked with "+": images and other files. Without it the picker takes images only.
    *  The second argument is this composer's own `placement`: the conversation has two cards with
    *  two drafts (the dock's and the one a prompt's row opens with "Edit from here"), and files
@@ -232,6 +247,8 @@ interface Props {
    * only the box around it changes.
    */
   placement?: "dock" | "inline";
+  /** The locale the Send Later pill and menu print their moment in. */
+  sendLaterLocale?: string;
 }
 
 export interface ChatInputHandle {
@@ -526,57 +543,10 @@ export function buildSlashCommandLayout(
   };
 }
 
-const CLIENT_IMAGE_COMPRESSION_THRESHOLD_BYTES = 1024 * 1024;
-const CLIENT_MAX_IMAGE_SIDE = 1024;
-const CLIENT_JPEG_QUALITY = 0.85;
-
-export function shouldCompressImageFile(file: Pick<File, "size" | "type">): boolean {
-  return file.size > CLIENT_IMAGE_COMPRESSION_THRESHOLD_BYTES && file.type !== "image/gif";
-}
-
-function readImageFile(file: Blob, mimeType: string): Promise<{ data: string; mimeType: string }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const data = typeof reader.result === "string" ? reader.result.split(",")[1] : undefined;
-      if (!data) {
-        reject(new Error("Failed to read image"));
-        return;
-      }
-      resolve({ data, mimeType });
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-export async function compressImageFile(file: File): Promise<{ data: string; mimeType: string }> {
-  const original = () => readImageFile(file, file.type);
-  if (!shouldCompressImageFile(file) || typeof createImageBitmap !== "function") return original();
-
-  const bitmap = await createImageBitmap(file).catch(() => null);
-  if (!bitmap) return original();
-
-  try {
-    const scale = Math.min(1, CLIENT_MAX_IMAGE_SIDE / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return original();
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const data = canvas.toDataURL("image/jpeg", CLIENT_JPEG_QUALITY).split(",")[1];
-    return data && data.length < Math.ceil(file.size / 3) * 4
-      ? { data, mimeType: "image/jpeg" }
-      : original();
-  } catch {
-    return original();
-  } finally {
-    bitmap.close();
-  }
-}
+// The image pipeline moved to the module the composer shares with every other box
+// that takes a prompt (lib/image-compress.ts, used by components/ComposerAttachments.tsx).
+// It is re-exported here because the composer's own test names it.
+export { compressImageFile, shouldCompressImageFile } from "@/lib/image-compress";
 
 function imageToDraftImage(image: AttachedImage): ChatDraftImage {
   return { data: image.data, mimeType: image.mimeType };
@@ -626,12 +596,6 @@ export function getUserMessageDraftImages(message: UserMessage): ChatDraftImage[
     const image = { data, mimeType };
     return isBase64ImageWithinLimits(image) ? [image] : [];
   });
-}
-
-function revokeImagePreview(image: AttachedImage): void {
-  if (image.previewUrl.startsWith("blob:")) {
-    URL.revokeObjectURL(image.previewUrl);
-  }
 }
 
 
@@ -835,7 +799,7 @@ export function ModelScopeWarningBanner({
 }
 
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
-  onSend, onAttachFiles, onAbort, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange,
+  onSend, onSendLater, sendLaterLocale, onAttachFiles, onAbort, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange,
   defaultModel, onSetDefaultModel,
   onCompact, onAbortCompaction, isCompacting, compactError, compactNotice, compactResult, summarizationRetry, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
@@ -869,6 +833,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 }: Props, ref) {
   // The row's composer ("Edit from here") owns its own box: no band gutter, no centring.
   const inlinePlacement = placement === "inline";
+  // Send Later: the moment this box's Send will schedule for, in ms. `null` is the way
+  // the composer always sent — now. It belongs to the box (the dock's card and the
+  // editing row's card each arm their own), and it is one-shot: a scheduled send clears it,
+  // so one pill never schedules two runs of the same prompt.
+  const [sendLaterAt, setSendLaterAt] = useState<number | null>(null);
+  const sendLaterAvailable = !compact && Boolean(onSendLater);
+  const sendLaterArmed = sendLaterAvailable && sendLaterAt !== null;
   const { t } = useI18n();
   const { fontSize } = useChatAppearance();
   const isMobile = useIsMobile();
@@ -918,6 +889,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // and a running compaction (components/ComposerPlusMenu). The open state stays here so
   // the one outside-click handler below closes it with the other composer menus.
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  // A caller-driven page for the hub: the Send Later pill opens the panel on its own page.
+  const [plusMenuPage, setPlusMenuPage] = useState<ComposerPlusPage | null>(null);
+  // Closing the hub forgets the page it was on, by every path that closes it — the outside
+  // click, Esc, a row that picks and leaves — so the next press of the `+` shows the hub.
+  // The pill's press sets its page and opens in one batch, so this never clears that.
+  useEffect(() => {
+    if (!plusMenuOpen) setPlusMenuPage(null);
+  }, [plusMenuOpen]);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>(() => (
     draftKey ? draftImagesToAttachedImages(getDraft(draftKey)?.images) : []
   ));
@@ -1502,9 +1481,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       0,
       MAX_ATTACHED_IMAGES - attachedImagesRef.current.length - pendingImageCountRef.current,
     );
-    const imageFiles = files
-      .filter((f) => f.type.startsWith("image/") && f.size <= MAX_ATTACHED_IMAGE_BYTES)
-      .slice(0, remaining);
+    const imageFiles = pickImageFiles(files, remaining);
     if (!imageFiles.length) return;
     const clearVersion = attachmentClearVersionRef.current;
     pendingImageCountRef.current += imageFiles.length;
@@ -1548,7 +1525,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setAttachedFiles([]);
     setPasteNotice(null);
     setPreviewFileId(null);
-  }, []);
+  }, [markAttachmentsTouched]);
 
   const removeAttachedFile = useCallback((id: string) => {
     markAttachmentsTouched();
@@ -1822,13 +1799,30 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (blank && !canSendBlankPrompt) return;
     onAudioUnlock?.();
     const prompt = blank ? CONTINUE_PROMPT : msg;
+    // Send Later: the prompt leaves the box and shows in the chat as a normal send, and the
+    // send itself waits. It skips the streaming and slash/shell-command gates on purpose — a
+    // running conversation, a completed one, a brand new one and the editing row's card all
+    // schedule; a slash command or a `!` shell line is a command to run now, never a schedule.
+    if (sendLaterArmed && sendLaterAt !== null && !prompt.startsWith("/") && !prompt.startsWith("!")) {
+      if (workspaceUnavailable) return;
+      if (!sendLaterTimeIsValid(sendLaterAt)) {
+        setSendLaterAt(null);
+        return;
+      }
+      const at = new Date(sendLaterAt).toISOString();
+      setSendLaterAt(null);
+      await submitResolvedMessage(prompt, attachedImages, (text, images) => {
+        void onSendLater?.(text, images, at);
+      });
+      return;
+    }
     const builtinAllowed = !isStreaming || offersBuiltinSlashCommandWhileStreaming(prompt);
     if (builtinAllowed && await runBuiltinCommand(prompt)) return;
     if (isStreaming) return;
     // A run cannot start in a cwd that is gone; keep the draft until it is back or another project is picked.
     if (workspaceUnavailable) return;
     await submitResolvedMessage(prompt, attachedImages, onSend);
-  }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onAudioUnlock, submitResolvedMessage, canSendBlankPrompt, compact, inlinePlacement]);
+  }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onSendLater, sendLaterArmed, sendLaterAt, onAudioUnlock, submitResolvedMessage, canSendBlankPrompt]);
 
   const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
     ? value.slice(1).toLowerCase()
@@ -2664,22 +2658,20 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         transition: "opacity var(--dur-base) var(--ease-native)",
       }}
     >
-      {/* Hidden file input */}
-      {!compact && <input
-        ref={fileInputRef}
-        type="file"
-        accept={!onAttachFiles ? "image/*" : undefined}
-        multiple
-        style={{ display: "none" }}
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          // Name the box the picker was opened in, so ChatWindow attaches to this composer and
-          // not to the dock's card that happens to sit below the row.
-          if (onAttachFiles) onAttachFiles(files, placement);
-          else processImageFiles(files);
-          e.target.value = "";
-        }}
-      />}
+      {/* Hidden file input: the shared picker (components/ComposerAttachments.tsx), the
+          same one the Scheduled prompt box's `+` opens. */}
+      {!compact && (
+        <AttachmentFileInput
+          inputRef={fileInputRef}
+          imagesOnly={!onAttachFiles}
+          onFiles={(files) => {
+            // Name the box the picker was opened in, so ChatWindow attaches to this composer and
+            // not to the dock's card that happens to sit below the row.
+            if (onAttachFiles) onAttachFiles(files, placement);
+            else void processImageFiles(files);
+          }}
+        />
+      )}
       {/* The dock centres the card on the chat column's axis; the editing row has already
           chosen the width and the side, so the column stretches into it. */}
       <div
@@ -2832,72 +2824,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             {compactError}
           </div>
         )}
-        {/* Image previews */}
-        {attachedImages.length > 0 && (
-          <div data-image-gallery style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
-            {attachedImages.map((img, i) => (
-              <div key={i} style={{ position: "relative", flexShrink: 0 }}>
-                <ImagePreview key={img.previewUrl} src={img.previewUrl}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={img.previewUrl}
-                    alt=""
-                    style={{ width: 56, height: 56, objectFit: "cover", borderRadius: "var(--radius-sm)", border: "var(--hairline) solid var(--border)", display: "block" }}
-                  />
-                </ImagePreview>
-                <button
-                  type="button"
-                  onClick={() => removeImage(i)}
-                  aria-label={t("chat.removeImage")}
-                  title={t("chat.removeImage")}
-                  style={{
-                    position: "absolute", top: -4, right: -4,
-                    width: 16, height: 16, borderRadius: "50%",
-                    background: "var(--bg-panel)", border: "var(--hairline) solid var(--border)",
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    cursor: "pointer", padding: 0, color: "var(--text-muted)",
-                  }}
-                >
-                  <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                    <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
-                  </svg>
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+        {/* Image previews: the shared strip, above the box, as the Scheduled prompt box shows them. */}
+        <AttachedImageStrip images={attachedImages} onRemove={removeImage} />
 
-        {attachedFiles.length > 0 && (
-          <div className="composer-file-chips" style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
-            {attachedFiles.map((file) => (
-              <span key={file.id} className="composer-file-chip" title={`${file.name} · ${formatAttachmentSize(file.size)}`}>
-                <button type="button" className="composer-file-chip-name composer-file-action"
-                  onClick={() => setPreviewFileId(previewFileId === file.id ? null : file.id)}
-                  aria-expanded={previewFileId === file.id}>
-                  {file.name}
-                </button>
-                <span className="composer-file-chip-size">{formatAttachmentSize(file.size)}</span>
-                <button type="button" className="composer-file-action" onClick={() => restoreAttachmentAsText(file)}>
-                  {t("chat.attachmentAsText")}
-                </button>
-                <button
-                  type="button"
-                  className="composer-file-chip-remove"
-                  onClick={() => removeAttachedFile(file.id)}
-                  aria-label={t("chat.removeAttachment", { name: file.name })}
-                >
-                  <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-                    <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
-                  </svg>
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-
-        {attachedFiles.filter((file) => file.id === previewFileId).map((file) => (
-          <pre key={file.id} className="message-attached-file-body composer-file-preview" aria-label={file.name}>{file.text}</pre>
-        ))}
+        <AttachedFileChips
+          files={attachedFiles}
+          onRemove={removeAttachedFile}
+          onUseAsText={restoreAttachmentAsText}
+          previewFileId={previewFileId}
+          onTogglePreview={setPreviewFileId}
+        />
         {pasteNotice?.draftKey === draftKey && pasteNotice && (
           <div className="composer-paste-notice" role="status">
             {pasteNotice.message}
@@ -3263,11 +3199,24 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </div>
             );
           })()}
+          {sendLaterArmed && sendLaterAt !== null && (
+            // The pill above the card: the moment this prompt waits for, and the way out of it.
+            <SendLaterPill
+              at={sendLaterAt}
+              locale={sendLaterLocale}
+              onChange={setSendLaterAt}
+              onOpen={() => { setPlusMenuPage("send-later"); setPlusMenuOpen(true); }}
+            />
+          )}
           <ComposerDeviceCopies copies={deviceCopies} onUse={applyDeviceCopy} />
           <ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} />
           <div
             ref={composerRef}
             className={`chat-composer${compact ? " is-compact" : ""}${expanded ? " is-expanded" : ""}${cornerVisible ? " has-expand" : ""}`}
+            // Send Later is armed: the card wears a dashed edge (app/native-theme.css), the
+            // same "written, waiting" the dashed border of a draft carries — the prompt is
+            // there, the send is what is scheduled.
+            data-send-later={sendLaterArmed ? "true" : undefined}
             onPointerDown={(event) => {
               // The card is the editor's box: a finger's tap anywhere in it that is not a
               // control puts the caret in the text, and the keyboard that comes with the
@@ -3336,8 +3285,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             <ComposerPlusMenu
               menuRef={plusMenuRef}
               open={plusMenuOpen}
+              openPage={plusMenuOpen ? plusMenuPage : null}
               onOpenChange={setPlusMenuOpen}
-              onAttach={() => fileInputRef.current?.click()}
+              onAttach={() => { setPlusMenuPage(null); fileInputRef.current?.click(); }}
               attachLabel={t(!onAttachFiles ? "chat.attachImage" : "chat.attachFiles")}
               attachActive={attachedImages.length > 0 || attachedFiles.length > 0}
               sideChat={isStreaming && onSideChat ? {
@@ -3396,6 +3346,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               session={automationKnown || canCompactNow ? {
                 automation: automationKnown ? automation : undefined,
                 onSetAutomation,
+              } : null}
+              sendLater={sendLaterAvailable ? {
+                label: t("chat.sendLater"),
+                value: sendLaterValueLabel(sendLaterAt, sendLaterLocale),
+                at: sendLaterAt,
+                onAtChange: setSendLaterAt,
+                onOpen: () => { setPlusMenuPage("send-later"); setPlusMenuOpen(true); },
+                locale: sendLaterLocale,
+                // A box with no folder to run in has nothing to schedule into.
+                disabled: !cwd,
               } : null}
             />
           )}

@@ -3,9 +3,23 @@
 import { AppSelect } from "../AppSelect";
 import { AppCombobox } from "../AppCombobox";
 
-import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useState, type ClipboardEvent, type FormEvent } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { apiErrorText, scheduledApi, type CronPreview, type TaskInput } from "@/lib/scheduled-tasks/client";
+import {
+  AttachmentFileInput,
+  AttachedFileChips,
+  AttachedImageStrip,
+  attachedImagesToBase64,
+  useComposerImageAttachments,
+  useComposerTextAttachments,
+} from "../ComposerAttachments";
+import {
+  composeMessageWithAttachedFiles,
+  formatAttachmentSize,
+  splitMessageForComposer,
+} from "@/lib/chat-attachments";
+import { partitionChatDroppedFiles } from "@/lib/chat-file-drop";
 import { THINKING_LEVELS } from "@/lib/thinking-levels";
 import {
   DEFAULT_PRESET,
@@ -71,11 +85,11 @@ function modelKey(model: { provider: string; modelId: string } | undefined): str
   return model ? JSON.stringify([model.provider, model.modelId]) : "";
 }
 
-function initialState(task: ScheduledTaskView | null, defaultCwd: string | null): FormState {
+function initialState(task: ScheduledTaskView | null, defaultCwd: string | null, promptText: string): FormState {
   const base: FormState = {
     name: "",
     description: "",
-    prompt: "",
+    prompt: promptText,
     cwd: defaultCwd ?? "",
     kind: "daily",
     time: formatClock(DEFAULT_PRESET.hour, DEFAULT_PRESET.minute),
@@ -95,7 +109,7 @@ function initialState(task: ScheduledTaskView | null, defaultCwd: string | null)
     ...base,
     name: task.name,
     description: task.description ?? "",
-    prompt: task.prompt,
+    prompt: promptText,
     cwd: task.cwd,
     model: modelKey(task.model),
     thinking: task.thinkingLevel ?? "",
@@ -131,7 +145,13 @@ function cronOf(form: FormState): string | null {
   });
 }
 
-function buildInput(form: FormState, timezone: string, original: ScheduledTaskView | null): TaskInput {
+function buildInput(
+  form: FormState,
+  timezone: string,
+  original: ScheduledTaskView | null,
+  attachedFiles: readonly { name: string; text: string }[],
+  attachedImages: readonly { data: string; mimeType: string }[],
+): TaskInput {
   let schedule: TaskInput["schedule"];
   if (form.kind === "manual") schedule = { kind: "manual" };
   else if (form.kind === "once") schedule = { kind: "once", at: fromLocalInputValue(form.onceAt) ?? form.onceAt };
@@ -145,7 +165,10 @@ function buildInput(form: FormState, timezone: string, original: ScheduledTaskVi
   const input: TaskInput = {
     name: form.name.trim(),
     description: form.description.trim() || null,
-    prompt: form.prompt,
+    // The attached files ride inside the prompt as `<attached_file>` blocks, exactly as the
+    // composer sends them; the box keeps them as chips, so a save composes and a load splits.
+    prompt: composeMessageWithAttachedFiles(form.prompt, attachedFiles),
+    images: attachedImages.length ? attachedImages.map((image) => ({ data: image.data, mimeType: image.mimeType })) : null,
     cwd: form.cwd.trim(),
     schedule,
     model,
@@ -207,7 +230,19 @@ function useUntrustedProject(cwd: string): boolean {
 export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFolder, onSaved, onCancel }: EditorProps) {
   const { t, locale } = useI18n();
   const ids = useId();
-  const [form, setForm] = useState(() => initialState(task, defaultCwd));
+  // The prompt's attached text files travel inside the prompt as `<attached_file>` blocks
+  // (lib/chat-attachments.ts), so the stored prompt is split at mount: the box shows the
+  // reader's words and the files as chips, and a save composes the same text back. The
+  // editor is keyed by task (components/scheduled/ScheduledView.tsx), so a mount-only split
+  // belongs to the task this form was opened for.
+  const [initialPrompt] = useState(() => (task ? splitMessageForComposer(task.prompt) : null));
+  const [form, setForm] = useState(() => initialState(task, defaultCwd, initialPrompt?.text ?? ""));
+  // The composer's own attachment half: the same picker, the same image pipeline, the same
+  // previews above the box, and a pasted image landing in that strip (pic: the chat composer).
+  const attachments = useComposerImageAttachments({ initialImages: task?.images });
+  const textFiles = useComposerTextAttachments({ initialFiles: initialPrompt?.files });
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
+  const [attachmentPreviewId, setAttachmentPreviewId] = useState<string | null>(null);
   const models = useModelOptions(form.cwd);
   const untrustedProject = useUntrustedProject(form.cwd);
   const [saving, setSaving] = useState(false);
@@ -232,13 +267,15 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
   const shownPreview = expr ? preview : null;
 
   const needsAck = canWrite(form.toolPreset) && (!task || task.toolPreset !== form.toolPreset);
+  const hasImages = attachments.images.length > 0;
   const missing = useMemo(() => {
-    if (!form.name.trim() || !form.prompt.trim() || !form.cwd.trim()) return true;
+    // A prompt of nothing but a picture is a complete message, as it is in the chat.
+    if (!form.name.trim() || (!form.prompt.trim() && !hasImages) || !form.cwd.trim()) return true;
     if (form.kind === "once" && !fromLocalInputValue(form.onceAt)) return true;
     if (form.kind === "custom" && !form.cron.trim()) return true;
     if (form.kind !== "manual" && form.kind !== "once" && form.kind !== "custom" && form.kind !== "hourly" && !parseClock(form.time)) return true;
     return needsAck && !form.acknowledged;
-  }, [form, needsAck]);
+  }, [form, needsAck, hasImages]);
   const scheduleInvalid = Boolean(expr && shownPreview && !shownPreview.valid);
 
   async function submit(event: FormEvent) {
@@ -247,7 +284,7 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
     setSaving(true);
     setError(null);
     try {
-      const input = buildInput(form, timezone, task);
+      const input = buildInput(form, timezone, task, textFiles.files, attachedImagesToBase64(attachments.images));
       const { task: saved } = task ? await scheduledApi.update(task.id, input) : await scheduledApi.create(input);
       onSaved(saved);
     } catch (caught) {
@@ -259,6 +296,27 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
   async function browse() {
     const picked = await onBrowseFolder?.();
     if (picked) set("cwd", picked);
+  }
+
+  /** The `+` in the prompt box's corner: images join the strip, text files join the chips. */
+  async function attachFiles(picked: File[]) {
+    setAttachmentNotice(null);
+    const { images, projectFiles } = partitionChatDroppedFiles(picked);
+    if (images.length > 0) await attachments.processFiles(images);
+    if (projectFiles.length > 0) {
+      const rejected = await textFiles.addFiles(projectFiles);
+      if (rejected.length === 0) return;
+      const detail = rejected.slice(0, 3).map((item) => {
+        const limit = item.reason === "too-many" ? String(item.limit) : "limit" in item ? formatAttachmentSize(item.limit) : "";
+        return `${item.name}: ${t(`chat.attachReason.${item.reason}`, { limit })}`;
+      }).join("; ");
+      setAttachmentNotice(t("chat.attachRejected", { detail }));
+    }
+  }
+
+  /** A pasted image goes above the box, as it does above the chat composer. */
+  function onPromptPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (attachments.takePastedImages(event)) setAttachmentNotice(null);
   }
 
   const weekdays = Array.from({ length: 7 }, (_, index) => ({
@@ -280,7 +338,45 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
 
       <div className="scheduled-field">
         <label htmlFor={`${ids}-prompt`}>{t("scheduled.field.prompt")}</label>
-        <textarea id={`${ids}-prompt`} className="scheduled-input scheduled-textarea" rows={8} value={form.prompt} onChange={(e) => set("prompt", e.target.value)} aria-describedby={`${ids}-prompt-hint`} />
+        {/* The composer's attachment box, on the Scheduled page: the previews above the text,
+            the `+` in the box's lower-left corner opening the same picker, and a pasted image
+            landing in that strip. The picker is the composer's "Add files": any file type. */}
+        <div className="scheduled-prompt-box">
+          <AttachedImageStrip
+            images={attachments.images}
+            onRemove={attachments.removeImage}
+            className="scheduled-prompt-attachments"
+          />
+          <AttachedFileChips
+            files={textFiles.files}
+            onRemove={textFiles.removeFile}
+            previewFileId={attachmentPreviewId}
+            onTogglePreview={setAttachmentPreviewId}
+            className="scheduled-prompt-attachments"
+          />
+          {attachmentNotice && (
+            <div className="composer-paste-notice" role="status">
+              {attachmentNotice}
+              <button type="button" className="composer-file-action" onClick={() => setAttachmentNotice(null)} aria-label={t("i18n.close")}>
+                ×
+              </button>
+            </div>
+          )}
+          <textarea id={`${ids}-prompt`} className="scheduled-input scheduled-textarea scheduled-prompt-textarea" rows={8} value={form.prompt} onChange={(e) => set("prompt", e.target.value)} onPaste={onPromptPaste} aria-describedby={`${ids}-prompt-hint`} />
+          <button
+            type="button"
+            className="native-toolbar-button composer-plus-button scheduled-prompt-attach"
+            data-active={attachments.images.length > 0 || textFiles.files.length > 0 ? "true" : undefined}
+            onClick={attachments.openPicker}
+            title={t("chat.attachFiles")}
+            aria-label={t("chat.attachFiles")}
+          >
+            <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+        </div>
+        <AttachmentFileInput inputRef={attachments.fileInputRef} onFiles={(picked) => void attachFiles(picked)} />
         <p id={`${ids}-prompt-hint`} className="scheduled-hint">{t("scheduled.field.promptHint")}</p>
       </div>
 

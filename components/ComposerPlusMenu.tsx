@@ -21,7 +21,7 @@
 // ChatInput (upstream-owned) keeps the open state and the ref — its one outside-click
 // handler closes every composer menu — and mounts this.
 
-import { useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { SessionAutomation, SessionAutomationChange } from "@/hooks/useSessionAutomation";
 import {
@@ -37,10 +37,11 @@ import { ComposerReasoningRows } from "./ComposerReasoningRows";
 import { ComposerToolPresetRows } from "./ComposerToolPresetRows";
 import { ModelSelectorList, type ModelSelectorOption } from "./ModelSelector";
 import { SessionAutomationRows } from "./SessionAutomationMenu";
+import { SendLaterRows } from "./ComposerSendLater";
 import { SideChatPlusIcon } from "./SideChatIcon";
 
 /** The hub page, or the page a row opened. */
-export type ComposerPlusPage = "root" | "model" | "reasoning" | "tools" | "session";
+export type ComposerPlusPage = "root" | "model" | "reasoning" | "tools" | "session" | "send-later";
 
 /** The composer popovers' gap above the control they hang from. */
 const PLUS_MENU_GROW_GAP = 6;
@@ -67,6 +68,22 @@ export interface ComposerPlusMenuProps {
   reasoning?: ComposerPlusReasoning | null;
   tools?: ComposerPlusTools | null;
   session?: ComposerPlusSession | null;
+  /** Send Later: the moment the prompt waits for, chosen on its own page. */
+  sendLater?: ComposerPlusSendLater | null;
+  /** Open on a page rather than the hub (the composer's Send Later pill opens its own). */
+  openPage?: ComposerPlusPage | null;
+}
+
+interface ComposerPlusSendLater {
+  label: string;
+  /** The moment's label, printed in the hub's row while one is armed. */
+  value?: string;
+  at: number | null;
+  onAtChange: (at: number | null) => void;
+  onOpen: () => void;
+  locale?: string;
+  /** The box cannot schedule (no folder to run in): the row stays quiet. */
+  disabled?: boolean;
 }
 
 interface ComposerPlusModel {
@@ -117,10 +134,16 @@ const ICON = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke
 export function ComposerPlusMenu({
   menuRef, open, onOpenChange, onAttach, attachLabel, attachActive, sideChat,
   isCompacting, summarizationRetry, onAbortCompaction, onCompact,
-  model, reasoning, tools, session,
+  model, reasoning, tools, session, sendLater, openPage,
 }: ComposerPlusMenuProps) {
   const { t } = useI18n();
   const [page, setPage] = useState<ComposerPlusPage>("root");
+  // A caller can open the panel on one page: the pill above the composer is the moment,
+  // so pressing it goes to the moment's page. The panel's own `+` press and every close
+  // keep the hub as the page, so this never strands the reader on a sub-page.
+  useEffect(() => {
+    if (open && openPage) setPage(openPage);
+  }, [open, openPage]);
   const close = () => {
     onOpenChange(() => false);
     setPage("root");
@@ -245,6 +268,20 @@ export function ComposerPlusMenu({
                     onSelect={() => { sideChat.onSelect(); close(); }}
                   />
                 )}
+                {sendLater && (
+                  // Send Later: the prompt goes in the box as it always does, and the send
+                  // waits for the moment chosen here. Any conversation takes it — a running,
+                  // completed, brand new, or not-yet-created session — because the moment is
+                  // what is scheduled, not the conversation's state.
+                  <PlusRow
+                    active={sendLater.at !== null}
+                    disabled={sendLater.disabled}
+                    icon={<svg {...ICON}><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15.5 14" /></svg>}
+                    label={sendLater.label}
+                    value={sendLater.value}
+                    onSelect={() => { sendLater.onOpen(); setPage("send-later"); }}
+                  />
+                )}
                 {model && (
                   <PlusRow
                     icon={<svg {...ICON}><rect x="4" y="4" width="16" height="16" rx="2" /><rect x="9" y="9" width="6" height="6" /><line x1="9" y1="1" x2="9" y2="4" /><line x1="15" y1="1" x2="15" y2="4" /><line x1="9" y1="20" x2="9" y2="23" /><line x1="15" y1="20" x2="15" y2="23" /><line x1="20" y1="9" x2="23" y2="9" /><line x1="20" y1="14" x2="23" y2="14" /><line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" /></svg>}
@@ -286,6 +323,7 @@ export function ComposerPlusMenu({
                       {page === "model" ? t("chat.composerPlusModel")
                         : page === "reasoning" ? t("chat.reasoningHeading")
                         : page === "tools" ? t("chat.toolsHeading")
+                        : page === "send-later" ? t("chat.sendLater")
                         : t("chat.sessionAutomation")}
                     </span>
                   </button>
@@ -317,6 +355,14 @@ export function ComposerPlusMenu({
                     <ComposerToolPresetRows
                       current={tools.current}
                       onPick={(preset) => { tools.onPick(preset); setPage("root"); }}
+                    />
+                  )}
+                  {page === "send-later" && sendLater && (
+                    <SendLaterRows
+                      at={sendLater.at}
+                      locale={sendLater.locale}
+                      onChange={sendLater.onAtChange}
+                      onClose={close}
                     />
                   )}
                   {page === "session" && session && (

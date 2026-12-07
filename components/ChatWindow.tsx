@@ -18,10 +18,13 @@ import { extractTurnWrittenFiles, type WrittenFile } from "@/lib/turn-written-fi
 import { TurnWrittenFiles } from "./TurnWrittenFiles";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView } from "./MessageView";
+import { SendLaterPendingCard } from "./ComposerSendLater";
+import { useScheduledTasks } from "@/hooks/useScheduledTasks";
+import { pendingSendLaterTasks } from "@/lib/send-later";
 import { MessageBranchAction } from "./message-branch-action";
 import { useReportDesktopReady } from "./desktop";
 import { MarkdownBody } from "./MarkdownBody";
-import { ChatInput, type ChatInputHandle } from "./ChatInput";
+import { ChatInput, type AttachedImage, type ChatInputHandle } from "./ChatInput";
 import { APP_PREF_KEYS, getPrefBool, setPrefBool } from "@/lib/app-prefs";
 import { NewSessionWelcome } from "./NewSessionWelcome";
 import { ConversationNavigator, type ConversationTurnLocation } from "./ConversationNavigator";
@@ -345,9 +348,22 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = fa
 }
 
 export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentIds, backgroundTasksRunning = 0, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenBackgroundTasks, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onExtensionStatusesChange, onLastPromptChange, onOpenFile, onOpenFileDiff, onOpenSession, panel = false, onSideSession, onSelectProject, projectOptions, onProjectChange, onBranchChipCwd, composerProjectRoot, composerProjectIsWorktree, onBranchSwitched, onComposerWorktreeCreated, onComposerWorktreeSelected, onComposerWorktreeRemoved, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio }: Props) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const isMobile = useIsMobile();
   const chatOnly = workspaceKind === "chat" || session?.workspaceKind === "chat";
+
+  // Send Later: the prompts this conversation is still waiting for. The card is read off the
+  // Scheduled store, because the `Once` task is where a waiting prompt really lives — so the
+  // composer's ×, the Scheduled page's Delete, and the run that finally delivers the prompt
+  // all end this row by that one route, and a reload of the conversation still shows the wait.
+  // The store rides the browser's one shared app-events stream (lib/app-events/bus.ts), so the
+  // open chat pays no connection for it.
+  const { tasks: scheduledTasks } = useScheduledTasks();
+  const pendingSendLater = useMemo(
+    () => pendingSendLaterTasks(scheduledTasks, session?.id ?? null),
+    [scheduledTasks, session?.id],
+  );
+
   const messageRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
 
@@ -421,7 +437,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     sessionIdRef, scrollContainerRef,
     lastUserMsgRef, promptAnchorActive,
     branchSummaryPending, handleAbortBranchSummary, routedModel,
-    handleSend, handleAbort, handleAbortRetry, startSideChat, handleBranchInNewChat, handleEditContent, cancelEdit, handleModelChange,
+    handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleBranchInNewChat, handleEditContent, cancelEdit, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     retryLoad,
     dismissModelScopeWarnings,
@@ -1829,6 +1845,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // corner) are written at each instance below, so one source keeps both cards complete.
   const composerProps = {
     onAttachFiles: onAttachFiles,
+    // Send Later: every composer of this conversation offers it — a running, completed,
+    // existing or brand-new session, and the card a prompt's row opens (below, where the
+    // send source is "edit") — because the moment is what gets scheduled, not the state.
+    onSendLater: (text: string, images: AttachedImage[] | undefined, at: string) => handleSendLater(text, images, at, "dock"),
+    sendLaterLocale: locale,
     onAbort: handleAbort,
     subagentsRunning: subagentsRunning,
     onAbortSubagents: handleAbortSubagents,
@@ -1936,6 +1957,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       autoFocus
       draftKey={editDraftKey}
       onSend={(text, images) => handleSend(text, images, "edit")}
+      onSendLater={(text, images, at) => handleSendLater(text, images, at, "edit")}
       expanded={editComposerExpanded}
       onExpandedChange={setEditComposerExpanded}
       // One box per news: the outbox tray, a running turn's steer and follow-up, the side chat,
@@ -2478,6 +2500,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 </>
               );
             })()}
+            {pendingSendLater.map((task) => (
+              <SendLaterPendingCard key={task.id} task={task} locale={locale} />
+            ))}
             {streamState.isStreaming && hasStreamingContent && streamState.streamingMessage && (
               <MessageView message={streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} isStreaming runningToolCallIds={runningToolCallIds} cwd={messageCwd} onOpenFile={openFile} onOpenSession={onOpenSession} expandLatestThinking />
             )}

@@ -25,7 +25,15 @@ test("a read applies only while its ticket is the newest", () => {
   assert.ok(load, "loadSession body found");
   const applies = load[0].match(/if \(!isCurrent\(\)\) return null;/g) ?? [];
   assert.equal(applies.length, 2, "the transcript apply and the agent-state apply both respect the guard");
-  assert.match(load[0], /if \(isCurrent\(\)\) setError\(String\(e\)\);/, "a superseded failure never paints an error over the fresh read");
+  // The failure report was strengthened past this assertion's original spelling: a superseded
+  // read still paints nothing, and a read that fails over rows already on screen reports a
+  // notice instead of the takeover screen (lib note: a finished run must not read as a lost
+  // chat). The rule the assertion pins is unchanged; the words in the source are newer.
+  assert.match(
+    load[0],
+    /if \(isCurrent\(\)\) \{[\s\S]*?if \(showLoading && messagesRef\.current\.length === 0\) setError\(message\);\n\s*else addNoticeRef\.current\(\{ id: "session-refresh-failed"/,
+    "a superseded failure paints nothing; a failure over rows on screen is a notice, not the takeover screen",
+  );
 });
 
 test("the fast paths that keep the view stable stay intact", () => {

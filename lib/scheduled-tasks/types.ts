@@ -23,14 +23,28 @@ export type TaskSchedule =
   | { kind: "cron"; expr: string; timezone: string }
   | { kind: "once"; at: string };
 
+export interface ScheduledTaskImage {
+  /** Base64 without a data-URL prefix, as the composer carries a pasted image. */
+  data: string;
+  mimeType: string;
+}
+
 export interface ScheduledTask {
   id: string;
   name: string;
   description?: string;
   /** Sent as the first user message of every run. */
   prompt: string;
+  /** Images sent with the prompt, the composer's own attachments. */
+  images?: ScheduledTaskImage[];
   cwd: string;
   schedule: TaskSchedule;
+  /**
+   * The conversation the prompt belongs to. Set by the composer's Send Later: the run
+   * prompts **that** session instead of opening a new one, and leaves its name and its
+   * session file alone. Absent is the Scheduled page's shape: each run makes its own session.
+   */
+  targetSessionId?: string;
   model?: { provider: string; modelId: string };
   thinkingLevel?: ScheduledThinkingLevel;
   toolPreset: ConcreteToolPreset;

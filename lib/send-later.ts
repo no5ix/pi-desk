@@ -1,0 +1,207 @@
+/**
+ * Send Later: a composer prompt that waits for a moment the reader chose.
+ *
+ * The feature is not a second scheduler. A Send Later send is a `Scheduled task`
+ * of the `Once` kind (`lib/scheduled-tasks/types.ts` — `{ kind: "once", at }`)
+ * pointed at one conversation, so the existing scheduler, lease, run index and
+ * the Scheduled page all describe it. This module holds the parts that are the
+ * composer's own: the moment presets, the pill's label, and the task input that
+ * carries a prompt into a session at that moment.
+ */
+
+import { MAX_DURATION_MINUTES, MAX_NAME_LENGTH } from "./scheduled-tasks/types";
+import type { ScheduledTaskView } from "./scheduled-tasks/types";
+import type { TaskInput } from "./scheduled-tasks/client";
+import type { Base64ImageAttachment } from "./image-attachments";
+
+/** A moment this close to now is "immediately", not later: the pill refuses it. */
+export const SEND_LATER_MIN_FUTURE_MS = 15_000;
+
+/** The `+` › Send Later page's quick moments. "custom" is the reader's own picker. */
+export type SendLaterPresetId = "in15m" | "in1h" | "in3h" | "tonight" | "tomorrow" | "custom";
+
+export const SEND_LATER_PRESETS: readonly SendLaterPresetId[] = [
+  "in15m", "in1h", "in3h", "tonight", "tomorrow",
+];
+
+/** The moment one preset stands for, in the viewer's own clock. */
+export function sendLaterPresetTime(id: SendLaterPresetId, now: Date = new Date()): number | null {
+  const MINUTE = 60_000;
+  switch (id) {
+    case "in15m": return now.getTime() + 15 * MINUTE;
+    case "in1h": return now.getTime() + 60 * MINUTE;
+    case "in3h": return now.getTime() + 180 * MINUTE;
+    case "tonight": {
+      const at = new Date(now);
+      at.setHours(21, 0, 0, 0);
+      // Past 21:00 the "tonight" row means the coming evening, not one that has passed.
+      if (at.getTime() <= now.getTime()) at.setDate(at.getDate() + 1);
+      return at.getTime();
+    }
+    case "tomorrow": {
+      const at = new Date(now);
+      at.setHours(9, 0, 0, 0);
+      at.setDate(at.getDate() + 1);
+      return at.getTime();
+    }
+    case "custom":
+      return null;
+  }
+}
+
+/** The pill's label: `12/06/2026, 12:30 PM` in the viewer's locale. */
+export function formatSendLaterTime(atMs: number, locale?: string): string {
+  try {
+    return new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(new Date(atMs));
+  } catch {
+    return new Date(atMs).toLocaleString();
+  }
+}
+
+/** How far off the moment is, for the pill's tooltip: `in 25 min`, `in 3 h`. */
+export function formatSendLaterRelative(atMs: number, nowMs: number = Date.now()): string {
+  const minutes = Math.round((atMs - nowMs) / 60_000);
+  if (minutes < 1) return "in less than a minute";
+  if (minutes < 60) return `in ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `in ${hours} h`;
+  return `in ${Math.round(hours / 24)} d`;
+}
+
+/** A moment the app will accept: it has to lie ahead of now. */
+export function sendLaterTimeIsValid(atMs: number, nowMs: number = Date.now()): boolean {
+  return Number.isFinite(atMs) && atMs - nowMs >= SEND_LATER_MIN_FUTURE_MS;
+}
+
+/** `datetime-local` value for a moment, in the viewer's own time zone. */
+export function toSendLaterInputValue(atMs: number): string {
+  const date = new Date(atMs);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function fromSendLaterInputValue(value: string): number | null {
+  if (!value) return null;
+  const time = new Date(value).getTime();
+  return Number.isNaN(time) ? null : time;
+}
+
+/** The moment a fresh pill offers: the next quarter hour, so a send is never "now". */
+export function defaultSendLaterTime(nowMs: number = Date.now()): number {
+  const QUARTER = 15 * 60_000;
+  return Math.ceil((nowMs + SEND_LATER_MIN_FUTURE_MS) / QUARTER) * QUARTER;
+}
+
+export interface SendLaterRequest {
+  /** The composed prompt, exactly as a normal send would carry it. */
+  prompt: string;
+  images?: Base64ImageAttachment[];
+  cwd: string;
+  atMs: number;
+  /** The conversation this prompt belongs to. Absent means the run opens its own session. */
+  sessionId?: string | null;
+  /**
+   * The title of that conversation. The Scheduled page rows name a Send Later by the
+   * conversation it belongs to — the reader navigates from that row back to the chat, and
+   * the conversation's name is what they recognise there. A prompt's first line is the
+   * fallback only when the conversation has no title yet (a chat created for this send).
+   */
+  sessionTitle?: string | null;
+  model?: { provider: string; modelId: string } | null;
+  thinkingLevel?: TaskInput["thinkingLevel"];
+}
+
+/**
+ * The task name is what the Scheduled page shows for this send: the conversation the
+ * prompt belongs to, not the prompt's own first words. A scheduled `continue` names
+ * nothing; the conversation it is sent into names everything, and it is the row the reader
+ * follows back to that chat.
+ */
+export function sendLaterTaskName(prompt: string, atMs: number, locale?: string, sessionTitle?: string | null): string {
+  const label = (sessionTitle?.replace(/\s+/g, " ").trim() || prompt.replace(/\s+/g, " ").trim()).slice(0, 48);
+  const stamp = formatSendLaterTime(atMs, locale).replace(/[/,]/g, "-");
+  const name = label ? `Send later · ${stamp} · ${label}` : `Send later · ${stamp}`;
+  return name.slice(0, MAX_NAME_LENGTH);
+}
+
+/**
+ * The `Once` task that carries a composer prompt into a conversation at the chosen
+ * moment. `toolPreset` stays read-only on purpose: a scheduled run never needs the
+ * write acknowledgement for a prompt the reader is sending into a session that
+ * already has its own tools, and in a targeted run the session's tools are what run.
+ */
+export function buildSendLaterTaskInput(
+  request: SendLaterRequest,
+  locale?: string,
+): TaskInput {
+  const at = new Date(request.atMs).toISOString();
+  const images = request.images?.length
+    ? request.images.map((image) => ({ data: image.data, mimeType: image.mimeType }))
+    : null;
+  return {
+    name: sendLaterTaskName(request.prompt, request.atMs, locale, request.sessionTitle),
+    description: null,
+    prompt: request.prompt,
+    cwd: request.cwd,
+    schedule: { kind: "once", at },
+    model: request.model ?? null,
+    thinkingLevel: request.thinkingLevel ?? null,
+    toolPreset: "read-only",
+    // A Send Later run is a prompt of the reader's own conversation, not an
+    // unattended job: the scheduler's 30-minute default would cut a long turn.
+    maxDurationMin: MAX_DURATION_MINUTES,
+    enabled: true,
+    ...(request.sessionId ? { targetSessionId: request.sessionId } : {}),
+    images,
+  };
+}
+
+/** A task the composer put there, for the pill's "N pending" and the Scheduled page. */
+export function isSendLaterTask(task: { name?: string; schedule?: { kind?: string } }): boolean {
+  return task.schedule?.kind === "once" && (task.name ?? "").startsWith("Send later · ");
+}
+
+/** The moment a Send Later task is set to send, or null when it has none (`manual`). */
+export function sendLaterMomentMs(task: ScheduledTaskView): number | null {
+  if (task.schedule.kind !== "once") return null;
+  const at = Date.parse(task.schedule.at);
+  return Number.isFinite(at) ? at : null;
+}
+
+/**
+ * Whether a run of this task has put its prompt into this conversation.
+ *
+ * A run is the prompt arriving, and the session it names is where the words landed. The id has
+ * to be *this* conversation: a run that opened a session of its own (the fallback an older build
+ * still takes, and a conversation that had gone) delivered the prompt somewhere the reader did
+ * not choose, so their chat keeps showing what it never received. A skipped slot says the same —
+ * no session, no prompt.
+ */
+export function sendLaterPromptArrived(task: ScheduledTaskView, sessionId: string): boolean {
+  const run = task.lastRun;
+  return Boolean(run?.sessionId) && run.sessionId === sessionId;
+}
+/**
+ * The prompts this conversation is still waiting for, oldest moment first.
+ *
+ * A Send Later prompt lives in the Scheduled store, not in the session file: it is a real
+ * `Once` task, so the chat's waiting card is *derived* from that list and never a second
+ * copy of the prompt. Everything that ends the wait ends the card by the same route — the
+ * composer's × and the Scheduled page's Delete both remove the task, and a run that **lands in
+ * this conversation** means the prompt has arrived here, where it reads as an ordinary prompt.
+ * A task whose run came back from a different session is still a card: the words are the
+ * reader's and this chat has not seen them, and the card's × is how they take the prompt back.
+ * A paused one still is: it waits for the reader to switch it back on.
+ */
+export function pendingSendLaterTasks(
+  tasks: readonly ScheduledTaskView[],
+  sessionId: string | null | undefined,
+): ScheduledTaskView[] {
+  if (!sessionId) return [];
+  return tasks
+    .filter((task) =>
+      task.targetSessionId === sessionId
+      && !sendLaterPromptArrived(task, sessionId)
+      && isSendLaterTask(task))
+    .sort((a, b) => (sendLaterMomentMs(a) ?? 0) - (sendLaterMomentMs(b) ?? 0));
+}

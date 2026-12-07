@@ -26,4 +26,33 @@ export const liveRunnerDeps: RunnerDeps = {
     invalidateSessionListCache();
     return { session: session as unknown as RunnerSession, sessionId: realSessionId };
   },
+  /**
+   * Send Later: prompt a conversation the reader already has. The session is opened the way
+   * the web app opens one (id plus its file), and its own tools, name and history are left
+   * as they are — the run adds a prompt, nothing else. A conversation that has been deleted
+   * is an ordinary failed run, said in the run's own record.
+   */
+  async startTargetSession(task) {
+    if (!task.targetSessionId) throw new Error("A targeted run needs a target session id");
+    const [runtimeClient, sessionReader, fileAccess] = await Promise.all([
+      import("../runtime-client"),
+      import("../session-reader"),
+      import("../file-access"),
+    ]);
+    const { startRpcSession } = runtimeClient;
+    const { resolveSessionPath, invalidateSessionListCache } = sessionReader;
+    const { allowFileRoot } = fileAccess;
+    const sessionFile = await resolveSessionPath(task.targetSessionId);
+    if (!sessionFile) {
+      throw new Error(`The conversation this prompt was scheduled for no longer exists (${task.targetSessionId})`);
+    }
+    const { session, realSessionId } = await startRpcSession(task.targetSessionId, sessionFile, task.cwd, {
+      ...(task.model ? { initialModel: task.model } : {}),
+      ...(task.thinkingLevel ? { thinkingLevel: task.thinkingLevel as never } : {}),
+      allowInitialModelFallback: true,
+    });
+    allowFileRoot(task.cwd);
+    invalidateSessionListCache();
+    return { session: session as unknown as RunnerSession, sessionId: realSessionId };
+  },
 };
