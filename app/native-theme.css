@@ -14190,6 +14190,57 @@ html.native-desktop :is(
   color: var(--text);
 }
 
+/* ── A composer row that arrives, rather than landing ────────────────────
+ * The image previews and the armed Send Later moment are mounted above the card, in the band the
+ * composer floats over the transcript's tail. That band is what moves the conversation: the message
+ * list ends with a spacer of the composer's live height and the view is pinned to the tail (the
+ * ResizeObserver in components/ChatWindow.tsx), so a row that appears in ONE frame moves the chat
+ * body up by the row in one frame — pick a picture, arm a moment, and the text the reader is
+ * looking at snaps upward. The row is a grid track that opens from 0fr to 1fr, so the composer's
+ * height grows over the fold's own curve; the observer sees every frame of that growth, the spacer
+ * follows it frame by frame, and the transcript rises on the same curve.
+ *
+ * `grid-template-rows` is the animated property (not `height: auto`): the track interpolates
+ * natively with no `interpolate-size` opt-in and no measured pixel height in JavaScript, and an
+ * engine that cannot interpolate it keeps the old instant reveal — the opacity still fades. The
+ * item is `min-height: 0` + `overflow: hidden`, which is what lets a 0fr track clip it. */
+.composer-prepare-row {
+  --dur-prepare-row: 220ms;
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  /* `backwards`, not `both`: the row's resting state is the declared one (`1fr`, opacity 1), and
+   * nothing of the animation is left applied afterwards — no animation-derived style sitting on a
+   * box the composer keeps living in. There is no delay, so `backwards` shows nothing extra. */
+  animation: composer-prepare-row-open var(--dur-prepare-row) var(--ease-fold) backwards;
+}
+.composer-prepare-row > * {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+/* The row clips its content, so the previews' × — which overhangs its thumb by 4px, top and right —
+ * needs the room inside the strip's own box, not outside it. The gap to the card stays the strip's
+ * margin, so the row's resting height is what it was plus that top room. */
+.composer-prepare-row > .composer-attachments {
+  padding: 6px 6px 0;
+}
+@keyframes composer-prepare-row-open {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-prepare-row {
+    animation: none;
+  }
+}
+
 /* ── Send Later ─────────────────────────────────────────────────────────────────
  * The moment a composer prompt waits for. The pill rides above the card, on the queue
  * tray's band, and the card's edge goes dashed while the moment is armed: the prompt is

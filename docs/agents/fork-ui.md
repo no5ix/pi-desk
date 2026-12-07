@@ -480,6 +480,21 @@ click and typing and the live card's header still takes a press (the band is not
 disabled), and ends with a pass that hands the pointer back to the bands and expects the wheel
 to do nothing.
 
+A row that appears above the composer card **opens** — `.composer-prepare-row` in
+`components/ChatInput.tsx` (the image previews, the armed Send Later pill) and its keyframes in
+`app/native-theme.css`. The composer floats over the transcript and the list ends with a spacer of
+the composer's live height pinned to the tail (the ResizeObserver in `components/ChatWindow.tsx`),
+so a row mounted in one frame moves the chat body up by the row in one frame: picking a picture
+snapped the conversation upward. The row is a grid track that opens `0fr → 1fr` over
+`--dur-prepare-row` (220ms, `--ease-fold`), the observer sees every frame of the composer's growth
+and the spacer follows it, and the transcript rises on the same curve. `grid-template-rows` is the
+animated property — the track interpolates natively with no `interpolate-size` opt-in and no
+measured pixel height in JS, and an engine that cannot interpolate it keeps the old instant reveal.
+The item is `min-height: 0` + `overflow: hidden` (that is what lets a 0fr track clip it), so the
+previews' × — it overhangs its thumb by 4px — keeps its room inside the strip's own padding. The
+strip is mounted *with* its previews, so the entrance is the animation; a `prefers-reduced-motion:
+reduce` pass drops it.
+
 The row under the card (`.composer-context-row`) is the composer's second line on every
 tier: the project a new session picks, the branch of it, and the model a routed request
 went to. Its left padding is `--composer-ink-inset` (`app/native-theme.css`, declared on
