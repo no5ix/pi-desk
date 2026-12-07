@@ -281,23 +281,37 @@ export function claimRunNotice(runId: string, agentDir = getAgentDir()): boolean
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, `${runId}.notice`);
   try {
-    writeFileSync(path, `${new Date().toISOString()}\n`, { flag: "wx", mode: 0o600 });
+    writeFileSync(path, JSON.stringify({ pid: process.pid, claimedAt: Date.now() }), { flag: "wx", mode: 0o600 });
   } catch (error) {
     if ((error as { code?: string } | null)?.code !== "EEXIST") throw error;
-    // A claim left by a dead process must not suppress a notice forever. The caller only
-    // creates this marker before delivery; successful delivery is recorded on the run itself.
+    // A claim left by a crashed process is retryable. A live process keeps its claim regardless
+    // of elapsed time, so a slow notification request cannot race a second delivery.
     try {
-      if (Date.now() - statSync(path).mtimeMs > 90_000) {
-        rmSync(path, { force: true });
-        writeFileSync(path, `${new Date().toISOString()}\n`, { flag: "wx", mode: 0o600 });
-      } else return false;
-    } catch (retryError) {
+      const current = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
+      if (typeof current.pid === "number" && isPidAlive(current.pid)) return false;
+      if (typeof current.pid !== "number" && Date.now() - statSync(path).mtimeMs <= 90_000) return false;
+    } catch {
+      try { if (Date.now() - statSync(path).mtimeMs <= 90_000) return false; } catch { /* vanished */ }
+    }
+    try { rmSync(path, { force: true }); } catch { return false; }
+    try { writeFileSync(path, JSON.stringify({ pid: process.pid, claimedAt: Date.now() }), { flag: "wx", mode: 0o600 }); }
+    catch (retryError) {
       if ((retryError as { code?: string } | null)?.code === "EEXIST") return false;
       throw retryError;
     }
   }
   pruneMarkers(dir, MAX_NOTICE_MARKERS);
   return true;
+}
+
+/** Release this process's in-flight claim after delivery or a retryable failure. */
+export function releaseRunNotice(runId: string, agentDir = getAgentDir()): void {
+  if (!UUID_PATTERN.test(runId)) return;
+  const path = join(scheduledTasksDir(agentDir), "notices", `${runId}.notice`);
+  try {
+    const current = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
+    if (current.pid === process.pid) rmSync(path, { force: true });
+  } catch { /* already released or a legacy marker */ }
 }
 
 /** The notice markers are a bounded set, oldest first out. */

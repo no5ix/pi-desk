@@ -26,13 +26,15 @@ import {
 } from "../local-notification";
 import { notifyScheduledRun, type RunPushPayload, type PushDelivery } from "../web-push";
 import { describeRunNotification, type RunNotification } from "./notification-text";
-import { claimRunNotice, getRun, updateRun } from "./store";
+import { claimRunNotice, getRun, releaseRunNotice, updateRun } from "./store";
 import type { ScheduledTaskEvent } from "./types";
 
 /** How the finished run's sentence reached each channel. A channel that answered nothing is `null`. */
 export interface AnnounceOutcome {
   /** True when this call owns the notice: the run record was stamped here, and the event carries `announced`. */
   claimed: boolean;
+  /** True only when all enabled channels completed; false means the runtime should retry. */
+  complete?: boolean;
   push: PushDelivery | null;
   ntfy: NtfyPublishResult | null;
   local: boolean;
@@ -190,9 +192,12 @@ export async function deliverScheduledNotice(
       const stamp = (env.now ?? (() => new Date()))().toISOString();
       updateRun(taskId, runId, (run) => ({ ...run, notifiedAt: stamp }), env.agentDir);
     } catch (error) {
+      deliveryFailed = true;
       log(`[pi-web] the scheduled notice stamp could not be written: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  releaseRunNotice(runId, env.agentDir);
+  outcome.complete = !deliveryFailed;
   return outcome;
 }
 

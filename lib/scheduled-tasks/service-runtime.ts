@@ -84,7 +84,7 @@ function retryPendingNotices(agentDir: string | undefined, log: (line: string) =
         ...(run.errorParams ? { errorParams: run.errorParams } : {}),
       };
       void announceScheduledTaskEvent(event, { ...(agentDir ? { agentDir } : {}), log }).then((outcome) => {
-        if (outcome.claimed) publish(markAnnounced(event));
+        if (outcome.claimed && outcome.complete) publish(markAnnounced(event));
       }, (error: unknown) => log(`[pi-web] a pending scheduled notice could not be retried: ${error instanceof Error ? error.message : String(error)}`));
     }
   }
@@ -149,7 +149,7 @@ export function startRuntimeSchedulerService(options: RuntimeSchedulerServiceOpt
       ...(options.agentDir ? { agentDir: options.agentDir } : {}),
       log,
     }).then((outcome) => {
-      publish(outcome.claimed ? markAnnounced(event) : event);
+      publish(outcome.claimed && outcome.complete ? markAnnounced(event) : event);
     }, (error: unknown) => {
       log(`[pi-web] a scheduled run could not be announced: ${error instanceof Error ? error.message : String(error)}`);
       publish(event);
