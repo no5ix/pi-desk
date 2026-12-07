@@ -12398,6 +12398,10 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   margin: 0 auto;
   padding: 28px 24px 56px;
   box-sizing: border-box;
+  min-width: 0;
+  /* The page column is the container the header row answers: on a phone, and on a computer
+     window with the sidebar and the right panel open, it is this box that is narrow. */
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -13121,6 +13125,15 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   .scheduled-header .scheduled-actions { width: 100%; }
   .scheduled-actions .scheduled-button { flex: 1 1 auto; }
   .scheduled-header-actions .scheduled-icon-button { flex: 0 0 auto; }
+}
+
+/* Below the width where the title block and the header's action row still share a line,
+   the row owns a line of its own: "New scheduled task" keeps its content width at the
+   row's left (the phone must not stretch it), and the sweep plate sits at the row's right
+   edge — on a phone and on a narrow computer window alike. */
+@container (max-width: 720px) {
+  .scheduled-header-actions { width: 100%; justify-content: space-between; }
+  .scheduled-header-actions .scheduled-button { flex: 0 1 auto; }
 }
 
 /* ==========================================================================

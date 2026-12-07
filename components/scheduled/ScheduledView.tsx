@@ -32,7 +32,7 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ScheduledTaskView | null>(null);
-  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [confirmSweep, setConfirmSweep] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
 
   useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, []);
@@ -55,14 +55,22 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
   }
 
   /**
-   * Every task on the page, in one sweep. There is no bulk endpoint, so each task goes
-   * through its own DELETE in list order: one that refuses (it is mid-run) stops the sweep
-   * and its sentence is what the page shows, rather than a half-deleted list nobody named.
+   * The sweep's targets, and only these: a finished task is a one-shot whose prompt was
+   * delivered (its `enabled` is off with a run behind it), so it has nothing left to fire and
+   * is the clutter the reader wants gone. An active, paused, auto-paused, manual-only or
+   * running row is still a task, and the sweep never touches it.
    */
-  async function deleteAllTasks() {
-    const list = tasks;
-    setConfirmDeleteAll(false);
-    await act("delete-all", async () => {
+  const finishedTasks = tasks.filter((task) => taskStatus(task, runningTaskIds) === "done");
+
+  /**
+   * One sweep of the finished rows. There is no bulk endpoint, so each finished task goes
+   * through its own DELETE in list order: one that refuses stops the sweep and its sentence is
+   * what the page shows, rather than a half-cleaned list nobody named.
+   */
+  async function sweepFinishedTasks() {
+    const list = finishedTasks;
+    setConfirmSweep(false);
+    await act("sweep-finished", async () => {
       for (const task of list) await scheduledApi.remove(task.id);
     });
   }
@@ -171,9 +179,9 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
                 <h2 className="scheduled-title">{t("scheduled.title")}</h2>
                 <p className="scheduled-subtitle">{t("scheduled.subtitle")}</p>
               </div>
-              {/* One row: the page's own action and, at its right edge, the destructive one.
-                  The delete is an icon-only plate (no text, a fill deeper than the page) so it
-                  reads as the dangerous control without competing with the task rows below. */}
+              {/* One row: the page's own action keeps its content width, and the sweep sits at
+                  the row's right edge as an icon-only plate (no text, a fill deeper than the page).
+                  A broom, not a trash can: it clears the finished rows, not the list. */}
               <div className="scheduled-actions scheduled-header-actions">
                 <button type="button" className="scheduled-button scheduled-button--primary" onClick={() => setMode({ kind: "edit", id: null })}>
                   {t("scheduled.new")}
@@ -181,12 +189,12 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
                 <button
                   type="button"
                   className="scheduled-icon-button scheduled-icon-button--danger"
-                  disabled={busy !== null || tasks.length === 0}
-                  title={t("scheduled.deleteAll")}
-                  aria-label={t("scheduled.deleteAll")}
-                  onClick={() => setConfirmDeleteAll(true)}
+                  disabled={busy !== null || finishedTasks.length === 0}
+                  title={t("scheduled.sweepFinished")}
+                  aria-label={t("scheduled.sweepFinished")}
+                  onClick={() => setConfirmSweep(true)}
                 >
-                  <TrashIcon />
+                  <BroomIcon />
                 </button>
               </div>
             </header>
@@ -315,27 +323,28 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
         />
       )}
 
-      {confirmDeleteAll && (
+      {confirmSweep && (
         <ConfirmDialog
-          title={t("scheduled.deleteAllTitle")}
-          body={t("scheduled.deleteAllBody", { count: tasks.length })}
-          confirmLabel={t("scheduled.confirmDeleteAll")}
-          onCancel={() => setConfirmDeleteAll(false)}
-          onConfirm={() => void deleteAllTasks()}
+          title={t("scheduled.sweepFinishedTitle")}
+          body={t("scheduled.sweepFinishedBody", { count: finishedTasks.length })}
+          confirmLabel={t("scheduled.confirmSweepFinished")}
+          onCancel={() => setConfirmSweep(false)}
+          onConfirm={() => void sweepFinishedTasks()}
         />
       )}
     </section>
   );
 }
 
-/** The trash glyph the list header's delete-all plate carries. */
-function TrashIcon() {
+/** The broom the list header's sweep plate carries: it clears the finished rows. */
+function BroomIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 6h18" />
-      <path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6" />
-      <path d="M19 6l-1 13.2A2 2 0 0 1 16 21H8a2 2 0 0 1-2-1.8L5 6" />
-      <path d="M10 11v6M14 11v6" />
+      <path d="M20 3.5 11.5 12" />
+      <path d="M9 9.5 14.5 15" />
+      <path d="M9 9.5 14.5 15 9.5 20.5H3.5l2-6L9 9.5Z" />
+      <path d="M11 13 7 20.5" />
+      <path d="M12.8 14.8 9.6 20.5" />
     </svg>
   );
 }
