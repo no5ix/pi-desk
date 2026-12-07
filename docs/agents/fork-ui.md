@@ -240,7 +240,10 @@ time, clicked Send, and nothing happened". Pressing Send hands the words to
 `handleSendLater` (`hooks/useAgentSession.ts`), which creates the `Once` scheduled task pointed at this conversation
 ([scheduled-tasks](scheduled-tasks.md)) and starts no run. The transcript gets no bubble of its own: the
 conversation shows the prompt as the waiting card (`SendLaterPendingCard`, `pendingSendLaterTasks`), and the
-words enter the chat when the run delivers them. Every composer of the conversation offers it — the dock's
+words enter the chat when the run delivers them. The card is replaced by that ordinary prompt **in the frame the
+delivery arrives in** (`runDeliveries` → `sendLaterDeliveredTaskIds`), never a task-list round trip later: a waiting
+card that outlives its own prompt shows the reader their words twice, the dashed box under the bubble that already
+carries them. Every composer of the conversation offers it — the dock's
 and the "Edit from here" row's — in any session state, because the moment is what is scheduled, never the
 conversation's state. **The row's card is the exception, and the exception is that it is a rewrite:**
 scheduling from it moves the conversation's branch to the edited prompt at the moment of the schedule, exactly

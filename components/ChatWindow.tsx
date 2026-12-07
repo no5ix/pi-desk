@@ -20,7 +20,7 @@ import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView } from "./MessageView";
 import { SendLaterPendingCard } from "./ComposerSendLater";
 import { useScheduledTasks } from "@/hooks/useScheduledTasks";
-import { pendingSendLaterTasks } from "@/lib/send-later";
+import { pendingSendLaterTasks, sendLaterDeliveredTaskIds } from "@/lib/send-later";
 import { MessageBranchAction } from "./message-branch-action";
 import { useReportDesktopReady } from "./desktop";
 import { MarkdownBody } from "./MarkdownBody";
@@ -357,11 +357,13 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // composer's ×, the Scheduled page's Delete, and the run that finally delivers the prompt
   // all end this row by that one route, and a reload of the conversation still shows the wait.
   // The store rides the browser's one shared app-events stream (lib/app-events/bus.ts), so the
-  // open chat pays no connection for it.
-  const { tasks: scheduledTasks } = useScheduledTasks();
+  // open chat pays no connection for it. `runDeliveries` is read alongside the list so the card
+  // retires in the frame its prompt's bubble arrives, not when the list refetch lands: a waiting
+  // card that outlives the prompt it waited for shows the reader their words twice.
+  const { tasks: scheduledTasks, runDeliveries } = useScheduledTasks();
   const pendingSendLater = useMemo(
-    () => pendingSendLaterTasks(scheduledTasks, session?.id ?? null),
-    [scheduledTasks, session?.id],
+    () => pendingSendLaterTasks(scheduledTasks, session?.id ?? null, sendLaterDeliveredTaskIds(runDeliveries, session?.id)),
+    [scheduledTasks, session?.id, runDeliveries],
   );
 
   const messageRefs = useRef<Record<number, HTMLDivElement | null>>({});

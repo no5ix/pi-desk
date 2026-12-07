@@ -24,6 +24,13 @@ export interface ScheduledTasksState {
   schedulerOwnerReason: string | null;
   /** Task ids with a run in progress, from the event stream. */
   runningTaskIds: ReadonlySet<string>;
+  /**
+   * Task id → the session its run reached, as far as this window has heard (events plus the list).
+   * A Send Later prompt is *in* that conversation once its run got there, and the frames that say
+   * so arrive on the bus the page already holds — long before the task-list refetch lands. Read by
+   * `sendLaterDeliveredTaskIds` so the conversation's waiting card retires with the prompt's bubble.
+   */
+  runDeliveries: ReadonlyMap<string, string>;
 }
 
 const INITIAL: ScheduledTasksState = {
@@ -35,6 +42,7 @@ const INITIAL: ScheduledTasksState = {
   schedulerOwnerKind: null,
   schedulerOwnerReason: null,
   runningTaskIds: new Set(),
+  runDeliveries: new Map(),
 };
 
 /**
@@ -53,6 +61,35 @@ let loadId = 0;
 const eventHandlers = new Set<(event: ScheduledTaskEvent) => void>();
 /** Sessions known to be produced by a scheduled run, from events and from each task's latest run. */
 const scheduledSessionIds = new Set<string>();
+
+/**
+ * Task id → the session its run reached, kept across refetches so the arrival of a prompt never
+ * un-becomes known. Bounded: a task is recorded once per run, so this is the running set of the
+ * scheduler's history, not a per-run log, and the oldest entries leave first (an old arrival is
+ * already carried by the task's own `lastRun`).
+ */
+const runDeliveries = new Map<string, string>();
+const MAX_RUN_DELIVERIES = 200;
+
+/** Remember the session a run reached. True when that is news, so callers re-render only on news. */
+function recordDelivery(taskId: string, sessionId: string): boolean {
+  if (runDeliveries.get(taskId) === sessionId) return false;
+  runDeliveries.delete(taskId);
+  runDeliveries.set(taskId, sessionId);
+  while (runDeliveries.size > MAX_RUN_DELIVERIES) {
+    const oldest = runDeliveries.keys().next();
+    if (oldest.done) break;
+    runDeliveries.delete(oldest.value);
+  }
+  return true;
+}
+
+/** A run frame: the three that name the session the run reached, and so where its prompt landed. */
+type ScheduledRunFrame = Extract<ScheduledTaskEvent, { type: "run_started" | "run_attention" | "run_finished" }>;
+
+function isRunFrame(event: ScheduledTaskEvent): event is ScheduledRunFrame {
+  return event.type === "run_started" || event.type === "run_attention" || event.type === "run_finished";
+}
 
 /**
  * Whether the task behind a run prompts a conversation of the reader's own (Send Later).
@@ -81,6 +118,7 @@ export async function refreshScheduledTasks(): Promise<void> {
       // adds and takes away.
       const runSessionId = task.lastRun?.sessionId;
       if (!runSessionId) continue;
+      recordDelivery(task.id, runSessionId);
       if (task.targetSessionId) scheduledSessionIds.delete(runSessionId);
       else scheduledSessionIds.add(runSessionId);
     }
@@ -92,6 +130,7 @@ export async function refreshScheduledTasks(): Promise<void> {
       schedulerOwnerInfo: data.scheduler.ownerInfo,
       schedulerOwnerKind: data.scheduler.ownerKind ?? null,
       schedulerOwnerReason: data.scheduler.reason ?? null,
+      runDeliveries: new Map(runDeliveries),
     });
   } catch (error) {
     if (id !== loadId) return;
@@ -116,16 +155,30 @@ function handleEvent(event: ScheduledTaskEvent): void {
   for (const handler of eventHandlers) {
     try { handler(event); } catch { /* one consumer failing must not starve the others */ }
   }
+  // The run reached a session, so its prompt is in that conversation from now on: recorded here,
+  // on the frame the page is already being sent, because the list refetch underneath this is a
+  // debounce plus a round trip and the chat's waiting card must not outlive the prompt.
+  const deliveryRecorded = isRunFrame(event) && event.sessionId
+    ? recordDelivery(event.taskId, event.sessionId)
+    : false;
   if (event.type === "scheduler_owner") {
     setState({ schedulerOwner: event.owner });
     return;
   }
   if (event.type === "run_started") {
-    setState({ runningTaskIds: new Set([...state.runningTaskIds, event.taskId]) });
+    setState({
+      runningTaskIds: new Set([...state.runningTaskIds, event.taskId]),
+      ...(deliveryRecorded ? { runDeliveries: new Map(runDeliveries) } : {}),
+    });
   } else if (event.type === "run_finished") {
     const next = new Set(state.runningTaskIds);
     next.delete(event.taskId);
-    setState({ runningTaskIds: next });
+    setState({
+      runningTaskIds: next,
+      ...(deliveryRecorded ? { runDeliveries: new Map(runDeliveries) } : {}),
+    });
+  } else if (deliveryRecorded) {
+    setState({ runDeliveries: new Map(runDeliveries) });
   }
   scheduleRefetch();
 }

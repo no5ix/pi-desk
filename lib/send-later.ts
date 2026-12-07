@@ -190,6 +190,34 @@ export function sendLaterPromptArrived(task: ScheduledTaskView, sessionId: strin
   const runSessionId = task.lastRun?.sessionId;
   return Boolean(runSessionId) && runSessionId === sessionId;
 }
+
+/**
+ * The tasks this window saw deliver their prompt into one conversation.
+ *
+ * The run record is the authority on arrival, and it is right — but the chat reads it through a
+ * task-list refetch, while the delivered prompt itself arrives on the *conversation's* event
+ * stream. So the bubble lands first and the card catches up a few hundred milliseconds later
+ * (the store's debounce plus a list round trip): in that gap the reader saw their words twice,
+ * the prompt that had arrived and the dashed waiting card still sitting under it. The scheduler's
+ * `run_started` / `run_attention` / `run_finished` frames carry the session the run reached and
+ * cross the bus the page already holds, so the card retires on the same news that ends the wait.
+ *
+ * A task is recorded only with the session its run **reached**: a run that failed before opening
+ * the conversation records nothing, and one that opened a different conversation records that
+ * other id, so neither is treated as an arrival here and the card keeps the reader's words.
+ */
+export function sendLaterDeliveredTaskIds(
+  deliveries: ReadonlyMap<string, string>,
+  sessionId: string | null | undefined,
+): Set<string> {
+  const ids = new Set<string>();
+  if (!sessionId) return ids;
+  for (const [taskId, runSessionId] of deliveries) {
+    if (runSessionId === sessionId) ids.add(taskId);
+  }
+  return ids;
+}
+
 /**
  * The prompts this conversation is still waiting for, oldest moment first.
  *
@@ -201,16 +229,22 @@ export function sendLaterPromptArrived(task: ScheduledTaskView, sessionId: strin
  * A task whose run came back from a different session is still a card: the words are the
  * reader's and this chat has not seen them, and the card's × is how they take the prompt back.
  * A paused one still is: it waits for the reader to switch it back on.
+ *
+ * `deliveredTaskIds` is the same test read off the event stream instead of the task list
+ * (`sendLaterDeliveredTaskIds`): it retires the card the moment the run's session is known,
+ * in the frame the prompt's own bubble arrives, and the refetch confirms what it already said.
  */
 export function pendingSendLaterTasks(
   tasks: readonly ScheduledTaskView[],
   sessionId: string | null | undefined,
+  deliveredTaskIds?: ReadonlySet<string>,
 ): ScheduledTaskView[] {
   if (!sessionId) return [];
   return tasks
     .filter((task) =>
       task.targetSessionId === sessionId
       && !sendLaterPromptArrived(task, sessionId)
+      && !(deliveredTaskIds?.has(task.id) ?? false)
       && isSendLaterTask(task))
     .sort((a, b) => (sendLaterMomentMs(a) ?? 0) - (sendLaterMomentMs(b) ?? 0));
 }

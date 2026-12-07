@@ -162,7 +162,14 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   `sessionId` with the conversation's own id) and never a copy of the prompt, so one route ends it for every way the
   wait ends: the chat's × deletes the task, the Scheduled page's **Delete** deletes it too and the card goes with it,
   and when the moment arrives the targeted run delivers the prompt into this conversation, the task gains its run, and
-  the prompt reads there as a normal one. A run that came back from a session that is **not** this conversation, and a
+  the prompt reads there as a normal one. That replacement is **immediate, not a round trip later**: the list is
+  refetched on a debounce plus a `GET`, while the prompt itself lands on the *conversation's* event stream, and in
+  that gap the dashed card sat under the bubble of the prompt that had arrived — the reader's words shown twice. So
+  `hooks/useScheduledTasks.ts` also keeps `runDeliveries` (task id → the session its run reached) from the
+  `run_started` / `run_attention` / `run_finished` frames it already receives, and `sendLaterDeliveredTaskIds()`
+  retires the card in the same frame the bubble arrives in; the refetch only confirms what the frame said. A frame
+  names the session the run **reached**, so a run that never opened this conversation records nothing and the card
+  keeps the words. A run that came back from a session that is **not** this conversation, and a
   run that was `skipped` (the app asleep past the catch-up window), leave the card standing: in both cases the words
   never arrived here, and the × is how the reader takes them back. (The run's own record is where the reason is read
   on the Scheduled page.) The card is read
