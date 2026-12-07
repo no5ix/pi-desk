@@ -88,9 +88,10 @@ export function useSendLaterClock(active: boolean): number {
  * The `+` › Send Later page: the quick moments as rows, plus a `datetime-local` field
  * for a moment of the reader's own. A row arms the moment and closes the page; the field
  * arms it as it is typed. Nothing repeats the chosen time back in words — the pill above
- * the composer card is where the armed moment is read — and a moment in the past marks
- * its own field: the send is what refuses it. The page never clears a moment: the pill's
- * × above the composer card is the one way out of the wait, so no row repeats it here.
+ * the composer card is where the armed moment is read — and a moment in the past marks its
+ * own field and says why, in words riding the field's own `PICK A TIME` line behind a
+ * warning glyph. The page never clears a moment: the pill's × above the composer card is
+ * the one way out of the wait, so no row repeats it here.
  */
 export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterControls & { onClose: () => void }) {
   const { t } = useI18n();
@@ -102,7 +103,11 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
     if (at !== null) setField(toSendLaterInputValue(at));
   }, [at]);
 
-  const valid = sendLaterTimeIsValid(draft);
+  // The page is open while the reader looks at it, so it keeps its own clock: a moment armed
+  // at 13:35 read at 14:00 is past, and the field and its note must answer that, not the
+  // minute the page was built in.
+  const now = useSendLaterClock(true);
+  const valid = sendLaterTimeIsValid(draft, now);
 
   const pickPreset = (preset: SendLaterPresetId) => {
     const time = sendLaterPresetTime(preset);
@@ -140,9 +145,27 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
         </button>
       ))}
       <div className="composer-send-later-field">
-        <label className="composer-send-later-field-label" htmlFor="composer-send-later-time">
-          {t("chat.sendLaterCustom")}
-        </label>
+        <div className="composer-send-later-field-head">
+          <label className="composer-send-later-field-label" htmlFor="composer-send-later-time">
+            {t("chat.sendLaterCustom")}
+          </label>
+          {/* On the label's own line, after the words it names, with the glyph that says "look at
+           * this": the field alone in warning ink left the reader with a coloured box and no
+           * sentence saying what is wrong with it. */}
+          {!valid && (
+            <span
+              id="composer-send-later-past"
+              className="composer-send-later-past composer-send-later-field-past"
+              role="status"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M10.3 4.1 1.9 18.1a2 2 0 0 0 1.7 3h16.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z" />
+                <path d="M12 9.5v4" /><path d="M12 17h.01" />
+              </svg>
+              <span>{t("chat.sendLaterPast")}</span>
+            </span>
+          )}
+        </div>
         <input
           id="composer-send-later-time"
           className="composer-send-later-input"
@@ -151,6 +174,7 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
           onChange={(event) => applyField(event.target.value)}
           data-invalid={valid ? undefined : "true"}
           aria-invalid={valid ? undefined : true}
+          aria-describedby={valid ? undefined : "composer-send-later-past"}
         />
       </div>
     </>
@@ -213,9 +237,9 @@ export function SendLaterPill({
         <span className="composer-send-later-pill-time">{label}</span>
       </button>
       <SendLaterClearButton onClick={() => onChange(null)} label={t("chat.sendLaterClear")} />
-      {/* Said where the reader is looking, before the press, and again by the disabled Send:
-       * a moment that has passed sends nothing, and silence is the report this replaces. */}
-      {past && <span className="composer-send-later-past" role="status">{refusal}</span>}
+      {/* The pill only marks the moment it wears (warning ink, and the refusal in its tooltip):
+       * the words that explain live on the `+` page under its time field, where the moment is
+       * chosen. The disabled Send repeats the reason, so the refusal is never silent. */}
     </div>
   );
 }

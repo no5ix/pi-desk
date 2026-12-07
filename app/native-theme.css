@@ -13774,10 +13774,10 @@ html.native-desktop :is(
   background: var(--bg-hover);
   color: var(--text);
 }
-/* The armed moment went past while the prompt was being written. The pill says so in the ink
- * the `+` page's own field uses, its words ride the pill's row (wrapping to a line of their own
- * where the width runs out), and the Send wears the reason: a moment in the past sends nothing,
- * and the reader used to meet silence where the refusal should be. */
+/* The armed moment went past while the prompt was being written. The pill takes the ink the
+ * `+` page's own field uses and the Send wears the reason; the words that name the refusal ride
+ * the `+` page beside its time label. A moment in the past sends nothing, and the reader used to
+ * meet silence where the refusal should be. */
 .composer-send-later-pill[data-past="true"] {
   color: var(--warning);
   border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
@@ -13785,15 +13785,24 @@ html.native-desktop :is(
 .composer-send-later-pill[data-past="true"]:hover {
   color: var(--warning);
 }
-.composer-send-later-row[data-past="true"] {
-  flex-wrap: wrap;
-}
 .composer-send-later-past {
   min-width: 0;
   color: var(--warning);
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   overflow-wrap: anywhere;
+}
+/* The refusal on the page's own `PICK A TIME` line: the warning glyph and the words sit to the
+ * right of the label that names the field, in the same warning ink the pill wears, so the field and
+ * the reason it cannot be sent are read in one look. */
+.composer-send-later-field-past {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+.composer-send-later-field-past svg {
+  flex: 0 0 auto;
 }
 .composer-send-later-pill-time {
   min-width: 0;

@@ -231,8 +231,9 @@ pressing it opens the page again), and the pill, its clear × (`.composer-send-l
 (`[data-send-later]`) all wear the same dashed edge (`--send-later-edge`): the prompt is written, the
 send is what waits. An armed moment is read for as long as the draft lives, so it goes stale
 while the reader writes: the composer asks `useSendLaterClock` (the pill's own ticking clock,
-mounted only while armed) and a moment no longer in the future marks the pill (`[data-past]`,
-`.composer-send-later-past` words beside it) and **disables Send with the reason**
+mounted only while armed) and a moment no longer in the future marks the pill (`[data-past]`),
+says the reason on the `+` page beside its `PICK A TIME` label (`.composer-send-later-past` words led by a
+warning glyph) and **disables Send with the reason**
 (`chat.sendLaterPast`). The refusal is never silent and never clears the moment: before, the
 press dropped the pill, kept the words in the box and scheduled nothing — the report "I set the
 time, clicked Send, and nothing happened". Pressing Send hands the words to
