@@ -117,7 +117,7 @@ export function startRuntimeSchedulerService(options: RuntimeSchedulerServiceOpt
     }
   };
 
-  subscribeScheduledTaskEvents((event) => {
+  const unsubscribeEvents = subscribeScheduledTaskEvents((event) => {
     if (!announceWanted || !hasRun(event)) {
       publish(event);
       return;
@@ -162,6 +162,7 @@ export function startRuntimeSchedulerService(options: RuntimeSchedulerServiceOpt
       return scheduler.tick();
     },
     async stop(): Promise<void> {
+      unsubscribeEvents();
       await scheduler.stop();
       if (holder()[SERVICE_KEY] === service) delete holder()[SERVICE_KEY];
     },

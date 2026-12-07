@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "../atomic-file";
@@ -19,6 +19,63 @@ import {
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const STORE_LOCK_WAIT_MS = 10_000;
+const STORE_LOCK_POLL_MS = 10;
+
+/** Serialize read-modify-write operations across the runtime and Next.js processes. */
+function withStoreLock<T>(agentDir: string, action: () => T): T {
+  const dir = scheduledTasksDir(agentDir);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, "store.lock");
+  const token = `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  const deadline = Date.now() + STORE_LOCK_WAIT_MS;
+  let fd: number | undefined;
+  while (fd === undefined) {
+    try { fd = openSync(path, "wx", 0o600); writeSync(fd, JSON.stringify({ pid: process.pid, token })); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      let stale = false;
+      try { const lock = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown }; stale = typeof lock.pid !== "number" ? Date.now() - statSync(path).mtimeMs > 30_000 : !isPidAlive(lock.pid); }
+      catch { try { stale = Date.now() - statSync(path).mtimeMs > 30_000; } catch { stale = true; } }
+      if (stale) { try { unlinkSync(path); } catch { /* another waiter removed it */ } continue; }
+      if (Date.now() >= deadline) throw new Error("Timed out waiting for the scheduled-task store lock");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, STORE_LOCK_POLL_MS);
+    }
+  }
+  try { return action(); }
+  finally {
+    try { closeSync(fd); } catch { /* already closed */ }
+    try { const lock = JSON.parse(readFileSync(path, "utf8")) as { token?: unknown }; if (lock.token === token) unlinkSync(path); }
+    catch { /* already recovered */ }
+  }
+}
+
+/** Exclusive task-level claim shared by manual and scheduled runs. */
+export function claimTaskRun(taskId: string, runId: string, agentDir = getAgentDir()): boolean {
+  if (!UUID_PATTERN.test(taskId) || !UUID_PATTERN.test(runId)) return false;
+  return withStoreLock(agentDir, () => {
+    const dir = join(scheduledTasksDir(agentDir), "active"); mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const path = join(dir, `${taskId}.lock`);
+    try { writeFileSync(path, JSON.stringify({ pid: process.pid, runId }), { flag: "wx", mode: 0o600 }); return true; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      try { const current = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown }; if (typeof current.pid === "number" && isPidAlive(current.pid)) return false; }
+      catch { /* malformed claim can be recovered while holding the store lock */ }
+      try { unlinkSync(path); } catch { return false; }
+      try { writeFileSync(path, JSON.stringify({ pid: process.pid, runId }), { flag: "wx", mode: 0o600 }); return true; } catch { return false; }
+    }
+  });
+}
+
+export function releaseTaskRun(taskId: string, runId: string, agentDir = getAgentDir()): void {
+  if (!UUID_PATTERN.test(taskId) || !UUID_PATTERN.test(runId)) return;
+  withStoreLock(agentDir, () => {
+    const path = join(scheduledTasksDir(agentDir), "active", `${taskId}.lock`);
+    try { const current = JSON.parse(readFileSync(path, "utf8")) as { runId?: unknown }; if (current.runId === runId) unlinkSync(path); }
+    catch { /* already released or recovered */ }
+  });
+}
 
 export function scheduledTasksFile(agentDir = getAgentDir()): string {
   return join(agentDir, "scheduled-tasks.json");
@@ -113,11 +170,13 @@ export function mutateTasks<T>(
   change: (tasks: ScheduledTask[]) => { tasks: ScheduledTask[]; result: T },
   agentDir = getAgentDir(),
 ): T {
-  const path = scheduledTasksFile(agentDir);
-  const stored = readStored(path);
-  const { tasks, result } = change(stored.tasks);
-  writeStored(path, { ...stored, tasks });
-  return result;
+  return withStoreLock(agentDir, () => {
+    const path = scheduledTasksFile(agentDir);
+    const stored = readStored(path);
+    const { tasks, result } = change(stored.tasks);
+    writeStored(path, { ...stored, tasks });
+    return result;
+  });
 }
 
 export function updateTask(
@@ -348,7 +407,7 @@ function releaseDeadSlotMarker(path: string): boolean {
 }
 
 export function appendRun(run: ScheduledRun, agentDir = getAgentDir()): void {
-  writeRuns(agentDir, run.taskId, [...readRuns(agentDir, run.taskId), run]);
+  withStoreLock(agentDir, () => writeRuns(agentDir, run.taskId, [...readRuns(agentDir, run.taskId), run]));
 }
 
 export function updateRun(
@@ -357,12 +416,14 @@ export function updateRun(
   change: (run: ScheduledRun) => ScheduledRun,
   agentDir = getAgentDir(),
 ): ScheduledRun | undefined {
-  const runs = readRuns(agentDir, taskId);
-  const index = runs.findIndex((run) => run.runId === runId);
-  if (index === -1) return undefined;
-  runs[index] = change(runs[index]);
-  writeRuns(agentDir, taskId, runs);
-  return runs[index];
+  return withStoreLock(agentDir, () => {
+    const runs = readRuns(agentDir, taskId);
+    const index = runs.findIndex((run) => run.runId === runId);
+    if (index === -1) return undefined;
+    runs[index] = change(runs[index]);
+    writeRuns(agentDir, taskId, runs);
+    return runs[index];
+  });
 }
 
 /** Every run of every task, for building the session-to-run index. */

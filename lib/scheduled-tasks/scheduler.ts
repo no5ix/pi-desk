@@ -8,6 +8,8 @@ import { executeRun, type RunnerDeps, type RunOutcome } from "./runner";
 import {
   appendRun,
   claimScheduledSlot,
+  claimTaskRun,
+  releaseTaskRun,
   getTask,
   listRuns,
   listTasks,
@@ -183,13 +185,21 @@ export class Scheduler {
     const claimed = this.claimSlot(task, since, decision.scheduledFor);
     if (!claimed) return;
 
-    const started = this.begin(claimed, {
-      trigger: decision.trigger,
-      scheduledFor: decision.scheduledFor.toISOString(),
-      skippedSlots: decision.skippedSlots,
-    });
-    // The run outlives this tick; its outcome is recorded by begin().
-    started.done.catch(() => undefined);
+    try {
+      const started = this.begin(claimed, {
+        trigger: decision.trigger,
+        scheduledFor: decision.scheduledFor.toISOString(),
+        skippedSlots: decision.skippedSlots,
+      });
+      // The run outlives this tick; its outcome is recorded by begin().
+      started.done.catch(() => undefined);
+    } catch (error) {
+      if (isRunRejectedError(error) && error.code === "already_running") {
+        this.recordSkipped(claimed, decision.scheduledFor, "overlap", decision.skippedSlots);
+        return;
+      }
+      throw error;
+    }
   }
 
   /**
@@ -268,6 +278,9 @@ export class Scheduler {
 
   /** Start a run now, whatever the schedule says. */
   async runNow(taskId: string): Promise<StartedRun> {
+    // Manual runs must be executed by the lease holder too; a capable runtime is not necessarily owner.
+    await this.tick();
+    if (!this.owner) throw new SchedulerTakeoverError(this.ownerInfo());
     const task = getTask(taskId, this.agentDir);
     if (!task) throw new RunRejectedError("not_found", "Task not found");
     if (this.hasLiveRun(taskId)) throw new RunRejectedError("already_running", "This task is already running");
@@ -296,7 +309,7 @@ export class Scheduler {
   private deliveredTargetRun(task: ScheduledTask): boolean {
     const target = typeof task.targetSessionId === "string" ? task.targetSessionId : "";
     if (!target) return false;
-    return listRuns(task.id, this.agentDir).some((run) => run.sessionId === target);
+    return listRuns(task.id, this.agentDir).some((run) => run.sessionId === target && run.promptAccepted !== false);
   }
 
   private begin(
@@ -305,6 +318,9 @@ export class Scheduler {
   ): { done: Promise<ScheduledRun>; sessionKnown: Promise<ScheduledRun> } {
     const runId = randomUUID();
     const startedAt = this.clock().toISOString();
+    if (!claimTaskRun(task.id, runId, this.agentDir)) {
+      throw new RunRejectedError("already_running", "This task is already running in another process");
+    }
     const record: ScheduledRun = {
       runId,
       taskId: task.id,
@@ -332,7 +348,7 @@ export class Scheduler {
         };
       } else {
         outcome = await executeRun(task, { runId, trigger: info.trigger, scheduledFor: info.scheduledFor }, this.options.runnerDeps, (sessionId) => {
-          const withSession = updateRun(task.id, runId, (run) => ({ ...run, sessionId }), this.agentDir) ?? { ...record, sessionId };
+          const withSession = updateRun(task.id, runId, (run) => ({ ...run, sessionId, promptAccepted: true }), this.agentDir) ?? { ...record, sessionId, promptAccepted: true };
           emitScheduledTaskEvent({ type: "run_started", taskId: task.id, taskName: task.name, runId, sessionId, trigger: info.trigger });
           announce(withSession);
         }, () => {
@@ -345,7 +361,7 @@ export class Scheduler {
         ...run,
         status: outcome.status,
         endedAt: this.clock().toISOString(),
-        ...(outcome.sessionId ? { sessionId: outcome.sessionId } : {}),
+        ...(outcome.sessionId ? { sessionId: outcome.sessionId, promptAccepted: run.promptAccepted ?? false } : {}),
         ...(outcome.error ? { error: outcome.error } : {}),
         ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
         ...(outcome.errorParams ? { errorParams: outcome.errorParams } : {}),
@@ -367,7 +383,10 @@ export class Scheduler {
       });
       emitScheduledTaskEvent({ type: "task_changed", taskId: task.id });
       return finished;
-    })().finally(() => { this.active.delete(runId); });
+    })().finally(() => {
+      this.active.delete(runId);
+      releaseTaskRun(task.id, runId, this.agentDir);
+    });
 
     this.active.set(runId, done);
     return { done, sessionKnown };
