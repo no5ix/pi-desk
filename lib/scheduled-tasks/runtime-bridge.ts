@@ -214,10 +214,16 @@ export function releaseScheduledTaskBridge(): void {
 /** The page's answer to "who is firing my tasks, and is it running?". */
 export function schedulerOwnerSnapshot(): SchedulerBridgeSnapshot {
   const current = state();
-  const ownerKind: "runtime" | "web" = current.runtimeSupportsScheduler === true ? "runtime" : "web";
-  const owner = ownerKind === "runtime"
-    ? Boolean(current.runtimeStatus?.owner)
-    : webSchedulerIsOwner();
+  const runtimeOwns = Boolean(current.runtimeStatus?.owner);
+  const webOwns = webSchedulerIsOwner();
+  // Capability is not ownership. When the runtime supports scheduling but the lease is held by
+  // this web process, route manual execution to the actual lease holder rather than the runtime.
+  const ownerKind: "runtime" | "web" = runtimeOwns
+    ? "runtime"
+    : webOwns
+      ? "web"
+      : current.runtimeSupportsScheduler === true ? "runtime" : "web";
+  const owner = runtimeOwns || webOwns;
   return {
     ownerKind,
     owner,
