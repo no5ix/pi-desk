@@ -1087,16 +1087,25 @@
   }
 }
 
-/* Upstream .file-panel-expand-button — borderless icon button, square on the strip's
-   control token (28px outside the strip, 26px inside it) and the strip's own corner. */
+/* Upstream .file-panel-expand-button — borderless icon button, square on the window's
+   chrome token (`--chrome-control-size` — the same square as the sidebar's settings and
+   collapse buttons) and the strip's own corner. */
 .file-panel-expand-button {
-  width: var(--control-h-md);
-  height: var(--control-h-md);
+  /* The chrome square, not the strip's 26px tab chip: this button is read against the
+     sidebar's settings and collapse buttons across the window, and a 2px smaller plate
+     (and a 16px glyph in a 14px-glyph row) made that row look broken. */
+  width: var(--chrome-control-size);
+  height: var(--chrome-control-size);
   background: transparent;
   border-left: none;
   border-radius: var(--strip-control-radius, var(--radius-md));
   color: var(--text-muted);
   transition: color var(--dur-fast) var(--ease-native), background var(--dur-fast) var(--ease-native);
+}
+.file-panel-expand-button > svg {
+  width: var(--chrome-glyph-size);
+  height: var(--chrome-glyph-size);
+  flex: 0 0 auto;
 }
 .file-panel-expand-button:hover {
   background: var(--bg-hover);
@@ -1857,6 +1866,17 @@
   --control-h-lg: 32px;
   --control-height-sm: var(--control-h-md);
   --control-height: var(--control-h-lg);
+  /* The window's chrome toggles — the sidebar's settings and collapse buttons, the
+     topbar's sidebar reopen, and the right panel's expand control — are one square
+     with one glyph: they sit on the same centre line at the head of the three columns
+     and the eye reads them straight across the window, so a size difference between
+     them is visible as a broken row. Declared here, not derived from `--control-h-md`,
+     because the panel's tab strip redeclares that token (26px) for its own tabs, which
+     used to shrink the panel's expand chip beside the sidebar's 28px one; the glyphs
+     drifted the same way (14px in the sidebar against 16px in the panel). Literal so a
+     scoped token can never move one of them on its own. */
+  --chrome-control-size: 28px;
+  --chrome-glyph-size: 16px;
   /* Motion: fast = hover and press feedback, base = panels, reveals and fades. */
   --dur-fast: 120ms;
   --dur-base: 180ms;
@@ -3033,8 +3053,8 @@ pre, code {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: var(--control-h-md);
+  width: var(--chrome-control-size);
+  height: var(--chrome-control-size);
   padding: 0;
   flex-shrink: 0;
   border: 0;
@@ -3043,6 +3063,15 @@ pre, code {
   color: var(--text-muted);
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-native), background var(--dur-fast) var(--ease-native);
+}
+
+/* The drawing inside the plate is part of the size the eye compares: at 14px these
+   two read as smaller buttons than the panel's expand control, which prints its
+   glyph at 16px in a plate of its own. One token, both places. */
+.sidebar-chrome-button > svg {
+  width: var(--chrome-glyph-size);
+  height: var(--chrome-glyph-size);
+  flex: 0 0 auto;
 }
 
 .sidebar-chrome-button:hover {
@@ -3787,10 +3816,27 @@ button.sidebar-project-tree-chip:focus-visible {
   .app-sidebar .sidebar-project-tree-show-more { min-height: 44px; }
   .app-sidebar .sidebar-project-tree-action,
   .app-sidebar .sidebar-project-tree-add,
-  .app-sidebar .sidebar-project-tree-menu,
-  .app-sidebar .sidebar-chrome-button {
+  .app-sidebar .sidebar-project-tree-menu {
     width: 44px;
     height: 44px;
+  }
+  /* The chrome toggles are the exception inside the sidebar: they are the window's
+     chrome, not the tree's rows, so on a finger they keep the 28px square the topbar's
+     reopen button and the right panel's expand control keep — a 44px plate made the
+     sidebar's settings and collapse buttons the only chrome buttons of that size in the
+     window. The fingertip is bought with the app's `::before` box (the topbar's chrome
+     buttons use the same idiom), **vertical only**: these two sit side by side, and a
+     box that reached sideways would take the taps of its neighbour. */
+  .app-sidebar .sidebar-chrome-button {
+    position: relative;
+    width: var(--chrome-control-size);
+    height: var(--chrome-control-size);
+    --chrome-hit-inset: -8px 0;
+  }
+  .app-sidebar .sidebar-chrome-button::before {
+    content: "";
+    position: absolute;
+    inset: var(--chrome-hit-inset);
   }
   /* Room for the two 44px project actions that stay visible without hover. The
      row carries the plate (100px = the 92px the button used plus its own 8px). */
@@ -18597,7 +18643,9 @@ button.custom-message-header {
      row, so on a touch device the band keeps the height its controls need. */
   .right-panel-tab-strip {
     /* The strip's control token goes back to the 28px chip: the tabs are its
-       descendants, and a phone's row is the tall band again. */
+       descendants, and a phone's row is the tall band again. The row's expand control
+       never reads this token: it is pinned to `--chrome-control-size`, 28px on both
+       tiers, because it is compared with the sidebar's chrome buttons, not with these. */
     --control-h-md: 28px;
     height: 48px;
     min-height: 48px;
@@ -18610,6 +18658,23 @@ button.custom-message-header {
     width: 36px;
     height: 36px;
     flex-basis: 36px;
+  }
+
+  /* The strip's expand control is the chrome square, not the row's 36px workbench
+     chip: it is compared with the sidebar's settings and collapse buttons (which take
+     the same 28px plus a fingertip box), not with the panel's own buttons. 28 + 2×10px
+     is the 48px band the thumb tier gives the strip. */
+  .right-panel-tab-strip .file-panel-expand-button {
+    position: relative;
+    width: var(--chrome-control-size);
+    height: var(--chrome-control-size);
+    flex-basis: var(--chrome-control-size);
+    --chrome-hit-inset: -10px 0;
+  }
+  .right-panel-tab-strip .file-panel-expand-button::before {
+    content: "";
+    position: absolute;
+    inset: var(--chrome-hit-inset);
   }
 
   /* The `+` sits in an anchor sized to the button; a 36px box in a 28px anchor
