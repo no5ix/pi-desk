@@ -12,10 +12,9 @@ import {
 /**
  * Persistence for scheduled tasks and their runs.
  *
- * Everything here is synchronous on purpose: a read-modify-write with no await
- * in the middle cannot interleave with another one in the same process. Two
- * processes (a dev server and the desktop app) can still race, which the
- * scheduler's lease and its claim-before-run step cover.
+ * Mutations are synchronous and guarded by a cross-process file lock: the runtime and
+ * Next.js may update the same task/run records at the same time. Atomic rename protects
+ * readers from partial JSON; the lock protects the whole read-modify-write transaction.
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

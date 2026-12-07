@@ -331,7 +331,8 @@ export class Scheduler {
       ...(info.skippedSlots ? { skippedSlots: info.skippedSlots } : {}),
       pid: this.pid,
     };
-    appendRun(record, this.agentDir);
+    try { appendRun(record, this.agentDir); }
+    catch (error) { releaseTaskRun(task.id, runId, this.agentDir); throw error; }
 
     let announce!: (run: ScheduledRun) => void;
     const sessionKnown = new Promise<ScheduledRun>((resolve) => { announce = resolve; });
@@ -385,7 +386,8 @@ export class Scheduler {
       return finished;
     })().finally(() => {
       this.active.delete(runId);
-      releaseTaskRun(task.id, runId, this.agentDir);
+      try { releaseTaskRun(task.id, runId, this.agentDir); }
+      catch (error) { console.error("[pi-web] could not release scheduled task run claim:", error); }
     });
 
     this.active.set(runId, done);

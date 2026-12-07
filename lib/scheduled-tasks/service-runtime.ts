@@ -72,21 +72,25 @@ function hasRun(event: ScheduledTaskEvent): boolean {
 
 /** Retry finished runs whose notification did not complete before a crash or channel failure. */
 function retryPendingNotices(agentDir: string | undefined, log: (line: string) => void, publish: (event: ScheduledTaskEvent) => void): void {
-  for (const task of listTasks(agentDir)) {
-    for (const run of listRuns(task.id, agentDir)) {
-      if (run.status === "running" || run.status === "skipped" || run.notifiedAt) continue;
-      const event: ScheduledTaskEvent = {
-        type: "run_finished", taskId: task.id, taskName: task.name, runId: run.runId,
-        trigger: run.trigger, status: run.status,
-        ...(run.sessionId ? { sessionId: run.sessionId } : {}),
-        ...(run.error ? { error: run.error } : {}),
-        ...(run.errorCode ? { errorCode: run.errorCode } : {}),
-        ...(run.errorParams ? { errorParams: run.errorParams } : {}),
-      };
-      void announceScheduledTaskEvent(event, { ...(agentDir ? { agentDir } : {}), log }).then((outcome) => {
-        if (outcome.claimed && outcome.complete) publish(markAnnounced(event));
-      }, (error: unknown) => log(`[pi-web] a pending scheduled notice could not be retried: ${error instanceof Error ? error.message : String(error)}`));
+  try {
+    for (const task of listTasks(agentDir)) {
+      for (const run of listRuns(task.id, agentDir)) {
+        if (run.status === "running" || run.status === "skipped" || run.notifiedAt) continue;
+        const event: ScheduledTaskEvent = {
+          type: "run_finished", taskId: task.id, taskName: task.name, runId: run.runId,
+          trigger: run.trigger, status: run.status,
+          ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+          ...(run.error ? { error: run.error } : {}),
+          ...(run.errorCode ? { errorCode: run.errorCode } : {}),
+          ...(run.errorParams ? { errorParams: run.errorParams } : {}),
+        };
+        void announceScheduledTaskEvent(event, { ...(agentDir ? { agentDir } : {}), log }).then((outcome) => {
+          if (outcome.claimed && outcome.complete) publish(markAnnounced(event));
+        }, (error: unknown) => log(`[pi-web] a pending scheduled notice could not be retried: ${error instanceof Error ? error.message : String(error)}`));
+      }
     }
+  } catch (error) {
+    log(`[pi-web] pending scheduled notices could not be scanned: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
