@@ -274,9 +274,9 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
                   </button>
                 )}
                 {/* Every task's detail opens its editor, a Send Later row included. The form keeps
-                    that row's identity — the conversation it prompts, its folder, its read-only
-                    preset, its one-shot schedule and the name the conversation's waiting card
-                    reads — and gives the reader the words, the model, the limit and the moment. */}
+                    that row's identity — the conversation it prompts, its folder, its one-shot
+                    schedule and the name the conversation's waiting card reads — and gives the
+                    reader the words, the model, the tools, the limit and the moment. */}
                 <button type="button" className="scheduled-button" onClick={() => setMode({ kind: "edit", id: selected.id })}>{t("scheduled.edit")}</button>
                 <button type="button" className="scheduled-button scheduled-button--danger" onClick={() => setConfirmDelete(selected)}>{t("scheduled.delete")}</button>
               </div>

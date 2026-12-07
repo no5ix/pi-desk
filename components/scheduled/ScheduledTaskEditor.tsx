@@ -180,13 +180,15 @@ function buildInput(
     maxDurationMin: form.maxDurationMin,
   };
   // A Send Later task belongs to a conversation, and four of its fields are the composer's, not
-  // this form's: the folder that conversation opens in, the read-only preset of a run that prompts
-  // a session which already has its own tools, the one-shot moment (a repeating schedule would
-  // drop the same prompt into the conversation forever), and the name — which is both the row's
+  // this form's: the folder that conversation opens in, the one-shot moment (a repeating schedule
+  // would drop the same prompt into the conversation forever), the name — which is both the row's
   // label and the marker `isSendLaterTask` reads, so the conversation's waiting card finds this
-  // row by it. The moment is the reader's to move, so the name is **rebuilt** from the label the
-  // row already carries plus the new moment, never typed here. The conversation itself
-  // (`targetSessionId`/`targetLeafId`) is never in this patch, so the store keeps it untouched.
+  // row by it — and the conversation itself. The moment is the reader's to move, so the name is
+  // **rebuilt** from the label the row already carries plus the new moment, never typed here.
+  // `targetSessionId`/`targetLeafId` are never in this patch, so the store keeps them untouched.
+  // The tools are the reader's to choose (every Send Later starts at `full` now, and a row built
+  // by an older build has to be switchable), so the write guard below applies to them here exactly
+  // as it does to the page's own rows.
   const sendLater = Boolean(original && isSendLaterTask(original));
   if (original && sendLater) {
     const once = schedule.kind === "once"
@@ -200,9 +202,8 @@ function buildInput(
       }
     }
     input.cwd = original.cwd;
-    input.toolPreset = original.toolPreset;
   }
-  if (!sendLater && canWrite(form.toolPreset) && (!original || original.toolPreset !== form.toolPreset)) {
+  if (canWrite(form.toolPreset) && (!original || original.toolPreset !== form.toolPreset)) {
     input.acknowledgeUnattendedWrites = form.acknowledged;
   }
   return input;
@@ -256,8 +257,8 @@ function useUntrustedProject(cwd: string): boolean {
 export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFolder, onSaved, onCancel }: EditorProps) {
   const { t, locale } = useI18n();
   const ids = useId();
-  // The row the composer created for one conversation. Its words, its model and its moment are
-  // the reader's to change; its folder, its tools, its one-shot schedule and its name belong to
+  // The row the composer created for one conversation. Its words, its model, its tools and its
+  // moment are the reader's to change; its folder, its one-shot schedule and its name belong to
   // the conversation, so the form shows them as facts (and `buildInput` refuses to move them).
   const sendLater = Boolean(task && isSendLaterTask(task));
   // The prompt's attached text files travel inside the prompt as `<attached_file>` blocks
@@ -356,7 +357,16 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
 
   return (
     <form className="scheduled-form" onSubmit={submit} noValidate>
-      {sendLater && <p className="scheduled-notice" role="note">{t("scheduled.sendLater.notice")}</p>}
+      {sendLater && (
+        <p className="scheduled-notice scheduled-notice--send-later" role="note">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+            <path d="M12 9v4" />
+            <path d="M12 17h.01" />
+          </svg>
+          <span>{t("scheduled.sendLater.notice")}</span>
+        </p>
+      )}
       <div className="scheduled-field">
         {sendLater ? (
           <>
@@ -532,15 +542,6 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
 
       <fieldset className="scheduled-field scheduled-fieldset">
         <legend>{t("scheduled.field.tools")}</legend>
-        {sendLater ? (
-          <>
-            <p className="scheduled-locked">
-              <span className={`scheduled-tag${canWrite(form.toolPreset) ? " scheduled-tag--write" : ""}`}>{t(TOOL_PRESET_KEYS[form.toolPreset])}</span>
-            </p>
-            <p className="scheduled-hint">{t("scheduled.sendLater.toolsLocked")}</p>
-          </>
-        ) : (
-          <>
         <div className="scheduled-tools" role="radiogroup" aria-label={t("scheduled.field.tools")}>
           {TOOL_PRESETS.map((preset) => {
             const key = TOOL_PRESET_KEYS[preset];
@@ -563,8 +564,6 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
               </label>
             )}
           </div>
-        )}
-          </>
         )}
       </fieldset>
 

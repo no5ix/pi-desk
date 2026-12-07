@@ -12587,6 +12587,24 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   color: var(--text-muted);
 }
 
+/* The Send Later form's own line. It explains a row whose fields are locked, so it wears no
+   rule (the box sat as a framed card inside the form's column) and a wash one step shallower
+   than the shared notice — `--bg-subtle` at 55% reads as a band, not a plate, in both themes.
+   The alert glyph is its only mark, so the row is a flex line with the text clear of it. */
+.scheduled-notice--send-later {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: none;
+  background: color-mix(in srgb, var(--bg-subtle) 55%, transparent);
+}
+
+.scheduled-notice--send-later > svg {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+
 .scheduled-owner-notice {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -12972,9 +12990,9 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 }
 
 /* A locked fact inside the form: a value the reader reads but does not edit (a Send Later row's
-   folder, its preset, the name its conversation finds it by). It takes the slot the control it
-   replaces would take, so the form's column does not jump, and it reads as the detail page's facts
-   do — `--well-bg`, no outline — never as a disabled input. */
+   folder, its one-shot schedule, the name its conversation finds it by). It takes the slot the
+   control it replaces would take, so the form's column does not jump, and it reads as the detail
+   page's facts do — `--well-bg`, no outline — never as a disabled input. */
 .scheduled-locked {
   margin: 0;
   padding: 8px 12px;
