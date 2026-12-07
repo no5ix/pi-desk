@@ -927,17 +927,20 @@ gap between the supervisor dot and the session title is too big". Right-aligned,
 the empty space in front of the dot: the hit box keeps its 24px, no part of the target sits under the
 title's text, and the row's `gap` is the only ink-to-text spacing.
 
-The **leftward** shift belongs to the name's row, not to the dot: `.app-topbar-title-line` carries
-`margin-left: -12px` — the hit box's whole surplus — and `.app-topbar-title` carries `-4px`, spending
-part of the bar's 9px left padding. The dot's ink therefore lands on the title column's left edge,
-which is where the header's leading edge is: the project/branch row under it is stepped in 4px by its
-own `padding-left` ("the project/branch line reads as the session name's subordinate"), so the pair
-reads as the row's leader, not as a control floated in from the bar's padding. Asking for the shift on
-the **dot** would move the project row with it (it lives in the same column) and put the dot's 24px
-box under the sidebar's reopen button, whose plate is 4px from the column: `:has(> .native-icon-button)`
-restores `-4px` in that one state, so the two hit boxes touch and never overlap. By request, twice —
-"the gap between the supervisor dot and the session title is too big, move the session title slightly
-left", then "move the supervisor dot and the session title slightly left".
+The **leftward** shift belongs to the name's row, not to the dot's rule and not to the column:
+`.app-topbar-title-line` carries `margin-left: -9px` (the hit box's 12px surplus, less the 3px the
+reader asked back) and `.app-topbar-title` carries `-4px`, spending part of the bar's 9px left padding.
+The dot's ink therefore lands 3px inside the title column's left edge — 8px from the bar's edge, 1px
+off the project/branch row's leading glyph, that row being stepped in 4px by its own `padding-left`
+("the project/branch line reads as the session name's subordinate"): the pair reads as the row's
+leader, not as a control floated in from the bar's padding. Putting the shift on the **dot** would
+move the project row with it (it lives in the same column) and put the dot's 24px box under the
+sidebar's reopen button, whose plate is 4px from the column: `:has(> .native-icon-button)` narrows the
+row's shift to `-1px` in that one state, so the two hit boxes stay 5px apart and a tap on the reopen
+plate is never read as a supervisor flip. Tuned by request, three times — "the gap between the
+supervisor dot and the session title is too big, move the session title slightly left", then "move the
+supervisor dot and the session title slightly left", then "move the supervisor dot and the session
+title slightly right 3px".
 
 It is a **dot**, not a labelled chip: the band is `--app-topbar-h` (38px) and the session title is
 that band's only label, so a second word here is what pushed the header's actions off the end of the

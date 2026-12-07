@@ -4877,7 +4877,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
      sidebar's reopen button, which keeps its 4px gap to the column's box. A positive margin here is
      what widened the header's first inset; the value stays small so the dot never reaches the
      window's edge on a desktop with the traffic-light inset, and the phone's compact tier keeps the
-     same 4px. The **dot and the name** move further left than this: their own 12px is on
+     same 4px. The **dot and the name** move further left than this: their own 9px is on
      `.app-topbar-title-line` below, because the project row under them is deliberately stepped in
      4px and belongs to the bar's natural inset. */
   margin-left: -4px;
@@ -4950,25 +4950,24 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   display: flex;
   align-items: center;
   gap: 4px;
-  /* The row's **own** shift: the supervisor dot and the session name move 12px left of the column,
-     the dot's 24px hit box's whole surplus (the dot is right-aligned in it, so its ink starts 12px
-     inside the box). The name's line is the header's leading edge, and the project/branch row under
-     it is stepped in 4px by its own `padding-left` — that rule reads "the project/branch line reads
-     as the session name's subordinate instead of a second row that starts dead level with the name
-     and its supervisor dot above it", so the dot's ink belongs on the column's left edge, not 12px
-     right of it. By request (2026-12, twice): "move the supervisor dot and the session title
-     slightly left". The row is the shift's subject, not the column: this moves no chip of the row
-     below and costs the title only the 12px of width the bar's padding and the actions' margin
-     already give the column. The bar's padding-left (9px) plus the column's −4px cover it, so the
-     ink lands 5px from the bar's left edge and the project row's glyph stays 4px inside it. */
-  margin-left: -12px;
+  /* The row's **own** shift: the supervisor dot and the session name move 9px left of the column.
+     The dot is right-aligned in its 24px hit box, so its ink starts 12px inside the box; 9px is that
+     surplus less the 3px paid back by request (2026-12: "move the supervisor dot and the session
+     title slightly right 3px"), which leaves the ink 3px inside the column's left edge — 8px from the
+     bar's edge, and 1px off the project row's leading glyph, the row under it being stepped in 4px by
+     its own `padding-left`. The name's line is the header's leading edge; the dot's ink belongs at
+     that edge, not 12px inside its box. The row is the shift's subject, not the column: this moves no
+     chip of the row below and costs the title only width the bar's 9px padding and the actions'
+     auto-margin already give the column. */
+  margin-left: -9px;
 }
 
-/* The one state that has to give the room back: with the sidebar closed, the bar's first child is
-   the sidebar's reopen button, and its plate is 4px from the title column. A 12px shift would put
-   8px of the dot's hit box over that button; −4px leaves the two boxes touching, never overlapping. */
+/* The one state that has to give most of the room back: with the sidebar closed, the bar's first
+   child is the sidebar's reopen button, and its plate is 4px from the title column. A 9px shift would
+   put 5px of the dot's 24px hit box over that button; −1px keeps the two boxes 5px apart, so a tap on
+   the reopen plate is never read as a supervisor flip. */
 .app-topbar:has(> .native-icon-button) .app-topbar-title-line {
-  margin-left: -4px;
+  margin-left: -1px;
 }
 
 .app-topbar-title-line > span {
@@ -5259,9 +5258,10 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * Right-aligned, the surplus moves to the empty space in front of the dot, the hit box keeps its
  * 24px, the title's text is never under the target, and the name-to-dot gap is exactly the row's
  * 4px gap. The leftward nudge that was asked for is the **row's**, not the dot's:
- * `.app-topbar-title-line` carries `margin-left: -12px` (the box's whole surplus) and the column
- * `margin-left: -4px`, so the dot's ink lands on the title column's left edge — the edge the
- * project row under it is stepped 4px in from. The row's `gap` stays the only ink-to-text spacing.
+ * `.app-topbar-title-line` carries `margin-left: -9px` (the box's 12px surplus, less the 3px the
+ * reader asked back) and the column `margin-left: -4px`, so the dot's ink lands 3px inside the title
+ * column's left edge — the edge the project row under it is stepped 4px in from. The row's `gap` stays
+ * the only ink-to-text spacing.
  *
  * The box **never lights**. The row's chips wear a plate because they are chips; this is a state
  * mark standing inside the session name's text, and a wash painted around a 12px dot reads as a
