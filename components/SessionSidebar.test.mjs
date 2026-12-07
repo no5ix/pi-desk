@@ -238,7 +238,17 @@ test("the Chats header shows its menu and add buttons only on hover, like Projec
 
 test("chats can be pinned and archived, ordered by recency with no date groups", () => {
   // Pins first, then the unread results, then the running chats, then recency.
-  assert.match(source, /const chatPreviewState = \{ pinnedIds: pinnedChats, unreadIds: unreadSessionIds, runningIds: runningSessionIds \};/);
+  assert.match(source, /const chatPreviewState = \{ pinnedIds: pinnedChats, unreadIds: unreadSessionIds, runningIds: liveSessionIds \};/);
+  // "Running" is work in flight, not only a live agent turn: the tier set is the server's running
+  // list unioned with the conversations whose background tasks have not finished, so a conversation
+  // a task is running in leads with the running rows instead of sitting in the recency band.
+  assert.match(
+    source,
+    /const liveSessionIds = useMemo\(\s*\(\) => runningConversationIds\(runningSessionIds, backgroundTasksRunningBySession\),\s*\[runningSessionIds, backgroundTasksRunningBySession\],\s*\);/,
+    "the tier set is the running feed plus the background tasks' running feed",
+  );
+  assert.match(source, /groupByProject\(projectSessions, \{ runningIds: liveSessionIds, unreadIds: unreadSessionIds \}\)/,
+    "a project's rows and its running chip read the same live set");
   assert.match(source, /orderChatFamilies\(allChatFamilies, chatPreviewState\)/);
   assert.match(source, /trimmedSessionQuery\s*\? orderedChatFamilies\s*: orderedChatFamilies\.filter\(\(family\) => !archivedChats\.has\(family\.root\.id\)\)/);
   // Rows already show their own relative time, so the list has no Today / This week headings.

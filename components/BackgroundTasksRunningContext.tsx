@@ -40,3 +40,12 @@ export function useBackgroundTasksRunningFor(sessionId: string | undefined): num
   const running = useContext(BackgroundTasksRunningContext);
   return sessionId ? running[sessionId] ?? 0 : 0;
 }
+
+/**
+ * The whole `{ sessionId: runningTaskCount }` map, for a list that orders many conversations at
+ * once. The sidebar places a row by tier before it renders it, so the ordering needs every
+ * conversation's news in one pass; a row asks for its own mark, the list asks for all of them.
+ */
+export function useBackgroundTasksRunningMap(): Record<string, number> {
+  return useContext(BackgroundTasksRunningContext);
+}

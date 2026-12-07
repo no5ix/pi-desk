@@ -56,6 +56,31 @@ export function runningBySession(counts: Record<string, BackgroundTasksRunningCo
 }
 
 /**
+ * The conversations a list places in its **running** tier: a live agent run, plus every
+ * conversation whose background tasks have not finished.
+ *
+ * The sidebar's tiers are "live work" against "finished", and a conversation with a running
+ * background task is live work even though the agent itself is idle between the task's start and
+ * the run its completion wakes. Counting only `/api/agent/running` read it as finished: its row
+ * sat down in the recency band, under conversations that had ended a quarter of an hour earlier,
+ * while the same row wore the task glyph. This is the set the ordering, the project's running
+ * chip and the preview window all ask, so the three cannot drift.
+ *
+ * A conversation the feed gives `0` is not live: the feed drops an entry with nothing to report,
+ * and a task that has stopped must move its row back down the list.
+ */
+export function runningConversationIds(
+  agentRunningIds: Iterable<string> | undefined,
+  backgroundRunning: Record<string, number> | undefined,
+): Set<string> {
+  const ids = new Set<string>(agentRunningIds ?? []);
+  for (const [sessionId, running] of Object.entries(backgroundRunning ?? {})) {
+    if (running > 0) ids.add(sessionId);
+  }
+  return ids;
+}
+
+/**
  * The folder's numbers: the sum over every live conversation of one folder.
  *
  * A conversation that reported no project is in no project, and a folder nobody reported is

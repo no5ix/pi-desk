@@ -311,7 +311,15 @@ Archived predicate (`isFamilyArchived()`, `lib/session-tree.ts`):
   pins, tier 1 the finished rows with unread output, tier 2 the live families — the row's own
   session running, or a run nested under it, because a subagent is only reachable through its
   parent's row — tier 3 the rest in recency order. **A row that is unread and running is tier 2:**
-  it has no result to read yet. The preview window is
+  it has no result to read yet. **Tier 2 is work in flight, not only a live agent turn:** the set
+  is `liveSessionIds`, `/api/agent/running` unioned with the conversations whose background tasks
+  have not finished (`runningConversationIds` in `lib/background-tasks/running-view.ts`, read by
+  `useBackgroundTasksRunningMap`). The agent is idle between a task's start and the run its
+  completion wakes, so counting only the agent's running list read such a conversation as finished:
+  its row sat in the recency band under conversations that ended a quarter of an hour earlier while
+  the row wore the task glyph. The tiers, the project's running chip and the preview window all
+  read that one set, so the chip's number stays a row the list shows.
+  The preview window is
   `max(MAX_VISIBLE_PROJECT_SESSIONS * (pages + 1), rows of tiers 0-2)` and the same tier rule
   answers both questions, so "Show 5 more" can never bury a pin, an unread answer or live work,
   and the five-row page size is unchanged. The row the window must show because it is open (the

@@ -94,7 +94,8 @@ import { useMenuPlacement } from "@/hooks/useMenuPlacement";
 import { usePopTransition, useShownWhileClosing } from "@/hooks/usePopTransition";
 import { SideChatPlusIcon } from "./SideChatIcon";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
-import { useBackgroundTasksRunningFor } from "./BackgroundTasksRunningContext";
+import { useBackgroundTasksRunningFor, useBackgroundTasksRunningMap } from "./BackgroundTasksRunningContext";
+import { runningConversationIds } from "@/lib/background-tasks/running-view";
 import { scrollMovesAnchor, type MenuAnchor } from "@/lib/menu-placement";
 import { errorMessage } from "@/lib/errors";
 
@@ -1459,9 +1460,20 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     (session) => session.workspaceKind !== "chat" && !isChatCwd(session.cwd),
   );
   const allChatFamilies = listSessionFamilies(chatSessions);
+  // The sidebar's live tier is a conversation with work in flight, and background tasks are that
+  // work: the agent is idle between a task's start and the run its completion wakes, so the
+  // server's running list alone read the conversation as finished and its row fell into the
+  // recency band — under conversations that ended a quarter of an hour earlier — while the row
+  // wore the task glyph. One set for the tiers, the project's running chip and the preview
+  // window, so the three agree about which rows lead.
+  const backgroundTasksRunningBySession = useBackgroundTasksRunningMap();
+  const liveSessionIds = useMemo(
+    () => runningConversationIds(runningSessionIds, backgroundTasksRunningBySession),
+    [runningSessionIds, backgroundTasksRunningBySession],
+  );
   // Pins first, then the unread results, then the running chats, then recency. Archived chats
   // leave the list unless a search is looking for them.
-  const chatPreviewState = { pinnedIds: pinnedChats, unreadIds: unreadSessionIds, runningIds: runningSessionIds };
+  const chatPreviewState = { pinnedIds: pinnedChats, unreadIds: unreadSessionIds, runningIds: liveSessionIds };
   const chatPreviewPredicates = chatFamilyPredicates(chatPreviewState);
   const orderedChatFamilies = orderChatFamilies(allChatFamilies, chatPreviewState);
   const chatFamilies = trimmedSessionQuery
@@ -1472,7 +1484,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     : orderedChatFamilies.filter((family) => archivedChats.has(family.root.id));
   const sessionFamilies = listSessionFamilies(projectSessions);
   const sessionsById = useMemo(() => new Map(allSessions.map((session) => [session.id, session])), [allSessions]);
-  const allProjects = groupByProject(projectSessions, { runningIds: runningSessionIds, unreadIds: unreadSessionIds });
+  const allProjects = groupByProject(projectSessions, { runningIds: liveSessionIds, unreadIds: unreadSessionIds });
   const activeProjects = pinnedFirst(
     allProjects.filter((group) => !archivedProjectRoots.has(group.projectRoot)),
     (group) => pinnedProjects.has(group.projectRoot),
@@ -1556,7 +1568,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }
   const hiddenChatFamilyCount = chatFamilies.length - visibleChatFamilies.length;
   const chatRunningCount = chatFamilies.filter((family) => (
-    familyHasRunningSession(family, runningSessionIds)
+    familyHasRunningSession(family, liveSessionIds)
   )).length;
   const chatUnreadCount = chatFamilies.filter((family) => (
     familyHasUnreadSession(family, unreadSessionIds)
