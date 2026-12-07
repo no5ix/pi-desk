@@ -4848,6 +4848,15 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  /* A hair of indent, so the project/branch line reads as the session name's subordinate
+     instead of a second row that starts dead level with the name and its supervisor dot
+     above it. 4px is the smallest step that reads at all, and it is the chips' own
+     horizontal pad (`--topbar-chip-pad-x`), so the first chip's hover plate still begins at
+     the title block's left edge and only its glyph is stepped in. `padding-left`, not
+     `margin-left`: the row is clipped by the title column at border-box, so the indent costs
+     the labels 4px of the width they already share and moves no box. The base rule, so every
+     tier gets it — the phone's and the compact tier's rules below change only gaps. */
+  padding-left: 4px;
   /* margin-top: 2px; */
 }
 .app-topbar-project,
