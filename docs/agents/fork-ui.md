@@ -480,20 +480,26 @@ click and typing and the live card's header still takes a press (the band is not
 disabled), and ends with a pass that hands the pointer back to the bands and expects the wheel
 to do nothing.
 
-A row that appears above the composer card **opens** — `.composer-prepare-row` in
-`components/ChatInput.tsx` (the image previews, the armed Send Later pill) and its keyframes in
-`app/native-theme.css`. The composer floats over the transcript and the list ends with a spacer of
-the composer's live height pinned to the tail (the ResizeObserver in `components/ChatWindow.tsx`),
-so a row mounted in one frame moves the chat body up by the row in one frame: picking a picture
-snapped the conversation upward. The row is a grid track that opens `0fr → 1fr` over
-`--dur-prepare-row` (220ms, `--ease-fold`), the observer sees every frame of the composer's growth
-and the spacer follows it, and the transcript rises on the same curve. `grid-template-rows` is the
-animated property — the track interpolates natively with no `interpolate-size` opt-in and no
-measured pixel height in JS, and an engine that cannot interpolate it keeps the old instant reveal.
-The item is `min-height: 0` + `overflow: hidden` (that is what lets a 0fr track clip it), so the
-previews' × — it overhangs its thumb by 4px — keeps its room inside the strip's own padding. The
-strip is mounted *with* its previews, so the entrance is the animation; a `prefers-reduced-motion:
-reduce` pass drops it.
+A row that appears above the composer card **opens**, and the row that leaves **closes** —
+`components/ComposerPrepareRow.tsx` and its keyframes in `app/native-theme.css` (the image
+previews, the armed Send Later pill). The composer floats over the transcript and the list ends with
+a spacer of the composer's live height pinned to the tail (the ResizeObserver in
+`components/ChatWindow.tsx`), so a row mounted in one frame moves the chat body up by the row in one
+frame, and a row removed in one frame snaps it back: picking a picture snapped the conversation
+upward, dropping the last preview snapped it down. The row is a grid track that travels
+`0fr ↔ 1fr` over `--dur-prepare-row` (220ms, `--ease-fold`), the observer sees every frame of the
+composer's growth and the spacer follows it, and the transcript moves on the same curve.
+`grid-template-rows` is the animated property — the track interpolates natively with no
+`interpolate-size` opt-in and no measured pixel height in JS, and an engine that cannot interpolate
+it keeps the old instant reveal. The closing half is why the component exists: React removes a node
+the frame its condition goes false and `1fr` of an empty box is zero, so the row keeps the content
+it held (the last React elements, whose props are an immutable snapshot) mounted for the length of
+the close, unmounted by a timer — not `animationend`, which never arrives under
+`prefers-reduced-motion: reduce`. The closing row is a ghost: `pointer-events: none` (its × is
+wired to an index that no longer exists) and its thumbnails' ink is hidden, because removing an
+attachment revokes its blob URL and a revoked preview fades as a broken frame, not a picture. The
+item is `min-height: 0` + `overflow: hidden` (that is what lets a 0fr track clip it), so the
+previews' × — it overhangs its thumb by 4px — keeps its room inside the strip's own padding.
 
 The row under the card (`.composer-context-row`) is the composer's second line on every
 tier: the project a new session picks, the branch of it, and the model a routed request

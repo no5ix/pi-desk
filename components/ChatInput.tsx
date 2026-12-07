@@ -74,6 +74,7 @@ import {
   type AttachedImage,
 } from "./ComposerAttachments";
 import { SendLaterPill, sendLaterValueLabel, useSendLaterClock } from "./ComposerSendLater";
+import { ComposerPrepareRow } from "./ComposerPrepareRow";
 import { formatSendLaterTime, sendLaterTimeIsValid } from "@/lib/send-later";
 import { ComposerDeviceCopies } from "./ComposerDeviceCopies";
 import { ComposerPlusMenu, type ComposerPlusPage } from "./ComposerPlusMenu";
@@ -2899,19 +2900,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         )}
         {/* Image previews: the shared strip, above the box, as the Scheduled prompt box shows them.
 
-            The row OPENS, it does not land (`.composer-prepare-row`, app/native-theme.css). The
-            composer floats over the transcript and the message list ends with a spacer of the
-            composer's live height, pinned to the tail (the ResizeObserver in
-            components/ChatWindow.tsx), so a strip that appears in ONE frame moves the conversation
-            up by the strip in one frame — picking a picture snapped the chat body upward. The
-            strip is mounted with the previews (not kept mounted), so its entrance is the animation
-            and the composer's height grows over the fold's curve, frame by frame, with the spacer
-            and the transcript following it. */}
-        {attachedImages.length > 0 && (
-          <div className="composer-prepare-row">
-            <AttachedImageStrip images={attachedImages} onRemove={removeImage} />
-          </div>
-        )}
+            The row OPENS and CLOSES, it does not land (components/ComposerPrepareRow.tsx,
+            app/native-theme.css). The composer floats over the transcript and the message list ends
+            with a spacer of the composer's live height pinned to the tail (the ResizeObserver in
+            components/ChatWindow.tsx), so a row that appears in ONE frame moves the conversation up
+            by the row in one frame — picking a picture snapped the chat body upward, and dropping
+            the last preview snapped it back. The row's grid track opens and closes over the fold's
+            curve, the observer follows it frame by frame, and the transcript moves with it. */}
+        <ComposerPrepareRow open={attachedImages.length > 0}>
+          <AttachedImageStrip images={attachedImages} onRemove={removeImage} />
+        </ComposerPrepareRow>
 
         <AttachedFileChips
           files={attachedFiles}
@@ -3285,11 +3283,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </div>
             );
           })()}
-          {sendLaterArmed && sendLaterAt !== null && (
-            // The pill above the card: the moment this prompt waits for, and the way out of it. It
-            // opens on the previews' curve (`.composer-prepare-row`) for the same reason: arming a
-            // moment must not shove the conversation up by the pill in one frame.
-            <div className="composer-prepare-row">
+          <ComposerPrepareRow open={sendLaterArmed && sendLaterAt !== null}>
+            {/* The pill above the card: the moment this prompt waits for, and the way out of it. It
+                opens and closes on the previews' curve for the same reason: arming a moment, or
+                clearing it, must not shove the conversation by the pill in one frame. */}
+            {sendLaterArmed && sendLaterAt !== null && (
               <SendLaterPill
                 at={sendLaterAt}
                 locale={sendLaterLocale}
@@ -3297,8 +3295,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 onOpen={() => { setPlusMenuPage("send-later"); setPlusMenuOpen(true); }}
                 past={sendLaterExpired}
               />
-            </div>
-          )}
+            )}
+          </ComposerPrepareRow>
           <ComposerDeviceCopies copies={deviceCopies} onUse={applyDeviceCopy} />
           <ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} />
           <div

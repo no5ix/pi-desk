@@ -1,0 +1,88 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+/**
+ * A row above the composer card that OPENS when it gains content and CLOSES when it loses it.
+ *
+ * The image previews and the armed Send Later moment live in the band the composer floats over
+ * the transcript's tail. That band is what moves the conversation: the message list ends with a
+ * spacer of the composer's live height and the view is pinned to the tail (the ResizeObserver in
+ * `components/ChatWindow.tsx`), so a row that appears — or leaves — in ONE frame moves the chat
+ * body by the row in one frame. `app/native-theme.css` opens and closes the row's grid track over
+ * `--dur-prepare-row`, and the observer follows it frame by frame, so the transcript rises and
+ * settles on the same curve.
+ *
+ * The closing half is the reason this component exists: React removes a node the frame its
+ * condition goes false, and a grid track with no content has no height to animate — `1fr` of an
+ * empty box is zero — so the space collapses in one frame and the tail snaps. The row therefore
+ * keeps the content it had mounted for the length of the closing animation, then drops it. The
+ * content is the last React element it rendered while open (`ReactElement` props are an immutable
+ * snapshot, so a preview that is already off the composer's state list is what the closing row
+ * shows).
+ */
+
+/** The close must outlast `--dur-prepare-row` (220ms in app/native-theme.css); the margin is a
+ *  couple of frames. A timer, not `animationend`: under `prefers-reduced-motion: reduce` the
+ *  animation is switched off, so an event-driven unmount would never arrive and a removed
+ *  preview would sit in the composer for ever. */
+const CLOSE_SETTLE_MS = 260;
+
+export function ComposerPrepareRow({
+  open,
+  children,
+  className,
+}: {
+  /** Whether the row has content to show. The row opens on the frame it becomes true and closes
+   *  on the frame it becomes false, keeping the content it held while it closes. */
+  open: boolean;
+  children: ReactNode;
+  className?: string;
+}) {
+  const [show, setShow] = useState(open);
+  const [closing, setClosing] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The content to close on. Written during render, which is what makes the closing row show the
+  // previews that were just removed: the React elements captured them as props.
+  const openChildrenRef = useRef<ReactNode>(null);
+  if (open) openChildrenRef.current = children;
+
+  const wasOpenRef = useRef(open);
+  useLayoutEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (open) {
+      // Opening, or a close interrupted mid-flight: the row is open again, so the timer and the
+      // closing state go away and the open animation restarts with the `is-open` class.
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+      setShow(true);
+      setClosing(false);
+      return;
+    }
+    if (!wasOpen) return;
+    setClosing(true);
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setShow(false);
+      setClosing(false);
+    }, CLOSE_SETTLE_MS);
+  }, [open]);
+
+  useEffect(() => () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = null;
+  }, []);
+
+  const classes = ["composer-prepare-row"];
+  if (open) classes.push("is-open");
+  if (closing) classes.push("is-closing");
+  if (className) classes.push(className);
+
+  return (
+    <div className={classes.join(" ")}>
+      {show ? (open ? children : openChildrenRef.current) : null}
+    </div>
+  );
+}

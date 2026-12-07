@@ -14190,29 +14190,49 @@ html.native-desktop :is(
   color: var(--text);
 }
 
-/* ── A composer row that arrives, rather than landing ────────────────────
- * The image previews and the armed Send Later moment are mounted above the card, in the band the
- * composer floats over the transcript's tail. That band is what moves the conversation: the message
- * list ends with a spacer of the composer's live height and the view is pinned to the tail (the
+/* ── A composer row that arrives, and leaves, rather than landing ─────────────
+ * The image previews and the armed Send Later moment live above the card, in the band the composer
+ * floats over the transcript's tail. That band is what moves the conversation: the message list
+ * ends with a spacer of the composer's live height and the view is pinned to the tail (the
  * ResizeObserver in components/ChatWindow.tsx), so a row that appears in ONE frame moves the chat
- * body up by the row in one frame — pick a picture, arm a moment, and the text the reader is
- * looking at snaps upward. The row is a grid track that opens from 0fr to 1fr, so the composer's
- * height grows over the fold's own curve; the observer sees every frame of that growth, the spacer
- * follows it frame by frame, and the transcript rises on the same curve.
+ * body up by the row in one frame, and a row that leaves in one frame snaps it back down. Pick a
+ * picture, arm a moment, drop the last preview, clear the moment — the text the reader is looking
+ * at must not be the thing that reacts.
  *
+ * Both directions are a grid track that travels 0fr <-> 1fr over the fold's own curve, so the
+ * composer's height grows and settles over --dur-prepare-row; the observer sees every frame of it,
+ * the spacer follows frame by frame, and the transcript rises and settles on the same curve.
  * `grid-template-rows` is the animated property (not `height: auto`): the track interpolates
  * natively with no `interpolate-size` opt-in and no measured pixel height in JavaScript, and an
  * engine that cannot interpolate it keeps the old instant reveal — the opacity still fades. The
- * item is `min-height: 0` + `overflow: hidden`, which is what lets a 0fr track clip it. */
+ * item is `min-height: 0` + `overflow: hidden`, which is what lets a 0fr track clip it. The closing
+ * half needs a node to close FROM, and that is components/ComposerPrepareRow.tsx's job. */
 .composer-prepare-row {
   --dur-prepare-row: 220ms;
   display: grid;
   grid-template-rows: 1fr;
   min-width: 0;
-  /* `backwards`, not `both`: the row's resting state is the declared one (`1fr`, opacity 1), and
-   * nothing of the animation is left applied afterwards — no animation-derived style sitting on a
-   * box the composer keeps living in. There is no delay, so `backwards` shows nothing extra. */
+}
+/* Opening: the row is mounted with content. `backwards`, not `both` — the row's resting state is
+ * the declared one (1fr, opacity 1), so no animation-derived style is left applied afterwards on a
+ * box the composer keeps living in. There is no delay, so `backwards` shows nothing extra. */
+.composer-prepare-row.is-open {
   animation: composer-prepare-row-open var(--dur-prepare-row) var(--ease-fold) backwards;
+}
+/* Closing: the row keeps the content it held mounted for this stretch. React removes a node the
+ * frame its condition goes false, and `1fr` of an empty box is zero, so without that kept content
+ * the space collapses in one frame and the tail snaps — dropping the last preview was the report.
+ * `forwards` holds the closed track until the content is unmounted at the animation's end. */
+.composer-prepare-row.is-closing {
+  animation: composer-prepare-row-close var(--dur-prepare-row) var(--ease-fold) forwards;
+  /* The closing row is a ghost: its previews' × is wired to a list index that no longer exists. */
+  pointer-events: none;
+}
+/* A preview whose image was just released is a broken frame, not a fading one: taking an attachment
+ * off the composer revokes its blob URL, so the closing row hides the thumbs' ink and closes the
+ * space they occupied. The pill — nothing to revoke — fades with its row. */
+.composer-prepare-row.is-closing .composer-attachments {
+  opacity: 0;
 }
 .composer-prepare-row > * {
   min-height: 0;
@@ -14235,8 +14255,19 @@ html.native-desktop :is(
     opacity: 1;
   }
 }
+@keyframes composer-prepare-row-close {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .composer-prepare-row {
+  .composer-prepare-row.is-open,
+  .composer-prepare-row.is-closing {
     animation: none;
   }
 }
