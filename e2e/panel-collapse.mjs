@@ -19,7 +19,9 @@ import { chromium } from "playwright";
  *  - the control is one of the topbar's own children, laid out **in flow**;
  *  - it is in the bar's upper-right corner (its right edge inside the bar's padding);
  *  - its centre is its own topmost element — nothing paints over it;
- *  - a finger gets a 44px plate where the pointer is coarse;
+ *  - where the pointer is coarse, its plate is **the same size as the header's other
+ *    chrome buttons** (the More trigger, the sidebar's way back) and the 44px fingertip
+ *    is the control's `::before` band, not a plate bigger than its neighbours;
  *  - clicking it opens the panel, and the panel's own `×` in its header row's right
  *    end collapses it again (the panel covers the topbar on a phone, so that `×` is
  *    the way out — it gets the same hit test);
@@ -37,6 +39,15 @@ const box = (locator) => locator.evaluate((el) => {
     x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom,
     position: s.position, display: s.display, visibility: s.visibility, opacity: s.opacity, zIndex: s.zIndex,
   };
+});
+
+/** The plate plus the `::before` fingertip band the sheet gives a header control. */
+const hitBox = (locator) => locator.evaluate((el) => {
+  const r = el.getBoundingClientRect();
+  const parts = getComputedStyle(el).getPropertyValue("--topbar-chrome-hit-inset").trim().split(/\s+/).map(parseFloat);
+  const y = Number.isFinite(parts[0]) ? Math.abs(parts[0]) : 0;
+  const x = Number.isFinite(parts[1]) ? Math.abs(parts[1]) : y;
+  return { w: r.width + x * 2, h: r.height + y * 2 };
 });
 
 /** The element the browser would hand a tap at this element's centre to. */
@@ -79,8 +90,23 @@ export async function checkPanelCollapse(page, { label = "page", finger = false 
   const hit = await topmostAt(toggle);
   assert.ok(isSelf(hit), `${label}: a tap at the control's centre lands on it, not on ${hit}`);
   if (finger) {
-    assert.ok(control.w >= 44 && control.h >= 44,
-      `${label}: a finger gets ${control.w.toFixed(0)}×${control.h.toFixed(0)} on the workspace control`);
+    // The header's chrome buttons are one plate under a finger. The bar's own 44px
+    // minimum used to be applied to the More trigger and to this control while the
+    // sidebar's way back stayed a 28px chip: one row, three sizes, and the toggle read
+    // as the loudest button in the header. The fingertip is measured from the sheet's
+    // `::before` band, so parity never costs a thumb its target.
+    const siblings = [];
+    const more = page.locator(".app-topbar .app-topbar-more-trigger");
+    if (await more.count()) siblings.push(["the More trigger", await box(more.first())]);
+    const back = page.locator(".app-topbar > button.native-icon-button");
+    if (await back.count()) siblings.push(["the sidebar's way back", await box(back.first())]);
+    for (const [name, plate] of siblings) {
+      assert.ok(Math.abs(control.w - plate.w) <= 1 && Math.abs(control.h - plate.h) <= 1,
+        `${label}: the workspace control and ${name} are one plate (${control.w.toFixed(0)}×${control.h.toFixed(0)} vs ${plate.w.toFixed(0)}×${plate.h.toFixed(0)})`);
+    }
+    const tip = await hitBox(toggle);
+    assert.ok(control.w >= 24 && control.h >= 24 && tip.h >= 44,
+      `${label}: a finger gets ${tip.w.toFixed(0)}×${tip.h.toFixed(0)} around the workspace control's ${control.w.toFixed(0)}×${control.h.toFixed(0)} plate`);
   }
   // A phone's topbar must not reserve a lane for a control that is not there.
   const lane = await topbar.evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));

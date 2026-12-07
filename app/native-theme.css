@@ -3780,14 +3780,43 @@ button.sidebar-project-tree-chip:focus-visible {
     --chip-hit-inset: -10px;
   }
   .app-topbar .native-toolbar-button { min-width: 44px; min-height: 44px; }
-  /* The workspace toggle is a topbar control on a phone too, so a finger gets the
-     same 44px plate the topbar's other chips get. It is in flow, so the topbar's
-     stacking order cannot cover it. */
+
+  /* The header's chrome buttons are **one plate** under a finger.
+     `.native-icon-button` — the sidebar's way back, the bar's first child — declares its
+     box as `var(--control-height-sm)` with `!important`, while the More trigger and the
+     workspace toggle grew to the 44px plate the topbar's *labelled chips* get. Measured on
+     a phone that is a 28px chip at the bar's left end, a 44×48 More plate and a 44px square
+     at its right end: the header's three chrome controls in three sizes, which reads as
+     three unrelated buttons. All three now take the sidebar reopen's square — the same
+     28px the desktop bar already gives them (`--control-h-md` for the toggle and the
+     trigger's `height`, and 7px pads around its 14px glyph). The fingertip the 44px plate
+     was bought for is carried by a `::before` box below, the app's existing idiom
+     (`button.sidebar-project-tree-chip::before`), so no plate has to grow. `min-*` is what
+     the rule above sets; `!important` is what beats the trigger's inline `height: 100%`. */
+  .app-topbar .app-topbar-more-trigger,
   .app-topbar .main-file-toggle {
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
-    min-height: 44px;
+    width: var(--control-height-sm) !important;
+    min-width: var(--control-height-sm) !important;
+    height: var(--control-height-sm) !important;
+    min-height: var(--control-height-sm) !important;
+  }
+
+  .app-topbar > .native-icon-button,
+  .app-topbar .app-topbar-more-trigger,
+  .app-topbar .main-file-toggle {
+    position: relative;
+    --topbar-chrome-hit-inset: -8px 0;
+  }
+
+  /* 8px above and below the 28px plate — 44px of fingertip inside the thumb tier's 48px
+     bar, and **vertical only**: these three sit side by side in one row, and a hit box that
+     reached sideways would take the taps of the plate next to it. */
+  .app-topbar > .native-icon-button::before,
+  .app-topbar .app-topbar-more-trigger::before,
+  .app-topbar .main-file-toggle::before {
+    content: "";
+    position: absolute;
+    inset: var(--topbar-chrome-hit-inset);
   }
 }
 

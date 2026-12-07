@@ -571,9 +571,15 @@ to the row's trailing edge. Keep the row/slot/button dimensions in CSS; do not
 restore the old 24px inline slot and separate 7px row padding. The glyph and
 highlight share a center in hover, keyboard-focus and open-menu states.
 
-The topbar's More trigger is icon-only, and two rules make its box wider than
-its glyph: the coarse-pointer 44px minimum for topbar buttons and the 1120px
-padding trim. `.app-topbar-more-trigger` in `app/native-theme.css` sets
+The topbar's More trigger is icon-only. Its box is **28px on every pointer**: the
+base tier sizes it as a content-width chip (7px pads around the 14px glyph) and the
+coarse tier pins it to `var(--control-height-sm)` — the square the sidebar's way back
+and the workspace toggle already wear — because the bar's generic
+`.app-topbar .native-toolbar-button { min-width: 44px; min-height: 44px; }` made this
+trigger and the toggle two plates bigger than the sidebar reopen, which is the report
+"on the phone the `…` and the panel expand are a different size from the sidebar
+expand" (the 1120px padding trim is the other rule that widens a labelled chip).
+`.app-topbar-more-trigger` in `app/native-theme.css` sets
 `justify-content: center`, and the trigger's inline style must not set
 `justify-content` — the default flex-start left the three dots ~8px left of the
 box's centre on a phone and on a coarse-pointer desktop. Its two side pads are
@@ -589,8 +595,13 @@ room is asked of the **actions group's trailing margin** instead (`8px → 4px` 
 `pointer: fine`, and `3px → 0` on the two narrow tiers, where a box pinned to the
 44px thumb hit area gains nothing from a padding trim), which moves the whole group
 and never the glyph inside its plate. Never buy the room by shrinking the
-44px thumb box, and never by an unequal pad. Keep the glyph an SVG
-of three circles: text dots ride the text baseline and read high in a 44px box
+thumb box, and never by an unequal pad. The fingertip is the
+`.app-topbar .app-topbar-more-trigger::before` band (`--topbar-chrome-hit-inset:
+-8px 0` — 8px above and below the 28px plate, inside the thumb tier's 48px bar, and
+**vertical only**, because these controls sit side by side and a hit box that reached
+sideways steals the taps of the plate beside it); that band is what carries the 44px
+of reach the old 44px plate bought, so plate parity never costs a thumb. Keep the glyph an SVG
+of three circles: text dots ride the text baseline and read high in a tall box
 on iOS. Pinned by `components/AppShell.more-menu.test.mjs`.
 
 Session deletion uses the shared `ChatConfirmDialog`; do not swap the 28px session
@@ -2258,11 +2269,17 @@ corner, so the topbar renders `renderMainFileToggle()` unconditionally
 (`{showFilePanelToggle && renderMainFileToggle()}`, no `!isMobile &&`), the overlay is
 deleted from the sheet, and the two reserved lanes that used to keep its square clear —
 `.app-topbar--panel-closed { padding-right: 52px }` and the tab strip's
-`padding-right: 52px` — are gone with it. A coarse pointer gets a 44px box on
-`.app-topbar .main-file-toggle`; the installed-PWA safe-area inset moves the *bar*, and
+`padding-right: 52px` — are gone with it. Under a finger its plate is **the header's
+one chrome square**: `.app-topbar .main-file-toggle` and `.app-topbar .app-topbar-more-trigger`
+both go to `var(--control-height-sm)` — the box `.native-icon-button` (the sidebar's way
+back) declares with `!important` — and the 44px fingertip is the vertical `::before` band
+described above, not a wider plate. The sheet's old 44px box for this control made the
+phone's header show a 28px chip at its left end and two bigger plates at its right; the
+installed-PWA safe-area inset moves the *bar*, and
 the control rides with it. `e2e/panel-collapse.mjs` measures it at 390 and 1280: the
-button is in the bar, in flow, inside the bar's vertical band, in its right corner, and
-`document.elementFromPoint` at its centre comes back as the button (that is the
+button is in the bar, in flow, inside the bar's vertical band, in its right corner, its
+plate matches the More trigger's and the sidebar reopen's, its `::before` band reaches
+44px, and `document.elementFromPoint` at its centre comes back as the button (that is the
 paint-order regression, caught where it happened). The panel's own `Hide workspace` in
 `.right-panel-tab-strip` is the close control while the panel covers the bar.
 

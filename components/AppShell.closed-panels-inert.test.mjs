@@ -21,7 +21,7 @@ test("the closed right panel is inert", () => {
   assert.match(openingTag("file-panel"), /inert=\{!rightPanelOpen\}/);
 });
 
-test("sidebar rows and icon buttons are finger-sized on a coarse pointer", () => {
+test("sidebar rows are finger-sized and the header's chrome buttons are one plate on a coarse pointer", () => {
   const start = theme.indexOf("@media (pointer: coarse) {\n  .app-sidebar .session-item");
   assert.ok(start > 0, "coarse-pointer sidebar block missing");
   const block = theme.slice(start, theme.indexOf("\n}\n", start));
@@ -29,6 +29,10 @@ test("sidebar rows and icon buttons are finger-sized on a coarse pointer", () =>
     /\.app-sidebar \.session-item \{ --session-row-height: 44px; \}/,
     /\.app-sidebar \.sidebar-header-row \{ height: 44px; \}/,
     /\.app-sidebar \.sidebar-project-tree-action,[\s\S]*?width: 44px;\s*height: 44px;/,
-    /\.app-topbar \.main-file-toggle \{[\s\S]*?width: 44px;[\s\S]*?height: 44px;/,
+    // The header's chrome buttons are one plate: the More trigger and the workspace
+    // toggle take the box `.native-icon-button` (the sidebar's way back) already
+    // declares, and the fingertip is the `::before` band, not a wider plate.
+    /\.app-topbar \.app-topbar-more-trigger,\s*\.app-topbar \.main-file-toggle \{[\s\S]*?width: var\(--control-height-sm\) !important;[\s\S]*?height: var\(--control-height-sm\) !important;/,
+    /\.app-topbar > \.native-icon-button::before,[\s\S]*?inset: var\(--topbar-chrome-hit-inset\);/,
   ]) assert.match(block, rule);
 });
