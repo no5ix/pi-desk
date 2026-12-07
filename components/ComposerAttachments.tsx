@@ -208,14 +208,22 @@ export function AttachmentFileInput({
   );
 }
 
-/** The images above the text box, each with its own remove button. */
+/**
+ * The images above the text box, each with its own remove button.
+ *
+ * `onRemove` is what makes them editable: a box that takes images (the composer, the
+ * Scheduled editor) passes it and every preview wears its ×. A box that only **reads**
+ * them — a scheduled task's detail, where the prompt and its pictures were written
+ * elsewhere — passes nothing, and the previews stay clickable (the gallery opens) with no
+ * control that could delete a stored task's attachment.
+ */
 export function AttachedImageStrip({
   images,
   onRemove,
   className,
 }: {
   images: readonly AttachedImage[];
-  onRemove: (index: number) => void;
+  onRemove?: (index: number) => void;
   className?: string;
 }) {
   const { t } = useI18n();
@@ -228,17 +236,19 @@ export function AttachedImageStrip({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={image.previewUrl} alt="" className="composer-attachment-thumb" />
           </ImagePreview>
-          <button
-            type="button"
-            className="composer-attachment-remove"
-            onClick={() => onRemove(index)}
-            aria-label={t("chat.removeImage")}
-            title={t("chat.removeImage")}
-          >
-            <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-              <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
-            </svg>
-          </button>
+          {onRemove && (
+            <button
+              type="button"
+              className="composer-attachment-remove"
+              onClick={() => onRemove(index)}
+              aria-label={t("chat.removeImage")}
+              title={t("chat.removeImage")}
+            >
+              <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
+              </svg>
+            </button>
+          )}
         </div>
       ))}
     </div>

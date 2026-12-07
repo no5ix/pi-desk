@@ -12681,6 +12681,21 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 .scheduled-prompt-attachments {
   margin-bottom: 0;
 }
+/* A task's detail reads its prompt's pictures; it does not edit them. The previews are
+ * larger than the composer's strip (the page has the width for them, and a task is read
+ * with the prompt the reader is about to see arrive), and the strip carries no × because
+ * this page has no editor for the prompt. Tapping one opens the gallery, as it does
+ * everywhere else. */
+.scheduled-prompt-attachments--detail .composer-attachment-thumb {
+  width: 112px;
+  height: 112px;
+}
+@media (max-width: 640px) {
+  .scheduled-prompt-attachments--detail .composer-attachment-thumb {
+    width: 84px;
+    height: 84px;
+  }
+}
 .scheduled-prompt-attach {
   position: absolute;
   left: 10px;

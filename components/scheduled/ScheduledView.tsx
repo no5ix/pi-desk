@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { refreshScheduledTasks, useScheduledTasks } from "@/hooks/useScheduledTasks";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { apiErrorText, scheduledApi } from "@/lib/scheduled-tasks/client";
 import type { ScheduledRun, ScheduledTaskView } from "@/lib/scheduled-tasks/types";
+import { AttachedImageStrip, base64ImagesToAttachedImages } from "../ComposerAttachments";
 import { ScheduledRunHistory } from "./ScheduledRunHistory";
 import { ScheduledTaskEditor } from "./ScheduledTaskEditor";
 import { isSendLaterTask } from "@/lib/send-later";
@@ -38,6 +39,10 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
   useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, []);
 
   const selected = mode.kind === "list" ? null : tasks.find((task) => task.id === mode.id) ?? null;
+  // The task's images as previews. The task stores them as base64 (the wire format the run
+  // sends), so the detail view derives the strip's preview URLs from those bytes: data URLs, so
+  // there is no object URL to revoke and nothing to clean up.
+  const selectedImages = useMemo(() => base64ImagesToAttachedImages(selected?.images), [selected?.images]);
   // A task that disappeared (deleted elsewhere) sends a detail view back to the list.
   const effectiveMode: Mode = mode.kind === "detail" && !selected ? { kind: "list" } : mode;
 
@@ -299,6 +304,18 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
 
             <section className="scheduled-section">
               <h3 className="scheduled-section-title">{t("scheduled.field.prompt")}</h3>
+              {/* The prompt's pictures, above its words, as the composer's box shows them. A
+                  Send Later prompt is written in the composer with its attachments and this page
+                  is the only place its task is read, so a task that carried images and showed
+                  only text read as "the attachments were dropped on the way in". They are shown
+                  read-only: the strip's × belongs to a box that edits the prompt, and a
+                  Send Later row has no editor here. */}
+              {selectedImages.length > 0 && (
+                <AttachedImageStrip
+                  images={selectedImages}
+                  className="scheduled-prompt-attachments scheduled-prompt-attachments--detail"
+                />
+              )}
               <pre className="scheduled-prompt">{selected.prompt}</pre>
             </section>
 
