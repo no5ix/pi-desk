@@ -47,8 +47,10 @@ function decodePng(buf) {
  *      segments were DOM nodes under `input.shadowRoot`. Chromium's shadow root for a date field
  *      is **closed** (`shadowRoot === null`), so that fix fell back to "the right half is the
  *      time" and swallowed the calendar glyph's own click zone: the picker became unreachable.
- *   3. "if I modify the time, its background shouldn't change" — Chromium paints the segment
- *      under the caret on an accent-blue plate; the app's sheet clears it.
+ *   3. "the focused Hour should be on a blue plate, #007BFE" — the plate is Chromium's own
+ *      focused-state painting, so the app colours it through `accent-color` (the token
+ *      `--field-accent`). A `background-color` on the segments cannot aim at the focused one: those
+ *      parts answer only to their base state, and that state is every segment at once.
  *
  * What is observable headless, and so asserted here:
  *   - `showPicker` is called for a press on the date half, on the calendar glyph and on a
@@ -247,10 +249,10 @@ const noShow = await page.evaluate(async () => {
 assert.equal(noShow.hasShowPicker, "undefined", "showPicker was taken away for this press");
 assert.equal(noShow.prevented, false, "with no showPicker, the click is left to the platform (native behaviour intact)");
 
-// 6. The focused segment's plate, measured in pixels: the app's sheet must leave the field's
-//    interior colourless under the caret, and the metric must be able to see Chromium's plate
-//    when it is put back (`all: revert` hands the segment to the UA sheet). A metric that sees
-//    nothing in both passes proves nothing.
+// 6. The focused segment's plate, measured in pixels. The reader asked for the blue under the
+//    caret, in the app's own #007BFE. The plate is a browser part and takes its colour from
+//    `accent-color`, so the differential mutes that accent: the plate has to vanish with it, and
+//    a metric that sees the same number in both passes proves nothing.
 const clip = {
   x: Math.round(geometry.box.left + 6),
   y: Math.round(geometry.box.top + 6),
@@ -270,26 +272,20 @@ async function coloredPixels(label) {
   }
   return { label, colored };
 }
-const withAppSheet = await coloredPixels("app sheet");
-const reverted = await page.evaluate(() => {
+const withAppAccent = await coloredPixels("app accent");
+await page.evaluate(() => {
   const style = document.createElement("style");
-  style.id = "revert-plate";
-  // The base state is the only state the segments answer to in Chromium, so the plate is handed
-  // back the same way the app's sheet takes it away.
-  style.textContent = `
-    input[type="datetime-local"]::-webkit-datetime-edit-hour-field,
-    input[type="datetime-local"]::-webkit-datetime-edit-minute-field {
-      all: revert !important;
-    }`;
+  style.id = "mute-accent";
+  // A browser part takes its colour from the page's accent, so muting the accent is the honest
+  // differential: the plate is the accent's doing, not a background the app painted.
+  style.textContent = `input[type="datetime-local"] { accent-color: transparent !important; }`;
   document.head.appendChild(style);
-  return true;
 });
-assert.ok(reverted, "the UA plate was handed back for the second pass");
-const withUaPlate = await coloredPixels("UA plate restored");
-await page.evaluate(() => document.getElementById("revert-plate")?.remove());
-console.log(`focused segment plate: ${withAppSheet.colored} colored px with the app's sheet, ${withUaPlate.colored} with Chromium's plate restored (the restore hands every declaration back with all: revert !important, so it meets the app's important declarations head-on)`);
-assert.ok(withUaPlate.colored > 120, `the metric can see Chromium's plate (${withUaPlate.colored} px) — the measurement is real`);
-assert.ok(withAppSheet.colored <= 40, `the app's sheet leaves no plate under the caret (${withAppSheet.colored} colored px, plate pass ${withUaPlate.colored})`);
+const withMutedAccent = await coloredPixels("accent muted");
+await page.evaluate(() => document.getElementById("mute-accent")?.remove());
+console.log(`focused segment plate: ${withAppAccent.colored} colored px with the app's accent, ${withMutedAccent.colored} with accent-color muted`);
+assert.ok(withAppAccent.colored > 100, `the focused segment wears a plate (${withAppAccent.colored} px) — the blue under the caret the reader asked for`);
+assert.ok(withMutedAccent.colored < withAppAccent.colored - 60, `the plate is the accent's doing (${withMutedAccent.colored} px muted)`);
 
 // 6b. The field's own focus ring, in the band *around* the field: clearing the plate with no
 //     ring in its place leaves a bare caret, and the app's global `input:focus-visible` reset is
@@ -398,4 +394,4 @@ assert.ok(
 
 await browser.close();
 server.close();
-console.log(`datetime-local: the hour/minute press types and stays quiet (${typed}); the date, the glyph and the keyboard open the calendar; the plate is gone (${withAppSheet.colored} colored px vs ${withUaPlate.colored} with Chromium's plate restored) and the field's ring is painted (${ringOn.ring} px, ${ringOff.ring} muted).`);
+console.log(`datetime-local: the hour/minute press types and stays quiet (${typed}); the date, the glyph and the keyboard open the calendar; the focused segment wears the app's plate (${withAppAccent.colored} colored px, ${withMutedAccent.colored} with the accent muted); the field's ring is painted (${ringOn.ring} px, ${ringOff.ring} muted).`);

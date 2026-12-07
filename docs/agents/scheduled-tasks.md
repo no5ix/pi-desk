@@ -233,19 +233,19 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   click is left to the platform untouched. Swallowing a press instead of aiming it is the report this pins: the first
   fix assumed the segments were DOM nodes, fell back to "the right half is the time", ate the calendar glyph's own
   click zone, and left the reader with "even if I click it, nothing happens".
-  The focused segment is browser-painted on an accent-blue plate with white ink, a state the app never chose. The plate
-  is cleared on the segment's **base** state (`::-webkit-datetime-edit-*-field` → `background: transparent; color: inherit; outline: none`):
-  `:focus` on those pseudo-elements **never matches** in Chromium, so a rule written on the focused state is dead CSS
-  that looks right and changes nothing. The `outline` is that report's dark-mode half: under the keyboard Chromium draws
-  its auto focus ring around the **segment** — the blue twin arcs of `[10]` around the hour the reader adjusted — and the
-  app's `input:focus-visible { outline: none !important }` reset is written on the `input`, one level **above** the field's
-  closed shadow tree, so it cannot reach the segment; only a rule on the segment itself can. The field then wears the
-  app's focus ring, and that rule is `!important`
-  because the global `input:focus-visible` reset answers `outline: none !important` — a normal ring is swallowed there,
-  and a cleared plate with no ring leaves a bare caret, which is not a focus indicator.
+  The focused segment is the **browser's** painting — a plate on the segment under the caret, and under the keyboard a
+  focus ring around that segment — and the reader wants it in the app's blue. The colour is taken from `accent-color`
+  (`--field-accent: #007BFE`, declared in both theme blocks), because that is the only lever a browser part reads: a
+  `background-color` on `::-webkit-datetime-edit-*-field` cannot aim at the focused segment, since those parts answer only
+  to their **base** state (`:focus` on them **never matches** in Chromium, measured) and the base state is every segment at
+  once — writing a background there paints the whole field, not the hour under the caret. Clearing the plate that way is
+  the regression this note pins: it left only the segment's ring, which reads as blue `[10]` arcs in dark mode and as
+  nothing at all in light. The field also wears the app's focus ring, and that rule is `!important` because the global
+  `input:focus-visible` reset answers `outline: none !important` — a normal ring is swallowed there, and a field with only
+  a bare caret has no focus indicator.
   `node e2e/datetime-field-picker.mjs` measures it in a real Chromium (which presses call `showPicker`, that the hour
-  press types into the value, and a pixel differential of the plate and of the ring, each with the app's sheet against
-  the browser's own behavior restored, and that a rule written on the segment selector reaches the segment's pixels);
+  press types into the value, a pixel differential of the plate (accent on, accent
+  muted) and of the ring (ring on, ring muted), and that a rule written on the segment selector reaches the segment's pixels);
   `lib/datetime-input.test.mjs` pins the split and the CSS forms. The calendar popup's **pixels** and Chromium's own
   focus ring are the two things headless Chromium does not paint, so those are confirmed by eye.
 - The sidebar carries the same wait in **two halves of one rule** (`lib/sidebar-send-later.ts`), so a
