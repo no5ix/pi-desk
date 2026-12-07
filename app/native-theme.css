@@ -25622,7 +25622,26 @@ button.workspace-search-file-head:hover {
 
 /* The header's controls are plates, not boxes: they are told apart by their fill and
    the gap between them, so the hairline around each is dropped here. The border box is
-   kept transparent so a control's measured size never moves with its border. */
+   kept transparent so a control's measured size never moves with its border.
+   All three (the range select, "Sample now", the polling switch) share one plate token, so
+   the group's fill is one decision, and a theme overrides it once. */
+.res-range-select,
+.res-button {
+  --res-control-bg: var(--bg-panel);
+  --res-control-bg-press: var(--bg-selected);
+}
+
+/* The dark page's plate is `#313131` (by request): the dark theme's `--bg-panel` *is* the page
+   (#19191a), so the controls read as flat background and only a fill says "this is a control".
+   The press step is the same plate lit, derived from the one hex, so the group has a single
+   colour in every theme. `--bg-hover`/`--bg-selected` are translucent overlays, so on the dark
+   plate they cannot be the press: they would replace the fill with the page under it. */
+html.dark .res-range-select,
+html.dark .res-button {
+  --res-control-bg: #313131;
+  --res-control-bg-press: color-mix(in srgb, #313131 88%, #fff);
+}
+
 .res-range-select {
   min-width: 96px;
   font-size: var(--fs-caption);
@@ -25630,12 +25649,12 @@ button.workspace-search-file-head:hover {
   /* With no hairline, the fill is the only thing that says "this is a control": the
      shared select's `--surface-muted` is a *lighter* plate than the page on the light
      themes, so the range control read as flat background. The plate is the buttons'
-     `--bg-panel` and the press one step deeper, so the control stays a plate in both themes. */
-  background: var(--bg-panel);
+     `--res-control-bg` and the press one step deeper, so the control stays a plate in both themes. */
+  background: var(--res-control-bg);
 }
 .res-range-select:hover:not(:disabled),
 .res-range-select[data-state="open"] {
-  background: var(--bg-selected);
+  background: var(--res-control-bg-press);
 }
 
 .res-button {
@@ -25646,20 +25665,20 @@ button.workspace-search-file-head:hover {
   padding: 0 10px;
   border: var(--hairline) solid transparent;
   border-radius: var(--radius-sm);
-  background: var(--bg-panel);
+  background: var(--res-control-bg);
   color: var(--text-muted);
   font: inherit;
   font-size: var(--fs-caption);
   cursor: pointer;
 }
-.res-button:hover { background: var(--bg-hover); color: var(--text); }
+.res-button:hover { background: var(--res-control-bg-press); color: var(--text); }
 .res-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* The polling switch, in the header beside "Sample now". Stopped, it is the way back in, so it
    wears the pressed plate: the control says which state the page is in, not only what the click
    does. */
 .res-button--stop[aria-pressed="true"] {
-  background: var(--bg-selected);
+  background: var(--res-control-bg-press);
   color: var(--text);
 }
 
