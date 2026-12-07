@@ -353,18 +353,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const chatOnly = workspaceKind === "chat" || session?.workspaceKind === "chat";
 
   // Send Later: the prompts this conversation is still waiting for. The card is read off the
-  // Scheduled store, because the `Once` task is where a waiting prompt really lives — so the
-  // composer's ×, the Scheduled page's Delete, and the run that finally delivers the prompt
-  // all end this row by that one route, and a reload of the conversation still shows the wait.
-  // The store rides the browser's one shared app-events stream (lib/app-events/bus.ts), so the
-  // open chat pays no connection for it. `runDeliveries` is read alongside the list so the card
-  // retires in the frame its prompt's bubble arrives, not when the list refetch lands: a waiting
-  // card that outlives the prompt it waited for shows the reader their words twice.
+  // Scheduled store, because the `Once` task is where a waiting prompt really lives. The card
+  // itself is derived at `pendingSendLater` below, where the conversation's own messages can join
+  // the test; the store rides the browser's one shared app-events stream (lib/app-events/bus.ts),
+  // so the open chat pays no connection for it.
   const { tasks: scheduledTasks, runDeliveries } = useScheduledTasks();
-  const pendingSendLater = useMemo(
-    () => pendingSendLaterTasks(scheduledTasks, session?.id ?? null, sendLaterDeliveredTaskIds(runDeliveries, session?.id)),
-    [scheduledTasks, session?.id, runDeliveries],
-  );
 
   const messageRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
@@ -458,6 +451,30 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     loadedWindow,
   });
   const sessionBusy = agentRunning || bashRunning;
+  /**
+   * The Send Later prompts this conversation is still waiting for, as its waiting cards.
+   *
+   * The card is derived from the Scheduled task, so everything that ends the wait ends the row by
+   * that one route — the composer's ×, the Scheduled page's Delete, and the run that finally
+   * delivers the prompt — and a reload of the conversation still shows the wait. `runDeliveries`
+   * retires the card in the frame its prompt's bubble arrives, not when the list refetch lands.
+   *
+   * `messages` is the third arrival and the only one that cannot be late: the conversation's own
+   * rows. A prompt the reader can already see here, with its pictures, must not be shown a second
+   * time by the dashed card under it — that pair is the report "when the Send Later message was
+   * triggered, the images and prompt were duplicated once". It is asked last, and only for the few
+   * tasks that survived the store's two tests, so the scan costs an ordinary render nothing.
+   */
+  const pendingSendLater = useMemo(
+    () => pendingSendLaterTasks(
+      scheduledTasks,
+      session?.id ?? null,
+      sendLaterDeliveredTaskIds(runDeliveries, session?.id),
+      messages,
+    ),
+    [scheduledTasks, session?.id, runDeliveries, messages],
+  );
+
   // The prompt a scheduled run delivers starts a run **in this conversation**. The scheduled
   // store's own event frames are the fast path for retiring that prompt's waiting card, and this
   // is the guarantee under it: the conversation began working, so a prompt scheduled into it may

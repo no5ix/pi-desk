@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSyn
 import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "../atomic-file";
+import { isPidAlive } from "./lease";
 import {
   MAX_RUNS_PER_TASK,
   type ScheduledRun,
@@ -227,20 +228,26 @@ export function claimRunNotice(runId: string, agentDir = getAgentDir()): boolean
     if ((error as { code?: string } | null)?.code !== "EEXIST") throw error;
     return false;
   }
-  pruneNoticeMarkers(dir);
+  pruneMarkers(dir, MAX_NOTICE_MARKERS);
   return true;
 }
 
 /** The notice markers are a bounded set, oldest first out. */
 export const MAX_NOTICE_MARKERS = 500;
-function pruneNoticeMarkers(dir: string): void {
+/** The slot claims are bounded the same way: one small marker per claimed slot. */
+export const MAX_SLOT_MARKERS = 500;
+/** How long a slot marker's owner gets to advance the task before a peer may take the slot. */
+const SLOT_TAKEOVER_MS = 60_000;
+
+/** A bounded directory of small markers, oldest first out. */
+function pruneMarkers(dir: string, max: number): void {
   let names: string[];
   try {
     names = readdirSync(dir);
   } catch {
     return;
   }
-  if (names.length <= MAX_NOTICE_MARKERS) return;
+  if (names.length <= max) return;
   const stat = names.map((name) => {
     try {
       return { name, mtime: statSync(join(dir, name)).mtimeMs };
@@ -249,12 +256,94 @@ function pruneNoticeMarkers(dir: string): void {
       return { name, mtime: Number.POSITIVE_INFINITY };
     }
   }).sort((a, b) => a.mtime - b.mtime);
-  for (const entry of stat.slice(0, names.length - MAX_NOTICE_MARKERS)) {
+  for (const entry of stat.slice(0, names.length - max)) {
     try {
       rmSync(join(dir, entry.name), { force: true });
     } catch {
       // The next claim prunes again; a marker that will not delete is not worth a crash.
     }
+  }
+}
+
+/** The marker name of one task's one slot: a file name, so the id is validated and the stamp is escaped. */
+function slotMarkerName(taskId: string, slot: Date): string {
+  if (!UUID_PATTERN.test(taskId)) throw new Error("Invalid task id");
+  return `${taskId}-${slot.toISOString().replace(/[:.]/g, "-")}.slot`;
+}
+
+function slotMarkerDir(agentDir: string): string {
+  const dir = join(scheduledTasksDir(agentDir), "slots");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+/**
+ * Take the one-per-slot right to run a task's slot, across processes.
+ *
+ * `claimSlot`'s value test (`lastScheduledFor` equals the slot the process read) is a
+ * read-compare-write: it is atomic inside one process and last-writer-wins **between** two, so
+ * three processes that booted over a dead owner's scheduler lease all pass the same test, all
+ * advance the value, and all start a run. A reader's Send Later prompt then lands in their
+ * conversation once per process — two copies of the words and two copies of the pictures, which
+ * is the report "the images and prompt were duplicated". A comparison of stored values cannot fix
+ * that, because all three write the *same* value: there is nothing left to tell them apart.
+ *
+ * So the slot is claimed the way a run's notice is claimed: an exclusive create (`O_EXCL`) has
+ * exactly one winner, and the losers are refused. The claim is taken **after** the value test, so
+ * a process that fails the test never consumes the slot for the peer that passed it.
+ */
+export function claimScheduledSlot(taskId: string, slot: Date, agentDir = getAgentDir()): boolean {
+  // The id becomes a file name, exactly as a notice marker's does: a name that is not a uuid is
+  // not a task, and it never reaches the filesystem.
+  if (!UUID_PATTERN.test(taskId)) return false;
+  const dir = slotMarkerDir(agentDir);
+  const path = join(dir, slotMarkerName(taskId, slot));
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      writeFileSync(path, `${process.pid} ${slot.toISOString()}\n`, { flag: "wx", mode: 0o600 });
+      pruneMarkers(dir, MAX_SLOT_MARKERS);
+      return true;
+    } catch (error) {
+      // EEXIST is the honest answer: somebody else owns this slot.
+      if ((error as { code?: string } | null)?.code !== "EEXIST") throw error;
+      if (attempt === 0 && releaseDeadSlotMarker(path)) continue;
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Free a slot this process claimed and did not use (its task vanished between the claim and the
+ * write), so the slot is retryable rather than spent. Only a marker naming this process is removed:
+ * a peer's claim is never touched.
+ */
+export function releaseScheduledSlot(taskId: string, slot: Date, agentDir = getAgentDir()): void {
+  if (!UUID_PATTERN.test(taskId)) return;
+  const path = join(slotMarkerDir(agentDir), slotMarkerName(taskId, slot));
+  try {
+    const owner = Number.parseInt(readFileSync(path, "utf8").trim().split(/\s+/)[0] ?? "", 10);
+    if (owner !== process.pid) return;
+    rmSync(path, { force: true });
+  } catch {
+    // Nothing of ours to release.
+  }
+}
+
+/**
+ * Take a slot from an owner that died holding it: the marker names a pid, and a process that is
+ * gone cannot advance the task, so the slot would strand with it. Only a dead owner past a grace
+ * period is taken, so a live owner mid-`updateTask` never loses its claim.
+ */
+function releaseDeadSlotMarker(path: string): boolean {
+  try {
+    const owner = Number.parseInt(readFileSync(path, "utf8").trim().split(/\s+/)[0] ?? "", 10);
+    if (!Number.isFinite(owner) || owner === process.pid || isPidAlive(owner)) return false;
+    if (Date.now() - statSync(path).mtimeMs < SLOT_TAKEOVER_MS) return false;
+    rmSync(path, { force: true });
+    return true;
+  } catch {
+    return false;
   }
 }
 

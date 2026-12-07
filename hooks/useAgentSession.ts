@@ -2770,7 +2770,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (!sid) throw new Error("Unable to create a session for the prompt");
         targetSessionId = sid;
       }
-      await scheduledApi.create(buildSendLaterTaskInput({
+      const createdTask = await scheduledApi.create(buildSendLaterTaskInput({
         prompt: message,
         ...(images?.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
         cwd: cwdForTask,
@@ -2795,7 +2795,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the prompt itself, and this prompt has not been sent — a second copy of the words in
       // the chat, one of them a lie about the moment, is what the reader has to reconcile.
       // When the moment arrives the run delivers the prompt here and the card goes away.
-      if (!session && isNew && targetSessionId) promoteNewSession(1, message);
+      //
+      // A conversation created for this send is promoted with **zero** messages and no title of
+      // its own: the sidebar row it reports is transient, and claiming one message plus the
+      // prompt's first line would paint a message the transcript does not contain and put the
+      // scheduled words in front of the reader twice — once as the row's title at once, once as
+      // the delivered prompt at the moment. The task's own sidebar row (`lib/sidebar-send-later.ts`)
+      // is the honest one: it names the send, its moment and its project, and it retires when the
+      // conversation gains a file.
+      if (!session && isNew && targetSessionId) promoteNewSession(0, createdTask?.name ?? message);
       // No success toast: the conversation shows the waiting card the instant the task exists,
       // so the toast repeated the same news in a plate that covered the composer's own words.
     } catch (error) {

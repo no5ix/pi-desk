@@ -288,6 +288,86 @@ export function sendLaterDeliveredTaskIds(
 }
 
 /**
+ * One picture's cheap identity, shared by a task's stored copy and a transcript's image block.
+ *
+ * The transcript is the thing the reader is looking at, so matching a prompt's pictures across
+ * the two stores has to be cheap enough to run on every render of an open conversation: the mime
+ * type, the byte length and a slice of the base64 are the same string for the same bytes, and
+ * they cost nothing to read off a message that is already in memory.
+ */
+function imageIdentity(image: unknown): string {
+  if (!image || typeof image !== "object") return "";
+  const record = image as { mimeType?: unknown; data?: unknown };
+  const data = typeof record.data === "string" ? record.data : "";
+  if (!data) return "";
+  const mime = typeof record.mimeType === "string" ? record.mimeType : "";
+  return `${mime}:${data.length}:${data.slice(0, 48)}`;
+}
+
+/** The words and the pictures of one transcript row, read off either content shape. */
+function transcriptRowContent(message: unknown): { text: string; images: string[] } {
+  if (!message || typeof message !== "object") return { text: "", images: [] };
+  const content = (message as { content?: unknown }).content;
+  if (typeof content === "string") return { text: content, images: [] };
+  if (!Array.isArray(content)) return { text: "", images: [] };
+  const images: string[] = [];
+  let text = "";
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const entry = block as { type?: unknown; text?: unknown };
+    if (entry.type === "text" && typeof entry.text === "string") text += entry.text;
+    else if (entry.type === "image") {
+      const identity = imageIdentity(block);
+      if (identity) images.push(identity);
+    }
+  }
+  return { text, images };
+}
+
+/**
+ * Whether this conversation's own transcript already shows the prompt the task carries.
+ *
+ * The waiting card is *derived* from the Scheduled store, so it can outlive the prompt it waited
+ * for: the prompt arrives on the conversation's event stream, and the card retires on the
+ * scheduler's frame or the task-list refetch. When neither reaches this window — the page opened
+ * the conversation off the sidebar's waiting row, the run landed while the tab was asleep, the
+ * task list is mid-refetch, the frame named a session this window has not adopted — the reader
+ * sees their words and their pictures **twice**: the delivered row, and the dashed card under it
+ * carrying the same prompt and the same attachments. The report says it exactly: "when the Send
+ * Later message was triggered, the images and prompt were duplicated once".
+ *
+ * The transcript is the authority the reader is reading, so it settles the question directly:
+ * the same words **and** the same pictures in a user row of this conversation means the prompt
+ * has arrived here, whatever the store's frames have managed to say about it. A row with the
+ * words and none of the pictures is not the delivery, and neither is a prompt-only match for a
+ * task whose pictures are the message.
+ */
+export function sendLaterPromptInTranscript(
+  task: Pick<ScheduledTaskView, "prompt" | "images">,
+  messages: readonly unknown[] | undefined,
+): boolean {
+  if (!messages?.length) return false;
+  const prompt = (task.prompt ?? "").trim();
+  const wanted = (task.images ?? [])
+    .map((image) => imageIdentity(image))
+    .filter((identity) => identity !== "");
+  // A task with neither words nor pictures says nothing about the transcript; never retire on it.
+  if (!prompt && wanted.length === 0) return false;
+  for (const message of messages) {
+    if (!message || typeof message !== "object") continue;
+    if ((message as { role?: unknown }).role !== "user") continue;
+    const { text, images } = transcriptRowContent(message);
+    const rowText = text.trim();
+    // The words must match exactly: a prompt-only task matches a prompt-only row, and an
+    // images-only task (an empty prompt with attachments) matches a row with no words.
+    if (rowText !== prompt) continue;
+    if (wanted.length > 0 && !wanted.every((identity) => images.includes(identity))) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
  * The prompts this conversation is still waiting for, oldest moment first.
  *
  * A Send Later prompt lives in the Scheduled store, not in the session file: it is a real
@@ -302,11 +382,16 @@ export function sendLaterDeliveredTaskIds(
  * `deliveredTaskIds` is the same test read off the event stream instead of the task list
  * (`sendLaterDeliveredTaskIds`): it retires the card the moment the run's session is known,
  * in the frame the prompt's own bubble arrives, and the refetch confirms what it already said.
+ *
+ * `transcriptMessages` is the last and most direct of the three arrivals: the conversation's own
+ * rows (`sendLaterPromptInTranscript`). It is the one that cannot be late, so a prompt that is
+ * visibly in this chat never has a second copy of itself in the card below it.
  */
 export function pendingSendLaterTasks(
   tasks: readonly ScheduledTaskView[],
   sessionId: string | null | undefined,
   deliveredTaskIds?: ReadonlySet<string>,
+  transcriptMessages?: readonly unknown[],
 ): ScheduledTaskView[] {
   if (!sessionId) return [];
   return tasks
@@ -314,6 +399,7 @@ export function pendingSendLaterTasks(
       task.targetSessionId === sessionId
       && !sendLaterPromptArrived(task, sessionId)
       && !(deliveredTaskIds?.has(task.id) ?? false)
+      && !sendLaterPromptInTranscript(task, transcriptMessages)
       && isSendLaterTask(task))
     .sort((a, b) => (sendLaterMomentMs(a) ?? 0) - (sendLaterMomentMs(b) ?? 0));
 }

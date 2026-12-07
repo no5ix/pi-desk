@@ -7,9 +7,11 @@ import { acquireLease, isPidAlive, readLeaseInfo, releaseLease, type LeaseInfo }
 import { executeRun, type RunnerDeps, type RunOutcome } from "./runner";
 import {
   appendRun,
+  claimScheduledSlot,
   getTask,
   listRuns,
   listTasks,
+  releaseScheduledSlot,
   scheduledTasksDir,
   updateRun,
   updateTask,
@@ -198,12 +200,22 @@ export class Scheduler {
     const current = getTask(task.id, this.agentDir);
     if (!current || !current.enabled) return undefined;
     if (new Date(current.lastScheduledFor ?? current.createdAt).getTime() !== since.getTime()) return undefined;
-    return updateTask(task.id, (stored) => ({
+    // The value test above is a read-compare-write: last-writer-wins between processes, so three
+    // processes that booted over a dead owner's lease all pass it and all start a run — a Send
+    // Later prompt lands in the reader's conversation once per process, words and pictures alike.
+    // The claim of the slot itself is therefore an exclusive create, which has exactly one winner.
+    // It is taken after the value test on purpose: a process that fails the test must not spend the
+    // slot the peer that passed it is about to run. A claim this process takes and cannot use (the
+    // task went away under it) is released, so the slot stays retryable.
+    if (!claimScheduledSlot(task.id, slot, this.agentDir)) return undefined;
+    const claimed = updateTask(task.id, (stored) => ({
       ...stored,
       lastScheduledFor: slot.toISOString(),
       // A one-time task is finished the moment its slot is claimed.
       ...(stored.schedule.kind === "once" ? { enabled: false } : {}),
     }), this.agentDir);
+    if (!claimed) releaseScheduledSlot(task.id, slot, this.agentDir);
+    return claimed;
   }
 
   private recordSkipped(task: ScheduledTask, slot: Date, reason: "app-asleep" | "overlap", skippedSlots: number): void {
@@ -259,9 +271,32 @@ export class Scheduler {
     const task = getTask(taskId, this.agentDir);
     if (!task) throw new RunRejectedError("not_found", "Task not found");
     if (this.hasLiveRun(taskId)) throw new RunRejectedError("already_running", "This task is already running");
+    if (this.deliveredTargetRun(task)) {
+      // A Send Later is one prompt into one conversation, and that conversation already has it.
+      // "Run now" is a retry knob for a job that opens its own session; replaying a Send Later
+      // prints the reader's words and their pictures a second time under the first copy, which is
+      // the duplication this whole path exists to prevent. The task is a finished row: the sweep
+      // (or its Delete) retires it, and a new send is made in the composer.
+      throw new RunRejectedError(
+        "already_running",
+        "This prompt was already delivered to its conversation, so it was not sent again. Delete the finished row, or schedule the prompt again from the composer.",
+      );
+    }
     const started = this.begin(task, { trigger: "manual" });
     const run = await started.sessionKnown;
     return { run, done: started.done };
+  }
+
+  /**
+   * Whether a run of this task already put its prompt into the conversation it targets — the same
+   * test the conversation's waiting card asks (`sendLaterPromptArrived`), read off the run index
+   * the scheduler owns. A run that names no session says nothing; a run that reached this task's
+   * target is the delivery.
+   */
+  private deliveredTargetRun(task: ScheduledTask): boolean {
+    const target = typeof task.targetSessionId === "string" ? task.targetSessionId : "";
+    if (!target) return false;
+    return listRuns(task.id, this.agentDir).some((run) => run.sessionId === target);
   }
 
   private begin(
