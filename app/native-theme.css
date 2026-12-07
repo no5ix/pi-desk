@@ -12455,6 +12455,10 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   row-gap: 4px;
   padding: 8px 10px 8px 12px;
   color: var(--text-muted);
+  /* No outline. The owner row is a page-level status line, not a boxed alert: the
+     `.scheduled-notice` hairline drew a rule around a card that already sits on its own
+     surface and, for the quiet accent wash below, a coloured box inside a coloured box. */
+  border: none;
 }
 
 .scheduled-owner-summary {
