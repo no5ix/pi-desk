@@ -498,8 +498,15 @@ the close, unmounted by a timer — not `animationend`, which never arrives unde
 `prefers-reduced-motion: reduce`. The closing row is a ghost: `pointer-events: none` (its × is
 wired to an index that no longer exists) and its thumbnails' ink is hidden, because removing an
 attachment revokes its blob URL and a revoked preview fades as a broken frame, not a picture. The
-item is `min-height: 0` + `overflow: hidden` (that is what lets a 0fr track clip it), so the
-previews' × — it overhangs its thumb by 4px — keeps its room inside the strip's own padding.
+item is `min-height: 0` + `overflow: hidden` (that is what lets a 0fr track clip it) and it carries
+**no padding of its own** — measured: a padded box cannot shrink below its padding, so a padded item
+floors the closing track at 12px, the row stops shrinking ~50ms into its 220ms, and the last 12px
+collapses in one step the frame the kept content is unmounted, which is the tail "going down twice".
+The previews' × room (it overhangs its thumb by 4px) and the gap to the card are the strip's own
+padding and the previews' and the pill's own margins, all **inside** the clip, where they travel with
+the track: the closed row is exactly 0 tall and the unmount moves nothing. Measured per frame in
+Chromium over the 220ms: +13, +18, +18, +8, +4, +4, +2, +2, +1, +1 …, the row at 0 by ~200ms, and no
+step at the unmount — the same front-loaded curve the opening uses, in both directions.
 
 The row under the card (`.composer-context-row`) is the composer's second line on every
 tier: the project a new session picks, the branch of it, and the model a routed request

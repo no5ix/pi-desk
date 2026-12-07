@@ -14234,26 +14234,24 @@ html.native-desktop :is(
 .composer-prepare-row.is-closing .composer-attachments {
   opacity: 0;
 }
+/* The clipped item carries NO padding of its own, and that is measured, not stylistic. A box
+ * cannot shrink below its padding, so a padded item floors the closing track at its padding: with
+ * the previews' 6px top and 6px bottom as the item's own padding, the row stopped shrinking at 12px
+ * about 50ms into its 220ms, the tail sat still for the rest of the animation, and the last 12px
+ * collapsed in one step the frame the kept content was unmounted (measured: +12px at 285ms) — that
+ * is the chat body "going down twice". So the room the previews' × needs, and the gap to the card,
+ * live on the content INSIDE the clip (the strip's own padding, the previews' and the pill's own
+ * margins): the closed row is then exactly 0 tall, the whole 220ms has room to move, and the
+ * unmount moves nothing. */
 .composer-prepare-row > * {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  /* The gap to the card lives INSIDE the clipped item, never as its margin. A margin sits outside
-   * the grid track, so it is not part of the animated height: the row's ink and its space closed on
-   * the curve, and the strip's 6px (the pill's 8px) of margin collapsed as a step the frame the kept
-   * content was unmounted — the tail dropped by itself at the end of the glide, which is the chat
-   * body "going down twice". Padding is inside the box, so the track closes to exactly zero and the
-   * unmount moves nothing. */
-  margin-bottom: 0;
 }
-/* The row clips its content, so the previews' × — which overhangs its thumb by 4px, top and right —
- * needs the room inside the strip's own box. That room and the gap to the card are the strip's own
- * padding (6px all round), which keeps the row's resting height exactly what it was. */
-.composer-prepare-row > .composer-attachments {
-  padding: 6px;
-}
-.composer-prepare-row > .composer-send-later-row {
-  padding-bottom: 8px;
+.composer-prepare-row > * > .composer-attachments {
+  /* The previews' × overhangs its thumb by 4px, top and right; this room is inside the clip, so it
+   * travels with the track instead of flooring it. */
+  padding: 6px 6px 0;
 }
 @keyframes composer-prepare-row-open {
   from {

@@ -82,7 +82,11 @@ export function ComposerPrepareRow({
 
   return (
     <div className={classes.join(" ")}>
-      {show ? (open ? children : openChildrenRef.current) : null}
+      {/* The clipped item. It carries no padding of its own on purpose: app/native-theme.css
+          explains why a padded box floors a 0fr track and stops the close half way. */}
+      <div className="composer-prepare-row-inner">
+        {show ? (open ? children : openChildrenRef.current) : null}
+      </div>
     </div>
   );
 }
