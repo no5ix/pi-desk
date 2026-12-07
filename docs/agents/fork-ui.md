@@ -1449,19 +1449,27 @@ them is going right now". `AppShell.topbar-branch.test.mjs` asserts the head's p
 the sidebar, the panel and the Settings icon, and that the running eyes stay `M8 13h2` /
 `M14 13h2`.
 
-**The leading head is the row's type size (11px), like every other glyph in the line.** It used to
-be drawn well above the buckets (19px): at the buckets' size the head read smaller than the count
-beside it, so the row's label looked like one more bucket, and the user asked for that head a little
-bigger. The next request reversed the size and named the rule: "all the icon on the second line
-should be the same font size as the extra info text" (2026-08). The box is 11px on a **1.9** stroke,
-which paints the row's 0.87px line — the same ink as the side-chat bubble and the running head beside
-it; the 1.4 that belonged to the 19px box paints a 0.64px hair at this size. The head no longer towers
-over the labels, and the pill is the row's height again (the 19px head made it 21px tall in a 17px
-row). The state glyphs — the check, the stop, the running head — and the side-chat bubble are the same
-size: a bucket's glyph belongs to the number it counts, and `AgentRunningIcon` is the Agents panel's
-row glyph at its default size. `placeAgentsPanel` reads the chip's live box, so the card follows it
-whatever the chip measures. The test pins the head at `width="11" height="11"` /
-`strokeWidth="1.9"`, the row's `1em` glyph rule, and the running head's
+**The leading head is the row's type size (an 11px box), like every other glyph in the line — and its
+viewBox is cropped to the artwork, because the box is not the ink.** It used to be drawn well above
+the buckets (19px): at the buckets' size the head read smaller than the count beside it, so the row's
+label looked like one more bucket, and the user asked for that head a little bigger. The next request
+reversed the size and named the rule: "all the icon on the second line should be the same font size as
+the extra info text" (2026-08), so the row took the `1em` glyph rule. Equal boxes then exposed the
+last oddity: **this glyph's artwork fills only 14 of the 24 units it is drawn in** (the rect is x
+5–19, y 7–18, the knob at y 4), so an 11px box painted 6.4px of ink while the folder (20 units), the
+branch, the clock and the running head (18–19) paint 8.25–9.2px — "the subagent head icon now is
+pretty smaller than other icons". The crop is the fix: `viewBox="3 2 18 18"`, the 14-unit head
+centred in an 18-unit window, 8.56px of ink, in the row's band, with the paths unchanged (the sidebar
+row, the Agents panel and Settings › Agents draw them in the full 24 box). **The stroke belongs to the
+viewBox:** 1.4 on an 18-unit window paints the row's 0.87px line — exactly what 1.9 painted in the
+24-unit one — while 1.9 on the crop paints 1.16px and turns the head bold beside the side-chat bubble.
+The head no longer towers over the labels, and the pill is the row's height again (the 19px head made
+it 21px tall in a 17px row). The state glyphs — the check, the stop, the running head — and the
+side-chat bubble are the same size: a bucket's glyph belongs to the number it counts, and
+`AgentRunningIcon` is the Agents panel's row glyph at its default size. `placeAgentsPanel` reads the
+chip's live box, so the card follows it whatever the chip measures. The test pins the head at
+`width="11" height="11"` / `viewBox="3 2 18 18"` / `strokeWidth="1.4"` and forbids the 24-unit box and
+the 1.9 stroke that came from it, the row's `1em` glyph rule, and the running head's
 `{ size = 11 }` default, so the next tweak cannot grow the buckets by accident.
 
 **No rule is drawn between the two groups.** A vertical divider inside a single control
@@ -2350,7 +2358,7 @@ worktree 自己的路径没丢：项目 tip 的 `Path` 行就是正在工作的�
 
 **头部行的顺序是 `[文件夹] 项目  [分支] 分支  [机器人] ✓2 ⚠1 ↻3  [侧聊] 2 ↻1  [时钟] 11m5s  [上下文]`。** 家族运行的计数紧跟在分支后面（它们是工作的状态），时钟是这段状态的尾巴，上下文环收尾；时钟曾排在计数之前，整行读起来像以标签结束。`components/TopbarSubagents.tsx` 是**一个按钮、两个分组**：一个家族含两种成员（ADR 0007），`countSubagents` 与 `countSideChats` 分开计数 —— 委派运行与用户自己开的会话是两件事，混在一起的 “6 runs” 无法据以行动。每组以该类型在别处已使用的图标开头（Agents 面板的机器人头、输入框与侧栏的圆圈加号）。两组打开同一个面板，所以放在**一个**控件里：两个 `role="button"` 兄弟节点等于同一动作两个目标，手机上还多一次 Tab。可访问名是两句拼在一起。
 
-**引导的机器人头与行里其它图标同字号（11px，即第二行的字号）**：在 11px 时它比旁边的数字还小，行首的标签看起来像一个计数桶，所以曾被放大到 19px；随后用户的请求把尺寸收回并给出规则 —— “第二行所有的图标要和那行文字的字号一样，现在这些图标偏大”（2026-08）。现在行用一条 CSS（`.app-topbar-subtitle-row svg { width: 1em; height: 1em }`）把每个图标（目录、分支、机器人头、侧聊气泡、计数图标、任务头、时钟、上下文环）定成 `1em`，`--topbar-chip-glyph`（chip 的下限）随之为 11px；图标原先在同一行 11px 的文字里散成 11/12/13/13.5/19，逐个传 `size` 正是散开的原因。机器人头用 11px 的盒子配 **1.9** 描边，画出和旁边侧聊气泡、运行头一样的 0.87px 线；属于 19px 盒子的 1.4 在这个尺寸只剩 0.64px 的细丝。头不再高过文字，药丸也回到行高（19px 的头把 17px 的行撑到 21px）。计数图标（对勾、停止、运行头）与侧聊气泡同尺寸 —— 计数图标的尺寸属于它所计数的那个数字，而 `AgentRunningIcon` 是 Agents 面板行图标的默认尺寸。`placeAgentsPanel` 读的是药丸的实时盒子，面板会跟着走。测试钉住 `width="11" height="11"` 与 `strokeWidth="1.9"`、行里的 `1em` 图标规则，以及运行头的 `{ size = 11 }` 默认值（该图标另有 `pulse`，默认 `true`：Agents 面板的 “Current” 借同一颗头，但以 `pulse={false}` 静止地画 —— 闪烁属于正在运行的执行）。
+**引导的机器人头与行里其它图标同字号（11px，即第二行的字号）**：在 11px 时它比旁边的数字还小，行首的标签看起来像一个计数桶，所以曾被放大到 19px；随后用户的请求把尺寸收回并给出规则 —— “第二行所有的图标要和那行文字的字号一样，现在这些图标偏大”（2026-08）。现在行用一条 CSS（`.app-topbar-subtitle-row svg { width: 1em; height: 1em }`）把每个图标（目录、分支、机器人头、侧聊气泡、计数图标、任务头、时钟、上下文环）定成 `1em`，`--topbar-chip-glyph`（chip 的下限）随之为 11px；图标原先在同一行 11px 的文字里散成 11/12/13/13.5/19，逐个传 `size` 正是散开的原因。机器人头现在是 11px 的盒子，但**盒子不等于墨迹**：这颗头的图形只占它 24 单位画框里的 14 单位（rect 在 x 5–19、y 7–18，旋钮在 y 4），所以 11px 的盒子只画出 6.4px 的墨，而目录（20 单位）、分支、时钟与运行头（18–19 单位）都画出 8.25–9.2px —— 这就是“引导的机器人头现在比其他图标小很多”。“裁 viewBox”是答案：`viewBox="3 2 18 18"`，把 14 单位的头居中放进 18 单位的窗口，墨迹 8.56px，回到行里的尺度；路径不动（侧边栏行、Agents 面板与 Settings › Agents 仍在完整的 24 画框里画同一颗头）。**描边跟着画框走**：18 单位窗口上的 1.4 画出本行 0.87px 的线（正是 24 单位上 1.9 的效果），而裁切后的 1.9 会画出 1.16px，紧挨侧聊气泡时显粗。计数图标（对勾、停止、运行头）与侧聊气泡同尺寸 —— 计数图标的尺寸属于它所计数的那个数字，而 `AgentRunningIcon` 是 Agents 面板行图标的默认尺寸。`placeAgentsPanel` 读的是药丸的实时盒子，面板会跟着走。测试钉住 `width="11" height="11"` / `viewBox="3 2 18 18"` / `strokeWidth="1.4"`（并禁止来自完整画框的 24 画框与 1.9 描边）、行里的 `1em` 图标规则，以及运行头的 `{ size = 11 }` 默认值（该图标另有 `pulse`，默认 `true`：Agents 面板的 “Current” 借同一颗头，但以 `pulse={false}` 静止地画 —— 闪烁属于正在运行的执行）。
 
 **两组之间不画分隔线**：一个按钮内部出现竖线，会被读成两个控件（就是用户指出的样子）。
 间隔只靠 10px `margin-left` 和每组自己的引导图标（机器人 / 圆圈加号）；测试断言兄弟规则只有 `margin-left: 10px`、**没有** `border-left`，且不存在 `.app-topbar-family-group--side::before`。

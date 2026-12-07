@@ -120,21 +120,31 @@ function CheckIcon() {
    head says "this family delegates runs". The running head below is shared the other
    way — the panel imports that one, at row size, so a running run has one shape.
 
-   The head is drawn at the row's **type size** (11px), the same box as the state glyphs and as
-   every other glyph of the header's second line: the row is a band of words and the chip's head
-   leads them, it does not tower over them (2026-08: "all the icon on the second line should be
-   the same font size as the extra info text, now those icons are a little bit bigger"). The size
-   is the row's rule (`1em` in app/native-theme.css); this box is the same number so the stroke's
-   math reads at it: 1.9 on an 11px box paints the same 0.87px line as the side-chat bubble and
-   the running head beside it. The old 19px box on a light 1.4 stroke painted 1.1px and stood a
-   third taller than the labels it led, which made the chip 21px tall in a 17px row.
+   The head is drawn at the row's **type size** (an 11px box), the same box as the state glyphs and
+   as every other glyph of the header's second line: the row is a band of words and the chip's head
+   leads them, it does not tower over them (2026-08: "all the icon on the second line should be the
+   same font size as the extra info text, now those icons are a little bit bigger"). The box is the
+   row's rule (`1em` in app/native-theme.css).
+
+   **The box is not the ink, and this glyph's artwork does not fill its box.** The head spans 14 of
+   the 24 units it is drawn in (the rect is x 5–19, y 7–18, with the knob at y 4), so an 11px box
+   painted 7.3px of ink across it while every other glyph in the row paints 9.1–10.1px — the folder's
+   artwork spans 20 of its 24 units, the branch, the clock and the running head 18–19. Equal boxes, a
+   visibly smaller head (2026-08: "the subagent head icon now is pretty smaller than other icons … it
+   should be the same size as other icons"). The fix crops the **viewBox** to the artwork — `3 2 18
+   18`, the 14-unit head centred in an 18-unit window, so the shape fills the box the way its
+   neighbours do: 9.4px of ink, in the row's band. The paths stay the app's one head (the sidebar's
+   row, the Agents panel and Settings › Agents draw them in the full 24 box), and the **stroke comes
+   with the crop**: 1.4 on an 18-unit viewBox paints the row's 0.87px line, exactly what 1.9 painted
+   in the 24-unit one. 1.9 on the cropped window paints 1.16px and turns the head bold beside the
+   side-chat bubble.
 
    The state glyphs — the check, the stop, the running head — are the same size on purpose: a
    bucket's glyph sits *inside* the number it counts, and `AgentRunningIcon` is shared with the
    Agents panel's rows at its default size. */
 function AgentIcon() {
   return (
-    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="11" height="11" viewBox="3 2 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="5" y="7" width="14" height="11" rx="2" />
       <path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
     </svg>

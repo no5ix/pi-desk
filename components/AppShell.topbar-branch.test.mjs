@@ -261,18 +261,25 @@ test("the family chip counts subagents and side chats apart, in one button", () 
     const source = readFileSync(new URL(file, import.meta.url), "utf8").replace(/\s+/g, " ");
     assert.ok(head.test(source), `${file} draws the same head, so the header is not the odd one`);
   }
-  // The head leads its group, and it is the row's type size (11px) like every other glyph in the
-  // line: the row is a band of words, and a 19px head made the chip 21px tall in a 17px row and
-  // stood a third over the labels beside it (2026-08: "all the icon on the second line should be
-  // the same font size as the extra info text"). The row's `1em` rule sizes it; this box keeps the
-  // stroke's math readable at that size.
+  // The head leads its group, and it is the row's type size (an 11px box) like every other glyph
+  // in the line: the row is a band of words, and a 19px head made the chip 21px tall in a 17px row
+  // and stood a third over the labels beside it (2026-08: "all the icon on the second line should be
+  // the same font size as the extra info text"). The row's `1em` rule sizes the box.
   const leadHead = counter.match(/function AgentIcon\(\) \{[\s\S]*?\n\}/);
   assert.ok(leadHead, "the chip's kind glyph is a component of its own");
   assert.match(leadHead[0], /width="11" height="11"/, "the family's head is the row's type size, not a tower over it");
-  // 1.9 on an 11px box paints the row's 0.87px line, the same ink as the side-chat bubble and the
-  // running head beside it. 1.4 (the old 19px rule) paints 0.64px at this box and turns to a hair.
-  assert.match(leadHead[0], /strokeWidth="1\.9"/, "the head keeps the row's stroke at the row's size");
-  assert.ok(!leadHead[0].includes('strokeWidth="1.4"'), "the head is not left on the 19px stroke rule at 11px");
+  // The box is not the ink. This head spans 14 of the 24 units it is drawn in, so a full-box viewBox
+  // painted 6.4px of ink in an 11px box while the folder, the branch, the clock and the running head
+  // paint 8.25-9.2px — "the subagent head icon now is pretty smaller than other icons". The viewBox
+  // is cropped to the artwork (the 14-unit head centred in an 18-unit window): 8.56px of ink, in the
+  // row's band, and the paths stay the app's one head.
+  assert.match(leadHead[0], /viewBox="3 2 18 18"/, "the cropped viewBox is what makes the head's ink match the row's");
+  assert.ok(!leadHead[0].includes('viewBox="0 0 24 24"'), "the head is not left in the 24-unit box that made it read small");
+  // The stroke belongs to the viewBox: 1.4 on an 18-unit window paints the row's 0.87px line, which
+  // is what 1.9 painted in the 24-unit one. 1.9 on the crop paints 1.16px and turns the head bold
+  // beside the side-chat bubble and the running head.
+  assert.match(leadHead[0], /strokeWidth="1\.4"/, "the stroke follows the crop and keeps the row's 0.87px line");
+  assert.ok(!leadHead[0].includes('strokeWidth="1.9"'), "the head is not left on the full-box stroke inside the crop");
   assert.ok(!leadHead[0].includes('width="19"'), "the head is not left at the size that towered over the labels");
   assert.match(counter, /export function AgentRunningIcon\(\{ size = 11(, pulse = true)?(, strokeWidth\??)/,
     "the running head still defaults to the header's 11px");
