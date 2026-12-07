@@ -13774,6 +13774,27 @@ html.native-desktop :is(
   background: var(--bg-hover);
   color: var(--text);
 }
+/* The armed moment went past while the prompt was being written. The pill says so in the ink
+ * the `+` page's own field uses, its words ride the pill's row (wrapping to a line of their own
+ * where the width runs out), and the Send wears the reason: a moment in the past sends nothing,
+ * and the reader used to meet silence where the refusal should be. */
+.composer-send-later-pill[data-past="true"] {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+}
+.composer-send-later-pill[data-past="true"]:hover {
+  color: var(--warning);
+}
+.composer-send-later-row[data-past="true"] {
+  flex-wrap: wrap;
+}
+.composer-send-later-past {
+  min-width: 0;
+  color: var(--warning);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  overflow-wrap: anywhere;
+}
 .composer-send-later-pill-time {
   min-width: 0;
   overflow: hidden;

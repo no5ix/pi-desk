@@ -62,6 +62,29 @@ export function sendLaterValueLabel(at: number | null, locale?: string): string 
 }
 
 /**
+ * `Date.now()`, re-read while a moment is armed — the composer's clock for its own pill.
+ *
+ * A moment is armed once and read many times: the reader picks 13:35, writes for ten minutes,
+ * and the pill's label never changed while the moment it names went past. Every question about
+ * an armed moment (`is it still in the future?`) has to be asked against a clock that moves, so
+ * the composer and the pill answer it from one number. The interval belongs to the composer that
+ * wears the pill and runs only while the moment is armed, never to the page owner.
+ *
+ * The number is compared, never printed, so the first (server) render has no label to mismatch.
+ */
+export function useSendLaterClock(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 5_000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+/**
  * The `+` › Send Later page: the quick moments as rows, plus a `datetime-local` field
  * for a moment of the reader's own. A row arms the moment and closes the page; the field
  * arms it as it is typed. Nothing repeats the chosen time back in words — the pill above
@@ -162,27 +185,37 @@ export function SendLaterPill({
   locale,
   onChange,
   onOpen,
+  past = false,
 }: {
   at: number;
   locale?: string;
   onChange: (at: number | null) => void;
   onOpen: () => void;
+  /** The armed moment went past while the prompt was being written. */
+  past?: boolean;
 }) {
   const { t } = useI18n();
   const label = formatSendLaterTime(at, locale);
+  const refusal = t("chat.sendLaterPast");
   return (
-    <div className="composer-send-later-row">
+    <div className="composer-send-later-row" data-past={past ? "true" : undefined}>
       <button
         type="button"
         className="composer-send-later-pill"
         onClick={onOpen}
-        title={`${label} · ${formatSendLaterRelative(at)} · ${t("chat.sendLaterChange")}`}
+        data-past={past ? "true" : undefined}
+        title={past
+          ? `${label} · ${refusal}`
+          : `${label} · ${formatSendLaterRelative(at)} · ${t("chat.sendLaterChange")}`}
         aria-label={`${t("chat.sendLaterAt")} ${label}`}
       >
         <ClockIcon size={12} strokeWidth={1.9} />
         <span className="composer-send-later-pill-time">{label}</span>
       </button>
       <SendLaterClearButton onClick={() => onChange(null)} label={t("chat.sendLaterClear")} />
+      {/* Said where the reader is looking, before the press, and again by the disabled Send:
+       * a moment that has passed sends nothing, and silence is the report this replaces. */}
+      {past && <span className="composer-send-later-past" role="status">{refusal}</span>}
     </div>
   );
 }

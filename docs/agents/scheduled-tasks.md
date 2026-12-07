@@ -134,7 +134,12 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   row's card and this box are the three boxes that share it.
 - **Send Later** (`lib/send-later.ts`, `components/ComposerSendLater.tsx`): the `+` hub's row opens a page of quick
   moments and a `datetime-local` field; the chosen moment rides above the composer card as a pill and the card wears
-  a dashed edge (`data-send-later`) while it is armed. Pressing Send creates the `Once` task pointed at this
+  a dashed edge (`data-send-later`) while it is armed. An armed moment goes stale while the prompt is being written,
+  so the pill ticks on `useSendLaterClock` and a moment no longer in the future wears `[data-past]` with the
+  `chat.sendLaterPast` words beside it while **Send is disabled with that reason** — the refusal is never silent and
+  never drops the moment or the draft. The client refuses the past moment (`sendLaterTimeIsValid`) before any request,
+  and `handleSendLater` refuses it again with a notice: the scheduler runs a past `once` immediately, the opposite of
+  what the pill promised. Pressing Send creates the `Once` task pointed at this
   conversation and writes **no** message into the transcript (`handleSendLater` in `hooks/useAgentSession.ts`) — the
   prompt has not been sent, and a bubble would claim it has. The conversation shows the wait as
   `SendLaterPendingCard`: the same pill and the same ×, above the prompt's words in a bubble wearing the card's

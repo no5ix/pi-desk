@@ -73,7 +73,7 @@ import {
   revokeImagePreview,
   type AttachedImage,
 } from "./ComposerAttachments";
-import { SendLaterPill, sendLaterValueLabel } from "./ComposerSendLater";
+import { SendLaterPill, sendLaterValueLabel, useSendLaterClock } from "./ComposerSendLater";
 import { sendLaterTimeIsValid } from "@/lib/send-later";
 import { ComposerDeviceCopies } from "./ComposerDeviceCopies";
 import { ComposerPlusMenu, type ComposerPlusPage } from "./ComposerPlusMenu";
@@ -840,6 +840,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [sendLaterAt, setSendLaterAt] = useState<number | null>(null);
   const sendLaterAvailable = !compact && Boolean(onSendLater);
   const sendLaterArmed = sendLaterAvailable && sendLaterAt !== null;
+  // The armed moment is picked once and read for as long as the draft lives, so it goes stale:
+  // the reader arms 13:35, writes, and presses Send at 13:40. The composer's own clock makes
+  // that readable (components/ComposerSendLater.tsx) — the pill says the moment has passed, the
+  // Send says it too, and the press is refused by the disabled button, never by silence.
+  const sendLaterNow = useSendLaterClock(sendLaterArmed);
+  const sendLaterExpired = sendLaterArmed && sendLaterAt !== null
+    && !sendLaterTimeIsValid(sendLaterAt, sendLaterNow);
   const { t } = useI18n();
   const { fontSize } = useChatAppearance();
   const isMobile = useIsMobile();
@@ -1805,10 +1812,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // schedule; a slash command or a `!` shell line is a command to run now, never a schedule.
     if (sendLaterArmed && sendLaterAt !== null && !prompt.startsWith("/") && !prompt.startsWith("!")) {
       if (workspaceUnavailable) return;
-      if (!sendLaterTimeIsValid(sendLaterAt)) {
-        setSendLaterAt(null);
-        return;
-      }
+      // A moment that has passed schedules nothing: the scheduler would run the prompt at once,
+      // which is the opposite of what the pill promised. The refusal is the words the pill and
+      // the Send already carry (`chat.sendLaterPast`), never a silent drop of the moment and the
+      // draft — before, the press cleared the pill, kept the words in the box and sent nothing,
+      // which reads as "I set the time and clicked Send and nothing happened".
+      if (sendLaterExpired) return;
       const at = new Date(sendLaterAt).toISOString();
       setSendLaterAt(null);
       await submitResolvedMessage(prompt, attachedImages, (text, images) => {
@@ -1822,7 +1831,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // A run cannot start in a cwd that is gone; keep the draft until it is back or another project is picked.
     if (workspaceUnavailable) return;
     await submitResolvedMessage(prompt, attachedImages, onSend);
-  }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onSendLater, sendLaterArmed, sendLaterAt, onAudioUnlock, submitResolvedMessage, canSendBlankPrompt]);
+  }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onSendLater, sendLaterArmed, sendLaterAt, sendLaterExpired, onAudioUnlock, submitResolvedMessage, canSendBlankPrompt]);
 
   const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
     ? value.slice(1).toLowerCase()
@@ -3206,6 +3215,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               locale={sendLaterLocale}
               onChange={setSendLaterAt}
               onOpen={() => { setPlusMenuPage("send-later"); setPlusMenuOpen(true); }}
+              past={sendLaterExpired}
             />
           )}
           <ComposerDeviceCopies copies={deviceCopies} onUse={applyDeviceCopy} />
@@ -3474,8 +3484,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             className={compact ? "native-primary-button" : "native-primary-button composer-send-button"}
             data-action={showStop ? "stop" : isStreaming ? "queue" : "send"}
             onClick={showStop ? stopRuns : isStreaming ? () => void sendQueued(onFollowUp ? "followup" : "steer") : handleSend}
-            disabled={!showStop && (!canSend || (isStreaming && !onFollowUp && !onSteer))}
-            title={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
+            // An armed moment that has passed has nothing to schedule into: the button is refused
+            // with its own reason, so the press never answers with silence.
+            disabled={!showStop && (!canSend || (isStreaming && !onFollowUp && !onSteer) || (!isStreaming && sendLaterExpired))}
+            title={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : sendLaterExpired ? t("chat.sendLaterPast") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
             aria-label={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
             style={{ flexShrink: 0, alignSelf: "flex-end", ...(compact ? { display: "flex", alignItems: "center", gap: 6 } : null) }}
           >

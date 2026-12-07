@@ -229,7 +229,13 @@ of the wait) — it repeats nothing back. The moment is said
 once, above the card as a pill (`.composer-send-later-pill`, on the queue tray's band,
 pressing it opens the page again), and the pill, its clear × (`.composer-send-later-clear`) and the card
 (`[data-send-later]`) all wear the same dashed edge (`--send-later-edge`): the prompt is written, the
-send is what waits. Pressing Send then writes the prompt into the chat as an optimistic user message and hands it to
+send is what waits. An armed moment is read for as long as the draft lives, so it goes stale
+while the reader writes: the composer asks `useSendLaterClock` (the pill's own ticking clock,
+mounted only while armed) and a moment no longer in the future marks the pill (`[data-past]`,
+`.composer-send-later-past` words beside it) and **disables Send with the reason**
+(`chat.sendLaterPast`). The refusal is never silent and never clears the moment: before, the
+press dropped the pill, kept the words in the box and scheduled nothing — the report "I set the
+time, clicked Send, and nothing happened". Pressing Send then writes the prompt into the chat as an optimistic user message and hands it to
 `handleSendLater` (`hooks/useAgentSession.ts`), which creates the `Once` scheduled task pointed at this conversation
 ([scheduled-tasks](scheduled-tasks.md)) and starts no run. Every composer of the conversation offers it — the dock's
 and the "Edit from here" row's — in any session state, because the moment is what is scheduled, never the
