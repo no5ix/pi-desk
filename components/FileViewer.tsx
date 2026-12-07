@@ -71,9 +71,12 @@ import { isTauriDesktop } from "@/lib/desktop-updater";
 import { revealLabelKey } from "@/lib/file-context-menu";
 import { appNotify } from "@/lib/notification-store";
 import {
+  fallbackFileDisplayMode,
+  offeredFileDisplayModes,
   resolveFileViewerHost,
   resolveInitialFileDisplayMode,
   resolveInitialWrapLines,
+  SOURCE_VIEW_ENABLED,
   type FileViewerDisplayMode as DisplayMode,
   type FileViewerHost,
   type FileViewerState,
@@ -2771,28 +2774,12 @@ function TextFileViewer({
   const diffLoading = gitDiffLoading || (Boolean(diffSessionId) && sessionDiffLoading);
   const isDeletedDiff = hasDiff && activeDiff?.status === "deleted";
 
-  useEffect(() => {
-    // A refusal is not "this file has no change": the diff mode stays, and the
-    // pane says what the refusal was. The same rule covers a comparison whose
-    // pair could not be read: `Compare with X` that quietly became a text editor
-    // is the regression this line guards. A re-check that is still out is not an
-    // answer either: the button's open asks one on a file the reader believes is
-    // changed, and a mode that demotes on the way to the news is a view that
-    // blinks out under a click.
-    if (diffResolved && !diffLoading && !hasDiff && !gitDiffDenial && !compareFailed && displayMode === "diff") {
-      updateDisplayMode("source");
-    }
-  }, [displayMode, diffResolved, diffLoading, hasDiff, gitDiffDenial, compareFailed, updateDisplayMode]);
-
-  // Wait for the diff requests before restoring diff mode so the unresolved
-  // placeholder cannot immediately demote it back to source.
-  useEffect(() => {
-    if (autoDiffAppliedRef.current) return;
-    if (requestedInitialDisplayMode !== "diff") return;
-    if (!hasDiff && !compareFailed) return;
-    autoDiffAppliedRef.current = true;
-    updateDisplayMode("diff");
-  }, [requestedInitialDisplayMode, hasDiff, compareFailed, updateDisplayMode]);
+  // The diff's two mode rules — demote when the diff answers "no change", restore the
+  // diff a caller asked for — sit **below** `effectiveDisplayMode`, because the view a
+  // demote lands on is decided from this file's list of views: the read view is switched
+  // off (`SOURCE_VIEW_ENABLED`, 2026-12 by request), so a tab that loses its diff — the
+  // reader staged the file, the agent committed it — answers a view the app shows, never
+  // the read view.
 
   const markdownPreview = useMemo(
     () => (data?.language === "markdown" ? normalizeDisplayMath(data.content) : ""),
@@ -2991,17 +2978,89 @@ function TextFileViewer({
   const canEdit = !compareWith
     && (untitled || (!isBinary && !isDeletedDiff && isEditableExtension(filePath)));
   // Only the first chunk of a large file is loaded, so preview is unavailable
-  // until the rest arrives; a preview default falls back to source instead of
-  // rendering a partial document. The mode returns to preview once the whole
-  // file is loaded, and the switch keeps showing source as active meanwhile. The
+  // until the rest arrives; a preview default falls back to the file's next view
+  // instead of rendering a partial document. The mode returns to preview once the whole
+  // file is loaded, and the switch keeps showing the fallback as active meanwhile. The
   // editor falls back the same way when the file has none of it.
+
+  /**
+   * The views this file has, in the order the header's File Mode menu draws them, and the
+   * view to fall back to when the asked one is not among them.
+   *
+   * The list is computed **here** because the mode below is decided from it, and the two
+   * diff effects under it are the mode's own rule. `displayModes` is the menu's list:
+   * `offeredFileDisplayModes` takes out any view the app has switched off, and the read
+   * view is switched off (2026-12, by request), so no file ever offers `Source` and no
+   * rule can land a tab in it. `fallbackDisplayMode` is what every "the asked view is
+   * gone" rule answers with — the diff that resolved to no change, the preview whose
+   * bytes have not all arrived, the buffer a binary file cannot open.
+   */
+  const fileViewModes: DisplayMode[] = untitled
+    // A buffer with no path: nothing to read as source, preview, or diff.
+    ? ["edit"]
+    : isDeletedDiff
+      ? ["diff"]
+      : [
+          // The read view is the one switchable view: with `SOURCE_VIEW_ENABLED` off its
+          // key is not in the list at all, so the menu has no row for it and the tab has
+          // no way to ask for it. The renderer below stays exactly as it was — the switch
+          // is the flag, not a deletion.
+          ...(SOURCE_VIEW_ENABLED ? (["source"] as const) : []),
+          ...(hasPreview ? ["preview" as const] : []),
+          // A comparison tab always offers Diff: its answer can be a patch, an
+          // "identical" sentence, or a refusal, and all three are about the pair,
+          // not about this file on its own.
+          ...(hasDiff || isCompareTab ? ["diff" as const] : []),
+          ...(canEdit ? ["edit" as const] : []),
+        ];
+  const displayModes = offeredFileDisplayModes(fileViewModes);
+  const fallbackDisplayMode = fallbackFileDisplayMode(displayModes);
+  /**
+   * The diff has answered "no change" — the predicate the demote effect writes into state,
+   * asked here too so the render and the effect give the same view in the same frame. A
+   * tab whose diff disappeared must never fall through to the read view's renderer while
+   * it waits for the effect.
+   */
+  const diffDemoted = diffResolved && !diffLoading && !hasDiff && !gitDiffDenial && !compareFailed;
   const effectiveDisplayMode = isDeletedDiff
     ? "diff"
-    : displayMode === "preview" && !hasPreview
-      ? "source"
-      : displayMode === "edit" && !canEdit
-        ? "source"
-        : displayMode;
+    : displayMode === "diff" && diffDemoted
+      ? fallbackDisplayMode
+      : displayMode === "preview" && !hasPreview
+        ? fallbackDisplayMode
+        : displayMode === "edit" && !canEdit
+          ? fallbackDisplayMode
+          : displayMode === "source" && !SOURCE_VIEW_ENABLED
+            ? fallbackDisplayMode
+            : displayMode;
+
+  useEffect(() => {
+    // A refusal is not "this file has no change": the diff mode stays, and the
+    // pane says what the refusal was. The same rule covers a comparison whose
+    // pair could not be read: `Compare with X` that quietly became a text editor
+    // is the regression this line guards. A re-check that is still out is not an
+    // answer either: the button's open asks one on a file the reader believes is
+    // changed, and a mode that demotes on the way to the news is a view that
+    // blinks out under a click.
+    //
+    // The demote's target is this file's own next view, asked of `fallbackDisplayMode`:
+    // staging a file in `Diff` leaves no diff, and the tab answers `Preview` (a rendered
+    // document) or `Edit` (a buffer) — never the read view the app no longer shows.
+    if (diffDemoted && displayMode === "diff") {
+      updateDisplayMode(fallbackDisplayMode);
+    }
+  }, [displayMode, diffDemoted, fallbackDisplayMode, updateDisplayMode]);
+
+  // Wait for the diff requests before restoring diff mode so the unresolved
+  // placeholder cannot immediately demote it away.
+  useEffect(() => {
+    if (autoDiffAppliedRef.current) return;
+    if (requestedInitialDisplayMode !== "diff") return;
+    if (!hasDiff && !compareFailed) return;
+    autoDiffAppliedRef.current = true;
+    updateDisplayMode("diff");
+  }, [requestedInitialDisplayMode, hasDiff, compareFailed, updateDisplayMode]);
+
 
   /**
    * The Diff pane's right column **is this file**, so the pane is the place to edit
@@ -3183,7 +3242,10 @@ function TextFileViewer({
     // open at its top — the search result that "just opens the file".
     if (effectiveDisplayMode === "edit") return;
     if (effectiveDisplayMode === "preview") {
-      updateDisplayMode("source");
+      // A line jump needs a view with line rows, and the read view is switched off: the
+      // jump moves to the buffer, whose editor reveals its own line (the early return
+      // above is Monaco's own jump), or to this file's next offered view.
+      updateDisplayMode(canEdit ? "edit" : fallbackDisplayMode);
       return;
     }
     if (effectiveDisplayMode === "diff") return;
@@ -3219,7 +3281,7 @@ function TextFileViewer({
     };
     frame = window.requestAnimationFrame(apply);
     return () => window.cancelAnimationFrame(frame);
-  }, [revealLine, revealToken, loading, data, effectiveDisplayMode, filePath, fetchContent, updateDisplayMode]);
+  }, [revealLine, revealToken, loading, data, effectiveDisplayMode, filePath, fetchContent, updateDisplayMode, canEdit, fallbackDisplayMode]);
   // Prism colours the top of the document and the plain rows carry the rest, so a
   // 5946-line file is not one flat colour because it is long. `lib/source-highlight-window.ts`
   // is the number and the reason for it; the notice under the code is the promise.
@@ -3556,20 +3618,9 @@ function TextFileViewer({
    */
   const contentSource = `${documentId}|${untitled ? "untitled" : "file"}|${contentSourceSeq}|${data?.version ?? ""}|${data?.mtimeMs ?? 0}`;
   const lines = sourceLines;
-  const displayModes: DisplayMode[] = untitled
-    // A buffer with no path: nothing to read as source, preview, or diff.
-    ? ["edit"]
-    : isDeletedDiff
-      ? ["diff"]
-      : [
-          "source",
-          ...(hasPreview ? ["preview" as const] : []),
-          // A comparison tab always offers Diff: its answer can be a patch, an
-          // "identical" sentence, or a refusal, and all three are about the pair,
-          // not about this file on its own.
-          ...(hasDiff || isCompareTab ? ["diff" as const] : []),
-          ...(canEdit ? ["edit" as const] : []),
-        ];
+  // `displayModes` — the views the header's File Mode menu draws, with the switched-off
+  // read view taken out — is computed above `effectiveDisplayMode`, where the mode and
+  // its fallback are decided from the same list.
   return (
     <div
       ref={viewerRowRef}

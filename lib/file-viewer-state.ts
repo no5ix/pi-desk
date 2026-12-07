@@ -1,10 +1,62 @@
 import { getFileExt } from "./file-types.ts";
+import { isEditableExtension } from "./editor/language.ts";
 
 /**
  * `edit` is the buffer: Monaco over the file, with the save against the disk
  * time the file was read at. `source` stays the read-only view of the bytes.
  */
 export type FileViewerDisplayMode = "source" | "preview" | "diff" | "edit";
+
+/**
+ * The read-only **Source** view is switched off (2026-12, by request).
+ *
+ * This is the **one** switch. Nothing in the UI offers the view, nothing defaults to
+ * it, and no stored record can bring it back: the File Mode menu filters it out
+ * (`offeredFileDisplayModes`), the shell's default answers a view the app does show
+ * (`defaultFileDisplayModeForPath`), and a restored tab that recorded it is re-resolved
+ * (`resolveInitialFileDisplayMode`).
+ *
+ * It is a switch, **not** a deletion. Every part of the read view stays in the tree —
+ * `source` stays a member of `FileViewerDisplayMode`, the label and glyph maps keep its
+ * key, the viewer keeps rendering it, persistence keeps carrying it — so flipping this
+ * one constant back to `true` restores the view exactly as it was, with no other edit.
+ * The one case the view is still **reached** is a file the app has no other renderer
+ * for (a binary, an uneditable file with nothing to preview): `fallbackFileDisplayMode`
+ * answers `source` there because the read view's own card is the only thing that can
+ * paint it, and it draws no control for a view the reader cannot ask for.
+ */
+export const SOURCE_VIEW_ENABLED = false;
+
+/** Whether a view exists for the app to offer. Only `source` is switchable. */
+export function isFileDisplayModeEnabled(mode: FileViewerDisplayMode): boolean {
+  return mode !== "source" || SOURCE_VIEW_ENABLED;
+}
+
+/**
+ * The views of one file, with a switched-off view taken out of the list the header's
+ * File Mode menu draws.
+ */
+export function offeredFileDisplayModes<T extends FileViewerDisplayMode>(
+  modes: readonly T[],
+): T[] {
+  return modes.filter((mode) => isFileDisplayModeEnabled(mode));
+}
+
+/**
+ * The view to show when the one asked for is not available for this file.
+ *
+ * The answer is the file's own first offered view, in the order the viewer lists them
+ * (the rendered document, then the record, then the buffer), so a Markdown file that
+ * cannot preview yet and a `.ts` with no diff fall to different places. `source` is the
+ * last resort, kept on purpose: a binary file and an uneditable file with nothing to
+ * render have no other view, and the read view's card is what paints them.
+ */
+export function fallbackFileDisplayMode(
+  available: readonly FileViewerDisplayMode[],
+): FileViewerDisplayMode {
+  const offered = offeredFileDisplayModes(available);
+  return offered[0] ?? "source";
+}
 
 export interface FileViewerState {
   displayMode: FileViewerDisplayMode;
@@ -104,7 +156,9 @@ export function resolveFileViewerHost(input: {
  * - **web** → `preview` for a file the viewer can render (Markdown, HTML, a CSV/TSV
  *   table), because that is the document the reader wanted; `source` for everything
  *   else, which has no rendered form — the mode strip has no Preview tab for a `.ts`
- *   file, so `source` is the only read view there.
+ *   file, so `source` is the only read view there. With the `source` view switched off
+ *   (`SOURCE_VIEW_ENABLED`) that last case answers `edit` instead, and only a file the
+ *   editor cannot hold stays in the read view, where nothing else renders it.
  */
 export function defaultFileDisplayModeForPath(
   filePath?: string,
@@ -113,7 +167,11 @@ export function defaultFileDisplayModeForPath(
   if (host === "desktop") {
     return "edit";
   }
-  return filePath && PREVIEW_FIRST_EXTENSIONS.has(getFileExt(filePath)) ? "preview" : "source";
+  if (filePath && PREVIEW_FIRST_EXTENSIONS.has(getFileExt(filePath))) return "preview";
+  // The read view is off: a text file the editor can hold opens in the buffer, and a file
+  // it cannot (a binary) stays with the read view, the only renderer it has.
+  if (!SOURCE_VIEW_ENABLED && filePath && isEditableExtension(filePath)) return "edit";
+  return "source";
 }
 
 export function resolveInitialFileDisplayMode(
@@ -126,9 +184,15 @@ export function resolveInitialFileDisplayMode(
   // the shell's default answers the default again — the only way a moved default reaches a
   // file that has a record.
   const picked = initialState?.displayModePicked ? initialState.displayMode : undefined;
-  return picked
-    ?? initialDisplayMode
-    ?? defaultFileDisplayModeForPath(filePath, host);
+  const asked = picked ?? initialDisplayMode;
+  const fallback = defaultFileDisplayModeForPath(filePath, host);
+  // A record written while the read view was on (or by a build that had it on) is not a
+  // reason to show a view the app no longer offers, so an asked view that is switched off
+  // answers the shell's default — the same rule that lets a moved default reach an old tab.
+  if (asked && !isFileDisplayModeEnabled(asked)) {
+    return fallback;
+  }
+  return asked ?? fallback;
 }
 
 // Prose: a long line is the same sentence going on, so the wrap button's job is
