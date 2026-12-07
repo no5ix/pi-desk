@@ -1204,6 +1204,12 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "sidebar.sendLaterRow": "Scheduled prompt · {time}",
       "sidebar.sendLaterRowPaused": "Paused — it will not send until you switch it back on",
       "sidebar.sendLaterRowOpens": "Opens the task on the Scheduled page",
+      /* The Send press that met a moment already gone: the words the disabled Send could only
+       * carry as a tooltip, raised in a banner above the composer card. */
+      "chat.sendLaterExpiredTitle": "That moment has already passed",
+      "chat.sendLaterExpiredBody": "{time} is in the past, so nothing was scheduled and your text stayed in the box. Pick a new moment, then press Send.",
+      "chat.sendLaterExpiredPick": "Pick a new moment",
+      "chat.sendLaterExpiredDismiss": "Dismiss the notice",
       "sidebar.artifacts": "Artifacts",
       "artifacts.page.title": "Artifacts",
       "artifacts.page.searchPlaceholder": "Search titles, content and file paths",
@@ -2959,6 +2965,11 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "sidebar.sendLaterRow": "已计划的提示 · {time}",
       "sidebar.sendLaterRowPaused": "已暂停 — 重新开启前不会发送",
       "sidebar.sendLaterRowOpens": "在定时任务页面中打开该任务",
+      /* 计划的时间已经过去：按下发送不会安排任何东西，文字留在输入框里，横幅说出原因和出路。 */
+      "chat.sendLaterExpiredTitle": "该时间已经过去",
+      "chat.sendLaterExpiredBody": "{time} 已是过去的时间，因此没有安排任何发送，你的文字仍留在输入框中。请选择新的时间，然后再按发送。",
+      "chat.sendLaterExpiredPick": "选择新的时间",
+      "chat.sendLaterExpiredDismiss": "关闭该提醒",
       "sidebar.artifacts": "产物",
 "sidebar.resource": "资源",
       "resources.title": "资源管理",
@@ -4709,6 +4720,11 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "sidebar.sendLaterRow": "已排定的提示 · {time}",
       "sidebar.sendLaterRowPaused": "已暫停 — 重新開啟前不會發送",
       "sidebar.sendLaterRowOpens": "在定時任務頁面中開啟該工作",
+      /* 排定的時間已過去：按下傳送不會安排任何事，文字留在輸入框裡，橫幅說出原因和出路。 */
+      "chat.sendLaterExpiredTitle": "該時間已經過去",
+      "chat.sendLaterExpiredBody": "{time} 已是過去的時間，因此沒有安排任何傳送，您的文字仍留在輸入框中。請選擇新的時間，再按傳送。",
+      "chat.sendLaterExpiredPick": "選擇新的時間",
+      "chat.sendLaterExpiredDismiss": "關閉該提醒",
       "sidebar.artifacts": "產出",
 "sidebar.resource": "資源",
       "resources.title": "資源管理",

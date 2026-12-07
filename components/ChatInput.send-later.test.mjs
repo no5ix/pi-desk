@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { Script } from "node:vm";
+import ts from "typescript";
+import { createJiti } from "jiti";
+
+/**
+ * Send Later's press, pinned at the one place the reader meets it: the composer's Send.
+ *
+ * The armed moment is picked once and read for as long as the draft lives, so it goes stale —
+ * arm 15:00, write, press Send at 15:20. The composer used to answer that press by disabling
+ * the button and carrying the reason as a tooltip, which under a finger is nothing at all
+ * ("I set the time, clicked Send, and nothing happened"). So the press must be taken, must
+ * create no task, must keep the words and the armed moment, and must raise the notice.
+ *
+ * `handleSend` is lifted out of the component and run in a bare VM context, the way
+ * components/ChatInput.test.mjs does for the send paths: what the sandbox provides is exactly
+ * what the closure reads. There is no `sendLaterExpired` name in the sandbox, so a closure that
+ * still leaned on the pill's 5s tick would throw here — which is the point.
+ */
+
+const jiti = createJiti(import.meta.url, {
+  jsx: { runtime: "automatic" },
+  tsconfigPaths: true,
+});
+const { sendLaterTimeIsValid } = await jiti.import("@/lib/send-later.ts");
+
+function chatInputCallback(name, context) {
+  const sourceText = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const source = ts.createSourceFile("ChatInput.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  function findCallback(node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === name) {
+      return node.initializer.arguments[0];
+    }
+    return ts.forEachChild(node, findCallback);
+  }
+  return new Script(ts.transpileModule(findCallback(source).getText(source), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020 },
+  }).outputText).runInNewContext(context);
+}
+
+const MINUTE = 60_000;
+
+function composer({ at, armed = true, value = "the prompt", streaming = false } = {}) {
+  const calls = { builtin: [], sends: [], later: [], clears: [], notices: [] };
+  const context = {
+    value,
+    attachedImages: [],
+    attachedFilesRef: { current: [] },
+    canSendBlankPrompt: false,
+    onAudioUnlock() {},
+    sendLaterArmed: armed,
+    sendLaterAt: at,
+    sendLaterTimeIsValid,
+    setSendLaterAt: (next) => calls.clears.push(next),
+    setSendLaterPastNotice: (next) => calls.notices.push(next),
+    workspaceUnavailable: null,
+    isStreaming: streaming,
+    runBuiltinCommand: async (prompt) => { calls.builtin.push(prompt); return true; },
+    onSend: (text) => calls.sends.push(text),
+    onSendLater: (text, images, at) => calls.later.push([text, at]),
+    async submitResolvedMessage(text, images, submit) { calls.sends.push(text); submit(text, images); },
+  };
+  return { calls, send: chatInputCallback("handleSend", context) };
+}
+
+test("an expired Send Later moment creates no task, keeps the draft, and raises the notice", async () => {
+  const armed = Date.now() - MINUTE;
+  const f = composer({ at: armed });
+  await f.send();
+  assert.deepEqual(f.calls.later, [], "a moment in the past schedules nothing: the scheduler would run the prompt at once");
+  assert.deepEqual(f.calls.sends, [], "the press does not fall back to sending the prompt now");
+  assert.deepEqual(f.calls.clears, [], "the armed moment survives the refusal, so the same gesture can fix it");
+  assert.deepEqual(f.calls.notices, [true], "the press is refused in words, not by a disabled button answering nothing");
+});
+
+test("a future Send Later moment creates the task once and drops the moment", async () => {
+  const armed = Date.now() + 10 * MINUTE;
+  const f = composer({ at: armed });
+  await f.send();
+  assert.equal(f.calls.later.length, 1, "one accepted schedule per press");
+  assert.equal(f.calls.later[0][0], "the prompt");
+  assert.equal(new Date(f.calls.later[0][1]).getTime(), armed, "the wire carries the moment the reader armed");
+  assert.deepEqual(f.calls.clears, [null], "one-shot: an accepted schedule clears the pill, so one pill never schedules two runs");
+  assert.deepEqual(f.calls.notices, [], "a moment that is good says nothing");
+});
+
+test("a slash command is a command to run now, never a schedule, even with a moment armed", async () => {
+  const f = composer({ at: Date.now() + 10 * MINUTE, value: "/status" });
+  await f.send();
+  assert.deepEqual(f.calls.builtin, ["/status"]);
+  assert.deepEqual(f.calls.later, [], "the pill does not turn a command into a scheduled run");
+  assert.deepEqual(f.calls.notices, []);
+});
