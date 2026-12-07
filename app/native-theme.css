@@ -6559,6 +6559,15 @@ html.dark {
 .app-select-option[data-state="checked"] { background: var(--bg-selected); font-weight: var(--fw-semibold); }
 .app-select-option[data-highlighted] { background: var(--bg-hover); }
 .app-select-option:focus-visible { outline: 2px solid var(--menu-focus-ring); }
+/* Radix focuses the option under the pointer, so :focus-visible matched a plain
+   mouse hover and the `.app-menu [role="option"]:focus-visible` ring painted a
+   border around the hovered row. The hover highlight is the row's background;
+   the row under the pointer wears no ring. Keyboard navigation matches no
+   :hover, so the keyboard focus ring above stays. */
+.app-select-menu .app-select-option[data-highlighted]:hover:focus-visible,
+.app-select-menu [role="option"][data-highlighted]:hover:focus-visible {
+  outline: none !important;
+}
 .app-select-option[data-disabled] { opacity: 0.45; pointer-events: none; }
 .app-combobox-menu { position: fixed; z-index: var(--z-menu); overflow-y: auto; overscroll-behavior: contain; }
 .app-menu-option {
@@ -25886,7 +25895,7 @@ button.workspace-search-file-head:hover {
 .res-tags { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
 .res-tag {
   padding: 2px 7px;
-  border: var(--hairline) solid var(--border);
+  border: 0;
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   color: var(--text-muted);
