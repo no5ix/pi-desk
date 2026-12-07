@@ -31,10 +31,10 @@
      `--accent-contrast` (white on paper) cannot be the ink of the Send's glyph. */
   --supervisor-on-ink: #cdc12d;
   --supervisor-on-glyph-ink: #24230f;
-  /* Send Later's dashed stroke. The composer card's edge while the moment is armed and the
-   * waiting prompt's bubble in the conversation are the same promise, so they name one border
-   * shorthand and cannot drift. It is a token because the composer's own edge width lives
-   * inside `.chat-composer` and is not readable from a row of the transcript. */
+  /* Send Later's dashed stroke. The armed card's edge, the moment's pill and its clear ×,
+   * and the waiting prompt's bubble in the conversation are the same promise, so they name
+   * one border shorthand and cannot drift. It is a token because the composer's own edge
+   * width lives inside `.chat-composer` and is not readable from a row of the transcript. */
   --send-later-edge: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
 }
 @media (min-resolution: 2dppx) {
@@ -13745,7 +13745,9 @@ html.native-desktop :is(
 /* ── Send Later ─────────────────────────────────────────────────────────────────
  * The moment a composer prompt waits for. The pill rides above the card, on the queue
  * tray's band, and the card's edge goes dashed while the moment is armed: the prompt is
- * written, the send is what is scheduled. The `+` page picks the moment. */
+ * written, the send is what is scheduled. The pill and its clear × wear the same dashed
+ * stroke as the card and the waiting bubble, so the armed moment reads as one dashed
+ * promise from its label to the box that holds the words. The `+` page picks the moment. */
 .composer-send-later-row {
   display: flex;
   align-items: center;
@@ -13759,7 +13761,7 @@ html.native-desktop :is(
   gap: 6px;
   min-width: 0;
   padding: 4px 10px;
-  border: var(--hairline) solid var(--border);
+  border: var(--send-later-edge);
   border-radius: 999px;
   background: var(--surface);
   color: var(--text-muted);
@@ -13788,7 +13790,7 @@ html.native-desktop :is(
   padding: 0;
   border-radius: 50%;
   background: none;
-  border: var(--hairline) solid var(--border);
+  border: var(--send-later-edge);
   color: var(--text-muted);
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);

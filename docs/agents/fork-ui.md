@@ -227,7 +227,8 @@ reader's own (a row arms it and closes; typing arms it as it goes, a moment in t
 send is what refuses it); the page has no heading, no confirm row and no clear row (the pill's × is the one way out
 of the wait) — it repeats nothing back. The moment is said
 once, above the card as a pill (`.composer-send-later-pill`, on the queue tray's band,
-pressing it opens the page again) and the card wears a dashed edge (`[data-send-later]`): the prompt is written, the
+pressing it opens the page again), and the pill, its clear × (`.composer-send-later-clear`) and the card
+(`[data-send-later]`) all wear the same dashed edge (`--send-later-edge`): the prompt is written, the
 send is what waits. Pressing Send then writes the prompt into the chat as an optimistic user message and hands it to
 `handleSendLater` (`hooks/useAgentSession.ts`), which creates the `Once` scheduled task pointed at this conversation
 ([scheduled-tasks](scheduled-tasks.md)) and starts no run. Every composer of the conversation offers it — the dock's
