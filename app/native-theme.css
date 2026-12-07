@@ -4708,7 +4708,21 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   justify-content: center;
   /* margin-left: 4px; */
   /* padding: 0 7px; */
-  /* line-height: 1.18; */
+  /* The block's own line-height, one step under the page's inherited 1.5 (2026-12, by request:
+     "the session title is too close to the header's top border"). Two lines live in a 38px band —
+     the session name over the project row — and at 1.5 they measured 18 + 20 = 38px of box: the
+     name's own box began **at** the bar's top border, so the band's air sat nowhere above it.
+     1.2 on the 12px label is a 14.4px line box — enough leading that the ellipsis's
+     `overflow: hidden` never cuts a descender, the same rhythm the subagent chip already keeps at
+     1.18 — and it frees the room the name needs. The row's chips keep their 1px plate, so the row
+     is 17px and the block is 31px: the band finally has room to breathe. */
+  line-height: 1.2;
+  /* The air above the name, spent where it was missing. The centring starts 3px below the bar's
+     top border, so the name sits clear of it and the project row keeps the band's lower edge —
+     the one next to the chat surface — clear too. This is the base rule, so it is every device:
+     the pointer's 38px band and the thumb's 48px band get the same border air, and the installed
+     phone app gets it below its own inset, which is padding on the bar, not on this block. */
+  padding-top: 3px;
 }
 
 /* The session title is the label that gives way, so its text must not decide the
@@ -4903,7 +4917,13 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 }
 
 .app-topbar-context-hit {
-  padding: 3px;
+  /* 2px, not 3: the ring is the tallest thing in the project row (a 13px ring + this padding), so
+     this number **is** the row's height, and the row's height is what the session name shares the
+     38px band with. At 3px the row is 19px and the two lines overflow the band by a pixel, which
+     is how the name ended against the bar's top border. 2px puts the row at 17px — the same height
+     the project and branch chips already are — and gives the name its air back. A thumb's tier
+     below keeps its own 28px box, untouched. */
+  padding: 2px;
 }
 
 /* The ring is gray in a row of gray glyphs: the arc's fill, not its hue, is the value,
@@ -5008,8 +5028,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * That box is centred on the **title's line**, which is the whole point of the placement, and it
  * is centred there without growing the line: the negative vertical margins take the box's own
  * padding out of the row's cross size, so the dot rides the name's text and the project row under
- * it keeps the room the 38px band gives it. A 24px box with no negative margin is 5px taller than
- * the name's line box, and those 5px are what pushed the project row into the bar's lower border.
+ * it keeps the room the 38px band gives it. A 24px box with no negative margin is ~10px taller
+ * than the name's 14.4px line box (the block's `line-height: 1.2` on the 12px label), and that
+ * overflow is what pushed the project row into the bar's lower border and the name against the
+ * upper one. So the pair of negative margins is half of (line box − box height) at each tier:
+ * −5px against the 24px box, −13px against the thumb's 40px box. A tier that changes the box's
+ * height changes its margin with it, and the line never grows.
  * Horizontally the row's own 4px gap spaces the dot from the name.
  *
  * The box **never lights**. The row's chips wear a plate because they are chips; this is a state
@@ -5025,7 +5049,9 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   justify-content: center;
   width: 24px;
   height: 24px;
-  margin: -2.5px 0;
+  /* −5px top and bottom keeps this 24px box inside the name's 14.4px line box (24 − 10 = 14), so
+     the dot rides the name's text and the title block stays inside the band. See the block above. */
+  margin: -5px 0;
   padding: 0;
   border: 0;
   border-radius: 50%;
