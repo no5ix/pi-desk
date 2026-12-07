@@ -80,6 +80,39 @@ export function isRequestTimeout(error: unknown): error is RequestTimeoutError {
     || (error as { code?: string } | null)?.code === REQUEST_TIMEOUT_CODE;
 }
 
+/** The engines' own sentences for "this request produced no response". */
+const TRANSPORT_FAILURE_MESSAGES: readonly string[] = [
+  "Load failed", // WebKit: connection refused, server gone, page navigated away
+  "Failed to fetch", // Chrome, and Node's undici
+  "fetch failed", // Node's undici, the short form
+  "NetworkError when attempting to fetch resource.", // Firefox
+];
+
+/** The cancellations a browser raises for a request it no longer wants. */
+const TRANSPORT_FAILURE_NAMES: readonly string[] = ["AbortError", "Canceled"];
+
+/**
+ * A request that never produced a response: the server went away, the connection
+ * dropped, the page navigated out from under the request, or the caller cancelled it.
+ *
+ * WebKit rejects a dead fetch with `TypeError: Load failed`, Chrome and Node with
+ * `Failed to fetch`, Firefox with its `NetworkError…` sentence, and a cancel with an
+ * `AbortError` (WebKit names the same abort `Canceled`). None of those is a bug in the
+ * app, and each describes a state the reader is already told about somewhere else — the
+ * reconnect banner, the runtime outage notice, the reconcile poll — so a caller whose
+ * load simply does not apply any more should not print a red stack for it.
+ *
+ * This is an allow-list of the engines' words, not "any `TypeError`": a `TypeError` from
+ * the caller's own code (`x is not a function`) is a defect and must stay loud, and a
+ * server refusal arrives as an `Error` with a status, which never matches here.
+ */
+export function isTransportFailure(error: unknown): boolean {
+  if (isRequestTimeout(error)) return true;
+  if (!(error instanceof Error)) return false;
+  if (TRANSPORT_FAILURE_NAMES.includes(error.name)) return true;
+  return TRANSPORT_FAILURE_MESSAGES.includes(error.message);
+}
+
 export interface FetchDeadlineOptions {
   /** The caller's own cancellation. It wins over the deadline, and stays an AbortError. */
   signal?: AbortSignal;

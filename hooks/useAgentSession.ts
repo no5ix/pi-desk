@@ -17,7 +17,7 @@ import { attachmentAwareTitle, splitAttachedFiles } from "@/lib/chat-attachments
 import { isPromptRejectedError, sendAgentCommand } from "@/lib/agent-client";
 import { mergeComposerQueueSnapshot, type ComposerQueueActionResult, type PendingComposerMessage } from "@/lib/composer-queue-types";
 import { sampleClientMemory } from "@/lib/client-memory";
-import { fetchWithRetry, fetchWithDeadline, readJsonWithDeadline, isRequestTimeout, PANEL_READ_TIMEOUT_MS, STOP_REQUEST_TIMEOUT_MS } from "@/lib/fetch-timeout";
+import { fetchWithRetry, fetchWithDeadline, readJsonWithDeadline, isRequestTimeout, isTransportFailure, PANEL_READ_TIMEOUT_MS, STOP_REQUEST_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import type { ModelScopeWarning } from "@/lib/model-scope-warnings";
 import { rememberScrollPosition, sessionScrollTops } from "@/lib/scroll-memory";
 import {
@@ -1443,7 +1443,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       onSystemToolsChange?.(tools);
       return tools;
     } catch (e) {
-      console.error("Failed to load tools:", e);
+      // Two of the three ways this fails are states the reader is told about elsewhere. A
+      // request the page navigated out from under, and a request that never reached a server
+      // that is down or restarting, reject with the engines' transport failure (`TypeError:
+      // Load failed` in WebKit) — the reconnect banner and the runtime-outage notice are where
+      // those are read, and the tool preset simply stays as the session loaded it. A stale
+      // load (the reader switched away) has no one left to report to. A server refusal —
+      // `AgentCommandError` with a status — keeps its line: that is the log this is for.
+      if (isCurrent() && !isTransportFailure(e)) console.error("Failed to load tools:", e);
       return null;
     }
   }, [chatWorkspace, onSystemToolsChange, setToolPresetState]);
