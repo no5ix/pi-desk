@@ -66,7 +66,8 @@ export function sendLaterValueLabel(at: number | null, locale?: string): string 
  * for a moment of the reader's own. A row arms the moment and closes the page; the field
  * arms it as it is typed. Nothing repeats the chosen time back in words — the pill above
  * the composer card is where the armed moment is read — and a moment in the past marks
- * its own field: the send is what refuses it.
+ * its own field: the send is what refuses it. The page never clears a moment: the pill's
+ * × above the composer card is the one way out of the wait, so no row repeats it here.
  */
 export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterControls & { onClose: () => void }) {
   const { t } = useI18n();
@@ -129,19 +130,6 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
           aria-invalid={valid ? undefined : true}
         />
       </div>
-      {at !== null && (
-        <div className="composer-send-later-actions">
-          <button
-            type="button"
-            role="menuitem"
-            className="composer-plus-row"
-            data-danger="true"
-            onClick={() => { onChange(null); onClose(); }}
-          >
-            <span className="composer-plus-row-label">{t("chat.sendLaterClear")}</span>
-          </button>
-        </div>
-      )}
     </>
   );
 }

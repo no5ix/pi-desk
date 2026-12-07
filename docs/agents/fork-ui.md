@@ -224,7 +224,8 @@ The row keeps one line at any window width; nothing in it is cut off at a narrow
 **Send Later** is the hub's row for a prompt that waits (`components/ComposerSendLater.tsx`,
 `lib/send-later.ts`). Its page is the quick moments as rows plus a `datetime-local` field for a moment of the
 reader's own (a row arms it and closes; typing arms it as it goes, a moment in the past marks its own field and the
-send is what refuses it); the page has no heading and no confirm row — it repeats nothing back. The moment is said
+send is what refuses it); the page has no heading, no confirm row and no clear row (the pill's × is the one way out
+of the wait) — it repeats nothing back. The moment is said
 once, above the card as a pill (`.composer-send-later-pill`, on the queue tray's band,
 pressing it opens the page again) and the card wears a dashed edge (`[data-send-later]`): the prompt is written, the
 send is what waits. Pressing Send then writes the prompt into the chat as an optimistic user message and hands it to

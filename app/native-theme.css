@@ -13609,9 +13609,6 @@ html.native-desktop :is(
   border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
   color: var(--warning);
 }
-.composer-send-later-actions {
-  border-top: var(--hairline) solid var(--border);
-}
 
 /* Send Later is armed: the card's edge goes dashed. The border is already the card's own
  * (1px, `!important` for the surface rules above), so this only changes its stroke; the
