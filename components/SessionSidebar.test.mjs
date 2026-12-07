@@ -485,10 +485,13 @@ test("a project's sessions are pinned through the server's state, not this brows
     /const groupTree = previewOrder\(unarchivedGroupTree, previewPredicates\);/,
   );
   // The pin is tier 0 of the preview order, and the preview window keeps every pinned,
-  // unread and running row visible (an unread row that is still running is live work).
+  // running, scheduled-prompt and unread row visible (a running row is live work, not an
+  // answer to read; a conversation holding a Send Later prompt is not a completed session).
   assert.match(source, /isPinned: \(node\) => pinnedSessions\.has\(node\.session\.id\),/);
   assert.match(source, /isUnread: \(node\) => treeHasUnreadSession\(node, group\.unreadIds\),/);
   assert.match(source, /isRunning: \(node\) => treeHasRunningSession\(node, group\.runningIds\),/);
+  assert.match(source, /isSendLater: \(node\) => treeHasSendLaterSession\(node, sendLaterSessionIds\),/);
+  assert.match(source, /const sendLaterSessionIds = useMemo\(\(\) => new Set\(sendLaterMarks\.keys\(\)\), \[sendLaterMarks\]\);/);
   assert.match(
     source,
     /const alwaysVisibleRoots = unarchivedGroupTree\s*\.filter\(\(node\) => previewRowIsAlwaysVisible\(node, previewPredicates\)\)\s*\.length;/,

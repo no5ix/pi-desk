@@ -1,44 +1,61 @@
 import type { SessionFamily } from "./session-family";
 
 /**
- * The three sets a sidebar list reads to place a row: the pins the user set, the unread
- * results, the live work. All three are per-list state the sidebar already holds.
+ * The sets a sidebar list reads to place a row: the pins the user set, the unread results, the
+ * live work, the conversations holding a Send Later prompt. All four are per-list state the
+ * sidebar already holds.
  */
 export interface SidebarPreviewState {
   pinnedIds: ReadonlySet<string>;
   unreadIds?: ReadonlySet<string>;
   runningIds?: ReadonlySet<string>;
+  /** Conversations holding a Send Later prompt that has not arrived yet. */
+  sendLaterIds?: ReadonlySet<string>;
 }
 
-/** The last tier: everything the user neither pinned, nor left unread, nor is running. */
-export const PREVIEW_TIER_PLAIN = 3;
+/** Tier 0: a pin the user put at the top. */
+export const PREVIEW_TIER_PINNED = 0;
+/** Tier 1: live work — the row's turn running, a run nested under it, background tasks not finished. */
+export const PREVIEW_TIER_RUNNING = 1;
+/** Tier 2: a conversation the reader is still holding a scheduled prompt in. */
+export const PREVIEW_TIER_SEND_LATER = 2;
+/** Tier 3: a finished row with output the user has not read yet. */
+export const PREVIEW_TIER_UNREAD = 3;
+/** The last tier: nothing waits on the row — a completed conversation, ordered by recency. */
+export const PREVIEW_TIER_PLAIN = 4;
 
 /** How the predicates answer for one row (a project group's tree node, a chat family). */
 export interface PreviewPredicates<T> {
   isPinned: (item: T) => boolean;
   isUnread: (item: T) => boolean;
   isRunning: (item: T) => boolean;
+  /** Optional: a list with no scheduled-prompt signal leaves that tier unused. */
+  isSendLater?: (item: T) => boolean;
 }
 
 /**
  * A row's place in the sidebar's preview window, in order:
- * 0 a pin the user put at the top, 1 an unread result they have not read yet,
- * 2 live work, 3 everything else (recency).
+ * 0 a pin the user put at the top, 1 live work, 2 a conversation holding a Send Later
+ * prompt, 3 a finished row with unread output, 4 everything else (recency).
  *
- * An unread row that is *still running* has nothing to read yet, so it belongs to the running
- * tier; a finished row with unread output leads, because it is an answer waiting for the user.
+ * The order answers one question — *what is the reader waiting for?* — so a conversation that is
+ * mid-flight leads a conversation whose prompt merely has not fired yet, and both lead a
+ * conversation that has simply finished. An unread row that is *still running* belongs to the
+ * running tier: it has no result to read yet. Recency orders *inside* a tier, never across one —
+ * a plain row active a minute ago sits below a run that started a quarter of an hour ago.
  */
-export function previewTier<T>(item: T, { isPinned, isUnread, isRunning }: PreviewPredicates<T>): number {
-  if (isPinned(item)) return 0;
-  if (isUnread(item) && !isRunning(item)) return 1;
-  if (isRunning(item)) return 2;
+export function previewTier<T>(item: T, { isPinned, isRunning, isSendLater, isUnread }: PreviewPredicates<T>): number {
+  if (isPinned(item)) return PREVIEW_TIER_PINNED;
+  if (isRunning(item)) return PREVIEW_TIER_RUNNING;
+  if (isSendLater?.(item)) return PREVIEW_TIER_SEND_LATER;
+  if (isUnread(item)) return PREVIEW_TIER_UNREAD;
   return PREVIEW_TIER_PLAIN;
 }
 
 /**
- * The rows in preview order — pins, unread finished rows, running rows, the rest — with every
- * tier keeping the order it was given (`Array.prototype.sort` is stable, so a list already in
- * recency order stays in it inside its tier).
+ * The rows in preview order — pins, running rows, rows holding a scheduled prompt, unread
+ * results, the rest — with every tier keeping the order it was given (`Array.prototype.sort` is
+ * stable, so a list already in recency order stays in it inside its tier).
  */
 export function previewOrder<T>(items: readonly T[], predicates: PreviewPredicates<T>): T[] {
   const tierOf = new Map<T, number>();
@@ -47,8 +64,9 @@ export function previewOrder<T>(items: readonly T[], predicates: PreviewPredicat
 }
 
 /**
- * The rows the preview window must always show: a pin, an unread result, live work. The order and
- * the window size come from the same tier rule, so the two can never drift apart.
+ * The rows the preview window must always show: a pin, live work, a conversation holding a
+ * scheduled prompt, an unread result. The order and the window size come from the same tier rule,
+ * so the two can never drift apart.
  */
 export function previewRowIsAlwaysVisible<T>(item: T, predicates: PreviewPredicates<T>): boolean {
   return previewTier(item, predicates) < PREVIEW_TIER_PLAIN;
@@ -102,19 +120,34 @@ export function familyHasUnreadSession(
   );
 }
 
-/** The predicates the Chats list uses for one family, from the sidebar's three sets. */
+/**
+ * A family is holding a Send Later prompt when the row is one (a synthetic row whose conversation
+ * has no file yet, marked by its own `sendLater`), when the session itself is the prompt's target,
+ * or when a run under it is. The ids come from `sendLaterSessionMarks` (lib/sidebar-send-later.ts).
+ */
+export function familyHasSendLaterSession(
+  family: { root: { id: string; sendLater?: unknown }; subagents: readonly { id: string; sendLater?: unknown }[] },
+  sendLaterIds: ReadonlySet<string> | undefined,
+): boolean {
+  const waits = (session: { id: string; sendLater?: unknown }) =>
+    session.sendLater !== undefined || (sendLaterIds?.has(session.id) ?? false);
+  return waits(family.root) || family.subagents.some(waits);
+}
+
+/** The predicates the Chats list uses for one family, from the sidebar's sets. */
 export function chatFamilyPredicates(state: SidebarPreviewState): PreviewPredicates<SessionFamily> {
   return {
     isPinned: (family) => state.pinnedIds.has(family.root.id),
     isUnread: (family) => familyHasUnreadSession(family, state.unreadIds),
     isRunning: (family) => familyHasRunningSession(family, state.runningIds),
+    isSendLater: (family) => familyHasSendLaterSession(family, state.sendLaterIds),
   };
 }
 
 /**
- * How the sidebar's Chats section orders its chats: pins first, then the unread finished chats,
- * then the running ones, then by how recently they were active. Rows already show their own
- * relative time, so there are no date groups.
+ * How the sidebar's Chats section orders its chats: pins first, then the running chats, then the
+ * chats holding a Send Later prompt, then the chats with an unread answer, then by how recently
+ * they were active. Rows already show their own relative time, so there are no date groups.
  */
 export function orderChatFamilies(
   families: readonly SessionFamily[],

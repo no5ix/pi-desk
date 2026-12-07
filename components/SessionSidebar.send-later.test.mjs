@@ -8,6 +8,7 @@ const source = (await readFile(new URL("./SessionSidebar.tsx", import.meta.url),
 const shellSource = (await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const cssSource = (await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const sessionItemSource = source.slice(source.indexOf("function SessionItem("));
+const chatGroupsSource = (await readFile(new URL("../lib/chat-groups.ts", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
 // A Send Later sent from the new-session page schedules its prompt into a conversation pi has
 // never prompted, so the conversation has no `.jsonl` file, the scanner lists nothing, and the
@@ -94,4 +95,24 @@ test("the mark's look and words are shared tokens, in every built-in locale", as
     }
     assert.match(messages["sidebar.sendLaterRowMore"], /\{count\}/);
   }
+});
+
+// A prompt that has not fired yet is something the reader is waiting on, so the conversation that
+// holds it is not one of the completed rows: the report was the sidebar showing it among the
+// finished sessions by recency (below a completed conversation active a minute earlier).
+
+test("the waiting conversation is a tier of the sidebar's order, under live work and above the completed rows", () => {
+  // One rule for both lists, from the task list the marks are built from.
+  assert.match(source, /const sendLaterSessionIds = useMemo\(\(\) => new Set\(sendLaterMarks\.keys\(\)\), \[sendLaterMarks\]\);/);
+  assert.match(source, /isSendLater: \(node\) => treeHasSendLaterSession\(node, sendLaterSessionIds\),/);
+  assert.match(
+    source,
+    /const chatPreviewState = \{\s*pinnedIds: pinnedChats,\s*unreadIds: unreadSessionIds,\s*runningIds: liveSessionIds,\s*sendLaterIds: sendLaterSessionIds,\s*\};/,
+    "the chats list tiers by the same rule as a project group",
+  );
+  // The tier is one rule in lib/chat-groups.ts: running, then send later, then unread, then plain.
+  assert.match(chatGroupsSource, /if \(isRunning\(item\)\) return PREVIEW_TIER_RUNNING;/);
+  assert.match(chatGroupsSource, /if \(isSendLater\?\.\(item\)\) return PREVIEW_TIER_SEND_LATER;/);
+  assert.match(chatGroupsSource, /if \(isUnread\(item\)\) return PREVIEW_TIER_UNREAD;/);
+  assert.match(chatGroupsSource, /return PREVIEW_TIER_PLAIN;/);
 });

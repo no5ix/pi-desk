@@ -305,13 +305,24 @@ Archived predicate (`isFamilyArchived()`, `lib/session-tree.ts`):
   parent's row and an archived session has no row of its own, so counting the group's raw session
   ids put a `1` unread on a project whose list showed no unread row at all. The Chats
   header is the same, and so is its count. `components/SessionSidebar.test.mjs`.
-- **An open project leads with its pins, then every unread result, then every running family**
-  (`previewOrder` / `previewTier` / `previewRowIsAlwaysVisible` in `lib/chat-groups.ts`,
-  `treeHasUnreadSession` / `treeHasRunningSession` in `lib/sidebar-session-nodes.ts`): tier 0 the
-  pins, tier 1 the finished rows with unread output, tier 2 the live families — the row's own
-  session running, or a run nested under it, because a subagent is only reachable through its
-  parent's row — tier 3 the rest in recency order. **A row that is unread and running is tier 2:**
-  it has no result to read yet. **Tier 2 is work in flight, not only a live agent turn:** the set
+- **An open project leads with its pins, then every running family, then every conversation
+  holding a Send Later prompt, then every unread result** (`previewOrder` / `previewTier` /
+  `previewRowIsAlwaysVisible` in `lib/chat-groups.ts`, `treeHasUnreadSession` /
+  `treeHasRunningSession` / `treeHasSendLaterSession` in `lib/sidebar-session-nodes.ts`): tier 0
+  the pins, tier 1 the live families — the row's own session running, or a run nested under it,
+  because a subagent is only reachable through its parent's row — tier 2 the rows that wait on a
+  scheduled prompt, tier 3 the finished rows with unread output, tier 4 the rest in recency order.
+  **The tiers answer "what is the reader waiting for?", so recency orders rows *inside* a tier and
+  never across one:** the report was a project whose only live runs sat under a completed
+  conversation active a minute earlier, with the conversation holding an unsent Send Later prompt
+  lost among the finished ones. **A row that is unread and running is tier 1:** it has no result to
+  read yet. **A conversation holding a Send Later prompt is tier 2, not a completed row:** the
+  prompt is a `Once` task pointed at the session and is not in the session file, so the set comes
+  from the task list — `sendLaterSessionIds` (the keys of `sendLaterSessionMarks`,
+  `lib/sidebar-send-later.ts`) — and the synthetic row for a send whose conversation has no file
+  answers through its own `sendLater` field. The row's clock mark
+  (`components/SendLaterWaitingContext.tsx`) and its tier are the same fact.
+  **Tier 1 is work in flight, not only a live agent turn:** the set
   is `liveSessionIds`, `/api/agent/running` unioned with the conversations whose background tasks
   have not finished (`runningConversationIds` in `lib/background-tasks/running-view.ts`, read by
   `useBackgroundTasksRunningMap`). The agent is idle between a task's start and the run its
@@ -320,16 +331,18 @@ Archived predicate (`isFamilyArchived()`, `lib/session-tree.ts`):
   the row wore the task glyph. The tiers, the project's running chip and the preview window all
   read that one set, so the chip's number stays a row the list shows.
   The preview window is
-  `max(MAX_VISIBLE_PROJECT_SESSIONS * (pages + 1), rows of tiers 0-2)` and the same tier rule
-  answers both questions, so "Show 5 more" can never bury a pin, an unread answer or live work,
-  and the five-row page size is unchanged. The row the window must show because it is open (the
+  `max(MAX_VISIBLE_PROJECT_SESSIONS * (pages + 1), rows of tiers 0-3)` and the same tier rule
+  answers both questions, so "Show 5 more" can never bury a pin, live work, a conversation holding
+  a scheduled prompt or an unread answer, and the five-row page size is unchanged. The row the
+  window must show because it is open (the
   selected session's family) joins it through `appendRescuedRow`, which gives up a row of recency
-  and never a tier 0-2 row — when tiers 0-2 fill the window, the window grows by one. Dropping
+  and never a tier 0-3 row — when tiers 0-3 fill the window, the window grows by one. Dropping
   the window's last row, the shape before, removed the unread row from under the pins in exactly
   that case: the header kept counting it while the list showed no row for it (measured on the
   phone's five-row window). The chats list follows the same order, the same floor and the same
-  rescue: `orderChatFamilies(allChatFamilies, { pinnedIds, unreadIds, runningIds })` with
-  `chatFamilyPredicates` for the window.
+  rescue: `orderChatFamilies(allChatFamilies, { pinnedIds, unreadIds, runningIds, sendLaterIds })`
+  with `chatFamilyPredicates` for the window. `lib/chat-groups.test.mjs`,
+  `lib/sidebar-session-nodes.test.mjs`, `components/SessionSidebar.send-later.test.mjs`.
 - A **fork** is marked at the row's end, immediately before the subagent count, not
   before the title: the row's leading glyph stays the plain chat bubble (a fork is a
   session, not a special row kind), and the title's tooltip keeps naming the source

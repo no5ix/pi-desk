@@ -11,6 +11,7 @@ import {
   sessionRowTitle,
   treeContainsSession,
   treeHasRunningSession,
+  treeHasSendLaterSession,
   treeHasUnreadSession,
   type SessionTreeNode,
 } from "@/lib/sidebar-session-nodes";
@@ -1433,6 +1434,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     () => sendLaterSessionMarks(scheduledTaskList, runDeliveries),
     [scheduledTaskList, runDeliveries],
   );
+  // The same fact, as the id set the tiers read: a conversation waiting on a prompt is not
+  // finished, so its row belongs under the live rows and above the completed ones. The synthetic
+  // rows (a send whose conversation has no file) answer through their own `sendLater` field.
+  const sendLaterSessionIds = useMemo(() => new Set(sendLaterMarks.keys()), [sendLaterMarks]);
   const treeSessions = useMemo(
     () => [
       ...allSessions.filter((session) => session.relation?.kind !== "scheduled"),
@@ -1481,9 +1486,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     () => runningConversationIds(runningSessionIds, backgroundTasksRunningBySession),
     [runningSessionIds, backgroundTasksRunningBySession],
   );
-  // Pins first, then the unread results, then the running chats, then recency. Archived chats
+  // Pins first, then the running chats, then the chats holding a Send Later prompt, then the
+  // chats with an unread answer, then recency. Archived chats
   // leave the list unless a search is looking for them.
-  const chatPreviewState = { pinnedIds: pinnedChats, unreadIds: unreadSessionIds, runningIds: liveSessionIds };
+  const chatPreviewState = {
+    pinnedIds: pinnedChats,
+    unreadIds: unreadSessionIds,
+    runningIds: liveSessionIds,
+    sendLaterIds: sendLaterSessionIds,
+  };
   const chatPreviewPredicates = chatFamilyPredicates(chatPreviewState);
   const orderedChatFamilies = orderChatFamilies(allChatFamilies, chatPreviewState);
   const chatFamilies = trimmedSessionQuery
@@ -1647,12 +1658,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     const unarchivedGroupTree = archivedGroupTree.length > 0
       ? fullGroupTree.filter((node) => !archivedSessions.has(node.session.id))
       : fullGroupTree;
-    // Pins first, then the unread results, then every running family, each part keeping its
-    // recency order (S2).
+    // Pins first, then every running family, then every family holding a Send Later prompt, then
+    // every unread result, then the completed rows by recency (S2). Recency orders a tier's rows;
+    // it never moves a finished row above live work or above a prompt that has not fired yet.
     const previewPredicates: PreviewPredicates<SessionTreeNode> = {
       isPinned: (node) => pinnedSessions.has(node.session.id),
       isUnread: (node) => treeHasUnreadSession(node, group.unreadIds),
       isRunning: (node) => treeHasRunningSession(node, group.runningIds),
+      isSendLater: (node) => treeHasSendLaterSession(node, sendLaterSessionIds),
     };
     // The header's chips count the group's **rows**, answered by the same predicates that put
     // those rows on top. Counting the group's raw session ids did not: a nested run is only

@@ -30,10 +30,22 @@ export function treeHasRunningSession(node: SessionTreeNode, runningIds: Readonl
 
 /** A result to read: this row's session, or a run nested under it, is unread.
  *
- * An unread row is an answer the user has not opened, so an open project leads with its pins and
- * then these rows, ahead of the live ones (a running row has nothing to read yet). */
+ * An unread row is an answer the user has not opened, so it leads the completed rows. It sits
+ * below live work and below a conversation holding a scheduled prompt: a running row has nothing
+ * to read yet, and a prompt waiting for its moment is the thing the reader asked the app to do. */
 export function treeHasUnreadSession(node: SessionTreeNode, unreadIds: ReadonlySet<string>): boolean {
   return unreadIds.has(node.session.id) || node.children.some((child) => treeHasUnreadSession(child, unreadIds));
+}
+
+/** The row waits on a scheduled prompt: it is one (a synthetic Send Later row), or it, or a run
+ * under it, is the target of a prompt that has not arrived.
+ *
+ * The row wears the Scheduled page's clock for the same fact (components/SendLaterWaitingContext.tsx),
+ * and the tier puts it under the live rows and above the completed ones: the conversation is not
+ * finished, it is parked until its moment. */
+export function treeHasSendLaterSession(node: SessionTreeNode, sendLaterIds: ReadonlySet<string>): boolean {
+  if (node.session.sendLater !== undefined) return true;
+  return sendLaterIds.has(node.session.id) || node.children.some((child) => treeHasSendLaterSession(child, sendLaterIds));
 }
 
 export function countTreeDescendants(node: SessionTreeNode): number {
