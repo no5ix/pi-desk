@@ -1,4 +1,5 @@
-import { getScheduler, subscribeScheduledTaskEvents } from "@/lib/scheduled-tasks";
+import { subscribeScheduledTaskEvents } from "@/lib/scheduled-tasks";
+import { schedulerOwnerSnapshot } from "@/lib/scheduled-tasks/runtime-bridge";
 import { createSseWriter, sseQueuingStrategy } from "@/lib/sse-backpressure";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +30,8 @@ export async function GET(req: Request) {
         writer.sendJson(data);
       };
       unsubscribe = subscribeScheduledTaskEvents(send);
-      send({ type: "scheduler_owner", owner: getScheduler().isOwner() });
+      // Whichever process owns the lease - the runtime, this one, a window that died.
+      send({ type: "scheduler_owner", owner: schedulerOwnerSnapshot().owner });
       heartbeat = setInterval(() => {
         if (closed) return;
         writer.send(":\n\n", { droppable: true });

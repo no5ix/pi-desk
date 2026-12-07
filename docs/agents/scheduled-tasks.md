@@ -1,7 +1,41 @@
 # Scheduled tasks
 
-Design record: [ADR 0007](../adr/0007-scheduled-tasks.md). Full spec and implementation notes:
+Design record: [ADR 0007](../adr/0007-scheduled-tasks.md), and [ADR 0008](../adr/0008-scheduled-tasks.md)
+for the move of the clock into the Pi SDK runtime. Full spec and implementation notes:
 [scheduled-tasks-spec.md](../scheduled-tasks-spec.md).
+
+## Who fires the tasks
+
+The scheduler runs in the **Pi SDK runtime process**, not in the Next server. That is the process that
+outlives a `Ctrl-C`, a web restart, a dependency install and (with the login service installed) a
+reboot, and it is the process that runs the conversations a task starts. So a cron task and a
+**Send Later** prompt fire at their moment with the web server closed and no page open.
+
+- The web process is a client of that clock and its **fallback**. `lib/scheduled-tasks/ownership.ts`
+  is the one rule both processes read: the runtime ticks, and the web process ticks when the runtime
+  is absent, is an older build with no scheduler methods (it answers `unknown_method`), has the clock
+  switched off, or is named by `PI_SCHEDULER_OWNER=web`. `PI_WEB_DISABLE_SCHEDULER=1` switches both
+  owners off. Every row of that table is a way to end up with no clock, or with two; `webSchedulerRule()`
+  is a pure function and `ownership.test.mjs` pins it as a table.
+- `instrumentation-node.ts` boots `startScheduledTaskBridge()`, never a clock of its own. That is what
+  `components/fork-extractions.test.mjs` and `lib/tailscale-serve.test.mjs` pin: the old shape — the web
+  process ticking unconditionally — is the second scheduler.
+- The lease (`scheduler.lock`) is unchanged and is the backstop: exactly one process may fire a slot,
+  and the slot claim in the task record is the second. The runtime's `runtime/main.ts` starts the
+  scheduler **after** it owns the endpoint record, and `runtime/host.ts` stops it **first** on shutdown,
+  so a retiring runtime never holds the schedule and a web fallback never waits out the takeover window.
+- The page is told who owns it and why: `GET /api/scheduled-tasks` and the events route carry
+  `ownerKind` / `owner` / `reason` / `runtimePid` (`runtime-absent`, `runtime-unsupported`,
+  `runtime-refused`, `owner-mode-web`, `runtime-supported`, `disabled`), and the Scheduled page's line
+  says the matching sentence (`scheduled.ownerRuntimeNotice`, `scheduled.ownerWebNoticeShort`,
+  `scheduled.ownerReason.*`). Run now, takeover and a nudge tick are routed to the owner, so the page
+  never starts a run the owner does not know about.
+- **Reboot survival is a user-installed service**: `npm run runtime:service install` (print / status /
+  uninstall) writes one LaunchAgent, systemd user unit, or Task Scheduler entry **per checkout**
+  (labelled with the runtime's instance key) running `scripts/runtime-service-entry.mjs`: adopt a live
+  runtime and exit 0, else start one as its child and exit with it, so launchd/systemd restart the
+  pair on a crash. It never kills, unlinks a socket, deletes an endpoint record, binds over a live
+  listener, or starts a web server; uninstall removes only the file carrying its own marker.
 
 ## Data
 - Tasks: `~/.pi/agent/scheduled-tasks.json` (`{ version: 1, tasks }`). Written atomically
@@ -15,6 +49,11 @@ Design record: [ADR 0007](../adr/0007-scheduled-tasks.md). Full spec and impleme
   records carry the owner `pid`; a record whose process is gone is closed as `aborted` when a
   scheduler takes over.
 - Lease: `~/.pi/agent/scheduled-tasks/scheduler.lock`.
+- Notice claims: `~/.pi/agent/scheduled-tasks/notices/<runId>.notice`. One exclusive marker per
+  announced run: the finished run is announced **once** across processes (the runtime and the web's
+  fallback can each read "not notified"), and the marker survives a restart of the announcer. The
+  run record's `notifiedAt` is the record's copy of the same fact. The set is bounded
+  (`MAX_NOTICE_MARKERS`), oldest first out.
 - Deleting a task removes its run file as well. That file is what marks the task's sessions as scheduled
   runs, so afterwards they are ordinary sessions in the project list (see the ADR).
 - Every store function is synchronous (read-modify-write with no `await`), which makes it atomic
@@ -55,6 +94,27 @@ Design record: [ADR 0007](../adr/0007-scheduled-tasks.md). Full spec and impleme
   when a task is created with, or moved to, a preset that can write.
 - `run-index.ts` maps `sessionId` to its run for `/api/sessions` (rebuilt after any run event, or
   after 5 s because another process can append runs).
+- **The runner seam is per process.** `runtime.ts` (`liveRunnerDeps`) is the web process's; the runtime
+  uses `in-process.ts`, which starts the session with `startRpcSession()` in the process that owns the
+  sessions, resolves `targetSessionId` through `resolveSessionPath`, and reports the target session's
+  start the way the web app does. A runtime-side runner without that seam **fails** a targeted task
+  with the prompt unsent — a Send Later prompt never lands in a session of its own.
+- `service-runtime.ts` is the scheduler as the runtime runs it: it owns the `Scheduler`, announces a
+  finished run **before** publishing its frame, marks the published event `announced: true`, and answers
+  `scheduledTasks.status` / `.runNow` / `.takeover` / `.tick` for the web process (`runtime/host.ts`).
+  `status` distinguishes "this runtime has no scheduler" from "a scheduler that does not own the lease".
+- `runtime-bridge.ts` is the web side: the runtime's `scheduled_task_event` frames become
+  `emitScheduledTaskEvent()` on the bus every route and page already uses (no route, hook, component,
+  calendar or run row knows the clock moved), `sessions_changed` invalidates the session list cache (a
+  run that created a conversation is in the sidebar the moment the page asks), and the owner probe
+  starts/stops the fallback clock — releasing the lease when it stops, which is what lets the runtime
+  take the schedule back on its next tick instead of after the 90 s takeover window.
+- `announce.ts` is the notice the browser can no longer deliver: web push (`lib/web-push.ts`
+  `notifyScheduledRun`), ntfy (`lib/ntfy-publish.ts`) and the Mac's Notification Center
+  (`lib/local-notification.ts`), in the **machine's** language (`serverTranslate` over the app's locale
+  plugins, because there is no page to ask). The claim and the delivery are separate calls
+  (`claimScheduledNotice` is synchronous) so the event is marked before the SSE listeners run — a
+  claim decided after the page rendered is a claim that arrives too late to be seen.
 - Routes: `app/api/scheduled-tasks/**` (list, create, edit, delete, run now, runs, seen, cron
   preview, SSE). Writes use `isApiRequestAllowed` and `hasJsonContentType` like the other settings routes.
 
@@ -122,6 +182,13 @@ Design record: [ADR 0007](../adr/0007-scheduled-tasks.md). Full spec and impleme
   generic "Finished" notification skips scheduled sessions (by relation, or by `isScheduledRunSession()`
   when the list has not caught up yet), or every run would notify twice. A scheduled session the user
   has open still gets the generic notification when its run ends, in addition to this one.
+  **The scheduler's own process announces first.** A run that fires at 03:00 with the web server closed
+  has no page, so `announce.ts` sends it on the channels that need no browser (web push, ntfy, the Mac's
+  Notification Center) in the machine's language, claims the run with the exclusive marker, and publishes
+  the event with `announced: true`. A page that receives a marked event shows nothing and plays no tone —
+  the tone belongs to a notice this page delivered, and two banners for one finished task is a number the
+  reader stops trusting. The claim is taken and marked **before** the event is published, because a claim
+  decided after the SSE listeners have run is a claim that arrives too late to be seen.
   **A Send Later run's session is not a scheduled-run output**: `run-index.ts` skips a run whose task targets that
   very session, and `hooks/useScheduledTasks.ts` keeps a targeted task's run session out of `scheduledSessionIds`
   (the list pass deletes as well as adds, because a `run_started` event can name the id before the task list loads).
@@ -129,18 +196,35 @@ Design record: [ADR 0007](../adr/0007-scheduled-tasks.md). Full spec and impleme
   finished-run notification for as long as the tab is open.
 
 ## Pitfalls
-- **Whichever build owns the shared scheduler lease runs every task.** `scheduled-tasks.json`, the run files and
-  `scheduler.lock` live in `~/.pi/agent`, which every checkout's dev server and the desktop app share, so a server
-  booted from an older branch fires a task a newer checkout created. That is how a Send Later prompt reached a
-  brand-new session: the old runner had no `startTargetSession` and fell back to starting one, marking and naming it
-  (`Send later · 12-7-26- 10:24 AM · <conversation> · 12-07 10:24`). Measured in `~/.pi/agent`: the lease owner was
-  a `next-server` whose cwd was the main checkout while the task was created by a worktree's server on port 30143.
-  The runner now refuses that shape (it fails with the prompt unsent, and the chat's card stays), so an old owner
-  costs a visible failure, never a prompt in the wrong chat. To make a Send Later land, the app that owns the lease
-  must be a build with the target seam — restart it, or stop the older server.
-- Never compare errors from the scheduler with `instanceof` in a route; see the ADR.
+- **Whichever process owns the shared scheduler lease runs every task**, and since ADR 0008 that is
+  normally the **Pi SDK runtime**, not the server serving the page. `scheduled-tasks.json`, the run files
+  and `scheduler.lock` live in `~/.pi/agent`, which every checkout's dev server, the desktop app and the
+  runtime share. Three consequences worth knowing before debugging: a runtime booted from an older branch
+  fires tasks a newer checkout created; a runtime with no scheduler methods (an older build answers
+  `unknown_method`) hands the clock to the web process, so a page can be governed by a server it never
+  opened; and the runtime a *worktree* talks to is the one its env coordinates name — `PI_RUNTIME_CWD` /
+  `PI_RUNTIME_PROJECT_ROOT` / `PI_RUNTIME_ENDPOINT_FILE` from the desktop shell point at the main checkout,
+  which is the same trap `AGENTS.md` documents for dev servers. Read the owner the page is told
+  (`ownerKind`, `reason`, `runtimePid` in `GET /api/scheduled-tasks`) before suspecting the scheduler.
+  This is also how a Send Later prompt once reached a brand-new session: the old owner had no
+  `startTargetSession` and fell back to starting one, marking and naming it
+  (`Send later · 12-7-26- 10:24 AM · <conversation> · 12-07 10:24`). The runner now refuses that shape (it
+  fails with the prompt unsent, and the chat's card stays), so an old owner costs a visible failure, never a
+  prompt in the wrong chat.
+- **The fallback clock releases the lease when it stops.** A web scheduler that stops ticking while still
+  holding the lease strands the schedule for the whole takeover window (90 s) after the runtime comes
+  back, which a user reads as "the task did not fire". `applyRule` stops it with `stopScheduler()`.
+- Never compare errors from the scheduler with `instanceof` in a route; see the ADR. Across the runtime
+  boundary the same rule applies with a wire shape: a refusal travels as `data.code`
+  (`isRunRejectedError`, `owner_live`), because the exception class lives in the other process.
 - Tests that start runs must finish every session they hold open (`session.finish()`): a run
   keeps a time-limit timer, and a leftover one keeps the test process alive.
 - `next dev` appends an agent-rules block to the repository's `AGENTS.md`; do not commit it.
 - To try the whole thing without touching real data or a real model, point `PI_CODING_AGENT_DIR`
-  at a scratch directory whose `models.json` names a local OpenAI-compatible endpoint.
+  at a scratch directory whose `models.json` names a local OpenAI-compatible endpoint. The runtime's
+  own state is keyed by that directory and the project root together, so a scratch directory is a
+  whole separate runtime; `PI_SCHEDULER_OWNER=web` keeps the clock in the server for a web-side test,
+  and `PI_RUNTIME_SCHEDULER_ANNOUNCE=0` stops a test runtime from raising a notification on the machine.
+- Tests that start the web fallback scheduler set `PI_CODING_AGENT_DIR` **before importing anything**
+  (`lib/scheduled-tasks/runtime-bridge.test.mjs`): the fallback takes the real lease and writes real run
+  records, and a test must not do that to the user's schedule.

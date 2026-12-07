@@ -12446,6 +12446,18 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   min-width: 0;
 }
 
+/*
+ * The Pi runtime owns the schedule. That is news, not a warning, so the line wears a quiet
+ * accent surface instead of the warning wash the "another window owns it" row uses - and the
+ * glyph is the accent, not the dim ink, so the eye finds the one sentence that says "your tasks
+ * will fire at 03:00 with this window shut".
+ */
+.scheduled-owner-notice--quiet {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.scheduled-owner-notice--quiet .scheduled-owner-summary svg { color: var(--accent); }
+
 .scheduled-owner-summary svg { flex-shrink: 0; color: var(--text-dim); }
 
 .scheduled-owner-details {

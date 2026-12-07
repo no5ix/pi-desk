@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { errorResponse, rejectUnsafeWrite, toTaskView } from "@/lib/scheduled-tasks/api";
-import { getScheduler, emitScheduledTaskEvent } from "@/lib/scheduled-tasks";
+import { emitScheduledTaskEvent, getScheduler } from "@/lib/scheduled-tasks";
+import { schedulerOwnerSnapshot } from "@/lib/scheduled-tasks/runtime-bridge";
 import { buildTask } from "@/lib/scheduled-tasks/task-input";
 import { listTasks, mutateTasks } from "@/lib/scheduled-tasks/store";
 
@@ -10,10 +11,20 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const now = new Date();
-    const scheduler = getScheduler();
+    // The lease file is shared, so its owner is a fact about whichever process holds it - the
+    // runtime, this one, or a window that died. The page is told which kind of process owns the
+    // schedule and why, because "the runtime owns it, so tasks fire with the server closed" and
+    // "the runtime is not running, so this window does" are different sentences.
+    const snapshot = schedulerOwnerSnapshot();
     return NextResponse.json({
       tasks: listTasks().map((task) => toTaskView(task, now)),
-      scheduler: { owner: scheduler.isOwner(), ownerInfo: scheduler.ownerInfo() },
+      scheduler: {
+        owner: snapshot.owner,
+        ownerInfo: getScheduler().ownerInfo(),
+        ownerKind: snapshot.ownerKind,
+        reason: snapshot.reason,
+        runtimePid: snapshot.runtimeStatus?.pid ?? null,
+      },
     });
   } catch (error) {
     return errorResponse(error);

@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "../atomic-file";
@@ -198,6 +198,64 @@ function readArchive(agentDir: string, taskId: string): ScheduledRun[] {
 /** Runs of a task, oldest first. */
 export function listRuns(taskId: string, agentDir = getAgentDir()): ScheduledRun[] {
   return readRuns(agentDir, taskId);
+}
+/** One run's record, by id. A run is read by id when a notice is claimed and by the run rows. */
+export function getRun(taskId: string, runId: string, agentDir = getAgentDir()): ScheduledRun | undefined {
+  return readRuns(agentDir, taskId).find((run) => run.runId === runId);
+}
+/**
+ * Take the one-per-run right to announce that run, across processes.
+ *
+ * The run record's own `notifiedAt` cannot be the claim: a read-modify-write is atomic inside one
+ * process and last-writer-wins between two, so a runtime and the web's fallback can each read
+ * "not notified" and each send, and the user reads one finished task as two. An exclusive create
+ * (`O_EXCL`) has exactly one winner, and the marker is the durable stamp: a runtime that restarts
+ * mid-announce does not announce the same run a second time.
+ *
+ * Bounded: one small marker per announced run, and the oldest past `MAX_NOTICE_MARKERS` are
+ * removed on the same call. A store that only grows is a leak with a nice name.
+ */
+export function claimRunNotice(runId: string, agentDir = getAgentDir()): boolean {
+  if (!UUID_PATTERN.test(runId)) return false;
+  const dir = join(scheduledTasksDir(agentDir), "notices");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, `${runId}.notice`);
+  try {
+    writeFileSync(path, `${new Date().toISOString()}\n`, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    // EEXIST is the honest answer: somebody else owns this run's notice.
+    if ((error as { code?: string } | null)?.code !== "EEXIST") throw error;
+    return false;
+  }
+  pruneNoticeMarkers(dir);
+  return true;
+}
+
+/** The notice markers are a bounded set, oldest first out. */
+export const MAX_NOTICE_MARKERS = 500;
+function pruneNoticeMarkers(dir: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  if (names.length <= MAX_NOTICE_MARKERS) return;
+  const stat = names.map((name) => {
+    try {
+      return { name, mtime: statSync(join(dir, name)).mtimeMs };
+    } catch {
+      // A marker that vanished mid-list is already gone: drop it from the list, delete nothing.
+      return { name, mtime: Number.POSITIVE_INFINITY };
+    }
+  }).sort((a, b) => a.mtime - b.mtime);
+  for (const entry of stat.slice(0, names.length - MAX_NOTICE_MARKERS)) {
+    try {
+      rmSync(join(dir, entry.name), { force: true });
+    } catch {
+      // The next claim prunes again; a marker that will not delete is not worth a crash.
+    }
+  }
 }
 
 export function appendRun(run: ScheduledRun, agentDir = getAgentDir()): void {

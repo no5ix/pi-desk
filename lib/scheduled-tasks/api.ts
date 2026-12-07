@@ -56,3 +56,26 @@ export function errorResponse(error: unknown): NextResponse {
     { status: 500 },
   );
 }
+
+/**
+ * A scheduler refusal that crossed the runtime socket keeps its code in the error's `data`: the
+ * scheduler's `not_found` / `already_running` and the lease's `owner_live` are three different
+ * HTTP answers, and no sentence can be re-mapped into them safely. Returns null when the error is
+ * not one of those, so the caller's local mapping (the same refusals raised in-process by the
+ * fallback scheduler) still applies.
+ */
+export function schedulerErrorResponse(error: unknown): NextResponse | null {
+  const data = (error as { data?: Record<string, unknown> } | null)?.data;
+  const code = typeof data?.code === "string" ? data.code : null;
+  if (!code) return null;
+  if (code === "not_found") {
+    return NextResponse.json({ error: errorMessage(error), code }, { status: 404 });
+  }
+  if (code === "already_running" || code === "owner_live") {
+    return NextResponse.json(
+      { error: errorMessage(error), code, ...(data?.ownerInfo ? { ownerInfo: data.ownerInfo } : {}) },
+      { status: 409 },
+    );
+  }
+  return null;
+}

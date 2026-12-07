@@ -73,3 +73,22 @@ export function markerCommand(marker, output) {
   const code = `require('node:fs').writeFileSync(${JSON.stringify(marker.replaceAll("\\", "/"))}, 'ran');process.stdout.write(${JSON.stringify(output)})`;
   return `!${shellQuote(process.execPath.replaceAll("\\", "/"))} -e ${shellQuote(code)}`;
 }
+
+/**
+ * The environment names that hand a process a working model provider.
+ *
+ * The Pi desktop app's shell exports the signed-in provider's whole environment (`ANTHROPIC_API_KEY`,
+ * `ANTHROPIC_BASE_URL`, `PI_MODEL`, ...), so a test that assumes "this session has no usable model"
+ * passes in CI and fails from that shell. One pattern, shared by every test that must start a session
+ * with no model - the list is the fixture, and a second copy drifts.
+ */
+export const PROVIDER_ENV_PATTERN = /(^|_)(API_KEY|API_TOKEN|AUTH_TOKEN|ACCESS_TOKEN|SECRET_ACCESS_KEY|SECRET_KEY|BASE_URL|ENDPOINT|WIRE_API|_MODEL|_MODELS|_MODEL_OVERRIDES)$|^(ANTHROPIC|CLAUDE|OPENAI|OPENROUTER|GOOGLE|GEMINI|VERTEX|AWS|AZURE|XAI|MISTRAL|DEEPSEEK|ZAI|GROQ|QWEN|NVIDIA|DASHSCOPE|ZENMUX|MOONSHOT|MINIMAX|TOGETHER|FIREWORKS|CEREBRAS|COHERE|PERPLEXITY|SILICONFLOW|HUGGINGFACE|BEDROCK|PI_MODEL|PI_PROVIDER|PI_REASONING_LEVEL)/;
+
+/** A copy of `env` with every provider credential removed, for a child process that must have no model. */
+export function providerFreeEnv(env = process.env) {
+  const clean = { ...env };
+  for (const name of Object.keys(clean)) {
+    if (PROVIDER_ENV_PATTERN.test(name)) delete clean[name];
+  }
+  return clean;
+}

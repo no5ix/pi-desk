@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { scheduledApi } from "@/lib/scheduled-tasks/client";
-import type { SchedulerOwnerInfo } from "@/lib/scheduled-tasks/client";
+import type { SchedulerOwnerInfo, SchedulerOwnerKind } from "@/lib/scheduled-tasks/client";
 import { subscribeAppEvent } from "@/lib/app-events/bus";
 import type { ScheduledTaskEvent, ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { errorMessage } from "@/lib/errors";
@@ -15,6 +15,13 @@ export interface ScheduledTasksState {
   schedulerOwner: boolean | null;
   /** Diagnostic metadata for the process holding the scheduler lease. */
   schedulerOwnerInfo: SchedulerOwnerInfo | null;
+  /**
+   * Which process fires the tasks: the Pi SDK runtime (the normal case, and the reason tasks fire
+   * with the web server closed) or this web process as the fallback. The page's sentence differs.
+   */
+  schedulerOwnerKind: SchedulerOwnerKind | null;
+  /** Why the fallback owns it (`runtime-absent`, `runtime-unsupported`, `owner-mode-web`, ...). */
+  schedulerOwnerReason: string | null;
   /** Task ids with a run in progress, from the event stream. */
   runningTaskIds: ReadonlySet<string>;
 }
@@ -25,6 +32,8 @@ const INITIAL: ScheduledTasksState = {
   error: null,
   schedulerOwner: null,
   schedulerOwnerInfo: null,
+  schedulerOwnerKind: null,
+  schedulerOwnerReason: null,
   runningTaskIds: new Set(),
 };
 
@@ -81,6 +90,8 @@ export async function refreshScheduledTasks(): Promise<void> {
       error: null,
       schedulerOwner: data.scheduler.owner,
       schedulerOwnerInfo: data.scheduler.ownerInfo,
+      schedulerOwnerKind: data.scheduler.ownerKind ?? null,
+      schedulerOwnerReason: data.scheduler.reason ?? null,
     });
   } catch (error) {
     if (id !== loadId) return;

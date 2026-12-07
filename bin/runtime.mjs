@@ -43,6 +43,7 @@ const LOG_KEEP_BYTES = 1024 * 1024;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
+export { REPO_ROOT };
 
 /** The state directory, shared with lib/runtime-endpoint.ts (pinned by lib/runtime-endpoint.test.mjs). */
 export function runtimeStateDir(env = process.env) {
@@ -251,6 +252,15 @@ const START_ARGS = [
   "--expose-gc",
   join(REPO_ROOT, "runtime", "start.mjs"),
 ];
+/**
+ * The exact argv every runtime process is started with, in one place.
+ *
+ * Every launcher and the supervisor use it, and now the login-time service does (`bin/runtime-service.mjs`:
+ * `scripts/runtime-service-entry.mjs` spawns with these arguments). A second copy of this list is a
+ * service that boots a runtime missing `--experimental-transform-types` - which fails in a way the
+ * user sees only at 03:00, in a log file, for a task that never fired.
+ */
+export const RUNTIME_START_ARGS = START_ARGS;
 
 /**
  * Ensure a runtime is running for `cwd`, starting one detached when none answers.

@@ -48,6 +48,20 @@ export type SessionPushEvent =
   | { kind: "complete"; startedAt?: number; endedAt?: number }
   | { kind: "failed"; detail?: string }
   | { kind: "attention"; detail?: string };
+/**
+ * One scheduled run's push, already in the reader's words: the sender owns the sentence (the
+ * scheduler's process builds it from `scheduled.notify.*`), the push service only delivers it.
+ * A session run's payload is derived from the session (`sessionPushPayload`); a scheduled run has
+ * a task name, a status and a length, so its caller says the sentence and this file carries it.
+ */
+export interface RunPushPayload {
+  title: string;
+  body: string;
+  url: string;
+  /** One notification per run and kind, so a repeat replaces the first instead of stacking. */
+  tag: string;
+  sentAt?: number;
+}
 
 export interface WebPushNotifier {
   getVapidPublicKey: () => string;
@@ -62,6 +76,12 @@ export interface WebPushNotifier {
    * finished run's notice can report a channel that stayed silent.
    */
   notifySessionEvent: (sessionId: string, event: SessionPushEvent, sessionName?: string | null) => Promise<PushDelivery>;
+  /**
+   * One scheduled run's news, to every deliverable subscription. The payload is built per
+   * subscriber locale; a locale for which the caller cannot say the sentence at all (it answers
+   * `null`) sends nothing to anybody - an empty banner is not a notice.
+   */
+  notifyRun: (payloadFor: (locale: string) => RunPushPayload | null) => Promise<PushDelivery>;
   /** Send a test notification to one subscription; false when it is not registered. */
   sendTest: (endpoint: string) => Promise<boolean>;
 }
@@ -401,6 +421,18 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
       return state.subscriptions.some((s) => s.endpoint === endpoint);
     },
     notifySessionEvent,
+    async notifyRun(payloadFor) {
+      const recipients = state.subscriptions.filter(deliverable);
+      if (recipients.length === 0) return { attempted: 0, sent: 0, pruned: 0, failures: [] };
+      // English is the floor the app's own translator falls back to: if it cannot say the notice,
+      // there is no notice, and no subscription gets a payload assembled from a shrug.
+      const floor = payloadFor("en");
+      if (floor === null) return { attempted: 0, sent: 0, pruned: 0, failures: [] };
+      return sendAll(recipients, (locale) => {
+        const payload = payloadFor(locale) ?? floor;
+        return { ...payload, sentAt: payload.sentAt ?? Date.now() };
+      });
+    },
     async sendTest(endpoint) {
       const subscription = state.subscriptions.find((s) => s.endpoint === endpoint);
       if (!subscription || !deliverable(subscription)) return false;
@@ -437,6 +469,14 @@ export async function notifySessionEvent(
 ): Promise<PushDelivery> {
   const notifier = await getNotifier();
   return notifier.notifySessionEvent(sessionId, event, sessionName);
+}
+/**
+ * Push one scheduled run's notice. The scheduler's own process calls this (with ntfy and the Mac's
+ * Notification Center) so a run that fires with no web server and no page open still tells the
+ * user, on the channels that need no page.
+ */
+export function notifyScheduledRun(payloadFor: (locale: string) => RunPushPayload | null): Promise<PushDelivery> {
+  return getNotifier().then((notifier) => notifier.notifyRun(payloadFor));
 }
 
 export function removeSubscription(endpoint: string): Promise<boolean> {

@@ -79,10 +79,21 @@ import {
   subscribeBackgroundTasksRunning,
 } from "../lib/background-tasks/running-index.ts";
 import { resolveSessionPath } from "../lib/session-reader.ts";
+import { readSchedulerOwnerMode } from "../lib/scheduled-tasks/ownership.ts";
+import {
+  isRunRejectedError,
+  isSchedulerTakeoverError,
+} from "../lib/scheduled-tasks/scheduler.ts";
 import { flattenSessionTree, type SessionTreeWireNode } from "../lib/session-tree-wire.ts";
 import { buildSessionViewPayload, type SessionViewParams } from "../lib/session-view.ts";
 import { appendSessionInfoToPath } from "../lib/session-rename.ts";
 import { isChatFolderPath, isChatWorkspacePath } from "../lib/chat-workspace.ts";
+import {
+  getRuntimeSchedulerService,
+  type RuntimeSchedulerService,
+  type RuntimeSchedulerStatus,
+} from "../lib/scheduled-tasks/service-runtime.ts";
+import type { ScheduledTaskEvent } from "../lib/scheduled-tasks/types.ts";
 import {
   RUNTIME_API_SURFACE,
   RUNTIME_IDEMPOTENCY_RETENTION_MS,
@@ -232,6 +243,18 @@ export class RuntimeHost {
   private runningFeedRelease: (() => void) | null = null;
   /** Set by the process entry: end the process, through the one stop path. */
   private stopRequest: (() => void) | null = null;
+  /**
+   * The scheduled-task scheduler, started by `main()` once this process owns its endpoint record.
+   * Started there and not in `boot()`: a runtime that exits because another runtime owns the
+   * address must never have taken the scheduler lease, and a service that began ticking before the
+   * endpoint existed would fire tasks from a process about to retire.
+   */
+  /**
+   * The scheduled-task scheduler this runtime owns, set by the process entry (`runtime/main.ts`).
+   * Stopped **first** on shutdown so its lease is free for the web process's fallback while this
+   * process is still saying goodbye.
+   */
+  private scheduler: RuntimeSchedulerService | null = null;
 
   // ---------------------------------------------------------------------
   // The memory sampler: a bounded ring of the counters this process keeps
@@ -516,11 +539,64 @@ export class RuntimeHost {
     return this.memorySamples.slice(Math.max(0, this.memorySamples.length - limit));
   }
 
+  /**
+   * Take the scheduler the process entry started.
+   *
+   * The entry hands the service a `publish` that calls `publishScheduledTaskEvent` below, so the
+   * frames leave through the same sequence-replay log every other event of this process uses - and
+   * a web process that reconnects replays the runs it missed.
+   */
+  setScheduler(service: RuntimeSchedulerService | null): void {
+    this.scheduler = service;
+  }
+
+  /**
+   * Forward one scheduler event to the web process.
+   *
+   * A scheduled run that opens a session **changed the session list**, and the web process caches
+   * that list. Nothing else in this process told it - `sessions_changed` is a kind the protocol
+   * declared and nobody published - so a task that ran at 03:00 made a conversation the sidebar
+   * kept not showing until the cache aged out. The run's frame and the list's frame go out
+   * together: the session a task created is in the sidebar the moment the page asks.
+   */
+  publishScheduledTaskEvent(event: ScheduledTaskEvent): void {
+    this.events.publish("*", "scheduled_task_event", event);
+    const sessionId = "sessionId" in event ? event.sessionId : undefined;
+    if (event.type === "run_started" && sessionId) {
+      this.events.publish("*", "sessions_changed", { sessionId, reason: "scheduled_run" });
+    }
+  }
+
+  /** The scheduler's state as the page reads it, including "this runtime has no scheduler". */
+  schedulerStatus(): RuntimeSchedulerStatus {
+    const service = this.scheduler ?? getRuntimeSchedulerService();
+    if (service) return service.status();
+    return {
+      kind: "runtime",
+      pid: process.pid,
+      owner: false,
+      ownerInfo: null,
+      activeRuns: 0,
+      tickMs: 0,
+      enabled: false,
+      ownerMode: readSchedulerOwnerMode(),
+    };
+  }
+
   /** Graceful shutdown: record what is running, shut the sessions down, end the streams. */
   async shutdown(reason: string): Promise<void> {
     if (this.shuttingDown) return;
     this.shuttingDown = true;
     this.shutdownReason = reason;
+    // Stop the clock before anything else, and release its lease: the web process's fallback takes
+    // over as soon as the lease is free, so a runtime restart does not leave the schedule parked in
+    // a process that no longer exists for the lease's whole takeover window.
+    try {
+      await this.scheduler?.stop();
+    } catch (error) {
+      this.options.log(`the scheduled-task scheduler could not stop: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    this.scheduler = null;
     const running = this.runningSessions();
     this.stateRecord.running = running;
     this.stateRecord.updatedAt = Date.now();
@@ -1774,6 +1850,52 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
       case "backgroundTasks.markSeen":
         return runBackgroundTasksAction(required(params.sessionId, "sessionId"), params.payload as never);
       case "backgroundTasks.running": return listBackgroundTasksRunning();
+
+      case "scheduledTasks.status": return this.schedulerStatus();
+      case "scheduledTasks.runNow": {
+        const service = this.scheduler ?? getRuntimeSchedulerService();
+        if (!service) throw runtimeError("bad_request", "this runtime is not running the scheduled-task scheduler");
+        // The answer is the run record, once its session exists - the route's shape unchanged. The
+        // run's `done` promise stays here: a page must not hold a socket open for the length of a
+        // run, and its outcome arrives on the event stream as a `scheduled_task_event` frame.
+        //
+        // A refusal is carried as `data.code`, because the scheduler's two refusals are two
+        // different HTTP answers (404 "no such task", 409 "it is running") and a route cannot
+        // re-create them from a sentence.
+        try {
+          const started = await service.runNow(required(params.taskId, "taskId"));
+          return { run: started.run };
+        } catch (error) {
+          if (isRunRejectedError(error)) {
+            throw new RuntimeCallError(error.message, runtimeError("bad_request", error.message, { code: error.code }));
+          }
+          throw error;
+        }
+      }
+      case "scheduledTasks.takeover": {
+        const service = this.scheduler ?? getRuntimeSchedulerService();
+        if (!service) throw runtimeError("bad_request", "this runtime is not running the scheduled-task scheduler");
+        try {
+          return await service.takeover();
+        } catch (error) {
+          // "A live process owns the lease" is an answer with a name in it: the page shows who.
+          if (isSchedulerTakeoverError(error)) {
+            throw new RuntimeCallError(error.message, runtimeError("bad_request", error.message, {
+              code: "owner_live",
+              ownerInfo: error.info as unknown as Record<string, unknown>,
+            }));
+          }
+          throw error;
+        }
+      }
+      case "scheduledTasks.tick": {
+        // "Run the schedule now": the page's nudge after it created a task, and the tests that
+        // drive time by hand. A tick is not a mutation: the lease and the slot claim decide.
+        const service = this.scheduler ?? getRuntimeSchedulerService();
+        if (!service) throw runtimeError("bad_request", "this runtime is not running the scheduled-task scheduler");
+        await service.tick();
+        return this.schedulerStatus();
+      }
 
       case "debug.sessions":
         // The debug panel shows the sessions this process owns. `readMcp()` is a function in

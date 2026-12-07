@@ -75,8 +75,25 @@ export interface SchedulerOwnerInfo {
   alive: boolean;
 }
 
+/**
+ * Which process fires the tasks, and why that one.
+ *
+ * `ownerKind: "runtime"` is the normal answer and the useful sentence: the Pi SDK runtime owns the
+ * schedule, so tasks fire with the web server closed. `"web"` means this server is the clock, and
+ * `reason` says why (it is not running, it is an older build, the environment chose it) - a user
+ * told "another window owns the schedule" while no window is running it is being lied to.
+ */
+export type SchedulerOwnerKind = "runtime" | "web";
+export interface SchedulerListOwner {
+  owner: boolean;
+  ownerInfo: SchedulerOwnerInfo | null;
+  ownerKind: SchedulerOwnerKind;
+  reason: string;
+  runtimePid: number | null;
+}
+
 export const scheduledApi = {
-  list: () => request<{ tasks: ScheduledTaskView[]; scheduler: { owner: boolean; ownerInfo: SchedulerOwnerInfo | null } }>(""),
+  list: () => request<{ tasks: ScheduledTaskView[]; scheduler: SchedulerListOwner }>(""),
   create: (input: TaskInput) =>
     request<{ task: ScheduledTaskView }>("", { method: "POST", body: JSON.stringify(input) }),
   update: (id: string, patch: TaskInput) =>

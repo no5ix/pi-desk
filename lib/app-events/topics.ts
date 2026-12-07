@@ -1,7 +1,8 @@
 import { getRunningRpcSessionIds, getRuntimeStatus, subscribeRuntimeStatus, subscribeRunningSessions } from "@/lib/runtime-client";
 import { getSessionListVersion } from "@/lib/session-reader";
 import { getSessionUiStateRevision, subscribeSessionUiStateChange } from "@/lib/session-ui-state";
-import { getScheduler, subscribeScheduledTaskEvents } from "@/lib/scheduled-tasks";
+import { subscribeScheduledTaskEvents } from "@/lib/scheduled-tasks";
+import { schedulerOwnerSnapshot } from "@/lib/scheduled-tasks/runtime-bridge";
 import { listBackgroundTasksRunning, subscribeBackgroundTasksRunning } from "@/lib/background-tasks/client";
 
 /**
@@ -96,7 +97,7 @@ export const appEventSources: Record<AppEventTopic, AppEventSource> = {
     topic: "scheduled",
     open(send) {
       const unsubscribe = subscribeScheduledTaskEvents((event) => send(event as unknown as Record<string, unknown>));
-      send({ type: "scheduler_owner", owner: getScheduler().isOwner() });
+      send({ type: "scheduler_owner", owner: schedulerOwnerSnapshot().owner });
       return unsubscribe;
     },
   },

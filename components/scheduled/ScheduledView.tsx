@@ -27,7 +27,7 @@ type Mode = { kind: "list" } | { kind: "detail"; id: string } | { kind: "edit"; 
 /** The Scheduled page: task list, a task's detail with its run history, and the editor. */
 export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpenSession, initialTaskId }: Props) {
   const { t, locale } = useI18n();
-  const { tasks, loaded, error, schedulerOwner, schedulerOwnerInfo, runningTaskIds } = useScheduledTasks();
+  const { tasks, loaded, error, schedulerOwner, schedulerOwnerInfo, schedulerOwnerKind, schedulerOwnerReason, runningTaskIds } = useScheduledTasks();
   const [mode, setMode] = useState<Mode>(() => (initialTaskId ? { kind: "detail", id: initialTaskId } : { kind: "list" }));
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -69,20 +69,38 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
     return time ? formatRelativeTime(time, locale) : t("scheduled.never");
   };
   const ownerTakeoverReady = Boolean(schedulerOwnerInfo && (!schedulerOwnerInfo.fresh || !schedulerOwnerInfo.alive));
-  const ownerPanel = schedulerOwner === false && (
+  // Three truths about the clock, and the page says the one that is true:
+  //  - the Pi SDK runtime owns the lease, so tasks fire with the web server closed (the normal case,
+  //    and the one worth stating, because the reader is entitled to know a task will run at 03:00
+  //    with this window shut);
+  //  - this window owns it as the fallback, and `schedulerOwnerReason` says why the runtime cannot
+  //    (it is not running, it is an older build, the environment chose this);
+  //  - somebody else holds it - a window, another app, a process that died. That is the takeover row.
+  const ownerSentence = schedulerOwner === false
+    ? { short: t("scheduled.ownerNoticeShort"), long: t("scheduled.ownerNotice") }
+    : schedulerOwnerKind === "runtime"
+      ? { short: t("scheduled.ownerRuntimeNoticeShort"), long: t("scheduled.ownerRuntimeNotice") }
+      : {
+          short: t("scheduled.ownerWebNoticeShort"),
+          long: t(`scheduled.ownerReason.${schedulerOwnerReason ?? "runtime-absent"}`),
+        };
+  const ownerPanel = schedulerOwner !== null && (
     // One quiet line; the process details are for troubleshooting, so they sit
     // behind a disclosure instead of taking half the page.
-    <div className="scheduled-notice scheduled-owner-notice" role="status">
+    <div
+      className={`scheduled-notice scheduled-owner-notice${schedulerOwner === false ? "" : " scheduled-owner-notice--quiet"}`}
+      role="status"
+    >
       <div className="scheduled-owner-summary">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="9" />
           <path d="M12 8h.01M11 12h1v4h1" />
         </svg>
-        <span>{t("scheduled.ownerNoticeShort")}</span>
+        <span>{ownerSentence.short}</span>
       </div>
       <details className="scheduled-owner-details">
         <summary>{t("scheduled.ownerDetailsToggle")}</summary>
-        <p>{t("scheduled.ownerNotice")}</p>
+        <p>{ownerSentence.long}</p>
         {schedulerOwnerInfo && (
           <p className="scheduled-mono">
             {t("scheduled.ownerDetails", {
@@ -92,28 +110,32 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
             })}
           </p>
         )}
-        <p>{t(ownerTakeoverReady ? "scheduled.ownerTakeoverReady" : "scheduled.ownerTakeoverHint")}</p>
+        {schedulerOwner === false && (
+          <p>{t(ownerTakeoverReady ? "scheduled.ownerTakeoverReady" : "scheduled.ownerTakeoverHint")}</p>
+        )}
       </details>
-      <div className="scheduled-owner-actions">
-        <button
-          type="button"
-          className="scheduled-button"
-          disabled={busy !== null}
-          onClick={() => void act("scheduler-refresh", () => refreshScheduledTasks())}
-        >
-          {t("scheduled.checkAgain")}
-        </button>
-        {ownerTakeoverReady && (
+      {schedulerOwner === false && (
+        <div className="scheduled-owner-actions">
           <button
             type="button"
-            className="scheduled-button scheduled-button--primary"
+            className="scheduled-button"
             disabled={busy !== null}
-            onClick={() => void act("scheduler-takeover", () => scheduledApi.takeoverScheduler())}
+            onClick={() => void act("scheduler-refresh", () => refreshScheduledTasks())}
           >
-            {busy === "scheduler-takeover" ? t("scheduled.takingOver") : t("scheduled.takeOver")}
+            {t("scheduled.checkAgain")}
           </button>
-        )}
-      </div>
+          {ownerTakeoverReady && (
+            <button
+              type="button"
+              className="scheduled-button scheduled-button--primary"
+              disabled={busy !== null}
+              onClick={() => void act("scheduler-takeover", () => scheduledApi.takeoverScheduler())}
+            >
+              {busy === "scheduler-takeover" ? t("scheduled.takingOver") : t("scheduled.takeOver")}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 

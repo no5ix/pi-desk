@@ -54,6 +54,7 @@ import {
   startInstallGuard,
 } from "../lib/runtime-install-stamp.mjs";
 import { RuntimeHost, type RuntimeCallError } from "./host.ts";
+import { startRuntimeSchedulerService, type RuntimeSchedulerService } from "../lib/scheduled-tasks/service-runtime.ts";
 import { startRemoteGateway } from "./gateway.ts";
 
 const require = createRequire(import.meta.url);
@@ -250,8 +251,7 @@ export async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const target: RuntimeEndpointTarget = server.target;
-  const record: RuntimeEndpointRecord = {
+  const target: RuntimeEndpointTarget = server.target;  const record: RuntimeEndpointRecord = {
     version: 1,
     protocol: RUNTIME_PROTOCOL_VERSION,
     runtimeId,
@@ -289,6 +289,29 @@ export async function main(): Promise<void> {
     await host.shutdown("the endpoint record was taken by another runtime").catch(() => undefined);
     process.exit(0);
   }
+
+  // The schedule runs here. This process owns the session registry a run needs, and it outlives
+  // every web restart, so a cron task and a Send Later prompt fire at their moment with the Next
+  // server closed - which is the whole reason the clock moved out of `instrumentation-node.ts`.
+  //
+  // Started here, after the endpoint record is published and name-checked: a runtime that retires
+  // because another process owns the address must never have taken the scheduler lease, and a tick
+  // that ran before this process was addressable would have fired tasks from a process about to
+  // exit. The lease (`~/.pi/agent/scheduled-tasks/scheduler.lock`) is what makes it safe for a web
+  // process to be ticking as a fallback: exactly one of them owns a slot.
+  let scheduler: RuntimeSchedulerService | null = null;
+  try {
+    scheduler = startRuntimeSchedulerService({
+      ...(agentDir ? { agentDir } : {}),
+      publish: (event) => host.publishScheduledTaskEvent(event),
+      log,
+    });
+  } catch (error) {
+    // A scheduler that cannot start is a report, not an outage: the sessions this process serves
+    // keep working, and the web process's fallback takes the lease on its next tick.
+    log(`the scheduled-task scheduler could not start: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  host.setScheduler(scheduler);
 
   // Bind the gateway before reporting runtime readiness. The launchers allocate Next's port
   // immediately after ensureRuntime resolves, so health must not answer until 30141 is claimed.
@@ -333,7 +356,7 @@ export async function main(): Promise<void> {
   log(
     `Ready pid=${process.pid} runtimeId=${runtimeId} protocol=${RUNTIME_PROTOCOL_VERSION} `
     + `transport=${transport}${transport === "unix" ? ` socket=${target.socketPath}` : ` port=${target.port}`} `
-    + `sessions=${host.health().sessions} seq=${host.events.sequence}`,
+    + `sessions=${host.health().sessions} scheduler=${scheduler ? "on" : "off"} seq=${host.events.sequence}`,
   );
 
   let stopping = false;

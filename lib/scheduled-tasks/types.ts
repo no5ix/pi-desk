@@ -87,6 +87,12 @@ export interface ScheduledRun {
   errorParams?: MessageParams;
   /** Set once the user opens the run's session. */
   seenAt?: string;
+  /**
+   * Set once the finished run has been announced on the server's channels (push, ntfy, the Mac's
+   * Notification Center). The claim itself is the exclusive marker in `store.claimRunNotice`; this
+   * is the record's copy, so the run's row can say the task told the user about itself.
+   */
+  notifiedAt?: string;
   /** Process that owns a `running` record, to tell it from an orphaned one. */
   pid?: number;
 }
@@ -123,7 +129,7 @@ export function isValidationError(error: unknown): error is ScheduledTaskValidat
 
 export type ScheduledTaskEvent =
   | { type: "task_changed"; taskId: string }
-  | { type: "run_started"; taskId: string; taskName: string; runId: string; sessionId?: string; trigger: RunTrigger }
+  | { type: "run_started"; taskId: string; taskName: string; runId: string; sessionId?: string; trigger: RunTrigger; announced?: true }
   | {
       type: "run_finished";
       taskId: string;
@@ -137,8 +143,14 @@ export type ScheduledTaskEvent =
       errorParams?: MessageParams;
       /** This run's failure was the one that paused the task. */
       autoPaused?: boolean;
+      /**
+       * The scheduler's own process already announced this run on every channel. A page that
+       * receives this must not raise the notice again, and must not play the completion tone for
+       * a notice it did not deliver.
+       */
+      announced?: true;
     }
   | { type: "run_skipped"; taskId: string; runId: string; skipReason: RunSkipReason }
   /** The run is waiting for an answer to an extension dialog that nobody is there to give. */
-  | { type: "run_attention"; taskId: string; taskName: string; runId: string; sessionId?: string }
+  | { type: "run_attention"; taskId: string; taskName: string; runId: string; sessionId?: string; announced?: true }
   | { type: "scheduler_owner"; owner: boolean };

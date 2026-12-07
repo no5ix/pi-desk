@@ -27,6 +27,13 @@ export function useScheduledRunNotifications(options: Options): void {
     const release = retainScheduledTaskStream();
     const off = onScheduledTaskEvent((event) => {
       const { t: translate, onSound, deliverInBrowser } = latest.current;
+      // The scheduler's own process announces a finished run on the channels that need no page
+      // (push, ntfy, the Mac's Notification Center) and marks the event. A tab that receives a
+      // marked event shows nothing and plays no tone: the tone belongs to a notice this page
+      // delivered, and two banners for one finished task is a number the reader stops trusting.
+      // The check is `in`, not a bare read: the events that carry no news for the reader
+      // (`task_changed`, `scheduler_owner`) have no `announced` field at all.
+      if ("announced" in event && event.announced) return;
       const notification = describeRunNotification(event, translate);
       if (!notification) return;
       if (notification.sound) onSound();

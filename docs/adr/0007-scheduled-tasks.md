@@ -3,12 +3,15 @@
 Scheduled tasks start a fresh session at a chosen time and send a saved prompt.
 They run in the local server process, not in the browser and not in the cloud.
 
-**The scheduler lives in the server.** `instrumentation-node.ts` starts it at boot
-(`PI_WEB_DISABLE_SCHEDULER=1` turns it off). The packaged app hides its window to the
-tray on close and keeps the sidecar server alive, so tasks keep firing with no window
-open. The scheduler and its event bus sit on `globalThis`: instrumentation and the route
-handlers are bundled separately, so each has its own copy of every module and class. For
-the same reason errors are matched by `name` (`isRunRejectedError()`), never `instanceof`.
+**The scheduler lives in the server.** Superseded by ADR 0008: the clock moved to the Pi SDK
+runtime, which outlives the web server, so a task fires with the page closed and after a reboot. The
+web process still runs a scheduler, gated by `lib/scheduled-tasks/ownership.ts`, for the cases where
+no capable runtime exists, and `PI_WEB_DISABLE_SCHEDULER=1` still turns it off. What is unchanged
+here is the part that was never about the process: the scheduler and its event bus sit on
+`globalThis`, because instrumentation and the route handlers are bundled separately and each gets
+its own copy of every module and class. For the same reason errors are matched by `name`
+(`isRunRejectedError()`), never `instanceof` — which is also why a refusal travels the runtime
+boundary as `data.code` rather than as an exception class.
 
 **One process fires tasks.** A dev server and the desktop app both read `~/.pi/agent`.
 `scheduler.lock` holds the owner's pid and a heartbeat; another process may take it over

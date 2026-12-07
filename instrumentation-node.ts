@@ -1,7 +1,7 @@
 import { configureHttpDispatcher, readHttpIdleTimeoutMs } from "@/lib/http-dispatcher";
 import { initializeNetworkProxy } from "@/lib/network-proxy";
 import { closeAllAgentEventStreams } from "@/lib/agent-event-stream";
-import { startScheduler } from "@/lib/scheduled-tasks";
+import { startScheduledTaskBridge } from "@/lib/scheduled-tasks/runtime-bridge";
 import { restartRelayFromConfig } from "@/lib/relay/runtime";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
 import { startServerMemorySampler } from "@/lib/server-memory";
@@ -34,9 +34,15 @@ export function registerNodeInstrumentation(): void {
   // that stays quiet for longer, which a CLI session tolerates.
   configureHttpDispatcher(readHttpIdleTimeoutMs());
 
-  // Scheduled tasks must fire without anyone having opened a page, and the
-  // packaged app keeps this server alive while its window is hidden in the tray.
-  if (process.env.PI_WEB_DISABLE_SCHEDULER !== "1") startScheduler();
+  // Scheduled tasks must fire without anyone having opened a page, and without the web server:
+  // the Pi SDK runtime owns the schedule (`runtime/main.ts` starts it), and this process runs the
+  // clock only while the runtime cannot. The bridge is also how this page hears about a run the
+  // runtime fired at 03:00, and why the session list goes cold when a task made a conversation.
+  // The packaged app keeps this server alive while its window is hidden in the tray.
+  // Started unconditionally, and the rule inside reads the switches: with the clock switched off
+  // this page still has to learn who owns it and say so, and a runtime's finished run still has to
+  // reach this process's streams.
+  startScheduledTaskBridge();
 
   // The relay connection (Settings › Remote relay) must also come up without a page:
   // a phone reaches this computer through it.

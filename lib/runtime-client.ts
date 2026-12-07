@@ -52,6 +52,7 @@ import {
   type RuntimeEndpointTarget,
 } from "./runtime-ipc.ts";
 import type { AgentTaskSnapshot, SessionInfo } from "./types.ts";
+import type { RuntimeSchedulerStatus } from "./scheduled-tasks/service-runtime.ts";
 import type { AgentEventLike } from "./agent-event-wire.ts";
 import type { ComposerQueueSnapshot, PendingComposerMessage } from "./composer-queue-types.ts";
 import { rebuildSessionTree, type FlatSessionTreeNode, type SessionTreeWireNode } from "./session-tree-wire.ts";
@@ -91,13 +92,18 @@ export interface RuntimeConnectionStatus {
 
 /** A runtime call that the web process can name: unavailable, incompatible, cancelled, not "fetch failed". */
 export class RuntimeClientError extends Error {
-  constructor(
-    message: string,
-    readonly code: string,
-    readonly data?: Record<string, unknown>,
-  ) {
+  // Plain fields, not constructor parameter properties: `runtime/host.ts`'s import graph reaches this
+  // file, and a `.ts` graph that Node's `--experimental-strip-types` loader walks cannot contain
+  // parameter properties (they are type-only syntax it refuses, and the whole test file dies at
+  // import time). The public shape is unchanged.
+  code: string;
+  data?: Record<string, unknown>;
+
+  constructor(message: string, code: string, data?: Record<string, unknown>) {
     super(message);
     this.name = "RuntimeClientError";
+    this.code = code;
+    this.data = data;
   }
 }
 
@@ -828,7 +834,13 @@ function ensureMirror(sessionId: string, info?: SessionInfo): SessionMirror {
  * the deltas, the backpressure, the deferred projection - did not have to be rewritten.
  */
 export class RuntimeSessionProxy {
-  constructor(readonly sessionId: string) {}
+  // A plain field, not a parameter property: a test that imports this file goes through Node's
+  // `--experimental-strip-types` loader, which refuses parameter properties and fails the file.
+  sessionId: string;
+
+  constructor(sessionId: string) {
+    this.sessionId = sessionId;
+  }
 
   private get mirror(): SessionMirror | undefined {
     return state().sessions.get(this.sessionId);
@@ -1356,6 +1368,43 @@ export async function runBackgroundTasksAction(sessionId: string, payload: Recor
 
 export function listBackgroundTasksRunning(): BgRunningMirror["sessions"] {
   return state().bgRunning.sessions;
+}
+
+// ---------------------------------------------------------------------------
+// Scheduled tasks
+//
+// The Pi SDK runtime owns the scheduler (`lib/scheduled-tasks/service-runtime.ts`): the store, the
+// lease and the run index are shared on disk, the session a run prompts is here, and this process
+// outlives every web restart - which is what lets a task fire with the Next server closed. The web
+// process asks for status and actions; it runs its own clock only while this one cannot
+// (`lib/scheduled-tasks/ownership.ts`).
+// ---------------------------------------------------------------------------
+
+/** The probe is a page's read, not a run: it answers fast or the request is abandoned. */
+const SCHEDULER_STATUS_TIMEOUT_MS = 4_000;
+
+/**
+ * The runtime's scheduler state. Throws a coded `RuntimeClientError` when the runtime is absent
+ * (`runtime_unavailable`) or has no scheduler methods (`unknown_method`, an older build); the
+ * caller turns those into the fallback rule, so the distinction has to survive.
+ */
+export async function getRuntimeSchedulerStatus(options: { timeoutMs?: number } = {}): Promise<RuntimeSchedulerStatus> {
+  return await requestRuntime<RuntimeSchedulerStatus>("scheduledTasks.status", {}, { timeoutMs: options.timeoutMs ?? SCHEDULER_STATUS_TIMEOUT_MS });
+}
+
+/** Start a task now, in the process that owns the schedule. */
+export async function runtimeSchedulerRunNow(taskId: string): Promise<{ run: unknown }> {
+  return await requestRuntime<{ run: unknown }>("scheduledTasks.runNow", { taskId });
+}
+
+/** Take the schedule when no live process owns it. */
+export async function runtimeSchedulerTakeover(): Promise<boolean> {
+  return await requestRuntime<boolean>("scheduledTasks.takeover", {});
+}
+
+/** Run one scheduling pass now (a page's nudge after it created a task, and the tests). */
+export async function runtimeSchedulerTick(): Promise<RuntimeSchedulerStatus> {
+  return await requestRuntime<RuntimeSchedulerStatus>("scheduledTasks.tick", {}, { timeoutMs: SCHEDULER_STATUS_TIMEOUT_MS });
 }
 
 export function subscribeBackgroundTasksRunning(listener: (map: BgRunningMirror["sessions"]) => void): () => void {

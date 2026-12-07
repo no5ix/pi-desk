@@ -178,8 +178,8 @@ export function sendLaterMomentMs(task: ScheduledTaskView): number | null {
  * no session, no prompt.
  */
 export function sendLaterPromptArrived(task: ScheduledTaskView, sessionId: string): boolean {
-  const run = task.lastRun;
-  return Boolean(run?.sessionId) && run.sessionId === sessionId;
+  const runSessionId = task.lastRun?.sessionId;
+  return Boolean(runSessionId) && runSessionId === sessionId;
 }
 /**
  * The prompts this conversation is still waiting for, oldest moment first.

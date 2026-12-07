@@ -181,6 +181,13 @@ export const RUNTIME_METHODS = [
   "backgroundTasks.rerun",
   "backgroundTasks.markSeen",
   "backgroundTasks.running",
+  // The scheduled-task scheduler lives in this process (the store is shared on disk, the
+  // AgentSession a run needs is here, and the runtime outlives every web restart). The web
+  // process asks for status and actions; it never runs the schedule while this process can.
+  "scheduledTasks.status",
+  "scheduledTasks.runNow",
+  "scheduledTasks.takeover",
+  "scheduledTasks.tick",
   "debug.sessions",
   "debug.starting",
   "debug.lifecycle",
@@ -210,6 +217,8 @@ export const RUNTIME_MUTATING_METHODS: readonly RuntimeMethod[] = [
   "backgroundTasks.stop",
   "backgroundTasks.stopAll",
   "backgroundTasks.rerun",
+  "scheduledTasks.runNow",
+  "scheduledTasks.takeover",
   "sessions.destroyForCwd",
   "runtime.shutdown",
 ];
@@ -314,6 +323,13 @@ export const RUNTIME_EVENT_TYPES = [
    * this; the payload is the extension's own change frame.
    */
   "background_tasks_registry",
+  /**
+   * A scheduled-task event (`ScheduledTaskEvent` in `lib/scheduled-tasks/types.ts`) from the
+   * scheduler this process owns: a run started, a run ended, a slot was skipped, the lease moved.
+   * The web bridge forwards it into the page's Scheduled stream, so the badge, the run history and
+   * the Send Later waiting card read the runtime's scheduler as their own.
+   */
+  "scheduled_task_event",
   /** The replay window no longer reaches the sequence the client asked for. */
   "replay_gap",
   /** The runtime is shutting down; the client should stop and say so. */

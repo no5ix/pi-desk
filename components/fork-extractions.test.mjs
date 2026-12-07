@@ -542,9 +542,19 @@ const FORK_FEATURES = [
     markers: ["attachScheduledRelations"],
   },
   {
-    name: "scheduler starts with the server",
+    // The schedule moved into the Pi SDK runtime, so a task fires with the web server closed.
+    // `startScheduler` in the web process is the fallback clock; `startScheduledTaskBridge` is what
+    // the web boots, and `startRuntimeSchedulerService` is the clock itself. Restoring the old
+    // shape (the web ticking, and nothing in the runtime) is the regression this entry pins.
+    name: "scheduler runs in the runtime, with the web as the fallback",
+    file: "runtime/main.ts",
+    markers: ["startRuntimeSchedulerService", "publishScheduledTaskEvent"],
+  },
+  {
+    name: "the web process boots the scheduler bridge, not its own clock",
     file: "instrumentation-node.ts",
-    markers: ["startScheduler"],
+    markers: ["startScheduledTaskBridge"],
+    forbiddenMarkers: ["startScheduler()"],
   },
   {
     name: "native theme layer",
