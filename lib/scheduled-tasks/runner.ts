@@ -50,8 +50,13 @@ export interface RunnerDeps {
   /**
    * Open an existing conversation so the run can prompt it — the composer's Send Later.
    * The session keeps its own tools, name and history: the run adds one prompt to it and
-   * nothing else. Absent, a task with a `targetSessionId` runs in a new session, the
-   * older shape, so a runner without this seam never misdirects a prompt.
+   * nothing else. Absent, a task with a `targetSessionId` **fails**: the prompt is not sent
+   * anywhere. It is never run in a session of the runner's own — a Send Later prompt belongs
+   * to one conversation the reader named, and a runner that cannot reach it has no right to
+   * choose a different one. The shared scheduler lease makes that real: whichever build owns
+   * the lease runs every task, so an older checkout's server (which has no such seam) fires
+   * a newer checkout's task, and the silent fallback there printed the reader's prompt in a
+   * brand-new sidebar row instead of their chat.
    */
   startTargetSession?(task: ScheduledTask): Promise<{ session: RunnerSession; sessionId: string }>;
   now(): Date;
@@ -72,6 +77,22 @@ export interface RunOutcome {
 }
 
 const DEFAULT_ABORT_GRACE_MS = 30_000;
+
+/**
+ * The two sentences a targeted run says when it cannot reach its conversation. Both end the
+ * run with the prompt **unsent**: the reader's words never go to a session they did not pick,
+ * and the run's record says why. Kept here so the wording is one thing, and so the chat's
+ * waiting card (which stays up while nothing landed in the conversation, `pendingSendLaterTasks`)
+ * and the Scheduled page's run row describe the same event. Neither carries a `RunErrorCode`: a
+ * sentence this specific is shown as it is written, the way a deleted target is already reported.
+ */
+export const TARGET_SESSION_UNSEAMABLE_ERROR =
+  "This build of the app cannot send a prompt into an existing conversation, so the prompt was not sent. "
+  + "The scheduler is likely owned by an older build (another checkout, or a server started before this "
+  + "feature): restart the app and schedule the prompt again.";
+export const TARGET_SESSION_MISMATCH_ERROR =
+  "Opening the conversation this prompt was scheduled for returned a different session, so the prompt "
+  + "was not sent.";
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -106,6 +127,11 @@ export async function executeRun(
   const targetSessionId = typeof task.targetSessionId === "string" && task.targetSessionId
     ? task.targetSessionId
     : null;
+  // Asked before any timer is armed and before a session is started: a run that cannot honour
+  // the target starts nothing, so there is nothing to abort, name, mark, or clean up.
+  if (targetSessionId && !deps.startTargetSession) {
+    return { status: "failed", error: TARGET_SESSION_UNSEAMABLE_ERROR, countsAsFailure: true };
+  }
   const promptImages = task.images?.length
     ? task.images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }))
     : undefined;
@@ -153,6 +179,20 @@ export async function executeRun(
     }
     session = started.session;
     sessionId = started.sessionId;
+
+    if (targetSessionId && sessionId !== targetSessionId) {
+      // The id the seam came back with is the conversation the prompt is addressed to. A run
+      // that opened anything else (a new session, a fork, an id the runtime re-minted) would
+      // answer in a chat the reader never chose, which is the failure this guard exists for —
+      // so the session this run made is closed and the prompt stays unsent.
+      session.destroy?.();
+      return {
+        status: "failed",
+        error: TARGET_SESSION_MISMATCH_ERROR,
+        sessionId,
+        countsAsFailure: true,
+      };
+    }
 
     if (!targetSessionId) {
       // Only a run that made the session may mark it and name it. A Send Later run joins a

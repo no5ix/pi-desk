@@ -45,6 +45,16 @@ const eventHandlers = new Set<(event: ScheduledTaskEvent) => void>();
 /** Sessions known to be produced by a scheduled run, from events and from each task's latest run. */
 const scheduledSessionIds = new Set<string>();
 
+/**
+ * Whether the task behind a run prompts a conversation of the reader's own (Send Later).
+ * Such a run's session is that conversation, not an output of the run: counting it here would
+ * mute the conversation's own finished-run notification for as long as the tab lives.
+ */
+function isTargetedTask(taskId: string | undefined): boolean {
+  if (!taskId) return false;
+  return state.tasks.some((task) => task.id === taskId && Boolean(task.targetSessionId));
+}
+
 function setState(next: Partial<ScheduledTasksState>): void {
   state = { ...state, ...next };
   for (const listener of listeners) listener();
@@ -56,7 +66,14 @@ export async function refreshScheduledTasks(): Promise<void> {
     const data = await scheduledApi.list();
     if (id !== loadId) return;
     for (const task of data.tasks) {
-      if (task.lastRun?.sessionId) scheduledSessionIds.add(task.lastRun.sessionId);
+      // Only the sessions a run made are scheduled-run outputs. A Send Later run names the
+      // reader's conversation as its session, and the list is the authority that says so: an
+      // event may have recorded that id before the task list was loaded, so this pass both
+      // adds and takes away.
+      const runSessionId = task.lastRun?.sessionId;
+      if (!runSessionId) continue;
+      if (task.targetSessionId) scheduledSessionIds.delete(runSessionId);
+      else scheduledSessionIds.add(runSessionId);
     }
     setState({
       tasks: data.tasks,
@@ -80,7 +97,9 @@ function scheduleRefetch(): void {
 }
 
 function handleEvent(event: ScheduledTaskEvent): void {
-  if ((event.type === "run_started" || event.type === "run_finished") && event.sessionId) {
+  if ((event.type === "run_started" || event.type === "run_finished")
+    && event.sessionId
+    && !isTargetedTask(event.taskId)) {
     scheduledSessionIds.add(event.sessionId);
   }
   for (const handler of eventHandlers) {

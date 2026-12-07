@@ -1,6 +1,6 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { subscribeScheduledTaskEvents } from "./events";
-import { listAllRuns } from "./store";
+import { listAllRuns, listTasks } from "./store";
 import type { ScheduledTaskEvent } from "./types";
 
 export interface ScheduledSessionRun {
@@ -50,8 +50,17 @@ export function getScheduledSessionRuns(
   }
 
   const bySession = new Map<string, ScheduledSessionRun>();
+  const tasks = new Map(listTasks(agentDir).map((task) => [task.id, task]));
   for (const run of listAllRuns(agentDir)) {
-    if (run.sessionId) bySession.set(run.sessionId, { taskId: run.taskId, runId: run.runId });
+    if (!run.sessionId) continue;
+    // A Send Later run *prompts* a conversation the reader already has; it produced nothing.
+    // Filing that session as a run's output puts the reader's own chat under the Scheduled
+    // relation (and mutes its completion news), so only the sessions a run created are indexed.
+    // A targeted run whose session is some *other* id is a run that opened a session of its own:
+    // that one is genuinely the run's output, and it is indexed.
+    const task = tasks.get(run.taskId);
+    if (task?.targetSessionId && run.sessionId === task.targetSessionId) continue;
+    bySession.set(run.sessionId, { taskId: run.taskId, runId: run.runId });
   }
   const state: IndexState = {
     builtAt: now,

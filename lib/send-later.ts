@@ -169,15 +169,29 @@ export function sendLaterMomentMs(task: ScheduledTaskView): number | null {
 }
 
 /**
+ * Whether a run of this task has put its prompt into this conversation.
+ *
+ * A run is the prompt arriving, and the session it names is where the words landed. The id has
+ * to be *this* conversation: a run that opened a session of its own (the fallback an older build
+ * still takes, and a conversation that had gone) delivered the prompt somewhere the reader did
+ * not choose, so their chat keeps showing what it never received. A skipped slot says the same —
+ * no session, no prompt.
+ */
+export function sendLaterPromptArrived(task: ScheduledTaskView, sessionId: string): boolean {
+  const run = task.lastRun;
+  return Boolean(run?.sessionId) && run.sessionId === sessionId;
+}
+/**
  * The prompts this conversation is still waiting for, oldest moment first.
  *
  * A Send Later prompt lives in the Scheduled store, not in the session file: it is a real
  * `Once` task, so the chat's waiting card is *derived* from that list and never a second
  * copy of the prompt. Everything that ends the wait ends the card by the same route — the
- * composer's × and the Scheduled page's Delete both remove the task, and a run that starts
- * means the prompt has arrived in the conversation, where it reads as an ordinary prompt.
- * A task whose run has begun is therefore not a waiting card any more, and a paused one
- * still is: it waits for the reader to switch it back on.
+ * composer's × and the Scheduled page's Delete both remove the task, and a run that **lands in
+ * this conversation** means the prompt has arrived here, where it reads as an ordinary prompt.
+ * A task whose run came back from a different session is still a card: the words are the
+ * reader's and this chat has not seen them, and the card's × is how they take the prompt back.
+ * A paused one still is: it waits for the reader to switch it back on.
  */
 export function pendingSendLaterTasks(
   tasks: readonly ScheduledTaskView[],
@@ -187,7 +201,7 @@ export function pendingSendLaterTasks(
   return tasks
     .filter((task) =>
       task.targetSessionId === sessionId
-      && !task.lastRun
+      && !sendLaterPromptArrived(task, sessionId)
       && isSendLaterTask(task))
     .sort((a, b) => (sendLaterMomentMs(a) ?? 0) - (sendLaterMomentMs(b) ?? 0));
 }
