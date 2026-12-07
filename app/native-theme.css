@@ -12507,14 +12507,17 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 }
 
 /* The back control is a chip, not a bare label: it sits on top of the page and of the
-   detail page's boxes, so it takes `--well-bg` — the same notch **under** the page the detail
-   boxes wear — and reads as a deeper plate with a pressable hover. */
+   detail page's boxes, so it takes `--scheduled-back-bg` — the `--well-bg` notch **under**
+   the page the detail boxes wear — and reads as a deeper plate with a pressable hover. The
+   plate is a token so a theme can name its own depth: on the near-black page `--well-bg` is
+   too close to the page to read as a plate, so the dark theme asks for `#313131`. */
 .scheduled-back {
+  --scheduled-back-bg: var(--well-bg);
   align-self: flex-start;
   padding: 4px 10px;
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--well-bg);
+  background: var(--scheduled-back-bg);
   color: var(--text-muted);
   font-size: var(--fs-body);
   cursor: pointer;
@@ -12523,7 +12526,11 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 
 .scheduled-back:hover {
   color: var(--text);
-  background: color-mix(in srgb, var(--well-bg) 88%, #000);
+  background: color-mix(in srgb, var(--scheduled-back-bg) 88%, #000);
+}
+
+html.dark .scheduled-back {
+  --scheduled-back-bg: #313131;
 }
 
 .scheduled-hint {
