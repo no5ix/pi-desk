@@ -12899,6 +12899,21 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   overflow-wrap: anywhere;
 }
 
+/* A locked fact inside the form: a value the reader reads but does not edit (a Send Later row's
+   folder, its preset, the name its conversation finds it by). It takes the slot the control it
+   replaces would take, so the form's column does not jump, and it reads as the detail page's facts
+   do — `--well-bg`, no outline — never as a disabled input. */
+.scheduled-locked {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--well-bg);
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .scheduled-section {
   display: flex;
   flex-direction: column;

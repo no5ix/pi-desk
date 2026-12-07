@@ -31,6 +31,8 @@ import {
 } from "@/lib/scheduled-tasks/schedule-presets";
 import { DEFAULT_MAX_DURATION_MINUTES, MAX_DURATION_MINUTES, type ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { TOOL_PRESET_KEYS, canWrite, formatDateTime, fromLocalInputValue, toLocalInputValue } from "./scheduled-helpers";
+import { isSendLaterTask, sendLaterTaskName } from "@/lib/send-later";
+import { sendLaterRowTitle } from "@/lib/sidebar-send-later";
 
 type ScheduleKind = SchedulePreset | "manual" | "once" | "custom";
 type ToolPreset = ScheduledTaskView["toolPreset"];
@@ -151,6 +153,7 @@ function buildInput(
   original: ScheduledTaskView | null,
   attachedFiles: readonly { name: string; text: string }[],
   attachedImages: readonly { data: string; mimeType: string }[],
+  locale: string,
 ): TaskInput {
   let schedule: TaskInput["schedule"];
   if (form.kind === "manual") schedule = { kind: "manual" };
@@ -176,7 +179,30 @@ function buildInput(
     toolPreset: form.toolPreset,
     maxDurationMin: form.maxDurationMin,
   };
-  if (canWrite(form.toolPreset) && (!original || original.toolPreset !== form.toolPreset)) {
+  // A Send Later task belongs to a conversation, and four of its fields are the composer's, not
+  // this form's: the folder that conversation opens in, the read-only preset of a run that prompts
+  // a session which already has its own tools, the one-shot moment (a repeating schedule would
+  // drop the same prompt into the conversation forever), and the name — which is both the row's
+  // label and the marker `isSendLaterTask` reads, so the conversation's waiting card finds this
+  // row by it. The moment is the reader's to move, so the name is **rebuilt** from the label the
+  // row already carries plus the new moment, never typed here. The conversation itself
+  // (`targetSessionId`/`targetLeafId`) is never in this patch, so the store keeps it untouched.
+  const sendLater = Boolean(original && isSendLaterTask(original));
+  if (original && sendLater) {
+    const once = schedule.kind === "once"
+      ? schedule.at
+      : original.schedule.kind === "once" ? original.schedule.at : null;
+    if (once) {
+      input.schedule = { kind: "once", at: once };
+      const atMs = Date.parse(once);
+      if (Number.isFinite(atMs)) {
+        input.name = sendLaterTaskName(input.prompt ?? form.prompt, atMs, locale, sendLaterRowTitle(original));
+      }
+    }
+    input.cwd = original.cwd;
+    input.toolPreset = original.toolPreset;
+  }
+  if (!sendLater && canWrite(form.toolPreset) && (!original || original.toolPreset !== form.toolPreset)) {
     input.acknowledgeUnattendedWrites = form.acknowledged;
   }
   return input;
@@ -230,6 +256,10 @@ function useUntrustedProject(cwd: string): boolean {
 export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFolder, onSaved, onCancel }: EditorProps) {
   const { t, locale } = useI18n();
   const ids = useId();
+  // The row the composer created for one conversation. Its words, its model and its moment are
+  // the reader's to change; its folder, its tools, its one-shot schedule and its name belong to
+  // the conversation, so the form shows them as facts (and `buildInput` refuses to move them).
+  const sendLater = Boolean(task && isSendLaterTask(task));
   // The prompt's attached text files travel inside the prompt as `<attached_file>` blocks
   // (lib/chat-attachments.ts), so the stored prompt is split at mount: the box shows the
   // reader's words and the files as chips, and a save composes the same text back. The
@@ -284,7 +314,7 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
     setSaving(true);
     setError(null);
     try {
-      const input = buildInput(form, timezone, task, textFiles.files, attachedImagesToBase64(attachments.images));
+      const input = buildInput(form, timezone, task, textFiles.files, attachedImagesToBase64(attachments.images), locale);
       const { task: saved } = task ? await scheduledApi.update(task.id, input) : await scheduledApi.create(input);
       onSaved(saved);
     } catch (caught) {
@@ -326,9 +356,20 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
 
   return (
     <form className="scheduled-form" onSubmit={submit} noValidate>
+      {sendLater && <p className="scheduled-notice" role="note">{t("scheduled.sendLater.notice")}</p>}
       <div className="scheduled-field">
-        <label htmlFor={`${ids}-name`}>{t("scheduled.field.name")}</label>
-        <input id={`${ids}-name`} className="scheduled-input" value={form.name} maxLength={120} autoFocus onChange={(e) => set("name", e.target.value)} />
+        {sendLater ? (
+          <>
+            <label>{t("scheduled.field.name")}</label>
+            <p className="scheduled-locked">{form.name}</p>
+            <p className="scheduled-hint">{t("scheduled.sendLater.nameLocked")}</p>
+          </>
+        ) : (
+          <>
+            <label htmlFor={`${ids}-name`}>{t("scheduled.field.name")}</label>
+            <input id={`${ids}-name`} className="scheduled-input" value={form.name} maxLength={120} autoFocus onChange={(e) => set("name", e.target.value)} />
+          </>
+        )}
       </div>
 
       <div className="scheduled-field">
@@ -362,7 +403,7 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
               </button>
             </div>
           )}
-          <textarea id={`${ids}-prompt`} className="scheduled-input scheduled-textarea scheduled-prompt-textarea" rows={8} value={form.prompt} onChange={(e) => set("prompt", e.target.value)} onPaste={onPromptPaste} aria-describedby={`${ids}-prompt-hint`} />
+          <textarea id={`${ids}-prompt`} className="scheduled-input scheduled-textarea scheduled-prompt-textarea" rows={8} value={form.prompt} autoFocus={sendLater} onChange={(e) => set("prompt", e.target.value)} onPaste={onPromptPaste} aria-describedby={`${ids}-prompt-hint`} />
           <button
             type="button"
             className="native-toolbar-button composer-plus-button scheduled-prompt-attach"
@@ -381,19 +422,29 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
       </div>
 
       <div className="scheduled-field">
-        <label htmlFor={`${ids}-cwd`}>{t("scheduled.field.folder")}</label>
-        <div className="scheduled-row">
-          <AppCombobox id={`${ids}-cwd`} className="scheduled-input scheduled-mono" aria-label={t("scheduled.field.folder")} value={form.cwd} options={projectRoots} spellCheck={false} onValueChange={(value) => set("cwd", value)} aria-describedby={`${ids}-cwd-hint`} />
-          {onBrowseFolder && <button type="button" className="scheduled-button" onClick={() => void browse()}>{t("scheduled.browse")}</button>}
-        </div>
-        <p id={`${ids}-cwd-hint`} className="scheduled-hint">{t("scheduled.field.folderHint")}</p>
+        {sendLater ? (
+          <>
+            <label>{t("scheduled.field.folder")}</label>
+            <p className="scheduled-locked scheduled-mono">{form.cwd}</p>
+            <p className="scheduled-hint">{t("scheduled.sendLater.folderLocked")}</p>
+          </>
+        ) : (
+          <>
+            <label htmlFor={`${ids}-cwd`}>{t("scheduled.field.folder")}</label>
+            <div className="scheduled-row">
+              <AppCombobox id={`${ids}-cwd`} className="scheduled-input scheduled-mono" aria-label={t("scheduled.field.folder")} value={form.cwd} options={projectRoots} spellCheck={false} onValueChange={(value) => set("cwd", value)} aria-describedby={`${ids}-cwd-hint`} />
+              {onBrowseFolder && <button type="button" className="scheduled-button" onClick={() => void browse()}>{t("scheduled.browse")}</button>}
+            </div>
+            <p id={`${ids}-cwd-hint`} className="scheduled-hint">{t("scheduled.field.folderHint")}</p>
+          </>
+        )}
         {untrustedProject && <p className="scheduled-notice" role="note">{t("scheduled.trust.notice")}</p>}
       </div>
 
       <fieldset className="scheduled-field scheduled-fieldset">
         <legend>{t("scheduled.field.schedule")}</legend>
         <div className="scheduled-chips" role="radiogroup" aria-label={t("scheduled.field.schedule")}>
-          {SCHEDULE_KINDS.map((kind) => (
+          {(sendLater ? ["once" as ScheduleKind] : SCHEDULE_KINDS).map((kind) => (
             // Native radios, so the arrow keys move between the choices and a screen reader announces them as a group.
             <label key={kind} className={`scheduled-chip${form.kind === kind ? " is-selected" : ""}`}>
               <input type="radio" className="scheduled-visually-hidden" name={`${ids}-kind`} checked={form.kind === kind} onChange={() => set("kind", kind)} />
@@ -435,6 +486,7 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
             </label>
           )}
         </div>
+        {sendLater && <p className="scheduled-hint">{t("scheduled.sendLater.scheduleLocked")}</p>}
         {form.kind === "custom" && <p className="scheduled-hint">{t("scheduled.schedule.cronHint")}</p>}
 
         {expr && (
@@ -480,6 +532,15 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
 
       <fieldset className="scheduled-field scheduled-fieldset">
         <legend>{t("scheduled.field.tools")}</legend>
+        {sendLater ? (
+          <>
+            <p className="scheduled-locked">
+              <span className={`scheduled-tag${canWrite(form.toolPreset) ? " scheduled-tag--write" : ""}`}>{t(TOOL_PRESET_KEYS[form.toolPreset])}</span>
+            </p>
+            <p className="scheduled-hint">{t("scheduled.sendLater.toolsLocked")}</p>
+          </>
+        ) : (
+          <>
         <div className="scheduled-tools" role="radiogroup" aria-label={t("scheduled.field.tools")}>
           {TOOL_PRESETS.map((preset) => {
             const key = TOOL_PRESET_KEYS[preset];
@@ -502,6 +563,8 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
               </label>
             )}
           </div>
+        )}
+          </>
         )}
       </fieldset>
 
