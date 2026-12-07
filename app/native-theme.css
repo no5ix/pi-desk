@@ -12572,6 +12572,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 .scheduled-button:hover:not(:disabled) { background: var(--bg-selected); }
 .scheduled-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .scheduled-button:focus-visible,
+.scheduled-icon-button:focus-visible,
 .scheduled-input:focus-visible,
 .scheduled-chip:focus-within,
 .scheduled-card:focus-visible,
@@ -12600,6 +12601,44 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* The Scheduled list header's action row: the page's own action, then the destructive
+   one at the far right edge of the same line (the phone wraps the row to full width). */
+.scheduled-header-actions {
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+/* An icon-only plate: no text, square, and a fill a step deeper than the page's `--bg`
+   and deeper than the `.scheduled-button` plates the page wears. */
+.scheduled-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--bg-selected);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native), opacity var(--dur-fast) var(--ease-native);
+}
+
+.scheduled-icon-button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* The destructive one: the deeper plate carries the danger tint in both themes, so the
+   only destructive control in the header is identifiable by colour, not by a label. */
+.scheduled-icon-button--danger {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-selected));
+}
+
+.scheduled-icon-button--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 26%, var(--bg-selected));
 }
 
 .scheduled-input {
@@ -13081,6 +13120,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   .scheduled-card-meta { align-items: flex-start; text-align: left; flex-basis: 100%; padding-left: 21px; }
   .scheduled-header .scheduled-actions { width: 100%; }
   .scheduled-actions .scheduled-button { flex: 1 1 auto; }
+  .scheduled-header-actions .scheduled-icon-button { flex: 0 0 auto; }
 }
 
 /* ==========================================================================

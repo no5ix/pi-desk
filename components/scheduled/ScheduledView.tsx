@@ -32,6 +32,7 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ScheduledTaskView | null>(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
 
   useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, []);
@@ -51,6 +52,19 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
     } finally {
       setBusy(null);
     }
+  }
+
+  /**
+   * Every task on the page, in one sweep. There is no bulk endpoint, so each task goes
+   * through its own DELETE in list order: one that refuses (it is mid-run) stops the sweep
+   * and its sentence is what the page shows, rather than a half-deleted list nobody named.
+   */
+  async function deleteAllTasks() {
+    const list = tasks;
+    setConfirmDeleteAll(false);
+    await act("delete-all", async () => {
+      for (const task of list) await scheduledApi.remove(task.id);
+    });
   }
 
   async function openRun(sessionId: string, task: ScheduledTaskView, run: ScheduledRun) {
@@ -157,9 +171,24 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
                 <h2 className="scheduled-title">{t("scheduled.title")}</h2>
                 <p className="scheduled-subtitle">{t("scheduled.subtitle")}</p>
               </div>
-              <button type="button" className="scheduled-button scheduled-button--primary" onClick={() => setMode({ kind: "edit", id: null })}>
-                {t("scheduled.new")}
-              </button>
+              {/* One row: the page's own action and, at its right edge, the destructive one.
+                  The delete is an icon-only plate (no text, a fill deeper than the page) so it
+                  reads as the dangerous control without competing with the task rows below. */}
+              <div className="scheduled-actions scheduled-header-actions">
+                <button type="button" className="scheduled-button scheduled-button--primary" onClick={() => setMode({ kind: "edit", id: null })}>
+                  {t("scheduled.new")}
+                </button>
+                <button
+                  type="button"
+                  className="scheduled-icon-button scheduled-icon-button--danger"
+                  disabled={busy !== null || tasks.length === 0}
+                  title={t("scheduled.deleteAll")}
+                  aria-label={t("scheduled.deleteAll")}
+                  onClick={() => setConfirmDeleteAll(true)}
+                >
+                  <TrashIcon />
+                </button>
+              </div>
             </header>
             {ownerPanel}
             {error && <p className="scheduled-error" role="alert">{t("scheduled.loadFailed", { error })}</p>}
@@ -272,8 +301,10 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
       </div>
 
       {confirmDelete && (
-        <DeleteDialog
-          task={confirmDelete}
+        <ConfirmDialog
+          title={t("scheduled.deleteTitle", { name: confirmDelete.name })}
+          body={t("scheduled.deleteBody")}
+          confirmLabel={t("scheduled.confirmDelete")}
           onCancel={() => setConfirmDelete(null)}
           onConfirm={async () => {
             const task = confirmDelete;
@@ -283,12 +314,37 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
           }}
         />
       )}
+
+      {confirmDeleteAll && (
+        <ConfirmDialog
+          title={t("scheduled.deleteAllTitle")}
+          body={t("scheduled.deleteAllBody", { count: tasks.length })}
+          confirmLabel={t("scheduled.confirmDeleteAll")}
+          onCancel={() => setConfirmDeleteAll(false)}
+          onConfirm={() => void deleteAllTasks()}
+        />
+      )}
     </section>
   );
 }
 
-function DeleteDialog({ task, onCancel, onConfirm }: {
-  task: ScheduledTaskView;
+/** The trash glyph the list header's delete-all plate carries. */
+function TrashIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 6h18" />
+      <path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6" />
+      <path d="M19 6l-1 13.2A2 2 0 0 1 16 21H8a2 2 0 0 1-2-1.8L5 6" />
+      <path d="M10 11v6M14 11v6" />
+    </svg>
+  );
+}
+
+/** One confirm card for the page's destructive actions (a task, and the whole list). */
+function ConfirmDialog({ title, body, confirmLabel, onCancel, onConfirm }: {
+  title: string;
+  body: string;
+  confirmLabel: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -305,12 +361,12 @@ function DeleteDialog({ task, onCancel, onConfirm }: {
 
   return (
     <div className="scheduled-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
-      <div className="scheduled-dialog" role="alertdialog" aria-modal="true" aria-labelledby="scheduled-delete-title">
-        <h3 id="scheduled-delete-title">{t("scheduled.deleteTitle", { name: task.name })}</h3>
-        <p>{t("scheduled.deleteBody")}</p>
+      <div className="scheduled-dialog" role="alertdialog" aria-modal="true" aria-labelledby="scheduled-confirm-title">
+        <h3 id="scheduled-confirm-title">{title}</h3>
+        <p>{body}</p>
         <div className="scheduled-actions">
           <button type="button" className="scheduled-button" autoFocus onClick={onCancel}>{t("scheduled.cancel")}</button>
-          <button type="button" className="scheduled-button scheduled-button--danger" onClick={onConfirm}>{t("scheduled.confirmDelete")}</button>
+          <button type="button" className="scheduled-button scheduled-button--danger" onClick={onConfirm}>{confirmLabel}</button>
         </div>
       </div>
     </div>
