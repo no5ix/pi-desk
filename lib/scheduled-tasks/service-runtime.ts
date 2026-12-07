@@ -20,6 +20,7 @@
 import { Scheduler, type StartedRun } from "./scheduler";
 import { inProcessRunnerDeps } from "./in-process";
 import { subscribeScheduledTaskEvents } from "./events";
+import { listRuns, listTasks } from "./store";
 import { announceScheduledTaskEvent } from "./announce";
 import { readSchedulerOwnerMode, runtimeShouldSchedule, type SchedulerOwnerMode } from "./ownership";
 import type { LeaseInfo } from "./lease";
@@ -67,6 +68,26 @@ export interface RuntimeSchedulerService {
 
 function hasRun(event: ScheduledTaskEvent): boolean {
   return "runId" in event && typeof (event as { runId?: unknown }).runId === "string";
+}
+
+/** Retry finished runs whose notification did not complete before a crash or channel failure. */
+function retryPendingNotices(agentDir: string | undefined, log: (line: string) => void, publish: (event: ScheduledTaskEvent) => void): void {
+  for (const task of listTasks(agentDir)) {
+    for (const run of listRuns(task.id, agentDir)) {
+      if (run.status === "running" || run.status === "skipped" || run.notifiedAt) continue;
+      const event: ScheduledTaskEvent = {
+        type: "run_finished", taskId: task.id, taskName: task.name, runId: run.runId,
+        trigger: run.trigger, status: run.status,
+        ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+        ...(run.error ? { error: run.error } : {}),
+        ...(run.errorCode ? { errorCode: run.errorCode } : {}),
+        ...(run.errorParams ? { errorParams: run.errorParams } : {}),
+      };
+      void announceScheduledTaskEvent(event, { ...(agentDir ? { agentDir } : {}), log }).then((outcome) => {
+        if (outcome.claimed) publish(markAnnounced(event));
+      }, (error: unknown) => log(`[pi-web] a pending scheduled notice could not be retried: ${error instanceof Error ? error.message : String(error)}`));
+    }
+  }
 }
 
 /** The same event, marked as announced, for the page that must not raise the notice a second time. */
@@ -136,6 +157,10 @@ export function startRuntimeSchedulerService(options: RuntimeSchedulerServiceOpt
   });
 
   scheduler.start();
+  const retryNotices = () => retryPendingNotices(options.agentDir, log, publish);
+  retryNotices();
+  const noticeRetryTimer = setInterval(retryNotices, 60_000);
+  noticeRetryTimer.unref?.();
   const service: RuntimeSchedulerService = {
     scheduler,
     status(): RuntimeSchedulerStatus {
@@ -162,6 +187,7 @@ export function startRuntimeSchedulerService(options: RuntimeSchedulerServiceOpt
       return scheduler.tick();
     },
     async stop(): Promise<void> {
+      clearInterval(noticeRetryTimer);
       unsubscribeEvents();
       await scheduler.stop();
       if (holder()[SERVICE_KEY] === service) delete holder()[SERVICE_KEY];

@@ -283,9 +283,18 @@ export function claimRunNotice(runId: string, agentDir = getAgentDir()): boolean
   try {
     writeFileSync(path, `${new Date().toISOString()}\n`, { flag: "wx", mode: 0o600 });
   } catch (error) {
-    // EEXIST is the honest answer: somebody else owns this run's notice.
     if ((error as { code?: string } | null)?.code !== "EEXIST") throw error;
-    return false;
+    // A claim left by a dead process must not suppress a notice forever. The caller only
+    // creates this marker before delivery; successful delivery is recorded on the run itself.
+    try {
+      if (Date.now() - statSync(path).mtimeMs > 90_000) {
+        rmSync(path, { force: true });
+        writeFileSync(path, `${new Date().toISOString()}\n`, { flag: "wx", mode: 0o600 });
+      } else return false;
+    } catch (retryError) {
+      if ((retryError as { code?: string } | null)?.code === "EEXIST") return false;
+      throw retryError;
+    }
   }
   pruneMarkers(dir, MAX_NOTICE_MARKERS);
   return true;

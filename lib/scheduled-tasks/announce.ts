@@ -26,7 +26,7 @@ import {
 } from "../local-notification";
 import { notifyScheduledRun, type RunPushPayload, type PushDelivery } from "../web-push";
 import { describeRunNotification, type RunNotification } from "./notification-text";
-import { claimRunNotice, updateRun } from "./store";
+import { claimRunNotice, getRun, updateRun } from "./store";
 import type { ScheduledTaskEvent } from "./types";
 
 /** How the finished run's sentence reached each channel. A channel that answered nothing is `null`. */
@@ -121,6 +121,8 @@ export function claimScheduledNotice(
   const runId = "runId" in event ? event.runId : null;
   if (!runId) return false;
   if (!describeRunNotification(event, serverTranslate("en"))) return false;
+  const taskId = "taskId" in event ? event.taskId : null;
+  if (!taskId || getRun(taskId, runId, env.agentDir)?.notifiedAt) return false;
   return claimRunNotice(runId, env.agentDir);
 }
 
@@ -141,15 +143,7 @@ export async function deliverScheduledNotice(
     return { claimed: false, push: null, ntfy: null, local: false, skipped: "no-notice" };
   }
 
-  const stamp = (env.now ?? (() => new Date()))().toISOString();
-  try {
-    updateRun(taskId, runId, (run) => ({ ...run, notifiedAt: stamp }), env.agentDir);
-  } catch (error) {
-    // The claim marker is the claim; the record's copy is for the run's row. A write that failed
-    // here costs a column, never a duplicate notice.
-    log(`[pi-web] the scheduled notice stamp could not be written: ${error instanceof Error ? error.message : String(error)}`);
-  }
-
+  let deliveryFailed = false;
   const outcome: AnnounceOutcome = { claimed: true, push: null, ntfy: null, local: false };
   const silent = !("status" in event) || event.status !== "succeeded";
 
@@ -157,6 +151,7 @@ export async function deliverScheduledNotice(
     const push = env.push ?? notifyScheduledRun;
     outcome.push = await retryDelivery("push", () => push(pushPayloadFor(event)), log);
   } catch (error) {
+    deliveryFailed = true;
     log(`[pi-web] the scheduled push failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 
@@ -164,6 +159,7 @@ export async function deliverScheduledNotice(
     const ntfy = env.ntfy ?? ((message) => publishNtfyMessage(message));
     outcome.ntfy = await retryDelivery("ntfy", () => ntfy({ title: notification.title, body: notification.body, priority: NTFY_PRIORITY }), log);
   } catch (error) {
+    deliveryFailed = true;
     log(`[pi-web] the scheduled ntfy message failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 
@@ -173,6 +169,7 @@ export async function deliverScheduledNotice(
       outcome.local = await retryDelivery("macOS notification", () => raise({ title: notification.title, body: notification.body, silent }), log);
     }
   } catch (error) {
+    deliveryFailed = true;
     log(`[pi-web] the scheduled macOS notification failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 
@@ -185,6 +182,17 @@ export async function deliverScheduledNotice(
   const ntfyLine = outcome.ntfy ? `ntfy ${outcome.ntfy.status}` : "ntfy not attempted";
   const macLine = outcome.local ? "mac raised" : settings.enabled ? "mac not raised" : "mac off";
   log(`[pi-web] scheduled notice · ${notification.title} · ${notification.body} · ${pushLine} · ${ntfyLine} · ${macLine}`);
+  // Stamp only after every enabled channel completed. If one failed, the pending claim expires
+  // and the runtime's retry sweep will try again (at-least-once delivery; a crash between a send
+  // and this stamp can cause a duplicate, but cannot silently lose the notice).
+  if (!deliveryFailed) {
+    try {
+      const stamp = (env.now ?? (() => new Date()))().toISOString();
+      updateRun(taskId, runId, (run) => ({ ...run, notifiedAt: stamp }), env.agentDir);
+    } catch (error) {
+      log(`[pi-web] the scheduled notice stamp could not be written: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   return outcome;
 }
 
