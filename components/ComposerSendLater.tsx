@@ -23,6 +23,7 @@ import { errorMessage } from "@/lib/errors";
 import { splitAttachedFiles } from "@/lib/chat-attachments";
 import {
   SEND_LATER_PRESETS,
+  defaultSendLaterTime,
   formatSendLaterRelative,
   formatSendLaterTime,
   fromSendLaterInputValue,
@@ -90,15 +91,23 @@ export function useSendLaterClock(active: boolean): number {
  * arms it as it is typed. Nothing repeats the chosen time back in words — the pill above
  * the composer card is where the armed moment is read — and a moment in the past marks its
  * own field and says why, in words riding the field's own `PICK A TIME` line behind a
- * warning glyph. The page never clears a moment: the pill's × above the composer card is
- * the one way out of the wait, so no row repeats it here.
+ * warning glyph, at the line's right edge. The note answers an edit: it is never the page's
+ * opening line, because the page opens on a moment it chose to be good. The page never
+ * clears a moment: the pill's × above the composer card is the one way out of the wait, so
+ * no row repeats it here.
  */
 export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterControls & { onClose: () => void }) {
   const { t } = useI18n();
   // A page opened with no moment offers the next quarter hour, so pressing a row is
   // never needed to make the send possible, and "past" is impossible by construction.
-  const [draft, setDraft] = useState(() => at ?? Date.now());
-  const [field, setField] = useState(() => toSendLaterInputValue(at ?? Date.now()));
+  // `Date.now()` is not that moment: the field has minute precision, so a page seeded with
+  // the current minute is a moment already behind the clock it is checked against, and the
+  // refusal was printed under a field the reader had not touched.
+  const [draft, setDraft] = useState(() => at ?? defaultSendLaterTime());
+  const [field, setField] = useState(() => toSendLaterInputValue(at ?? defaultSendLaterTime()));
+  // The note is an answer to a change, not a state of the page: it appears once the reader
+  // has moved the field's own moment, and goes away when that moment lies ahead again.
+  const [adjusted, setAdjusted] = useState(false);
   useEffect(() => {
     if (at !== null) setField(toSendLaterInputValue(at));
   }, [at]);
@@ -108,6 +117,10 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
   // minute the page was built in.
   const now = useSendLaterClock(true);
   const valid = sendLaterTimeIsValid(draft, now);
+  // A refusal is reported for a moment the reader is responsible for: one they just edited,
+  // or one already armed when the page opened (it may have gone past on the page's own clock).
+  // A page that opens with the moment it chose for the reader says nothing.
+  const showPast = !valid && (adjusted || at !== null);
 
   const pickPreset = (preset: SendLaterPresetId) => {
     const time = sendLaterPresetTime(preset);
@@ -120,9 +133,12 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
 
   const applyField = (value: string) => {
     setField(value);
+    setAdjusted(true);
     const time = fromSendLaterInputValue(value);
+    // A value that names no moment (a cleared field) is no moment in the future either, so
+    // the draft goes unreadable and the field answers it instead of keeping the old time.
+    setDraft(time ?? Number.NaN);
     if (time === null) return;
-    setDraft(time);
     onChange(time);
   };
 
@@ -149,10 +165,10 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
           <label className="composer-send-later-field-label" htmlFor="composer-send-later-time">
             {t("chat.sendLaterCustom")}
           </label>
-          {/* On the label's own line, after the words it names, with the glyph that says "look at
-           * this": the field alone in warning ink left the reader with a coloured box and no
-           * sentence saying what is wrong with it. */}
-          {!valid && (
+          {/* The line's right edge, level with the words it explains, with the glyph that says
+           * "look at this": the field alone in warning ink left the reader with a coloured box and
+           * no sentence saying what is wrong with it. */}
+          {showPast && (
             <span
               id="composer-send-later-past"
               className="composer-send-later-past composer-send-later-field-past"
@@ -172,9 +188,9 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
           type="datetime-local"
           value={field}
           onChange={(event) => applyField(event.target.value)}
-          data-invalid={valid ? undefined : "true"}
-          aria-invalid={valid ? undefined : true}
-          aria-describedby={valid ? undefined : "composer-send-later-past"}
+          data-invalid={showPast ? "true" : undefined}
+          aria-invalid={showPast ? true : undefined}
+          aria-describedby={showPast ? "composer-send-later-past" : undefined}
         />
       </div>
     </>

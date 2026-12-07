@@ -13792,14 +13792,25 @@ html.native-desktop :is(
   font-size: var(--fs-micro);
   overflow-wrap: anywhere;
 }
-/* The refusal on the page's own `PICK A TIME` line: the warning glyph and the words sit to the
- * right of the label that names the field, in the same warning ink the pill wears, so the field and
+/* The field's head is one flex line: the label at the left edge, the refusal at the right
+ * edge, both on the same line. As inline boxes the note rode on the warning glyph's own
+ * baseline, so it sat a few pixels above the words it explains. */
+.composer-send-later-field-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+/* The refusal on the page's own `PICK A TIME` line: the warning glyph and the words sit at the
+ * line's right edge, level with the label, in the same warning ink the pill wears, so the field and
  * the reason it cannot be sent are read in one look. */
 .composer-send-later-field-past {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
-  margin-left: 8px;
+  margin-left: auto;
+  text-align: end;
 }
 .composer-send-later-field-past svg {
   flex: 0 0 auto;
