@@ -120,12 +120,13 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
   return (
     <section
       ref={rootRef}
-      className="scheduled-view"
+      className="scheduled-view scheduled-view--page"
       tabIndex={-1}
       aria-label={t("scheduled.title")}
       // Esc here must not reach the global shortcut that stops the agent running behind this page.
       onKeyDown={(event) => { if (event.key === "Escape") event.preventDefault(); }}
     >
+      <div className="scheduled-scroll">
       <div className="scheduled-shell">
         {effectiveMode.kind === "list" && (
           <>
@@ -245,6 +246,7 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
             <ScheduledRunHistory task={selected} onOpenSession={(sessionId, run) => openRun(sessionId, selected, run)} />
           </>
         )}
+      </div>
       </div>
 
       {confirmDelete && (

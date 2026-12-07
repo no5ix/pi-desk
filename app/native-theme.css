@@ -12312,6 +12312,21 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   outline: none;
 }
 
+/* The Scheduled page scrolls in a box of its own so its confirmations sit in
+   the page, not on the viewport: a `position: fixed` overlay centres on the
+   window, which puts the card inside the open right panel and clips it. */
+.scheduled-view--page {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.scheduled-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .scheduled-shell {
   width: 100%;
   max-width: 880px;
@@ -12949,7 +12964,9 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 
 /* Delete confirmation */
 .scheduled-dialog-backdrop {
-  position: fixed;
+  /* Absolute to the page, so the card is centred in the schedule page and stays
+     out of the right panel; `fixed` would centre it on the whole window. */
+  position: absolute;
   inset: 0;
   z-index: 400;
   display: flex;

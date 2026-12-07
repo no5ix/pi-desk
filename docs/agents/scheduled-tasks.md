@@ -104,6 +104,13 @@ Design record: [ADR 0007](../adr/0007-scheduled-tasks.md). Full spec and impleme
   starting a new one closes it; the cold-start restore does not (`scheduledOpenRef`), and does not
   rewrite the URL. The page marks Esc as handled, or the global shortcut would stop the agent
   that is running behind it.
+- The page scrolls in its **own** box, not in `.scheduled-view`: the root is `scheduled-view--page`
+  (a flex column, `overflow: hidden`) and `.scheduled-scroll` is the scroller. That is what makes
+  `.scheduled-dialog-backdrop` **`position: absolute`** work — the delete card sits over the page, centred
+  in the conversation column. As a `position: fixed` overlay it centred on the window, so with the right
+  panel open the card landed inside the panel and was cut off at its edge ("the delete window should be at
+  the centre of the schedule page"). A confirm overlay in a page that lives in the chat column is placed
+  by the page's box, never by the viewport.
 - Notifications: `lib/scheduled-tasks/notification-text.ts` turns a run event into text (pure, tested),
   `hooks/useScheduledRunNotifications.ts` listens to the shared event stream and delivers it, and
   AppShell supplies the browser delivery (the same `deliverSessionNotification` that session completion
