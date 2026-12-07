@@ -238,8 +238,8 @@ export function SendLaterPill({
       </button>
       <SendLaterClearButton onClick={() => onChange(null)} label={t("chat.sendLaterClear")} />
       {/* The pill only marks the moment it wears (warning ink, and the refusal in its tooltip):
-       * the words that explain live on the `+` page under its time field, where the moment is
-       * chosen. The disabled Send repeats the reason, so the refusal is never silent. */}
+       * the words that explain live on the `+` page, beside its `PICK A TIME` label, where the
+       * moment is chosen. The disabled Send repeats the reason, so the refusal is never silent. */}
     </div>
   );
 }
