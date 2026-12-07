@@ -208,18 +208,30 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   Scheduled row is how the reader finds their way back to that chat and a scheduled `continue` names nothing. A
   Send Later task has **no Edit** on the Scheduled page (`isSendLaterTask` gates the button): its prompt, folder,
   model, moment and target conversation are the composer's, and the page's form cannot name a conversation.
-- **The platform's date/time field is browser-drawn and is edited, not clicked.** Both `datetime-local`
+- **The platform's date/time field is browser-drawn, and it is edited — not clicked.** Both `datetime-local`
   fields — the editor's `scheduled.schedule.at` row and Send Later's `PICK A TIME` field — answer `onClick` with
-  `suppressCalendarOnTimeSegment` (`lib/datetime-input.ts`): Chromium opens the month calendar from a click
-  anywhere in the field, so a press on the Hour/Minute segment typed a number **and** popped a date picker the
-  reader never asked for. The helper attributes the press to the time segment — from the segment nodes inside the
-  input's open shadow tree in Chromium, from the template's `date , time` order (mirrored in RTL) where the shadow
-  tree is closed — and refuses that press's default action only: the caret and the typing survive, and the date
-  half, the field's padding and the calendar indicator still open the picker. The field's focused segment is
-  browser-painted on an accent-blue plate with white ink, a state the app never chose, so `app/native-theme.css`
-  clears `::-webkit-datetime-edit-*-field:focus` to `background: transparent; color: inherit` and gives the field
-  the app's own focus ring: the global `input:focus-visible` reset answers `outline: none !important`, so a cleared
-  plate with nothing in its place leaves a bare caret, which is not a focus indicator.
+  `suppressCalendarOnTimeSegment` (`lib/datetime-input.ts`). Chromium opens the month calendar from a click
+  **anywhere** in the field, so a press on the Hour/Minute box typed a number **and** popped a date picker. The
+  segments are **not** DOM nodes — the field's shadow root is closed (`input.shadowRoot === null`, measured in
+  Chromium 153), so a press is attributed by measurement: the field's own locale template (its value through `Intl`,
+  the page's language) measured in the field's own font is where `date + separator` ends, and `classifyPress` (pure,
+  unit-tested) splits the field into **date / time / glyph**, mirrored in RTL. Every attributed press has its default
+  action refused — that is what removes the browser's open-on-any-click — and the calendar is opened by the app's own
+  `showPicker()` on the date half, on the field's calendar glyph, on the empty plate past the field's text and on a
+  keyboard/programmatic click; the time press keeps its caret and its typing. Where `showPicker` does not exist the
+  click is left to the platform untouched. Swallowing a press instead of aiming it is the report this pins: the first
+  fix assumed the segments were DOM nodes, fell back to "the right half is the time", ate the calendar glyph's own
+  click zone, and left the reader with "even if I click it, nothing happens".
+  The focused segment is browser-painted on an accent-blue plate with white ink, a state the app never chose. The plate
+  is cleared on the segment's **base** state (`::-webkit-datetime-edit-*-field` → `background: transparent`):
+  `:focus` on those pseudo-elements **never matches** in Chromium, so a rule written on the focused state is dead CSS
+  that looks right and changes nothing. The field then wears the app's focus ring, and that rule is `!important`
+  because the global `input:focus-visible` reset answers `outline: none !important` — a normal ring is swallowed there,
+  and a cleared plate with no ring leaves a bare caret, which is not a focus indicator.
+  `node e2e/datetime-field-picker.mjs` measures it in a real Chromium (which presses call `showPicker`, that the hour
+  press types into the value, and a pixel differential of the plate and of the ring, each with the app's sheet against
+  the browser's own behavior restored); `lib/datetime-input.test.mjs` pins the split. The calendar popup's **pixels**
+  are the one thing headless Chromium does not expose, so the popup itself is confirmed by eye.
 - The sidebar carries the same wait in **two halves of one rule** (`lib/sidebar-send-later.ts`), so a
   scheduled prompt is visible in the tree and not only in the chat's dashed bubble. A conversation with **no
   row of its own** (a Send Later from the new-session page: pi writes nothing for a session it has never
