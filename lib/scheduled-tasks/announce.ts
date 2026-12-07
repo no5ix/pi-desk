@@ -148,31 +148,47 @@ export async function deliverScheduledNotice(
   let deliveryFailed = false;
   const outcome: AnnounceOutcome = { claimed: true, push: null, ntfy: null, local: false };
   const silent = !("status" in event) || event.status !== "succeeded";
+  const priorChannels = getRun(taskId, runId, env.agentDir)?.notifiedChannels ?? {};
+  const markChannel = (channel: "push" | "ntfy" | "local") => {
+    const updated = updateRun(taskId, runId, (run) => ({
+      ...run,
+      notifiedChannels: { ...run.notifiedChannels, [channel]: true },
+    }), env.agentDir);
+    if (!updated) throw new Error(`Could not persist the ${channel} notification delivery state`);
+  };
 
-  try {
-    const push = env.push ?? notifyScheduledRun;
-    outcome.push = await retryDelivery("push", () => push(pushPayloadFor(event)), log);
-  } catch (error) {
-    deliveryFailed = true;
-    log(`[pi-web] the scheduled push failed: ${error instanceof Error ? error.message : String(error)}`);
+  if (!priorChannels.push) {
+    try {
+      const push = env.push ?? notifyScheduledRun;
+      outcome.push = await retryDelivery("push", () => push(pushPayloadFor(event)), log);
+      markChannel("push");
+    } catch (error) {
+      deliveryFailed = true;
+      log(`[pi-web] the scheduled push failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
-  try {
-    const ntfy = env.ntfy ?? ((message) => publishNtfyMessage(message));
-    outcome.ntfy = await retryDelivery("ntfy", () => ntfy({ title: notification.title, body: notification.body, priority: NTFY_PRIORITY }), log);
-  } catch (error) {
-    deliveryFailed = true;
-    log(`[pi-web] the scheduled ntfy message failed: ${error instanceof Error ? error.message : String(error)}`);
+  if (!priorChannels.ntfy) {
+    try {
+      const ntfy = env.ntfy ?? ((message) => publishNtfyMessage(message));
+      outcome.ntfy = await retryDelivery("ntfy", () => ntfy({ title: notification.title, body: notification.body, priority: NTFY_PRIORITY }), log);
+      markChannel("ntfy");
+    } catch (error) {
+      deliveryFailed = true;
+      log(`[pi-web] the scheduled ntfy message failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
-  try {
-    if (settings.enabled) {
+  if (settings.enabled && !priorChannels.local) {
+    try {
       const raise = env.local ?? ((options) => raiseMacNotification(options));
       outcome.local = await retryDelivery("macOS notification", () => raise({ title: notification.title, body: notification.body, silent }), log);
+      if (!outcome.local) throw new Error("macOS notification was not raised");
+      markChannel("local");
+    } catch (error) {
+      deliveryFailed = true;
+      log(`[pi-web] the scheduled macOS notification failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-  } catch (error) {
-    deliveryFailed = true;
-    log(`[pi-web] the scheduled macOS notification failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   // The audit line. Three silently swallowed channels is how "no notification" became
@@ -180,13 +196,12 @@ export async function deliverScheduledNotice(
   const pushLine = outcome.push
     ? `push ${String(outcome.push.sent)}/${String(outcome.push.attempted)}`
       + (outcome.push.pruned ? ` pruned ${String(outcome.push.pruned)}` : "")
-    : "push not attempted";
-  const ntfyLine = outcome.ntfy ? `ntfy ${outcome.ntfy.status}` : "ntfy not attempted";
-  const macLine = outcome.local ? "mac raised" : settings.enabled ? "mac not raised" : "mac off";
+    : priorChannels.push ? "push already delivered" : "push not attempted";
+  const ntfyLine = outcome.ntfy ? `ntfy ${outcome.ntfy.status}` : priorChannels.ntfy ? "ntfy already delivered" : "ntfy not attempted";
+  const macLine = outcome.local ? "mac raised" : priorChannels.local ? "mac already delivered" : settings.enabled ? "mac not raised" : "mac off";
   log(`[pi-web] scheduled notice · ${notification.title} · ${notification.body} · ${pushLine} · ${ntfyLine} · ${macLine}`);
-  // Stamp only after every enabled channel completed. If one failed, the pending claim expires
-  // and the runtime's retry sweep will try again (at-least-once delivery; a crash between a send
-  // and this stamp can cause a duplicate, but cannot silently lose the notice).
+  // Stamp only after every enabled channel completed. Per-channel state is persisted immediately
+  // after each success, so a retry skips completed channels and resumes only the failed delivery.
   if (!deliveryFailed) {
     try {
       const stamp = (env.now ?? (() => new Date()))().toISOString();

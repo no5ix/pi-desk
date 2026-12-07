@@ -104,6 +104,8 @@ export interface ScheduledRun {
    * is the record's copy, so the run's row can say the task told the user about itself.
    */
   notifiedAt?: string;
+  /** Durable per-channel outbox state; a retry skips channels that already completed. */
+  notifiedChannels?: { push?: boolean; ntfy?: boolean; local?: boolean };
   /** Process that owns a `running` record, to tell it from an orphaned one. */
   pid?: number;
 }
