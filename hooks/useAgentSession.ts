@@ -2803,7 +2803,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the delivered prompt at the moment. The task's own sidebar row (`lib/sidebar-send-later.ts`)
       // is the honest one: it names the send, its moment and its project, and it retires when the
       // conversation gains a file.
-      if (!session && isNew && targetSessionId) promoteNewSession(0, createdTask?.name ?? message);
+      if (!session && isNew && targetSessionId) promoteNewSession(0, createdTask?.task?.name ?? message);
       // No success toast: the conversation shows the waiting card the instant the task exists,
       // so the toast repeated the same news in a plate that covered the composer's own words.
     } catch (error) {

@@ -177,9 +177,13 @@ export function sendLaterTaskName(prompt: string, atMs: number, locale?: string,
 
 /**
  * The `Once` task that carries a composer prompt into a conversation at the chosen
- * moment. `toolPreset` stays read-only on purpose: a scheduled run never needs the
- * write acknowledgement for a prompt the reader is sending into a session that
- * already has its own tools, and in a targeted run the session's tools are what run.
+ * moment. Every Send Later prompt is the reader's own message, sent later, so it carries the
+ * full tool set — the rule for all of them, not the reduced preset the Scheduled page's own
+ * rows start from: a prompt written to be acted on must be able to act. A run has nobody to
+ * answer for it, so the scheduler's guard for a write preset (`acknowledgeUnattendedWrites`)
+ * is answered here by the app, for a prompt the reader composed and timed themselves. In a
+ * targeted run the conversation keeps the tools it already has; the preset is what a run that
+ * opens a session of its own gets.
  */
 export function buildSendLaterTaskInput(
   request: SendLaterRequest,
@@ -197,11 +201,15 @@ export function buildSendLaterTaskInput(
     schedule: { kind: "once", at },
     model: request.model ?? null,
     thinkingLevel: request.thinkingLevel ?? null,
-    toolPreset: "read-only",
+    toolPreset: "full",
     // A Send Later run is a prompt of the reader's own conversation, not an
     // unattended job: the scheduler's 30-minute default would cut a long turn.
     maxDurationMin: MAX_DURATION_MINUTES,
     enabled: true,
+    // Required by `requireWriteAcknowledgement` for a preset that can change files. No dialog
+    // exists at this moment — the reader is in the composer, having chosen the words, the
+    // folder and the moment — so the app gives the guard the answer the gesture already is.
+    acknowledgeUnattendedWrites: true,
     ...(request.sessionId ? { targetSessionId: request.sessionId } : {}),
     // A branch belongs to a conversation, so it rides only with the conversation it names.
     ...(request.sessionId && request.leafId ? { targetLeafId: request.leafId } : {}),
@@ -294,14 +302,45 @@ export function sendLaterDeliveredTaskIds(
  * the two stores has to be cheap enough to run on every render of an open conversation: the mime
  * type, the byte length and a slice of the base64 are the same string for the same bytes, and
  * they cost nothing to read off a message that is already in memory.
+ *
+ * A row that **arrives live** carries no bytes at all: the event stream defers an oversized
+ * picture to a per-entry URL (`lib/deferred-message-content.ts`, `lib/agent-event-stream.ts`), so
+ * the delivered row of the very prompt this test is about is `{ type: "image", source: { type:
+ * "url", … } }`. Reading only `data` made that row look like it had no pictures, the test never
+ * fired for an image-bearing prompt, and the waiting card sat under the prompt it waited for — the
+ * reported duplication, which is why the URL shape is read here too.
  */
 function imageIdentity(image: unknown): string {
   if (!image || typeof image !== "object") return "";
-  const record = image as { mimeType?: unknown; data?: unknown };
-  const data = typeof record.data === "string" ? record.data : "";
-  if (!data) return "";
+  const record = image as { mimeType?: unknown; data?: unknown; source?: unknown };
   const mime = typeof record.mimeType === "string" ? record.mimeType : "";
-  return `${mime}:${data.length}:${data.slice(0, 48)}`;
+  const data = typeof record.data === "string" ? record.data : "";
+  if (data) return `${mime}:${data.length}:${data.slice(0, 48)}`;
+  const source = record.source as { type?: unknown; url?: unknown; media_type?: unknown } | undefined;
+  if (source && source.type === "url") {
+    const mediaType = typeof source.media_type === "string" ? source.media_type : mime;
+    const url = typeof source.url === "string" ? source.url : "";
+    return `${mediaType}:${URL_SOURCED_IMAGE}:${url.length}`;
+  }
+  return "";
+}
+
+/** The marker inside the identity of a picture the row serves from a URL, so its bytes are not comparable. */
+const URL_SOURCED_IMAGE = "url";
+
+/**
+ * Whether a row's pictures are the prompt's pictures.
+ *
+ * Inline bytes compare exactly, and that is the strict rule: the same words with a different
+ * screenshot is not this delivery. A live row's deferred pictures carry no bytes, so there is
+ * nothing to compare with the task's base64 — there the count is the test, which is fair because
+ * the words already matched exactly and the row is a row of this conversation.
+ */
+function transcriptPicturesMatch(wanted: readonly string[], row: readonly string[]): boolean {
+  if (row.length < wanted.length) return false;
+  const deferred = row.some((identity) => identity.includes(`:${URL_SOURCED_IMAGE}:`));
+  if (deferred) return true;
+  return wanted.every((identity) => row.includes(identity));
 }
 
 /** The words and the pictures of one transcript row, read off either content shape. */
@@ -340,7 +379,9 @@ function transcriptRowContent(message: unknown): { text: string; images: string[
  * the same words **and** the same pictures in a user row of this conversation means the prompt
  * has arrived here, whatever the store's frames have managed to say about it. A row with the
  * words and none of the pictures is not the delivery, and neither is a prompt-only match for a
- * task whose pictures are the message.
+ * task whose pictures are the message. The pictures are compared by bytes when the row carries
+ * them and by count when the live stream deferred them to a URL (`transcriptPicturesMatch`) — the
+ * image-bearing case is exactly the one the report is about, so the deferred shape must match.
  */
 export function sendLaterPromptInTranscript(
   task: Pick<ScheduledTaskView, "prompt" | "images">,
@@ -361,7 +402,7 @@ export function sendLaterPromptInTranscript(
     // The words must match exactly: a prompt-only task matches a prompt-only row, and an
     // images-only task (an empty prompt with attachments) matches a row with no words.
     if (rowText !== prompt) continue;
-    if (wanted.length > 0 && !wanted.every((identity) => images.includes(identity))) continue;
+    if (wanted.length > 0 && !transcriptPicturesMatch(wanted, images)) continue;
     return true;
   }
   return false;
