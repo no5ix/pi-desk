@@ -639,8 +639,15 @@ files and never others, and why a probe whose fraction was .2 did not reproduce 
   disk, `FileSaveIcon`) at the row's leading edge, **before** the Markdown commands, on
   the row's one square-chip family (`.file-viewer-icon-button`), the word kept as
   tooltip and accessible name and painted nowhere (`.file-viewer-mode-label`). A scratch
-  buffer keeps its words (`Save As…`), because the gesture it offers opens a panel; a
-  file with a path never wears that word.
+  buffer wears the **same chip** in the same slot (`.file-viewer-save-button`), and
+  the two gates are disjoint: a buffer with no name is never gated by the auto save
+  switch, because nothing writes it on its own. The words are the chip's name alone —
+  `Save As…` for a buffer with no place of its own (the gesture opens a panel), `Save`
+  for a scratch document the shell can write where it lies, the browser's picked file,
+  whose `saveLabelKey` the shell passes. It used to be a word painted in the row's
+  status span (`.file-viewer-mode-button`): a permanent control wearing the shape of a
+  complaint, spending the width a path's name needs. A file with a path never wears the
+  `Save As` word.
 - **Command-S is scoped by ownership, never by a broadcast.** Monaco owns
   the chord inside its own buffer (`pi.editor.save`, chord from the Keyboard Shortcuts
   record) and its command calls the viewer's `onSave`; the viewer's own **capture

@@ -40,6 +40,15 @@ editor boundary is one small file with a structural interface.
   view and the terminals, and a control that edits this buffer belongs with this buffer.
   `components/panel-file-workflow.test.mjs` and
   `components/MarkdownEditorIntegration.test.mjs` pin the gate.
+- **`isMarkdown` asks the document, not the read.** The gate above reads
+  `documentLanguage = languageOverride ?? language`, because the editor's language and the
+  reader's language-mode pick are one thing (`CodeEditor` resolves
+  `languageOverride ?? languageForPath(filePath)`, and a new temp tab starts on
+  `UNTITLED_DEFAULT_LANGUAGE`, Markdown). A temp buffer has no extension, so the read answers
+  `plaintext`: gating on the read alone hid the commands, the outline and the Markdown ink
+  from the one document whose language is always a choice, while a `.md` file on disk showed
+  all of them. With no pick the read's language still decides, so a file with a path is
+  untouched. The outline's toggle is gated by the same `isMarkdown`.
 
 - **The reference suite is the arbiter, and it is checked in.** Upstream
   `yzhang-gh/vscode-markdown` ships ~300 editor scenarios built from its own

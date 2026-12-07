@@ -2952,10 +2952,27 @@ function TextFileViewer({
     node?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, []);
   const language = data?.language ?? "text";
+  /**
+   * The language this document is **treated as**: the reader's mode pick when the tab
+   * carries one, the language the read answered otherwise.
+   *
+   * A temp file has no extension, so the read answers `plaintext` and the buffer's
+   * language is entirely the reader's choice — `CodeEditor` colours and registers the
+   * Markdown commands from `languageOverride ?? languageForPath(filePath)`, and a new
+   * temp tab starts on `UNTITLED_DEFAULT_LANGUAGE`. Gates that asked "is this Markdown?"
+   * of the read alone therefore answered no for the one document whose language is
+   * always a choice: a Markdown temp buffer got a coloured editor, its Markdown
+   * commands, its table of contents and its outline nowhere in the header, while a
+   * `.md` file on disk showed all of them.
+   *
+   * Only an explicit pick moves the answer: with no override the read's own language
+   * still decides, so every file with a path keeps the view it always had.
+   */
+  const documentLanguage = languageOverride ?? language;
   const isBinary = data?.binary === true;
   const isDelimitedTable = !isBinary && isDelimitedTablePath(filePath);
   const isHtml = !isBinary && language === "html";
-  const isMarkdown = !isBinary && language === "markdown";
+  const isMarkdown = !isBinary && documentLanguage === "markdown";
   const htmlHasScripts = isHtml && /<script\b/i.test(viewerContent);
   const htmlPreviewUrl = getFileApiUrl(filePath, "serve", sourceSessionId, { v: htmlPreviewRevision });
   // A CSV/TSV table renders from its first chunk too (DelimitedTable marks it incomplete).
@@ -3623,6 +3640,30 @@ function TextFileViewer({
                   the row's other icon chips are named. */}
             </button>
           ) : null}
+          {/* The scratch buffer's saver, the same icon chip in the same place.
+              It used to be a word — `Save As…` — painted in the row's status span, the
+              one place the row spends on news the reader has to act on; a permanent
+              control wearing a sentence's shape made the row look like a complaint, and
+              it ate the width a path's name needs. Here it is the row's saver chip: the
+              glyph is the gesture, and the words stay unpainted in its `title` and
+              `aria-label`, where they still say which gesture this is — a buffer with no
+              name picks a place, so it says `Save As…`; a scratch document the shell can
+              already write (the file the browser picked, with its handle) writes where it
+              lies, so the shell's `saveLabelKey` says `Save`. A control labelled Save that
+              opens a panel teaches the reader not to press it, so the word decides itself.
+              A pathless buffer's write is never automatic, so this chip is not gated by the
+              auto save switch the way a file with a path's is. */}
+          {(effectiveDisplayMode === "edit" || diffEditable) && untitled ? (
+            <button
+              type="button"
+              className="file-viewer-icon-button file-viewer-save-button"
+              onClick={() => void (onWriteDocument ? saveDraft() : saveUntitled())}
+              title={t(saveLabelKey ?? "files.saveAs")}
+              aria-label={t(saveLabelKey ?? "files.saveAs")}
+            >
+              <FileSaveIcon />
+            </button>
+          ) : null}
           {/* The Markdown commands, in one icon-only button, at the row's leading
               edge and away from the view's cluster, for as long as this header belongs
               to a Markdown buffer the editor owns. It used to be a strip of fifteen
@@ -3655,22 +3696,10 @@ function TextFileViewer({
                   {t("files.saveFailed", { message: saveMessage ?? "" })}
                 </span>
               ) : null}
-              {untitled ? (
-                <button
-                  type="button"
-                  className="file-viewer-mode-button"
-                  // The scratch buffer's own words: it has no name, so the gesture that
-                  // writes it asks the shell for a place and the label has to say so (a
-                  // control labelled Save that opens a Save As panel teaches the reader
-                  // not to press it). A scratch document the shell can already write — the
-                  // file the browser picked, with its handle — goes to the machine, which
-                  // owns the version rule and the refusals. A file with a path has its own
-                  // chip at the row's head, and Command-S answers for every one of them.
-                  onClick={() => void (onWriteDocument ? saveDraft() : saveUntitled())}
-                >
-                  {t(saveLabelKey ?? "files.saveAs")}
-                </button>
-              ) : null}
+              {/* The scratch buffer's saver is not on this row: it is the row's own icon
+                  chip at the leading edge, beside the Save chip a file with a path wears.
+                  What is left here is the news — a write the server refused, a read that
+                  failed, a blame that took too long. */}
               {readFailureNotice}
               {blameNoticeNode}
             </span>

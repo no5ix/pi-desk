@@ -79,7 +79,10 @@ const pageErrors = [];
 page.on("pageerror", (error) => pageErrors.push(String(error?.stack ?? error?.message ?? error)));
 
 const panel = (kind) => page.locator(`[data-panel="${kind}"]`);
-const saverLabel = (kind) => panel(kind).locator(".file-editor-status .file-viewer-mode-button").first().textContent();
+// The saver is an icon chip (2026-12, by request), so the words it must carry are its
+// accessible name and tooltip: the same rule every other header chip follows, and the
+// same rule the test exists to pin — the label has to say what the press does.
+const saverLabel = (kind) => panel(kind).locator(".file-viewer-save-button").first().getAttribute("aria-label");
 const writes = () => page.evaluate(() => window.__writes.slice());
 const saveAsCalls = () => page.evaluate(() => window.__saveAsCalls.slice());
 
