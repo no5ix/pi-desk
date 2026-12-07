@@ -1,3 +1,4 @@
+import { branchTargetedSession } from "./runner";
 import type { RunnerDeps, RunnerSession } from "./runner";
 
 /**
@@ -53,6 +54,9 @@ export const liveRunnerDeps: RunnerDeps = {
     });
     allowFileRoot(task.cwd);
     invalidateSessionListCache();
+    // The rewrite's branch, re-applied as the session opens: pi's leaf is memory-only, so the
+    // branch the reader moved when they scheduled the prompt is gone from a session opened fresh.
+    await branchTargetedSession(session as unknown as RunnerSession, task);
     return { session: session as unknown as RunnerSession, sessionId: realSessionId };
   },
 };

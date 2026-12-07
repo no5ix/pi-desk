@@ -101,6 +101,13 @@ export interface SendLaterRequest {
   /** The conversation this prompt belongs to. Absent means the run opens its own session. */
   sessionId?: string | null;
   /**
+   * The prompt this one replaces, in that conversation — the entry a "Edit from here" rewrite
+   * branched from. The scheduled run moves the branch there before it prompts: pi keeps the
+   * leaf in memory, so the conversation the reader left at that prompt is not where the run
+   * opens it hours later. Absent is an ordinary Send Later: the prompt lands at the end.
+   */
+  leafId?: string | null;
+  /**
    * The title of that conversation. The Scheduled page rows name a Send Later by the
    * conversation it belongs to — the reader navigates from that row back to the chat, and
    * the conversation's name is what they recognise there. A prompt's first line is the
@@ -152,6 +159,8 @@ export function buildSendLaterTaskInput(
     maxDurationMin: MAX_DURATION_MINUTES,
     enabled: true,
     ...(request.sessionId ? { targetSessionId: request.sessionId } : {}),
+    // A branch belongs to a conversation, so it rides only with the conversation it names.
+    ...(request.sessionId && request.leafId ? { targetLeafId: request.leafId } : {}),
     images,
   };
 }

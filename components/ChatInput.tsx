@@ -1810,6 +1810,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // send itself waits. It skips the streaming and slash/shell-command gates on purpose — a
     // running conversation, a completed one, a brand new one and the editing row's card all
     // schedule; a slash command or a `!` shell line is a command to run now, never a schedule.
+    // The editing row's card is the one state-dependent case: its send is a rewrite, so
+    // scheduling it moves the conversation's branch, and `handleSendLater` refuses that with a
+    // reason while a run is live (the words stay in the row's box, the branch does not move).
+    // The moment is cleared here because the press is accepted; a refused schedule leaves the
+    // reader's words in the box that held them, which is the news the notice carries.
     if (sendLaterArmed && sendLaterAt !== null && !prompt.startsWith("/") && !prompt.startsWith("!")) {
       if (workspaceUnavailable) return;
       // A moment that has passed schedules nothing: the scheduler would run the prompt at once,

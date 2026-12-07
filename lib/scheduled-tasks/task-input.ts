@@ -66,6 +66,19 @@ function parseTargetSessionId(value: unknown): string | undefined {
   return id;
 }
 
+/**
+ * The entry a targeted run branches to before it prompts (the prompt an "Edit from here"
+ * rewrite replaced). Meaningless without a conversation to prompt, so the caller keeps it
+ * only beside a `targetSessionId`.
+ */
+function parseTargetLeafId(value: unknown): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value !== "string" || !value.trim()) fail("targetLeafId must be a string");
+  const id = value.trim();
+  if (id.length > 200) fail("targetLeafId is too long");
+  return id;
+}
+
 function parseCwd(value: unknown): string {
   if (typeof value !== "string" || !value || !isAbsolute(value)) fail("cwd must be an absolute path");
   if (!existsSync(value) || !statSync(value).isDirectory()) {
@@ -138,6 +151,7 @@ export function buildTask(input: unknown, context: TaskInputContext): ScheduledT
   const model = input.model === undefined ? undefined : parseModel(input.model);
   const images = parseImages(input.images);
   const targetSessionId = parseTargetSessionId(input.targetSessionId);
+  const targetLeafId = targetSessionId ? parseTargetLeafId(input.targetLeafId) : undefined;
   const thinkingLevel = input.thinkingLevel === undefined ? undefined : parseThinking(input.thinkingLevel);
   const description = typeof input.description === "string" && input.description.trim()
     ? input.description.trim()
@@ -151,6 +165,7 @@ export function buildTask(input: unknown, context: TaskInputContext): ScheduledT
     cwd: parseCwd(input.cwd),
     schedule: parseSchedule(input.schedule, context.now),
     ...(targetSessionId ? { targetSessionId } : {}),
+    ...(targetLeafId ? { targetLeafId } : {}),
     ...(model ? { model } : {}),
     ...(thinkingLevel ? { thinkingLevel } : {}),
     toolPreset,
@@ -213,6 +228,14 @@ export function applyTaskPatch(existing: ScheduledTask, patch: unknown, context:
     if (targetSessionId) next.targetSessionId = targetSessionId;
     else delete next.targetSessionId;
   }
+  if (patch.targetLeafId !== undefined) {
+    const targetLeafId = parseTargetLeafId(patch.targetLeafId);
+    if (targetLeafId) next.targetLeafId = targetLeafId;
+    else delete next.targetLeafId;
+  }
+  // A branch belongs to a conversation: dropping the target drops the branch with it, so a
+  // task never carries a leaf no run will ever read.
+  if (!next.targetSessionId) delete next.targetLeafId;
   if (patch.cwd !== undefined) next.cwd = parseCwd(patch.cwd);
   if (patch.model !== undefined) {
     const model = parseModel(patch.model);

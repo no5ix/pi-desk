@@ -981,6 +981,8 @@ export const zhCNLocale: LocalePlugin = {
     "chat.sendLaterChange": "更改时间",
     "chat.sendLaterPast": "请选择将来的时间",
     "chat.sendLaterUnavailable": "此对话还没有可安排提示的项目文件夹",
+    /* “从这里编辑”会移动对话的分支，而会话空闲时才能进行，所以安排被拒绝，文字留在该提示自己的输入框。 */
+    "chat.sendLaterEditBusy": "改写提示会移动对话分支，需要会话空闲后才能进行——请等本次运行结束后再安排",
     /* 显示在目标会话中的待发送提示：与编辑器卡片相同的时间胶囊和 ×，提示文字在虚线气泡中。 */
     "chat.sendLaterPendingLabel": "已安排的提示 · {time}",
     "chat.sendLaterPendingLabelNoTime": "已安排的提示",

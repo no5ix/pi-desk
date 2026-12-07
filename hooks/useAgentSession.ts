@@ -2696,9 +2696,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * derived from the task itself (components/ComposerSendLater.tsx `SendLaterPendingCard`),
    * and the run at the chosen moment delivers it here as an ordinary prompt. Nothing about
    * the conversation's state decides whether a send can be scheduled: a running, completed,
-   * existing or brand-new session all take it, and so does the composer a prompt's row opens
-   * ("Edit from here") — that one schedules the text as a new prompt of the conversation,
-   * since the branch a rewrite makes has to happen when the prompt is sent, not hours later.
+   * existing or brand-new session all take it.
+   *
+   * The composer a prompt's row opens ("Edit from here") is the exception, and the exception
+   * is the conversation's state, not the schedule: a rewrite is a **branch**, so that row
+   * moves the leaf to the edited prompt at the moment the reader schedules it, exactly as an
+   * immediate send from the row does (`handleSend`'s `source === "edit"`). The old prompt and
+   * its reply leave the conversation, and the waiting card's dashed bubble sits in their place.
+   * The branch cannot be moved later by the run: the moment arrives hours on, and by then the
+   * conversation has walked past that prompt — scheduling without the branch left the old
+   * prompt on screen with the scheduled words appended below its reply, which is the report
+   * "Send Later did not replace the prompt I edited". Because the branch is a `navigate_tree`,
+   * that one send needs an idle conversation for the same reason pi refuses `navigate_tree`
+   * mid-run, and it says so instead of scheduling a prompt that would land on the old branch.
    */
   const handleSendLater = useCallback(async (
     message: string,
@@ -2724,6 +2734,33 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return;
     }
 
+    // A rewrite from the prompt's own row is a rewrite, scheduled or not: the branch moves
+    // now, so the conversation reads as the old prompt replaced by the waiting bubble.
+    const editTarget = source === "edit" ? editEntryId : null;
+    // The leaf the branch is moved off, kept so a schedule that fails puts the conversation
+    // back where it was instead of leaving the reader on an empty branch with no task on it.
+    let movedLeafFrom: string | null = null;
+    if (editTarget) {
+      if (agentRunningRef.current || bashRunningRef.current || branchSummaryHolds(branchSummarySessionIdRef.current, sessionIdRef.current)) {
+        // pi refuses `navigate_tree` while a run is live, so the rewrite cannot branch — and
+        // a prompt scheduled onto the un-moved leaf is the bug this branch exists to fix.
+        // Nothing moves and nothing is created; the words stay in the row's box.
+        addNotice({ type: "error", message: t("chat.sendLaterEditBusy") });
+        restoreSubmission(message, images, sendDraftKey);
+        return;
+      }
+      const entryId = editTarget;
+      movedLeafFrom = activeLeafIdRef.current;
+      setEdit(null);
+      if (!(await handleNavigateRef.current?.(entryId))) {
+        // The refusal left the leaf where it was, so the prompt's row is still on screen:
+        // re-arm its composer and hand the words back to it.
+        setEdit(entryId);
+        restoreSubmission(message, images, sendDraftKey);
+        return;
+      }
+    }
+
     try {
       // A prompt can only be scheduled into a conversation that exists, so a brand new one
       // is created first — the same call a normal send makes, without the prompt.
@@ -2739,6 +2776,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         cwd: cwdForTask,
         atMs,
         sessionId: targetSessionId,
+        // The prompt this one replaces, when the schedule came from the prompt's own row. The
+        // branch moved in the conversation above for the waiting card to read as a replacement;
+        // this is the same branch carried to the run, hours later, on a session opened fresh.
+        ...(editTarget ? { leafId: editTarget } : {}),
         // The Scheduled page names this row by the conversation it sends into — the row is
         // how the reader finds their way back to that chat, and "continue" names nothing.
         sessionTitle: session?.name || session?.firstMessage || null,
@@ -2760,9 +2801,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch (error) {
       console.error("Failed to schedule the prompt:", error);
       addNotice({ type: "error", message: errorMessage(error) });
+      if (editTarget) {
+        // The branch moved and no task exists to fill it: put the conversation back on the
+        // leaf it came from and re-open the prompt's row, so the words go back to the box
+        // the reader typed them in rather than to a row no longer on screen.
+        if (movedLeafFrom) await handleNavigateRef.current?.(movedLeafFrom);
+        setEdit(editTarget);
+      }
       restoreSubmission(message, images, sendDraftKey);
     }
-  }, [addNotice, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, ensureNewSession, isNew, newSessionCwd, promoteNewSession, restoreSubmission, session, t]);
+  }, [addNotice, branchSummarySessionIdRef, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, ensureNewSession, isNew, newSessionCwd, promoteNewSession, restoreSubmission, session, setEdit, t]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;

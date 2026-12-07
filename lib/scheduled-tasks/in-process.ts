@@ -16,6 +16,7 @@
  * session, and the web's client invalidates on it, so a session a task created at 03:00 is in
  * the sidebar the next time the page reads the list.
  */
+import { branchTargetedSession } from "./runner";
 import type { RunnerDeps, RunnerSession } from "./runner";
 import type { ScheduledTask } from "./types";
 
@@ -73,6 +74,9 @@ async function startTargetRunSession(task: ScheduledTask): Promise<{ session: Ru
     allowInitialModelFallback: true,
   });
   allowFileRoot(task.cwd);
+  // The rewrite's branch, re-applied to the session as it opens: the leaf the composer moved
+  // lives in a wrapper that has likely idled out by the moment this run runs.
+  await branchTargetedSession(session as unknown as RunnerSession, task);
   return { session: session as unknown as RunnerSession, sessionId: realSessionId };
 }
 

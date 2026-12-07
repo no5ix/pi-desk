@@ -67,7 +67,13 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   does not count against the task, and a run past its time limit is aborted.
 - A task with `targetSessionId` is the chat composer's **Send Later** (`lib/send-later.ts`): the run opens that
   conversation the way the web app opens one — id plus its file, through `liveRunnerDeps.startTargetSession`
-  (`runtime.ts`) — and sends the prompt into it. It writes no run marker and renames nothing: the conversation is
+  (`runtime.ts`) — and sends the prompt into it. A task that also carries `targetLeafId` is a **scheduled rewrite**
+  (the "Edit from here" row's Send Later): the seam moves the conversation's branch to that entry
+  (`branchTargetedSession` in `runner.ts`, called by both seams) **before** it prompts, because pi's leaf is memory
+  only — a conversation opened fresh for the run stands at its newest entry, and the rewrite would print under the
+  reply the reader's edit removed. A branch the run cannot move (`navigate_tree` refused, `cancelled: true`, the entry
+  gone) fails the run with the prompt **unsent** (`TARGET_SESSION_BRANCH_ERROR`), so the chat keeps its waiting card.
+  It writes no run marker and renames nothing: the conversation is
   the reader's, named already, and a targeted run that tore the wrapper down would tell their open page to drop its
   stream, so the app's idle lifecycle keeps owning it. `startTargetSession` is optional on `RunnerDeps`, and a runner
   without it **fails** a targeted task with the prompt unsent (`TARGET_SESSION_UNSEAMABLE_ERROR` in `runner.ts`): it
@@ -141,7 +147,14 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   and `handleSendLater` refuses it again with a notice: the scheduler runs a past `once` immediately, the opposite of
   what the pill promised. Pressing Send creates the `Once` task pointed at this
   conversation and writes **no** message into the transcript (`handleSendLater` in `hooks/useAgentSession.ts`) — the
-  prompt has not been sent, and a bubble would claim it has. The conversation shows the wait as
+  prompt has not been sent, and a bubble would claim it has. From the **"Edit from here" row's card** the schedule is
+  a rewrite: `handleSendLater` moves the conversation's branch to the edited prompt (the same `navigate_tree` an
+  immediate send from that row makes) and records the entry as the task's `targetLeafId`, so the prompt's reply
+  leaves the conversation at once and the waiting card's dashed bubble reads as its replacement — and the run lands on
+  that branch hours later, not at the conversation's end. That step needs an idle conversation (pi refuses
+  `navigate_tree` mid-run), so the row's schedule is refused with `chat.sendLaterEditBusy` while a run is live: the
+  words stay in the row's box and nothing is created, which beats scheduling a prompt onto the branch the reader
+  meant to replace. The conversation shows the wait as
   `SendLaterPendingCard`: the same pill and the same ×, above the prompt's words in a bubble wearing the card's
   dashed edge. That card is **derived** from the task (`pendingSendLaterTasks()` filters this session's `Once`
   Send Later tasks whose run has not landed **in this conversation** — `sendLaterPromptArrived()` compares the run's

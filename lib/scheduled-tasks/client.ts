@@ -51,6 +51,10 @@ export interface TaskInput {
   images?: { data: string; mimeType: string }[] | null;
   /** The conversation a run prompts (the composer's Send Later). `null` drops it. */
   targetSessionId?: string | null;
+  /**
+   * The entry the run branches to in that conversation before prompting — the prompt an
+   * "Edit from here" rewrite replaced. `null` drops it (a plain send-to-conversation). */
+  targetLeafId?: string | null;
   thinkingLevel?: string | null;
   toolPreset?: "none" | "read-only" | "default" | "full";
   maxDurationMin?: number;

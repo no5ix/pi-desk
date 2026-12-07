@@ -1848,6 +1848,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     // Send Later: every composer of this conversation offers it — a running, completed,
     // existing or brand-new session, and the card a prompt's row opens (below, where the
     // send source is "edit") — because the moment is what gets scheduled, not the state.
+    // The row's card is the one exception: its send is a rewrite, so scheduling it moves the
+    // conversation's branch there and needs an idle conversation for that one step
+    // (hooks/useAgentSession.ts `handleSendLater`); the moment is refused, never ignored.
     onSendLater: (text: string, images: AttachedImage[] | undefined, at: string) => handleSendLater(text, images, at, "dock"),
     sendLaterLocale: locale,
     onAbort: handleAbort,
@@ -1948,7 +1951,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // model, the reasoning level and the tool preset, the attachments, `/` commands, `@` mentions
   // and `#` session references, the tall-editor corner — and sends as a rewrite: "edit" is the
   // source that moves the branch to this prompt and prompts from it (hooks/useAgentSession.ts),
-  // while a send from the dock stays an ordinary new message.
+  // while a send from the dock stays an ordinary new message. Send Later from this card is the
+  // same rewrite with the send held: the branch moves now, so the prompt's row shows the dashed
+  // waiting bubble in place of the old prompt's reply, and the task carries the branch
+  // (`targetLeafId`) so the run lands on that branch and not at the conversation's end.
   const editComposerElement = (
     <ChatInput
       ref={editComposerRef}

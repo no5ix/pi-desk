@@ -20,6 +20,24 @@ export interface RunnerSession {
 }
 
 /**
+ * Move a targeted conversation to the branch its prompt replaces, before the prompt is handed
+ * over. Only a Send Later made from "Edit from here" carries a leaf; a plain Send Later has
+ * none and lands at the conversation's end, which is what its card promises.
+ *
+ * This belongs to the seam that opens the session, not to the prompt: pi appends to the leaf
+ * the session was opened at, and the leaf the composer moved is a fact about the **web**
+ * process's wrapper, gone when that wrapper idled out. So the branch travels in the task and
+ * is re-applied here, and a branch that cannot be applied ends the run with the prompt unsent.
+ */
+export async function branchTargetedSession(session: RunnerSession, task: ScheduledTask): Promise<void> {
+  const targetLeafId = typeof task.targetLeafId === "string" ? task.targetLeafId.trim() : "";
+  if (!targetLeafId) return;
+  const result = await session.send({ type: "navigate_tree", targetId: targetLeafId }) as
+    { cancelled?: boolean } | undefined;
+  if (result?.cancelled) throw new Error(TARGET_SESSION_BRANCH_ERROR);
+}
+
+/**
  * Marks the session as the output of a scheduled run. Best-effort: the entry is a record of which
  * task produced the session, and a marker that cannot be written costs the record, never the run.
  * The live session is a runtime proxy (`appendCustomEntry` over the socket); a stub keeps the
@@ -93,6 +111,18 @@ export const TARGET_SESSION_UNSEAMABLE_ERROR =
 export const TARGET_SESSION_MISMATCH_ERROR =
   "Opening the conversation this prompt was scheduled for returned a different session, so the prompt "
   + "was not sent.";
+
+/**
+ * Said when a scheduled **rewrite** cannot move its conversation to the branch it replaces.
+ * The prompt is a rewrite of one specific prompt, and pi's leaf is memory-only: a conversation
+ * opened fresh for the run stands at its newest entry, so a rewrite that cannot branch would
+ * print the reader's words under the very reply their edit removed. The run ends with the
+ * prompt unsent and the chat keeps its waiting card, which is the honest state — the words are
+ * still the reader's, and the Scheduled page's run row carries this sentence.
+ */
+export const TARGET_SESSION_BRANCH_ERROR =
+  "The conversation this prompt was scheduled for could not be moved to the prompt it replaces, "
+  + "so the prompt was not sent. The waiting prompt is still in the conversation, ready to schedule again.";
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");

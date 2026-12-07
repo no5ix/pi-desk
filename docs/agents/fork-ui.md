@@ -235,11 +235,22 @@ mounted only while armed) and a moment no longer in the future marks the pill (`
 `.composer-send-later-past` words beside it) and **disables Send with the reason**
 (`chat.sendLaterPast`). The refusal is never silent and never clears the moment: before, the
 press dropped the pill, kept the words in the box and scheduled nothing — the report "I set the
-time, clicked Send, and nothing happened". Pressing Send then writes the prompt into the chat as an optimistic user message and hands it to
+time, clicked Send, and nothing happened". Pressing Send hands the words to
 `handleSendLater` (`hooks/useAgentSession.ts`), which creates the `Once` scheduled task pointed at this conversation
-([scheduled-tasks](scheduled-tasks.md)) and starts no run. Every composer of the conversation offers it — the dock's
+([scheduled-tasks](scheduled-tasks.md)) and starts no run. The transcript gets no bubble of its own: the
+conversation shows the prompt as the waiting card (`SendLaterPendingCard`, `pendingSendLaterTasks`), and the
+words enter the chat when the run delivers them. Every composer of the conversation offers it — the dock's
 and the "Edit from here" row's — in any session state, because the moment is what is scheduled, never the
-conversation's state. **Add files** opens the composer's hidden picker, and the pair it feeds (the image strip and
+conversation's state. **The row's card is the exception, and the exception is that it is a rewrite:**
+scheduling from it moves the conversation's branch to the edited prompt at the moment of the schedule, exactly
+as an immediate send from that row does, so the edited prompt's reply leaves the conversation and the dashed
+waiting bubble sits in its place. The branch is not left to the run — pi keeps the leaf in memory, so hours
+later the conversation opens at its newest entry — the task carries the entry as `targetLeafId` and the run's
+seam re-applies it (`branchTargetedSession`, `lib/scheduled-tasks/runner.ts`) before the prompt; a branch the
+run cannot move ends the run with the prompt unsent. Because that step is a `navigate_tree`, the row's schedule
+needs an idle conversation and names the reason (`chat.sendLaterEditBusy`) rather than scheduling a prompt that
+would land on the old branch — the report "Send Later did not replace the prompt I edited, it printed under its
+reply". **Add files** opens the composer's hidden picker, and the pair it feeds (the image strip and
 the file chips, `components/ComposerAttachments.tsx`) is the same pair the Scheduled task editor's prompt box
 uses: one pipeline, three boxes.
 

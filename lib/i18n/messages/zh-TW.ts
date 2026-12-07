@@ -981,6 +981,8 @@ export const zhTWLocale: LocalePlugin = {
     "chat.sendLaterChange": "變更時間",
     "chat.sendLaterPast": "請選擇將來的時間",
     "chat.sendLaterUnavailable": "此對話還沒有可安排提示的專案資料夾",
+    /* “從這裡編輯”會移動對話的分支，而工作階段閒置時才能進行，所以排定被拒絕，文字留在該提示自己的輸入框。 */
+    "chat.sendLaterEditBusy": "改寫提示會移動對話分支，需要工作階段閒置後才能進行——請等本次執行結束後再排定",
     /* 顯示在目標對話中的待傳送提示：與編輯器卡片相同的時間膠囊和 ×，提示文字在虛線氣泡中。 */
     "chat.sendLaterPendingLabel": "已排定的提示 · {time}",
     "chat.sendLaterPendingLabelNoTime": "已排定的提示",

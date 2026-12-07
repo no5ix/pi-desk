@@ -45,6 +45,15 @@ export interface ScheduledTask {
    * session file alone. Absent is the Scheduled page's shape: each run makes its own session.
    */
   targetSessionId?: string;
+  /**
+   * The entry the run moves the conversation's branch to **before** it prompts: the prompt a
+   * "Edit from here" rewrite replaced. pi keeps the leaf in memory only, so a session opened
+   * fresh for the run lands on its newest entry, and a scheduled rewrite sent at that leaf
+   * appends below the very reply the rewrite removed — the report "Send Later did not replace
+   * the prompt I edited". The branch is therefore carried with the prompt, not left to the
+   * leaf the composer happened to leave behind hours earlier.
+   */
+  targetLeafId?: string;
   model?: { provider: string; modelId: string };
   thinkingLevel?: ScheduledThinkingLevel;
   toolPreset: ConcreteToolPreset;
