@@ -153,7 +153,7 @@ export function startRuntimeSchedulerService(options: RuntimeSchedulerServiceOpt
       ...(options.agentDir ? { agentDir: options.agentDir } : {}),
       log,
     }).then((outcome) => {
-      publish(outcome.claimed && outcome.complete ? markAnnounced(event) : event);
+      publish((outcome.complete || outcome.skipped === "already-announced") ? markAnnounced(event) : event);
     }, (error: unknown) => {
       log(`[pi-web] a scheduled run could not be announced: ${error instanceof Error ? error.message : String(error)}`);
       publish(event);
