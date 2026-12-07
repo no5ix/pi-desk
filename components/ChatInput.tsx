@@ -74,7 +74,7 @@ import {
   type AttachedImage,
 } from "./ComposerAttachments";
 import { SendLaterPill, sendLaterValueLabel, useSendLaterClock } from "./ComposerSendLater";
-import { sendLaterTimeIsValid } from "@/lib/send-later";
+import { formatSendLaterTime, sendLaterTimeIsValid } from "@/lib/send-later";
 import { ComposerDeviceCopies } from "./ComposerDeviceCopies";
 import { ComposerPlusMenu, type ComposerPlusPage } from "./ComposerPlusMenu";
 import { applyComposerTextareaHeight, growComposerTextarea, measureComposerTextLines, prefersReducedMotion } from "@/lib/composer-textarea-height";
@@ -842,11 +842,22 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const sendLaterArmed = sendLaterAvailable && sendLaterAt !== null;
   // The armed moment is picked once and read for as long as the draft lives, so it goes stale:
   // the reader arms 13:35, writes, and presses Send at 13:40. The composer's own clock makes
-  // that readable (components/ComposerSendLater.tsx) — the pill says the moment has passed, the
-  // Send says it too, and the press is refused by the disabled button, never by silence.
+  // that readable (components/ComposerSendLater.tsx) — the pill says the moment has passed, and
+  // the press that meets one is refused in words above the card.
   const sendLaterNow = useSendLaterClock(sendLaterArmed);
   const sendLaterExpired = sendLaterArmed && sendLaterAt !== null
     && !sendLaterTimeIsValid(sendLaterAt, sendLaterNow);
+  // A refusal the reader cannot reach is no refusal at all: the disabled Send carried the reason
+  // as a tooltip (unreachable under a finger), so the press answered with nothing and the report
+  // was "I set the time, clicked Send, and nothing happened". The press is taken now and refused
+  // in words above the card, and the moment stays armed so the same gesture can fix it.
+  const [sendLaterPastNotice, setSendLaterPastNotice] = useState(false);
+  const armSendLaterAt = useCallback((at: number | null) => {
+    setSendLaterAt(at);
+    // Choosing a moment (or dropping the wait) is the answer to the notice, so it is dismissed by
+    // the gesture that resolves it; a moment that goes past again raises it on the next press.
+    if (at === null || sendLaterTimeIsValid(at)) setSendLaterPastNotice(false);
+  }, []);
   const { t } = useI18n();
   const { fontSize } = useChatAppearance();
   const isMobile = useIsMobile();
@@ -1818,11 +1829,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (sendLaterArmed && sendLaterAt !== null && !prompt.startsWith("/") && !prompt.startsWith("!")) {
       if (workspaceUnavailable) return;
       // A moment that has passed schedules nothing: the scheduler would run the prompt at once,
-      // which is the opposite of what the pill promised. The refusal is the words the pill and
-      // the Send already carry (`chat.sendLaterPast`), never a silent drop of the moment and the
-      // draft — before, the press cleared the pill, kept the words in the box and sent nothing,
-      // which reads as "I set the time and clicked Send and nothing happened".
-      if (sendLaterExpired) return;
+      // which is the opposite of what the pill promised. The press is asked of the clock itself,
+      // not the pill's 5s tick, and the refusal is raised above the card in words — never a
+      // silent drop of the moment and the draft, and never a disabled button that swallows it.
+      if (!sendLaterTimeIsValid(sendLaterAt, Date.now())) {
+        setSendLaterPastNotice(true);
+        return;
+      }
       const at = new Date(sendLaterAt).toISOString();
       setSendLaterAt(null);
       await submitResolvedMessage(prompt, attachedImages, (text, images) => {
@@ -1836,7 +1849,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // A run cannot start in a cwd that is gone; keep the draft until it is back or another project is picked.
     if (workspaceUnavailable) return;
     await submitResolvedMessage(prompt, attachedImages, onSend);
-  }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onSendLater, sendLaterArmed, sendLaterAt, sendLaterExpired, onAudioUnlock, submitResolvedMessage, canSendBlankPrompt]);
+  }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onSendLater, sendLaterArmed, sendLaterAt, onAudioUnlock, submitResolvedMessage, canSendBlankPrompt]);
 
   const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
     ? value.slice(1).toLowerCase()
@@ -2712,6 +2725,32 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             />
           );
         })()}
+        {/* The press that met a moment already gone. The words the disabled Send could only carry
+            as a tooltip, raised where the reader is looking: what was refused, that nothing was
+            scheduled and the text stayed put, and the one gesture that fixes it. Gated on the press
+            itself, not the pill's 5s tick, so the refusal is never late by a tick. */}
+        {sendLaterPastNotice && sendLaterArmed && sendLaterAt !== null && (
+          <ModelNoticeBanner
+            tone="warning"
+            title={t("chat.sendLaterExpiredTitle")}
+            body={t("chat.sendLaterExpiredBody", { time: formatSendLaterTime(sendLaterAt, sendLaterLocale) })}
+            action={(
+              <button
+                type="button"
+                className="composer-notice-action"
+                onClick={() => {
+                  setSendLaterPastNotice(false);
+                  setPlusMenuPage("send-later");
+                  setPlusMenuOpen(true);
+                }}
+              >
+                {t("chat.sendLaterExpiredPick")}
+              </button>
+            )}
+            onClose={() => setSendLaterPastNotice(false)}
+            dismissLabel={t("chat.sendLaterExpiredDismiss")}
+          />
+        )}
         {/* Queued steering / follow-up messages (delivered by pi on upcoming turns) */}
         {((queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0)) > 0 && (
           <div className="composer-queue-panel">
@@ -3218,7 +3257,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             <SendLaterPill
               at={sendLaterAt}
               locale={sendLaterLocale}
-              onChange={setSendLaterAt}
+              onChange={armSendLaterAt}
               onOpen={() => { setPlusMenuPage("send-later"); setPlusMenuOpen(true); }}
               past={sendLaterExpired}
             />
@@ -3366,7 +3405,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 label: t("chat.sendLater"),
                 value: sendLaterValueLabel(sendLaterAt, sendLaterLocale),
                 at: sendLaterAt,
-                onAtChange: setSendLaterAt,
+                onAtChange: armSendLaterAt,
                 onOpen: () => { setPlusMenuPage("send-later"); setPlusMenuOpen(true); },
                 locale: sendLaterLocale,
                 // A box with no folder to run in has nothing to schedule into.
@@ -3489,9 +3528,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             className={compact ? "native-primary-button" : "native-primary-button composer-send-button"}
             data-action={showStop ? "stop" : isStreaming ? "queue" : "send"}
             onClick={showStop ? stopRuns : isStreaming ? () => void sendQueued(onFollowUp ? "followup" : "steer") : handleSend}
-            // An armed moment that has passed has nothing to schedule into: the button is refused
-            // with its own reason, so the press never answers with silence.
-            disabled={!showStop && (!canSend || (isStreaming && !onFollowUp && !onSteer) || (!isStreaming && sendLaterExpired))}
+            // An armed moment that has passed has nothing to schedule into. The press is taken, not
+            // swallowed by a disabled control: `handleSend` refuses it in words above the card, and
+            // the tooltip repeats the reason for a pointer.
+            disabled={!showStop && (!canSend || (isStreaming && !onFollowUp && !onSteer))}
             title={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : sendLaterExpired ? t("chat.sendLaterPast") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
             aria-label={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
             style={{ flexShrink: 0, alignSelf: "flex-end", ...(compact ? { display: "flex", alignItems: "center", gap: 6 } : null) }}

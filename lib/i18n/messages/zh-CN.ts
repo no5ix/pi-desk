@@ -980,6 +980,11 @@ export const zhCNLocale: LocalePlugin = {
     "chat.sendLaterClear": "立即发送（取消计划）",
     "chat.sendLaterChange": "更改时间",
     "chat.sendLaterPast": "请选择将来的时间",
+    /* 计划的时间已经过去：按下发送不会安排任何东西，文字留在输入框里，横幅说出原因和出路。 */
+    "chat.sendLaterExpiredTitle": "该时间已经过去",
+    "chat.sendLaterExpiredBody": "{time} 已是过去的时间，因此没有安排任何发送，你的文字仍留在输入框中。请选择新的时间，然后再按发送。",
+    "chat.sendLaterExpiredPick": "选择新的时间",
+    "chat.sendLaterExpiredDismiss": "关闭该提醒",
     "chat.sendLaterUnavailable": "此对话还没有可安排提示的项目文件夹",
     /* “从这里编辑”会移动对话的分支，而会话空闲时才能进行，所以安排被拒绝，文字留在该提示自己的输入框。 */
     "chat.sendLaterEditBusy": "改写提示会移动对话分支，需要会话空闲后才能进行——请等本次运行结束后再安排",

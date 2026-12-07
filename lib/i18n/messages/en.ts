@@ -980,6 +980,10 @@ export const enLocale: LocalePlugin = {
     "chat.sendLaterClear": "Send now (no schedule)",
     "chat.sendLaterChange": "Change the time",
     "chat.sendLaterPast": "Pick a moment in the future",
+    "chat.sendLaterExpiredTitle": "That moment has already passed",
+    "chat.sendLaterExpiredBody": "{time} is in the past, so nothing was scheduled and your text stayed in the box. Pick a new moment, then press Send.",
+    "chat.sendLaterExpiredPick": "Pick a new moment",
+    "chat.sendLaterExpiredDismiss": "Dismiss the notice",
     "chat.sendLaterUnavailable": "This conversation has no folder to schedule a prompt into yet",
     /* A rewrite ("Edit from here") moves the conversation's branch, and pi refuses that while a
      * run is live, so the schedule is refused and the words stay in the prompt's own box. */

@@ -13848,6 +13848,30 @@ html.native-desktop :is(
   background: var(--bg-selected);
 }
 
+/* A composer banner's own action (components/ChatInput.tsx, ModelNoticeBanner): a text-sized
+   control on the banner's ink, so the way out of a notice reads inside the notice instead of
+   as a second plate beside it. */
+.composer-notice-action {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-semibold);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.composer-notice-action:hover { opacity: 0.8; }
+.composer-notice-action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 /* ── The composer's attachments, above every box that takes a prompt ─────────────
  * One strip, one picker, one pair of previews, shared by the composer card, the composer a
  * prompt's row opens with "Edit from here", and the Scheduled task editor's prompt box
