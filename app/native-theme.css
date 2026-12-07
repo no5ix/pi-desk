@@ -4117,6 +4117,23 @@ html:not(.dark) .session-item.is-send-later .session-item-send-later-time {
   color: var(--accent) !important;
 }
 
+/* A conversation **holding** a Send Later prompt wears the Scheduled page's clock in front of its
+   title (`sendLaterSessionMarks`, components/SendLaterWaitingContext.tsx) — the same news the chat
+   shows as a dashed bubble, visible in the tree. It follows the row's leading glyph and never takes
+   its place: that slot is the row's running / unread / chat-bubble state, and a prompt waiting for
+   its moment says nothing about those, so a conversation running while it holds one shows both.
+   The ink is the send's accent, the one the synthetic Send Later row's clock wears, and steps back
+   to the dim ink when the task is switched off and the prompt is not going anywhere. */
+.session-item-send-later-mark {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.session-item-send-later-mark.is-paused {
+  color: var(--text-dim);
+}
+
 /* Fold toggle of a row's subagent runs and side chats: robot glyph, count,
    chevron. Folded by default; the chevron turns like a group header's. */
 .session-item-children-toggle {

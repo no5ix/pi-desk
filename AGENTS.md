@@ -303,6 +303,7 @@ lib/
   draft-attachment-store.ts  a draft's screenshots and text files, in IndexedDB, across a reload
   composer-copy-store.ts  one composer copy per device: shared composer key, per-device record, write token, size caps
   send-later.ts        Send Later's own half: the moment presets, the pill's label, the `Once` task input that targets this conversation
+  sidebar-send-later.ts  the sidebar's half: the synthetic row for a scheduled prompt whose conversation has no file, and the mark a listed conversation's row wears
   image-compress.ts    the canvas compression an oversized picture goes through before it becomes an attachment
   composer-copies.ts   the client's push (debounced) and poll (visible tab) for its own copy and the other devices' list
   composer-panel-placement.ts  a composer menu's width and the box it opens in (never under the sidebar)
@@ -359,6 +360,7 @@ components/
   TopbarBackgroundTasksButton.tsx  the title-row task chip: the row's pill, the running count, the unread-failure mark
   BackgroundTasksIcon.tsx  the task glyph the chip, the card's head and a sidebar row share
   BackgroundTasksRunningContext.tsx  the running counts, handed to the sidebar's rows (a row asks for its own)
+  SendLaterWaitingContext.tsx  the Send Later prompts conversations are holding, handed to the same rows (the Scheduled clock in front of a title)
   TopbarBackgroundTasksButton.tsx  the button's badge data (the merged counts of the project's live conversations)
   BackgroundTasksPanel.tsx  the header's card: filters, rows, details, the log tail, stop-all, the unavailable states
   TopbarElapsed.tsx   the header's live clock since the last prompt; its own component so a 1s tick re-renders the chip, not the shell

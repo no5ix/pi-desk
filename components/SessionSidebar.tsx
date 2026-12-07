@@ -75,7 +75,7 @@ import { ArtifactsSidebarRow } from "./artifacts/ArtifactsSidebarRow";
 import { ResourceSidebarRow } from "./resources/ResourceSidebarRow";
 import { TasksSidebarRow } from "./tasks/TasksSidebarRow";
 import { isScheduledRunSession, useScheduledTasks } from "@/hooks/useScheduledTasks";
-import { sendLaterSidebarRows, sendLaterTaskIdOfRow } from "@/lib/sidebar-send-later";
+import { sendLaterSessionMarks, sendLaterSidebarRows, sendLaterTaskIdOfRow } from "@/lib/sidebar-send-later";
 import { formatSendLaterCompactTime, formatSendLaterRelative, formatSendLaterTime } from "@/lib/send-later";
 import { ClockIcon } from "./ClockIcon";
 import { prefetchSessionData } from "@/lib/session-data-cache";
@@ -95,6 +95,7 @@ import { usePopTransition, useShownWhileClosing } from "@/hooks/usePopTransition
 import { SideChatPlusIcon } from "./SideChatIcon";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
 import { useBackgroundTasksRunningFor, useBackgroundTasksRunningMap } from "./BackgroundTasksRunningContext";
+import { SendLaterWaitingProvider, useSendLaterMarkFor } from "./SendLaterWaitingContext";
 import { runningConversationIds } from "@/lib/background-tasks/running-view";
 import { scrollMovesAnchor, type MenuAnchor } from "@/lib/menu-placement";
 import { errorMessage } from "@/lib/errors";
@@ -1418,10 +1419,19 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   // prompted), so the scanner lists no row and the reader's sidebar shows no trace of the send.
   // The sidebar lists a synthetic row for it, in that conversation's project, for exactly as long
   // as the prompt waits and no row of its own exists (lib/sidebar-send-later.ts).
-  const { tasks: scheduledTaskList } = useScheduledTasks();
+  const { tasks: scheduledTaskList, runDeliveries } = useScheduledTasks();
   const sendLaterRows = useMemo(
     () => sendLaterSidebarRows(scheduledTaskList, allSessions, { isChatCwd: (cwd) => isChatCwd(cwd) }),
     [scheduledTaskList, allSessions, isChatCwd],
+  );
+  // The conversations that already have a row and are **holding** a Send Later prompt. Their rows
+  // wear the Scheduled page's clock in front of the title (components/SendLaterWaitingContext.tsx),
+  // so a scheduled send is visible in the tree and not only in the chat's dashed bubble. The two
+  // sets are the two halves of one rule: the rows above are the sends whose conversation has no
+  // file, these are the sends whose conversation does.
+  const sendLaterMarks = useMemo(
+    () => sendLaterSessionMarks(scheduledTaskList, runDeliveries),
+    [scheduledTaskList, runDeliveries],
   );
   const treeSessions = useMemo(
     () => [
@@ -2092,6 +2102,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   };
 
   return (
+    <SendLaterWaitingProvider marks={sendLaterMarks}>
     <div className="session-sidebar" style={{ display: "flex", flexDirection: "column", flex: "1 1 0%", minHeight: 0, height: "100%", overflow: "hidden" }}>
       {/* Header */}
       <div
@@ -2573,6 +2584,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         </div>
       )}
     </div>
+    </SendLaterWaitingProvider>
   );
 }
 
@@ -2892,6 +2904,9 @@ function SessionItem({
   // A background shell task of this conversation, running: the row says so, as it says a run is
   // going. The number is the extension's own count for this conversation.
   const backgroundTasksRunning = useBackgroundTasksRunningFor(session.id);
+  // A Send Later prompt this conversation is holding for a later moment. The synthetic Send Later
+  // row (`session.sendLater`) already leads with the clock, so it never asks for its own mark.
+  const sendLaterMark = useSendLaterMarkFor(session.sendLater ? undefined : session.id);
   const [hovered, setHovered] = useState(false);
   // Coarse pointers have no hover: the "…" action menu must be permanently
   // visible there, otherwise rename/delete are unreachable on touch.
@@ -3270,6 +3285,29 @@ function SessionItem({
             <svg className="session-item-glyph" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
               <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
             </svg>
+          )}
+          {/* A prompt this conversation waits for, marked in front of its title with the Scheduled
+              page's clock — the same glyph the Scheduled row and the header's title wear. It sits
+              **after** the leading glyph, never in its place: that slot is the row's running /
+              unread / chat-bubble state, and a scheduled prompt says nothing about those, so a
+              conversation that is running while holding one shows both. Accent is the send's ink,
+              the one the synthetic Send Later row wears; dimmed when the task is switched off. */}
+          {sendLaterMark && (
+            <span
+              className={`session-item-send-later-mark${sendLaterMark.paused ? " is-paused" : ""}`}
+              role="img"
+              aria-label={t("sidebar.sendLaterRow", { time: formatSendLaterRelative(sendLaterMark.atMs) })}
+              title={[
+                t("sidebar.sendLaterRow", { time: formatSendLaterRelative(sendLaterMark.atMs) }),
+                formatSendLaterTime(sendLaterMark.atMs, locale),
+                sendLaterMark.paused ? t("sidebar.sendLaterRowPaused") : null,
+                sendLaterMark.count > 1
+                  ? t("sidebar.sendLaterRowMore", { count: sendLaterMark.count - 1 })
+                  : null,
+              ].filter(Boolean).join("\n")}
+            >
+              <ClockIcon size={12} strokeWidth={2.1} />
+            </span>
           )}
           {/* A pinned session is marked by its title's ink and by nothing else:
               the row's trailing edge already carries the fork mark, the children

@@ -16,7 +16,7 @@
  * the same rule the chat's waiting card reads, so the two never disagree.
  */
 
-import { isSendLaterTask, sendLaterMomentMs } from "./send-later";
+import { isSendLaterTask, sendLaterMomentMs, sendLaterPromptArrived } from "./send-later";
 import type { ScheduledTaskView } from "./scheduled-tasks/types";
 import type { SessionInfo } from "./types";
 
@@ -111,6 +111,63 @@ function sendLaterRow(
     ...projectFieldsOf(sessions, task.cwd),
     sendLater: { taskId: task.id, atMs, paused: task.enabled === false },
   };
+}
+
+/** One conversation's waiting Send Later prompt, as its own sidebar row wears it. */
+export interface SendLaterSessionMark {
+  /** The soonest waiting prompt's task — the one the row's tooltip names. */
+  taskId: string;
+  /** That prompt's moment, epoch ms. */
+  atMs: number;
+  /** The task is switched off: the prompt waits for the reader to switch it back on. */
+  paused: boolean;
+  /** How many prompts this conversation waits for. The row marks the wait once, not N times. */
+  count: number;
+}
+
+/**
+ * `{ sessionId: mark }` for the conversations with a Send Later prompt still waiting in them.
+ *
+ * A Send Later prompt is not in the session file: it is a `Once` task pointed at the conversation
+ * (`ScheduledTask.targetSessionId`), and the sidebar lists conversations from disk. So the wait is
+ * derived from the task list, by the chat's own rule for what still counts as waiting —
+ * {@link sendLaterPromptArrived} (the run's record says the prompt landed here) and the
+ * window's live `runDeliveries` (the scheduler's frame carried this session before the list
+ * refetched). A prompt that has arrived reads as a prompt, not as a wait; a paused one still
+ * waits, and the mark says so.
+ *
+ * The conversations with no row of their own are not here — {@link sendLaterSidebarRows} makes a
+ * synthetic row for those, and that row is the send itself. This map is the other half: the row of
+ * a real conversation that is holding a prompt for later.
+ */
+export function sendLaterSessionMarks(
+  tasks: readonly ScheduledTaskView[],
+  deliveries: ReadonlyMap<string, readonly string[]> = new Map(),
+): Map<string, SendLaterSessionMark> {
+  const delivered = new Set<string>();
+  for (const [taskId, sessions] of deliveries) {
+    for (const sessionId of sessions) delivered.add(`${taskId}\u0000${sessionId}`);
+  }
+  const marks = new Map<string, SendLaterSessionMark>();
+  for (const task of tasks) {
+    const sessionId = task.targetSessionId;
+    if (!sessionId || !isSendLaterTask(task)) continue;
+    const atMs = sendLaterMomentMs(task);
+    if (atMs === null) continue;
+    if (sendLaterPromptArrived(task, sessionId) || delivered.has(`${task.id}\u0000${sessionId}`)) continue;
+    const current = marks.get(sessionId);
+    if (!current) {
+      marks.set(sessionId, { taskId: task.id, atMs, paused: task.enabled === false, count: 1 });
+      continue;
+    }
+    current.count += 1;
+    if (atMs < current.atMs) {
+      current.taskId = task.id;
+      current.atMs = atMs;
+      current.paused = task.enabled === false;
+    }
+  }
+  return marks;
 }
 
 /**

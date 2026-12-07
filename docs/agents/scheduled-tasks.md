@@ -200,6 +200,23 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   Scheduled row is how the reader finds their way back to that chat and a scheduled `continue` names nothing. A
   Send Later task has **no Edit** on the Scheduled page (`isSendLaterTask` gates the button): its prompt, folder,
   model, moment and target conversation are the composer's, and the page's form cannot name a conversation.
+- The sidebar carries the same wait in **two halves of one rule** (`lib/sidebar-send-later.ts`), so a
+  scheduled prompt is visible in the tree and not only in the chat's dashed bubble. A conversation with **no
+  row of its own** (a Send Later from the new-session page: pi writes nothing for a session it has never
+  prompted, so the scanner lists nothing) gets a **synthetic row** in the folder the prompt will run in —
+  `sendLaterSidebarRows()`, namespaced id `send-later:<taskId>`, `transient: true` so rename/delete/pin/the
+  file reveal and the row's whole menu refuse it, the clock leading it in the send's accent and the trailing
+  column counting **forward** to the moment instead of back to the last activity; its click opens the task on
+  the Scheduled page, never a session with no file, and it leaves when the conversation gains a real row.
+  A conversation that **has** a row wears the mark on that row: `sendLaterSessionMarks()` answers
+  `{ sessionId: { taskId, atMs, paused, count } }` from the chat's own waiting rule (`sendLaterPromptArrived()`
+  over the task's run history, plus the store's live `runDeliveries`, so an arrived prompt marks nothing),
+  `components/SendLaterWaitingContext.tsx` hands that map down the tree (the row sits five layers below the
+  sidebar — the same shape as the background-task running mark), and `SessionItem` draws the Scheduled clock
+  **between the row's leading glyph and its title**, never in the leading slot: that slot is the row's
+  running / unread / chat-bubble state, and a prompt waiting for a moment says nothing about them, so a
+  conversation running while it holds one shows both. The accent is the send's ink and a paused task steps to
+  the dim ink. Pinned by `lib/sidebar-send-later.test.mjs` and `components/SessionSidebar.send-later.test.mjs`.
 - AppShell shows `ScheduledView` over the chat area without unmounting the chat, and makes the
   chat `inert` meanwhile. `?view=scheduled` keeps it open across reloads. Picking a session or
   starting a new one closes it; the cold-start restore does not (`scheduledOpenRef`), and does not

@@ -16,7 +16,7 @@ const sessionItemSource = source.slice(source.indexOf("function SessionItem("));
 // (lib/sidebar-send-later.ts), and these are the wires that make that row honest.
 
 test("the project tree lists the waiting Send Later prompts beside the sessions", () => {
-  assert.match(source, /const \{ tasks: scheduledTaskList \} = useScheduledTasks\(\);/);
+  assert.match(source, /const \{ tasks: scheduledTaskList, runDeliveries \} = useScheduledTasks\(\);/);
   assert.match(source, /sendLaterSidebarRows\(scheduledTaskList, allSessions/);
   assert.match(
     source,
@@ -57,5 +57,41 @@ test("the row's look and words are shared tokens, in every built-in locale", asy
       assert.ok(messages[key], `${id}.${key} must exist for the row's tooltip`);
     }
     assert.match(messages["sidebar.sendLaterRow"], /\{time\}/);
+  }
+});
+
+// A Send Later whose conversation **is** listed: the prompt is not in the session file, so the row
+// of a real conversation carries the wait itself (the report: a session with a scheduled prompt
+// showed no sign of it on the left, and the reader had to open the chat to learn it was waiting).
+
+test("a listed conversation holding a scheduled prompt marks its row", () => {
+  // The mark is derived from the same task list by the chat's own waiting rule, then handed down
+  // the tree on a context (the row is five layers below the sidebar).
+  assert.match(source, /sendLaterSessionMarks\(scheduledTaskList, runDeliveries\)/);
+  assert.match(source, /<SendLaterWaitingProvider marks=\{sendLaterMarks\}>/);
+  assert.match(
+    sessionItemSource,
+    /useSendLaterMarkFor\(session\.sendLater \? undefined : session\.id\)/,
+    "the synthetic Send Later row leads with its own clock, so it never asks for a mark",
+  );
+  // It is drawn between the row's leading glyph and the title: the leading slot is the running /
+  // unread / chat-bubble state, and a prompt waiting for its moment says nothing about those.
+  const leadingGlyph = sessionItemSource.indexOf('className="session-item-glyph"');
+  const mark = sessionItemSource.indexOf("session-item-send-later-mark");
+  const title = sessionItemSource.indexOf('className={`session-item-title');
+  assert.ok(leadingGlyph > -1 && mark > leadingGlyph && title > mark, "the clock sits before the title, after the leading glyph");
+  assert.match(sessionItemSource, /formatSendLaterRelative\(sendLaterMark\.atMs\)/);
+});
+
+test("the mark's look and words are shared tokens, in every built-in locale", async () => {
+  assert.match(cssSource, /\.session-item-send-later-mark \{[\s\S]*?color: var\(--accent\);/);
+  assert.match(cssSource, /\.session-item-send-later-mark\.is-paused \{[\s\S]*?color: var\(--text-dim\);/);
+  const { getLocalePlugin } = await jiti.import("../lib/i18n/registry.ts");
+  for (const id of ["en", "zh-CN", "zh-TW"]) {
+    const messages = getLocalePlugin(id).messages;
+    for (const key of ["sidebar.sendLaterRow", "sidebar.sendLaterRowPaused", "sidebar.sendLaterRowMore"]) {
+      assert.ok(messages[key], `${id}.${key} must exist for the row's tooltip`);
+    }
+    assert.match(messages["sidebar.sendLaterRowMore"], /\{count\}/);
   }
 });

@@ -1204,6 +1204,9 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "sidebar.sendLaterRow": "Scheduled prompt · {time}",
       "sidebar.sendLaterRowPaused": "Paused — it will not send until you switch it back on",
       "sidebar.sendLaterRowOpens": "Opens the task on the Scheduled page",
+      /* The same conversation holds more than one scheduled prompt: the row marks the wait once, so
+         its tooltip counts the rest. */
+      "sidebar.sendLaterRowMore": "{count} more scheduled prompts in this conversation",
       /* The Send press that met a moment already gone: the words the disabled Send could only
        * carry as a tooltip, raised in a banner above the composer card. */
       "chat.sendLaterExpiredTitle": "That moment has already passed",
@@ -2964,6 +2967,8 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "sidebar.sendLaterRow": "已计划的提示 · {time}",
       "sidebar.sendLaterRowPaused": "已暂停 — 重新开启前不会发送",
       "sidebar.sendLaterRowOpens": "在定时任务页面中打开该任务",
+      /* 同一对话持有多条已计划的提示：行只标记一次，提示文字说出其余的条数。 */
+      "sidebar.sendLaterRowMore": "该对话还有 {count} 条已计划的提示",
       /* 计划的时间已经过去：按下发送不会安排任何东西，文字留在输入框里，横幅说出原因和出路。 */
       "chat.sendLaterExpiredTitle": "该时间已经过去",
       "chat.sendLaterExpiredBody": "{time} 已是过去的时间，因此没有安排任何发送，你的文字仍留在输入框中。请选择新的时间，然后再按发送。",
@@ -4718,6 +4723,8 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "sidebar.sendLaterRow": "已排定的提示 · {time}",
       "sidebar.sendLaterRowPaused": "已暫停 — 重新開啟前不會發送",
       "sidebar.sendLaterRowOpens": "在定時任務頁面中開啟該工作",
+      /* 同一對話持有多條已排定的提示：列只標記一次，提示文字說出其餘的條數。 */
+      "sidebar.sendLaterRowMore": "該對話還有 {count} 條已排定的提示",
       /* 排定的時間已過去：按下傳送不會安排任何事，文字留在輸入框裡，橫幅說出原因和出路。 */
       "chat.sendLaterExpiredTitle": "該時間已經過去",
       "chat.sendLaterExpiredBody": "{time} 已是過去的時間，因此沒有安排任何傳送，您的文字仍留在輸入框中。請選擇新的時間，再按傳送。",
