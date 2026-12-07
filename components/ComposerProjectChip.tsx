@@ -108,11 +108,15 @@ export function ComposerProjectChip({
   // text metrics (`lib/text-measure.ts`), not by a box in the page: the panel is transformed as it
   // pops in, and a box measured mid-animation is a number that moves. A layout effect, so the first
   // paint is the final rectangle.
+  //
+  // A closing panel keeps the width it was placed by. The exit is played on the node the pop hook
+  // holds (hooks/usePopTransition.ts), and clearing the number at the close hands the render its
+  // fallback — `contentWidth ?? columnWidth`, the conversation column's own width — so the list
+  // swells to the whole column for the length of the fade, then unmounts: the report that closing
+  // the picker "first changes to a big width, then disappears". The numbers are re-measured on the
+  // next open by this same layout effect, in the frame before its first paint, so nothing stale shows.
   useLayoutEffect(() => {
-    if (!open) {
-      setContentWidth(null);
-      return;
-    }
+    if (!open) return;
     const panel = panelRef.current;
     const probe = measureRef.current;
     const chip = menuRef.current;
@@ -146,12 +150,11 @@ export function ComposerProjectChip({
   // Cap the open list to the space above the chip. Measured from the chip (not from the
   // panel), so the cap the panel is given never feeds back into the measurement; the
   // observers only re-run it when the row above the chip, the window, or the keyboard
-  // moves that space.
+  // moves that space. The closing panel keeps its cap for the same reason as its width: the
+  // fallback (`min(60vh, 420px)`) is a different box, and the exit would resize the list
+  // it is fading out of.
   useLayoutEffect(() => {
-    if (!open) {
-      setMaxHeight(null);
-      return;
-    }
+    if (!open) return;
     const panel = panelRef.current;
     const chip = menuRef.current;
     if (!panel || !chip) return;
