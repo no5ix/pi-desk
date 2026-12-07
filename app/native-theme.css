@@ -13879,17 +13879,26 @@ html.native-desktop :is(
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
   padding: 6px 10px 8px;
 }
 .composer-send-later-field-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--fs-micro);
   font-family: var(--font-mono);
   color: var(--text-dim);
   text-transform: uppercase;
   letter-spacing: 0.4px;
 }
+/* The input is 100% of the field and never wider: WebKit sizes a datetime field from its
+ * locale template ("Dec 7, 2026 at 15:45"), whose min-content width exceeds a phone's `+`
+ * panel, and a `min-width: auto` flex item refuses to shrink below it. `min-width: 0` is
+ * what lets it give; the field's own `width: 100%` keeps the box as wide as the panel. */
 .composer-send-later-input {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 5px 8px;
   border: var(--hairline) solid var(--border);
   border-radius: var(--radius-sm);
@@ -14047,6 +14056,14 @@ html.native-desktop :is(
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* Vertical scrolling only. `overflow-y: auto` alone does not leave the x axis alone:
+   * CSS turns a `visible` overflow-x into `auto` whenever the other axis is not visible,
+   * so a row one pixel wider than the panel (iOS sizes a datetime field to its own
+   * `mm/dd/yyyy --:--` template, so the Send Later `PICK A TIME` input is wider than a
+   * phone's `+` panel) put a sideways scrollbar under the page and let a finger drag the
+   * rows out of the panel. The panel clips (`overflow: hidden`) and every row is told to
+   * fit, so there is nothing here to scroll sideways. */
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
