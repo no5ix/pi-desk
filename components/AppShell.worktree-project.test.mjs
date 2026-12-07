@@ -72,7 +72,7 @@ test("the composer's project chip names the repository and wears the checkout gl
   assert.match(projectChip, /showsWorktreeGlyph \? <WorktreeIcon size=\{14\} \/>/, "the composer takes the checkout glyph, and only for a linked worktree");
   assert.match(projectChip, /const showsWorktreeGlyph = isWorktree;/,
     "asked of the folder alone: no branch read, no second question");
-  assert.match(topbarChip, /isWorktree \? <WorktreeIcon size=\{13\} \/> : <ProjectFolderIcon size=\{13\} \/>/, "and so does the header");
+  assert.match(topbarChip, /isWorktree \? <WorktreeIcon size=\{11\} \/> : <ProjectFolderIcon size=\{11\} \/>/, "and so does the header, at the row's type size");
   assert.match(topbarChip, /isWorktree = false/, "the glyph is opt-in: a plain checkout keeps the folder");
   // The rule the user asked for after the old one shipped: `main-bak` inside
   // `auto-toc-worktrees/main-bak3-test-wt` is a branch in a worktree, and every glyph in

@@ -5105,6 +5105,22 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   padding-left: 4px;
   /* margin-top: 2px; */
 }
+
+/* Every glyph in this row is the row's **type size**: `1em`, so an icon can never outgrow the
+   label it leads and the row's words and its ink move on one number (2026-08: "all the icons on
+   the second line should be the same font size as the extra info text — now those icons are a
+   little bit bigger"). Declared on the row, not as a `size` per component: the row carries the
+   folder, the branch, the subagent head, the side-chat bubble, the state buckets, the task head,
+   the clock and the context ring, and one prop per icon is exactly how they drifted apart at
+   11/12/13/13.5/19. `width`/`height` beat an svg's presentation attributes, so a glyph keeps a
+   sane box and stroke for its *other* callers (the sidebar, the panel, the composer) while this
+   row sizes it. `em` resolves against each element's own font-size, which is the row's: the row's
+   labels set it, so text and glyph cannot separate. */
+.app-topbar-subtitle-row svg {
+  width: 1em;
+  height: 1em;
+}
+
 .app-topbar-project,
 .app-topbar-branch {
   display: inline-flex;
@@ -5122,7 +5138,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
      glyph whole and the label at nothing, while a chip *narrower* than that is the half a
      branch icon the row used to show. Names live in variables because the thumb's tier pads
      the chips wider and the floor has to follow the padding, never be re-derived by hand. */
-  --topbar-chip-glyph: 13px;
+  --topbar-chip-glyph: 11px;
   --topbar-chip-pad-x: 4px;
 }
 .app-topbar-project {
@@ -5139,9 +5155,6 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   min-width: 0;
   color: var(--text-dim);
   font-family: var(--font-mono);
-  /* `BranchIcon` is drawn at 12px, the project glyph at 13px: each chip's floor is its own
-     glyph, never an average of the two. */
-  --topbar-chip-glyph: 12px;
 }
 .app-topbar-project svg,
 .app-topbar-branch svg {
@@ -5186,8 +5199,9 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 }
 
 .app-topbar-context {
-  /* A 13px ring in a row of text: it sits on the label's baseline band, and it is the
-     one chip that never shrinks — the project name is the thing that gives way. */
+  /* The row's 11px ring, at the row's type size like every other glyph in it: it sits on the
+     label's baseline band, and it is the one chip that never shrinks — the project name is the
+     thing that gives way. */
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
@@ -5221,7 +5235,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 }
 
 .app-topbar-context-hit {
-  /* 2px, not 3: the ring is the tallest thing in the project row (a 13px ring + this padding), so
+  /* 2px, not 3: the ring is the tallest thing in the project row (an 11px ring + this padding), so
      this number **is** the row's height, and the row's height is what the session name shares the
      38px band with. At 3px the row is 19px and the two lines overflow the band by a pixel, which
      is how the name ended against the bar's top border. 2px puts the row at 17px — the same height
@@ -5286,7 +5300,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * context ring's is 19px, the project's can be 24px. A row of unlabeled glyphs next to 19px
  * targets is exactly the surface where "I clicked the branch and a menu popped out" happens:
  * the finger lands on the neighbour. So a finger's tier gives every chip in the row a real
- * target — 28px tall, and the ring's 13px glyph centred in a 28px box — which grows the hit
+ * target — 28px tall, and the ring's 11px glyph centred in a 28px box — which grows the hit
  * box, never the ink the row shows. The row's labels stay plain words: the caret a chip carries
  * is the composer's, where the name is a switch; a header label that opens a readout gets no
  * arrow, because an arrow is a promise of a menu.

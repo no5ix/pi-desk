@@ -83,8 +83,11 @@ export function TopbarProjectChip({
       >
         {/* The sidebar's project folder (SessionSidebar's row glyph), so the header and
             the project tree read as the same object; the checkout glyph goes in front of
-            the project's name in a linked worktree, whatever branch that folder carries. */}
-        {isWorktree ? <WorktreeIcon size={13} /> : <ProjectFolderIcon size={13} />}
+            the project's name in a linked worktree, whatever branch that folder carries.
+            The box is the row's type size (11px) — the header's row rule (`1em` in
+            app/native-theme.css) sizes it the same way, and the prop keeps the stroke's
+            math honest at that box. */}
+        {isWorktree ? <WorktreeIcon size={11} /> : <ProjectFolderIcon size={11} />}
         <span>{name}</span>
       </button>
       {pop.mounted && path ? (

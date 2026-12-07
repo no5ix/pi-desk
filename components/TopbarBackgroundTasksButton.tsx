@@ -61,7 +61,10 @@ export const TopbarBackgroundTasksButton = forwardRef<HTMLButtonElement, Props>(
         aria-expanded={tasksOpen}
       >
         <span className="bg-tasks-head-mark">
-          <BackgroundTasksIcon size={13.5} strokeWidth={2.1} />
+          {/* The row's type size (11px) and its stroke: the chip is one of the row's controls, and
+              the header's row rule (`1em` in app/native-theme.css) sizes every glyph in it the same
+              way. 1.9 on an 11px box paints the row's 0.87px line, like the subagent head beside it. */}
+          <BackgroundTasksIcon size={11} strokeWidth={1.9} />
         </span>
         {/* Only a number that is not zero is a count of work. The chip's own gate hides it at
             zero, and a chat whose extension is silent reaches the same place: the glyph alone. */}

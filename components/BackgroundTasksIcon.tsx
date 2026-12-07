@@ -2,10 +2,11 @@
 
 // The app's glyph for background shell tasks: a list whose first rows are checked.
 //
-// Three places draw it, at three sizes, and they are the same idea: the header's chip (13.5, in
-// the row beside the subagent counts), the card's head (14) and a sidebar row's running mark
-// (12, in the running green, where a live run wears its spinner). One glyph keeps those three
-// readable as one feature; the counts and the states next to it are the extension's own numbers.
+// Three places draw it, at three sizes, and they are the same idea: the header's chip (11, the
+// row's type size, in the row beside the subagent counts), the card's head (14) and a sidebar
+// row's running mark (12, in the running green, where a live run wears its spinner). One glyph
+// keeps those three readable as one feature; the counts and the states next to it are the
+// extension's own numbers.
 
 /** The app's Lucide `list-todo`: a list whose first two rows are checked.
  *

@@ -113,8 +113,8 @@ test("the project label opens the same tip with the folder it points at", () => 
   // No path, no tip; and the tip leaves through the shared exit, so the gate is the
   // transition's mounted flag rather than the hover flag.
   assert.match(projectChip, /\{pop\.mounted && path \? \(/, "no path, no tip");
-  assert.match(projectChip, /\{isWorktree \? <WorktreeIcon size=\{13\} \/> : <ProjectFolderIcon size=\{13\} \/>\}/,
-    "the project label is the chip that says which folder this is: the checkout glyph in a linked worktree, the project folder everywhere else");
+  assert.match(projectChip, /\{isWorktree \? <WorktreeIcon size=\{11\} \/> : <ProjectFolderIcon size=\{11\} \/>\}/,
+    "the project label is the chip that says which folder this is: the checkout glyph in a linked worktree, the project folder everywhere else, both at the row's type size");
   assert.ok(!projectChip.includes("branchOwnsWorktreeFolder"),
     "and the glyph asks nothing beyond the folder: a worktree folder carrying an ordinary branch is still a worktree (the user's main-bak)");
   assert.match(gitIcons, /m6 14 1\.5-2\.9/,
@@ -148,6 +148,13 @@ test("the branch line is styled in the fork CSS, like the sidebar's branch meta"
     "that step is the scale's 11px micro tier — the sheet's floor, so the smaller line never goes sub-legible");
   assert.match(css, /\n\.app-topbar-project,\n\.app-topbar-branch \{[\s\S]*?font-size: var\(--topbar-subtitle-size\);/,
     "the row's two labels repeat the row's size, never a size of their own");
+  // The row's glyphs are the row's type size, by one rule on the row — not by a `size` prop per
+  // icon. They had drifted to 11/12/13/13.5/19 in one 11px line, and the user asked for the icons
+  // to be "the same font size as the extra info text".
+  assert.match(css, /\.app-topbar-subtitle-row svg \{\n  width: 1em;\n  height: 1em;\n\}/,
+    "every glyph in the second line is 1em: it cannot outgrow the label it leads, and one number moves text and ink together");
+  assert.match(css, /--topbar-chip-glyph: 11px;/,
+    "the chips' floors follow the glyph, so a chip cut to its floor keeps a whole 11px glyph and no dead space");
   assert.match(css, /\.app-topbar-branch \{[\s\S]*?font-family: var\(--font-mono\);/);
   assert.match(css, /\.app-topbar-title > small \{[\s\S]*?font-size: var\(--topbar-subtitle-size\);/);
   const narrow = css.match(/@media \(max-width: 900px\) \{[\s\S]*?\n\}/);
@@ -254,20 +261,19 @@ test("the family chip counts subagents and side chats apart, in one button", () 
     const source = readFileSync(new URL(file, import.meta.url), "utf8").replace(/\s+/g, " ");
     assert.ok(head.test(source), `${file} draws the same head, so the header is not the odd one`);
   }
-  // The head leads its group, so it is drawn well above the buckets' glyphs (19 vs 11):
-  // at the bucket size the row's label read smaller than the count beside it, like one
-  // more bucket, and the user asked for the leading head a little bigger again. The state
-  // glyphs stay 11px on purpose — a bucket's glyph belongs to the number it counts, and
-  // the running head is the Agents panel's row glyph at its default.
+  // The head leads its group, and it is the row's type size (11px) like every other glyph in the
+  // line: the row is a band of words, and a 19px head made the chip 21px tall in a 17px row and
+  // stood a third over the labels beside it (2026-08: "all the icon on the second line should be
+  // the same font size as the extra info text"). The row's `1em` rule sizes it; this box keeps the
+  // stroke's math readable at that size.
   const leadHead = counter.match(/function AgentIcon\(\) \{[\s\S]*?\n\}/);
   assert.ok(leadHead, "the chip's kind glyph is a component of its own");
-  assert.match(leadHead[0], /width="19" height="19"/, "the family's head is well above the buckets");
-  // 1.4 on a 19px box paints the same 1.1px line 1.55 painted at 17px: the size grows,
-  // the ink does not. 1.75, this file's rule just past 12px, paints 1.4px and turns the
-  // label bold next to the 11px glyphs' 0.87px.
-  assert.match(leadHead[0], /strokeWidth="1\.4"/, "the larger box keeps its stroke light");
-  assert.ok(!leadHead[0].includes('strokeWidth="1.75"'), "the head is not left on the 13px stroke rule at 19px");
-  assert.ok(!leadHead[0].includes('width="11"'), "the head is not left at the bucket size");
+  assert.match(leadHead[0], /width="11" height="11"/, "the family's head is the row's type size, not a tower over it");
+  // 1.9 on an 11px box paints the row's 0.87px line, the same ink as the side-chat bubble and the
+  // running head beside it. 1.4 (the old 19px rule) paints 0.64px at this box and turns to a hair.
+  assert.match(leadHead[0], /strokeWidth="1\.9"/, "the head keeps the row's stroke at the row's size");
+  assert.ok(!leadHead[0].includes('strokeWidth="1.4"'), "the head is not left on the 19px stroke rule at 11px");
+  assert.ok(!leadHead[0].includes('width="19"'), "the head is not left at the size that towered over the labels");
   assert.match(counter, /export function AgentRunningIcon\(\{ size = 11(, pulse = true)?(, strokeWidth\??)/,
     "the running head still defaults to the header's 11px");
   assert.match(counter, /<AgentRunningIcon \/>/, "the header draws it at that default: the running glyph did not grow");

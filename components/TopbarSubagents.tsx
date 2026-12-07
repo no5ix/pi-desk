@@ -120,19 +120,21 @@ function CheckIcon() {
    head says "this family delegates runs". The running head below is shared the other
    way — the panel imports that one, at row size, so a running run has one shape.
 
-   The head is drawn well above the buckets (19px) on a light 1.4 stroke: at that box it
-   paints a 1.1px line, the same weight as at 17px on 1.55 — the size the user asked for
-   ("a little bit bigger") grows the glyph, not its ink. 1.75 (this file's rule just past
-   12px) paints 1.4px and turns bold next to the 11px glyphs' 0.87px, which is what a
-   label wants. It names the group, and at the bucket size it read smaller than the count
-   sitting beside it, so the row's label looked like one more bucket. The state glyphs —
-   the check, the stop, the running head — stay at 11px on purpose: a bucket's glyph sits
-   *inside* the number it counts, and `AgentRunningIcon` is shared with the Agents panel's
-   rows at its default size. The chip grows with the head (15px → 21px tall); the bar is a
-   floor, and `placeAgentsPanel` reads the chip's live box, so the card follows it. */
+   The head is drawn at the row's **type size** (11px), the same box as the state glyphs and as
+   every other glyph of the header's second line: the row is a band of words and the chip's head
+   leads them, it does not tower over them (2026-08: "all the icon on the second line should be
+   the same font size as the extra info text, now those icons are a little bit bigger"). The size
+   is the row's rule (`1em` in app/native-theme.css); this box is the same number so the stroke's
+   math reads at it: 1.9 on an 11px box paints the same 0.87px line as the side-chat bubble and
+   the running head beside it. The old 19px box on a light 1.4 stroke painted 1.1px and stood a
+   third taller than the labels it led, which made the chip 21px tall in a 17px row.
+
+   The state glyphs — the check, the stop, the running head — are the same size on purpose: a
+   bucket's glyph sits *inside* the number it counts, and `AgentRunningIcon` is shared with the
+   Agents panel's rows at its default size. */
 function AgentIcon() {
   return (
-    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="5" y="7" width="14" height="11" rx="2" />
       <path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
     </svg>

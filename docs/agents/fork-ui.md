@@ -911,8 +911,15 @@ slightly smaller font size"). It is carried by the row's own rule, whose selecto
 (`.app-topbar-subtitle-row, .app-topbar-title > .app-topbar-subtitle-row`) because
 `.app-topbar-title > span` — the name's 12px — outranks a bare class selector and would otherwise
 keep the row at the name's size. The project and branch labels and the elapsed clock repeat the token;
-the runs' counts and the side-chat group inherit it from the row. The row's icons keep their own 13px
-(`--topbar-chip-glyph`): the request was about the type, never the glyphs. Pinned by
+the runs' counts and the side-chat group inherit it from the row. **Every glyph in the row is the
+row's type size too**: `.app-topbar-subtitle-row svg { width: 1em; height: 1em }` sizes the folder,
+the branch, the subagent head, the side-chat bubble, the state buckets, the task head, the clock and
+the context ring as `1em`, and `--topbar-chip-glyph` (the chips' floor) follows it at 11px. The
+glyphs had drifted to 11/12/13/13.5/19 inside one 11px line, and the follow-up request was explicit
+(2026-08: "all the icon on the second line should be the same font size as the extra info text, now
+those icons are a little bit bigger"). One rule on the row is the point: a `size` prop per icon is
+what produced the spread, and an svg's `width`/`height` attributes lose to the rule, so a glyph keeps
+a sane box and stroke for its other callers (the sidebar, the panel, the composer). Pinned by
 `components/AppShell.topbar-branch.test.mjs`. The clock (`components/TopbarElapsed.tsx`, ticking in
 `hooks/useElapsedSince.ts`) counts from the conversation's last prompt, which
 `ChatWindow` reports up (`onLastPromptChange`, from `getUserInputText` scanning
@@ -1266,7 +1273,8 @@ the **sidebar** (the header's own first button opens it on a phone) and in the *
 repository switcher; the header's row is labels and tips. **A chip's floor is its glyph, never a
 letter.** Each chip clips its own content at its right edge, so a chip narrower than the icon it
 leads with paints *half* an icon — measured on a phone as a branch name reduced to a sliced branch
-glyph beside `sa…`. So both chips carry `--topbar-chip-glyph` (13px project, 12px branch) and
+glyph beside `sa…`. So both chips carry `--topbar-chip-glyph` (11px — the row's type size, the
+number the row's `1em` glyph rule sizes them at) and
 `--topbar-chip-pad-x` (4px, 7px under a thumb, declared where the padding is declared), and both
 the chip and its button take `min-width: calc(var(--topbar-chip-glyph) + var(--topbar-chip-pad-x) * 2)`.
 The phone's and `data-compact`'s `min-width: 0` releases the **label**, which may ellipsize to
@@ -1441,18 +1449,19 @@ them is going right now". `AppShell.topbar-branch.test.mjs` asserts the head's p
 the sidebar, the panel and the Settings icon, and that the running eyes stay `M8 13h2` /
 `M14 13h2`.
 
-**The leading head is drawn well above the buckets (19px vs 11px).** At the buckets' size
-the head read smaller than the count beside it, so the row's label looked like one more
-bucket; the user asked for the leading robot, not for the running one, and then for that
-head a little bigger again. It carries a light 1.4 stroke: at 19px that paints the same
-1.1px line 1.55 painted at 17px — the size grows, the ink does not — a shade heavier than
-the 11px glyphs' 0.87px, which is what a label wants, while the 1.75 this file uses just
-past 12px would paint 1.4px and turn the head bold next to them. The state glyphs — the
-check, the stop, the running head — and the side-chat bubble stay at 11px: a bucket's
-glyph belongs to the number it counts, and `AgentRunningIcon` is the Agents panel's row
-glyph at its default size. The chip grows with the head (15px → 21px tall) and
-`placeAgentsPanel` reads the chip's live box, so the card follows it. The test pins the
-head at `width="19" height="19"` / `strokeWidth="1.4"` and the running head's
+**The leading head is the row's type size (11px), like every other glyph in the line.** It used to
+be drawn well above the buckets (19px): at the buckets' size the head read smaller than the count
+beside it, so the row's label looked like one more bucket, and the user asked for that head a little
+bigger. The next request reversed the size and named the rule: "all the icon on the second line
+should be the same font size as the extra info text" (2026-08). The box is 11px on a **1.9** stroke,
+which paints the row's 0.87px line — the same ink as the side-chat bubble and the running head beside
+it; the 1.4 that belonged to the 19px box paints a 0.64px hair at this size. The head no longer towers
+over the labels, and the pill is the row's height again (the 19px head made it 21px tall in a 17px
+row). The state glyphs — the check, the stop, the running head — and the side-chat bubble are the same
+size: a bucket's glyph belongs to the number it counts, and `AgentRunningIcon` is the Agents panel's
+row glyph at its default size. `placeAgentsPanel` reads the chip's live box, so the card follows it
+whatever the chip measures. The test pins the head at `width="11" height="11"` /
+`strokeWidth="1.9"`, the row's `1em` glyph rule, and the running head's
 `{ size = 11 }` default, so the next tweak cannot grow the buckets by accident.
 
 **No rule is drawn between the two groups.** A vertical divider inside a single control
@@ -2341,7 +2350,7 @@ worktree 自己的路径没丢：项目 tip 的 `Path` 行就是正在工作的�
 
 **头部行的顺序是 `[文件夹] 项目  [分支] 分支  [机器人] ✓2 ⚠1 ↻3  [侧聊] 2 ↻1  [时钟] 11m5s  [上下文]`。** 家族运行的计数紧跟在分支后面（它们是工作的状态），时钟是这段状态的尾巴，上下文环收尾；时钟曾排在计数之前，整行读起来像以标签结束。`components/TopbarSubagents.tsx` 是**一个按钮、两个分组**：一个家族含两种成员（ADR 0007），`countSubagents` 与 `countSideChats` 分开计数 —— 委派运行与用户自己开的会话是两件事，混在一起的 “6 runs” 无法据以行动。每组以该类型在别处已使用的图标开头（Agents 面板的机器人头、输入框与侧栏的圆圈加号）。两组打开同一个面板，所以放在**一个**控件里：两个 `role="button"` 兄弟节点等于同一动作两个目标，手机上还多一次 Tab。可访问名是两句拼在一起。
 
-**引导的机器人头比计数的图标大很多（19px 对 11px）**：在 11px 时它比旁边的数字还小，行首的标签看起来像一个计数桶；用户要的是引导图标，不是运行中的图标，之后又请把这个头再放大一点。描边用较轻的 1.4：在 19px 上画出 1.55 在 17px 时同样的 1.1px 线 —— 变的是尺寸，不是墨色 —— 比 11px 图标的 0.87px 略重（标签正该如此），而本文件在 12px 之后用的 1.75 会画出 1.4px，紧挨着 11px 图标时显粗。计数图标（对勾、停止、运行头）与侧聊气泡保持 11px —— 计数图标的尺寸属于它所计数的那个数字，而 `AgentRunningIcon` 是 Agents 面板行图标的默认尺寸。药丸随之变高（15px → 21px），`placeAgentsPanel` 读的是药丸的实时盒子，面板会跟着走。测试钉住 `width="19" height="19"` 与 `strokeWidth="1.4"`，以及运行头的 `{ size = 11 }` 默认值（该图标另有 `pulse`，默认 `true`：Agents 面板的 “Current” 借同一颗头，但以 `pulse={false}` 静止地画 —— 闪烁属于正在运行的执行）。
+**引导的机器人头与行里其它图标同字号（11px，即第二行的字号）**：在 11px 时它比旁边的数字还小，行首的标签看起来像一个计数桶，所以曾被放大到 19px；随后用户的请求把尺寸收回并给出规则 —— “第二行所有的图标要和那行文字的字号一样，现在这些图标偏大”（2026-08）。现在行用一条 CSS（`.app-topbar-subtitle-row svg { width: 1em; height: 1em }`）把每个图标（目录、分支、机器人头、侧聊气泡、计数图标、任务头、时钟、上下文环）定成 `1em`，`--topbar-chip-glyph`（chip 的下限）随之为 11px；图标原先在同一行 11px 的文字里散成 11/12/13/13.5/19，逐个传 `size` 正是散开的原因。机器人头用 11px 的盒子配 **1.9** 描边，画出和旁边侧聊气泡、运行头一样的 0.87px 线；属于 19px 盒子的 1.4 在这个尺寸只剩 0.64px 的细丝。头不再高过文字，药丸也回到行高（19px 的头把 17px 的行撑到 21px）。计数图标（对勾、停止、运行头）与侧聊气泡同尺寸 —— 计数图标的尺寸属于它所计数的那个数字，而 `AgentRunningIcon` 是 Agents 面板行图标的默认尺寸。`placeAgentsPanel` 读的是药丸的实时盒子，面板会跟着走。测试钉住 `width="11" height="11"` 与 `strokeWidth="1.9"`、行里的 `1em` 图标规则，以及运行头的 `{ size = 11 }` 默认值（该图标另有 `pulse`，默认 `true`：Agents 面板的 “Current” 借同一颗头，但以 `pulse={false}` 静止地画 —— 闪烁属于正在运行的执行）。
 
 **两组之间不画分隔线**：一个按钮内部出现竖线，会被读成两个控件（就是用户指出的样子）。
 间隔只靠 10px `margin-left` 和每组自己的引导图标（机器人 / 圆圈加号）；测试断言兄弟规则只有 `margin-left: 10px`、**没有** `border-left`，且不存在 `.app-topbar-family-group--side::before`。

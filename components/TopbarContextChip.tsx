@@ -6,8 +6,8 @@ import { useI18n } from "@/hooks/useI18n";
 import type { ContextUsage, SessionStatsInfo } from "@/lib/pi-types";
 import { TopbarTip, TopbarTipRow, useTopbarTip } from "./TopbarTip";
 
-const RING_SIZE = 13;
-const RING_STROKE = 2;
+const RING_SIZE = 11;
+const RING_STROKE = 1.75;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 /** High-risk red threshold (fixed, Claude-convention). Single accent below it. */
