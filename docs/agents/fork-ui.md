@@ -240,7 +240,11 @@ time, clicked Send, and nothing happened". Pressing Send hands the words to
 `handleSendLater` (`hooks/useAgentSession.ts`), which creates the `Once` scheduled task pointed at this conversation
 ([scheduled-tasks](scheduled-tasks.md)) and starts no run. The transcript gets no bubble of its own: the
 conversation shows the prompt as the waiting card (`SendLaterPendingCard`, `pendingSendLaterTasks`), and the
-words enter the chat when the run delivers them. The card is replaced by that ordinary prompt **in the frame the
+words enter the chat when the run delivers them. The card's row carries three icon actions of the same round
+18px shape — `↑` send now, the pencil (the words, pictures and files return to the dock's composer with the moment
+armed, and the task is deleted after that), the × cancel — each with its words as `title`/`aria-label` and nothing
+painted. The pencil targets the **dock's** card, never the "Edit from here" row's box: that box rewrites one prompt,
+and a scheduled prompt is not that prompt. The card is replaced by that ordinary prompt **in the frame the
 delivery arrives in** (`runDeliveries` → `sendLaterDeliveredTaskIds`, and a re-read of the list when the conversation
 starts a run it did not type), never a task-list round trip later: a waiting
 card that outlives its own prompt shows the reader their words twice, the dashed box under the bubble that already

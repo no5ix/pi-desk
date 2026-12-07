@@ -14,7 +14,7 @@
  * composer is about to ask for, and it is a control — pressing it comes back here.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { refreshScheduledTasks } from "@/hooks/useScheduledTasks";
 import { scheduledApi } from "@/lib/scheduled-tasks/client";
@@ -197,21 +197,63 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
   );
 }
 
-/** The × that ends the wait: in the composer it drops the schedule, in the chat it deletes the task. */
-function SendLaterClearButton({ onClick, label, disabled }: { onClick: () => void; label: string; disabled?: boolean }) {
+/**
+ * One icon button on the moment's row: a round target with a glyph and no words (the words are
+ * its `title` and `aria-label`). The composer's × and the waiting prompt's send-now, edit and ×
+ * are all this one control, so the row's actions are one size and one shape wherever it is drawn.
+ */
+function SendLaterIconButton({
+  onClick,
+  label,
+  disabled,
+  children,
+}: {
+  onClick: () => void;
+  label: string;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
   return (
     <button
       type="button"
-      className="composer-send-later-clear"
+      className="composer-send-later-action"
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
       title={label}
     >
+      {children}
+    </button>
+  );
+}
+
+/** The × that ends the wait: in the composer it drops the schedule, in the chat it deletes the task. */
+function SendLaterClearButton({ onClick, label, disabled }: { onClick: () => void; label: string; disabled?: boolean }) {
+  return (
+    <SendLaterIconButton onClick={onClick} label={label} disabled={disabled}>
       <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
         <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
       </svg>
-    </button>
+    </SendLaterIconButton>
+  );
+}
+
+/** "Send it now": the up arrow on the waiting prompt's row. */
+function SendNowIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 10.2V2.2" />
+      <path d="M2.6 5.6 6 2.2l3.4 3.4" />
+    </svg>
+  );
+}
+
+/** "Edit this prompt": the pencil that takes the words back to the composer. */
+function EditPromptIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8.3 2.4a1.5 1.5 0 0 1 2.1 2.1L4.9 10 2.2 10.8 3 8.1z" />
+    </svg>
   );
 }
 
@@ -261,19 +303,35 @@ export function SendLaterPill({
 }
 
 /**
- * The waiting prompt inside the conversation it belongs to: the same pill and the same ×,
- * above a bubble wearing the composer card's dashed edge and carrying the prompt's own
- * words.
+ * The waiting prompt inside the conversation it belongs to: the same pill the composer's card
+ * wears, the row's three icon actions, and the prompt's own words in a bubble wearing the
+ * composer card's dashed edge.
  *
  * This is not a second prompt box with its own copy of the text: the card is read off the
  * `Once` task the composer created (`pendingSendLaterTasks`), so every way of ending the
- * wait ends this row. The × here deletes the task, and so does the Scheduled page's
- * Delete; when the moment arrives the run delivers the prompt into this conversation, the
- * task gains its run, and the card is gone — the prompt reads there as a normal one.
+ * wait ends this row. `↑` runs the task now (the prompt arrives in this conversation as a
+ * normal one), the pencil moves the words back to the composer with the moment armed, and the ×
+ * deletes the task — as does the Scheduled page's Delete; when the moment arrives the run
+ * delivers the prompt into this conversation, the task gains its run, and the card is gone.
  */
-export function SendLaterPendingCard({ task, locale }: { task: ScheduledTaskView; locale?: string }) {
+export function SendLaterPendingCard({
+  task,
+  locale,
+  onEdit,
+}: {
+  task: ScheduledTaskView;
+  locale?: string;
+  /**
+   * Takes the prompt back into this conversation's composer to be rewritten. Answers whether the
+   * box took it, and the task is deleted only after it did, so the words are never left with no
+   * composer and no schedule.
+   */
+  onEdit?: (task: ScheduledTaskView) => boolean;
+}) {
   const { t } = useI18n();
-  const [busy, setBusy] = useState(false);
+  // Which of the row's three actions is running. One state, not three: the row answers once, and a
+  // second press while one is in flight (send now, then cancel) is a run racing a deletion.
+  const [action, setAction] = useState<null | "cancel" | "send" | "edit">(null);
   const [error, setError] = useState<string | null>(null);
   const at = sendLaterMomentMs(task);
   const label = at !== null ? formatSendLaterTime(at, locale) : "";
@@ -282,7 +340,7 @@ export function SendLaterPendingCard({ task, locale }: { task: ScheduledTaskView
   const { text, files } = splitAttachedFiles(task.prompt);
 
   async function cancel() {
-    setBusy(true);
+    setAction("cancel");
     setError(null);
     try {
       await scheduledApi.remove(task.id);
@@ -292,7 +350,51 @@ export function SendLaterPendingCard({ task, locale }: { task: ScheduledTaskView
       // never be hidden from the conversation it is coming to.
       setError(t("chat.sendLaterPendingCancelFailed", { error: errorMessage(caught) }));
     } finally {
-      setBusy(false);
+      setAction(null);
+    }
+  }
+
+  /**
+   * "Send it now": the task runs at once, so its prompt lands in this conversation as a normal
+   * prompt and this row ends with the run (the row is read off the task and its runs). Nothing is
+   * copied into the transcript here — the scheduler's run is the prompt arriving, once.
+   */
+  async function sendNow() {
+    setAction("send");
+    setError(null);
+    try {
+      await scheduledApi.run(task.id);
+      await refreshScheduledTasks();
+    } catch (caught) {
+      setError(t("chat.sendLaterPendingSendNowFailed", { error: errorMessage(caught) }));
+    } finally {
+      setAction(null);
+    }
+  }
+
+  /**
+   * "Edit": the words, pictures and attached files go back to the composer with the moment armed
+   * above the card, and the task goes away with them. The move happens first: a prompt whose task
+   * was deleted before the box took it has no home at all.
+   */
+  async function edit() {
+    if (!onEdit) return;
+    setAction("edit");
+    setError(null);
+    if (!onEdit(task)) {
+      setAction(null);
+      setError(t("chat.sendLaterPendingEditFailed"));
+      return;
+    }
+    try {
+      await scheduledApi.remove(task.id);
+      await refreshScheduledTasks();
+    } catch (caught) {
+      // The words are already in the composer, so name what is still scheduled: the prompt would
+      // go twice, and the reader must hear that before they press Send.
+      setError(t("chat.sendLaterPendingEditCancelFailed", { error: errorMessage(caught) }));
+    } finally {
+      setAction(null);
     }
   }
 
@@ -312,10 +414,26 @@ export function SendLaterPendingCard({ task, locale }: { task: ScheduledTaskView
           <ClockIcon size={12} strokeWidth={1.9} />
           <span className="composer-send-later-pill-time">{label}</span>
         </span>
+        <SendLaterIconButton
+          onClick={() => void sendNow()}
+          label={t("chat.sendLaterPendingSendNow")}
+          disabled={action !== null}
+        >
+          <SendNowIcon />
+        </SendLaterIconButton>
+        {onEdit && (
+          <SendLaterIconButton
+            onClick={() => void edit()}
+            label={t("chat.sendLaterPendingEdit")}
+            disabled={action !== null}
+          >
+            <EditPromptIcon />
+          </SendLaterIconButton>
+        )}
         <SendLaterClearButton
           onClick={() => void cancel()}
           label={t("chat.sendLaterPendingCancel")}
-          disabled={busy}
+          disabled={action !== null}
         />
       </div>
       <div className="send-later-pending-bubble">

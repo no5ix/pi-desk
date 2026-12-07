@@ -270,6 +270,13 @@ export interface ChatInputHandle {
   focus: () => void;
   rekeyDraft: (previousKey: string, nextKey: string) => void;
   restoreSubmission: (text: string, images?: ChatDraftImage[], targetDraftKey?: string) => void;
+  /**
+   * A scheduled prompt the reader is taking back to rewrite: its words, pictures and attached
+   * files return to this box (the composer's own restore path, attachments included) and the moment
+   * rides above the card again, so this box's Send schedules the edited prompt. The waiting row's
+   * pencil is the caller (components/ComposerSendLater.tsx `SendLaterPendingCard`).
+   */
+  restoreScheduledPrompt: (text: string, images?: ChatDraftImage[], at?: number | null) => void;
 }
 
 const COMPOSITION_END_ENTER_GRACE_MS = 100;
@@ -1237,7 +1244,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     });
   }, [setAtQuery, setHashQuery]);
 
-  useImperativeHandle(ref, () => ({
+  // The box's own commands. Named, not a bare literal: `restoreScheduledPrompt` is this object's
+  // `restoreSubmission` plus the armed moment, so a scheduled prompt comes back through the one
+  // restore path the composer already has (attached-file markup, pictures, the draft's own key).
+  useImperativeHandle(ref, () => {
+    const handle: ChatInputHandle = {
     insertIfEmpty(text: string) {
       const ta = textareaRef.current;
       const current = ta ? ta.value : value;
@@ -1462,7 +1473,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     focus() {
       textareaRef.current?.focus();
     },
-  }));
+    restoreScheduledPrompt(text: string, images?: ChatDraftImage[], at?: number | null) {
+      handle.restoreSubmission(text, images);
+      // The moment returns with the words: the box that holds the prompt is the box whose Send
+      // schedules it. A moment already in the past arms the same way and is refused in words by the
+      // pill and the notice above the card, so the reader picks a new one with the prompt in place.
+      if (typeof at === "number" && Number.isFinite(at)) armSendLaterAt(at);
+    },
+    };
+    return handle;
+  });
 
   // Activate the composer so New task / remounted chats are immediately typable
   // without an extra click. Defer past the click that opened the page (⌘N /

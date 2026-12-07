@@ -984,12 +984,20 @@ export const enLocale: LocalePlugin = {
     /* A rewrite ("Edit from here") moves the conversation's branch, and pi refuses that while a
      * run is live, so the schedule is refused and the words stay in the prompt's own box. */
     "chat.sendLaterEditBusy": "Rewriting a prompt moves the conversation, which needs an idle session — schedule it when the run ends",
-    /* The waiting prompt shown inside the conversation it is scheduled into: the same pill and ×
-     * the composer's card carries, and the words of the prompt in a dashed bubble. */
+    /* The waiting prompt shown inside the conversation it is scheduled into: the same pill the
+     * composer's card carries, the row's three icon actions, and the words in a dashed bubble. */
     "chat.sendLaterPendingLabel": "Scheduled prompt · {time}",
     "chat.sendLaterPendingLabelNoTime": "Scheduled prompt",
     "chat.sendLaterPendingCancel": "Cancel this scheduled prompt",
     "chat.sendLaterPendingCancelFailed": "Could not cancel it: {error}",
+    /* The row's other two actions: `↑` runs the task now, the pencil takes the words back to the
+     * composer (and the task goes with them). The failure sentences name where the prompt is, since
+     * a prompt both in the box and still scheduled would be sent twice. */
+    "chat.sendLaterPendingSendNow": "Send it now",
+    "chat.sendLaterPendingSendNowFailed": "Could not send it now: {error}",
+    "chat.sendLaterPendingEdit": "Edit this scheduled prompt",
+    "chat.sendLaterPendingEditFailed": "No composer to write it into, so the schedule is kept",
+    "chat.sendLaterPendingEditCancelFailed": "The prompt is back in the composer, but its schedule was not cancelled: {error}",
     /* The composer's and the Scheduled prompt box's own attachment notices (the limits are
      * lib/chat-attachments.ts): the words name which file was refused and why. */
     "chat.attachRejected": "Not added: {detail}",

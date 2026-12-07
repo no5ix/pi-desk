@@ -166,12 +166,20 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   `navigate_tree` mid-run), so the row's schedule is refused with `chat.sendLaterEditBusy` while a run is live: the
   words stay in the row's box and nothing is created, which beats scheduling a prompt onto the branch the reader
   meant to replace. The conversation shows the wait as
-  `SendLaterPendingCard`: the same pill and the same ×, above the prompt's words in a bubble wearing the card's
-  dashed edge. That card is **derived** from the task (`pendingSendLaterTasks()` filters this session's `Once`
+  `SendLaterPendingCard`: the same pill the composer's card wears, the row's three **icon actions** of one round
+  shape and size (`.composer-send-later-action` — a glyph and no words: `↑` send now, the pencil edit, `×` cancel),
+  above the prompt's words in a bubble wearing the card's dashed edge. **Edit** moves the prompt back to the dock's
+  composer through `ChatInputHandle.restoreScheduledPrompt` (the composer's own restore path, so the pictures and the
+  attached-file markup come back as attachments) and re-arms the moment above the card, and only then deletes the task:
+  a prompt deleted before the box took it has no home, and a delete that failed is said out loud, because a prompt in
+  the box **and** scheduled goes twice. That card is **derived** from the task (`pendingSendLaterTasks()` filters this session's `Once`
   Send Later tasks whose run has not landed **in this conversation** — `sendLaterPromptArrived()` compares the run's
   `sessionId` with the conversation's own id) and never a copy of the prompt, so one route ends it for every way the
-  wait ends: the chat's × deletes the task, the Scheduled page's **Delete** deletes it too and the card goes with it,
-  and when the moment arrives the targeted run delivers the prompt into this conversation, the task gains its run, and
+  wait ends: the chat's × deletes the task, the pencil deletes it once the composer has taken the words, the Scheduled
+  page's **Delete** deletes it too and the card goes with it, `↑` runs the task at once (`scheduledApi.run`, the
+  scheduler's own delivery path, so the prompt arrives in this conversation exactly once — a task whose prompt already
+  landed is refused there by `deliveredTargetRun`), and when the moment arrives the targeted run delivers the prompt
+  into this conversation, the task gains its run, and
   the prompt reads there as a normal one. **Arrival is read across the task's run history, never off
   `lastRun`**: `toTaskView` carries `deliveredSessionIds` (the sessions the task's runs reached, newest first,
   capped at 12) and `sendLaterPromptArrived()` asks that list. A `skipped` slot — the app asleep past the catch-up

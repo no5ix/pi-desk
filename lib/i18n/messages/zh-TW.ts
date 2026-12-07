@@ -983,11 +983,18 @@ export const zhTWLocale: LocalePlugin = {
     "chat.sendLaterUnavailable": "此對話還沒有可安排提示的專案資料夾",
     /* “從這裡編輯”會移動對話的分支，而工作階段閒置時才能進行，所以排定被拒絕，文字留在該提示自己的輸入框。 */
     "chat.sendLaterEditBusy": "改寫提示會移動對話分支，需要工作階段閒置後才能進行——請等本次執行結束後再排定",
-    /* 顯示在目標對話中的待傳送提示：與編輯器卡片相同的時間膠囊和 ×，提示文字在虛線氣泡中。 */
+    /* 顯示在目標對話中的待傳送提示：與編輯器卡片相同的時間膠囊、三個圖示操作，提示文字在虛線氣泡中。 */
     "chat.sendLaterPendingLabel": "已排定的提示 · {time}",
     "chat.sendLaterPendingLabelNoTime": "已排定的提示",
     "chat.sendLaterPendingCancel": "取消這條已排定的提示",
     "chat.sendLaterPendingCancelFailed": "無法取消：{error}",
+    /* 該列的另外兩個操作：“↑”立即執行該任務，鉛筆把文字帶回編輯器（任務一併刪除）。失敗提示會說明
+     * 提示現在在哪裡，因為同時在輸入框裡與已排定中的提示會被傳送兩次。 */
+    "chat.sendLaterPendingSendNow": "立即傳送",
+    "chat.sendLaterPendingSendNowFailed": "無法立即傳送：{error}",
+    "chat.sendLaterPendingEdit": "編輯這條已排定的提示",
+    "chat.sendLaterPendingEditFailed": "沒有可寫入的輸入框，已保留排定",
+    "chat.sendLaterPendingEditCancelFailed": "提示已回到輸入框，但其排定未被取消：{error}",
     "chat.attachRejected": "未新增：{detail}",
     "chat.attachReason.unsupported": "不是文字檔案",
     "chat.attachReason.too-large": "大於 {limit}",

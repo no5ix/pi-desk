@@ -983,11 +983,18 @@ export const zhCNLocale: LocalePlugin = {
     "chat.sendLaterUnavailable": "此对话还没有可安排提示的项目文件夹",
     /* “从这里编辑”会移动对话的分支，而会话空闲时才能进行，所以安排被拒绝，文字留在该提示自己的输入框。 */
     "chat.sendLaterEditBusy": "改写提示会移动对话分支，需要会话空闲后才能进行——请等本次运行结束后再安排",
-    /* 显示在目标会话中的待发送提示：与编辑器卡片相同的时间胶囊和 ×，提示文字在虚线气泡中。 */
+    /* 显示在目标会话中的待发送提示：与编辑器卡片相同的时间胶囊、三个图标操作，提示文字在虚线气泡中。 */
     "chat.sendLaterPendingLabel": "已安排的提示 · {time}",
     "chat.sendLaterPendingLabelNoTime": "已安排的提示",
     "chat.sendLaterPendingCancel": "取消这条已安排的提示",
     "chat.sendLaterPendingCancelFailed": "无法取消：{error}",
+    /* 该行的另外两个操作：“↑”立即运行该任务，铅笔把文字带回编辑器（任务一并删除）。失败提示会说明
+     * 提示现在在哪里，因为同时在输入框里和已安排中的提示会被发送两次。 */
+    "chat.sendLaterPendingSendNow": "立即发送",
+    "chat.sendLaterPendingSendNowFailed": "无法立即发送：{error}",
+    "chat.sendLaterPendingEdit": "编辑这条已安排的提示",
+    "chat.sendLaterPendingEditFailed": "没有可写入的输入框，已保留安排",
+    "chat.sendLaterPendingEditCancelFailed": "提示已回到输入框，但其安排未被取消：{error}",
     "chat.attachRejected": "未添加：{detail}",
     "chat.attachReason.unsupported": "不是文本文件",
     "chat.attachReason.too-large": "大于 {limit}",

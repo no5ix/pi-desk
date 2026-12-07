@@ -20,7 +20,8 @@ import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView } from "./MessageView";
 import { SendLaterPendingCard } from "./ComposerSendLater";
 import { refreshScheduledTasks, useScheduledTasks } from "@/hooks/useScheduledTasks";
-import { pendingSendLaterTasks, sendLaterDeliveredTaskIds } from "@/lib/send-later";
+import { pendingSendLaterTasks, sendLaterDeliveredTaskIds, sendLaterMomentMs } from "@/lib/send-later";
+import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { MessageBranchAction } from "./message-branch-action";
 import { useReportDesktopReady } from "./desktop";
 import { MarkdownBody } from "./MarkdownBody";
@@ -474,6 +475,22 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     ),
     [scheduledTasks, session?.id, runDeliveries, messages],
   );
+
+  /**
+   * The waiting row's pencil: the prompt's words, pictures and attached files come back to this
+   * conversation's composer (the composer's own restore path) with the moment armed above the card,
+   * so the same Send schedules the edited prompt. The answer is whether the box took them — the row
+   * deletes the task only on a true, so a prompt is never left with no composer and no schedule.
+   *
+   * The dock's card is the target, never the "Edit from here" row's card: that box is a rewrite of
+   * one prompt, and a scheduled prompt is not that prompt.
+   */
+  const editScheduledPrompt = useCallback((task: ScheduledTaskView): boolean => {
+    const composer = chatInputRef?.current;
+    if (!composer) return false;
+    composer.restoreScheduledPrompt(task.prompt, task.images, sendLaterMomentMs(task));
+    return true;
+  }, [chatInputRef]);
 
   // The prompt a scheduled run delivers starts a run **in this conversation**. The scheduled
   // store's own event frames are the fast path for retiring that prompt's waiting card, and this
@@ -2539,7 +2556,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
               );
             })()}
             {pendingSendLater.map((task) => (
-              <SendLaterPendingCard key={task.id} task={task} locale={locale} />
+              <SendLaterPendingCard key={task.id} task={task} locale={locale} onEdit={editScheduledPrompt} />
             ))}
             {streamState.isStreaming && hasStreamingContent && streamState.streamingMessage && (
               <MessageView message={streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} isStreaming runningToolCallIds={runningToolCallIds} cwd={messageCwd} onOpenFile={openFile} onOpenSession={onOpenSession} expandLatestThinking />
