@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { scheduledApi } from "@/lib/scheduled-tasks/client";
 import type { SchedulerOwnerInfo, SchedulerOwnerKind } from "@/lib/scheduled-tasks/client";
 import { subscribeAppEvent } from "@/lib/app-events/bus";
+import { reconcileRunningTaskIds, runningTaskIdsFromList } from "@/lib/scheduled-tasks/running-state";
 import type { ScheduledTaskEvent, ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { errorMessage } from "@/lib/errors";
 
@@ -22,7 +23,10 @@ export interface ScheduledTasksState {
   schedulerOwnerKind: SchedulerOwnerKind | null;
   /** Why the fallback owns it (`runtime-absent`, `runtime-unsupported`, `owner-mode-web`, ...). */
   schedulerOwnerReason: string | null;
-  /** Task ids with a run in progress, from the event stream. */
+  /**
+   * Task ids with a run in progress: learned from the event stream, reconciled against the task
+   * list on every answer. The list is the authority, so a lost frame cannot keep a finished task badged.
+   */
   runningTaskIds: ReadonlySet<string>;
   /**
    * Task id → the sessions its runs reached, as far as this window has heard (events plus the list).
@@ -125,6 +129,9 @@ function setState(next: Partial<ScheduledTasksState>): void {
 
 export async function refreshScheduledTasks(): Promise<void> {
   const id = ++loadId;
+  // The running set as it stood when this request began. An answer about a task read before its
+  // run started cannot retire that run, so this snapshot is what the reconciliation compares against.
+  const askedRunning = new Set(state.runningTaskIds);
   try {
     const data = await scheduledApi.list();
     if (id !== loadId) return;
@@ -144,10 +151,21 @@ export async function refreshScheduledTasks(): Promise<void> {
       if (task.targetSessionId) scheduledSessionIds.delete(runSessionId);
       else scheduledSessionIds.add(runSessionId);
     }
+    // The list is the authority on which tasks have a run in progress: a task's newest run record
+    // carries the server's own state. The frames are faster, but they are lossy (a reconnect, a
+    // slept tab, a frame the stream's backlog dropped, a web process restarted mid-run), and a set
+    // built from frames alone keeps an id whose `run_finished` never arrived — a finished task badged
+    // `Running` for the life of the tab. Reconciled here, one lost frame is survivable.
+    const runningTaskIds = reconcileRunningTaskIds({
+      askedRunning,
+      liveRunning: state.runningTaskIds,
+      serverRunning: runningTaskIdsFromList(data.tasks),
+    });
     setState({
       tasks: data.tasks,
       loaded: true,
       error: null,
+      runningTaskIds,
       schedulerOwner: data.scheduler.owner,
       schedulerOwnerInfo: data.scheduler.ownerInfo,
       schedulerOwnerKind: data.scheduler.ownerKind ?? null,

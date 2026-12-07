@@ -129,6 +129,16 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   `lib/scheduled-tasks/shared-stream.ts` (one stream per browser, led by one tab; see the ADR). Events
   only say that something changed; the list is refetched, debounced. The sidebar's running dot also
   reads each task's latest run, because events only cover runs this window saw start.
+- **`runningTaskIds` is reconciled with the list on every answer** (`lib/scheduled-tasks/running-state.ts`:
+  `runningTaskIdsFromList` + `reconcileRunningTaskIds`). The frames are the fast signal and the lossy
+  one — a reconnect, a slept tab, a frame the stream's backlog dropped, a web process restarted mid-run:
+  any of them swallows the `run_finished` that closes a run, and a set built from frames alone keeps the id
+  for the life of the tab, so a finished task sits badged `Running` under a `Last run:` clock that keeps
+  ticking (the report this pins). A task's newest run record is the server's own state, so the list is the
+  authority: a task it says is running is running (that half also badges a run the page never heard about —
+  one opened mid-run), a task it says has finished stops. The one exception is a task added **after** the
+  request began: a list read before the run started cannot speak about that run, and retiring its badge for
+  a debounce plus a round trip is a flicker over the honest answer. Pinned by `lib/scheduled-tasks/running-state.test.mjs`.
 - `components/scheduled/`: `ScheduledSidebarRow`, `ScheduledView` (list, detail, delete dialog),
   `ScheduledTaskEditor`, `ScheduledRunHistory`, `scheduled-helpers.ts`.
   `lib/scheduled-tasks/schedule-presets.ts` converts between the editor's presets and cron.
