@@ -10719,8 +10719,24 @@ body .monaco-editor .bracket-match {
   color: var(--text-muted) !important;
   font-size: var(--fs-body) !important;
   font-weight: var(--fw-medium);
+  /* The plate has a 60px floor, so a one-sentence notice ("Scheduled to send at 12/7/26,
+     1:23 PM") used to sit against its top edge with a strip of empty plate below it. The
+     dot and the words ride the plate's vertical centre. A toast that wraps to several
+     lines is the exception and is marked `is-multiline` by the component that measures the
+     text box: there the dot belongs beside the first line and the text scrolls in its own
+     box, so the children top-align. */
+  align-items: center;
   -webkit-backdrop-filter: blur(18px) saturate(125%);
   backdrop-filter: blur(18px) saturate(125%);
+}
+
+.notice-shelf-item.is-multiline {
+  align-items: flex-start;
+}
+
+/* Optical centre of the first text line: 14px text padding + (21px line box - 7px dot) / 2. */
+.notice-shelf-item.is-multiline .notice-shelf-indicator {
+  margin-top: 21px;
 }
 
 /* The notice's type is said by its dot (`.notice-shelf-indicator`), never by the plate's

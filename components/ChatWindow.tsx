@@ -2742,88 +2742,127 @@ function NoticeShelf({ notices, floating = false, onPauseChange }: { notices: No
         marginBottom: floating ? 0 : 10,
       }}
     >
-      {notices.map((notice, index) => {
-        const color = notice.type === "error"
-          ? "var(--danger)"
-          : notice.type === "warning"
-            ? "var(--warning)"
-            : notice.type === "success"
-              ? "var(--success)"
-              : "var(--accent)";
-        return (
-          <div
-            key={notice.id}
-            className={`notice-shelf-item is-${notice.type}${floating ? " is-floating" : ""}`}
-            onMouseEnter={() => onPauseChange?.(notice.id)}
-            onMouseLeave={(event) => {
-              if (!event.currentTarget.contains(document.activeElement)) onPauseChange?.(null);
-            }}
-            onFocus={() => onPauseChange?.(notice.id)}
-            onBlur={(event) => {
-              if (!event.currentTarget.matches(":hover")) onPauseChange?.(null);
-            }}
-            style={{
-              display: "flex",
-              // Top-align children so the type dot sits by the first line on multi-line toasts
-              alignItems: "flex-start",
-              gap: 10,
-              minHeight: 60,
-              height: "auto",
-              // 整体高度上限：超出后由文本区内部滚动承担（见下方 span 的 overflowY），
-              // 容器自身保持 hidden，小圆点固定在顶部不随文本滚动
-              maxHeight: NOTICE_MAX_HEIGHT_PX,
-              // The floating wrapper is pointerEvents:"none" (click-through by design),
-              // so the toast itself must opt back into interactivity or hover events never reach it
-              pointerEvents: "auto",
-              marginBottom: index === notices.length - 1 ? 0 : 6,
-              overflow: "hidden",
-              borderRadius: "var(--radius-lg)",
-              border: "var(--hairline) solid color-mix(in srgb, var(--border) 70%, transparent)",
-              background: "var(--bg)",
-              color: "var(--text-muted)",
-              width: "fit-content",
-              maxWidth: "min(100%, 620px)",
-              // The plate's shadow belongs to CSS: `--shadow-notice` in
-              // app/native-theme.css is the one elevation every notification banner
-              // wears (the app's shelf, this shelf docked and floating, the update
-              // reminder). This used to pick a shadow per placement — the composer's
-              // for a docked toast, a light-only `rgba(15,23,42,…)` for a floating one
-              // — so four banners wore four elevations and a floating toast painted a
-              // blue-slate shadow on a dark page.
-              fontSize: 14,
-              lineHeight: 1.5,
-              transformOrigin: "top right",
-              // Use backwards fill for the entrance animation so height styles return to
-              // inline styles once it finishes; otherwise the keyframe's fixed 60px would
-              // stick around in fill mode and permanently clamp the expanded toast
-              animation: notice.exiting
-                ? "notice-shelf-out 0.18s ease-in forwards"
-                : "notice-shelf-in 0.18s ease-out backwards",
-              padding: "0 12px",
-            }}
-          >
-            <span
-              className="notice-shelf-indicator"
-              style={{
-                width: 7,
-                height: 7,
-                borderRadius: "50%",
-                background: color,
-                flexShrink: 0,
-                // Align with the optical center of the first text line: 14px vertical
-                // padding + (21px line box - 7px dot) / 2
-                marginTop: 21,
-              }}
-            />
-            <span
-              tabIndex={0}
-              style={{ padding: "14px 0", minWidth: 0, maxWidth: "100%", maxHeight: NOTICE_TEXT_MAX_HEIGHT_PX, overflowY: "auto", scrollbarWidth: "thin", whiteSpace: "pre-line", wordBreak: "break-word" }}
-            >
-              {notice.message}
-            </span>
-          </div>
-        );
-      })}
+      {notices.map((notice, index) => (
+        <NoticePlate
+          key={notice.id}
+          notice={notice}
+          floating={floating}
+          last={index === notices.length - 1}
+          onPauseChange={onPauseChange}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** One notice plate. The dot and the sentence are vertically centred in the plate — the
+ * plate has a 60px floor and a one-line toast used to sit top-aligned inside it, so
+ * "Scheduled to send at …" read as glued to the top edge. A toast that wraps to several
+ * lines is the exception and keeps the old shape: the dot beside the first line, the text
+ * scrolling in its own box. Which shape applies is decided by measuring the text box
+ * (`is-multiline`), never by counting characters, so a wide window's long sentence and a
+ * narrow window's short one get the same rule. Alignment lives in
+ * `app/native-theme.css` (`.notice-shelf-item`, `.notice-shelf-item.is-multiline`). */
+function NoticePlate({ notice, floating, last, onPauseChange }: {
+  notice: NoticeItem;
+  floating: boolean;
+  last: boolean;
+  onPauseChange?: (id: string | null) => void;
+}) {
+  const color = notice.type === "error"
+    ? "var(--danger)"
+    : notice.type === "warning"
+      ? "var(--warning)"
+      : notice.type === "success"
+        ? "var(--success)"
+        : "var(--accent)";
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  const [multiline, setMultiline] = useState(false);
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    const measure = () => {
+      const style = window.getComputedStyle(el);
+      const declaredLine = parseFloat(style.lineHeight);
+      const lineBox = Number.isFinite(declaredLine) && declaredLine > 0
+        ? declaredLine
+        : (parseFloat(style.fontSize) || 14) * 1.5;
+      const oneLineHeight = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + lineBox;
+      // A second line is ~1.4x the single-line box, so the threshold sits between them.
+      setMultiline(el.scrollHeight > oneLineHeight * 1.25);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [notice.message]);
+  return (
+    <div
+      className={`notice-shelf-item is-${notice.type}${floating ? " is-floating" : ""}${multiline ? " is-multiline" : ""}`}
+      onMouseEnter={() => onPauseChange?.(notice.id)}
+      onMouseLeave={(event) => {
+        if (!event.currentTarget.contains(document.activeElement)) onPauseChange?.(null);
+      }}
+      onFocus={() => onPauseChange?.(notice.id)}
+      onBlur={(event) => {
+        if (!event.currentTarget.matches(":hover")) onPauseChange?.(null);
+      }}
+      style={{
+        display: "flex",
+        // Vertical alignment is CSS: centred by default, top-aligned with `.is-multiline`
+        gap: 10,
+        minHeight: 60,
+        height: "auto",
+        // 整体高度上限：超出后由文本区内部滚动承担（见下方 span 的 overflowY），
+        // 容器自身保持 hidden，小圆点固定在顶部不随文本滚动
+        maxHeight: NOTICE_MAX_HEIGHT_PX,
+        // The floating wrapper is pointerEvents:"none" (click-through by design),
+        // so the toast itself must opt back into interactivity or hover events never reach it
+        pointerEvents: "auto",
+        marginBottom: last ? 0 : 6,
+        overflow: "hidden",
+        borderRadius: "var(--radius-lg)",
+        border: "var(--hairline) solid color-mix(in srgb, var(--border) 70%, transparent)",
+        background: "var(--bg)",
+        color: "var(--text-muted)",
+        width: "fit-content",
+        maxWidth: "min(100%, 620px)",
+        // The plate's shadow belongs to CSS: `--shadow-notice` in
+        // app/native-theme.css is the one elevation every notification banner
+        // wears (the app's shelf, this shelf docked and floating, the update
+        // reminder). This used to pick a shadow per placement — the composer's
+        // for a docked toast, a light-only `rgba(15,23,42,…)` for a floating one
+        // — so four banners wore four elevations and a floating toast painted a
+        // blue-slate shadow on a dark page.
+        fontSize: 14,
+        lineHeight: 1.5,
+        transformOrigin: "top right",
+        // Use backwards fill for the entrance animation so height styles return to
+        // inline styles once it finishes; otherwise the keyframe's fixed 60px would
+        // stick around in fill mode and permanently clamp the expanded toast
+        animation: notice.exiting
+          ? "notice-shelf-out 0.18s ease-in forwards"
+          : "notice-shelf-in 0.18s ease-out backwards",
+        padding: "0 12px",
+      }}
+    >
+      <span
+        className="notice-shelf-indicator"
+        style={{
+          width: 7,
+          height: 7,
+          borderRadius: "50%",
+          background: color,
+          flexShrink: 0,
+        }}
+      />
+      <span
+        ref={textRef}
+        tabIndex={0}
+        style={{ padding: "14px 0", minWidth: 0, maxWidth: "100%", maxHeight: NOTICE_TEXT_MAX_HEIGHT_PX, overflowY: "auto", scrollbarWidth: "thin", whiteSpace: "pre-line", wordBreak: "break-word" }}
+      >
+        {notice.message}
+      </span>
     </div>
   );
 }
