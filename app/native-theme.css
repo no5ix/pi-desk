@@ -31,6 +31,11 @@
      `--accent-contrast` (white on paper) cannot be the ink of the Send's glyph. */
   --supervisor-on-ink: #cdc12d;
   --supervisor-on-glyph-ink: #24230f;
+  /* Send Later's dashed stroke. The composer card's edge while the moment is armed and the
+   * waiting prompt's bubble in the conversation are the same promise, so they name one border
+   * shorthand and cannot drift. It is a token because the composer's own edge width lives
+   * inside `.chat-composer` and is not readable from a row of the transcript. */
+  --send-later-edge: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
 }
 @media (min-resolution: 2dppx) {
   :root { --hairline: 0.5px; }
@@ -13612,7 +13617,66 @@ html.native-desktop :is(
  * (1px, `!important` for the surface rules above), so this only changes its stroke; the
  * card never changes size, and the accent keeps the moment readable in both themes. */
 .chat-composer[data-send-later="true"] {
-  border: var(--composer-border-width) dashed color-mix(in srgb, var(--accent) 55%, var(--border)) !important;
+  border: var(--send-later-edge) !important;
+}
+
+/* The waiting prompt inside the conversation it belongs to: the composer's own pill and ×,
+ * above the prompt's words in a bubble wearing the same dashed edge the armed card wore. The
+ * row is read off the scheduled task, so it ends the moment the task does — cancelled here,
+ * cancelled on the Scheduled page, or delivered into this conversation as a normal prompt.
+ * The bubble keeps the prompt row's measure (`min(78%, 660px)`, MessageView) and the reader's
+ * side, and the pill is a readout, not a control: this row opens no composer menu. */
+.send-later-pending {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(78%, 660px);
+  margin: 4px 0 18px auto;
+}
+.send-later-pending-row {
+  /* The row's band owns the composer's own margin; this row is not on that band. */
+  margin-bottom: 0;
+}
+.send-later-pending-pill,
+.send-later-pending-pill:hover {
+  cursor: default;
+  background: var(--surface);
+  color: var(--text-muted);
+}
+.send-later-pending-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 12px;
+  border: var(--send-later-edge);
+  border-radius: var(--radius-lg);
+  background: var(--user-bg);
+  color: var(--text);
+  font-size: var(--fs-title);
+  line-height: 1.55;
+  word-break: break-word;
+}
+.send-later-pending-text {
+  white-space: pre-wrap;
+}
+.send-later-pending-images {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.send-later-pending-image {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.send-later-pending-error {
+  font-size: var(--fs-caption);
+  color: var(--danger);
 }
 
 .composer-stop-button {

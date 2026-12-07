@@ -18,6 +18,9 @@ import { extractTurnWrittenFiles, type WrittenFile } from "@/lib/turn-written-fi
 import { TurnWrittenFiles } from "./TurnWrittenFiles";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView } from "./MessageView";
+import { SendLaterPendingCard } from "./ComposerSendLater";
+import { useScheduledTasks } from "@/hooks/useScheduledTasks";
+import { pendingSendLaterTasks } from "@/lib/send-later";
 import { MessageBranchAction } from "./message-branch-action";
 import { useReportDesktopReady } from "./desktop";
 import { MarkdownBody } from "./MarkdownBody";
@@ -348,6 +351,19 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const { t, locale } = useI18n();
   const isMobile = useIsMobile();
   const chatOnly = workspaceKind === "chat" || session?.workspaceKind === "chat";
+
+  // Send Later: the prompts this conversation is still waiting for. The card is read off the
+  // Scheduled store, because the `Once` task is where a waiting prompt really lives — so the
+  // composer's ×, the Scheduled page's Delete, and the run that finally delivers the prompt
+  // all end this row by that one route, and a reload of the conversation still shows the wait.
+  // The store rides the browser's one shared app-events stream (lib/app-events/bus.ts), so the
+  // open chat pays no connection for it.
+  const { tasks: scheduledTasks } = useScheduledTasks();
+  const pendingSendLater = useMemo(
+    () => pendingSendLaterTasks(scheduledTasks, session?.id ?? null),
+    [scheduledTasks, session?.id],
+  );
+
   const messageRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
 
@@ -2484,6 +2500,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 </>
               );
             })()}
+            {pendingSendLater.map((task) => (
+              <SendLaterPendingCard key={task.id} task={task} locale={locale} />
+            ))}
             {streamState.isStreaming && hasStreamingContent && streamState.streamingMessage && (
               <MessageView message={streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} isStreaming runningToolCallIds={runningToolCallIds} cwd={messageCwd} onOpenFile={openFile} onOpenSession={onOpenSession} expandLatestThinking />
             )}

@@ -10,6 +10,7 @@
  */
 
 import { MAX_DURATION_MINUTES, MAX_NAME_LENGTH } from "./scheduled-tasks/types";
+import type { ScheduledTaskView } from "./scheduled-tasks/types";
 import type { TaskInput } from "./scheduled-tasks/client";
 import type { Base64ImageAttachment } from "./image-attachments";
 
@@ -99,15 +100,27 @@ export interface SendLaterRequest {
   atMs: number;
   /** The conversation this prompt belongs to. Absent means the run opens its own session. */
   sessionId?: string | null;
+  /**
+   * The title of that conversation. The Scheduled page rows name a Send Later by the
+   * conversation it belongs to — the reader navigates from that row back to the chat, and
+   * the conversation's name is what they recognise there. A prompt's first line is the
+   * fallback only when the conversation has no title yet (a chat created for this send).
+   */
+  sessionTitle?: string | null;
   model?: { provider: string; modelId: string } | null;
   thinkingLevel?: TaskInput["thinkingLevel"];
 }
 
-/** The task name is what the Scheduled page shows for this send. */
-export function sendLaterTaskName(prompt: string, atMs: number, locale?: string): string {
-  const firstLine = prompt.replace(/\s+/g, " ").trim().slice(0, 48);
+/**
+ * The task name is what the Scheduled page shows for this send: the conversation the
+ * prompt belongs to, not the prompt's own first words. A scheduled `continue` names
+ * nothing; the conversation it is sent into names everything, and it is the row the reader
+ * follows back to that chat.
+ */
+export function sendLaterTaskName(prompt: string, atMs: number, locale?: string, sessionTitle?: string | null): string {
+  const label = (sessionTitle?.replace(/\s+/g, " ").trim() || prompt.replace(/\s+/g, " ").trim()).slice(0, 48);
   const stamp = formatSendLaterTime(atMs, locale).replace(/[/,]/g, "-");
-  const name = firstLine ? `Send later · ${stamp} · ${firstLine}` : `Send later · ${stamp}`;
+  const name = label ? `Send later · ${stamp} · ${label}` : `Send later · ${stamp}`;
   return name.slice(0, MAX_NAME_LENGTH);
 }
 
@@ -126,7 +139,7 @@ export function buildSendLaterTaskInput(
     ? request.images.map((image) => ({ data: image.data, mimeType: image.mimeType }))
     : null;
   return {
-    name: sendLaterTaskName(request.prompt, request.atMs, locale),
+    name: sendLaterTaskName(request.prompt, request.atMs, locale, request.sessionTitle),
     description: null,
     prompt: request.prompt,
     cwd: request.cwd,
@@ -146,4 +159,35 @@ export function buildSendLaterTaskInput(
 /** A task the composer put there, for the pill's "N pending" and the Scheduled page. */
 export function isSendLaterTask(task: { name?: string; schedule?: { kind?: string } }): boolean {
   return task.schedule?.kind === "once" && (task.name ?? "").startsWith("Send later · ");
+}
+
+/** The moment a Send Later task is set to send, or null when it has none (`manual`). */
+export function sendLaterMomentMs(task: ScheduledTaskView): number | null {
+  if (task.schedule.kind !== "once") return null;
+  const at = Date.parse(task.schedule.at);
+  return Number.isFinite(at) ? at : null;
+}
+
+/**
+ * The prompts this conversation is still waiting for, oldest moment first.
+ *
+ * A Send Later prompt lives in the Scheduled store, not in the session file: it is a real
+ * `Once` task, so the chat's waiting card is *derived* from that list and never a second
+ * copy of the prompt. Everything that ends the wait ends the card by the same route — the
+ * composer's × and the Scheduled page's Delete both remove the task, and a run that starts
+ * means the prompt has arrived in the conversation, where it reads as an ordinary prompt.
+ * A task whose run has begun is therefore not a waiting card any more, and a paused one
+ * still is: it waits for the reader to switch it back on.
+ */
+export function pendingSendLaterTasks(
+  tasks: readonly ScheduledTaskView[],
+  sessionId: string | null | undefined,
+): ScheduledTaskView[] {
+  if (!sessionId) return [];
+  return tasks
+    .filter((task) =>
+      task.targetSessionId === sessionId
+      && !task.lastRun
+      && isSendLaterTask(task))
+    .sort((a, b) => (sendLaterMomentMs(a) ?? 0) - (sendLaterMomentMs(b) ?? 0));
 }

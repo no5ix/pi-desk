@@ -8,6 +8,7 @@ import { apiErrorText, scheduledApi } from "@/lib/scheduled-tasks/client";
 import type { ScheduledRun, ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { ScheduledRunHistory } from "./ScheduledRunHistory";
 import { ScheduledTaskEditor } from "./ScheduledTaskEditor";
+import { isSendLaterTask } from "@/lib/send-later";
 import { TOOL_PRESET_KEYS, canWrite, describeSchedule, formatDateTime, taskStatus } from "./scheduled-helpers";
 
 interface Props {
@@ -208,7 +209,13 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
                     {selected.enabled ? t("scheduled.pause") : t("scheduled.resume")}
                   </button>
                 )}
-                <button type="button" className="scheduled-button" onClick={() => setMode({ kind: "edit", id: selected.id })}>{t("scheduled.edit")}</button>
+                {/* A Send Later task has no editor: its prompt, its folder, its model and its
+                    moment are the composer's, and its target conversation. Editing it here made
+                    a row that can only be written by the conversation it belongs to, and the
+                    Scheduled page's own form cannot name a conversation. */}
+                {!isSendLaterTask(selected) && (
+                  <button type="button" className="scheduled-button" onClick={() => setMode({ kind: "edit", id: selected.id })}>{t("scheduled.edit")}</button>
+                )}
                 <button type="button" className="scheduled-button scheduled-button--danger" onClick={() => setConfirmDelete(selected)}>{t("scheduled.delete")}</button>
               </div>
             </header>

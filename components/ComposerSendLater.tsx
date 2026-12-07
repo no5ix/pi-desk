@@ -16,16 +16,23 @@
 
 import { useEffect, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { refreshScheduledTasks } from "@/hooks/useScheduledTasks";
+import { scheduledApi } from "@/lib/scheduled-tasks/client";
+import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
+import { errorMessage } from "@/lib/errors";
+import { splitAttachedFiles } from "@/lib/chat-attachments";
 import {
   SEND_LATER_PRESETS,
   formatSendLaterRelative,
   formatSendLaterTime,
   fromSendLaterInputValue,
+  sendLaterMomentMs,
   sendLaterPresetTime,
   sendLaterTimeIsValid,
   toSendLaterInputValue,
   type SendLaterPresetId,
 } from "@/lib/send-later";
+import { AttachedFileList } from "./AttachedFileList";
 import { ClockIcon } from "./ClockIcon";
 
 const PRESET_KEYS: Record<SendLaterPresetId, string> = {
@@ -139,6 +146,24 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
   );
 }
 
+/** The × that ends the wait: in the composer it drops the schedule, in the chat it deletes the task. */
+function SendLaterClearButton({ onClick, label, disabled }: { onClick: () => void; label: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      className="composer-send-later-clear"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+    >
+      <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+        <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
+      </svg>
+    </button>
+  );
+}
+
 /**
  * The pill above the composer card: the moment, and the way out of it. Pressing the
  * label opens the `+` page again (the moment is a control, not a caption); pressing
@@ -169,17 +194,87 @@ export function SendLaterPill({
         <ClockIcon size={12} strokeWidth={1.9} />
         <span className="composer-send-later-pill-time">{label}</span>
       </button>
-      <button
-        type="button"
-        className="composer-send-later-clear"
-        onClick={() => onChange(null)}
-        aria-label={t("chat.sendLaterClear")}
-        title={t("chat.sendLaterClear")}
-      >
-        <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-          <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
-        </svg>
-      </button>
+      <SendLaterClearButton onClick={() => onChange(null)} label={t("chat.sendLaterClear")} />
+    </div>
+  );
+}
+
+/**
+ * The waiting prompt inside the conversation it belongs to: the same pill and the same ×,
+ * above a bubble wearing the composer card's dashed edge and carrying the prompt's own
+ * words.
+ *
+ * This is not a second prompt box with its own copy of the text: the card is read off the
+ * `Once` task the composer created (`pendingSendLaterTasks`), so every way of ending the
+ * wait ends this row. The × here deletes the task, and so does the Scheduled page's
+ * Delete; when the moment arrives the run delivers the prompt into this conversation, the
+ * task gains its run, and the card is gone — the prompt reads there as a normal one.
+ */
+export function SendLaterPendingCard({ task, locale }: { task: ScheduledTaskView; locale?: string }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const at = sendLaterMomentMs(task);
+  const label = at !== null ? formatSendLaterTime(at, locale) : "";
+  // Files a chat attached travel inside the prompt's own text; show them as the chips the
+  // delivered prompt will show, not as the markup that carries them.
+  const { text, files } = splitAttachedFiles(task.prompt);
+
+  async function cancel() {
+    setBusy(true);
+    setError(null);
+    try {
+      await scheduledApi.remove(task.id);
+      await refreshScheduledTasks();
+    } catch (caught) {
+      // The task is still there, so the card stays: a prompt that will still be sent must
+      // never be hidden from the conversation it is coming to.
+      setError(t("chat.sendLaterPendingCancelFailed", { error: errorMessage(caught) }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="send-later-pending"
+      role="group"
+      aria-label={label
+        ? t("chat.sendLaterPendingLabel", { time: label })
+        : t("chat.sendLaterPendingLabelNoTime")}
+    >
+      <div className="composer-send-later-row send-later-pending-row">
+        <span
+          className="composer-send-later-pill send-later-pending-pill"
+          title={at !== null ? `${label} · ${formatSendLaterRelative(at)}` : label}
+        >
+          <ClockIcon size={12} strokeWidth={1.9} />
+          <span className="composer-send-later-pill-time">{label}</span>
+        </span>
+        <SendLaterClearButton
+          onClick={() => void cancel()}
+          label={t("chat.sendLaterPendingCancel")}
+          disabled={busy}
+        />
+      </div>
+      <div className="send-later-pending-bubble">
+        {task.images?.length ? (
+          <div className="send-later-pending-images">
+            {task.images.map((image, index) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                key={index}
+                className="send-later-pending-image"
+                src={`data:${image.mimeType};base64,${image.data}`}
+                alt=""
+              />
+            ))}
+          </div>
+        ) : null}
+        {files.length > 0 && <AttachedFileList files={files} />}
+        {text ? <span className="send-later-pending-text">{text}</span> : null}
+      </div>
+      {error && <p className="send-later-pending-error" role="alert">{error}</p>}
     </div>
   );
 }

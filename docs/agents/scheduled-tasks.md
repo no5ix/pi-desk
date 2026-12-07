@@ -71,13 +71,28 @@ Design record: [ADR 0007](../adr/0007-scheduled-tasks.md). Full spec and impleme
   row's card and this box are the three boxes that share it.
 - **Send Later** (`lib/send-later.ts`, `components/ComposerSendLater.tsx`): the `+` hub's row opens a page of quick
   moments and a `datetime-local` field; the chosen moment rides above the composer card as a pill and the card wears
-  a dashed edge (`data-send-later`) while it is armed. Pressing Send writes the prompt into the chat as an optimistic
-  user message and creates the `Once` task pointed at this conversation (`handleSendLater` in
-  `hooks/useAgentSession.ts`) — it starts no run, so a running, completed, brand-new or not-yet-created session and
+  a dashed edge (`data-send-later`) while it is armed. Pressing Send creates the `Once` task pointed at this
+  conversation and writes **no** message into the transcript (`handleSendLater` in `hooks/useAgentSession.ts`) — the
+  prompt has not been sent, and a bubble would claim it has. The conversation shows the wait as
+  `SendLaterPendingCard`: the same pill and the same ×, above the prompt's words in a bubble wearing the card's
+  dashed edge. That card is **derived** from the task (`pendingSendLaterTasks()` filters this session's `Once`
+  Send Later tasks with no run yet) and never a copy of the prompt, so one route ends it for every way the wait
+  ends: the chat's × deletes the task, the Scheduled page's **Delete** deletes it too and the card goes with it, and
+  when the moment arrives the targeted run delivers the prompt into this conversation, the task gains its run, and
+  the prompt reads there as a normal one. (A run that is `skipped` — the app asleep past the catch-up window — also
+  ends the card, because the task has run and the Scheduled page's history is where that is read.) The card is read
+  off `hooks/useScheduledTasks.ts`, which rides the browser's one shared app-events stream, so the open chat pays no
+  connection for it and a reload of the conversation still shows the wait.
+  It starts no run, so a running, completed, brand-new or not-yet-created session and
   the editing row's card all schedule: the moment is what is scheduled, never the conversation's state. A brand-new
   session is created first (a task can only point at a conversation that exists), the composer's `cwd` becomes the
   task's folder, and the task's `toolPreset` stays `read-only` — in a targeted run the conversation's own tools are
   what run, so the write acknowledgement belongs to the conversation, not to the prompt.
+  The task is named by the **conversation** it sends into (`sendLaterTaskName(prompt, at, locale, sessionTitle)` —
+  `session.name`/`firstMessage`, the prompt's first line only for a conversation with no title), because the
+  Scheduled row is how the reader finds their way back to that chat and a scheduled `continue` names nothing. A
+  Send Later task has **no Edit** on the Scheduled page (`isSendLaterTask` gates the button): its prompt, folder,
+  model, moment and target conversation are the composer's, and the page's form cannot name a conversation.
 - AppShell shows `ScheduledView` over the chat area without unmounting the chat, and makes the
   chat `inert` meanwhile. `?view=scheduled` keeps it open across reloads. Picking a session or
   starting a new one closes it; the cold-start restore does not (`scheduledOpenRef`), and does not

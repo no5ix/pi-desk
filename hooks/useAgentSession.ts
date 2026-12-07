@@ -2691,10 +2691,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * the existing scheduler, lease, run index and the Scheduled page all describe it — the
    * feature is the `Once` task with a target, not a second timer.
    *
-   * The prompt shows in the chat now, exactly as a normal send shows it, and the run at
-   * the chosen moment delivers it into the conversation. Nothing about the conversation's
-   * state decides whether a send can be scheduled: a running, completed, existing or
-   * brand-new session all take it, and so does the composer a prompt's row opens
+   * The prompt is not sent, so it joins no transcript: the conversation shows it as a
+   * waiting card — the moment's pill, the × that cancels, and the words in a dashed bubble —
+   * derived from the task itself (components/ComposerSendLater.tsx `SendLaterPendingCard`),
+   * and the run at the chosen moment delivers it here as an ordinary prompt. Nothing about
+   * the conversation's state decides whether a send can be scheduled: a running, completed,
+   * existing or brand-new session all take it, and so does the composer a prompt's row opens
    * ("Edit from here") — that one schedules the text as a new prompt of the conversation,
    * since the branch a rewrite makes has to happen when the prompt is sent, not hours later.
    */
@@ -2722,15 +2724,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return;
     }
 
-    const imageBlocks = images?.map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mimeType, data: img.data } }));
-    const userMsg: AgentMessage = {
-      role: "user",
-      content: imageBlocks?.length
-        ? [...(message.trim() ? [{ type: "text" as const, text: message }] : []), ...imageBlocks]
-        : message,
-      timestamp: Date.now(),
-    };
-
     try {
       // A prompt can only be scheduled into a conversation that exists, so a brand new one
       // is created first — the same call a normal send makes, without the prompt.
@@ -2746,19 +2739,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         cwd: cwdForTask,
         atMs,
         sessionId: targetSessionId,
+        // The Scheduled page names this row by the conversation it sends into — the row is
+        // how the reader finds their way back to that chat, and "continue" names nothing.
+        sessionTitle: session?.name || session?.firstMessage || null,
         model: displayModel,
         // The conversation's own level. `displayThinkingLevel` is the concrete one (the
         // composer's "auto" is resolved before it reaches here), and null means the session's
         // default — what a normal send of this prompt would use.
         thinkingLevel: displayThinkingLevel,
       }));
-      // The bubble the reader expects from a send, now. No run machinery: the conversation
-      // is not running, the prompt is waiting. When the scheduled run delivers it, the
-      // stream's own user message lands as the delivered copy of the same prompt.
-      setMessages((prev) => [...prev, userMsg]);
-      queueLiveEntryId("");
-      optimisticUserMessageKeyRef.current = userMessageKey(userMsg);
-      pendingScrollToUserRef.current = true;
+      // Nothing is added to the transcript: the prompt waits as a task, and the conversation
+      // shows it as a waiting card derived from that task (components/ComposerSendLater.tsx
+      // `SendLaterPendingCard`, `pendingSendLaterTasks`). The bubble a normal send appends is
+      // the prompt itself, and this prompt has not been sent — a second copy of the words in
+      // the chat, one of them a lie about the moment, is what the reader has to reconcile.
+      // When the moment arrives the run delivers the prompt here and the card goes away.
       if (!session && isNew && targetSessionId) promoteNewSession(1, message);
       addNotice({ type: "success", message: t("chat.sendLaterScheduled", { time: formatSendLaterTime(atMs) }) });
     } catch (error) {
@@ -2766,7 +2761,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       addNotice({ type: "error", message: errorMessage(error) });
       restoreSubmission(message, images, sendDraftKey);
     }
-  }, [addNotice, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, ensureNewSession, isNew, newSessionCwd, promoteNewSession, queueLiveEntryId, restoreSubmission, session, t]);
+  }, [addNotice, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, ensureNewSession, isNew, newSessionCwd, promoteNewSession, restoreSubmission, session, t]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
