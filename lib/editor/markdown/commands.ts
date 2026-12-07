@@ -187,6 +187,21 @@ function applyResult(bridge: MarkdownEditorBridge, result: CommandResult): void 
 const primaryRange = (selections: readonly CursorState[]): TextRange =>
   selections[0]?.selection ?? range({ line: 0, column: 0 }, { line: 0, column: 0 });
 
+/**
+ * True when the reader has selected something in the primary cursor.
+ *
+ * Every list keystroke rule below reads the **caret's** column, and on a dragged
+ * range the caret is one end of the text the reader is targeting: a rule matched
+ * to that column fires on a place that is about to be deleted, and the key is
+ * spent on the caret while the selection is left standing. For those keys a
+ * selection means the editor's own command, whose whole job is the range.
+ */
+const hasPrimarySelection = (selections: readonly CursorState[]): boolean => {
+  const selected = selections[0]?.selection;
+  if (!selected) return false;
+  return selected.start.line !== selected.end.line || selected.start.column !== selected.end.column;
+};
+
 // The list commands renumber the ordered items below themselves as part of their
 // own answer (the `autoRenumber` setting is read there), so the command layer
 // must not run the pass a second time: a second pass would number the items
@@ -208,9 +223,16 @@ export const MARKDOWN_COMMANDS: MarkdownCommand[] = [
     (doc, selections, _bridge, settings) => insertItemBelow(doc, selections[0]?.active ?? caret(0, 0), settings)),
   keystroke("pi.markdown.list.insertAbove", "markdown.command.listInsertAbove", [], "editor.action.insertLineBefore",
     (doc, selections, _bridge, settings) => insertItemAbove(doc, selections[0]?.active ?? caret(0, 0), settings)),
+  // Lines selected: Backspace removes the selection and the list renumbers what is
+  // left (the reference's "Backspace key. Fix ordered marker. 5: Selection range").
+  // The marker rules are caret rules, and the caret is an end of the range: with
+  // several items selected and the caret resting right after `1. `, the marker rule
+  // matched, blanked the marker, and the reader's selection survived the keystroke.
   keystroke("pi.markdown.list.backspace", "markdown.command.listBackspace", ["backspace"],
     { id: "deleteLeft", renumberAfter: true },
-    (doc, selections, bridge, settings) => backspaceOnListLine(doc, selections[0]?.active ?? caret(0, 0), settings, bridge.tabSize())),
+    (doc, selections, bridge, settings) => hasPrimarySelection(selections)
+      ? null
+      : backspaceOnListLine(doc, selections[0]?.active ?? caret(0, 0), settings, bridge.tabSize())),
   // Tab is the reference's list key, and the key the editor most wants: it
   // accepts a completion, it expands a snippet, it indents inside a word. So the
   // list takes it only on an item's marker or over a range, and every other Tab

@@ -71,6 +71,13 @@ editor boundary is one small file with a structural interface.
   CJK enumeration marker (`1、`) is written without a space, so it keeps its own
   boundary. Deleting a selection out of a list renumbers it (the reference's
   `asNormal(...).then(() => fixMarker(...))`, here `renumberAfter` on the hand-back).
+  **A non-empty primary selection is therefore the editor's delete, before any
+  marker rule** (`hasPrimarySelection` in `commands.ts`): the marker rules read the
+  **caret's** column, and on a dragged range the caret is one end of the text being
+  deleted — with three items selected and the caret resting right after `1. `, the
+  marker rule matched, blanked the marker, and the selection survived the keystroke.
+  Pinned by `commands.test.mjs`, and by the upstream `Backspace key. Fix ordered
+  marker. 5: Selection range` scenario.
 - **A table's column is its widest cell, and the delimiter row is not a cell.** The
   dashes are what the formatter generates, so they never widen a column; the
   alignment raises the floor to `:---:`/`:---:` widths (5, 4, 4). Every row of a
