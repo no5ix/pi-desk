@@ -480,6 +480,21 @@ click and typing and the live card's header still takes a press (the band is not
 disabled), and ends with a pass that hands the pointer back to the bands and expects the wheel
 to do nothing.
 
+A row that appears above the composer card **opens** — `.composer-prepare-row` in
+`components/ChatInput.tsx` (the image previews, the armed Send Later pill) and its keyframes in
+`app/native-theme.css`. The composer floats over the transcript and the list ends with a spacer of
+the composer's live height pinned to the tail (the ResizeObserver in `components/ChatWindow.tsx`),
+so a row mounted in one frame moves the chat body up by the row in one frame: picking a picture
+snapped the conversation upward. The row is a grid track that opens `0fr → 1fr` over
+`--dur-prepare-row` (220ms, `--ease-fold`), the observer sees every frame of the composer's growth
+and the spacer follows it, and the transcript rises on the same curve. `grid-template-rows` is the
+animated property — the track interpolates natively with no `interpolate-size` opt-in and no
+measured pixel height in JS, and an engine that cannot interpolate it keeps the old instant reveal.
+The item is `min-height: 0` + `overflow: hidden` (that is what lets a 0fr track clip it), so the
+previews' × — it overhangs its thumb by 4px — keeps its room inside the strip's own padding. The
+strip is mounted *with* its previews, so the entrance is the animation; a `prefers-reduced-motion:
+reduce` pass drops it.
+
 The row under the card (`.composer-context-row`) is the composer's second line on every
 tier: the project a new session picks, the branch of it, and the model a routed request
 went to. Its left padding is `--composer-ink-inset` (`app/native-theme.css`, declared on
@@ -874,7 +889,18 @@ panel (250), exactly as it was at 200.
 The title block (`app-topbar-title`) is the session title and, under it, one
 context row (`app-topbar-subtitle-row`): `[folder] project`, `[branch] branch`,
 `[clock] 1h50m32s`. The row replaced the old one-line `<small>` subtitle, which stays
-`display: none`. The clock (`components/TopbarElapsed.tsx`, ticking in
+`display: none`.
+
+The row's type is **one step under the session name**: `--topbar-subtitle-size`, declared once in the
+sheet's token block as the scale's 11px `--fs-micro` (the type scale's floor — below it CJK strokes
+merge), by request (2026-08: "on the conversation header, the info on the second line should have a
+slightly smaller font size"). It is carried by the row's own rule, whose selector is written twice
+(`.app-topbar-subtitle-row, .app-topbar-title > .app-topbar-subtitle-row`) because
+`.app-topbar-title > span` — the name's 12px — outranks a bare class selector and would otherwise
+keep the row at the name's size. The project and branch labels and the elapsed clock repeat the token;
+the runs' counts and the side-chat group inherit it from the row. The row's icons keep their own 13px
+(`--topbar-chip-glyph`): the request was about the type, never the glyphs. Pinned by
+`components/AppShell.topbar-branch.test.mjs`. The clock (`components/TopbarElapsed.tsx`, ticking in
 `hooks/useElapsedSince.ts`) counts from the conversation's last prompt, which
 `ChatWindow` reports up (`onLastPromptChange`, from `getUserInputText` scanning
 back): a background subagent's report, a compaction summary, and the side-chat
@@ -949,30 +975,41 @@ It rides the **name's line**, centred on the title's text, and never the band's 
 bar is `align-items: center` and its centre belongs to the row of chips under the name (project,
 branch, runs, clock, context), so a dot centred there read as a control of the band, not as the
 session name's state. The 24px hit box is kept centred on the title's line by **negative vertical
-margins** (`margin: -2.5px 0`, `-13px 0` under a thumb): the box's own padding leaves the row's cross
+margins** (`margin: -5px 0`, `-13px 0` under a thumb): the box's own padding leaves the row's cross
 size, so the target never grows the name's line and the 38px band never loses its project row.
 
 Horizontally the dot is **right-aligned inside its own box** (`justify-content: flex-end`), never
-centred: the 24px target is 12px wider than the 1em dot, and centred, that invisible 6px sat between
-the dot and the session name — over the row's 4px gap, a 10px gap of nothing the reader called "the
-gap between the supervisor dot and the session title is too big". Right-aligned, the surplus moves to
-the empty space in front of the dot: the hit box keeps its 24px, no part of the target sits under the
-title's text, and the row's `gap` is the only ink-to-text spacing.
+centred: the 24px target is wider than the dot, and centred, half of that invisible surplus sat
+between the dot and the session name — over the row's 4px gap, a 10px gap of nothing the reader called
+"the gap between the supervisor dot and the session title is too big". Right-aligned, the surplus
+moves to the empty space in front of the dot: the hit box keeps its 24px, no part of the target sits
+under the title's text, and the row's `gap` is the only ink-to-text spacing. **The ink's left edge is
+the box's right edge less the dot**, so the dot's size and the row's shift are one calculation, and
+that is how the pair is set.
 
-The **leftward** shift belongs to the name's row, not to the dot's rule and not to the column:
-`.app-topbar-title-line` carries `margin-left: -9px` (the hit box's 12px surplus, less the 3px the
-reader asked back) and `.app-topbar-title` carries `-4px`, spending part of the bar's 9px left padding.
-The dot's ink therefore lands 3px inside the title column's left edge — 8px from the bar's edge, 1px
-off the project/branch row's leading glyph, that row being stepped in 4px by its own `padding-left`
-("the project/branch line reads as the session name's subordinate"): the pair reads as the row's
-leader, not as a control floated in from the bar's padding. Putting the shift on the **dot** would
-move the project row with it (it lives in the same column) and put the dot's 24px box under the
-sidebar's reopen button, whose plate is 4px from the column: `:has(> .native-icon-button)` narrows the
-row's shift to `-1px` in that one state, so the two hit boxes stay 5px apart and a tap on the reopen
-plate is never read as a supervisor flip. Tuned by request, three times — "the gap between the
-supervisor dot and the session title is too big, move the session title slightly left", then "move the
-supervisor dot and the session title slightly left", then "move the supervisor dot and the session
-title slightly right 3px".
+On a **pointer** the dot is a pixel under the title's height (`font-size: calc(var(--fs-small) - 1px)`
+— 11px, still in the title's own token) and the name's row carries the shift that puts the ink on the
+**project glyph's** column in the row under it, by request (2026-08: "the supervisor dot should be
+slightly smaller, and should slightly move right to align with the project icon below vertically",
+then "now the dot is too small, make it a little bit bigger" — the step is one pixel, not two).
+The header's left edge is read as one vertical line down its two rows, and a dot 5px left of the
+folder icon floats beside that line. `.app-topbar-title-line` carries `margin-left: -5px` — the 13px
+surplus the 11px dot leaves in the 24px box, less the 8px the glyph is stepped in from the column (the
+project row's `padding-left: 4px` plus the chip's own 4px of horizontal padding) — and
+`.app-topbar-title` carries `-4px`, spending part of the bar's 9px left padding. The ink lands on the
+glyph's left edge, and the session name rides with the dot, so the 4px gap between them is untouched.
+Putting the shift on the **dot** would move the project row with it (it lives in the same column) and
+put the dot's 24px box under the sidebar's reopen button, whose plate is 4px from the column:
+`:has(> .native-icon-button)` narrows the row's shift to `-1px` in that one state, so the two hit
+boxes stay 5px apart and a tap on the reopen plate is never read as a supervisor flip — and the
+pointer tier pays the same alignment **inside** the box (`padding-right: 4px` on the button), so the
+closed-sidebar header is aligned too with its hit box where the safety rule wants it. Under a
+**thumb** the phone's tier is untouched: the 12px ink sized by the title, the `-9px` row, the chips
+padded 7px (its glyph sits at column + 11) — a finger's tier tuned on its own, and the request is a
+desktop's. Tuned by request, five times — "the gap between the supervisor dot and the session title is
+too big, move the session title slightly left", then "move the supervisor dot and the session title
+slightly left", then "move the supervisor dot and the session title slightly right 3px", then the step
+down onto the glyph's column, then that step halved.
 
 It is a **dot**, not a labelled chip: the band is `--app-topbar-h` (38px) and the session title is
 that band's only label, so a second word here is what pushed the header's actions off the end of the

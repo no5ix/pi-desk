@@ -1,4 +1,4 @@
-import type { FileViewerState } from "@/lib/file-viewer-state";
+import { defaultFileDisplayModeForPath, type FileViewerState } from "@/lib/file-viewer-state";
 import type { IndentSetting } from "@/lib/editor/document-settings";
 import type { Tab } from "./TabBar";
 
@@ -162,9 +162,17 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       next.diffSessionId = null;
       next.diffCommitSha = null;
       next.compareWith = null;
-      next.initialDisplayMode = "source";
+      // The tab claims **no** view of its own, so the shell's default answers when the
+      // viewer opens it: the buffer on the desktop, the rendered document on the web, and
+      // the file's own view for a file with neither. A view written here is a claim the
+      // reader never made, and with the read view switched off (`SOURCE_VIEW_ENABLED`) a
+      // hard-coded `"source"` is the one answer that opens a view the app no longer shows.
+      next.initialDisplayMode = undefined;
       next.viewerState = {
-        displayMode: "source",
+        displayMode: defaultFileDisplayModeForPath(tab.filePath),
+        // Not a pick: the record only carries the shell's default, so a moved default
+        // still reaches this tab the next time it opens.
+        displayModePicked: false,
         wrapLines: tab.viewerState?.wrapLines ?? false,
         scrollTop: tab.viewerState?.scrollTop ?? 0,
         scrollLeft: tab.viewerState?.scrollLeft ?? 0,

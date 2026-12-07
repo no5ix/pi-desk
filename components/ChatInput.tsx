@@ -2897,8 +2897,21 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             {compactError}
           </div>
         )}
-        {/* Image previews: the shared strip, above the box, as the Scheduled prompt box shows them. */}
-        <AttachedImageStrip images={attachedImages} onRemove={removeImage} />
+        {/* Image previews: the shared strip, above the box, as the Scheduled prompt box shows them.
+
+            The row OPENS, it does not land (`.composer-prepare-row`, app/native-theme.css). The
+            composer floats over the transcript and the message list ends with a spacer of the
+            composer's live height, pinned to the tail (the ResizeObserver in
+            components/ChatWindow.tsx), so a strip that appears in ONE frame moves the conversation
+            up by the strip in one frame — picking a picture snapped the chat body upward. The
+            strip is mounted with the previews (not kept mounted), so its entrance is the animation
+            and the composer's height grows over the fold's curve, frame by frame, with the spacer
+            and the transcript following it. */}
+        {attachedImages.length > 0 && (
+          <div className="composer-prepare-row">
+            <AttachedImageStrip images={attachedImages} onRemove={removeImage} />
+          </div>
+        )}
 
         <AttachedFileChips
           files={attachedFiles}
@@ -3273,14 +3286,18 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             );
           })()}
           {sendLaterArmed && sendLaterAt !== null && (
-            // The pill above the card: the moment this prompt waits for, and the way out of it.
-            <SendLaterPill
-              at={sendLaterAt}
-              locale={sendLaterLocale}
-              onChange={armSendLaterAt}
-              onOpen={() => { setPlusMenuPage("send-later"); setPlusMenuOpen(true); }}
-              past={sendLaterExpired}
-            />
+            // The pill above the card: the moment this prompt waits for, and the way out of it. It
+            // opens on the previews' curve (`.composer-prepare-row`) for the same reason: arming a
+            // moment must not shove the conversation up by the pill in one frame.
+            <div className="composer-prepare-row">
+              <SendLaterPill
+                at={sendLaterAt}
+                locale={sendLaterLocale}
+                onChange={armSendLaterAt}
+                onOpen={() => { setPlusMenuPage("send-later"); setPlusMenuOpen(true); }}
+                past={sendLaterExpired}
+              />
+            </div>
           )}
           <ComposerDeviceCopies copies={deviceCopies} onUse={applyDeviceCopy} />
           <ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} />

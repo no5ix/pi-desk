@@ -773,6 +773,24 @@ and is not this row. The glyph set, the words behind each glyph
 (`DISPLAY_MODE_LABEL_KEYS`) and the diff row's tooltip (`files.diffFromSessionTitle`) are
 unchanged.
 
+**The `Source` view is switched off** (2026-12, by request): `SOURCE_VIEW_ENABLED` in
+`lib/file-viewer-state.ts` is the **one** switch, and it is a switch, not a deletion — the
+read view's renderer, its label and glyph keys, its persistence and its tests all stay, so
+flipping that constant back to `true` restores the view with no other edit. With it off,
+nothing in the app offers or lands in `Source`: `offeredFileDisplayModes` filters the menu's
+list, `defaultFileDisplayModeForPath` answers the buffer for a text file with no rendered
+form (a file the editor cannot hold, i.e. bytes, is the one case that keeps the read view,
+where the binary card is the only renderer and **no control** is drawn for it),
+`resolveInitialFileDisplayMode` re-resolves a stored record that names it, and every
+"the asked view is gone" rule — the diff that resolved to no change (the reader **staged**
+the file, the agent committed it), the preview whose bytes have not all arrived, the buffer
+a binary has no place in — asks `fallbackFileDisplayMode` for this file's own next view
+(`Preview` for a rendered document, `Edit` for a buffer). `effectiveDisplayMode` carries the
+same predicate as the demote effect (`diffDemoted`), so a tab never paints the read view for
+a frame while the effect settles. The scope is the **file viewer**: the artifact panel's
+Source/Preview strip and the chat's code-fence Source toggles are the preview/code pair of a
+rendered artifact, not this mode, and they stay.
+
 **The `Diff` row is a question the click asks, and the buffer is a diff record of its own**
 (2026-01, by request). The list's rows are the views this file **has**, and `Diff` is one of them
 only while some record says the file changed. Two answers were stale at the moment the reader

@@ -140,9 +140,16 @@ test("every locale can say what the tip says", () => {
 });
 
 test("the branch line is styled in the fork CSS, like the sidebar's branch meta", () => {
-  assert.match(css, /\.app-topbar-subtitle-row \{[\s\S]*?display: flex;/);
+  assert.match(css, /\.app-topbar-subtitle-row,\n\.app-topbar-title > \.app-topbar-subtitle-row \{[\s\S]*?display: flex;/,
+    "the row is flex, and its selector is carried twice: the second form is the one that outranks `.app-topbar-title > span`, whose 12px is the session name's");
+  assert.match(css, /\.app-topbar-title > \.app-topbar-subtitle-row \{[\s\S]*?font-size: var\(--topbar-subtitle-size\);/,
+    "the row's type is declared on the row, one step under the session name above it");
+  assert.match(css, /--topbar-subtitle-size: var\(--fs-micro\);/,
+    "that step is the scale's 11px micro tier — the sheet's floor, so the smaller line never goes sub-legible");
+  assert.match(css, /\n\.app-topbar-project,\n\.app-topbar-branch \{[\s\S]*?font-size: var\(--topbar-subtitle-size\);/,
+    "the row's two labels repeat the row's size, never a size of their own");
   assert.match(css, /\.app-topbar-branch \{[\s\S]*?font-family: var\(--font-mono\);/);
-  assert.match(css, /\.app-topbar-title > small \{[\s\S]*?font-size: var\(--fs-caption\);/);
+  assert.match(css, /\.app-topbar-title > small \{[\s\S]*?font-size: var\(--topbar-subtitle-size\);/);
   const narrow = css.match(/@media \(max-width: 900px\) \{[\s\S]*?\n\}/);
   assert.ok(narrow, "the narrow-screen block exists");
   assert.match(narrow[0], /\.app-topbar-title > small \{\s*display: none;/, "the one-line subtitle the row replaced stays hidden");

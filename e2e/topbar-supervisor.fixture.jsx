@@ -48,7 +48,15 @@ function App() {
             <span title="Fix the parser">Fix the parser</span>
           </span>
           <span className="app-topbar-subtitle-row">
-            <small className="app-topbar-project"><span>pi-desk</span></small>
+            {/* The project chip exactly as `components/TopbarProjectChip.tsx` renders it: the 13px
+                folder glyph inside the button's 4px of horizontal padding, inside a row stepped in 4px.
+                The glyph's left edge is the column the supervisor dot's ink is promised to stand on. */}
+            <small className="app-topbar-project app-topbar-project--chip">
+              <button type="button" className="app-topbar-project-hit">
+                <svg data-role="project-glyph" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h4l1.5 2H14V13H2z" fill="currentColor" /></svg>
+                <span>pi-desk</span>
+              </button>
+            </small>
             <small className="app-topbar-branch"><span>feat/supervisor-dot</span></small>
           </span>
         </div>

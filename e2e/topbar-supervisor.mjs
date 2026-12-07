@@ -70,6 +70,7 @@ const MEASURE = () => {
   const button = document.querySelector(".app-topbar-supervisor");
   const title = document.querySelector(".app-topbar-title-line > span");
   const live = document.querySelector('[data-role="live-reference"]');
+  const glyph = document.querySelector('[data-role="project-glyph"]').getBoundingClientRect();
   const dot = getComputedStyle(button, "::before");
   const buttonBox = button.getBoundingClientRect();
   const titleBox = title.getBoundingClientRect();
@@ -90,6 +91,11 @@ const MEASURE = () => {
     buttonCenterY: buttonBox.top + buttonBox.height / 2,
     barCenterY: (() => { const b = document.querySelector(".app-topbar").getBoundingClientRect(); return b.top + b.height / 2; })(),
     buttonRight: buttonBox.right,
+    /* The ink's left edge: the dot is **right-aligned** in its hit box, so the ink begins at the box's
+       right edge less the dot. The project glyph's left edge is the column that ink is promised to
+       stand on — the 13px folder glyph `components/TopbarProjectChip.tsx` leads the row with. */
+    dotInkLeft: buttonBox.right - Number.parseFloat(dot.width),
+    projectGlyphLeft: glyph.left,
     titleFontSize: Number.parseFloat(getComputedStyle(title).fontSize),
     titleCenterY: titleBox.top + titleBox.height / 2,
     titleLeft: titleBox.left,
@@ -172,8 +178,10 @@ await page.mouse.move(700, 700);
 // The three things that were asked for.
 assert.ok(on.dotWidth > 0 && Math.abs(on.dotWidth - on.dotHeight) < 0.5, `a circle (${on.dotWidth}×${on.dotHeight})`);
 assert.equal(on.dotRadius, "50%");
-assert.ok(Math.abs(on.dotWidth - on.titleFontSize) < 0.5,
-  `the dot is the session title's height: ${on.dotWidth}px against a ${on.titleFontSize}px title`);
+assert.ok(Math.abs(on.dotWidth - (on.titleFontSize - 1)) < 0.5,
+  `on a pointer the dot is a pixel under the session title: ${on.dotWidth}px against a ${on.titleFontSize}px title`);
+assert.ok(Math.abs(on.dotInkLeft - on.projectGlyphLeft) <= 1,
+  `the dot's ink stands on the project glyph's column: ${on.dotInkLeft} against ${on.projectGlyphLeft}`);
 assert.ok(sameColour(on.dotBackground, toRgb(on.supervisorOn)), "the lit dot paints the asked-for supervision yellow, `--supervisor-on-ink`");
 assert.notEqual(on.dotBackground, on.liveBackground, "and it is its own ink, not the file header's live-sync green");
 assert.ok(on.buttonRight <= on.titleLeft, `the dot sits before the title (${on.buttonRight} ≤ ${on.titleLeft})`);
@@ -259,8 +267,10 @@ const webkitPage = await safari.newPage({ viewport: { width: 1280, height: 800 }
 await webkitPage.goto(`${url}/`);
 await webkitPage.waitForSelector(".app-topbar-supervisor");
 const safariMeasure = await webkitPage.evaluate(MEASURE);
-assert.ok(Math.abs(safariMeasure.dotWidth - safariMeasure.titleFontSize) < 0.5,
-  `WebKit lays the dot at the title's height (${safariMeasure.dotWidth}px / ${safariMeasure.titleFontSize}px)`);
+assert.ok(Math.abs(safariMeasure.dotWidth - (safariMeasure.titleFontSize - 1)) < 0.5,
+  `WebKit lays the dot a pixel under the title (${safariMeasure.dotWidth}px / ${safariMeasure.titleFontSize}px)`);
+assert.ok(Math.abs(safariMeasure.dotInkLeft - safariMeasure.projectGlyphLeft) <= 1,
+  `WebKit puts the ink on the project glyph's column too (${safariMeasure.dotInkLeft} against ${safariMeasure.projectGlyphLeft})`);
 assert.ok(sameColour(safariMeasure.dotBackground, toRgb(safariMeasure.supervisorOn)), "WebKit paints it in the supervision yellow");
 assert.ok(safariMeasure.buttonRight <= safariMeasure.titleLeft, "and before the title");
 assert.ok(Math.abs(safariMeasure.buttonCenterY - safariMeasure.titleCenterY) <= 1.5,
@@ -290,4 +300,4 @@ assert.notEqual(wrongFailed.dotBackground, wrongFailed.warningInk,
 
 await browser.close();
 server.close();
-console.log(`supervisor dot: ${on.dotWidth}×${on.dotHeight}px = the session title's ${on.titleFontSize}px, in the supervision ink ${on.dotBackground} (the asked-for token ${on.supervisorOn}; the file header's live dot answers ${on.liveBackground}), ${on.buttonWidth}×${on.buttonHeight}px target on a pointer and ${thumb.buttonWidth}×${thumb.buttonHeight}px under a thumb, its box unlit under a pointer (${hovered.buttonBackground}), ink transition ${on.dotTransitionDuration}, off state ${off.dotBackground}, reading state ${pending.dotBackground}, a flip in flight ${saving.dotBackground} breathing ${saving.dotAnimation}, an unconfirmed flip ${failed.dotBackground}, WebKit agrees at ${safariMeasure.dotWidth}px`);
+console.log(`supervisor dot: ${on.dotWidth}×${on.dotHeight}px, a pixel under the session title's ${on.titleFontSize}px, its ink at ${on.dotInkLeft} on the project glyph's column at ${on.projectGlyphLeft}; in the supervision ink ${on.dotBackground} (the asked-for token ${on.supervisorOn}; the file header's live dot answers ${on.liveBackground}), ${on.buttonWidth}×${on.buttonHeight}px target on a pointer and ${thumb.buttonWidth}×${thumb.buttonHeight}px under a thumb, its box unlit under a pointer (${hovered.buttonBackground}), ink transition ${on.dotTransitionDuration}, off state ${off.dotBackground}, reading state ${pending.dotBackground}, a flip in flight ${saving.dotBackground} breathing ${saving.dotAnimation}, an unconfirmed flip ${failed.dotBackground}, WebKit agrees at ${safariMeasure.dotWidth}px`);
