@@ -33,6 +33,7 @@ import {
   toSendLaterInputValue,
   type SendLaterPresetId,
 } from "@/lib/send-later";
+import { suppressCalendarOnTimeSegment } from "@/lib/datetime-input";
 import { AttachedFileList } from "./AttachedFileList";
 import { ClockIcon } from "./ClockIcon";
 
@@ -188,6 +189,9 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
           type="datetime-local"
           value={field}
           onChange={(event) => applyField(event.target.value)}
+          // Pressing the Hour/Minute box is a keystroke, not a request for the month calendar:
+          // lib/datetime-input.ts stops the platform's picker for that press alone.
+          onClick={suppressCalendarOnTimeSegment}
           data-invalid={showPast ? "true" : undefined}
           aria-invalid={showPast ? true : undefined}
           aria-describedby={showPast ? "composer-send-later-past" : undefined}

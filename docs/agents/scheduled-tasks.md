@@ -208,6 +208,18 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   Scheduled row is how the reader finds their way back to that chat and a scheduled `continue` names nothing. A
   Send Later task has **no Edit** on the Scheduled page (`isSendLaterTask` gates the button): its prompt, folder,
   model, moment and target conversation are the composer's, and the page's form cannot name a conversation.
+- **The platform's date/time field is browser-drawn and is edited, not clicked.** Both `datetime-local`
+  fields — the editor's `scheduled.schedule.at` row and Send Later's `PICK A TIME` field — answer `onClick` with
+  `suppressCalendarOnTimeSegment` (`lib/datetime-input.ts`): Chromium opens the month calendar from a click
+  anywhere in the field, so a press on the Hour/Minute segment typed a number **and** popped a date picker the
+  reader never asked for. The helper attributes the press to the time segment — from the segment nodes inside the
+  input's open shadow tree in Chromium, from the template's `date , time` order (mirrored in RTL) where the shadow
+  tree is closed — and refuses that press's default action only: the caret and the typing survive, and the date
+  half, the field's padding and the calendar indicator still open the picker. The field's focused segment is
+  browser-painted on an accent-blue plate with white ink, a state the app never chose, so `app/native-theme.css`
+  clears `::-webkit-datetime-edit-*-field:focus` to `background: transparent; color: inherit` and gives the field
+  the app's own focus ring: the global `input:focus-visible` reset answers `outline: none !important`, so a cleared
+  plate with nothing in its place leaves a bare caret, which is not a focus indicator.
 - The sidebar carries the same wait in **two halves of one rule** (`lib/sidebar-send-later.ts`), so a
   scheduled prompt is visible in the tree and not only in the chat's dashed bubble. A conversation with **no
   row of its own** (a Send Later from the new-session page: pi writes nothing for a session it has never

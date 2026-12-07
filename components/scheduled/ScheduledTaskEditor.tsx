@@ -32,6 +32,7 @@ import {
 import { DEFAULT_MAX_DURATION_MINUTES, MAX_DURATION_MINUTES, type ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { TOOL_PRESET_KEYS, canWrite, formatDateTime, fromLocalInputValue, toLocalInputValue } from "./scheduled-helpers";
 import { isSendLaterTask, sendLaterTaskName } from "@/lib/send-later";
+import { suppressCalendarOnTimeSegment } from "@/lib/datetime-input";
 import { sendLaterRowTitle } from "@/lib/sidebar-send-later";
 
 type ScheduleKind = SchedulePreset | "manual" | "once" | "custom";
@@ -486,7 +487,8 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
           {form.kind === "once" && (
             <label className="scheduled-inline">
               <span>{t("scheduled.schedule.at")}</span>
-              <input className="scheduled-input" type="datetime-local" value={form.onceAt} onChange={(e) => set("onceAt", e.target.value)} />
+              <input className="scheduled-input" type="datetime-local" value={form.onceAt} onChange={(e) => set("onceAt", e.target.value)}
+                onClick={suppressCalendarOnTimeSegment} />
             </label>
           )}
           {form.kind === "custom" && (

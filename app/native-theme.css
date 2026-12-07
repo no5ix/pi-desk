@@ -25810,3 +25810,39 @@ button.workspace-search-file-head:hover {
 /* The chart series inks: a fixed, distinguishable set in every theme, defined beside the
    usage-chart series above for the same reason — `var(--info)` follows the machine's accent,
    and five series must not move with it. */
+
+/* Date and time fields are browser-drawn. Chromium paints the segment under the caret — the
+   Hour box the reader is typing into — on an accent-blue plate with white ink, a state the app
+   never chose and which reads as a selection inside the app's own field surface, so the plate
+   and its ink are cleared. The field then takes the app's focus ring: the global reset above
+   answers `input:focus-visible` with `outline: none !important`, so clearing the plate with
+   nothing in its place leaves only a bare caret inside a segment, which is not a focus
+   indicator. Higher specificity than that reset, and later in the sheet, so it wins. */
+:is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-year-field:focus,
+:is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-month-field:focus,
+:is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-day-field:focus,
+:is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-hour-field:focus,
+:is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-minute-field:focus,
+:is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-second-field:focus,
+:is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-millisecond-field:focus,
+:is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-meridiem-field:focus {
+  background-color: transparent;
+  color: inherit;
+}
+
+:is(input[type="datetime-local"], input[type="date"], input[type="time"]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The same plate named the way Chromium's own sheet names it — its rule sits on the generic
+ * field pseudo-element, so that name is answered too. A separate rule, never added to the list
+ * above: a browser that does not know a vendor pseudo-element drops the whole rule it appears
+ * in, so the eight names Chromium does know must not share a rule with a name it may not. */
+input[type="datetime-local"]::-webkit-datetime-edit-field:focus,
+input[type="date"]::-webkit-datetime-edit-field:focus,
+input[type="time"]::-webkit-datetime-edit-field:focus,
+input[type="month"]::-webkit-datetime-edit-field:focus {
+  background-color: transparent;
+  color: inherit;
+}
