@@ -45,6 +45,29 @@ test("the More trigger centres its dots in the box the touch rules give it", () 
   assert.match(css, /@media \(pointer: coarse\) \{[\s\S]*?\.app-topbar \.native-toolbar-button \{ min-width: 44px; min-height: 44px; \}/);
   assert.match(css, /@media \(max-width: 1120px\) \{[\s\S]*?\.app-topbar-actions \.native-toolbar-button \{\s*padding: 0 7px !important;/);
 });
+// `justify-content: center` centres the glyph in the button's *content box*, so an
+// unequal pair of side pads moves the dots off the plate's centre: the 7px/3px pad
+// under `pointer: fine` left them 2px right of centre on a desktop (the box is
+// content-sized there), the defect the centring rule exists to prevent. The bar's
+// trailing room is bought from the actions group's margin, never from a pad.
+test("the More trigger's side pads are equal on every tier, so the dots sit centred",
+  () => {
+    const stripped = css.replace(/\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\//g, "");
+    const blocks = [...stripped.matchAll(/([^{}]*\.app-topbar-more-trigger[^{}]*)\{([^{}]*)\}/g)];
+    assert.ok(blocks.length >= 2, "the trigger's pads are set in the base and compact tiers");
+    for (const [, selector, body] of blocks) {
+      const side = (key) => body.match(new RegExp(`${key}:\\s*([^;]+);`))?.[1]?.trim();
+      const left = side("padding-left");
+      const right = side("padding-right");
+      if (!left && !right) continue; // a rule that says nothing about the pads centres, not offsets
+      assert.ok(left && right, `a rule that moves the trigger's box names both pads: ${selector.trim()}`);
+      assert.equal(left, right, `pads must be equal so the centred glyph stays centred: ${selector.trim()}`);
+      assert.ok(!/\npadding:\s*[^;]+;/.test(body), `no padding shorthand on the trigger: ${selector.trim()}`);
+    }
+    // The room the trimmed pad used to buy the title, taken from the group's margin.
+    assert.match(css, /@media \(pointer: fine\) \{\s*\.app-topbar-actions \{\s*margin-right: 4px;/);
+    assert.match(css, /@media \(pointer: fine\) \{\s*\.app-topbar\[data-compact="true"\] \.app-topbar-actions \{\s*margin-right: 0px;/);
+  });
 test("the dots stay an SVG, not text that rides the baseline", () => {
   // "···" as text sits on the text baseline, so it reads high in a 44px box on
   // iOS; the glyph is three circles that flex-centre with the box.

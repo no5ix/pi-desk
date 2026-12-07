@@ -576,18 +576,20 @@ its glyph: the coarse-pointer 44px minimum for topbar buttons and the 1120px
 padding trim. `.app-topbar-more-trigger` in `app/native-theme.css` sets
 `justify-content: center`, and the trigger's inline style must not set
 `justify-content` — the default flex-start left the three dots ~8px left of the
-box's centre on a phone and on a coarse-pointer desktop. The trigger's pads are
-**equal on a thumb's tier** (`@media (pointer: coarse)` — 7px/7px, set after the
-1120px and compact tiers, whose `padding: 0 7px !important` shorthand wins on
-equal specificity) and **asymmetric (7px/3px) under `pointer: fine`**: a coarse
-pointer pins the box to the 44px hit area, so the box is wider than its content
-and a 7/3 pad shoves the centred dots 2px right of the plate's centre, and a box
-bound by `min-width` gains no room from a padding trim at all — the phone takes
-its room from the actions group's trailing margin (8px → 3px on the phone's two
-tiers), while a fine pointer's content-sized box moves the plate itself and frees
-the space the session name and the project row ellipsize into. Keep the leading pad, and never buy the
-room by shrinking the
-44px thumb box. Keep the glyph an SVG
+box's centre on a phone and on a coarse-pointer desktop. Its two side pads are
+**equal (7px/7px) on every tier and every pointer**, written after the 1120px and
+compact tiers (whose `padding: 0 7px !important` shorthand wins on equal
+specificity) and named with the bar's own `data-compact` attribute. Centring is
+`justify-content: center` inside the *content box*, so any asymmetry moves the
+glyph off the plate's centre: the **7px/3px** pad this replaces — a trim of the
+trailing pad that handed ~4px of the bar's trailing air to the session name and
+the project row, on a fine pointer where the box is content-sized — put the dots
+2px right of centre, the exact defect the centring rule exists to prevent. That
+room is asked of the **actions group's trailing margin** instead (`8px → 4px` under
+`pointer: fine`, and `3px → 0` on the two narrow tiers, where a box pinned to the
+44px thumb hit area gains nothing from a padding trim), which moves the whole group
+and never the glyph inside its plate. Never buy the room by shrinking the
+44px thumb box, and never by an unequal pad. Keep the glyph an SVG
 of three circles: text dots ride the text baseline and read high in a 44px box
 on iOS. Pinned by `components/AppShell.more-menu.test.mjs`.
 

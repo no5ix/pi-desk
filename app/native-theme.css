@@ -8670,25 +8670,19 @@ html.dark {
   padding: 0 7px !important;
 }
 
-/* The More trigger gives its trailing pad back to the conversation title.
- * The box was symmetric (9px, trimmed to 7px in the narrow tiers), so the dots
- * carried a full pad of air on their right — toward the panel toggle, the window
- * controls or the screen — while the session name and its second line, the
- * `[folder] project  [branch] branch  [clock]` row, ellipsized in the column
- * that this group bounds. Trimming the trailing pad shrinks the group, and the
- * bar's free space (the title's ceiling, since the actions push with
- * `margin-left: auto`) grows by the same amount: the name and the project row
- * get the room, every control keeps its click and its tip. The leading pad
- * stays, so the glyph is never flush against the control before it.
+/* The More trigger's dots are dead centre in their plate on **every** device, so
+ * the two side pads are always equal. The trigger is an icon-only flex row with
+ * `justify-content: center` (above), which centres the glyph in its *content box*:
+ * any asymmetry between the pads moves the dots off the plate's centre — the 7/3
+ * pad this rule replaces put them 2px right of centre on a fine pointer, where the
+ * box is content-sized, the exact defect the centring rule exists to prevent.
  *
- * **A thumb's tier keeps the two pads equal, so the dots stay dead centre.**
- * There the `pointer: coarse` rule pins the box to a 44px hit area, so the box
- * is wider than its content and `justify-content: center` centres the glyph in
- * the *content box*: an asymmetric 7/3 pad moved the centred dots 2px right of
- * the plate's centre — the exact defect the centring rule exists to prevent.
- * A box pinned to `min-width` gains nothing from a padding trim anyway, so the
- * phone takes its room from the group's trailing margin below. On a fine
- * pointer the box is content-sized, so the trim moves the plate itself.
+ * The trailing pad used to be trimmed to 3px to hand ~4px of the bar's trailing
+ * air — toward the panel toggle, the window controls or the screen — to the
+ * session name and its `[folder] project  [branch] branch  [clock]` row, the part
+ * that ellipsizes in the column this group bounds. That room is now asked of the
+ * actions group's own **trailing margin** below, which moves the whole group and
+ * never the glyph inside its plate.
  * Written after the 1120px and compact tiers, whose `padding: 0 7px !important`
  * shorthand would otherwise win on equal specificity, and named with the bar's
  * own attribute so it outranks the compact tier. */
@@ -8698,10 +8692,11 @@ html.dark {
   padding-right: 7px !important;
 }
 
+/* The room the trimmed pad used to buy the title, taken from the group's trailing
+ * margin instead: 8px → 4px keeps the plate's right edge exactly where it was. */
 @media (pointer: fine) {
-  .app-topbar-actions .app-topbar-more-trigger,
-  .app-topbar[data-compact="true"] .app-topbar-actions .app-topbar-more-trigger {
-    padding-right: 3px !important;
+  .app-topbar-actions {
+    margin-right: 4px;
   }
 }
 
@@ -8716,6 +8711,17 @@ html.dark {
 
 .app-topbar[data-compact="true"] .app-topbar-actions {
   margin-right: 3px;
+}
+
+/* The two narrow tiers on a pointer: the trigger's pad is back to its full 7px, so
+ * the group's margin drops to 0 and the title keeps the room the trim used to buy —
+ * the group's footprint stays what it was, and the dots stay centred. A window this
+ * narrow always marks the bar compact (both measured against 640px), so this covers
+ * the `max-width: 640px` tier too. */
+@media (pointer: fine) {
+  .app-topbar[data-compact="true"] .app-topbar-actions {
+    margin-right: 0px;
+  }
 }
 
 /* react-markdown output styles */
