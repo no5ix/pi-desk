@@ -576,7 +576,14 @@ its glyph: the coarse-pointer 44px minimum for topbar buttons and the 1120px
 padding trim. `.app-topbar-more-trigger` in `app/native-theme.css` sets
 `justify-content: center`, and the trigger's inline style must not set
 `justify-content` — the default flex-start left the three dots ~8px left of the
-box's centre on a phone and on a coarse-pointer desktop. Keep the glyph an SVG
+box's centre on a phone and on a coarse-pointer desktop. The trigger's
+**trailing** pad is trimmed to 3px (`.app-topbar-actions .app-topbar-more-trigger`,
+after the 1120px and compact tiers, whose `padding: 0 7px !important` shorthand
+wins on equal specificity) and the actions group's trailing margin drops to 3px
+on the phone's two tiers: the dots sit right against the bar's edge and the space
+they freed is the session name's and the project row's ceiling, which is the part
+that ellipsizes. Keep the leading pad, and never buy the room by shrinking the
+44px thumb box. Keep the glyph an SVG
 of three circles: text dots ride the text baseline and read high in a 44px box
 on iOS. Pinned by `components/AppShell.more-menu.test.mjs`.
 

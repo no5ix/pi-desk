@@ -8661,6 +8661,39 @@ html.dark {
   padding: 0 7px !important;
 }
 
+/* The More trigger gives its trailing pad back to the conversation title.
+ * The box was symmetric (9px, trimmed to 7px in the narrow tiers), so the dots
+ * carried a full pad of air on their right — toward the panel toggle, the window
+ * controls or the screen — while the session name and its second line, the
+ * `[folder] project  [branch] branch  [clock]` row, ellipsized in the column
+ * that this group bounds. Trimming only the trailing pad moves the dots right
+ * and shrinks the group, and the bar's free space (the title's ceiling, since
+ * the actions push with `margin-left: auto`) grows by the same amount: the name
+ * and the project row get the room, every control keeps its click and its tip.
+ * The leading pad stays, so the glyph is never flush against the control before
+ * it, and the coarse-pointer 44px thumb box is untouched — on a phone the pad
+ * only re-centres the dots inside that box. Written after the 1120px and
+ * compact tiers, whose `padding: 0 7px !important` shorthand would otherwise
+ * win on equal specificity, and named with the bar's own attribute so it
+ * outranks the compact tier. */
+.app-topbar-actions .app-topbar-more-trigger,
+.app-topbar[data-compact="true"] .app-topbar-actions .app-topbar-more-trigger {
+  padding-right: 3px !important;
+}
+
+/* The same room on the phone's two tiers: the actions group is the bar's last
+ * chrome there, so its 8px trailing air belongs to the project row, which is
+ * the part that gets cut. The window controls keep their own 12px clearance. */
+@media (max-width: 640px) {
+  .app-topbar-actions {
+    margin-right: 3px;
+  }
+}
+
+.app-topbar[data-compact="true"] .app-topbar-actions {
+  margin-right: 3px;
+}
+
 /* react-markdown output styles */
 .markdown-body {
   font-size: calc(14px + var(--chat-font-size-offset, 0px));
