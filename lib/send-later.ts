@@ -160,6 +160,10 @@ export interface SendLaterRequest {
   sessionTitle?: string | null;
   model?: { provider: string; modelId: string } | null;
   thinkingLevel?: TaskInput["thinkingLevel"];
+  /** Explicitly inherited or selected permissions for a Send Later task. */
+  toolPreset?: TaskInput["toolPreset"];
+  /** Required when the selected preset can write files or run commands. */
+  acknowledgeUnattendedWrites?: boolean;
 }
 
 /**
@@ -236,15 +240,13 @@ export function buildSendLaterTaskInput(
     schedule: { kind: "once", at },
     model: request.model ?? null,
     thinkingLevel: request.thinkingLevel ?? null,
-    toolPreset: "full",
+    // Do not silently widen permissions merely because the prompt is scheduled.
+    toolPreset: request.toolPreset ?? "read-only",
     // A Send Later run is a prompt of the reader's own conversation, not an
     // unattended job: the scheduler's 30-minute default would cut a long turn.
     maxDurationMin: MAX_DURATION_MINUTES,
     enabled: true,
-    // Required by `requireWriteAcknowledgement` for a preset that can change files. No dialog
-    // exists at this moment — the reader is in the composer, having chosen the words, the
-    // folder and the moment — so the app gives the guard the answer the gesture already is.
-    acknowledgeUnattendedWrites: true,
+    ...(request.acknowledgeUnattendedWrites === true ? { acknowledgeUnattendedWrites: true } : {}),
     ...(request.sessionId ? { targetSessionId: request.sessionId } : {}),
     // A branch belongs to a conversation, so it rides only with the conversation it names.
     ...(request.sessionId && request.leafId ? { targetLeafId: request.leafId } : {}),

@@ -52,6 +52,18 @@ export interface AnnounceEnv {
 
 /** The ntfy priority of a finished task: it is the message the user is waiting for. */
 const NTFY_PRIORITY = 4;
+const DELIVERY_RETRY_DELAYS_MS = [250, 1_000] as const;
+
+async function retryDelivery<T>(channel: string, send: () => Promise<T>, log: (line: string) => void): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try { return await send(); }
+    catch (error) {
+      if (attempt >= DELIVERY_RETRY_DELAYS_MS.length) throw error;
+      log(`[pi-web] scheduled ${channel} delivery failed (attempt ${attempt + 1}); retrying: ${error instanceof Error ? error.message : String(error)}`);
+      await new Promise((resolve) => setTimeout(resolve, DELIVERY_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
 
 /**
  * A server-side `t()` for one locale: the app's own message plugins, English as the fallback,
@@ -143,14 +155,14 @@ export async function deliverScheduledNotice(
 
   try {
     const push = env.push ?? notifyScheduledRun;
-    outcome.push = await push(pushPayloadFor(event));
+    outcome.push = await retryDelivery("push", () => push(pushPayloadFor(event)), log);
   } catch (error) {
     log(`[pi-web] the scheduled push failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   try {
     const ntfy = env.ntfy ?? ((message) => publishNtfyMessage(message));
-    outcome.ntfy = await ntfy({ title: notification.title, body: notification.body, priority: NTFY_PRIORITY });
+    outcome.ntfy = await retryDelivery("ntfy", () => ntfy({ title: notification.title, body: notification.body, priority: NTFY_PRIORITY }), log);
   } catch (error) {
     log(`[pi-web] the scheduled ntfy message failed: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -158,7 +170,7 @@ export async function deliverScheduledNotice(
   try {
     if (settings.enabled) {
       const raise = env.local ?? ((options) => raiseMacNotification(options));
-      outcome.local = await raise({ title: notification.title, body: notification.body, silent });
+      outcome.local = await retryDelivery("macOS notification", () => raise({ title: notification.title, body: notification.body, silent }), log);
     }
   } catch (error) {
     log(`[pi-web] the scheduled macOS notification failed: ${error instanceof Error ? error.message : String(error)}`);
