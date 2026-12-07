@@ -4870,7 +4870,15 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   max-width: none;
   flex-direction: column;
   justify-content: center;
-  /* margin-left: 4px; */
+  /* The column's content (the supervisor dot, then the session name) is pulled 4px into the bar's
+     own 9px left padding — by request (2026-12: "the gap between the supervisor dot and the session
+     title is too big, move the session title slightly left"). Nothing lives in that padding: the bar
+     is `padding: 0 9px` with a 4px `gap`, and the only control that can precede this column is the
+     sidebar's reopen button, which keeps its 4px gap to the column's box. A positive margin here is
+     what widened the header's first inset; the value stays small so the dot never reaches the
+     window's edge on a desktop with the traffic-light inset, and the phone's compact tier keeps the
+     same 4px. */
+  margin-left: -4px;
   /* padding: 0 7px; */
   /* The block's own line-height, one step under the page's inherited 1.5 (2026-12, by request:
      "the session title is too close to the header's top border"). Two lines live in a 38px band —
@@ -5224,7 +5232,13 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * upper one. So the pair of negative margins is half of (line box − box height) at each tier:
  * −5px against the 24px box, −13px against the thumb's 40px box. A tier that changes the box's
  * height changes its margin with it, and the line never grows.
- * Horizontally the row's own 4px gap spaces the dot from the name.
+ * Horizontally the dot is **right-aligned in its own box**, not centred: the 24px target is 12px
+ * wider than the 1em dot, and centred that surplus sat in the one place it must not — between the
+ * dot and the session name (6px of invisible box plus the row's 4px gap = a 10px gap of nothing).
+ * Right-aligned, the surplus moves to the empty space in front of the dot, the hit box keeps its
+ * 24px, the title's text is never under the target, and the name-to-dot gap is exactly the row's
+ * 4px gap. The title column's own `margin-left` gives the pair the leftward nudge that was asked
+ * for; the row's `gap` stays the only ink-to-text spacing.
  *
  * The box **never lights**. The row's chips wear a plate because they are chips; this is a state
  * mark standing inside the session name's text, and a wash painted around a 12px dot reads as a
@@ -5236,7 +5250,9 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: center;
+  /* The dot hugs the box's right edge (the edge facing the session name), so the hit box's surplus
+     width sits in front of the dot, never between the dot and its text. See the block above. */
+  justify-content: flex-end;
   width: 24px;
   height: 24px;
   /* −5px top and bottom keeps this 24px box inside the name's 14.4px line box (24 − 10 = 14), so

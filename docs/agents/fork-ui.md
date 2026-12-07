@@ -920,6 +920,15 @@ session name's state. The 24px hit box is kept centred on the title's line by **
 margins** (`margin: -2.5px 0`, `-13px 0` under a thumb): the box's own padding leaves the row's cross
 size, so the target never grows the name's line and the 38px band never loses its project row.
 
+Horizontally the dot is **right-aligned inside its own box** (`justify-content: flex-end`), never
+centred: the 24px target is 12px wider than the 1em dot, and centred, that invisible 6px sat between
+the dot and the session name — over the row's 4px gap, a 10px gap of nothing the reader called "the
+gap between the supervisor dot and the session title is too big". Right-aligned, the surplus moves to
+the empty space in front of the dot: the hit box keeps its 24px, no part of the target sits under the
+title's text, and the row's `gap` is the only ink-to-text spacing. The title column's own
+`margin-left: -4px` (`app-topbar-title`) spends 4px of the bar's 9px left padding for the leftward
+nudge that was asked for; nothing lives in that padding and the reopen button keeps its 4px gap.
+
 It is a **dot**, not a labelled chip: the band is `--app-topbar-h` (38px) and the session title is
 that band's only label, so a second word here is what pushed the header's actions off the end of the
 row before. Its lit ink is the app's **asked-for supervision yellow** — `--supervisor-on-ink`,
