@@ -977,7 +977,6 @@ export const zhCNLocale: LocalePlugin = {
     "chat.sendLaterTonight": "今晚",
     "chat.sendLaterTomorrow": "明早",
     "chat.sendLaterCustom": "选择时间",
-    "chat.sendLaterConfirm": "按所选时间发送",
     "chat.sendLaterClear": "立即发送（取消计划）",
     "chat.sendLaterChange": "更改时间",
     "chat.sendLaterPast": "请选择将来的时间",

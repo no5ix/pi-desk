@@ -13600,9 +13600,8 @@ html.native-desktop :is(
   font-family: var(--font-mono);
   font-size: var(--fs-caption);
 }
-.composer-send-later-notice {
-  padding: 0 10px 6px;
-  font-size: var(--fs-caption);
+.composer-send-later-input[data-invalid="true"] {
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
   color: var(--warning);
 }
 .composer-send-later-actions {

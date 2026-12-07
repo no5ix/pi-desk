@@ -55,8 +55,11 @@ export function sendLaterValueLabel(at: number | null, locale?: string): string 
 }
 
 /**
- * The `+` › Send Later page. Quick moments are rows; the field is the reader's own
- * moment, and it is checked by the same rule the send will apply.
+ * The `+` › Send Later page: the quick moments as rows, plus a `datetime-local` field
+ * for a moment of the reader's own. A row arms the moment and closes the page; the field
+ * arms it as it is typed. Nothing repeats the chosen time back in words — the pill above
+ * the composer card is where the armed moment is read — and a moment in the past marks
+ * its own field: the send is what refuses it.
  */
 export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterControls & { onClose: () => void }) {
   const { t } = useI18n();
@@ -89,7 +92,6 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
 
   return (
     <>
-      <div className="composer-menu-heading">{t("chat.sendLaterAt")}</div>
       {SEND_LATER_PRESETS.map((preset) => (
         <button
           key={preset}
@@ -116,23 +118,12 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
           type="datetime-local"
           value={field}
           onChange={(event) => applyField(event.target.value)}
+          data-invalid={valid ? undefined : "true"}
+          aria-invalid={valid ? undefined : true}
         />
       </div>
-      {!valid && <div className="composer-send-later-notice" role="note">{t("chat.sendLaterPast")}</div>}
-      <div className="composer-send-later-actions">
-        <button
-          type="button"
-          role="menuitem"
-          className="composer-plus-row"
-          data-active="true"
-          disabled={!valid}
-          onClick={() => { onClose(); }}
-        >
-          <span className="composer-plus-row-icon" aria-hidden="true"><ClockIcon size={14} /></span>
-          <span className="composer-plus-row-label">{t("chat.sendLaterConfirm")}</span>
-          <span className="composer-plus-row-value">{formatSendLaterTime(draft, locale)}</span>
-        </button>
-        {at !== null && (
+      {at !== null && (
+        <div className="composer-send-later-actions">
           <button
             type="button"
             role="menuitem"
@@ -142,8 +133,8 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
           >
             <span className="composer-plus-row-label">{t("chat.sendLaterClear")}</span>
           </button>
-        )}
-      </div>
+        </div>
+      )}
     </>
   );
 }

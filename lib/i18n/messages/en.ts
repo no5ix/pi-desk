@@ -977,7 +977,6 @@ export const enLocale: LocalePlugin = {
     "chat.sendLaterTonight": "Tonight",
     "chat.sendLaterTomorrow": "Tomorrow morning",
     "chat.sendLaterCustom": "Pick a time",
-    "chat.sendLaterConfirm": "Send at the chosen time",
     "chat.sendLaterClear": "Send now (no schedule)",
     "chat.sendLaterChange": "Change the time",
     "chat.sendLaterPast": "Pick a moment in the future",
