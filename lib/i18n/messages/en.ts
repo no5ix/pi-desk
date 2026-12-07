@@ -995,6 +995,7 @@ export const enLocale: LocalePlugin = {
      * a prompt both in the box and still scheduled would be sent twice. */
     "chat.sendLaterPendingSendNow": "Send it now",
     "chat.sendLaterPendingSendNowFailed": "Could not send it now: {error}",
+    "chat.sendLaterPendingSendNowNoSession": "the conversation it was scheduled for could not be opened, so the prompt is still waiting",
     "chat.sendLaterPendingEdit": "Edit this scheduled prompt",
     "chat.sendLaterPendingEditFailed": "No composer to write it into, so the schedule is kept",
     "chat.sendLaterPendingEditCancelFailed": "The prompt is back in the composer, but its schedule was not cancelled: {error}",

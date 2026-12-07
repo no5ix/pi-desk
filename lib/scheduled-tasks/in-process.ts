@@ -59,12 +59,22 @@ async function startRunSession(
  */
 async function startTargetRunSession(task: ScheduledTask): Promise<{ session: RunnerSession; sessionId: string; targetConfirmed: boolean }> {
   if (!task.targetSessionId) throw new Error("A targeted run needs a target session id");
-  const [{ startRpcSession }, { resolveSessionPath }, { allowFileRoot }] = await Promise.all([
+  const [rpcManager, sessionReader, { allowFileRoot }] = await Promise.all([
     import("../rpc-manager"),
     import("../session-reader"),
     import("../file-access"),
   ]);
-  const sessionFile = await resolveSessionPath(task.targetSessionId);
+  const { startRpcSession, persistRpcSessionFile } = rpcManager;
+  const { resolveSessionPath } = sessionReader;
+  // The file first, the registry second. Pi delays a session's first JSONL flush until a message
+  // exists, so a conversation the reader opened and armed with Send Later (a fresh chat, zero
+  // messages) has **no file at all** while its wrapper is alive in this process. Reading that as
+  // "deleted" is what made the run answer `no longer exists` and the row sit still: the prompt
+  // cannot be delivered to a conversation the run cannot open, and the writer of that file is the
+  // wrapper that holds the conversation. A conversation with no wrapper and no file is the
+  // deleted case the sentence below is for, and it stays a plain failed run.
+  const sessionFile = (await resolveSessionPath(task.targetSessionId))
+    ?? persistRpcSessionFile(task.targetSessionId);
   if (!sessionFile) {
     throw new Error(`The conversation this prompt was scheduled for no longer exists (${task.targetSessionId})`);
   }

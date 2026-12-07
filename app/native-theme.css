@@ -14236,8 +14236,8 @@ html.native-desktop :is(
   background: var(--bg-hover);
   color: var(--text);
 }
-/* One action at a time: while a press is in flight the row's other actions are inert, so a send-now
- * never races the deletion of the task it just ran. */
+/* The pressed action is inert while its own request is in flight. The row's other actions stay
+ * independent and keep their ink: three separate ways to end the wait, each answering for itself. */
 .composer-send-later-action:disabled {
   opacity: 0.5;
   cursor: default;

@@ -1,4 +1,5 @@
 import { branchTargetedSession } from "./runner";
+import { existsSync } from "node:fs";
 import type { RunnerDeps, RunnerSession } from "./runner";
 
 /**
@@ -32,6 +33,14 @@ export const liveRunnerDeps: RunnerDeps = {
    * the web app opens one (id plus its file), and its own tools, name and history are left
    * as they are — the run adds a prompt, nothing else. A conversation that has been deleted
    * is an ordinary failed run, said in the run's own record.
+   *
+   * The file is looked for three ways, in this order: the web process's own path cache, a retry
+   * past that cache (the runtime writes a new conversation's first file, and this process's
+   * listing is the one that has not seen it), then the runtime's **live** wrapper — pi delays a
+   * session's first flush until a message exists, so a chat armed with Send Later from a fresh
+   * composer has no file while it is open. The third read is the one that keeps that prompt
+   * deliverable while the fallback clock owns the schedule; only a conversation with neither a
+   * file nor a live wrapper is gone.
    */
   async startTargetSession(task) {
     if (!task.targetSessionId) throw new Error("A targeted run needs a target session id");
@@ -40,14 +49,28 @@ export const liveRunnerDeps: RunnerDeps = {
       import("../session-reader"),
       import("../file-access"),
     ]);
-    const { startRpcSession } = runtimeClient;
+    const { startRpcSession, requestRuntime } = runtimeClient;
     const { resolveSessionPath, invalidateSessionListCache } = sessionReader;
     const { allowFileRoot } = fileAccess;
-    const sessionFile = await resolveSessionPath(task.targetSessionId);
+    const targetSessionId = task.targetSessionId;
+    let sessionFile = await resolveSessionPath(targetSessionId);
     if (!sessionFile) {
-      throw new Error(`The conversation this prompt was scheduled for no longer exists (${task.targetSessionId})`);
+      invalidateSessionListCache();
+      sessionFile = await resolveSessionPath(targetSessionId);
     }
-    const { session, realSessionId } = await startRpcSession(task.targetSessionId, sessionFile, task.cwd, {
+    if (!sessionFile) {
+      const live = await requestRuntime<{ alive?: unknown; sessionFile?: unknown }>(
+        "session.exists",
+        { sessionId: targetSessionId },
+        { timeoutMs: 5_000, retries: 0 },
+      ).catch(() => null);
+      const liveFile = live?.alive === true && typeof live.sessionFile === "string" ? live.sessionFile : null;
+      if (liveFile && existsSync(liveFile)) sessionFile = liveFile;
+    }
+    if (!sessionFile) {
+      throw new Error(`The conversation this prompt was scheduled for no longer exists (${targetSessionId})`);
+    }
+    const { session, realSessionId } = await startRpcSession(targetSessionId, sessionFile, task.cwd, {
       ...(task.model ? { initialModel: task.model } : {}),
       ...(task.thinkingLevel ? { thinkingLevel: task.thinkingLevel as never } : {}),
       allowInitialModelFallback: true,
@@ -62,7 +85,7 @@ export const liveRunnerDeps: RunnerDeps = {
     // **by** the stored id (a Send Later scheduled from a session whose file was not flushed yet).
     // Confirming it by resolving the reported id back to a path keeps the runner's guard aimed at
     // what it is for — an id that names a **different** conversation is never accepted here.
-    const targetConfirmed = realSessionId === task.targetSessionId
+    const targetConfirmed = realSessionId === targetSessionId
       || (await resolveSessionPath(realSessionId)) === sessionFile;
     return { session: session as unknown as RunnerSession, sessionId: realSessionId, targetConfirmed };
   },

@@ -992,6 +992,7 @@ export const zhTWLocale: LocalePlugin = {
      * 提示現在在哪裡，因為同時在輸入框裡與已排定中的提示會被傳送兩次。 */
     "chat.sendLaterPendingSendNow": "立即傳送",
     "chat.sendLaterPendingSendNowFailed": "無法立即傳送：{error}",
+    "chat.sendLaterPendingSendNowNoSession": "無法開啟它計劃發送的對話，提示詞仍在等待",
     "chat.sendLaterPendingEdit": "編輯這條已排定的提示",
     "chat.sendLaterPendingEditFailed": "沒有可寫入的輸入框，已保留排定",
     "chat.sendLaterPendingEditCancelFailed": "提示已回到輸入框，但其排定未被取消：{error}",

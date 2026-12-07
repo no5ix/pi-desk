@@ -333,9 +333,17 @@ export function SendLaterPendingCard({
   onEdit?: (task: ScheduledTaskView) => boolean;
 }) {
   const { t } = useI18n();
-  // Which of the row's three actions is running. One state, not three: the row answers once, and a
-  // second press while one is in flight (send now, then cancel) is a run racing a deletion.
-  const [action, setAction] = useState<null | "cancel" | "send" | "edit">(null);
+  // Which of the row's three actions is running, each on its own: the row is three independent
+  // ways to end the wait, so pressing one must not paint the other two. One shared busy flag
+  // dimmed all three on every press, and a reader who pressed one arrow saw the whole row react
+  // as one control.
+  const [busy, setBusy] = useState<{ send: boolean; edit: boolean; cancel: boolean }>({
+    send: false,
+    edit: false,
+    cancel: false,
+  });
+  const setBusyAction = (action: "send" | "edit" | "cancel", running: boolean) =>
+    setBusy((prev) => (prev[action] === running ? prev : { ...prev, [action]: running }));
   const [error, setError] = useState<string | null>(null);
   const at = sendLaterMomentMs(task);
   const label = at !== null ? formatSendLaterTime(at, locale) : "";
@@ -344,7 +352,7 @@ export function SendLaterPendingCard({
   const { text, files } = splitAttachedFiles(task.prompt);
 
   async function cancel() {
-    setAction("cancel");
+    setBusyAction("cancel", true);
     setError(null);
     try {
       await scheduledApi.remove(task.id);
@@ -354,7 +362,7 @@ export function SendLaterPendingCard({
       // never be hidden from the conversation it is coming to.
       setError(t("chat.sendLaterPendingCancelFailed", { error: errorMessage(caught) }));
     } finally {
-      setAction(null);
+      setBusyAction("cancel", false);
     }
   }
 
@@ -362,17 +370,29 @@ export function SendLaterPendingCard({
    * "Send it now": the task runs at once, so its prompt lands in this conversation as a normal
    * prompt and this row ends with the run (the row is read off the task and its runs). Nothing is
    * copied into the transcript here — the scheduler's run is the prompt arriving, once.
+   *
+   * The answer is the run record as soon as its session is known, so a run that came back with **no
+   * conversation** sent nothing: a target the runner could not open fails in its own record, and the
+   * POST is a 202 the client cannot tell from a delivery. Reading only "the request worked" left the
+   * reader pressing the arrow on a row that never moved — the report "when I click Send now, nothing
+   * happens". The run's own sentence is shown here, and the row stays: the prompt is still waiting.
    */
   async function sendNow() {
-    setAction("send");
+    setBusyAction("send", true);
     setError(null);
     try {
-      await scheduledApi.run(task.id);
+      const { run } = await scheduledApi.run(task.id);
       await refreshScheduledTasks();
+      const settled = run.status !== "running";
+      if (!run.sessionId && settled) {
+        setError(t("chat.sendLaterPendingSendNowFailed", {
+          error: run.error ?? t("chat.sendLaterPendingSendNowNoSession"),
+        }));
+      }
     } catch (caught) {
       setError(t("chat.sendLaterPendingSendNowFailed", { error: errorMessage(caught) }));
     } finally {
-      setAction(null);
+      setBusyAction("send", false);
     }
   }
 
@@ -383,10 +403,10 @@ export function SendLaterPendingCard({
    */
   async function edit() {
     if (!onEdit) return;
-    setAction("edit");
+    setBusyAction("edit", true);
     setError(null);
     if (!onEdit(task)) {
-      setAction(null);
+      setBusyAction("edit", false);
       setError(t("chat.sendLaterPendingEditFailed"));
       return;
     }
@@ -398,7 +418,7 @@ export function SendLaterPendingCard({
       // go twice, and the reader must hear that before they press Send.
       setError(t("chat.sendLaterPendingEditCancelFailed", { error: errorMessage(caught) }));
     } finally {
-      setAction(null);
+      setBusyAction("edit", false);
     }
   }
 
@@ -421,7 +441,7 @@ export function SendLaterPendingCard({
         <SendLaterIconButton
           onClick={() => void sendNow()}
           label={t("chat.sendLaterPendingSendNow")}
-          disabled={action !== null}
+          disabled={busy.send}
         >
           <SendNowIcon />
         </SendLaterIconButton>
@@ -429,7 +449,7 @@ export function SendLaterPendingCard({
           <SendLaterIconButton
             onClick={() => void edit()}
             label={t("chat.sendLaterPendingEdit")}
-            disabled={action !== null}
+            disabled={busy.edit}
           >
             <EditPromptIcon />
           </SendLaterIconButton>
@@ -437,7 +457,7 @@ export function SendLaterPendingCard({
         <SendLaterClearButton
           onClick={() => void cancel()}
           label={t("chat.sendLaterPendingCancel")}
-          disabled={action !== null}
+          disabled={busy.cancel}
         />
       </div>
       <div className="send-later-pending-bubble">

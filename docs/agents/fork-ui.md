@@ -243,7 +243,8 @@ conversation shows the prompt as the waiting card (`SendLaterPendingCard`, `pend
 words enter the chat when the run delivers them. The card's row carries three icon actions of the same round
 18px shape — `↑` send now, the pencil (the words, pictures and files return to the dock's composer with the moment
 armed, and the task is deleted after that), the × cancel — each with its words as `title`/`aria-label` and nothing
-painted. The pencil targets the **dock's** card, never the "Edit from here" row's box: that box rewrites one prompt,
+painted. The three are **independent**: a button is inert only while its own request runs, because one shared busy
+flag dimmed all three the moment the reader pressed one and the row read as a single control that had frozen. The pencil targets the **dock's** card, never the "Edit from here" row's box: that box rewrites one prompt,
 and a scheduled prompt is not that prompt. The card is replaced by that ordinary prompt **in the frame the
 delivery arrives in** (`runDeliveries` → `sendLaterDeliveredTaskIds`, and a re-read of the list when the conversation
 starts a run it did not type), never a task-list round trip later: a waiting

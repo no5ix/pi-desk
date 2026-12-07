@@ -2179,24 +2179,55 @@ export class AgentSessionWrapper {
     }, effectiveTimeoutMs);
   }
 
-  private persistBashOnlySession(): void {
+  /**
+   * Write the JSONL file pi has not written yet, and answer with it.
+   *
+   * Pi delays the first flush until a user or assistant message exists, so a conversation the
+   * reader opened and never prompted (a brand-new chat armed with Send Later) lives **only** in
+   * this process: `resolveSessionPath` answers null for it, and every read that goes by the file
+   * calls it deleted. That is what made a Send Later prompt scheduled from a fresh conversation
+   * undeliverable — the run that owns the prompt asked for the file, found none, and answered
+   * "the conversation this prompt was scheduled for no longer exists", so the reader pressed
+   * Send now and watched a row that did not move.
+   *
+   * The header and the entries this manager already generated are written as the file pi is
+   * about to create, and the path is cached so the scanner agrees with the registry. `wx` keeps a
+   * file that won the race untouched; a write that fails for any other reason leaves the session
+   * in memory, which is where it already was.
+   */
+  persistUnflushedSessionFile(): string | null {
     const manager = this.inner.sessionManager;
     const sessionFile = manager.getSessionFile();
-    if (!sessionFile || existsSync(sessionFile)) return;
+    if (!sessionFile) return null;
+    if (existsSync(sessionFile)) {
+      cacheSessionPath(this.inner.sessionId, sessionFile);
+      return sessionFile;
+    }
 
     const header = manager.getHeader();
-    if (!header) return;
+    if (!header) return null;
 
     const content = [header, ...manager.getEntries()]
       .map((entry) => JSON.stringify(entry))
       .join("\n") + "\n";
-    writeFileSync(sessionFile, content, { encoding: "utf8", flag: "wx" });
+    try {
+      writeFileSync(sessionFile, content, { encoding: "utf8", flag: "wx" });
+    } catch (error) {
+      // A file that appeared between the check and the write is the file we wanted. Anything
+      // else (a folder that cannot be created, a read-only volume) is not this method's problem.
+      if ((error as { code?: string } | null)?.code !== "EEXIST") return null;
+    }
 
     // Pi delays the first flush until a user or assistant message exists.
     // A leading shell command is neither, so mark this SDK manager as
     // flushed after writing its own generated entries.
     (manager as unknown as { flushed: boolean }).flushed = true;
     cacheSessionPath(this.inner.sessionId, sessionFile);
+    return sessionFile;
+  }
+
+  private persistBashOnlySession(): void {
+    this.persistUnflushedSessionFile();
   }
 
   onEvent(listener: EventListener, options: { internal?: boolean } = {}): () => void {
@@ -4559,6 +4590,26 @@ export function getStartBookkeepingCounters(): { startLocks: number; registeredI
 export function getLiveRpcSession(sessionId: string): AgentSessionWrapper | undefined {
   const rpc = getRpcSession(sessionId);
   return rpc?.isAlive() ? rpc : undefined;
+}
+
+/**
+ * The file of a **live** conversation pi has not written yet, creating it when needed.
+ *
+ * For a caller that reaches sessions by their file and has no wrapper in hand — today the
+ * scheduled-task runner opening the conversation a Send Later prompt was scheduled into. A
+ * conversation with no message has no file, and to a file-based reader that is indistinguishable
+ * from a deleted one: the difference is only visible in this registry, so it is asked here.
+ * No wrapper, no file, and the caller keeps its own "this conversation is gone" answer.
+ */
+export function persistRpcSessionFile(sessionId: string): string | null {
+  const wrapper = getLiveRpcSession(sessionId);
+  if (!wrapper) return null;
+  try {
+    return wrapper.persistUnflushedSessionFile();
+  } catch (error) {
+    console.warn("[pi-web] could not write the session file of", sessionId, error instanceof Error ? error.message : error);
+    return null;
+  }
 }
 
 /**

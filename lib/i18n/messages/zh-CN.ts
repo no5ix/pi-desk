@@ -992,6 +992,7 @@ export const zhCNLocale: LocalePlugin = {
      * 提示现在在哪里，因为同时在输入框里和已安排中的提示会被发送两次。 */
     "chat.sendLaterPendingSendNow": "立即发送",
     "chat.sendLaterPendingSendNowFailed": "无法立即发送：{error}",
+    "chat.sendLaterPendingSendNowNoSession": "无法打开它计划发送的对话，提示词仍在等待",
     "chat.sendLaterPendingEdit": "编辑这条已安排的提示",
     "chat.sendLaterPendingEditFailed": "没有可写入的输入框，已保留安排",
     "chat.sendLaterPendingEditCancelFailed": "提示已回到输入框，但其安排未被取消：{error}",

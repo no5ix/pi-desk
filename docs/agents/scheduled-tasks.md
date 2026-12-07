@@ -79,7 +79,18 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   without it **fails** a targeted task with the prompt unsent (`TARGET_SESSION_UNSEAMABLE_ERROR` in `runner.ts`): it
   never runs that prompt in a session of its own. The same guard reads the id the seam came back with
   (`TARGET_SESSION_MISMATCH_ERROR`): a run that opened a *different* session closes it and fails. A conversation
-  that has been deleted is an ordinary failed run, said in the run's own record. Every one of these leaves the
+  that has been deleted is an ordinary failed run, said in the run's own record — and **deleted is not "not written
+   yet"**: pi delays a session's first JSONL flush until a user or assistant message exists, so a chat the reader
+   opened and armed with Send Later (a fresh conversation, zero messages) has **no file** while its wrapper is alive
+   in the runtime. The runtime seam (`in-process.ts`) resolves the path and, on a miss, asks this process's registry
+   to write that conversation's own header and entries (`AgentSessionWrapper.persistUnflushedSessionFile`, exported
+   as `persistRpcSessionFile` — the mechanism `persistBashOnlySession` already used); the web seam (`runtime.ts`) retries
+   past its stale listing cache and then reads the runtime's live `session.exists`. Only neither-a-file-nor-a-live-wrapper
+   is gone. Measured before that: the run answered "the conversation this prompt was scheduled for no longer exists" about
+   a chat the reader was looking at, and the row's **Send now** sat unchanged — the POST is a 202, so
+   `SendLaterPendingCard.sendNow()` reads the run record it answers with and says the run's own sentence when it came
+   back settled with no `sessionId` (`chat.sendLaterPendingSendNowFailed`, `chat.sendLaterPendingSendNowNoSession`).
+   Every one of these leaves the
   chat's waiting card standing (see below), because the prompt is the reader's and this conversation has not seen it.
 - A task's `prompt` carries the composer's `<attached_file>` blocks and its `images` array carries base64
   screenshots (`ScheduledTask.images`), so a scheduled prompt is the same message the reader would send now
