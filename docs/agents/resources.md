@@ -169,12 +169,18 @@ The page has no controls that act on the process: no release, no restart, no ses
   "Sample now" is explicit and samples even while stopped. `pausedRef` (not a captured render value)
   is what the tick reads.
 - **The header's rows never step sideways.** The page opens short (the header over a *reading the
-  meters* line) and is long the moment the first sample lands, so its scrollbar appears by itself a
-  beat after the reader opens it; a bar that takes layout space used to steal 8px from every row and
-  the header's controls slid left under the reader's eyes. `.res-view` reserves the gutter
-  (`scrollbar-gutter: stable`) and names it `--res-gutter`, and the `@supports not` fallback (WebKit
-  before 26, i.e. the desktop app on an older macOS) removes the bar's footprint and pads by the same
-  number — the Git panel's pattern, one number in both engines. `.res-header-status` is the line the
+  meters* line) and is long the moment the first sample lands, so a bar that takes layout space used
+  to arrive by itself, steal 8px from every row, and slide the header's controls left under the
+  reader's eyes. `.res-view` therefore ships `overflow-y: scroll` — the bar holds its space from the
+  first render, so a page that grows keeps the width it had, and the sheet's transparent track with
+  no thumb while the content fits paints nothing. `scrollbar-gutter: stable` is **not** the answer
+  here and the page no longer uses it: the desktop app's WebKit (measured on macOS 27 / WebKit 26)
+  answers `CSS.supports("scrollbar-gutter", "stable")` with `true`, so an `@supports not` fallback —
+  the Git panel's padding pattern — never fires there, and it reserves nothing for a bar the sheet
+  styles with `::-webkit-scrollbar` (a legacy bar, which takes the content's space: the content box
+  went 1182px → 1174px at a 1230px window when the content grew). Padding cannot fix it either: it is
+  added to the box while the bar is taken from it, so the box moves by the bar's width whenever the
+  bar appears. `.res-header-status` is the line the
   title leaves (`flex: 1 1 auto; min-width: 0; justify-content: flex-end`, `width: 100%` with
   `flex-start` under 900px), never a box its own content sizes: a content-sized block anchored on the
   right moves every row in it the moment the chip grows from "reading" to "live · 06:50:59 PM".

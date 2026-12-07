@@ -25561,39 +25561,29 @@ button.workspace-search-file-head:hover {
   position: absolute;
   inset: 0;
   z-index: var(--z-sticky);
-  overflow-y: auto;
-  overflow-x: hidden;
   /* The page opens short — the header over a "reading the meters" line — and is long the moment the
-     first sample lands, so the bar appears by itself a heartbeat after the reader opens the page.
-     With a legacy bar that takes layout space (the desktop app is a WebKit window, and WebKit before
-     26 has no `scrollbar-gutter`) that bar took 8px out of the page's content box, and everything
-     the header right-anchored stepped left under the reader's eyes: the sample chip, the range
-     select and the two buttons slid sideways for no reason a reader can see. The gutter is reserved
-     from the first render, so the page's content box is one width with a thumb and without one, and
-     `--res-gutter` is that reserved width named once — the `@supports` fallback pads by it, so both
-     engines keep the same geometry. */
-  --res-gutter: 0px;
-  scrollbar-gutter: stable;
+     first sample lands, so a bar that takes layout space arrives by itself a heartbeat after the
+     reader opens the page and takes its width out of every row: measured in a WebKit window at
+     1230px, the page's content box went `1182px → 1174px` when the content grew, and every card,
+     chart, note and full-width control stepped left under the reader's eyes.
+
+     `scrollbar-gutter: stable` is not the answer in that engine. This WebKit answers
+     `CSS.supports("scrollbar-gutter", "stable")` with `true`, so the `@supports not` fallback (the
+     Git panel's pattern) never fires — and it reserves nothing for a bar the sheet styles with
+     `::-webkit-scrollbar`, which is a legacy bar and takes the content's space. Padding cannot fix
+     it either: padding is added to the box, and the bar is taken from it, so with a bar that appears
+     and disappears the content box still moves by the bar's width.
+
+     So the bar never arrives. `overflow-y: scroll` puts it in place from the first render: its 8px
+     belongs to the page's geometry before there is anything to scroll, a page that grows keeps the
+     width it had, and the sheet's transparent track with no thumb while the content fits paints
+     nothing in the short state (measured). */
+  overflow-y: scroll;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
-  padding: 20px calc(24px + var(--res-gutter)) 56px 24px;
+  padding: 20px 24px 56px 24px;
   box-sizing: border-box;
-}
-
-/* WebKit before 26 (every Tauri window on an older macOS) ignores `scrollbar-gutter`, and there the
-   app's styled `::-webkit-scrollbar` is a legacy bar that takes the space and paints on its own.
-   The same rule the Git panel is built on: remove the bar's footprint and reserve its width as
-   padding, so the page's rows never move. */
-@supports not (scrollbar-gutter: stable) {
-  .res-view {
-    --res-gutter: 8px;
-    scrollbar-width: none;
-  }
-  .res-view::-webkit-scrollbar {
-    width: 0;
-    height: 0;
-    background: transparent;
-  }
 }
 
 .res-header {
@@ -26058,7 +26048,7 @@ html.dark .res-button {
 .res-chart-marker-note { color: var(--danger); font-size: 10px; }
 
 @media (max-width: 900px) {
-  .res-view { padding: 16px calc(12px + var(--res-gutter)) 48px 12px; }
+  .res-view { padding: 16px 12px 48px 12px; }
   .res-header-status { margin-left: 0; width: 100%; justify-content: flex-start; }
   .res-table-head,
   .res-table-row { grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.6fr) minmax(0, 0.8fr) minmax(0, 1fr); }

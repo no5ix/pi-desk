@@ -251,15 +251,18 @@ test("the header's Stop switch stops the polling and keeps the page open", () =>
 });
 
 test("opening the page never steps its header rows sideways", () => {
-  // The page opens short and is long the moment the first sample lands, so its scrollbar appears by
-  // itself a beat after the reader opens it. The gutter is reserved from the first render — and named
-  // once, because the engine without `scrollbar-gutter` (the desktop app's WebKit) pads by the same
-  // number it would have taken.
-  assert.match(theme, /\.res-view \{[\s\S]*?overflow-x: hidden;[\s\S]*?scrollbar-gutter: stable;[\s\S]*?padding: 20px calc\(24px \+ var\(--res-gutter\)\) 56px 24px;/);
-  assert.match(theme, /@supports not \(scrollbar-gutter: stable\) \{\s*\.res-view \{\s*--res-gutter: 8px;/);
-  assert.match(theme, /\.res-view::-webkit-scrollbar \{\s*width: 0;/);
-  // The narrow page pads by the same reserved gutter, in the same shorthand.
-  assert.match(theme, /\.res-view \{ padding: 16px calc\(12px \+ var\(--res-gutter\)\) 48px 12px; \}/);
+  // The page opens short and is long the moment the first sample lands, so a bar that takes layout
+  // space would arrive by itself and take its width out of every row. The bar is never allowed to
+  // arrive: `overflow-y: scroll` holds its space from the first render. `scrollbar-gutter: stable`
+  // is not the answer — the desktop app's WebKit (macOS 27, WebKit 26) answers
+  // `CSS.supports("scrollbar-gutter","stable")` with `true`, so an `@supports not` fallback never
+  // fires there, and it reserves nothing for a bar the sheet styles with `::-webkit-scrollbar`
+  // (measured: the page's content box went 1182px → 1174px at a 1230px window with `stable`, and
+  // stayed 1174px in both states with `scroll`).
+  assert.match(theme, /\.res-view \{[\s\S]*?overflow-y: scroll;\s*overflow-x: hidden;[\s\S]*?padding: 20px 24px 56px 24px;/);
+  assert.doesNotMatch(theme, /--res-gutter/, "the padding-reserved gutter is the mechanism that does not fire in WebKit");
+  // The narrow page pads the same box, in the same shorthand, and inherits the same bar.
+  assert.match(theme, /\.res-view \{ padding: 16px 12px 48px 12px; \}/);
   // The header's control block is the line the title leaves, so a row's edge belongs to the page box
   // and not to the width of the words in it ("reading" → "live · 06:50:59 PM" grew the chip and moved
   // every row under it).

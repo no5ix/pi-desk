@@ -139,7 +139,7 @@ const MEASURE = () => {
     meta: text(document.querySelector(".res-meta")),
     cardNotes: [...document.querySelectorAll(".res-card-note")].map(text),
     close: box(document.querySelector(".res-button--stop")),
-    gutter: getComputedStyle(view).scrollbarGutter,
+    overflowY: getComputedStyle(view).overflowY,
     status: box(document.querySelector(".res-header-status")),
     ink: {
       view: getComputedStyle(view).backgroundColor,
@@ -259,22 +259,33 @@ try {
     { close: desktop.close, view: desktop.view });
 
   // The page opens short — the header over a "reading the meters" line — and is long the moment the
-  // first sample lands, so its scrollbar appears by itself. A bar that takes layout space steals the
-  // width from every row, and the header's rows stepped left under the reader's eyes.
-  const gutter = await page.evaluate(() => {
+  // first sample lands, so a bar that takes layout space would arrive by itself and take its width
+  // out of every row. It is never allowed to arrive: `overflow-y: scroll` holds the bar's space from
+  // the first render, so the page's box is one width with a thumb and without one. (A
+  // `scrollbar-gutter: stable` reservation is what this page shipped before, and the desktop app's
+  // WebKit reports that property as supported while reserving nothing for a `::-webkit-scrollbar`
+  // bar — every row stepped ~8px left when the first sample landed.)
+  const scrollbar = await page.evaluate(() => {
     const view = document.querySelector(".res-view");
     const status = document.querySelector(".res-header-status");
+    const box = () => ({ width: view.clientWidth, left: status.getBoundingClientRect().left, right: status.getBoundingClientRect().right });
     const previous = view.style.overflowY;
     view.style.overflowY = "hidden";
-    const barless = { width: view.clientWidth, left: status.getBoundingClientRect().left, right: status.getBoundingClientRect().right };
-    view.style.overflowY = "auto";
-    const barred = { width: view.clientWidth, left: status.getBoundingClientRect().left, right: status.getBoundingClientRect().right };
+    const barless = box();
+    view.style.overflowY = "scroll";
+    const barred = box();
     view.style.overflowY = previous;
-    return { gutter: getComputedStyle(view).scrollbarGutter, barless, barred, dx: barred.left - barless.left, rightDx: barred.right - barless.right };
+    return {
+      overflowY: getComputedStyle(view).overflowY,
+      barless,
+      barred,
+      dx: barred.left - barless.left,
+      rightDx: barred.right - barless.right,
+    };
   });
-  check("the page reserves its scrollbar gutter, so its rows never step sideways",
-    /stable/.test(gutter.gutter) && gutter.dx === 0 && gutter.rightDx === 0 && gutter.barless.width === gutter.barred.width,
-    gutter);
+  check("the page holds its scrollbar from the first render, so its rows never step sideways",
+    scrollbar.overflowY === "scroll" && scrollbar.dx === 0 && scrollbar.rightDx === 0 && scrollbar.barless.width === scrollbar.barred.width,
+    scrollbar);
   check("no page error and no console error", errors.length === 0, errors);
 
   // --- the page paints with the app's tokens, in light and in dark -----------------------------
