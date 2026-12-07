@@ -25,8 +25,10 @@ const MAX_DELIVERED_SESSIONS = 12;
 function deliveredSessions(runs: readonly ScheduledRun[]): string[] {
   const ids: string[] = [];
   for (let index = runs.length - 1; index >= 0 && ids.length < MAX_DELIVERED_SESSIONS; index -= 1) {
-    const sessionId = runs[index]?.sessionId;
-    if (sessionId && !ids.includes(sessionId)) ids.push(sessionId);
+    const run = runs[index];
+    const sessionId = run?.sessionId;
+    // Legacy runs have no flag; new runs explicitly mark rejected prompt submissions false.
+    if (sessionId && run.promptAccepted !== false && !ids.includes(sessionId)) ids.push(sessionId);
   }
   return ids;
 }

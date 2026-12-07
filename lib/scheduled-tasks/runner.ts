@@ -258,8 +258,6 @@ export async function executeRun(
       ]);
     }
     if (timedOut) return timeLimit();
-    onSessionReady?.(sessionId);
-
     let resolveDone!: () => void;
     const promptDone = new Promise<void>((resolve) => { resolveDone = resolve; });
     let lastAssistant: Record<string, unknown> | undefined;
@@ -296,6 +294,8 @@ export async function executeRun(
       if (admitted) void session.send({ type: "abort" }).catch(() => undefined);
       return timeLimit();
     }
+    // Opening a session is not delivery. send() resolving is the point at which Pi accepted it.
+    onSessionReady?.(sessionId);
 
     await Promise.race([promptDone, gaveUp]);
     if (timedOut) return timeLimit();

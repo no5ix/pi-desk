@@ -91,6 +91,8 @@ export interface ScheduledRun {
   /** Earlier slots dropped because this run covers for them. */
   skippedSlots?: number;
   sessionId?: string;
+  /** False when a session opened but Pi rejected the prompt; true only after send() accepted it. */
+  promptAccepted?: boolean;
   error?: string;
   errorCode?: RunErrorCode;
   errorParams?: MessageParams;
