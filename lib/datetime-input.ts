@@ -144,23 +144,34 @@ export function suppressCalendarOnTimeSegment(event: MouseEvent<HTMLInputElement
   if (event.defaultPrevented) return null;
   const input = event.currentTarget;
   if (input.type !== "datetime-local") return null;
-  if (typeof input.showPicker !== "function") return null;
-  const pointerType = (event.nativeEvent as PointerEvent).pointerType;
-  if (pointerType === "") {
-    // A click with no pointer behind it (Space/Enter on the focused field, `input.click()`) is
-    // how the keyboard opens the platform's picker. Keep that door open.
+  const canOpenPicker = typeof input.showPicker === "function";
+
+  // Keyboard activation has no pointer coordinates to classify. Prefer the explicit API where
+  // available; otherwise leave the native keyboard behavior untouched.
+  if (event.detail === 0) {
+    if (!canOpenPicker) return null;
     event.preventDefault();
     openCalendar(input);
     return "indicator";
   }
+
   const measured = measureField(input);
   if (!measured) return null;
   const box = input.getBoundingClientRect();
   const press = classifyPress({ x: event.clientX, fieldLeft: box.left, fieldRight: box.right, ...measured });
-  // The take-over has to be total: the browser opens the calendar from the click, so the field's
-  // own default action is refused for every attributed press and the calendar is opened by
-  // `showPicker` on the presses that asked for it. A time press keeps its caret and its typing.
+
+  if (press === "time") {
+    // Safari does not expose showPicker(). Still cancel the input's broad native click action
+    // for the time segment: mousedown has already placed the caret, so the segment remains
+    // selectable/editable while the date picker stays closed.
+    event.preventDefault();
+    return press;
+  }
+
+  // For the date and calendar-indicator zones, use showPicker() when available. Without it,
+  // leave the click alone so the browser's native date picker remains reachable.
+  if (!canOpenPicker) return press;
   event.preventDefault();
-  if (press !== "time") openCalendar(input);
+  openCalendar(input);
   return press;
 }
