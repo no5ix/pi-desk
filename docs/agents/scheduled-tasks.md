@@ -234,15 +234,20 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   fix assumed the segments were DOM nodes, fell back to "the right half is the time", ate the calendar glyph's own
   click zone, and left the reader with "even if I click it, nothing happens".
   The focused segment is browser-painted on an accent-blue plate with white ink, a state the app never chose. The plate
-  is cleared on the segment's **base** state (`::-webkit-datetime-edit-*-field` → `background: transparent`):
+  is cleared on the segment's **base** state (`::-webkit-datetime-edit-*-field` → `background: transparent; color: inherit; outline: none`):
   `:focus` on those pseudo-elements **never matches** in Chromium, so a rule written on the focused state is dead CSS
-  that looks right and changes nothing. The field then wears the app's focus ring, and that rule is `!important`
+  that looks right and changes nothing. The `outline` is that report's dark-mode half: under the keyboard Chromium draws
+  its auto focus ring around the **segment** — the blue twin arcs of `[10]` around the hour the reader adjusted — and the
+  app's `input:focus-visible { outline: none !important }` reset is written on the `input`, one level **above** the field's
+  closed shadow tree, so it cannot reach the segment; only a rule on the segment itself can. The field then wears the
+  app's focus ring, and that rule is `!important`
   because the global `input:focus-visible` reset answers `outline: none !important` — a normal ring is swallowed there,
   and a cleared plate with no ring leaves a bare caret, which is not a focus indicator.
   `node e2e/datetime-field-picker.mjs` measures it in a real Chromium (which presses call `showPicker`, that the hour
   press types into the value, and a pixel differential of the plate and of the ring, each with the app's sheet against
-  the browser's own behavior restored); `lib/datetime-input.test.mjs` pins the split. The calendar popup's **pixels**
-  are the one thing headless Chromium does not expose, so the popup itself is confirmed by eye.
+  the browser's own behavior restored, and that a rule written on the segment selector reaches the segment's pixels);
+  `lib/datetime-input.test.mjs` pins the split and the CSS forms. The calendar popup's **pixels** and Chromium's own
+  focus ring are the two things headless Chromium does not paint, so those are confirmed by eye.
 - The sidebar carries the same wait in **two halves of one rule** (`lib/sidebar-send-later.ts`), so a
   scheduled prompt is visible in the tree and not only in the chat's dashed bubble. A conversation with **no
   row of its own** (a Send Later from the new-session page: pi writes nothing for a session it has never

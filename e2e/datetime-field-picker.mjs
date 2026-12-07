@@ -279,7 +279,7 @@ const reverted = await page.evaluate(() => {
   style.textContent = `
     input[type="datetime-local"]::-webkit-datetime-edit-hour-field,
     input[type="datetime-local"]::-webkit-datetime-edit-minute-field {
-      all: revert;
+      all: revert !important;
     }`;
   document.head.appendChild(style);
   return true;
@@ -287,7 +287,7 @@ const reverted = await page.evaluate(() => {
 assert.ok(reverted, "the UA plate was handed back for the second pass");
 const withUaPlate = await coloredPixels("UA plate restored");
 await page.evaluate(() => document.getElementById("revert-plate")?.remove());
-console.log(`focused segment plate: ${withAppSheet.colored} colored px with the app's sheet, ${withUaPlate.colored} with Chromium's plate restored`);
+console.log(`focused segment plate: ${withAppSheet.colored} colored px with the app's sheet, ${withUaPlate.colored} with Chromium's plate restored (the restore hands every declaration back with all: revert !important, so it meets the app's important declarations head-on)`);
 assert.ok(withUaPlate.colored > 120, `the metric can see Chromium's plate (${withUaPlate.colored} px) — the measurement is real`);
 assert.ok(withAppSheet.colored <= 40, `the app's sheet leaves no plate under the caret (${withAppSheet.colored} colored px, plate pass ${withUaPlate.colored})`);
 
@@ -333,6 +333,35 @@ await page.evaluate(() => document.getElementById("mute-ring")?.remove());
 console.log(`focus ring around the field: ${ringOn.ring} colored px with the app's sheet, ${ringOff.ring} with the ring muted`);
 assert.ok(ringOn.ring > 100, `the focused field wears a ring (${ringOn.ring} px) — the cleared plate is not the only focus signal`);
 assert.ok(ringOff.ring < ringOn.ring - 60, `the count is the ring (${ringOff.ring} px muted)`);
+
+// 6c. The segment's own focus ring. Under the keyboard Chromium draws its auto focus ring around
+//     the **segment** — the dark-mode blue arcs of `[10]` — and the app's `input:focus-visible`
+//     reset cannot reach it: that rule is written on the `input`, and the segment is one level
+//     below, inside the field's closed shadow tree. Chromium paints no focus ring into a headless
+//     screenshot (measured: keyboard focus leaves 4 colored px in the field, the UA ring absent),
+//     so the headless proof is the lever: a rule written through the app's segment selector
+//     reaches the segment's pixels, which is what makes the shipped `outline: none` there real.
+await page.evaluate(() => {
+  const style = document.createElement("style");
+  style.id = "outline-shape";
+  style.textContent = `
+    :is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-hour-field,
+    :is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-minute-field {
+      outline: 2px solid rgb(255, 0, 0) !important;
+    }`;
+  document.head.appendChild(style);
+});
+await page.mouse.click(timeX, midY);
+await page.waitForTimeout(150);
+const outlineImg = decodePng(await page.screenshot({ clip }));
+let outlineRed = 0;
+for (let i = 0; i < outlineImg.data.length; i += outlineImg.ch) {
+  const r = outlineImg.data[i], g = outlineImg.data[i + 1], b = outlineImg.data[i + 2];
+  if (r > 150 && g < 90 && b < 90) outlineRed++;
+}
+await page.evaluate(() => document.getElementById("outline-shape")?.remove());
+console.log(`a rule on the segment selector paints ${outlineRed} red px inside the field`);
+assert.ok(outlineRed > 50, `a rule written through the segment selector reaches the segment's pixels (${outlineRed} px) — the shipped outline:none is not dead CSS`);
 
 // 7. The app's rules for the field are live in this browser's rule engine (a selector a browser
 //    rejects is dead CSS, silently), and the field's focus ring is matched on the element.

@@ -25892,7 +25892,18 @@ button.workspace-search-file-head:hover {
    answers `input:focus-visible` with `outline: none !important`, and an important declaration
    beats a normal one at any specificity — measured, a non-important ring is swallowed there, and
    a cleared plate with no ring leaves only a bare caret, which is not a focus indicator.
-   `node e2e/datetime-field-picker.mjs` measures both halves in pixels. */
+   The same base rule takes the segment's `outline` away. Under the keyboard Chromium draws its
+   auto focus ring around the **segment** — in dark mode the blue twin arcs of `[10]` around the
+   number, the report "there's blue around the hour I adjusted". The global reset above cannot
+   reach it: it is written on the `input`, and the segment lives one level below, in the field's
+   closed shadow tree. A rule on the segment's base state does reach it — measured, an outline
+   written through this selector paints 152 px — so the arcs are refused there and the ring the
+   reader sees is the app's own, on the field. All three declarations are `!important`: the plate,
+   the ink and the ring are the browser's own focused-state painting, and the checks hand them back
+   the same way (`all: revert !important`) to prove the measurement is real.
+   `node e2e/datetime-field-picker.mjs` measures both halves in pixels, and that a rule written on
+   this selector reaches the segment's pixels; Chromium paints no focus ring into a headless
+   screenshot, so the arcs' disappearance is the one thing confirmed by eye. */
 :is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-year-field,
 :is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-month-field,
 :is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-day-field,
@@ -25903,6 +25914,7 @@ button.workspace-search-file-head:hover {
 :is(input[type="datetime-local"], input[type="date"], input[type="time"])::-webkit-datetime-edit-meridiem-field {
   background-color: transparent !important;
   color: inherit !important;
+  outline: none !important;
 }
 
 :is(input[type="datetime-local"], input[type="date"], input[type="time"]):focus-visible {
