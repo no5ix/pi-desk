@@ -226,8 +226,12 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   prompted, so the scanner lists nothing) gets a **synthetic row** in the folder the prompt will run in —
   `sendLaterSidebarRows()`, namespaced id `send-later:<taskId>`, `transient: true` so rename/delete/pin/the
   file reveal and the row's whole menu refuse it, the clock leading it in the send's accent and the trailing
-  column counting **forward** to the moment instead of back to the last activity; its click opens the task on
-  the Scheduled page, never a session with no file, and it leaves when the conversation gains a real row.
+  column counting **forward** to the moment instead of back to the last activity; its click opens the **conversation**
+  the prompt waits in (`sendLater.sessionId` → `handleOpenSendLaterRow`, which probes `/api/sessions/[id]`
+  because a conversation pi never prompted has no file to read), and only falls back to the task on the
+  Scheduled page when that conversation cannot be opened at all; the row reads as **selected** while its
+  conversation is open (its own id is namespaced, so the shell compares `sendLater.sessionId`), and it
+  leaves when the conversation gains a real row.
   A conversation that **has** a row wears the mark on that row: `sendLaterSessionMarks()` answers
   `{ sessionId: { taskId, atMs, paused, count } }` from the chat's own waiting rule (`sendLaterPromptArrived()`
   over the task's run history, plus the store's live `runDeliveries`, so an arrived prompt marks nothing),

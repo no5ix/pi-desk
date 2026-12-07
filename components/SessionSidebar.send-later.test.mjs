@@ -29,12 +29,30 @@ test("the project tree lists the waiting Send Later prompts beside the sessions"
   assert.match(source, /onSessionsChange\?\.\(allSessions\)/);
 });
 
-test("a Send Later row's click opens the task, never a session with no file", () => {
+test("a Send Later row's click opens the conversation, and the task page only when there is nothing to open", () => {
+  // The row names a conversation, so the click goes to the shell's opener — the chat is where the
+  // waiting prompt reads as the dashed bubble. The task's Scheduled page is the fallback, reached
+  // when the conversation cannot be opened (pi never prompted it and the runtime released it), and
+  // for a send that names no conversation at all.
   assert.match(
     source,
-    /if \(s\.sendLater\) \{[\s\S]*?onOpenScheduledTask\?\.\(s\.sendLater\.taskId\);\s*return;\s*\}/,
+    /if \(s\.sendLater\) \ {[\s\S]*?if \(onOpenSendLaterRow\) onOpenSendLaterRow\(s\);\s*else onOpenScheduledTask\?\.\(s\.sendLater\.taskId\);\s*return;\s*\}/,
   );
+  assert.match(source, /onOpenSendLaterRow\?: \(session: SessionInfo\) => void;/);
   assert.match(shellSource, /onOpenScheduledTask=\{handleOpenScheduledTask\}/);
+  assert.match(shellSource, /onOpenSendLaterRow=\{\(session\) => void handleOpenSendLaterRow\(session\)\}/);
+  // The shell asks the server for the conversation when the sidebar has no record of it — a
+  // conversation pi never prompted has no file, so the scanner lists nothing — and only a read with
+  // an `info` opens the chat. Anything else lands on the task's page, never on a dead session id.
+  assert.match(
+    shellSource,
+    /const handleOpenSendLaterRow = useCallback\(async \(session: SessionInfo\) => \{[\s\S]*?if \(read\?\.info\) \{\s*handleSelectSession\(read\.info, false\);\s*return;\s*\}\s*\}\s*handleOpenScheduledTask\(sendLater\.taskId\);/,
+  );
+  // The row of the conversation it opened reads as selected: the synthetic id is not the session id.
+  assert.match(
+    source,
+    /\!\!node\.session\.sendLater\?\.sessionId && node\.session\.sendLater\.sessionId === selectedSessionId/,
+  );
 });
 
 test("the row says what it is: the Scheduled page's clock and a moment counted forward", () => {

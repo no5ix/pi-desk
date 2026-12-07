@@ -1203,7 +1203,7 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
          send outside the chat (lib/sidebar-send-later.ts). */
       "sidebar.sendLaterRow": "Scheduled prompt · {time}",
       "sidebar.sendLaterRowPaused": "Paused — it will not send until you switch it back on",
-      "sidebar.sendLaterRowOpens": "Opens the task on the Scheduled page",
+      "sidebar.sendLaterRowOpens": "Opens the conversation this prompt waits in",
       /* The same conversation holds more than one scheduled prompt: the row marks the wait once, so
          its tooltip counts the rest. */
       "sidebar.sendLaterRowMore": "{count} more scheduled prompts in this conversation",
@@ -2966,7 +2966,7 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "sidebar.scheduledUnread": "{count} 个未读的定时运行",
       "sidebar.sendLaterRow": "已计划的提示 · {time}",
       "sidebar.sendLaterRowPaused": "已暂停 — 重新开启前不会发送",
-      "sidebar.sendLaterRowOpens": "在定时任务页面中打开该任务",
+      "sidebar.sendLaterRowOpens": "打开这条提示所在的对话",
       /* 同一对话持有多条已计划的提示：行只标记一次，提示文字说出其余的条数。 */
       "sidebar.sendLaterRowMore": "该对话还有 {count} 条已计划的提示",
       /* 计划的时间已经过去：按下发送不会安排任何东西，文字留在输入框里，横幅说出原因和出路。 */
@@ -4722,7 +4722,7 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "sidebar.scheduledUnread": "{count} 個未讀的定時執行",
       "sidebar.sendLaterRow": "已排定的提示 · {time}",
       "sidebar.sendLaterRowPaused": "已暫停 — 重新開啟前不會發送",
-      "sidebar.sendLaterRowOpens": "在定時任務頁面中開啟該工作",
+      "sidebar.sendLaterRowOpens": "打開這條提示所在的對話",
       /* 同一對話持有多條已排定的提示：列只標記一次，提示文字說出其餘的條數。 */
       "sidebar.sendLaterRowMore": "該對話還有 {count} 條已排定的提示",
       /* 排定的時間已過去：按下傳送不會安排任何事，文字留在輸入框裡，橫幅說出原因和出路。 */

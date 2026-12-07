@@ -132,9 +132,14 @@ interface Props {
   headerControls?: ReactNode;
   /** Opens the Scheduled page; the row under New Session is absent without it. */
   onOpenScheduled?: () => void;
-  /** Opens the Scheduled page on one task. A Send Later row's click: the prompt waits as a task,
-   *  and its page is where the reader changes the moment or takes the prompt back. */
+  /** Opens the Scheduled page on one task. The fallback for a Send Later row whose conversation
+   *  cannot be opened: the task's page is where the moment is changed and the prompt taken back. */
   onOpenScheduledTask?: (taskId: string) => void;
+  /** A Send Later row's click. The row names a conversation, so the shell opens that conversation
+   *  — its chat shows the prompt waiting as the dashed bubble — and falls back to the task's
+   *  Scheduled page only when the conversation cannot be opened (pi never prompted it and the
+   *  runtime no longer holds it). */
+  onOpenSendLaterRow?: (session: SessionInfo) => void;
   scheduledOpen?: boolean;
   /** Opens the Artifacts page; the row under Scheduled is absent without it. */
   onOpenArtifacts?: () => void;
@@ -328,7 +333,7 @@ function readIdSetPref(key: Parameters<typeof getPrefJson>[0]): Set<string> {
     : new Set();
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, onOpenScheduledTask, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, onOpenScheduledTask, onOpenSendLaterRow, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
   const { t } = useI18n();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   const [chatWorkspaceCwd, setChatWorkspaceCwd] = useState<string | null>(null);
@@ -1148,16 +1153,19 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   // open session after manually switching worktrees.
   const handleSelectSessionFromList = useCallback((s: SessionInfo, entryId?: string, blockIndex?: number) => {
     if (s.sendLater) {
-      // A scheduled prompt, not a conversation the app can open: its session has no file to read,
-      // so the row answers on the task's own page, where the moment is changed and the prompt
-      // taken back. Opening the id would ask the server for a session that does not exist.
-      onOpenScheduledTask?.(s.sendLater.taskId);
+      // The row names a conversation, so the click opens that conversation: its chat is where the
+      // waiting prompt reads (the dashed bubble) and where the reader keeps working. The
+      // conversation has no `.jsonl` file until pi prompts it, so the shell probes it and falls
+      // back to the task's page on the Scheduled page when there is nothing to open at all —
+      // opening the id blind would ask the server for a session that does not exist.
+      if (onOpenSendLaterRow) onOpenSendLaterRow(s);
+      else onOpenScheduledTask?.(s.sendLater.taskId);
       return;
     }
     setAllSessions((current) => current.some((session) => session.id === s.id) ? current : [s, ...current]);
     if (s.cwd) setSelectedCwd(s.cwd);
     onSelectSession(s, false, entryId, blockIndex);
-  }, [onSelectSession, onOpenScheduledTask]);
+  }, [onSelectSession, onOpenScheduledTask, onOpenSendLaterRow]);
 
   const continueChatInProject = useCallback(async (chat: SessionInfo, cwd: string) => {
     setContinueChat(null);
@@ -2692,7 +2700,8 @@ function SessionFamilyItem({
           pinnedInk={pinnedInk}
           isSelected={familySessions
             ? familySessions.some((session) => session.id === selectedSessionId)
-            : node.session.id === selectedSessionId}
+            : node.session.id === selectedSessionId
+              || (!!node.session.sendLater?.sessionId && node.session.sendLater.sessionId === selectedSessionId)}
           isRunning={familySessions
             ? familySessions.some((session) => runningSessionIds.has(session.id))
             : runningSessionIds.has(node.session.id)}

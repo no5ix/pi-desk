@@ -464,10 +464,20 @@ export interface SessionInfo {
   /**
    * Not a session: a Send Later prompt waiting for its moment in a conversation that has no
    * row of its own, listed in the sidebar in that conversation's place (`lib/sidebar-send-later.ts`).
-   * The row draws the moment and opens the task on the Scheduled page; it is never opened, renamed,
+   * The row draws the moment and opens the conversation the prompt waits in — it is never renamed,
    * pinned or deleted as a session, and it is never sent to the server as one.
    */
-  sendLater?: { taskId: string; atMs: number; paused: boolean };
+  sendLater?: {
+    taskId: string;
+    atMs: number;
+    paused: boolean;
+    /**
+     * The conversation the prompt is scheduled into (`ScheduledTask.targetSessionId`). The row's
+     * click opens that conversation; a send with no conversation of its own (a task created on the
+     * Scheduled page) has none, and its click goes to the task's own page.
+     */
+    sessionId?: string | null;
+  };
 }
 
 export type SessionWorkspaceKind = "project" | "chat";

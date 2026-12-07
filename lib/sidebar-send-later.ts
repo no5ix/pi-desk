@@ -10,8 +10,12 @@
  *
  * The row here is synthetic: a `SessionInfo` shaped for the sidebar's own grouping, folds and
  * ordering, carrying `sendLater` so the row draws a clock, the moment it waits for, and no
- * disk-backed menu. It is never a session: clicking it opens the task on the Scheduled page,
- * where the reader can change the moment or take the prompt back. It leaves on its own when the
+ * disk-backed menu. It is never a session record, so the sidebar's disk rules (rename, delete, pin,
+ * the file reveal, the prefetch) leave it alone. Its click opens the **conversation** the prompt
+ * waits in — the chat is where the reader reads the prompt as the dashed waiting bubble and keeps
+ * working — and falls back to the task on the Scheduled page only when that conversation cannot be
+ * opened at all (pi has never prompted it and the runtime has released it).
+ * It leaves on its own when the
  * conversation gains a real row (the run landed, the file exists) or the task is cancelled —
  * the same rule the chat's waiting card reads, so the two never disagree.
  */
@@ -26,8 +30,9 @@ const NAME_PART_SEPARATOR = " · ";
 
 /**
  * The id of a sidebar row that stands for a scheduled prompt rather than a session. It is
- * namespaced so a click can be routed to the Scheduled page instead of to a session that has
- * no file to read, and so no real session id can ever collide with it.
+ * namespaced so the row can never be read, prefetched, renamed or deleted as a session file, and
+ * so no real session id can ever collide with it. The conversation to open is carried separately,
+ * as `sendLater.sessionId`.
  */
 export function sendLaterRowId(taskId: string): string {
   return `send-later:${taskId}`;
@@ -109,7 +114,11 @@ function sendLaterRow(
     // file reveal and the row's whole action menu behind this flag.
     transient: true,
     ...projectFieldsOf(sessions, task.cwd),
-    sendLater: { taskId: task.id, atMs, paused: task.enabled === false },
+    // The conversation this prompt waits in. The row's click opens it, so the reader lands in the
+    // chat (where the waiting prompt reads as the dashed bubble) exactly as they do in a
+    // conversation that already has a file; a Scheduled-page send names no conversation, and the
+    // shell takes that as "open the task".
+    sendLater: { taskId: task.id, atMs, paused: task.enabled === false, sessionId: task.targetSessionId ?? null },
   };
 }
 

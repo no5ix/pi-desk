@@ -2376,6 +2376,39 @@ export function AppShell() {
     setScheduledFocus((current) => ({ taskId, seq: (current?.seq ?? 0) + 1 }));
     openWorkspaceView("scheduled");
   }, [openWorkspaceView]);
+  /**
+   * A sidebar Send Later row's click.
+   *
+   * The row names a conversation the prompt waits in, so the click opens **that conversation**: its
+   * chat is where the waiting prompt reads as the dashed bubble and where the reader keeps working,
+   * the same page every other sidebar row opens (the report: a Send Later sent from the new-session
+   * page opened the Scheduled task detail instead of the conversation).
+   *
+   * A conversation pi has never prompted has no `.jsonl` file, so the detail read is the test for
+   * what can be opened: the runtime's live session answers it, and a session the runtime has
+   * released answers "not found". With nothing to open, the task's own page on the Scheduled page
+   * is the one place the words and the moment can still be read, so the click goes there.
+   */
+  const handleOpenSendLaterRow = useCallback(async (session: SessionInfo) => {
+    const sendLater = session.sendLater;
+    if (!sendLater) return;
+    const sessionId = sendLater.sessionId;
+    if (sessionId) {
+      const catalogued = sessionCatalog.find((item) => item.id === sessionId);
+      if (catalogued && !catalogued.transient) {
+        handleSelectSession(catalogued, false);
+        return;
+      }
+      const read = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, { cache: "no-store" })
+        .then((response) => (response.ok ? (response.json() as Promise<{ info?: SessionInfo }>) : null))
+        .catch(() => null);
+      if (read?.info) {
+        handleSelectSession(read.info, false);
+        return;
+      }
+    }
+    handleOpenScheduledTask(sendLater.taskId);
+  }, [handleOpenScheduledTask, handleSelectSession, sessionCatalog]);
   const handleOpenArtifacts = useCallback(() => openWorkspaceView("artifacts"), [openWorkspaceView]);
   // The Resource Management Dashboard, opened from the sidebar row under Artifacts. Same page
   // mechanism as every other page of this row: `workspaceView` holds at most one page, the URL
@@ -4552,6 +4585,7 @@ export function AppShell() {
           tasksOpen={tasksOpen}
           onOpenScheduled={handleOpenScheduled}
           onOpenScheduledTask={handleOpenScheduledTask}
+          onOpenSendLaterRow={(session) => void handleOpenSendLaterRow(session)}
           scheduledOpen={scheduledOpen}
           onOpenArtifacts={handleOpenArtifacts}
           artifactsOpen={artifactsOpen}
