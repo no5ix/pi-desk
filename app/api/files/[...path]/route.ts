@@ -3,7 +3,7 @@ import { readTextPreviewChunk } from "@/lib/text-preview";
 import fs from "fs";
 import path from "path";
 import {
-  allowFileRoot,
+  allowFileRootForRun,
   getAllowedFileRoots,
   isExistingFilePathAllowed,
   isFilePathAllowed,
@@ -260,7 +260,7 @@ async function allowLinkedDirectory(
   if (!approval.ok) {
     return NextResponse.json({ error: approval.error }, { status: approval.status });
   }
-  if (!approval.alreadyAllowed) allowFileRoot(approval.target);
+  if (!approval.alreadyAllowed) allowFileRootForRun(approval.target);
   return NextResponse.json({ path: approval.target });
 }
 
