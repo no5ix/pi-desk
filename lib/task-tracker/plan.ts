@@ -1,4 +1,5 @@
 export const TASK_TRACKER_WIDGET_KEY = "task-progress";
+export const TASK_TRACKER_SESSION_ENTRY_TYPE = "pi-desk-task-plan";
 
 export type TaskStatus = "pending" | "in_progress" | "completed" | "blocked";
 
@@ -77,6 +78,19 @@ export function taskPlanFromMessages(
       if (details?.clearTaskPlan === true) return null;
       return parseTaskPlanValue(message.details);
     }
+  }
+  return null;
+}
+
+/** Recover the latest durable task-plan entry written to the session log. */
+export function taskPlanFromSessionEntries(
+  entries: Array<{ type?: string; customType?: string; data?: unknown }>,
+): TaskPlan | null {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry.type !== "custom" || entry.customType !== TASK_TRACKER_SESSION_ENTRY_TYPE) continue;
+    if ((entry.data as { clearTaskPlan?: unknown } | undefined)?.clearTaskPlan === true) return null;
+    return parseTaskPlanValue(entry.data);
   }
   return null;
 }
