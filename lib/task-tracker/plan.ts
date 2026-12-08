@@ -207,6 +207,33 @@ export function completeUnfinishedTasks(plan: TaskPlan, now = Date.now()): TaskP
   }, now);
 }
 
+/**
+ * Complete the active step and activate the next pending step.
+ * This keeps the common sequential checkpoint cheap: callers do not need to
+ * resend the full task list just to advance one completed phase.
+ */
+export function advanceTaskPlan(plan: TaskPlan, now = Date.now()): TaskPlan | null {
+  const activeIndex = plan.tasks.findIndex((task) => task.status === "in_progress");
+  if (activeIndex < 0) return null;
+
+  let nextPendingIndex = -1;
+  for (let index = activeIndex + 1; index < plan.tasks.length; index += 1) {
+    if (plan.tasks[index].status === "pending") {
+      nextPendingIndex = index;
+      break;
+    }
+  }
+
+  return createTaskPlan({
+    title: plan.title,
+    tasks: plan.tasks.map((task, index) => {
+      if (index === activeIndex) return { ...task, status: "completed" as const };
+      if (index === nextPendingIndex) return { ...task, status: "in_progress" as const };
+      return task;
+    }),
+  }, now);
+}
+
 export function taskPlanProgress(plan: TaskPlan): { completed: number; total: number; percent: number } {
   const completed = plan.tasks.filter((task) => task.status === "completed").length;
   return { completed, total: plan.tasks.length, percent: Math.round((completed / plan.tasks.length) * 100) };
