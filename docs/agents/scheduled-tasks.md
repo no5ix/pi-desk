@@ -255,15 +255,21 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   click is left to the platform untouched. Swallowing a press instead of aiming it is the report this pins: the first
   fix assumed the segments were DOM nodes, fell back to "the right half is the time", ate the calendar glyph's own
   click zone, and left the reader with "even if I click it, nothing happens".
-  With the widget **open** there is nothing to call: `showPicker()` is the whole picker API, there is no
-  `hidePicker()` and no state to read, and suppressing a press inside the field is what kept the month calendar sitting
-  over the field the reader was typing in ("when the date picker is open, if I click the hour/minute picker, the date
-  picker should automatically disappear"). So the app **remembers its own** `showPicker()` call (a `WeakMap` keyed by the
-  field) and forgets it at the platform's own closings — `blur`, the `cancel` event, `change`/`input`, and Escape among
-  the keys (`watchForDismissal`). `pickerIsOpen` is the one question, asked only at a press inside the field, and it is
-  never inferred from the field's focus: the field holds focus with its calendar open and with its calendar gone. A press
-  on the **time** half while that flag stands keeps its default action, which is the platform's light dismiss of its own
-  popup, and the caret mousedown placed survives; every other press behaves exactly as above.
+  With the widget **open** there is nothing the page can do, and that is a measured browser limit, not an unimplemented
+  one (Chromium, Playwright 1.63, headed): a picker press fires no `beforetoggle`, `toggle` or `cancel` on the field, there
+  is no `hidePicker()`, no state to read, and a press inside the field that keeps its **default** action does not dismiss
+  the popup. `blur()` is the documented closing and it works, and it is **not** the answer: pressed on the hour and typed
+  `7` the value became `…T07:15`, while pressed on the hour, blurred, refocused and typed `7` rewrote the **month**
+  (`2026-07-09`) — the caret lands on the first segment. So closing the calendar from a time press would trade an
+  eye-sore for a silent keystroke in the wrong segment, and the app keeps the popup out of the time edit instead: it
+  opens a calendar from the **date half and the field's glyph only**, never from a press the reader means as typing. Two
+  shapes do make "click the time, the calendar goes away" real, and both are a feature rather than a rule: the app's **own
+  calendar popover** (the `.app-menu` surface, so dismissal is the app's), or **date and time as separate controls**, where
+  pressing the time moves focus for real and the date field's popup closes by the platform's own blur — the press's own
+  target then owns the caret, so nothing is lost. Safari is the reader's browser, and it has its own line here:
+  `showPicker()` for `datetime-local` is Safari **17.4+** (iOS Safari has none), the Safari calendar is a native macOS
+  panel rather than Chromium's popup, and where `showPicker` is absent the app leaves the click to the platform untouched.
+  `lib/datetime-input.test.mjs` pins the suppression and states the limitation, so the next pass starts from the facts.
   The field's **arrow keys belong to the field.** `hooks/useMenuNavigation.ts` roves the menu's focus on ArrowUp/Down
   from a `keydown` listener on the panel, and a key pressed inside a field inside that panel bubbles there: stealing it
   is the report "in Send Later's time picker the up/down keys sometimes move the focus to the row above", where the
@@ -283,8 +289,7 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   `node e2e/datetime-field-picker.mjs` measures it in a real Chromium (which presses call `showPicker`, that the hour
   press types into the value, a pixel differential of the plate (accent on, accent
   muted) and of the ring (ring on, ring muted), and that a rule written on the segment selector reaches the segment's pixels);
-  `lib/datetime-input.test.mjs` pins the split, the CSS forms, and the open-picker rule (a time press stands down while
-  the app's `showPicker()` is un-dismissed, and the moment row keeps the field's press from its own confirm). The calendar
+  `lib/datetime-input.test.mjs` pins the split, the CSS forms, and the moment row's field/confirm areas. The calendar
   popup's **pixels** and Chromium's own
   focus ring are the two things headless Chromium does not paint, so those are confirmed by eye.
 - The sidebar carries the same wait in **two halves of one rule** (`lib/sidebar-send-later.ts`), so a
