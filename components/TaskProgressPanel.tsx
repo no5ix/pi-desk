@@ -115,7 +115,7 @@ export function TaskProgressPanel({
   onSavePlan?: (plan: TaskPlan) => void;
 }) {
   const planKey = lines.join("\n");
-  const plan = useMemo(() => parseTaskPlanLines(lines), [planKey]);
+  const plan = useMemo(() => parseTaskPlanLines(planKey ? [planKey] : []), [planKey]);
   const [expanded, setExpanded] = useState(true);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<TaskPlan | null>(plan);
