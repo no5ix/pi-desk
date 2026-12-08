@@ -95,14 +95,19 @@ export function taskPlanFromSessionEntries(
     const entry = entries[index];
     if (entry.type === "custom" && entry.customType === TASK_TRACKER_SESSION_ENTRY_TYPE) {
       if ((entry.data as { clearTaskPlan?: unknown } | undefined)?.clearTaskPlan === true) return null;
-      return parseTaskPlanValue(entry.data);
+      const plan = parseTaskPlanValue(entry.data);
+      if (plan) return plan;
+      continue;
     }
     // Migrate sessions created before durable custom entries were introduced.
     // The tool result is part of the session log even when the live widget is gone.
     if (entry.type === "message" && entry.message?.role === "toolResult") {
       if (entry.message.toolName === "clear_plan"
         || (entry.message.details as { clearTaskPlan?: unknown } | undefined)?.clearTaskPlan === true) return null;
-      if (entry.message.toolName === "update_plan") return parseTaskPlanValue(entry.message.details);
+      if (entry.message.toolName === "update_plan") {
+        const plan = parseTaskPlanValue(entry.message.details);
+        if (plan) return plan;
+      }
     }
   }
   return null;
