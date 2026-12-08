@@ -17,6 +17,20 @@ export interface TaskPlan {
   updatedAt: number;
 }
 
+/**
+ * A guaranteed one-step plan to publish before the model begins a run.
+ * The model can expand it with update_plan when the request needs multiple steps.
+ */
+export function createStarterTaskPlan(prompt: unknown, now = Date.now()): TaskPlan {
+  const request = typeof prompt === "string" ? prompt.replace(/\s+/g, " ").trim() : "";
+  const title = (request || "New task").slice(0, 160);
+  const taskTitle = (request || "Complete the requested task").slice(0, 240);
+  return createTaskPlan({
+    title,
+    tasks: [{ id: "request", title: taskTitle, status: "in_progress" }],
+  }, now);
+}
+
 export function createTaskPlan(input: {
   title: string;
   tasks: TaskPlanItem[];

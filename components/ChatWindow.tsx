@@ -2075,15 +2075,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const subagentTasks = subagentProgressFromMessages(messages, activeToolResults);
   const hasTaskTrackerContent = Boolean(taskTrackerLines || subagentTasks.length || agentPhase || runStall);
   // Once a conversation has started, the card is a fixture of it: it opens on the first prompt
-  // and stays when the run ends. Two rules the old code got backwards: a composer that has never
-  // sent a prompt shows no card (there is no work to track yet), and a started one never loses it
-  // — the old gate (a plan, a delegated agent, a live phase or a stall must exist) made the card
-  // flash up for the seconds a turn spends `waiting_model` and vanish the moment the turn settled,
-  // because a model that never called `update_plan` leaves no plan. `lib/task-tracker/extension.ts`
-  // now asks every session for a plan, and the card paints its empty state when none arrived.
-  // The exception is a conversation whose session registers no `update_plan` tool (a locked chat,
-  // a side chat — `lib/rpc-manager.ts` builds no Pi Desk builtins for them): an always-on card
-  // there is a promise they cannot keep, so they keep the content-gated card and no write affordance.
+  // and stays when the run ends. The task-tracker extension creates and persists a one-task starter
+  // in before_agent_start, before the model can skip update_plan; larger tasks can expand it into
+  // meaningful steps. The empty state remains a defensive fallback for sessions without the
+  // extension or for an unstarted composer. The exception is a conversation whose session registers
+  // no update_plan tool (a locked chat or side chat): it keeps the content-gated card and no write
+  // affordance because it cannot persist a plan.
   const planToolAvailable = session?.relation?.kind !== "side" && (!chatOnly || chatAccess?.state.unlocked === true);
   const showTaskProgress = hasTaskTrackerContent || (planToolAvailable && !isEmptyNew);
   const saveManualTaskPlan = (plan: { title: string; tasks: Array<{ id: string; title: string; status: string; description?: string }> }) => {

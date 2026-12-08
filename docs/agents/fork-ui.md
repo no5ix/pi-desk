@@ -613,19 +613,21 @@ tool that `lib/task-tracker/extension.ts` registers, in the composer's band
 (`.chat-task-tracker-band`). Two rules, and the code used to do the opposite of both. It is a
 fixture of a **started** conversation: the first prompt puts it on screen and it never leaves —
 not when a turn settles, not when the plan is gone — while a composer that has never sent a prompt
-shows no card, because there is no work to track. And the plan lifecycle is request-scoped, not session-scoped: the extension's
-`before_agent_start` section always gives the same instruction, so an existing saved plan never
-suppresses the requirement to create a fresh plan for the next distinct actionable user request.
-A small fix gets one task; larger work gets meaningful steps. A follow-up clarification or
-assistant/tool continuation keeps the current plan. Each new `update_plan` entry replaces the
-visible plan while earlier entries remain in the session log as history.
+shows no card, because there is no work to track. The plan lifecycle is run-scoped and host-created: on every `before_agent_start`, the
+extension derives a one-task starter from the submitted prompt, appends it as a durable session
+entry, and publishes the widget **before the model starts working**. This is the guarantee that was
+missing when plan creation depended on the model voluntarily calling `update_plan`. A tiny fix
+keeps its one task; a request with multiple independently meaningful steps should replace the
+starter with a complete multi-step plan using `update_plan` as its first tool call. Each new agent
+run creates a fresh visible plan while earlier plans remain in the session log. Assistant/tool
+continuation within the same run does not create another plan.
 
 The old rule mounted the card only while a plan, a delegated agent, a live activity phase or a
-stall existed. A model that answered a task in prose never created a plan, so the card flashed up
-for the seconds a turn spent in `waiting_model` and vanished the moment the turn settled —
-"the panel shows for a few seconds, then it is gone". The gate is now `ChatWindow`'s
-`showTaskProgress = hasTaskTrackerContent || (planToolAvailable && !isEmptyNew)`, and the card
-never unmounts itself on an empty plan: it paints its empty state ("No plan yet…") **folded**.
+stall existed. A model that skipped `update_plan` therefore left the card without content. The
+gate is now `ChatWindow`'s
+`showTaskProgress = hasTaskTrackerContent || (planToolAvailable && !isEmptyNew)`; the card never
+unmounts itself on an empty plan and keeps the folded empty state as a defensive fallback for
+sessions that do not load the task-tracker extension.
 
 Three rules keep that empty card cheap and its editor honest:
 
@@ -685,7 +687,7 @@ import the module in Node. `components/TaskProgressPanel.test.mjs` pins the fold
 the header's left-side fraction, the header's edit glyph, the editor's animated track and the Cancel
 cross-fade, the field glyphs and the remove plate, the two
 exceptions, and the sheet;
-`lib/task-tracker/extension.test.mjs` pins the plan-first instruction both with and without an existing session plan, including one-task sizing and follow-up continuity.
+`lib/task-tracker/extension.test.mjs` pins automatic durable plan creation before model work, including tiny tasks and replacement on subsequent runs; `lib/task-tracker/plan.test.mjs` pins the one-task starter shape.
 
 ## Conversation find
 

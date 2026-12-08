@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import { createTaskPlan, taskPlanFromSessionEntries, TASK_TRACKER_SESSION_ENTRY_TYPE, TASK_TRACKER_WIDGET_KEY, type TaskPlanItem } from "./plan";
 
-const TASK_TRACKER_GUIDANCE = `A task plan belongs to the current user request, not to the session. For each distinct new user request that asks you to do work, your first tool call must be update_plan, before reading, running, changing, checking, or delegating anything. Create a fresh plan for that request even when this session already has a saved plan: update_plan replaces the current visible plan and appends a new durable session entry, while earlier plans remain in session history. This applies to small fixes too — use a one-task plan when one task is enough, and split larger work into meaningful steps. A plain question that needs no tool or other work needs no plan. A follow-up that only clarifies or continues the current request keeps the existing plan; do not create another plan for assistant/tool continuation. Keep the plan current: mark a task in_progress when you begin it, completed only after its work is actually verified, and blocked when progress depends on an unresolved issue or on the user. Send the complete task list on every update. Keep completed plans visible until a distinct new actionable request replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
+const TASK_TRACKER_GUIDANCE = `Every agent run already begins with a durable one-task starter plan created automatically from the submitted prompt before you start working. This guarantees a visible plan even for a tiny task. If the request can be completed as one step, keep the starter task and update its status as you work; do not call update_plan just to recreate it. If the request needs multiple independently meaningful steps, your first tool call must be update_plan to replace the starter with the complete multi-step plan before reading, running, changing, checking, or delegating anything. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current: mark a task in_progress when you begin it, completed only after its work is actually verified, and blocked when progress depends on an unresolved issue or on the user. Send the complete task list on every update. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
 
 const taskStatus = Type.Union([
   Type.Literal("pending"),
@@ -50,9 +50,14 @@ export function createTaskTrackerExtension(): InlineExtension {
         restorePlan(ctx);
       });
 
-      // The plan lifecycle is request-scoped, not session-scoped. Always give the same
-      // instruction: an existing plan must not suppress a fresh plan for the next user request.
-      pi.on("before_agent_start", (event) => {
+      // Guarantee a durable plan before the model sees the request. A model can ignore
+      // instructions to call update_plan, so the starter plan is created by the host lifecycle
+      // hook rather than relying on the first generated tool call.
+      pi.on("before_agent_start", (event, ctx) => {
+        const prompt = (event as { prompt?: unknown }).prompt;
+        const starterPlan = createStarterTaskPlan(prompt);
+        pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, starterPlan);
+        publishPlan(ctx, starterPlan);
         event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
         return undefined;
       });
@@ -60,7 +65,7 @@ export function createTaskTrackerExtension(): InlineExtension {
       pi.registerTool(defineTool({
         name: "update_plan",
         label: "Update task plan",
-        description: "Create or replace the visible task plan for the current user request, not the whole session. Call it before starting work on each distinct actionable request, even if a previous request already has a saved plan. Use one task for a small fix or multiple meaningful steps for larger work. Update the complete list as tasks start, finish, or become blocked; mark tasks completed only after verifying their work.",
+        description: "Expand or revise the automatic one-task starter plan for the current request. Use this before doing other work when the request needs multiple independently meaningful steps; keep the starter unchanged for a tiny one-step task. Send the complete list each time and mark tasks completed only after verifying their work.",
         parameters: Type.Object({
           title: Type.String({ description: "Short title for the overall task." }),
           tasks: Type.Array(Type.Object({
