@@ -145,6 +145,7 @@ export const RUNTIME_METHODS = [
   "tasks.snapshots",
   "session.start",
   "session.exists",
+  "session.persistFile",
   "session.chatAccess",
   "session.state",
   "session.command",

@@ -86,8 +86,11 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
    in the runtime. The runtime seam (`in-process.ts`) resolves the path and, on a miss, asks this process's registry
    to write that conversation's own header and entries (`AgentSessionWrapper.persistUnflushedSessionFile`, exported
    as `persistRpcSessionFile` — the mechanism `persistBashOnlySession` already used); the web seam (`runtime.ts`) retries
-   past its stale listing cache and then reads the runtime's live `session.exists`. Only neither-a-file-nor-a-live-wrapper
-   is gone. Measured before that: the run answered "the conversation this prompt was scheduled for no longer exists" about
+   past its stale listing cache, reads the runtime's live `session.exists`, and when that wrapper is **alive and reports no
+   file** asks the runtime to write it over `session.persistFile` (the same `persistRpcSessionFile`, answered across the
+   socket). The live read alone was the second occurrence of the same bug: an unflushed wrapper's `sessionFile` is `null`,
+   so a seam that accepts only a path calls the conversation the reader is looking at deleted. Only
+   neither-a-file-nor-a-live-wrapper is gone. Measured before that: the run answered "the conversation this prompt was scheduled for no longer exists" about
    a chat the reader was looking at, and the row's **Send now** sat unchanged — the POST is a 202, so
    `SendLaterPendingCard.sendNow()` reads the run record it answers with and says the run's own sentence when it came
    back settled with no `sessionId` (`chat.sendLaterPendingSendNowFailed`, `chat.sendLaterPendingSendNowNoSession`).

@@ -52,6 +52,7 @@ import {
   hasBusyRpcSessionForCwd,
   listRpcSessionWrappers,
   onRpcSessionRegistered,
+  persistRpcSessionFile,
   renameRpcSession,
   setRpcChatUnlock,
   setRpcSessionTools,
@@ -1525,6 +1526,20 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
   }
 }
 
+      case "session.persistFile": {
+        // The file of a conversation pi has not written yet.
+        //
+        // Pi delays a session's first JSONL flush until a user or assistant message exists, so a chat
+        // the reader just opened (and armed with Send Later) is **alive with no file** — to a caller that
+        // reaches sessions by their file that is indistinguishable from a deleted conversation. The
+        // registry owns the wrapper, so it writes the file here: the same call the runtime's own
+        // scheduler clock makes in-process (`persistRpcSessionFile` in lib/scheduled-tasks/in-process.ts),
+        // answered across the socket for the web process's fallback clock. No wrapper, `sessionFile: null`.
+        const sessionId = required(params.sessionId, "sessionId");
+        const wrapper = getRpcSession(sessionId);
+        if (!wrapper || !alive(wrapper)) return { sessionFile: null };
+        return { sessionFile: persistRpcSessionFile(sessionId) };
+      }
       case "session.chatAccess": {
         // The chat policy is the runtime's: it built the session's tools and loaded its
         // extensions, so it is the only process that can say which tools a locked chat withholds.
@@ -2026,7 +2041,7 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
 const RUNTIME_METHOD_LIST = [
   "health", "info", "status", "events.replay",
   "sessions.list", "sessions.running", "sessions.hasBusyForCwd", "sessions.destroyForCwd", "sessions.enforceIdleCap",
-  "tasks.snapshots", "session.start", "session.exists", "session.chatAccess", "session.state", "session.command", "session.setTools",
+  "tasks.snapshots", "session.start", "session.exists", "session.persistFile", "session.chatAccess", "session.state", "session.command", "session.setTools",
   "session.setChatUnlock", "session.supervisorChanged", "session.rename", "session.setName", "session.appendCustomEntry", "session.lease", "session.release", "session.shutdown",
   "session.queuedMessages", "session.subscribe", "session.liveRead", "session.entries", "session.entry",
   "session.manager", "session.view", "session.autoName",

@@ -34,13 +34,16 @@ export const liveRunnerDeps: RunnerDeps = {
    * as they are — the run adds a prompt, nothing else. A conversation that has been deleted
    * is an ordinary failed run, said in the run's own record.
    *
-   * The file is looked for three ways, in this order: the web process's own path cache, a retry
+   * The file is looked for four ways, in this order: the web process's own path cache, a retry
    * past that cache (the runtime writes a new conversation's first file, and this process's
-   * listing is the one that has not seen it), then the runtime's **live** wrapper — pi delays a
-   * session's first flush until a message exists, so a chat armed with Send Later from a fresh
-   * composer has no file while it is open. The third read is the one that keeps that prompt
-   * deliverable while the fallback clock owns the schedule; only a conversation with neither a
-   * file nor a live wrapper is gone.
+   * listing is the one that has not seen it), then the runtime's **live** wrapper and the file it
+   * reports, then — when the wrapper is alive and reports **no** file — the runtime is asked to
+   * write it. Pi delays a session's first flush until a message exists, so a chat armed with Send
+   * Later from a fresh composer is a live wrapper with no file at all; a live read that takes only
+   * a path calls that conversation deleted while the reader is looking at it. Writing it is the
+   * runtime's own registry's job (`session.persistFile`, the same `persistRpcSessionFile` the
+   * runtime-side seam calls in `in-process.ts`). Only a conversation with neither a file nor a live
+   * wrapper is gone.
    */
   async startTargetSession(task) {
     if (!task.targetSessionId) throw new Error("A targeted run needs a target session id");
@@ -65,7 +68,21 @@ export const liveRunnerDeps: RunnerDeps = {
         { timeoutMs: 5_000, retries: 0 },
       ).catch(() => null);
       const liveFile = live?.alive === true && typeof live.sessionFile === "string" ? live.sessionFile : null;
-      if (liveFile && existsSync(liveFile)) sessionFile = liveFile;
+      if (liveFile && existsSync(liveFile)) {
+        sessionFile = liveFile;
+      } else if (live?.alive === true) {
+        // Alive, and pi has never written its file: the conversation the reader opened a moment ago
+        // and armed with Send Later. Ask the process that owns the wrapper to write it; a runtime of
+        // an older build has no such method, and its refusal leaves the answer below unchanged.
+        const persisted = await requestRuntime<{ sessionFile?: unknown }>(
+          "session.persistFile",
+          { sessionId: targetSessionId },
+          { timeoutMs: 5_000, retries: 0 },
+        ).catch(() => null);
+        if (typeof persisted?.sessionFile === "string" && existsSync(persisted.sessionFile)) {
+          sessionFile = persisted.sessionFile;
+        }
+      }
     }
     if (!sessionFile) {
       throw new Error(`The conversation this prompt was scheduled for no longer exists (${targetSessionId})`);
