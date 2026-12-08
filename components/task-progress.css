@@ -167,7 +167,7 @@
   .task-progress-body,
   .task-progress-body-inner > *,
   .task-progress-chevron,
-  .task-progress-heading-row {
+  .collapsible-card-header {
     transition: none;
   }
 }
