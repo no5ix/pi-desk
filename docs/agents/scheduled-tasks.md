@@ -179,7 +179,8 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   words stay in the row's box and nothing is created, which beats scheduling a prompt onto the branch the reader
   meant to replace. The conversation shows the wait as
   `SendLaterPendingCard`: the same pill the composer's card wears, the row's three **icon actions** of one round
-  shape and size (`.composer-send-later-action` — a glyph and no words: `↑` send now, the pencil edit, `×` cancel),
+  shape and size (`.composer-send-later-action` — a glyph and no words, a solid plate on `--bg-hover` and never
+  a dashed ring: `↑` send now, the pencil edit, `×` cancel),
   above the prompt's words in a bubble wearing the dashed edge of a send that has not landed; the pill it carries is
   plain like the composer's. **Edit** moves the prompt back to the dock's
   composer through `ChatInputHandle.restoreScheduledPrompt` (the composer's own restore path, so the pictures and the

@@ -229,8 +229,9 @@ of the wait) — it repeats nothing back. The moment is said
 once, above the card as a pill (`.composer-send-later-pill`, on the queue tray's band,
 pressing it opens the page again). The pill and the card keep their **plain** edges — the pill's words
 say the send is scheduled, and a dashed card made the reader's own prompt read as a draft nobody finished
-(`[data-send-later]` marks the armed card as state only and styles nothing); only the row's round actions
-and the waiting bubble wear the dashed `--send-later-edge`. An armed moment is read for as long as the draft lives, so it goes stale
+(`[data-send-later]` marks the armed card as state only and styles nothing). The row's round actions are
+solid plates on the app's hover surface (`--bg-hover` resting, `--bg-selected` under the pointer, like every
+round icon button), and only the waiting bubble wears the dashed `--send-later-edge`. An armed moment is read for as long as the draft lives, so it goes stale
 while the reader writes: the composer asks `useSendLaterClock` (the pill's own ticking clock,
 mounted only while armed) and a moment no longer in the future marks the pill (`[data-past]`),
 says the reason on the `+` page beside its `PICK A TIME` label (`.composer-send-later-past` words led by a

@@ -14307,9 +14307,9 @@ html.native-desktop :is(
  * The moment a composer prompt waits for. The pill rides above the card, on the queue
  * tray's band. The card and the pill keep their plain edges — a scheduled send is the
  * composer's normal job, not a mode the box has to announce, and the dashed card read as
- * an unfinished draft. Only the row's round actions (the clear ×, send-now, edit) and the
- * waiting bubble keep the dashed stroke (`--send-later-edge`), so the dashed edge marks
- * the things that act on the schedule, never the words. The `+` page picks the moment. */
+ * an unfinished draft. The row's round actions (the clear ×, send-now, edit) are solid
+ * plates on the app's hover surface, and only the waiting bubble keeps the dashed stroke
+ * (`--send-later-edge`) of a send that has not landed. The `+` page picks the moment. */
 .composer-send-later-row {
   display: flex;
   align-items: center;
@@ -14384,7 +14384,10 @@ html.native-desktop :is(
 }
 /* The moment row's icon actions: one round target of the pill's height, a glyph and no words. The
  * composer's × and the waiting prompt's send-now, edit and × are all this one shape, so three
- * actions on a phone's row read as one set. */
+ * actions on a phone's row read as one set. They are solid plates on the app's own hover/selected
+ * surfaces (the shape every round icon button in the app wears), never dashed outlines: a ring of
+ * short strokes around a glyph read as a placeholder the row had not filled in, and the plate is
+ * what makes the three targets of a scheduled prompt legible as buttons on both themes. */
 .composer-send-later-action {
   display: inline-flex;
   align-items: center;
@@ -14394,14 +14397,14 @@ html.native-desktop :is(
   height: 18px;
   padding: 0;
   border-radius: 50%;
-  background: none;
-  border: var(--send-later-edge);
+  background: var(--bg-hover);
+  border: none;
   color: var(--text-muted);
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
 }
 .composer-send-later-action:hover {
-  background: var(--bg-hover);
+  background: var(--bg-selected);
   color: var(--text);
 }
 /* The pressed action is inert while its own request is in flight. The row's other actions stay
