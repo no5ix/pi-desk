@@ -28,6 +28,17 @@ function publishPlan(ctx: unknown, plan: ReturnType<typeof createTaskPlan>): voi
   );
 }
 
+function clearPlan(ctx: unknown): void {
+  (ctx as TaskTrackerUi | undefined)?.ui?.setWidget?.(TASK_TRACKER_WIDGET_KEY, undefined);
+}
+
+function restorePlan(ctx: unknown): void {
+  const entries = (ctx as TaskTrackerUi | undefined)?.sessionManager?.getEntries?.() ?? [];
+  const plan = taskPlanFromSessionEntries(entries);
+  if (plan) publishPlan(ctx, plan);
+  else clearPlan(ctx);
+}
+
 export function createTaskTrackerExtension(): InlineExtension {
   return {
     name: "pi-desk-task-tracker",
@@ -82,7 +93,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         description: "Remove the visible task plan only when the user explicitly asks to clear or remove it. Do not use this when work finishes; completed plans remain visible as session history.",
         parameters: Type.Object({}),
         async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-          pi.appendEntry(TASK_TRACKER_ENTRY_TYPE, { clearTaskPlan: true });
+          pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, { clearTaskPlan: true });
           clearPlan(ctx);
           return {
             content: [{ type: "text", text: "Task plan cleared." }],
