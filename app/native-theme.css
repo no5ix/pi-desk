@@ -16681,6 +16681,22 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   pointer-events: auto;
 }
 
+/* The Task Progress card and the extension widgets above the composer are the
+   same shape: a full-width band that centres a max-width card. The band is
+   `.chat-composer-overlay > *`, so the overlay's blanket child rule hands it the
+   pointer across the whole column, and a tall card turns the empty margin at each
+   side into a dead zone the width of the chat — a wheel there moved nothing. The
+   band gives the pointer back (`.chat-composer-overlay > *` and this rule share a
+   specificity, so the source order here is what wins); the card and the widgets
+   take it. */
+.chat-task-tracker-band {
+  padding-inline: 16px;
+  pointer-events: none;
+}
+.chat-task-tracker-band > * {
+  pointer-events: auto;
+}
+
 /* The composer's shell is the same full-width band and paints the band's
    background; the card, the rows and the menus under it take the pointer, the
    margins under them scroll the chat. */

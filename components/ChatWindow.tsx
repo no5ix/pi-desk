@@ -2744,7 +2744,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           </div>
         )}
         {(hasTaskTrackerContent || aboveEditorWidgets.length > 0) && (
-          <div className="mb-2 w-full" style={{ padding: "0 16px" }}>
+          <div className="chat-task-tracker-band mb-2 w-full">
             {hasTaskTrackerContent && (
               <TaskProgressPanel
                 lines={taskTrackerLines ?? []}
