@@ -16949,9 +16949,12 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   gap: 6px;
 }
 .task-progress-heading-row .task-progress-heading { flex: 1; min-width: 0; }
-/* The fold is the rightmost thing on the header, after `Edit`. A ghost control: the band is
-   one surface, so the arrow takes a plate only under the pointer, never a border. */
-.task-progress-collapse {
+/* The header's two glyph controls are ghosts: the band is one surface, so the fold and the
+   `Edit` pencil carry no plate at rest and take one only under the pointer, never a border. A
+   filled pencil next to a bare arrow read as the band's primary action, and it is not — the
+   card's committed plate belongs to the draft's `Save plan`. */
+.task-progress-collapse,
+.task-progress-edit {
   display: inline-flex;
   width: 24px;
   height: 24px;
@@ -16968,11 +16971,13 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
     color var(--dur-fast) var(--ease-native),
     background var(--dur-fast) var(--ease-native);
 }
-.task-progress-collapse:hover {
+.task-progress-collapse:hover,
+.task-progress-edit:hover {
   background: var(--bg-hover);
   color: var(--text-muted);
 }
-.task-progress-collapse:focus-visible {
+.task-progress-collapse:focus-visible,
+.task-progress-edit:focus-visible {
   outline: 2px solid var(--menu-focus-ring);
   outline-offset: -2px;
 }
@@ -17020,6 +17025,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    state at once (only the movement is damped). */
 @media (prefers-reduced-motion: reduce) {
   .task-progress-collapse,
+  .task-progress-edit,
   .task-progress-body,
   .task-progress-body-inner > *,
   .task-progress-item-details,
@@ -17034,13 +17040,12 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    of the page's ink over the card's surface, one notch brighter on the pointer, the focus a
    ring drawn inside the plate. No hairlines anywhere on the card.
 
-   The controls are 24px glyph squares and carry no words: the header's `Edit` (pencil — its one
-   way into a plan, in every state, the empty one included), the editing header's `Add task`
+   The controls are 24px glyph squares and carry no words: the editing header's `Add task`
    (plus), `Cancel` (cross) and `Save plan` (check). A card header at a phone's width has no
    room for four words, and every one of them is a real button with an `aria-label` and a `title`
-   that spells the glyph out. A task row's remove is the exception below: a destructive plate,
-   sized to the box it destroys. */
-.task-progress-edit,
+   that spells the glyph out. The header's `Edit` pencil is a ghost of the band, not a plate
+   (above), and a task row's remove is the exception below: a destructive plate cut to the size
+   of the box it deletes, tinted 70% shallower than the app's destructive ink. */
 .task-progress-editor-action {
   display: inline-flex;
   width: 24px;
@@ -17058,12 +17063,10 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
     color var(--dur-fast) var(--ease-native),
     background var(--dur-fast) var(--ease-native);
 }
-.task-progress-edit:hover,
 .task-progress-editor-action:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text);
 }
-.task-progress-edit:focus-visible,
 .task-progress-editor-action:focus-visible {
   outline: 2px solid var(--menu-focus-ring);
   outline-offset: -2px;
@@ -17245,9 +17248,10 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 .task-progress-field > input::placeholder {
   color: var(--text-dim);
 }
-/* The remove plate is the size of the box it destroys: a square the height of the task's
-   field, and red, the app's one destructive plate (`var(--danger)`, the sidebar's Remove
-   recipe) with the page's ink for the cross, so it reads as destructive in both themes. */
+/* The remove plate is the size of the box it destroys and the colour of what it does, at rest
+   70% shallower than the app's destructive ink — a 30% wash of `var(--danger)` with the same
+   red for the cross, so the row is marked destructive without a saturated block punching
+   through the card. The pointer deepens the wash; the plate never grows. */
 .task-progress-editor-remove {
   display: inline-flex;
   width: 30px;
@@ -17258,16 +17262,16 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   border: 0;
   border-radius: var(--radius-md);
   padding: 0;
-  background: var(--danger);
-  color: var(--bg);
+  background: color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger);
   cursor: pointer;
   transition:
     color var(--dur-fast) var(--ease-native),
     background var(--dur-fast) var(--ease-native);
 }
 .task-progress-editor-remove:hover {
-  background: color-mix(in srgb, var(--danger) 84%, var(--bg));
-  color: var(--bg);
+  background: color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--danger);
 }
 .task-progress-editor-remove:focus-visible {
   outline: 2px solid var(--menu-focus-ring);

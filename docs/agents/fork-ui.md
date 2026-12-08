@@ -638,7 +638,9 @@ Three rules keep that empty card cheap and its editor honest:
   is the card's one way into a plan in every state, the empty one included: with a plan it edits
   that plan, with none it opens the same one-row draft the body used to carry an "Add tasks"
   button for. That button is gone — the body is words only. Opening the editor also opens the
-  fold, because a draft behind a closed band is a draft nobody sees.
+  fold, because a draft behind a closed band is a draft nobody sees. The pencil is a **ghost** of
+  the band, sharing `.task-progress-collapse`'s rule: no plate at rest, one only under the
+  pointer, because the card's one committed plate belongs to the draft's `Save plan`.
 - **The draft rides the same animated fold as the rows.** `{expanded && editing && …}` unmounted
   the fields, so folding the card mid-edit jumped; the editor is a second
   `.task-progress-body` (`0fr → 1fr`, clipped, `inert` when closed) and closes and reopens in one
@@ -648,8 +650,9 @@ In the editor, every box is a `.task-progress-field`: a glyph in front of the wo
 list, a task's checks, the detail's lines) inside the 30px well, with the input transparent and
 the focus ring on the box (`:focus-within`) so it rings glyph and words as one field. The row's
 remove plate is a 30px square — the height of the box it deletes, and square because width equals
-height — on the app's destructive plate (`var(--danger)` with the page's ink for the cross, the
-sidebar's Remove recipe, so it reads red in both themes).
+height — and red at **30% of `var(--danger)`** (70% shallower than the filled destructive plate,
+the same red for the cross, deepened to 45% on the pointer), so a row is marked destructive
+without a saturated block punching through the card.
 
 The exceptions are the conversations whose session registers no `update_plan`: a locked chat and
 a side chat, because `lib/rpc-manager.ts` builds no Pi Desk builtins for them (`builtins` is

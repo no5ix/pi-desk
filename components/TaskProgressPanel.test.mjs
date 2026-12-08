@@ -68,10 +68,16 @@ test("every editor box carries a glyph and the remove plate is a red square", ()
   assert.match(panelSource, /<Field icon=\{<PlanFieldIcon className="task-progress-field-icon" \/>/);
   assert.match(panelSource, /<Field icon=\{<TaskFieldIcon className="task-progress-field-icon" \/>/);
   assert.match(panelSource, /task-progress-editor-description" icon=\{<DetailFieldIcon/);
-  // Same height as the task's box, and a square: width === height.
+  // Same height as the task's box, and a square: width === height. Red at 30% of the app's
+  // destructive ink — 70% shallower than the filled plate, so the row is marked destructive
+  // without a saturated block punching through the card.
   assert.match(theme, /\.task-progress-editor-remove \{[\s\S]*?width: 30px;\s*height: 30px;/);
-  assert.match(theme, /\.task-progress-editor-remove \{[\s\S]*?background: var\(--danger\);/);
+  assert.match(theme, /\.task-progress-editor-remove \{[\s\S]*?background: color-mix\(in srgb, var\(--danger\) 30%, transparent\);/);
   assert.match(theme, /\.task-progress-editor-task \{ display: grid; grid-template-columns: minmax\(0, 1fr\) auto 30px;/);
+  // The header's pencil is a ghost of the band: no plate at rest, one only on the pointer. The
+  // card's committed plate belongs to the draft's `Save plan`, not to a control always visible.
+  assert.match(theme, /\.task-progress-collapse,\n\.task-progress-edit \{[\s\S]*?background: transparent;/);
+  assert.doesNotMatch(theme, /\.task-progress-edit,\n\.task-progress-editor-action \{/);
 });
 
 test("a locked chat or side chat gets no write affordance in any state", () => {
