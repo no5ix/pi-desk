@@ -268,7 +268,7 @@ export function TaskProgressPanel({
   // the one visibility rule that remains (a session with no plan tool shows the card only
   // when it has content) — see `planToolAvailable` in `ChatWindow`.
   const hasContent = Boolean(plan) || subagents.length > 0 || Boolean(activity) || Boolean(stall);
-  // A card with nothing to read is folded by default: its band says `No plan` in one line and
+  // A card with nothing to read is folded by default: its band is one line reading `0/0` and
   // takes no room above the composer until there is a step to show. A card with content opens.
   // It is the default, never a lock — the fold stays the reader's control.
   const [expanded, setExpanded] = useState(hasContent);
@@ -338,10 +338,12 @@ export function TaskProgressPanel({
                 <span className="task-progress-meter-fill" style={{ width: `${progress.percent}%` }} />
               </span>
             )}
-            {progress && <span className="task-progress-count">{progress.completed}/{progress.total}</span>}
+            {/* The fraction sits on the left, right after the words, in every state: a plan with
+                no steps is `0/0`, the same number the band carries once steps arrive. The empty
+                state's words belong to the body, never to the band. */}
+            <span className="task-progress-count">{progress ? `${progress.completed}/${progress.total}` : "0/0"}</span>
           </span>
           <span className="task-progress-heading-meta">
-            {!progress && <span className="task-progress-count">No plan</span>}
             {blockedCount > 0 && <span className="task-progress-blocked-count">{blockedCount} blocked</span>}
             {runningSubagents > 0 && <span className="task-progress-count">{runningSubagents} agent{runningSubagents === 1 ? "" : "s"} running</span>}
           </span>
