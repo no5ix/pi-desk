@@ -2759,6 +2759,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           <div className="chat-task-tracker-band mb-2 w-full">
             {showTaskProgress && (
               <TaskProgressPanel
+                // The card is a fixture of ONE conversation. ChatWindow stays mounted across a
+                // session switch, so its local state (an open plan editor) survives the switch and
+                // session B opened already in edit mode: the key is the conversation, so switching
+                // hands the next conversation a card in its own starting state.
+                key={session?.id ?? "new-session"}
                 lines={taskTrackerLines ?? []}
                 subagents={subagentTasks}
                 activity={agentPhase}

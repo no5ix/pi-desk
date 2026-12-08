@@ -144,7 +144,12 @@ function TaskEditor({ plan, onCancel, onSave }: { plan: TaskPlan; onCancel: () =
             <option value="blocked">Blocked</option>
           </select>
           <button type="button" className="task-progress-editor-remove" onClick={() => removeTask(task.id)} aria-label="Remove task">×</button>
-          <input className="task-progress-editor-description" aria-label="Task description" placeholder="Optional detail" value={task.description ?? ""} maxLength={500} onChange={(event) => updateTask(task.id, { description: event.target.value })} />
+          {/* A row the reader has not written yet has nothing to add detail *to*: the empty
+              plan opens as a title box, a status and a ×, and the detail box appears with the
+              first word of a task. */}
+          {(task.description?.trim() || task.title.trim()) && (
+            <input className="task-progress-editor-description" aria-label="Task description" placeholder="Optional detail" value={task.description ?? ""} maxLength={500} onChange={(event) => updateTask(task.id, { description: event.target.value })} />
+          )}
         </div>
       ))}
       <div className="task-progress-editor-actions">
@@ -237,12 +242,24 @@ export function TaskProgressPanel({
             {!progress && <span className="task-progress-count">No plan</span>}
             {blockedCount > 0 && <span className="task-progress-blocked-count">{blockedCount} blocked</span>}
             {runningSubagents > 0 && <span className="task-progress-count">{runningSubagents} agent{runningSubagents === 1 ? "" : "s"} running</span>}
-            <Chevron className="task-progress-chevron" />
           </span>
         </button>
+        {/* The band's order is the card's own: words, the plan's fraction, then the two
+            controls at the end of the line — `Edit` first, the fold last, the arrow the
+            rightmost thing on the header. The arrow is the card's fold, so it is its own
+            button and carries the `aria-expanded` its rotation answers. */}
         {plan && canWritePlan && !editing && (
           <button type="button" className="task-progress-edit" onClick={() => { setDraft({ ...plan, tasks: plan.tasks.map((task) => ({ ...task })) }); setEditing(true); }}>Edit</button>
         )}
+        <button
+          type="button"
+          className="task-progress-collapse"
+          aria-expanded={expanded}
+          aria-label={expanded ? "Collapse task progress" : "Expand task progress"}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <Chevron className="task-progress-chevron" />
+        </button>
       </div>
       {/* Everything under the header band is padded by this box: the band itself runs
           edge to edge so its plate carries the card's radius. */}
@@ -311,10 +328,13 @@ export function TaskProgressPanel({
                   <span className="task-progress-section-label">DELEGATED AGENTS</span>
                   {subagents.map((item) => (
                     <div className="task-progress-subagent" key={item.sessionId}>
-                      <span className={`task-progress-subagent-dot is-${item.status}`} />
+                      {/* A finished run is ticked, not dotted: the check is the same mark the
+                          plan's own rows use, so the two lists read as one idea. */}
+                      {item.status === "completed"
+                        ? <span className="task-progress-subagent-mark" aria-hidden="true">{statusMark("completed")}</span>
+                        : <span className={`task-progress-subagent-dot is-${item.status}`} />}
                       <span className="task-progress-subagent-copy">
                         <strong>{item.description}</strong>
-                        <small>{item.profile}</small>
                       </span>
                       <span className="task-progress-item-status">{subagentStatusLabel(item.status)}</span>
                     </div>

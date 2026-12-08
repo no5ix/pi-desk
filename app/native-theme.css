@@ -16789,16 +16789,20 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   color: var(--text-dim);
   transition: transform var(--dur-base) var(--ease-native);
 }
-.task-progress-heading[aria-expanded="true"] .task-progress-chevron {
+/* The arrow answers the button it belongs to: the fold is its own control at the end of the
+   band, so `aria-expanded` lives there. */
+.task-progress-collapse[aria-expanded="true"] .task-progress-chevron {
   transform: rotate(90deg);
 }
 /* The meter is a member of the header band, wedged between the card's words and its
    `9/9`: it takes the room the title leaves, so the band is icon, label, bar, fraction.
-   4px, because a 3px hairline reads as a divider at a header's height. */
+   4px, because a 3px hairline reads as a divider at a header's height. 80px long — the
+   double of what it started at: a 40px bar makes 8/9 and 9/9 the same picture, and the
+   fraction is the card's one number, so the bar has to show its progress as a length. */
 .task-progress-meter {
-  width: 40px;
-  min-width: 24px;
-  flex: 1 1 40px;
+  width: 80px;
+  min-width: 48px;
+  flex: 1 1 80px;
   height: 4px;
   overflow: hidden;
   border-radius: 999px;
@@ -16945,6 +16949,33 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   gap: 8px;
 }
 .task-progress-heading-row .task-progress-heading { flex: 1; min-width: 0; }
+/* The fold is the rightmost thing on the header, after `Edit`. A ghost control: the band is
+   one surface, so the arrow takes a plate only under the pointer, never a border. */
+.task-progress-collapse {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--menu-row-radius);
+  padding: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-native),
+    background var(--dur-fast) var(--ease-native);
+}
+.task-progress-collapse:hover {
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+.task-progress-collapse:focus-visible {
+  outline: 2px solid var(--menu-focus-ring);
+  outline-offset: -2px;
+}
 
 /* The expand/collapse, on the recipe every engine in this app animates:
    `grid-template-rows: 0fr → 1fr` with a child that clips (`interpolate-size` and
@@ -16988,6 +17019,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 /* The height is the motion; a reduced-motion reader gets the sections at their end
    state at once (only the movement is damped). */
 @media (prefers-reduced-motion: reduce) {
+  .task-progress-collapse,
   .task-progress-body,
   .task-progress-body-inner > *,
   .task-progress-item-details,
@@ -16998,15 +17030,41 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
     transition: none;
   }
 }
+/* Every button on this card is a borderless plate, the recipe `.bg-tasks-action` uses: a film
+   of the page's ink over the card's surface, one notch brighter on the pointer, the focus a
+   ring drawn inside the plate. No hairlines anywhere on the card. */
 .task-progress-edit,
 .task-progress-empty-add,
+.task-progress-editor-remove,
 .task-progress-editor-actions button {
-  border: var(--hairline) solid var(--border);
-  border-radius: 6px;
-  padding: 3px 8px;
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--menu-row-radius);
+  padding: 0 8px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-muted);
   font-size: var(--fs-micro);
   cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-native),
+    background var(--dur-fast) var(--ease-native);
+}
+.task-progress-edit:hover,
+.task-progress-empty-add:hover,
+.task-progress-editor-remove:hover,
+.task-progress-editor-actions button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.task-progress-edit:focus-visible,
+.task-progress-empty-add:focus-visible,
+.task-progress-editor-remove:focus-visible,
+.task-progress-editor-actions button:focus-visible {
+  outline: 2px solid var(--menu-focus-ring);
+  outline-offset: -2px;
 }
 /* The card is on screen from the first moment of a conversation, so the empty state is a
    state it paints in words: one muted line, and the way to start a plan where the
@@ -17074,29 +17132,71 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 .task-progress-subagent-dot.is-aborted,
 .task-progress-subagent-dot.is-interrupted { background: var(--text-danger, #c55); }
 .task-progress-subagent-copy { display: grid; gap: 1px; }
-.task-progress-subagent-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.task-progress-subagent-copy small { color: var(--text-muted); font-size: var(--fs-micro); }
+/* A delegated agent is a row of the same list as the plan's tasks, so its title carries
+   `.task-progress-item-title`'s size and weight exactly: 12px, unbolded, and the two
+   sections read as one document and not a table and a headline. The agent's profile is not
+   painted at all — the row is the work it was given, and the status word says where it is. */
+.task-progress-subagent-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-caption, 12px);
+  font-weight: normal;
+}
+/* A finished run is ticked, not dotted: the same box, ink and size as the plan's own
+   `.task-progress-mark`, so a completed agent's check stands under the tasks' checks. */
+.task-progress-subagent-mark {
+  width: 14px;
+  flex: 0 0 14px;
+  color: var(--text-success, #299764);
+  font-size: 12px;
+  text-align: center;
+}
 .task-progress-editor { display: grid; gap: 9px; margin: 10px 0; }
 .task-progress-editor-label { display: grid; gap: 4px; color: var(--text-muted); font-size: var(--fs-micro); }
+/* The editor's fields are borderless wells: the same film of ink as the buttons, a step
+   deeper when the caret is in them. The plate is the boundary; no hairline is drawn. */
 .task-progress-editor input,
 .task-progress-editor select {
   min-width: 0;
   height: 30px;
-  border: var(--hairline) solid var(--border);
-  border-radius: 6px;
-  padding: 0 7px;
-  background: var(--bg-panel, transparent);
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: 0 9px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
   color: var(--text);
   font: inherit;
   font-size: var(--fs-caption);
+  transition: background var(--dur-fast) var(--ease-native);
+}
+.task-progress-editor input:hover,
+.task-progress-editor select:hover {
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+}
+.task-progress-editor input:focus,
+.task-progress-editor select:focus {
+  background: var(--bg-selected);
+  outline: 2px solid var(--menu-focus-ring);
+  outline-offset: -2px;
+}
+.task-progress-editor input::placeholder {
+  color: var(--text-dim);
 }
 .task-progress-editor-task { display: grid; grid-template-columns: minmax(0, 1fr) auto 24px; gap: 5px; }
 .task-progress-editor-description { grid-column: 1 / -1; }
-.task-progress-editor-remove { color: var(--text-muted); }
+.task-progress-editor-remove { width: 24px; padding: 0; }
 .task-progress-editor-actions { display: flex; align-items: center; gap: 6px; }
 .task-progress-editor-actions span { flex: 1; }
 .task-progress-editor-actions button:disabled { opacity: .45; cursor: not-allowed; }
-.task-progress-editor-actions button.is-primary { color: var(--text-primary); border-color: var(--border-strong, var(--border-subtle)); }
+/* The card's one committed action is the deepest plate on it, in the card's own ink —
+   a plate, never an outline. */
+.task-progress-editor-actions button.is-primary {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.task-progress-editor-actions button.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+}
 .task-progress-editor-hint { margin: 0; color: var(--text-muted); font-size: var(--fs-micro); }
 
 /* The composer's shell is the same full-width band and paints the band's
