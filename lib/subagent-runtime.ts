@@ -42,7 +42,8 @@ import { projectTrustReloadOptions } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import { createProjectCommandBashExtension } from "./project-command-env";
 import type { McpHost } from "./mcp-host";
-import { createSubagentMcpPolicyExtension } from "./mcp-read-only-policy";
+import { createSubagentMcpPolicyExtension, isReadOnlySelection, isWriteCapableTool } from "./mcp-read-only-policy";
+import { readSessionToolSelection } from "./session-tool-selection";
 import { resolveShellTools } from "./powershell-settings";
 import { isBuiltInSubagentsEnabled, readSubagentSettings } from "./subagent-settings";
 import { markSubagentReportRun } from "./subagent-report-runs";
@@ -547,6 +548,30 @@ function expectedSubagentModel(
   }
 }
 
+/**
+ * A session pinned to a read-only tool selection (the Read-only preset) keeps the `Agent` tool, so
+ * it refuses a child whose tools can write files or run commands: the child would do exactly what
+ * the pin keeps the parent from doing. Read-only profiles (`explore`, `plan`) and chat-only ones run.
+ *
+ * The pin is read from the parent's own entries, the same source the MCP read-only policy uses
+ * (`lib/mcp-read-only-policy.ts`), so the two policies answer from one rule. For a resumed child the
+ * tools are its live active set, not the profile's: a profile can move while a resumed child keeps
+ * what it was spawned with.
+ */
+function refuseWriteCapableChild(
+  parentContext: StartSubagentRequest["parentContext"],
+  name: string,
+  tools: () => readonly string[],
+): void {
+  const entries = parentContext.sessionManager.getEntries() as unknown as SessionEntry[];
+  if (!isReadOnlySelection(readSessionToolSelection(entries))) return;
+  // Resolved only under a read-only pin, so no other parent ever asks a reopened child for its tools.
+  const writing = tools().filter(isWriteCapableTool);
+  if (writing.length === 0) return;
+  const list = writing.join(", ");
+  throw new Error(`This session uses a read-only tool selection, so it cannot run the "${name}" subagent, whose tools can change files or run commands (${list}). Use a read-only profile such as "explore" or "plan", or switch the session to a preset that allows changes.`);
+}
+
 function parentContextText(parent: HostSession): string {
   const messages = parent.inner.sessionManager.buildSessionContext().messages;
   const serialized = JSON.stringify(messages);
@@ -620,6 +645,9 @@ export function createSubagentController(
     try {
       const profile = resolveSubagentProfile(parent.cwd, request.profile);
       if (!profile) throw new Error(`Unknown or disabled subagent profile: ${request.profile}`);
+      // Refused before a worktree or a child session exists: a read-only parent must not pay for an
+      // isolated checkout it will never use, nor leave one behind for the run that never started.
+      refuseWriteCapableChild(request.parentContext, profile.name, () => profile.tools);
 
       const runInBackground = request.runInBackground ?? profile.runInBackground;
       const isolation = profile.isolation === "off" ? undefined : request.isolation ?? profile.isolation;
@@ -987,6 +1015,7 @@ export function createSubagentController(
     if (!wrapper?.isAlive()) wrapper = await dependencies.reopenSession(request.sessionId, sessionPath);
     if (!wrapper.isAlive()) throw new Error("Subagent session is no longer available");
     if (wrapper.isRunning()) throw new Error("Subagent is already running");
+    refuseWriteCapableChild(request.parentContext, existing.profile, () => wrapper.inner.getActiveToolNames());
     // The run prompts the SDK session directly, past the wrapper's `send()`, so refuse here as
     // `send()` does: an isolated child's worktree is removed when its run ends, and a run in the
     // missing folder would only let the model's tools fail (and `write` recreate it outside git).
