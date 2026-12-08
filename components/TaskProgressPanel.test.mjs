@@ -36,10 +36,42 @@ test("an empty conversation renders the card instead of nothing", () => {
   assert.ok(html.includes("task-progress-panel"));
 });
 
-test("the empty state offers a plan where the conversation can write one", () => {
+test("the empty state opens a plan from the header, not from a button in its body", () => {
+  // The card's verbs live in its band. The empty state is one muted sentence: the pencil in the
+  // header is the way into a plan, in every state, and it reuses the card's own editing logic.
   const writable = render({ lines: [], onSavePlan: () => {} });
-  assert.match(writable, /Add tasks/);
-  assert.match(writable, /task-progress-empty-add/);
+  assert.match(writable, /aria-label="Edit plan"/);
+  assert.match(writable, /task-progress-edit/);
+  assert.doesNotMatch(writable, /Add tasks/);
+  assert.doesNotMatch(writable, /task-progress-empty-add/);
+});
+
+test("a card with nothing to read is folded by default; a card with a plan opens", () => {
+  const empty = render({ lines: [], onSavePlan: () => {} });
+  assert.match(empty, /aria-expanded="false"/);
+  assert.doesNotMatch(empty, /aria-expanded="true"/);
+  const planned = render({ lines: planLines([task("a", "in_progress", "Read the report")]), onSavePlan: () => {} });
+  assert.match(planned, /aria-expanded="true"/);
+});
+
+test("the draft rides the card's animated fold instead of unmounting under it", () => {
+  // Folding the card mid-edit used to drop the fields out of the tree: the collapse jumped. The
+  // editor is a `0fr → 1fr` track like the rows, so the boxes close and reopen in one move.
+  assert.doesNotMatch(panelSource, /expanded && editing && draft/);
+  assert.match(panelSource, /editing && draft && \(\n\s*<div className=\{`task-progress-body/);
+  const openTrack = panelSource.match(/inert=\{!expanded\}/g) ?? [];
+  assert.equal(openTrack.length, 2, "the rows and the draft each ride a clipped, inert track");
+});
+
+test("every editor box carries a glyph and the remove plate is a red square", () => {
+  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  assert.match(panelSource, /<Field icon=\{<PlanFieldIcon className="task-progress-field-icon" \/>/);
+  assert.match(panelSource, /<Field icon=\{<TaskFieldIcon className="task-progress-field-icon" \/>/);
+  assert.match(panelSource, /task-progress-editor-description" icon=\{<DetailFieldIcon/);
+  // Same height as the task's box, and a square: width === height.
+  assert.match(theme, /\.task-progress-editor-remove \{[\s\S]*?width: 30px;\s*height: 30px;/);
+  assert.match(theme, /\.task-progress-editor-remove \{[\s\S]*?background: var\(--danger\);/);
+  assert.match(theme, /\.task-progress-editor-task \{ display: grid; grid-template-columns: minmax\(0, 1fr\) auto 30px;/);
 });
 
 test("a locked chat or side chat gets no write affordance in any state", () => {
@@ -125,7 +157,9 @@ test("the card's styles are fork-sheet rules, not a stylesheet a component owns"
     "task-progress-heading",
     "task-progress-empty",
     "task-progress-empty-copy",
-    "task-progress-empty-add",
+    "task-progress-field",
+    "task-progress-field-icon",
+    "task-progress-editor-remove",
   ]) {
     assert.ok(theme.includes(`.${name}`), `.${name} is a rule in app/native-theme.css`);
   }

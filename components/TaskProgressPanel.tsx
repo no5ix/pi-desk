@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   parseTaskPlanLines,
   taskPlanProgress,
@@ -148,13 +148,57 @@ function CheckIcon({ className }: { className?: string }) {
   );
 }
 
+/* The glyph in front of each editor box. The placeholders say what a box takes; the glyph says
+   which *kind* of box it is at a glance, so a plan's title, one task's title and one task's
+   detail are three shapes before they are three sentences. They are `aria-hidden`: the input
+   carries its own `aria-label`, and a name read twice is noise for a reader with no eyes. */
+function PlanFieldIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" />
+    </svg>
+  );
+}
+
+function TaskFieldIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m3 6 2 2 3-3M3 15l2 2 3-3" />
+      <path d="M12 6h9M12 17h9" />
+    </svg>
+  );
+}
+
+function DetailFieldIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 6h16M4 12h11M4 18h7" />
+    </svg>
+  );
+}
+
+/** One editor box: the glyph, then the field. The plate is the *box*, so the icon sits inside
+ *  the well and the input itself stays transparent — the focus ring is drawn on the box
+ *  (`:focus-within`), which is the ring around the whole field, not around its words. */
+function Field({ className, icon, children }: { className?: string; icon: ReactNode; children: ReactNode }) {
+  return (
+    <label className={`task-progress-field${className ? ` ${className}` : ""}`}>
+      {icon}
+      {children}
+    </label>
+  );
+}
+
 /** A plan cannot carry more tasks than the tracker's own ceiling. */
 const MAX_PLAN_TASKS = 30;
 
 /** The plan's editable body: the fields, and only the fields. The draft's state and its verbs
  *  live in the card's header band (beside the fold, where the card's controls are), so this
- *  reads the draft and reports every change upward. The labels live *inside* the boxes as the
- *  placeholders a plan needs when it is empty: `Plan title`, `Task title`, `Optional detail`. */
+ *  reads the draft and reports every change upward. Each box carries a glyph in front of its
+ *  words, and the labels live *inside* the boxes as the placeholders a plan needs when it is
+ *  empty: `Plan title`, `Task title`, `Optional detail`. The row's remove plate is a red square
+ *  the height of the task's box, so the thing it deletes and the thing it deletes are the same size. */
 function TaskEditor({ plan, onChange, onRemoveTask }: { plan: TaskPlan; onChange: (next: TaskPlan) => void; onRemoveTask: (id: string) => void }) {
   const updateTask = (id: string, patch: Partial<TaskPlanItem>) => onChange({
     ...plan,
@@ -164,10 +208,14 @@ function TaskEditor({ plan, onChange, onRemoveTask }: { plan: TaskPlan; onChange
   });
   return (
     <div className="task-progress-editor">
-      <input aria-label="Plan title" placeholder="Plan title" value={plan.title} maxLength={160} onChange={(event) => onChange({ ...plan, title: event.target.value })} />
+      <Field icon={<PlanFieldIcon className="task-progress-field-icon" />}>
+        <input aria-label="Plan title" placeholder="Plan title" value={plan.title} maxLength={160} onChange={(event) => onChange({ ...plan, title: event.target.value })} />
+      </Field>
       {plan.tasks.map((task) => (
         <div className="task-progress-editor-task" key={task.id}>
-          <input aria-label="Task title" placeholder="Task title" value={task.title} maxLength={240} onChange={(event) => updateTask(task.id, { title: event.target.value })} />
+          <Field icon={<TaskFieldIcon className="task-progress-field-icon" />}>
+            <input aria-label="Task title" placeholder="Task title" value={task.title} maxLength={240} onChange={(event) => updateTask(task.id, { title: event.target.value })} />
+          </Field>
           <select aria-label="Task status" value={task.status} onChange={(event) => updateTask(task.id, { status: event.target.value as TaskStatus })}>
             <option value="pending">Upcoming</option>
             <option value="in_progress">In progress</option>
@@ -175,7 +223,9 @@ function TaskEditor({ plan, onChange, onRemoveTask }: { plan: TaskPlan; onChange
             <option value="blocked">Blocked</option>
           </select>
           <button type="button" className="task-progress-editor-remove" onClick={() => onRemoveTask(task.id)} aria-label="Remove task" title="Remove task"><CloseIcon /></button>
-          <input className="task-progress-editor-description" aria-label="Task description" placeholder="Optional detail" value={task.description ?? ""} maxLength={500} onChange={(event) => updateTask(task.id, { description: event.target.value })} />
+          <Field className="task-progress-editor-description" icon={<DetailFieldIcon className="task-progress-field-icon" />}>
+            <input aria-label="Task description" placeholder="Optional detail" value={task.description ?? ""} maxLength={500} onChange={(event) => updateTask(task.id, { description: event.target.value })} />
+          </Field>
         </div>
       ))}
       <p className="task-progress-editor-hint">Saving asks the agent to persist these changes with its task-plan tool.</p>
@@ -213,17 +263,32 @@ export function TaskProgressPanel({
 }) {
   const planKey = lines.join("\n");
   const plan = useMemo(() => parseTaskPlanLines(planKey ? [planKey] : []), [planKey]);
-  const [expanded, setExpanded] = useState(true);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<TaskPlan | null>(plan);
-  useEffect(() => {
-    if (!editing) setDraft(plan);
-  }, [plan, editing]);
   // The card is a fixture of the conversation, never a widget that comes and goes: an
   // empty plan is a state it renders, not a reason to unmount. The conversation page owns
   // the one visibility rule that remains (a session with no plan tool shows the card only
   // when it has content) — see `planToolAvailable` in `ChatWindow`.
   const hasContent = Boolean(plan) || subagents.length > 0 || Boolean(activity) || Boolean(stall);
+  // A card with nothing to read is folded by default: its band says `No plan` in one line and
+  // takes no room above the composer until there is a step to show. A card with content opens.
+  // It is the default, never a lock — the fold stays the reader's control.
+  const [expanded, setExpanded] = useState(hasContent);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<TaskPlan | null>(plan);
+  useEffect(() => {
+    if (!editing) setDraft(plan);
+  }, [plan, editing]);
+  // The fold follows the card's one content rule, and the *transition* is the trigger
+  // (`hadContentRef`), never the state: an empty card is folded (the default the reader met), a
+  // card the agent just gave a plan opens to show it, and a plan the agent empties folds back.
+  // Keying on the transition is what leaves a reader who folded a card full of rows alone: the
+  // card has content the whole time, so nothing ever re-opens it under them.
+  const hadContentRef = useRef(hasContent);
+  useEffect(() => {
+    const hadContent = hadContentRef.current;
+    hadContentRef.current = hasContent;
+    if (editing || hadContent === hasContent) return;
+    setExpanded(hasContent);
+  }, [hasContent, editing]);
   const canWritePlan = Boolean(onSavePlan) && canEditPlan;
 
   const displayedPlan = editing ? draft : plan;
@@ -241,6 +306,14 @@ export function TaskProgressPanel({
     ? current
     : { ...current, tasks: [...current.tasks, { id: `manual-${Date.now()}-${current.tasks.length}`, title: "", status: "pending" }] });
   const removeDraftTask = (id: string) => setDraft((current) => current && { ...current, tasks: current.tasks.filter((task) => task.id !== id) });
+  // The header's edit glyph is the card's one way into a plan, in every state: with a plan it
+  // edits that plan, with none it opens the same one-row draft the empty state used to carry.
+  const startEditing = () => {
+    setDraft(plan ? { ...plan, tasks: plan.tasks.map((task) => ({ ...task })) } : emptyPlanDraft());
+    setEditing(true);
+    // A draft behind a folded band is a draft nobody sees, so opening the editor opens the card.
+    setExpanded(true);
+  };
   const canSaveDraft = Boolean(draft?.title.trim())
     && (draft?.tasks.length ?? 0) > 0
     && (draft?.tasks.every((task) => task.title.trim().length > 0) ?? false);
@@ -278,13 +351,13 @@ export function TaskProgressPanel({
             header. The arrow is the card's fold, so it is its own button and carries the
             `aria-expanded` its rotation answers. Editing takes the band over: `Add task`,
             `Cancel` and `Save plan` ride here as glyphs, the deepest plate committed last. */}
-        {plan && canWritePlan && !editing && (
+        {canWritePlan && !editing && (
           <button
             type="button"
             className="task-progress-edit"
             aria-label="Edit plan"
             title="Edit plan"
-            onClick={() => { setDraft({ ...plan, tasks: plan.tasks.map((task) => ({ ...task })) }); setEditing(true); }}
+            onClick={startEditing}
           >
             <PencilIcon />
           </button>
@@ -349,22 +422,14 @@ export function TaskProgressPanel({
         {!editing && (
           <div className={`task-progress-body${expanded ? " is-open" : ""}`} inert={!expanded}>
             <div className="task-progress-body-inner">
-              {/* Nothing to show is a state with words, and where the conversation can write a
-                  plan it carries the way to start one. */}
+              {/* Nothing to show is a state with words. The way to start a plan is the header's
+                  edit glyph, never a button in this body: the card's verbs live in its band, and
+                  an empty band is one line, not a panel with a call to action in it. */}
               {!hasContent && (
                 <div className="task-progress-empty">
                   <span className="task-progress-empty-copy">
                     No plan yet. During multi-step work the agent keeps its steps here.
                   </span>
-                  {canWritePlan && (
-                    <button
-                      type="button"
-                      className="task-progress-empty-add"
-                      onClick={() => { setDraft(emptyPlanDraft()); setEditing(true); }}
-                    >
-                      Add tasks
-                    </button>
-                  )}
                 </div>
               )}
               {/* The plan's own title is the panel's first line: the band says what the card
@@ -415,7 +480,17 @@ export function TaskProgressPanel({
             </div>
           </div>
         )}
-        {expanded && editing && draft && <TaskEditor plan={draft} onChange={(next) => setDraft(next)} onRemoveTask={removeDraftTask} />}
+        {/* The draft animates with the card. Unmounting the fields on a fold is what made the
+            collapse jump: the editor rides the same `0fr → 1fr` track as the rows, so a reader
+            who folds the card mid-edit watches the boxes close and reopen, and `inert` keeps
+            the clipped fields out of the tab order. */}
+        {editing && draft && (
+          <div className={`task-progress-body${expanded ? " is-open" : ""}`} inert={!expanded}>
+            <div className="task-progress-body-inner">
+              <TaskEditor plan={draft} onChange={(next) => setDraft(next)} onRemoveTask={removeDraftTask} />
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

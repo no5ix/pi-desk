@@ -625,9 +625,31 @@ stall existed. A model that answered a task in prose never created a plan, so th
 for the seconds a turn spent in `waiting_model` and vanished the moment the turn settled —
 "the panel shows for a few seconds, then it is gone". The gate is now `ChatWindow`'s
 `showTaskProgress = hasTaskTrackerContent || (planToolAvailable && !isEmptyNew)`, and the card
-never unmounts itself on an empty plan: it paints its empty state ("No plan yet…" plus an
-**Add tasks** button that opens the plan editor and hands the result to the agent through
-`update_plan`).
+never unmounts itself on an empty plan: it paints its empty state ("No plan yet…") **folded**.
+
+Three rules keep that empty card cheap and its editor honest:
+
+- **A card with nothing to read is folded by default** (`useState(hasContent)`), and the fold
+  follows the card's one content rule at its **transitions** (`hadContentRef`): a plan the agent
+  creates opens the card, a plan the agent empties folds it. Keyed on the transition, not the
+  state, is what leaves a reader who folded a card full of rows alone — it has content the whole
+  time, so nothing re-opens it under them. A card with content opens.
+- **Every verb is in the header band, never in the body.** The pencil (`aria-label="Edit plan"`)
+  is the card's one way into a plan in every state, the empty one included: with a plan it edits
+  that plan, with none it opens the same one-row draft the body used to carry an "Add tasks"
+  button for. That button is gone — the body is words only. Opening the editor also opens the
+  fold, because a draft behind a closed band is a draft nobody sees.
+- **The draft rides the same animated fold as the rows.** `{expanded && editing && …}` unmounted
+  the fields, so folding the card mid-edit jumped; the editor is a second
+  `.task-progress-body` (`0fr → 1fr`, clipped, `inert` when closed) and closes and reopens in one
+  move.
+
+In the editor, every box is a `.task-progress-field`: a glyph in front of the words (the plan's
+list, a task's checks, the detail's lines) inside the 30px well, with the input transparent and
+the focus ring on the box (`:focus-within`) so it rings glyph and words as one field. The row's
+remove plate is a 30px square — the height of the box it deletes, and square because width equals
+height — on the app's destructive plate (`var(--danger)` with the page's ink for the cross, the
+sidebar's Remove recipe, so it reads red in both themes).
 
 The exceptions are the conversations whose session registers no `update_plan`: a locked chat and
 a side chat, because `lib/rpc-manager.ts` builds no Pi Desk builtins for them (`builtins` is
@@ -640,7 +662,9 @@ ordinary session and gets the fixture.
 The card's rules are the `.task-progress-*` rules in `app/native-theme.css`, beside the band
 that centres them; the component imports no stylesheet of its own. A component-side sheet is the
 shape this sheet exists to prevent, and it is unresolvable outside the bundler — the render tests
-import the module in Node. `components/TaskProgressPanel.test.mjs` pins the empty state, the two exceptions, and the sheet;
+import the module in Node. `components/TaskProgressPanel.test.mjs` pins the folded empty state,
+the header pencil, the editor's animated track, the field glyphs and the remove plate, the two
+exceptions, and the sheet;
 `lib/task-tracker/extension.test.mjs` pins the plan-first instruction both with and without an existing session plan, including one-task sizing and follow-up continuity.
 
 ## Conversation find
