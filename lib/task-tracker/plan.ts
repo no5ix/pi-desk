@@ -159,6 +159,21 @@ export function taskPlanFromSessionEntries(
   return null;
 }
 
+/**
+ * Close tasks that were still active when a successful agent run settled.
+ * Pending and blocked tasks are deliberately preserved: only work the agent
+ * had actually started can be inferred as complete from a successful finish.
+ */
+export function completeInProgressTasks(plan: TaskPlan, now = Date.now()): TaskPlan | null {
+  if (!plan.tasks.some((task) => task.status === "in_progress")) return null;
+  return createTaskPlan({
+    title: plan.title,
+    tasks: plan.tasks.map((task) => task.status === "in_progress"
+      ? { ...task, status: "completed" as const }
+      : task),
+  }, now);
+}
+
 export function taskPlanProgress(plan: TaskPlan): { completed: number; total: number; percent: number } {
   const completed = plan.tasks.filter((task) => task.status === "completed").length;
   return { completed, total: plan.tasks.length, percent: Math.round((completed / plan.tasks.length) * 100) };
