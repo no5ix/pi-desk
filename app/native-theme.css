@@ -14474,7 +14474,11 @@ html.native-desktop :is(
  * muted ink and caption size. It must NOT fill the row: the row's empty area is the press that
  * confirms the moment (`SendLaterRows`), so the boxed field's `width: 100%` is dropped here. WebKit
  * sizes a datetime field from its locale template, so `min-width: 0` is what lets it give inside a
- * phone's `+` panel, which clips sideways. */
+ * phone's `+` panel, which clips sideways. The row's plate is the pointer's, exactly as every other
+ * row's — `.composer-plus-row:hover` is the whole highlight rule here, and the focused field must
+ * not light the row: it used to (`:focus-within`), and the plate stayed lit while the pointer
+ * hovered a row above, so two rows wore a highlight at once. The focus is visible where it is: the
+ * field's own `:focus-visible` ring and the browser's plate on the segment under the caret. */
 .composer-send-later-pick-row {
   justify-content: flex-start;
   gap: 4px;
@@ -14494,11 +14498,6 @@ html.native-desktop :is(
  * field — the waiting prompt's — and this row has no border to tint. */
 .composer-send-later-pick-row .composer-send-later-input[data-invalid="true"] {
   color: var(--warning);
-}
-/* The field is the row's focus target, so the keyboard's plate is the row's, not a ring drawn
- * inside a field that wears no box. */
-.composer-send-later-pick-row:focus-within {
-  background: var(--bg-hover);
 }
 /* The refusal above the row is a direct child of the page's list, so it carries the inset the rows
  * wear and keeps its words at the row's right edge. */
@@ -20472,6 +20471,31 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 @media (max-width: 640px) {
   .chat-composer.is-expanded .chat-composer-editor > .chat-input-textarea {
     min-height: min(46dvh, 340px) !important;
+  }
+}
+
+/* A pointer's device: the corner is a decision to write, so the editor opens at a height the
+   reader chose, not at the prompt's length. The ask is exact — expanded on a computer, the
+   composer is 60% of the window — so the field takes 60dvh less the card's own chrome and the
+   CARD lands on 60dvh. `height` = `min-height` = `max-height` is what makes it a decision: the
+   prompt's length never shrinks or grows a box the reader picked, and the fold's target
+   (components/ChatInput.tsx measures the card with the box released, transitions off) reads
+   this same number, so the animation opens to 60% and stops there instead of jumping when the
+   hand-written height is handed back. The chrome is the card's arithmetic in the card's own
+   numbers: the hairline, the inset, the field's 6px above the control row, the editor's 8px
+   row gap, and Send's disc (`--control-h-lg`, the tallest control in that row) as the row's
+   height. A finger's tier keeps the content-sized editor above: a phone's window is short and
+   its keyboard's own tier (`--app-viewport-height`) sizes the box. The 160px floor is the box
+   under which a window that short has no editor worth typing in. */
+@media (pointer: fine) {
+  .chat-composer.is-expanded .chat-composer-editor > .chat-input-textarea {
+    --composer-expanded-chrome: calc(
+      var(--composer-border-width) * 2 + var(--composer-inset) * 2
+      + 6px + 8px + var(--control-h-lg)
+    );
+    height: max(160px, calc(60dvh - var(--composer-expanded-chrome))) !important;
+    min-height: max(160px, calc(60dvh - var(--composer-expanded-chrome))) !important;
+    max-height: max(160px, calc(60dvh - var(--composer-expanded-chrome))) !important;
   }
 }
 
