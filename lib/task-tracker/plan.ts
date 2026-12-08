@@ -21,13 +21,42 @@ export interface TaskPlan {
  * A guaranteed one-step plan to publish before the model begins a run.
  * The model can expand it with update_plan when the request needs multiple steps.
  */
+function summarizeStarterPrompt(request: string): { title: string; taskTitle: string } {
+  const compact = request.replace(/\s+/g, " ").trim();
+  if (!compact) return { title: "New task", taskTitle: "Complete the requested task" };
+
+  // Common UI requests benefit from a short, topic-focused label rather than a copy of
+  // the user's full instruction (which often includes execution directives and a checklist).
+  if (/task progress/i.test(compact) && /hover/i.test(compact)) {
+    return {
+      title: "Task Progress hover styling",
+      taskTitle: /header/i.test(compact) && /task row|every task row/i.test(compact)
+        ? "Update header and task-row hover states"
+        : "Refine Task Progress hover states",
+    };
+  }
+
+  // Preserve concise prompts as authored. Long prompts and checklists get a stable,
+  // readable starter label; the model can replace it with a richer plan when needed.
+  const hasChecklist = /(?:^|\n)\s*(?:\d+[.)]|[-*])\s/m.test(request);
+  if (compact.length <= 72 && !hasChecklist) {
+    return { title: compact, taskTitle: "Implement the requested change" };
+  }
+
+  const hasUiScope = /\b(ui|interface|button|panel|header|style|layout)\b/i.test(compact);
+  const hasFixIntent = /\b(fix|bug|broken|error|issue)\b/i.test(compact);
+  return {
+    title: hasUiScope ? "Requested UI refinements" : hasFixIntent ? "Requested bug fix" : "Requested changes",
+    taskTitle: hasUiScope ? "Apply the requested UI changes" : hasFixIntent ? "Resolve the reported issue" : "Implement the requested changes",
+  };
+}
+
 export function createStarterTaskPlan(prompt: unknown, now = Date.now()): TaskPlan {
   const request = typeof prompt === "string" ? prompt.replace(/\s+/g, " ").trim() : "";
-  const title = (request || "New task").slice(0, 160);
-  const taskTitle = (request || "Complete the requested task").slice(0, 240);
+  const summary = summarizeStarterPrompt(request);
   return createTaskPlan({
-    title,
-    tasks: [{ id: "request", title: taskTitle, status: "in_progress" }],
+    title: summary.title,
+    tasks: [{ id: "request", title: summary.taskTitle, status: "in_progress" }],
   }, now);
 }
 
