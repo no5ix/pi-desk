@@ -14305,10 +14305,11 @@ html.native-desktop :is(
 
 /* ── Send Later ─────────────────────────────────────────────────────────────────
  * The moment a composer prompt waits for. The pill rides above the card, on the queue
- * tray's band, and the card's edge goes dashed while the moment is armed: the prompt is
- * written, the send is what is scheduled. The pill and its clear × wear the same dashed
- * stroke as the card and the waiting bubble, so the armed moment reads as one dashed
- * promise from its label to the box that holds the words. The `+` page picks the moment. */
+ * tray's band. The card and the pill keep their plain edges — a scheduled send is the
+ * composer's normal job, not a mode the box has to announce, and the dashed card read as
+ * an unfinished draft. Only the row's round actions (the clear ×, send-now, edit) and the
+ * waiting bubble keep the dashed stroke (`--send-later-edge`), so the dashed edge marks
+ * the things that act on the schedule, never the words. The `+` page picks the moment. */
 .composer-send-later-row {
   display: flex;
   align-items: center;
@@ -14322,7 +14323,7 @@ html.native-desktop :is(
   gap: 6px;
   min-width: 0;
   padding: 4px 10px;
-  border: var(--send-later-edge);
+  border: none;
   border-radius: 999px;
   background: var(--surface);
   color: var(--text-muted);
@@ -14341,7 +14342,6 @@ html.native-desktop :is(
  * meet silence where the refusal should be. */
 .composer-send-later-pill[data-past="true"] {
   color: var(--warning);
-  border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
 }
 .composer-send-later-pill[data-past="true"]:hover {
   color: var(--warning);
@@ -14447,15 +14447,12 @@ html.native-desktop :is(
   color: var(--warning);
 }
 
-/* Send Later is armed: the card's edge goes dashed. The border is already the card's own
- * (1px, `!important` for the surface rules above), so this only changes its stroke; the
- * card never changes size, and the accent keeps the moment readable in both themes. */
-.chat-composer[data-send-later="true"] {
-  border: var(--send-later-edge) !important;
-}
+/* Send Later armed: the card keeps its own edge. Nothing here restyles `[data-send-later]` —
+ * the pill above the card says the prompt is scheduled, and a dashed card made the words look
+ * like a draft the composer had not finished writing. */
 
 /* The waiting prompt inside the conversation it belongs to: the composer's own pill and ×,
- * above the prompt's words in a bubble wearing the same dashed edge the armed card wore. The
+ * above the prompt's words in a bubble wearing the dashed edge of a send that has not landed. The
  * row is read off the scheduled task, so it ends the moment the task does — cancelled here,
  * cancelled on the Scheduled page, or delivered into this conversation as a normal prompt.
  * The bubble keeps the prompt row's measure (`min(78%, 660px)`, MessageView) and the reader's

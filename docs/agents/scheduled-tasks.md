@@ -160,8 +160,9 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   `components/ChatInput.tsx`, with compression in `lib/image-compress.ts`). The composer card, the "Edit from here"
   row's card and this box are the three boxes that share it.
 - **Send Later** (`lib/send-later.ts`, `components/ComposerSendLater.tsx`): the `+` hub's row opens a page of quick
-  moments and a `datetime-local` field; the chosen moment rides above the composer card as a pill and the card wears
-  a dashed edge (`data-send-later`) while it is armed. An armed moment goes stale while the prompt is being written,
+  moments and a `datetime-local` field; the chosen moment rides above the composer card as a pill. The pill and the
+  card stay **plain** (`data-send-later` is state only and styles nothing) — the pill's label is the whole notice, and
+  a dashed card made the prompt look like an unfinished draft. An armed moment goes stale while the prompt is being written,
   so the pill ticks on `useSendLaterClock` and a moment no longer in the future wears `[data-past]`,
   while the `+` page puts the `chat.sendLaterPast` words beside its `PICK A TIME` label (with a warning glyph)
   and **Send is disabled with that reason** — the refusal is never silent and
@@ -179,7 +180,8 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   meant to replace. The conversation shows the wait as
   `SendLaterPendingCard`: the same pill the composer's card wears, the row's three **icon actions** of one round
   shape and size (`.composer-send-later-action` — a glyph and no words: `↑` send now, the pencil edit, `×` cancel),
-  above the prompt's words in a bubble wearing the card's dashed edge. **Edit** moves the prompt back to the dock's
+  above the prompt's words in a bubble wearing the dashed edge of a send that has not landed; the pill it carries is
+  plain like the composer's. **Edit** moves the prompt back to the dock's
   composer through `ChatInputHandle.restoreScheduledPrompt` (the composer's own restore path, so the pictures and the
   attached-file markup come back as attachments) and re-arms the moment above the card, and only then deletes the task:
   a prompt deleted before the box took it has no home, and a delete that failed is said out loud, because a prompt in
