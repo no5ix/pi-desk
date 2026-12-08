@@ -76,7 +76,10 @@ export function taskPlanFromMessages(
     if (message.toolName === "update_plan") {
       const details = message.details as { clearTaskPlan?: unknown } | undefined;
       if (details?.clearTaskPlan === true) return null;
-      return parseTaskPlanValue(message.details);
+      const plan = parseTaskPlanValue(message.details);
+      // A rejected update_plan call wrote no plan (isError, details undefined):
+      // keep walking back to the last plan the session actually has.
+      if (plan) return plan;
     }
   }
   return null;
