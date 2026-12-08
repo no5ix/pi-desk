@@ -180,10 +180,14 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   words stay in the row's box and nothing is created, which beats scheduling a prompt onto the branch the reader
   meant to replace. The conversation shows the wait as
   `SendLaterPendingCard`: the same pill the composer's card wears, the row's three **icon actions** of one round
-  shape and size (`.composer-send-later-action` — a glyph and no words, a solid plate on `--bg-hover` and never
-  a dashed ring: `↑` send now, the pencil edit, `×` cancel),
+  shape and size (`.composer-send-later-action` — a glyph and no words, a solid `--bg-selected` plate and never
+  a dashed ring: `↑` send now, the pencil edit, `×` cancel in the danger tint),
   above the prompt's words in a bubble wearing the dashed edge of a send that has not landed; the pill it carries is
-  plain like the composer's. **Edit** moves the prompt back to the dock's
+  plain like the composer's and is the moment's own **button**: pressing it opens the card's
+  `datetime-local` field (`chat.sendLaterChange`), which writes `schedule: { kind: "once", at }` through
+  `scheduledApi.update` — serialised, so the newest moment is always the last write, with `min` at the
+  earliest moment the scheduler honours and `chat.sendLaterPast` naming a past one, and Escape closing
+  the field without reaching the page's Esc-shortcut. **Edit** moves the prompt back to the dock's
   composer through `ChatInputHandle.restoreScheduledPrompt` (the composer's own restore path, so the pictures and the
   attached-file markup come back as attachments) and re-arms the moment above the card, and only then deletes the task:
   a prompt deleted before the box took it has no home, and a delete that failed is said out loud, because a prompt in

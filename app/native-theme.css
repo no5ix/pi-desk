@@ -14307,9 +14307,9 @@ html.native-desktop :is(
  * The moment a composer prompt waits for. The pill rides above the card, on the queue
  * tray's band. The card and the pill keep their plain edges — a scheduled send is the
  * composer's normal job, not a mode the box has to announce, and the dashed card read as
- * an unfinished draft. The row's round actions (the clear ×, send-now, edit) are solid
- * plates on the app's hover surface, and only the waiting bubble keeps the dashed stroke
- * (`--send-later-edge`) of a send that has not landed. The `+` page picks the moment. */
+ * an unfinished draft. The pill and the row's round actions (the clear ×, send-now, edit) are
+ * solid plates on the app's own selected/hover surfaces, and the × carries the danger tint, so
+ * the controls read as controls in both themes. The `+` page picks the moment. */
 .composer-send-later-row {
   display: flex;
   align-items: center;
@@ -14325,7 +14325,7 @@ html.native-desktop :is(
   padding: 4px 10px;
   border: none;
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--bg-selected);
   color: var(--text-muted);
   font-size: var(--fs-caption);
   font-family: var(--font-mono);
@@ -14333,7 +14333,7 @@ html.native-desktop :is(
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
 }
 .composer-send-later-pill:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--text) 14%, var(--bg-selected));
   color: var(--text);
 }
 /* The armed moment went past while the prompt was being written. The pill takes the ink the
@@ -14397,21 +14397,38 @@ html.native-desktop :is(
   height: 18px;
   padding: 0;
   border-radius: 50%;
-  background: var(--bg-hover);
+  background: var(--bg-selected);
   border: none;
   color: var(--text-muted);
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
 }
 .composer-send-later-action:hover {
-  background: var(--bg-selected);
+  background: color-mix(in srgb, var(--text) 18%, var(--bg-selected));
   color: var(--text);
+}
+/* The destructive one — the × that ends the wait, in the composer and on the waiting row. It wears
+ * the danger plate the app's other destructive icon buttons wear (`.scheduled-icon-button--danger`),
+ * so the way out of a schedule is read by colour in both themes and not by its glyph alone. */
+.composer-send-later-action--danger {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-selected));
+}
+.composer-send-later-action--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 26%, var(--bg-selected));
 }
 /* The pressed action is inert while its own request is in flight. The row's other actions stay
  * independent and keep their ink: three separate ways to end the wait, each answering for itself. */
 .composer-send-later-action:disabled {
   opacity: 0.5;
   cursor: default;
+}
+/* The moment's field, opened under the waiting row's pill. It is the composer's own field with a
+ * width of its own: the row lives in a column aligned to the reader's side, and the field's input
+ * is 100% of whatever box it is given, so an unset width is a field as wide as the prompt's bubble. */
+.send-later-pending-field {
+  width: min(320px, 100%);
+  padding: 4px 0 0;
 }
 .composer-send-later-field {
   display: flex;
@@ -14459,7 +14476,8 @@ html.native-desktop :is(
  * row is read off the scheduled task, so it ends the moment the task does — cancelled here,
  * cancelled on the Scheduled page, or delivered into this conversation as a normal prompt.
  * The bubble keeps the prompt row's measure (`min(78%, 660px)`, MessageView) and the reader's
- * side, and the pill is a readout, not a control: this row opens no composer menu. */
+ * side. The pill is the moment's own button: pressing it opens the field that moves the wait, and
+ * this row opens no composer menu. */
 .send-later-pending {
   display: flex;
   flex-direction: column;
@@ -14473,11 +14491,11 @@ html.native-desktop :is(
   /* The row's band owns the composer's own margin; this row is not on that band. */
   margin-bottom: 0;
 }
-.send-later-pending-pill,
-.send-later-pending-pill:hover {
-  cursor: default;
-  background: var(--surface);
-  color: var(--text-muted);
+/* The pill on the waiting row is a control exactly as the composer's is: pressing it opens the
+ * moment's own field, so the reader moves the wait without taking the prompt back out of the
+ * conversation. It takes the pointer's plate and cursor from the pill's own rules. */
+.send-later-pending-pill {
+  cursor: pointer;
 }
 .send-later-pending-bubble {
   display: flex;

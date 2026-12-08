@@ -986,6 +986,7 @@ export const zhCNLocale: LocalePlugin = {
     /* 显示在目标会话中的待发送提示：与编辑器卡片相同的时间胶囊、三个图标操作，提示文字在虚线气泡中。 */
     "chat.sendLaterPendingLabel": "已安排的提示 · {time}",
     "chat.sendLaterPendingLabelNoTime": "已安排的提示",
+    "chat.sendLaterPendingTimeFailed": "无法更改时间：{error}",
     "chat.sendLaterPendingCancel": "取消这条已安排的提示",
     "chat.sendLaterPendingCancelFailed": "无法取消：{error}",
     /* 该行的另外两个操作：“↑”立即运行该任务，铅笔把文字带回编辑器（任务一并删除）。失败提示会说明

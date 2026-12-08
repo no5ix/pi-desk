@@ -14,14 +14,16 @@
  * composer is about to ask for, and it is a control — pressing it comes back here.
  */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { refreshScheduledTasks } from "@/hooks/useScheduledTasks";
+import { takeEscape } from "@/hooks/useKeyboardShortcuts";
 import { scheduledApi } from "@/lib/scheduled-tasks/client";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { errorMessage } from "@/lib/errors";
 import { splitAttachedFiles } from "@/lib/chat-attachments";
 import {
+  SEND_LATER_MIN_FUTURE_MS,
   SEND_LATER_PRESETS,
   defaultSendLaterTime,
   formatSendLaterRelative,
@@ -210,17 +212,22 @@ function SendLaterIconButton({
   onClick,
   label,
   disabled,
+  danger = false,
   children,
 }: {
   onClick: () => void;
   label: string;
   disabled?: boolean;
+  /** The destructive one: the plate carries the danger tint, so the way out of the wait is read by colour. */
+  danger?: boolean;
   children: ReactNode;
 }) {
   return (
     <button
       type="button"
-      className="composer-send-later-action"
+      className={danger
+        ? "composer-send-later-action composer-send-later-action--danger"
+        : "composer-send-later-action"}
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
@@ -234,7 +241,7 @@ function SendLaterIconButton({
 /** The × that ends the wait: in the composer it drops the schedule, in the chat it deletes the task. */
 function SendLaterClearButton({ onClick, label, disabled }: { onClick: () => void; label: string; disabled?: boolean }) {
   return (
-    <SendLaterIconButton onClick={onClick} label={label} disabled={disabled}>
+    <SendLaterIconButton onClick={onClick} label={label} disabled={disabled} danger>
       <svg width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
         <line x1="1" y1="1" x2="7" y2="7" /><line x1="7" y1="1" x2="1" y2="7" />
       </svg>
@@ -337,15 +344,30 @@ export function SendLaterPendingCard({
   // ways to end the wait, so pressing one must not paint the other two. One shared busy flag
   // dimmed all three on every press, and a reader who pressed one arrow saw the whole row react
   // as one control.
-  const [busy, setBusy] = useState<{ send: boolean; edit: boolean; cancel: boolean }>({
+  const [busy, setBusy] = useState<{ send: boolean; edit: boolean; cancel: boolean; time: boolean }>({
     send: false,
     edit: false,
     cancel: false,
+    time: false,
   });
-  const setBusyAction = (action: "send" | "edit" | "cancel", running: boolean) =>
+  const setBusyAction = (action: "send" | "edit" | "cancel" | "time", running: boolean) =>
     setBusy((prev) => (prev[action] === running ? prev : { ...prev, [action]: running }));
   const [error, setError] = useState<string | null>(null);
+  // The pill is a control on this row as it is in the composer: pressing it opens the moment's own
+  // `datetime-local` field, so the reader moves the wait without taking the prompt back out of the
+  // conversation. The open field keeps its own clock — a moment read against the minute the row was
+  // built in calls a just-picked future "past" (the same rule the `+` page's field follows).
+  const fieldId = useId();
+  const [picking, setPicking] = useState(false);
+  const [field, setField] = useState("");
+  const [draft, setDraft] = useState<number>(Number.NaN);
+  // The refusal is an answer to a change, never the field's opening line: it appears once the reader
+  // has moved the moment, and goes away when that moment lies ahead again.
+  const [adjusted, setAdjusted] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const now = useSendLaterClock(picking);
   const at = sendLaterMomentMs(task);
+  const canReschedule = at !== null;
   const label = at !== null ? formatSendLaterTime(at, locale) : "";
   // Files a chat attached travel inside the prompt's own text; show them as the chips the
   // delivered prompt will show, not as the markup that carries them.
@@ -422,6 +444,71 @@ export function SendLaterPendingCard({
     }
   }
 
+  /**
+   * Move the wait. The field's moment is written straight to the task, because the row is read off
+   * the task: a moment kept in this box alone would show a time the scheduler does not honour.
+   * Writes are serialised and the newest one always lands last — a `datetime-local` field commits a
+   * whole value per edit, and two PATCHes in flight would otherwise end on whichever the server
+   * heard last, which is not the moment the reader left in the field.
+   */
+  const savingRef = useRef(false);
+  const queuedRef = useRef<number | null>(null);
+
+  async function saveTime(atMs: number) {
+    queuedRef.current = atMs;
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setBusyAction("time", true);
+    setError(null);
+    try {
+      while (queuedRef.current !== null) {
+        const next = queuedRef.current;
+        queuedRef.current = null;
+        await scheduledApi.update(task.id, { schedule: { kind: "once", at: new Date(next).toISOString() } });
+      }
+      await refreshScheduledTasks();
+    } catch (caught) {
+      // The task keeps its old moment, so the row keeps showing it: a prompt that will still be sent
+      // at the time the reader did NOT choose must say so, not look rescheduled.
+      queuedRef.current = null;
+      setError(t("chat.sendLaterPendingTimeFailed", { error: errorMessage(caught) }));
+    } finally {
+      savingRef.current = false;
+      setBusyAction("time", false);
+    }
+  }
+
+  /** The pill opens the field on the moment it wears, and closes it; opening moves focus into it. */
+  function togglePicker() {
+    if (!canReschedule) return;
+    if (picking) {
+      setPicking(false);
+      return;
+    }
+    setField(toSendLaterInputValue(at!));
+    setDraft(at!);
+    setAdjusted(false);
+    setError(null);
+    setPicking(true);
+  }
+
+  useEffect(() => {
+    if (picking) inputRef.current?.focus();
+  }, [picking]);
+
+  function applyField(value: string) {
+    setField(value);
+    setAdjusted(true);
+    const time = fromSendLaterInputValue(value);
+    setDraft(time ?? Number.NaN);
+    // A field with an empty segment names no moment, and a moment already behind the clock is
+    // refused in words: the scheduler runs a past `once` at once, the opposite of the pill's promise.
+    if (time === null || !sendLaterTimeIsValid(time, now)) return;
+    void saveTime(time);
+  }
+
+  const showPast = picking && adjusted && !sendLaterTimeIsValid(draft, now);
+
   return (
     <div
       className="send-later-pending"
@@ -430,14 +517,27 @@ export function SendLaterPendingCard({
         ? t("chat.sendLaterPendingLabel", { time: label })
         : t("chat.sendLaterPendingLabelNoTime")}
     >
-      <div className="composer-send-later-row send-later-pending-row">
-        <span
-          className="composer-send-later-pill send-later-pending-pill"
-          title={at !== null ? `${label} · ${formatSendLaterRelative(at)}` : label}
-        >
-          <ClockIcon size={12} strokeWidth={1.9} />
-          <span className="composer-send-later-pill-time">{label}</span>
-        </span>
+      <div className="composer-send-later-row send-later-pending-row" data-picking={picking ? "true" : undefined}>
+        {canReschedule ? (
+          <button
+            type="button"
+            className="composer-send-later-pill send-later-pending-pill"
+            onClick={togglePicker}
+            aria-expanded={picking}
+            title={`${label} · ${formatSendLaterRelative(at!)} · ${t("chat.sendLaterChange")}`}
+            aria-label={`${t("chat.sendLaterAt")} ${label}`}
+          >
+            <ClockIcon size={12} strokeWidth={1.9} />
+            <span className="composer-send-later-pill-time">{label}</span>
+          </button>
+        ) : (
+          // A task with no moment (a `manual` one, which the composer never makes) has nothing to
+          // move, so its pill stays the readout it always was.
+          <span className="composer-send-later-pill send-later-pending-pill" title={label}>
+            <ClockIcon size={12} strokeWidth={1.9} />
+            <span className="composer-send-later-pill-time">{label}</span>
+          </span>
+        )}
         <SendLaterIconButton
           onClick={() => void sendNow()}
           label={t("chat.sendLaterPendingSendNow")}
@@ -460,6 +560,56 @@ export function SendLaterPendingCard({
           disabled={busy.cancel}
         />
       </div>
+      {picking && canReschedule && (
+        // The moment's own field, opened by the pill: the same `datetime-local` control the `+`
+        // page's `PICK A TIME` row is, with the refusal riding the field's own head line. It writes
+        // as it is typed, so the pill's label and the bubble's time move with it.
+        <div className="composer-send-later-field send-later-pending-field">
+          <div className="composer-send-later-field-head">
+            <label className="composer-send-later-field-label" htmlFor={fieldId}>
+              {t("chat.sendLaterChange")}
+            </label>
+            {showPast && (
+              <span
+                id={`${fieldId}-past`}
+                className="composer-send-later-past composer-send-later-field-past"
+                role="status"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M10.3 4.1 1.9 18.1a2 2 0 0 0 1.7 3h16.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z" />
+                  <path d="M12 9.5v4" /><path d="M12 17h.01" />
+                </svg>
+                <span>{t("chat.sendLaterPast")}</span>
+              </span>
+            )}
+          </div>
+          <input
+            id={fieldId}
+            ref={inputRef}
+            className="composer-send-later-input"
+            type="datetime-local"
+            value={field}
+            // The platform refuses the moment the app will refuse: `min` is the earliest instant
+            // the scheduler still treats as a future one, so a past value never leaves the field.
+            min={toSendLaterInputValue(now + SEND_LATER_MIN_FUTURE_MS)}
+            onChange={(event) => applyField(event.target.value)}
+            // Pressing the Hour/Minute box is a keystroke, not a request for the month calendar.
+            onClick={suppressCalendarOnTimeSegment}
+            onKeyDown={(event) => {
+              // Escape closes the field, and it is this field's key: `takeEscape` marks the event
+              // handled so the app's global Esc does not also stop a running agent behind it.
+              if (event.key === "Escape") {
+                takeEscape(event);
+                event.stopPropagation();
+                setPicking(false);
+              }
+            }}
+            data-invalid={showPast ? "true" : undefined}
+            aria-invalid={showPast ? true : undefined}
+            aria-describedby={showPast ? `${fieldId}-past` : undefined}
+          />
+        </div>
+      )}
       <div className="send-later-pending-bubble">
         {task.images?.length ? (
           <div className="send-later-pending-images">

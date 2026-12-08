@@ -988,6 +988,7 @@ export const enLocale: LocalePlugin = {
      * composer's card carries, the row's three icon actions, and the words in a dashed bubble. */
     "chat.sendLaterPendingLabel": "Scheduled prompt · {time}",
     "chat.sendLaterPendingLabelNoTime": "Scheduled prompt",
+    "chat.sendLaterPendingTimeFailed": "Could not change the time: {error}",
     "chat.sendLaterPendingCancel": "Cancel this scheduled prompt",
     "chat.sendLaterPendingCancelFailed": "Could not cancel it: {error}",
     /* The row's other two actions: `↑` runs the task now, the pencil takes the words back to the

@@ -986,6 +986,7 @@ export const zhTWLocale: LocalePlugin = {
     /* 顯示在目標對話中的待傳送提示：與編輯器卡片相同的時間膠囊、三個圖示操作，提示文字在虛線氣泡中。 */
     "chat.sendLaterPendingLabel": "已排定的提示 · {time}",
     "chat.sendLaterPendingLabelNoTime": "已排定的提示",
+    "chat.sendLaterPendingTimeFailed": "無法變更時間：{error}",
     "chat.sendLaterPendingCancel": "取消這條已排定的提示",
     "chat.sendLaterPendingCancelFailed": "無法取消：{error}",
     /* 該列的另外兩個操作：“↑”立即執行該任務，鉛筆把文字帶回編輯器（任務一併刪除）。失敗提示會說明
