@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
-import { createStarterTaskPlan, createTaskPlan, taskPlanFromSessionEntries, TASK_TRACKER_SESSION_ENTRY_TYPE, TASK_TRACKER_WIDGET_KEY, type TaskPlanItem } from "./plan";
+import { completeInProgressTasks, createStarterTaskPlan, createTaskPlan, taskPlanFromSessionEntries, TASK_TRACKER_SESSION_ENTRY_TYPE, TASK_TRACKER_WIDGET_KEY, type TaskPlanItem } from "./plan";
 
 const TASK_TRACKER_GUIDANCE = `Every agent run already begins with a durable one-task starter plan created automatically from the submitted prompt before you start working. This guarantees a visible plan even for a tiny task. If the request can be completed as one step, keep the starter task and update its status as you work; do not call update_plan just to recreate it. If the request needs multiple independently meaningful steps, your first tool call must be update_plan to replace the starter with the complete multi-step plan before reading, running, changing, checking, or delegating anything. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current: mark a task in_progress when you begin it, completed only after its work is actually verified, and blocked when progress depends on an unresolved issue or on the user. Send the complete task list on every update. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
 
@@ -60,6 +60,26 @@ export function createTaskTrackerExtension(): InlineExtension {
         publishPlan(ctx, starterPlan);
         event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
         return undefined;
+      });
+
+      // The model should keep the plan current, but it must not be responsible
+      // for remembering one final update_plan call. Only a normal assistant
+      // stop is evidence that the run finished successfully; aborts and errors
+      // deliberately leave the active task in progress for accurate recovery.
+      pi.on("agent_end", (event, ctx) => {
+        const messages = (event as { messages?: Array<{ role?: string; stopReason?: string }> }).messages ?? [];
+        const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
+        if (lastAssistant?.stopReason !== "stop") return;
+
+        const entries = (ctx as TaskTrackerUi | undefined)?.sessionManager?.getEntries?.() ?? [];
+        const currentPlan = taskPlanFromSessionEntries(entries);
+        if (!currentPlan) return;
+
+        const completedPlan = completeInProgressTasks(currentPlan);
+        if (!completedPlan) return;
+
+        pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, completedPlan);
+        publishPlan(ctx, completedPlan);
       });
 
       pi.registerTool(defineTool({
