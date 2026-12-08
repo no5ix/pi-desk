@@ -52,7 +52,7 @@ function summarizeStarterPrompt(request: string): { title: string; taskTitle: st
 }
 
 export function createStarterTaskPlan(prompt: unknown, now = Date.now()): TaskPlan {
-  const request = typeof prompt === "string" ? prompt.replace(/\s+/g, " ").trim() : "";
+  const request = typeof prompt === "string" ? prompt.trim() : "";
   const summary = summarizeStarterPrompt(request);
   return createTaskPlan({
     title: summary.title,
