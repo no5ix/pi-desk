@@ -81,6 +81,7 @@ export function createTaskTrackerExtension(): InlineExtension {
           } catch (error) {
             return {
               content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
+              details: undefined,
               isError: true,
             };
           }
