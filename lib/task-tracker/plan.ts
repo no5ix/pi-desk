@@ -85,3 +85,47 @@ export function taskPlanProgress(plan: TaskPlan): { completed: number; total: nu
   const completed = plan.tasks.filter((task) => task.status === "completed").length;
   return { completed, total: plan.tasks.length, percent: Math.round((completed / plan.tasks.length) * 100) };
 }
+
+
+export interface SubagentProgressItem {
+  sessionId: string;
+  profile: string;
+  description: string;
+  status: "starting" | "queued" | "running" | "completed" | "failed" | "aborted" | "interrupted";
+  createdAt?: string;
+}
+
+function subagentProgressFromDetails(value: unknown): SubagentProgressItem | null {
+  if (!value || typeof value !== "object") return null;
+  const details = value as Record<string, unknown>;
+  if (details.kind !== "pi-web-subagent" || typeof details.sessionId !== "string") return null;
+  const status = ["starting", "queued", "running", "completed", "failed", "aborted", "interrupted"].includes(String(details.status))
+    ? details.status as SubagentProgressItem["status"]
+    : "starting";
+  return {
+    sessionId: details.sessionId,
+    profile: typeof details.profile === "string" ? details.profile : "Agent",
+    description: typeof details.description === "string" ? details.description : "Delegated task",
+    status,
+    ...(typeof details.createdAt === "string" ? { createdAt: details.createdAt } : {}),
+  };
+}
+
+/** Aggregate delegated runs from persisted tool results and the latest live tool snapshots. */
+export function subagentProgressFromMessages(
+  messages: readonly { role?: string; details?: unknown }[],
+  activeToolResults?: ReadonlyMap<string, { details?: unknown }>,
+): SubagentProgressItem[] {
+  const bySession = new Map<string, SubagentProgressItem>();
+  for (const message of messages) {
+    if (message.role !== "toolResult" && message.role !== "custom") continue;
+    const item = subagentProgressFromDetails(message.details);
+    if (item) bySession.set(item.sessionId, item);
+  }
+  // Live tool updates arrive after the transcript snapshot and are authoritative.
+  for (const result of activeToolResults?.values() ?? []) {
+    const item = subagentProgressFromDetails(result.details);
+    if (item) bySession.set(item.sessionId, item);
+  }
+  return [...bySession.values()].sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
+}
