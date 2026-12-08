@@ -89,7 +89,7 @@ export function TurnWrittenFiles({ files, onOpenFile, sessionId, defaultExpanded
     <div className="turn-files-card" aria-label={t("chat.filesWritten")}>
       <button
         type="button"
-        className="turn-files-header"
+        className="turn-files-header collapsible-card-header"
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
       >
