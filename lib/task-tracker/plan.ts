@@ -18,8 +18,8 @@ export interface TaskPlan {
 }
 
 /**
- * A guaranteed one-step plan to publish before the model begins a run.
- * The model can expand it with update_plan when the request needs multiple steps.
+ * A guaranteed starter plan to publish before the model begins a run.
+ * Simple prompts get one step; complex prompts are decomposed into actionable steps.
  */
 function summarizeStarterPrompt(request: string): { title: string; taskTitle: string } {
   const compact = request.replace(/\s+/g, " ").trim();
