@@ -2473,14 +2473,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           Partial<ToolResultMessage> | undefined;
         const content = effectivePartialResult?.content;
         // Live output for shells; for codemode, the calls its script has made so far.
-        if ((name === "bash" || name === "powershell" || name === CODEMODE_TOOL_NAME) && Array.isArray(content)) {
+        const isSubagentProgress = Boolean(
+          effectivePartialResult?.details
+          && typeof effectivePartialResult.details === "object"
+          && (effectivePartialResult.details as { kind?: unknown }).kind === "pi-web-subagent",
+        );
+        if (
+          isSubagentProgress
+          || ((name === "bash" || name === "powershell" || name === CODEMODE_TOOL_NAME) && Array.isArray(content))
+        ) {
           setActiveToolResults((prev) => {
             const next = new Map(prev);
             next.set(id, {
               role: "toolResult",
               toolCallId: id,
               toolName: name,
-              content,
+              content: Array.isArray(content) ? content : [],
               isError: effectivePartialResult?.isError,
               details: effectivePartialResult?.details,
             });
