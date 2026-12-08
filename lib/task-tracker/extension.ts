@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import { createTaskPlan, TASK_TRACKER_WIDGET_KEY, type TaskPlanItem } from "./plan";
 
-const TASK_TRACKER_GUIDANCE = `For substantial multi-step work, maintain a visible task plan with the update_plan tool. Create the plan before implementation when the work has several meaningful steps. Keep it current as work progresses: mark a task in_progress when you begin it, completed only after its work is actually verified, and blocked when progress depends on an unresolved issue or user input. Update the complete task list when the plan changes. Do not create plans for simple questions or trivial edits. Clear the plan when the work is finished or abandoned.`;
+const TASK_TRACKER_GUIDANCE = `For substantial multi-step work, maintain a visible task plan with the update_plan tool. Create the plan before implementation when the work has several meaningful steps. Keep it current as work progresses: mark a task in_progress when you begin it, completed only after its work is actually verified, and blocked when progress depends on an unresolved issue or user input. Update the complete task list when the plan changes. Do not create plans for simple questions or trivial edits. Keep the completed plan visible as a durable session record; do not clear it automatically when work finishes. Replace it when a new substantial task begins. Only clear it when the user explicitly asks to remove it.`;
 
 const taskStatus = Type.Union([
   Type.Literal("pending"),
@@ -25,9 +25,6 @@ function publishPlan(ctx: unknown, plan: ReturnType<typeof createTaskPlan>): voi
   );
 }
 
-function clearPlan(ctx: unknown): void {
-  (ctx as TaskTrackerUi | undefined)?.ui?.setWidget?.(TASK_TRACKER_WIDGET_KEY, undefined);
-}
 
 export function createTaskTrackerExtension(): InlineExtension {
   return {
@@ -70,19 +67,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         },
       }));
 
-      pi.registerTool(defineTool({
-        name: "clear_plan",
-        label: "Clear task plan",
-        description: "Remove the visible task plan when the overall task is finished or the plan is no longer relevant.",
-        parameters: Type.Object({}),
-        async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-          clearPlan(ctx);
-          return {
-            content: [{ type: "text", text: "Task plan cleared." }],
-            details: { clearTaskPlan: true },
-          };
-        },
-      }));
+;
     },
   };
 }
