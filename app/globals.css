@@ -2983,3 +2983,30 @@ span.token.table {
     display: none !important;
   }
 }
+
+
+/* Shared surface for the collapsible transcript cards (Edited files and Task progress). */
+.collapsible-card-header {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background-color: color-mix(in srgb, var(--surface) 88%, transparent);
+  background-image: linear-gradient(color-mix(in srgb, var(--bg-selected) 62%, transparent), color-mix(in srgb, var(--bg-selected) 62%, transparent));
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-native), background-image var(--dur-fast) var(--ease-native);
+}
+.collapsible-card-header:hover {
+  background-color: color-mix(in srgb, var(--surface) 96%, transparent);
+  background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
+}
+.collapsible-card-header:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
