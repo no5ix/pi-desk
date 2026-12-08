@@ -4,8 +4,14 @@
    its own: the padded box is `.task-progress-content`, and the band runs edge to edge
    and takes the card's corners from the panel's `overflow`. */
 .task-progress-panel {
+  display: flex;
   width: 100%;
   max-width: var(--chat-content-max-width, 820px);
+  /* Half the window, and the list scrolls inside it: a 30-task plan used to grow the card
+     past the conversation, so the chat it belongs to disappeared above it. The band is a
+     flex sibling that never shrinks, so the header and the fraction stay on screen. */
+  max-height: 50dvh;
+  flex-direction: column;
   margin: 0 auto 10px;
   overflow: hidden;
   border: var(--hairline) solid var(--border);
@@ -14,7 +20,12 @@
   color: var(--text, inherit);
 }
 .task-progress-content {
+  min-height: 0;
   padding: 0 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 .task-progress-heading {
   display: flex;
@@ -33,7 +44,12 @@
   align-items: center;
   gap: 9px;
 }
+.task-progress-heading-icon {
+  flex-shrink: 0;
+  color: var(--text-muted, currentColor);
+}
 .task-progress-heading-title {
+  flex-shrink: 0;
   overflow: hidden;
   font-size: var(--fs-caption, 13px);
   font-weight: var(--fw-semibold, 600);
@@ -48,6 +64,10 @@
   white-space: nowrap;
 }
 .task-progress-blocked-count { color: var(--text-danger, #c55); }
+.task-progress-count {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
 .task-progress-chevron {
   flex-shrink: 0;
   color: var(--text-dim);
@@ -56,9 +76,14 @@
 .task-progress-heading[aria-expanded="true"] .task-progress-chevron {
   transform: rotate(90deg);
 }
+/* The meter is a member of the header band, wedged between the card's words and its
+   `9/9`: it takes the room the title leaves, so the band is icon, label, bar, fraction.
+   4px, because a 3px hairline reads as a divider at a header's height. */
 .task-progress-meter {
-  height: 3px;
-  margin-top: 8px;
+  width: 40px;
+  min-width: 24px;
+  flex: 1 1 40px;
+  height: 4px;
   overflow: hidden;
   border-radius: 999px;
   background: var(--border-subtle, rgba(128, 128, 128, .22));
@@ -69,6 +94,15 @@
   border-radius: inherit;
   background: var(--text-success, #299764);
   transition: width 160ms ease;
+}
+/* The plan's own title, the panel's first line: same size as a task row, in the card's
+   secondary ink and one step heavier, so it reads as the heading of the list below it. */
+.task-progress-plan-title {
+  margin-top: 10px;
+  color: var(--text-secondary, var(--text-muted, currentColor));
+  font-size: var(--fs-caption, 12px);
+  font-weight: var(--fw-medium, 500);
+  overflow-wrap: anywhere;
 }
 .task-progress-current {
   display: flex;
@@ -111,25 +145,83 @@
   display: grid;
   min-width: 0;
   flex: 1;
-  gap: 2px;
+  gap: 0;
+}
+.task-progress-item-line {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 4px;
 }
 .task-progress-item-title {
+  min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--fs-caption, 12px);
 }
+/* A finished task is muted, never struck through: the check and the word "Completed" say
+   done, and struck text reads as a task that was removed. */
 .task-progress-item-title.is-complete {
   color: var(--text-muted, currentColor);
-  text-decoration: line-through;
+}
+/* The arrow after the title is the only way into a task's detail, so it is a real button
+   with a real plate on hover — not the row. */
+.task-progress-item-toggle {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  padding: 0;
+  background: transparent;
+  color: var(--text-dim, var(--text-muted, currentColor));
+  cursor: pointer;
+}
+.task-progress-item-toggle:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, .12));
+  color: var(--text-muted, currentColor);
+}
+.task-progress-item-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.task-progress-item-chevron {
+  transition: transform var(--dur-base) var(--ease-native);
+}
+.task-progress-item-chevron.is-open {
+  transform: rotate(180deg);
+}
+/* The detail opens on the fold every engine in this app animates (the card body above): a
+   0fr → 1fr track with a child that clips, so a row grows in place instead of jumping. */
+.task-progress-item-details {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+.task-progress-item-details.is-open {
+  grid-template-rows: 1fr;
 }
 .task-progress-item-description {
+  min-height: 0;
+  padding-top: 2px;
+  overflow: hidden;
+  opacity: 0;
   color: var(--text-muted, currentColor);
   font-size: var(--fs-micro, 11px);
+  overflow-wrap: anywhere;
+  transition: opacity 160ms ease;
+}
+.task-progress-item-details.is-open .task-progress-item-description {
+  opacity: 1;
 }
 .task-progress-item-status { font-size: 10px; }
 
 
 .task-progress-heading-row {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
 }
@@ -166,6 +258,9 @@
 @media (prefers-reduced-motion: reduce) {
   .task-progress-body,
   .task-progress-body-inner > *,
+  .task-progress-item-details,
+  .task-progress-item-description,
+  .task-progress-item-chevron,
   .task-progress-chevron,
   .collapsible-card-header {
     transition: none;

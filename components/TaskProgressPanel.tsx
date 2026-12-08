@@ -22,6 +22,30 @@ function Chevron({ className }: { className?: string }) {
   );
 }
 
+/** The card's own glyph: a checked square, the plan's one idea — a task that got ticked.
+ *  It sits in front of the header's words, so the band reads as the Task Progress card at a
+ *  glance. Deliberately *not* `BackgroundTasksIcon` (the app's checked-list glyph): that one
+ *  belongs to background shell tasks (the header chip, the task card's head, a sidebar row),
+ *  and drawing it here would read as those runs, not as this conversation's plan. */
+function PlanGlyph({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m9 11 3 3L22 4" />
+      <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+    </svg>
+  );
+}
+
+/** The small arrow that opens one task's detail. It points down folded and turns
+ *  half a turn open, so the arrow's own angle is the row's state. */
+function ChevronDown({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="2.5 4.5 6 8 9.5 4.5" />
+    </svg>
+  );
+}
+
 function statusMark(status: TaskStatus): string {
   if (status === "completed") return "✓";
   if (status === "in_progress") return "●";
@@ -53,13 +77,37 @@ function durationLabel(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+/** One task's row. Its detail text is folded behind the small arrow after the title: a
+ *  completed plan is nine rows of prose, and the reader comes for the titles first. Only the
+ *  arrow opens it — clicking the title does nothing, so a row never expands under a reader
+ *  who was reading the row. A finished task keeps its muted ink and loses its strike: the
+ *  check and the word "Completed" say done, and struck text reads as a task that was deleted. */
 function TaskRow({ task }: { task: TaskPlanItem }) {
+  const [open, setOpen] = useState(false);
+  const details = task.description?.trim() ?? "";
   return (
     <li className={`task-progress-item task-progress-item--${task.status}`}>
       <span className="task-progress-mark" aria-hidden="true">{statusMark(task.status)}</span>
       <span className="task-progress-item-copy">
-        <span className={`task-progress-item-title${task.status === "completed" ? " is-complete" : ""}`}>{task.title}</span>
-        {task.description && <span className="task-progress-item-description">{task.description}</span>}
+        <span className="task-progress-item-line">
+          <span className={`task-progress-item-title${task.status === "completed" ? " is-complete" : ""}`}>{task.title}</span>
+          {details && (
+            <button
+              type="button"
+              className="task-progress-item-toggle"
+              aria-expanded={open}
+              aria-label={open ? `Hide details for ${task.title}` : `Show details for ${task.title}`}
+              onClick={() => setOpen((value) => !value)}
+            >
+              <ChevronDown className={`task-progress-item-chevron${open ? " is-open" : ""}`} />
+            </button>
+          )}
+        </span>
+        {details && (
+          <span className={`task-progress-item-details${open ? " is-open" : ""}`} inert={!open}>
+            <span className="task-progress-item-description">{details}</span>
+          </span>
+        )}
       </span>
       <span className="task-progress-item-status">{statusLabel(task.status)}</span>
     </li>
@@ -154,7 +202,16 @@ export function TaskProgressPanel({
           onClick={() => setExpanded((value) => !value)}
         >
           <span className="task-progress-heading-main">
-            <span className="task-progress-heading-title">{plan?.title ?? "Task progress"}</span>
+            <PlanGlyph className="task-progress-heading-icon" />
+            <span className="task-progress-heading-title">Task Progress</span>
+            {/* The meter lives in the band, between the words and the count, so the card's
+                one number is a length and a fraction at the same glance. It flexes into the
+                room the title leaves; the label and the count never shrink. */}
+            {progress && (
+              <span className="task-progress-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-label={`${progress.percent}% complete`}>
+                <span className="task-progress-meter-fill" style={{ width: `${progress.percent}%` }} />
+              </span>
+            )}
             {progress && <span className="task-progress-count">{progress.completed}/{progress.total}</span>}
           </span>
           <span className="task-progress-heading-meta">
@@ -170,11 +227,6 @@ export function TaskProgressPanel({
       {/* Everything under the header band is padded by this box: the band itself runs
           edge to edge so its plate carries the card's radius. */}
       <div className="task-progress-content">
-        {progress && (
-          <div className="task-progress-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-label={`${progress.percent}% complete`}>
-            <span className="task-progress-meter-fill" style={{ width: `${progress.percent}%` }} />
-          </div>
-        )}
         {stall && (
           <div className="task-progress-stall" role="status">
             <strong>Session may be stalled</strong>
@@ -189,6 +241,9 @@ export function TaskProgressPanel({
         {!editing && (
           <div className={`task-progress-body${expanded ? " is-open" : ""}`} inert={!expanded}>
             <div className="task-progress-body-inner">
+              {/* The plan's own title is the panel's first line: the band says what the card
+                  is, the first line says which plan this is. */}
+              {displayedPlan && <div className="task-progress-plan-title">{displayedPlan.title}</div>}
               {activeTask && (
                 <div className="task-progress-current">
                   <span className="task-progress-current-label">CURRENT</span>
