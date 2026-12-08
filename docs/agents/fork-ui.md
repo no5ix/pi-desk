@@ -235,7 +235,7 @@ same, and the clear × in the danger tint (`.composer-send-later-action--danger`
 `.scheduled-icon-button--danger` wears) — and only the waiting bubble wears the dashed `--send-later-edge`. An armed moment is read for as long as the draft lives, so it goes stale
 while the reader writes: the composer asks `useSendLaterClock` (the pill's own ticking clock,
 mounted only while armed) and a moment no longer in the future marks the pill (`[data-past]`),
-says the reason on the `+` page beside its `PICK A TIME` label (`.composer-send-later-past` words led by a
+says the reason on the `+` page, on its own line above the moment's row (`.composer-send-later-past` words led by a
 warning glyph) and **disables Send with the reason**
 (`chat.sendLaterPast`). The refusal is never silent and never clears the moment: before, the
 press dropped the pill, kept the words in the box and scheduled nothing — the report "I set the

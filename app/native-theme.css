@@ -14355,7 +14355,8 @@ html.native-desktop :is(
 }
 /* The field's head is one flex line: the label at the left edge, the refusal at the right
  * edge, both on the same line. As inline boxes the note rode on the warning glyph's own
- * baseline, so it sat a few pixels above the words it explains. */
+ * baseline, so it sat a few pixels above the words it explains. On the `+` page's moment row the
+ * line carries the refusal alone (`.composer-send-later-pick-note`): that row has no caption. */
 .composer-send-later-field-head {
   display: flex;
   align-items: center;
@@ -14465,6 +14466,44 @@ html.native-desktop :is(
 .composer-send-later-input[data-invalid="true"] {
   border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
   color: var(--warning);
+}
+/* The reader's own moment on the `+` page is a row of this menu, not a labelled box: the quick
+ * moments above it are rows, so the field is the row's value — no caption line, no border, no plate
+ * of its own, and the row's own hover plate is the only surface it wears. It sizes to its own text
+ * and sits at the row's right edge, where every row's value sits, on the value's muted ink and
+ * caption size. It must NOT fill the row: the row's empty area is the press that confirms the
+ * moment (`SendLaterRows`), so the boxed field's `width: 100%` is dropped here. WebKit sizes a
+ * datetime field from its locale template, so `min-width: 0` is what lets it give inside a phone's
+ * `+` panel, which clips sideways. */
+.composer-send-later-pick-row {
+  justify-content: flex-end;
+  gap: 4px;
+}
+.composer-send-later-pick-row .composer-send-later-input {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  cursor: text;
+}
+/* A moment the page will refuse takes the warning colour. The warning border belongs to the boxed
+ * field — the waiting prompt's — and this row has no border to tint. */
+.composer-send-later-pick-row .composer-send-later-input[data-invalid="true"] {
+  color: var(--warning);
+}
+/* The field is the row's focus target, so the keyboard's plate is the row's, not a ring drawn
+ * inside a field that wears no box. */
+.composer-send-later-pick-row:focus-within {
+  background: var(--bg-hover);
+}
+/* The refusal above the row is a direct child of the page's list, so it carries the inset the rows
+ * wear and keeps its words at the row's right edge. */
+.composer-send-later-pick-note {
+  padding: 4px 10px 0;
 }
 
 /* Send Later armed: the card keeps its own edge. Nothing here restyles `[data-send-later]` —
@@ -14612,7 +14651,7 @@ html.native-desktop :is(
   /* Vertical scrolling only. `overflow-y: auto` alone does not leave the x axis alone:
    * CSS turns a `visible` overflow-x into `auto` whenever the other axis is not visible,
    * so a row one pixel wider than the panel (iOS sizes a datetime field to its own
-   * `mm/dd/yyyy --:--` template, so the Send Later `PICK A TIME` input is wider than a
+   * `mm/dd/yyyy --:--` template, so the Send Later moment field is wider than a
    * phone's `+` panel) put a sideways scrollbar under the page and let a finger drag the
    * rows out of the panel. The panel clips (`overflow: hidden`) and every row is told to
    * fit, so there is nothing here to scroll sideways. */

@@ -89,15 +89,18 @@ export function useSendLaterClock(active: boolean): number {
 }
 
 /**
- * The `+` › Send Later page: the quick moments as rows, plus a `datetime-local` field
- * for a moment of the reader's own. A row arms the moment and closes the page; the field
- * arms it as it is typed. Nothing repeats the chosen time back in words — the pill above
- * the composer card is where the armed moment is read — and a moment in the past marks its
- * own field and says why, in words riding the field's own `PICK A TIME` line behind a
- * warning glyph, at the line's right edge. The note answers an edit: it is never the page's
- * opening line, because the page opens on a moment it chose to be good. The page never
- * clears a moment: the pill's × above the composer card is the one way out of the wait, so
- * no row repeats it here.
+ * The `+` › Send Later page: the quick moments as rows, and the reader's own moment as the
+ * last row of the same shape. The custom row wears no caption and its field wears no box: the
+ * `datetime-local` control IS the row's value, sitting at the row's right edge where every
+ * other row's time sits, and the row lights up under the pointer exactly as the presets do.
+ * The row's two areas split the work: a press on the field edits the moment (its segments, the
+ * the platform's calendar) and keeps the page open, and a press on the rest of the row confirms
+ * the moment shown and closes the page. Nothing repeats the chosen time back in words — the pill
+ * above the composer card is where the armed moment is read — and a moment in the past marks its
+ * field and says why, on its own line above the row behind a warning glyph. The note answers an
+ * edit: it is never the page's opening line, because the page opens on a moment it chose to be
+ * good. The page never clears a moment: the pill's × above the composer card is the one way out
+ * of the wait, so no row repeats it here.
  */
 export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterControls & { onClose: () => void }) {
   const { t } = useI18n();
@@ -145,6 +148,31 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
     onChange(time);
   };
 
+  // The row's field, so a press that meant to confirm a moment the page cannot send puts the caret
+  // where the moment gets fixed instead of leaving the reader with a note and no focus.
+  const pickRef = useRef<HTMLInputElement | null>(null);
+
+  /**
+   * Confirm the moment the field is showing: arm it and leave the page.
+   *
+   * This is the press on the row's own area, the part that is not the field. A moment the platform
+   * will refuse (the page's clock moved it into the past, or the field is half-typed) arms nothing:
+   * the field takes the warning line and the focus, because closing the page on a moment that
+   * cannot send would leave a pill whose Send does nothing.
+   */
+  const confirmPick = () => {
+    const time = Number.isFinite(draft) ? draft : fromSendLaterInputValue(field);
+    if (time === null || !sendLaterTimeIsValid(time, Date.now())) {
+      setAdjusted(true);
+      pickRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    setDraft(time);
+    setField(toSendLaterInputValue(time));
+    onChange(time);
+    onClose();
+  };
+
   return (
     <>
       {SEND_LATER_PRESETS.map((preset) => (
@@ -163,37 +191,56 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
           )}
         </button>
       ))}
-      <div className="composer-send-later-field">
-        <div className="composer-send-later-field-head">
-          <label className="composer-send-later-field-label" htmlFor="composer-send-later-time">
-            {t("chat.sendLaterCustom")}
-          </label>
-          {/* The line's right edge, level with the words it explains, with the glyph that says
-           * "look at this": the field alone in warning ink left the reader with a coloured box and
-           * no sentence saying what is wrong with it. */}
-          {showPast && (
-            <span
-              id="composer-send-later-past"
-              className="composer-send-later-past composer-send-later-field-past"
-              role="status"
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M10.3 4.1 1.9 18.1a2 2 0 0 0 1.7 3h16.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z" />
-                <path d="M12 9.5v4" /><path d="M12 17h.01" />
-              </svg>
-              <span>{t("chat.sendLaterPast")}</span>
-            </span>
-          )}
+      {/* The refusal rides its own line above the row, at its right edge, with the glyph that says
+       * "look at this": a field painted in warning ink alone left the reader with a coloured value
+       * and no sentence saying what is wrong with it. */}
+      {showPast && (
+        <div className="composer-send-later-field-head composer-send-later-pick-note">
+          <span
+            id="composer-send-later-past"
+            className="composer-send-later-past composer-send-later-field-past"
+            role="status"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M10.3 4.1 1.9 18.1a2 2 0 0 0 1.7 3h16.8a2 2 0 0 0 1.7-3L13.7 4.1a2 2 0 0 0-3.4 0Z" />
+              <path d="M12 9.5v4" /><path d="M12 17h.01" />
+            </svg>
+            <span>{t("chat.sendLaterPast")}</span>
+          </span>
         </div>
+      )}
+      {/* The reader's own moment, a row of the same shape as the presets above it: no caption line,
+       * no box around the field. The row is presentation only — the field is the control a screen
+       * reader reaches, named by `chat.sendLaterCustom` — and its areas split the work: the field
+       * edits, everywhere else confirms. `Enter` is the keyboard's confirm. */}
+      <div
+        className="composer-plus-row composer-send-later-pick-row"
+        role="presentation"
+        onClick={confirmPick}
+      >
         <input
           id="composer-send-later-time"
+          ref={pickRef}
           className="composer-send-later-input"
           type="datetime-local"
           value={field}
+          aria-label={t("chat.sendLaterCustom")}
           onChange={(event) => applyField(event.target.value)}
           // Pressing the Hour/Minute box is a keystroke, not a request for the month calendar:
-          // lib/datetime-input.ts stops the platform's picker for that press alone.
-          onClick={suppressCalendarOnTimeSegment}
+          // lib/datetime-input.ts stops the platform's picker for that press alone. The press is
+          // also not the row's confirm, so it never reaches the row's own area.
+          onClick={(event) => {
+            suppressCalendarOnTimeSegment(event);
+            event.stopPropagation();
+          }}
+          onKeyDown={(event) => {
+            // `Enter` confirms from the keyboard, the way a press on the row's area does. The
+            // arrows belong to the field and stay with it (`hooks/useMenuNavigation.ts`).
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            event.stopPropagation();
+            confirmPick();
+          }}
           data-invalid={showPast ? "true" : undefined}
           aria-invalid={showPast ? true : undefined}
           aria-describedby={showPast ? "composer-send-later-past" : undefined}
@@ -307,8 +354,8 @@ export function SendLaterPill({
       </button>
       <SendLaterClearButton onClick={() => onChange(null)} label={t("chat.sendLaterClear")} />
       {/* The pill only marks the moment it wears (warning ink, and the refusal in its tooltip):
-       * the words that explain live on the `+` page, beside its `PICK A TIME` label, where the
-       * moment is chosen. The disabled Send repeats the reason, so the refusal is never silent. */}
+       * the words that explain live where the moment is chosen — on the `+` page, above the
+       * moment's own row. The disabled Send repeats the reason, so the refusal is never silent. */}
     </div>
   );
 }
@@ -562,7 +609,8 @@ export function SendLaterPendingCard({
       </div>
       {picking && canReschedule && (
         // The moment's own field, opened by the pill: the same `datetime-local` control the `+`
-        // page's `PICK A TIME` row is, with the refusal riding the field's own head line. It writes
+        // page's moment row is, boxed here (this is a field the reader opens under a row, not a row
+        // of a menu) with the refusal riding the field's own head line. It writes
         // as it is typed, so the pill's label and the bubble's time move with it.
         <div className="composer-send-later-field send-later-pending-field">
           <div className="composer-send-later-field-head">

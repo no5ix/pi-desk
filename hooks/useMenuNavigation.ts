@@ -3,6 +3,35 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { isImeComposing } from "@/lib/ime";
 
+/**
+ * Input types whose arrows belong to the field: the caret in text, the segments of a date/time
+ * field, the step of a number. A `checkbox`/`radio` is not one of them — the menu's rows are the
+ * thing to move between there — and neither is a `button`/`submit`/`file` plate.
+ */
+const FIELD_ARROW_TYPES = new Set([
+  "text", "search", "url", "tel", "email", "password",
+  "number", "range", "color",
+  "date", "time", "datetime-local", "datetime", "month", "week",
+]);
+
+/**
+ * Did this key come from a control that gives its arrow keys a meaning of its own?
+ *
+ * The menu's arrows are roving focus between rows, and a `keydown` from a field inside the panel
+ * bubbles here. Stealing it is the report "in Send Later's time picker the up/down keys sometimes
+ * move the focus to the row above": the minute segment never changed, because the panel answered
+ * the key first. Where the field owns the arrows, the menu says nothing at all — no preventDefault,
+ * no focus move — and Home/End stay the field's caret keys too.
+ */
+function keepsOwnArrowKeys(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag !== "INPUT") return false;
+  return FIELD_ARROW_TYPES.has((target as HTMLInputElement).type.toLowerCase());
+}
+
 /** Keyboard behavior shared by action menus and simple option lists. */
 export function useMenuNavigation(
   open: boolean,
@@ -43,6 +72,8 @@ export function useMenuNavigation(
       if (isImeComposing(event)) return;
       const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
       if (keys.includes(event.key)) {
+        // A field that moves its own caret, segments, or value with the arrows keeps them.
+        if (keepsOwnArrowKeys(event.target)) return;
         event.preventDefault();
         const rows = items();
         const index = rows.indexOf(document.activeElement as HTMLButtonElement);

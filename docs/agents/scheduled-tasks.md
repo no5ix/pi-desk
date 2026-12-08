@@ -164,11 +164,16 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   `components/ChatInput.tsx`, with compression in `lib/image-compress.ts`). The composer card, the "Edit from here"
   row's card and this box are the three boxes that share it.
 - **Send Later** (`lib/send-later.ts`, `components/ComposerSendLater.tsx`): the `+` hub's row opens a page of quick
-  moments and a `datetime-local` field; the chosen moment rides above the composer card as a pill. The pill and the
+  moments whose **last row is the reader's own moment** — one `datetime-local` field wearing the row's shape (no caption
+  line, no border, its value at the row's right edge where every preset's time sits, the row lighting up under the pointer
+  as the presets do). The row's areas split the work: a press **on the field** edits the moment and keeps the page open,
+  a press on the rest of the row **confirms** the moment shown and closes the page (`confirmPick`; `Enter` is the
+  keyboard's confirm), and a moment the page will refuse arms nothing and puts the caret in the field under its note.
+  The chosen moment rides above the composer card as a pill. The pill and the
   card stay **plain** (`data-send-later` is state only and styles nothing) — the pill's label is the whole notice, and
   a dashed card made the prompt look like an unfinished draft. An armed moment goes stale while the prompt is being written,
   so the pill ticks on `useSendLaterClock` and a moment no longer in the future wears `[data-past]`,
-  while the `+` page puts the `chat.sendLaterPast` words beside its `PICK A TIME` label (with a warning glyph)
+  while the `+` page puts the `chat.sendLaterPast` words on their own line above that row (with a warning glyph)
   and **Send is disabled with that reason** — the refusal is never silent and
   never drops the moment or the draft. The client refuses the past moment (`sendLaterTimeIsValid`) before any request,
   and `handleSendLater` refuses it again with a notice: the scheduler runs a past `once` immediately, the opposite of
@@ -236,7 +241,8 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   Send Later task has **no Edit** on the Scheduled page (`isSendLaterTask` gates the button): its prompt, folder,
   model, moment and target conversation are the composer's, and the page's form cannot name a conversation.
 - **The platform's date/time field is browser-drawn, and it is edited — not clicked.** Both `datetime-local`
-  fields — the editor's `scheduled.schedule.at` row and Send Later's `PICK A TIME` field — answer `onClick` with
+  fields — the editor's `scheduled.schedule.at` row and Send Later's moment field (the `+` page's row and the waiting
+  card's boxed field) — answer `onClick` with
   `suppressCalendarOnTimeSegment` (`lib/datetime-input.ts`). Chromium opens the month calendar from a click
   **anywhere** in the field, so a press on the Hour/Minute box typed a number **and** popped a date picker. The
   segments are **not** DOM nodes — the field's shadow root is closed (`input.shadowRoot === null`, measured in
@@ -249,6 +255,12 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   click is left to the platform untouched. Swallowing a press instead of aiming it is the report this pins: the first
   fix assumed the segments were DOM nodes, fell back to "the right half is the time", ate the calendar glyph's own
   click zone, and left the reader with "even if I click it, nothing happens".
+  The field's **arrow keys belong to the field.** `hooks/useMenuNavigation.ts` roves the menu's focus on ArrowUp/Down
+  from a `keydown` listener on the panel, and a key pressed inside a field inside that panel bubbles there: stealing it
+  is the report "in Send Later's time picker the up/down keys sometimes move the focus to the row above", where the
+  minute segment never changed. A text/number/date/time field, a textarea, a `select` and a contenteditable keep their
+  arrows (and Home/End): the menu says nothing at all for them — no `preventDefault`, no focus move — while a checkbox
+  or radio row is still arrowed between as a menu row.
   The focused segment is the **browser's** painting — a plate on the segment under the caret, and under the keyboard a
   focus ring around that segment — and the reader wants it in the app's blue. The colour is taken from `accent-color`
   (`--field-accent: #007BFE`, declared in both theme blocks), because that is the only lever a browser part reads: a
