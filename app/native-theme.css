@@ -14975,6 +14975,17 @@ html.native-desktop :is(
   background-color: color-mix(in srgb, var(--surface) 96%, transparent);
   background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
 }
+/* The header is the card's top band, so its plate squares off where the rows begin:
+   the plate's top corners follow the card's radius and its bottom corners are square,
+   otherwise the wash ends as a rounded slab floating above rows that sit transparent on
+   the card's own surface, and the band reads as a separate pill. Upstream's
+   `.collapsible-card-header` (app/globals.css, kept byte-identical) rounds all four
+   corners, so the override is here, in the sheet imported last. One rule covers both
+   cards — the turn's "Edited N files" card and the Task Progress card share the class. */
+.collapsible-card-header {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
 .turn-files-row {
   border-top: var(--hairline) solid var(--separator);
 }
