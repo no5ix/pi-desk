@@ -268,12 +268,13 @@ function readProjectFile(cwd: string, allowedRoots: Set<string>): { info: McpCon
 
 /** The file's `mcpServers` entries, parsed as the SDK's `loadMcpConfig()` parses them. */
 function parseConfigText(info: McpConfigFileInfo, text: string): [name: string, value: unknown][] {
+  // A leading byte-order mark is dropped, as the SDK's `loadMcpConfig()` drops it.
+  const source = text.replace(/^\uFEFF/, "");
   let parsed: unknown;
   try {
-    // No byte-order mark is stripped: the SDK does not strip one either.
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(source);
   } catch (error) {
-    problem(info, "unparsable", jsonErrorMessage(error, text));
+    problem(info, "unparsable", jsonErrorMessage(error, source));
     return [];
   }
   if (!isRecord(parsed) || (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers))) {
@@ -308,7 +309,8 @@ function readAuthState(agentDir: string): McpAuthState | undefined {
   try {
     const text = readFileSync(path, "utf8");
     if (!text.trim()) return state;
-    const parsed: unknown = JSON.parse(text);
+    // The byte-order mark a Windows editor writes is dropped, as it is for `mcp.json`.
+    const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
     if (!isRecord(parsed)) return state;
     for (const [key, value] of Object.entries(parsed)) {
       state.set(key, { signedIn: isRecord(value) && isRecord(value.tokens) && typeof value.tokens.access_token === "string" });

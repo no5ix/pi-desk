@@ -179,15 +179,18 @@ export function serializeMcpConfig(document: Record<string, unknown>, originalTe
 /**
  * The document the SDK's editors read: `{}` for a missing file, else the
  * parsed text, which must be an object whose `mcpServers` is an object when
- * present. No byte-order mark is stripped, as the SDK strips none. A syntax
- * error never quotes the file (`jsonErrorMessage()`), which may hold secrets.
+ * present. A leading byte-order mark is dropped, as the SDK's `loadMcpConfig()`
+ * drops one: an editor that keeps it parses a file the SDK reads, and writes it
+ * back with the mark still in front. A syntax error never quotes the file
+ * (`jsonErrorMessage()`), which may hold secrets.
  */
 export function parseMcpConfigDocument(text: string | undefined, path: string): Record<string, unknown> {
+  const source = text === undefined ? undefined : text.replace(/^\uFEFF/, "");
   let parsed: unknown;
   try {
-    parsed = text === undefined ? {} : JSON.parse(text);
+    parsed = source === undefined ? {} : JSON.parse(source);
   } catch (error) {
-    throw new McpConfigWriteError("unparsable", path, `${path}: ${jsonErrorMessage(error, text ?? "")}`);
+    throw new McpConfigWriteError("unparsable", path, `${path}: ${jsonErrorMessage(error, source ?? "")}`);
   }
   if (!isRecord(parsed) || (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers))) {
     throw new McpConfigWriteError("invalid-shape", path, `${path}: expected an object with an "mcpServers" object`);
@@ -352,9 +355,15 @@ export function editMcpConfigFile<T>(
     try {
       const read = readResolvedConfigFile(resolved.realPath, resolved.maxBytes);
       let text: string | undefined;
+      let hasBom = false;
       let existingMode: number | undefined;
       if (read.ok) {
-        text = read.text;
+        // A leading byte-order mark is dropped, as the SDK's `editMcpServers()`
+        // drops it, and put back on the file that had one: the mark is not an
+        // error that editing must erase, and a file written by a Windows editor
+        // keeps the shape the editor expects.
+        hasBom = read.text.startsWith("\uFEFF");
+        text = hasBom ? read.text.slice(1) : read.text;
         existingMode = read.mode;
       } else if (read.code !== "ENOENT") {
         throw new McpConfigWriteError(read.reason, resolved.path, `${resolved.path}: ${read.error}`);
@@ -362,7 +371,14 @@ export function editMcpConfigFile<T>(
       const document = parseMcpConfigDocument(text, resolved.path);
       const servers = isRecord(document.mcpServers) ? document.mcpServers : undefined;
       const { changed, value } = edit({ document, servers, exists: text !== undefined, path: resolved.path });
-      if (changed) writeFileExactModeAtomicSync(resolved.realPath, serializeMcpConfig(document, text), resolved.mode(existingMode));
+      if (changed) {
+        const serialized = serializeMcpConfig(document, text);
+        writeFileExactModeAtomicSync(
+          resolved.realPath,
+          hasBom ? `\uFEFF${serialized}` : serialized,
+          resolved.mode(existingMode),
+        );
+      }
       return { value, written: changed, path: resolved.path, realPath: resolved.realPath };
     } finally {
       await release();

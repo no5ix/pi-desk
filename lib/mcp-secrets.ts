@@ -323,6 +323,75 @@ function maskConnectionString(value: string, isReference: ReferenceTest, hidden?
   return { value: result.join(";"), masked };
 }
 
+/** How deep a JSON value in one field may nest before the walk stops. */
+const MAX_JSON_MASK_DEPTH = 8;
+
+function isJsonContainer(value: unknown): value is Record<string, unknown> | unknown[] {
+  return Array.isArray(value) || isRecord(value);
+}
+
+/**
+ * A JSON document written as one value: a `DATABASE_URL` carrying an object of
+ * connection strings, a `config` argument holding an array of URLs. The keys of
+ * an `env` / `headers` map reach this walk as the names `isSecretName()` reads;
+ * a key outside one is only the name the user chose, so it never marks its own
+ * value — the value has to be secret on its own terms, as a URL or connection
+ * string. The rules are the field's own, not a list of key names.
+ */
+function maskJsonNode(node: Record<string, unknown> | unknown[], isReference: ReferenceTest, hidden?: HiddenParts, depth = 0): boolean {
+  let masked = false;
+  const nested = depth < MAX_JSON_MASK_DEPTH;
+  const walk = (value: unknown) => nested && isJsonContainer(value) && maskJsonNode(value, isReference, hidden, depth + 1);
+  if (Array.isArray(node)) {
+    for (let index = 0; index < node.length; index++) {
+      const item = node[index];
+      if (typeof item === "string") {
+        if (isReference(item)) continue;
+        const inner = maskValue(item, isReference, hidden);
+        if (inner.masked) {
+          node[index] = inner.value;
+          masked = true;
+        }
+      } else if (walk(item)) {
+        masked = true;
+      }
+    }
+    return masked;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (typeof value === "string") {
+      if (isReference(value) || value.trim() === "") continue;
+      const inner = isSecretName(key)
+        ? (hide(hidden, value.trim()), { value: SECRET_MASK, masked: true })
+        : maskValue(value, isReference, hidden);
+      if (inner.masked) {
+        node[key] = inner.value;
+        masked = true;
+      }
+    } else if (walk(value)) {
+      masked = true;
+    }
+  }
+  return masked;
+}
+
+/** A value that is a JSON object or array, masked inside; `undefined` when it is not JSON. */
+function maskJsonValue(value: string, isReference: ReferenceTest, hidden?: HiddenParts): MaskedValue | undefined {
+  const text = value.trim();
+  if (!text.startsWith("{") && !text.startsWith("[")) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    // Not valid JSON: the text is a value, and the rules below read it as one.
+    return undefined;
+  }
+  if (!isJsonContainer(parsed)) return undefined;
+  // The walk rewrites `parsed` in place, so it runs before the text is taken.
+  const masked = maskJsonNode(parsed, isReference, hidden);
+  return { value: JSON.stringify(parsed), masked };
+}
+
 /**
  * One value on its own: a `Name: value` header, a connection string, a
  * `NAME=value` pair, a phrase of several words (`Bearer …`, a whole command
@@ -336,6 +405,8 @@ function maskValue(value: string, isReference: ReferenceTest, hidden?: HiddenPar
     hide(hidden, headerValue.trim());
     return { value: `${name}:${space}${SECRET_MASK}`, masked: true };
   }
+  const json = maskJsonValue(value, isReference, hidden);
+  if (json) return json;
   const connectionString = value.includes(";") ? maskConnectionString(value, isReference, hidden) : undefined;
   if (connectionString) return connectionString;
   const pair = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(value);
