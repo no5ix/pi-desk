@@ -21,6 +21,19 @@ function Chevron({ className }: { className?: string }) {
   );
 }
 
+/** The fold's own length, from `.task-progress-body`'s `grid-template-rows` transition in
+ *  `app/native-theme.css`: a Cancelled draft is unmounted exactly this long after it closes,
+ *  so the collapse is the animation and not a jump. Keep the two numbers together. */
+const FOLD_MS = 220;
+
+/** The sheet damps every transition under `prefers-reduced-motion: reduce`, so the unmount
+ *  delay that lets a movement be seen must not become a stall. */
+function prefersReducedMotion() {
+  return typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches === true;
+}
+
 /** The card's own glyph: a checked square, the plan's one idea — a task that got ticked.
  *  It sits in front of the header's words, so the band reads as the Task Progress card at a
  *  glance. Deliberately *not* `BackgroundTasksIcon` (the app's checked-list glyph): that one
@@ -274,9 +287,41 @@ export function TaskProgressPanel({
   const [expanded, setExpanded] = useState(hasContent);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<TaskPlan | null>(plan);
+  // The rows and the draft are one animated pair, never two boxes that trade places: the rows
+  // stay in the tree (closed and inert) under a draft, and the draft leaves only after its
+  // collapse has run, so Cancel and Save cross-fade the two heights instead of snapping from
+  // one to the other. `editorMounted` is the fields' presence in the DOM (they stay mounted while
+  // a reader folds the card mid-edit, so their values and caret survive an unfold); `editorOpen`
+  // is the class that drives `0fr → 1fr`. A track mounted at `1fr` has no starting value to move
+  // from, so the fields mount closed and open on the next frame — that is the pop a mount at the
+  // final state is.
+  const editorVisible = editing && expanded;
+  const [editorMounted, setEditorMounted] = useState(editorVisible);
+  const [editorOpen, setEditorOpen] = useState(editorVisible);
   useEffect(() => {
-    if (!editing) setDraft(plan);
-  }, [plan, editing]);
+    if (editorVisible) {
+      if (!editorMounted) {
+        setEditorMounted(true);
+        const openFrame = requestAnimationFrame(() => setEditorOpen(true));
+        return () => cancelAnimationFrame(openFrame);
+      }
+      setEditorOpen(true);
+      return;
+    }
+    setEditorOpen(false);
+    if (editing) return;
+    if (!editorMounted) return;
+    // The delay exists so the collapse is seen. A reduced-motion reader gets no transition at
+    // all, so the fields leave at once rather than sitting closed for 220ms.
+    const fold = setTimeout(() => setEditorMounted(false), prefersReducedMotion() ? 0 : FOLD_MS);
+    return () => clearTimeout(fold);
+  }, [editorVisible, editorMounted, editing]);
+  // The draft is the fields' model while they are on screen. Restoring it the instant editing
+  // ends repaints a collapsing draft with the saved plan mid-flight, so the reset waits for the
+  // fields to be gone.
+  useEffect(() => {
+    if (!editing && !editorMounted) setDraft(plan);
+  }, [plan, editing, editorMounted]);
   // The fold follows the card's one content rule, and the *transition* is the trigger
   // (`hadContentRef`), never the state: an empty card is folded (the default the reader met), a
   // card the agent just gave a plan opens to show it, and a plan the agent empties folds back.
@@ -416,13 +461,16 @@ export function TaskProgressPanel({
             <span>No progress for {durationLabel(stall.noProgressMs)} during {stall.phase.replaceAll("_", " ")}. The existing Stop control remains available.</span>
           </div>
         )}
-        {/* Folded, the rows stay mounted and the grid track closes over them
-            (`grid-template-rows: 0fr → 1fr` with a child that clips): the one height-to-auto
-            transition every engine in this app animates, and `inert` takes the clipped rows
-            out of the tab order. Unmounting them — as this card used to — is a collapse
-            that jumps. */}
-        {!editing && (
-          <div className={`task-progress-body${expanded ? " is-open" : ""}`} inert={!expanded}>
+        {/* The rows and the draft share one grid cell (`.task-progress-swap`): the card is as
+            tall as the taller track, so a swap is a cross-fade between two heights — the closing
+            rows and the opening draft overlap instead of dipping to zero and reopening. Folded,
+            the rows stay mounted and the grid track closes over them (`grid-template-rows: 0fr →
+            1fr` with a child that clips): the one height-to-auto transition every engine in this
+            app animates, and `inert` takes the clipped rows out of the tab order. Unmounting them
+            — as this card used to — is a collapse that jumps, and unmounting a draft on Cancel is
+            the same jump on the way out. */}
+        <div className="task-progress-swap">
+          <div className={`task-progress-body${expanded && !editing ? " is-open" : ""}`} inert={!expanded || editing}>
             <div className="task-progress-body-inner">
               {/* Nothing to show is a state with words. The way to start a plan is the header's
                   edit glyph, never a button in this body: the card's verbs live in its band, and
@@ -481,18 +529,18 @@ export function TaskProgressPanel({
               )}
             </div>
           </div>
-        )}
-        {/* The draft animates with the card. Unmounting the fields on a fold is what made the
-            collapse jump: the editor rides the same `0fr → 1fr` track as the rows, so a reader
-            who folds the card mid-edit watches the boxes close and reopen, and `inert` keeps
-            the clipped fields out of the tab order. */}
-        {editing && draft && (
-          <div className={`task-progress-body${expanded ? " is-open" : ""}`} inert={!expanded}>
-            <div className="task-progress-body-inner">
-              <TaskEditor plan={draft} onChange={(next) => setDraft(next)} onRemoveTask={removeDraftTask} />
+          {/* The draft rides the rows' own clipped track, and it leaves the tree only once its
+              collapse has finished: a reader who folds the card mid-edit watches the boxes close,
+              and Cancel closes the fields over the same beat the rows open under them. `inert`
+              keeps the clipped fields out of the tab order. */}
+          {editorMounted && draft && (
+            <div className={`task-progress-body${editorOpen ? " is-open" : ""}`} inert={!editorVisible}>
+              <div className="task-progress-body-inner">
+                <TaskEditor plan={draft} onChange={(next) => setDraft(next)} onRemoveTask={removeDraftTask} />
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </section>
   );

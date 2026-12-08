@@ -58,9 +58,36 @@ test("the draft rides the card's animated fold instead of unmounting under it", 
   // Folding the card mid-edit used to drop the fields out of the tree: the collapse jumped. The
   // editor is a `0fr → 1fr` track like the rows, so the boxes close and reopen in one move.
   assert.doesNotMatch(panelSource, /expanded && editing && draft/);
-  assert.match(panelSource, /editing && draft && \(\n\s*<div className=\{`task-progress-body/);
-  const openTrack = panelSource.match(/inert=\{!expanded\}/g) ?? [];
-  assert.equal(openTrack.length, 2, "the rows and the draft each ride a clipped, inert track");
+  assert.match(panelSource, /editorMounted && draft && \(\n\s*<div className=\{`task-progress-body/);
+  assert.match(panelSource, /inert=\{!expanded \|\| editing\}/, "the rows are clipped and inert under a draft");
+  assert.match(panelSource, /inert=\{!editorVisible\}/, "the clipped fields are out of the tab order");
+});
+
+test("Cancel cross-fades the draft and the rows in one beat, not a swap of boxes", () => {
+  // The report: pressing Cancel closed the panel and reopened it (a jump), because the draft
+  // unmounted the instant `editing` went false. Both tracks are in the tree through the swap —
+  // the rows never unmount, the draft leaves only after the fold — and they share one grid cell,
+  // so the card is as tall as the taller track and the two heights cross in the same 220ms.
+  assert.match(panelSource, /const editorVisible = editing && expanded;/);
+  // A track mounted at `1fr` has no starting value, so the fields mount closed and open on the
+  // next frame.
+  assert.match(panelSource, /setEditorMounted\(true\);\n\s*const openFrame = requestAnimationFrame\(\(\) => setEditorOpen\(true\)\);/);
+  // The rows are mounted in every state: closed and inert under a draft, never unmounted.
+  assert.doesNotMatch(panelSource, /\{!editing && \(\n\s*<div className=\{`task-progress-body/);
+  assert.match(panelSource, /className=\{`task-progress-body\$\{expanded && !editing \? " is-open" : ""\}\`\} inert=\{!expanded \|\| editing\}/);
+  // The unmount waits exactly the sheet's fold, and the reduced-motion rule (no transition) must
+  // not become a stall.
+  assert.match(panelSource, /const FOLD_MS = 220;/);
+  assert.match(panelSource, /setTimeout\(\(\) => setEditorMounted\(false\), prefersReducedMotion\(\) \? 0 : FOLD_MS\)/);
+  // Folding the card mid-edit closes the fields; it does not remove them, so an unfold reopens the
+  // draft the reader was typing. Only the end of the edit arms the unmount.
+  assert.match(panelSource, /setEditorOpen\(false\);\n\s*if \(editing\) return;/);
+  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  assert.match(theme, /grid-template-rows 220ms/, "the sheet's fold is FOLD_MS");
+  assert.match(theme, /\.task-progress-swap \{[\s\S]*?display: grid;\n  align-items: start;/);
+  assert.match(theme, /\.task-progress-swap > \.task-progress-body \{\n  grid-area: 1 \/ 1;/);
+  // The draft's model is restored when its fields are gone, not mid-collapse.
+  assert.match(panelSource, /if \(!editing && !editorMounted\) setDraft\(plan\);/);
 });
 
 test("every editor box carries a glyph and the remove plate is a red square", () => {

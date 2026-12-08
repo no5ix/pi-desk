@@ -16996,6 +16996,17 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    its header — the "Edited N files" card folds to nothing because its `.turn-files-list-inner`
    has no padding. The breathing room lives on the last section inside the clipped box,
    where it costs nothing folded and the open card keeps its bottom margin. */
+.task-progress-swap {
+  /* One cell for both tracks. The box is as tall as the taller item, so a rows → draft swap
+     animates as two tracks crossing in the same beat (one closing while the other opens) and
+     never dips to zero and reopens, which is what two sibling boxes traded places would do. */
+  display: grid;
+  align-items: start;
+}
+.task-progress-swap > .task-progress-body {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
 .task-progress-body {
   display: grid;
   grid-template-rows: 0fr;

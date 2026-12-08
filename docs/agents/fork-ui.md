@@ -641,10 +641,22 @@ Three rules keep that empty card cheap and its editor honest:
   fold, because a draft behind a closed band is a draft nobody sees. The pencil is a **ghost** of
   the band, sharing `.task-progress-collapse`'s rule: no plate at rest, one only under the
   pointer, because the card's one committed plate belongs to the draft's `Save plan`.
-- **The draft rides the same animated fold as the rows.** `{expanded && editing && …}` unmounted
-  the fields, so folding the card mid-edit jumped; the editor is a second
-  `.task-progress-body` (`0fr → 1fr`, clipped, `inert` when closed) and closes and reopens in one
-  move.
+- **The rows and the draft are one animated pair, never two boxes that trade places.** The editor
+  is a second `.task-progress-body` (`0fr → 1fr`, clipped, `inert` when closed) and the two tracks
+  share **one grid cell** (`.task-progress-swap`), so the card is as tall as the taller track and a
+  swap is a cross-fade of two heights: the rows are mounted in **every** state (closed and `inert`
+  under a draft), and the draft leaves the tree only after the fold's 220ms (`FOLD_MS`; `0` under
+  `prefers-reduced-motion`, where a delay is a stall, not motion). Folding the card **mid-edit**
+  closes the fields without removing them, so an unfold reopens the draft the reader was typing;
+  only the end of the edit arms the unmount. `{expanded && editing && …}`
+  unmounted the fields on a fold, and Cancel closed the panel and reopened it — both are one move
+  now. A track mounted at `1fr` has no starting value to animate from, so the fields mount closed
+  and open on the next frame, and the draft's model is restored when its fields are gone, never
+  mid-collapse.
+- **The band's fraction is on the left, in every state.** `{progress ? … : "0/0"}` sits in
+  `.task-progress-heading-main` right after the words (the meter flexes into the room the title
+  leaves); the empty state's words belong to the body. A `No plan` label at the far right made the
+  card's one number vanish exactly when the card had nothing else to show.
 
 In the editor, every box is a `.task-progress-field`: a glyph in front of the words (the plan's
 list, a task's checks, the detail's lines) inside the 30px well, with the input transparent and
@@ -666,7 +678,8 @@ The card's rules are the `.task-progress-*` rules in `app/native-theme.css`, bes
 that centres them; the component imports no stylesheet of its own. A component-side sheet is the
 shape this sheet exists to prevent, and it is unresolvable outside the bundler — the render tests
 import the module in Node. `components/TaskProgressPanel.test.mjs` pins the folded empty state,
-the header pencil, the editor's animated track, the field glyphs and the remove plate, the two
+the header's left-side fraction, the header pencil, the editor's animated track and the Cancel
+cross-fade, the field glyphs and the remove plate, the two
 exceptions, and the sheet;
 `lib/task-tracker/extension.test.mjs` pins the plan-first instruction both with and without an existing session plan, including one-task sizing and follow-up continuity.
 
