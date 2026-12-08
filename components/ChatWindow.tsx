@@ -31,12 +31,12 @@ import { NewSessionWelcome } from "./NewSessionWelcome";
 import { ConversationNavigator, type ConversationTurnLocation } from "./ConversationNavigator";
 import { ExtensionWidgets } from "./ExtensionWidgets";
 import { TaskProgressPanel } from "./TaskProgressPanel";
-import { TASK_TRACKER_WIDGET_KEY, taskPlanFromMessages } from "@/lib/task-tracker/plan";
+import { TASK_TRACKER_WIDGET_KEY, subagentProgressFromMessages, taskPlanFromMessages } from "@/lib/task-tracker/plan";
 import { AnsiText } from "./AnsiText";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { phaseLabel } from "@/lib/chat-phase-label";
-import { useAgentSession, type AgentEndInfo, type NoticeItem } from "@/hooks/useAgentSession";
+import { useAgentSession, type AgentEndInfo, type AgentPhase, type AgentRunStall, type NoticeItem } from "@/hooks/useAgentSession";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
 import { useArtifactPublisher } from "@/hooks/useArtifactPublisher";
@@ -2063,6 +2063,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const taskTrackerWidget = extensionWidgets.find((widget) => widget.key === TASK_TRACKER_WIDGET_KEY);
   const recoveredTaskPlan = taskTrackerWidget ? null : taskPlanFromMessages(messages);
   const taskTrackerLines = taskTrackerWidget?.lines ?? (recoveredTaskPlan ? [JSON.stringify(recoveredTaskPlan)] : undefined);
+  const subagentTasks = subagentProgressFromMessages(messages, activeToolResults);
+  const hasTaskTrackerContent = Boolean(taskTrackerLines || subagentTasks.length || agentPhase || runStall);
+  const saveManualTaskPlan = (plan: { title: string; tasks: Array<{ id: string; title: string; status: string; description?: string }> }) => {
+    const exactPlan = JSON.stringify({ title: plan.title, tasks: plan.tasks });
+    void handleSend(`Update the task tracker to match this exact manually edited plan. Use the update_plan tool with these values and do not otherwise change the task or perform additional work:\n\n${exactPlan}`);
+  };
   const aboveEditorWidgets = extensionWidgets.filter((widget) => widget.placement !== "belowEditor" && widget.key !== TASK_TRACKER_WIDGET_KEY);
   const belowEditorWidgets = extensionWidgets.filter((widget) => widget.placement === "belowEditor");
 
@@ -2728,9 +2734,17 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             </button>
           </div>
         )}
-        {(taskTrackerLines || aboveEditorWidgets.length > 0) && (
+        {(hasTaskTrackerContent || aboveEditorWidgets.length > 0) && (
           <div className="mb-2 w-full" style={{ padding: "0 16px" }}>
-            {taskTrackerLines && <TaskProgressPanel lines={taskTrackerLines} />}
+            {hasTaskTrackerContent && (
+              <TaskProgressPanel
+                lines={taskTrackerLines ?? []}
+                subagents={subagentTasks}
+                activity={agentPhase}
+                stall={runStall}
+                onSavePlan={saveManualTaskPlan}
+              />
+            )}
             {aboveEditorWidgets.length > 0 && (
               <div style={{ maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
                 <ExtensionWidgets widgets={aboveEditorWidgets} />
