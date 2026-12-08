@@ -65,6 +65,20 @@ export function createTaskTrackerExtension(): InlineExtension {
           }
         },
       }));
+
+      pi.registerTool(defineTool({
+        name: "clear_plan",
+        label: "Clear task plan",
+        description: "Remove the visible task plan only when the user explicitly asks to clear or remove it. Do not use this when work finishes; completed plans remain visible as session history.",
+        parameters: Type.Object({}),
+        async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+          clearPlan(ctx);
+          return {
+            content: [{ type: "text", text: "Task plan cleared." }],
+            details: { clearTaskPlan: true },
+          };
+        },
+      }));
     },
   };
 }
