@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { readFileSync, statSync } from "node:fs";
+import test from "node:test";
+import { createJiti } from "jiti";
+
+const jiti = createJiti(import.meta.url, {
+  jsx: { runtime: "automatic" },
+  tsconfigPaths: true,
+});
+const React = await jiti.import("react");
+const { renderToStaticMarkup } = await jiti.import("react-dom/server");
+const { TaskProgressPanel } = await jiti.import("./TaskProgressPanel.tsx");
+
+const panelSource = readFileSync(new URL("./TaskProgressPanel.tsx", import.meta.url), "utf8");
+const chatWindowSource = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+
+const render = (props) => renderToStaticMarkup(React.createElement(TaskProgressPanel, props));
+
+const planLines = (tasks, title = "Ship the fix") => [JSON.stringify({
+  version: 1,
+  title,
+  tasks,
+  updatedAt: 1_700_000_000_000,
+})];
+
+const task = (id, status, label = `Task ${id}`) => ({ id, title: label, status });
+
+test("an empty conversation renders the card instead of nothing", () => {
+  // The report: the card flashed up while the turn waited for the model (the transient
+  // activity phase) and disappeared when the turn settled, because no plan existed.
+  // Nothing to show is a state the card paints, never a reason to unmount it.
+  const html = render({ lines: [] });
+  assert.match(html, /Task Progress/);
+  assert.match(html, /No plan/);
+  assert.match(html, /No plan yet\. During multi-step work the agent keeps its steps here\./);
+  assert.ok(html.includes("task-progress-panel"));
+});
+
+test("the empty state offers a plan where the conversation can write one", () => {
+  const writable = render({ lines: [], onSavePlan: () => {} });
+  assert.match(writable, /Add tasks/);
+  assert.match(writable, /task-progress-empty-add/);
+});
+
+test("a locked chat or side chat gets no write affordance in any state", () => {
+  // Their session registers no `update_plan` tool (lib/rpc-manager.ts builds no Pi Desk
+  // builtins for a locked chat or a side chat), so a plan offered there is a dead end:
+  // the prompt would ask the model for a tool the conversation does not have.
+  const empty = render({ lines: [], onSavePlan: () => {}, canEditPlan: false });
+  assert.doesNotMatch(empty, /Add tasks/);
+  const planned = render({
+    lines: planLines([task("a", "in_progress", "Read the report")]),
+    onSavePlan: () => {},
+    canEditPlan: false,
+  });
+  assert.match(planned, /Read the report/);
+  assert.doesNotMatch(planned, />Edit</);
+});
+
+test("a plan renders its rows, its current task and the header fraction", () => {
+  const html = render({
+    lines: planLines([
+      task("a", "completed", "Read the report"),
+      task("b", "in_progress", "Patch the gate"),
+      task("c", "blocked", "Wait on the reviewer"),
+    ]),
+    onSavePlan: () => {},
+  });
+  assert.match(html, /Ship the fix/);
+  assert.match(html, /1\/3/);
+  assert.match(html, /CURRENT/);
+  assert.match(html, /Patch the gate/);
+  assert.match(html, /1 blocked/);
+  assert.match(html, />Edit</);
+  assert.doesNotMatch(html, /No plan/);
+});
+
+test("activity and delegated agents keep their sections in an empty-plan card", () => {
+  const html = render({
+    lines: [],
+    activity: { kind: "running_tools", tools: [{ id: "t1", name: "read", progress: "src/a.ts" }] },
+    subagents: [{
+      sessionId: "s1",
+      description: "Inspect the gate",
+      profile: "explore",
+      status: "running",
+    }],
+  });
+  assert.match(html, /CURRENT ACTIVITY/);
+  assert.match(html, /read/);
+  assert.match(html, /DELEGATED AGENTS/);
+  assert.match(html, /Inspect the gate/);
+  assert.match(html, /1 agent running/);
+  // The sections are the content, so the empty-state line stays out of the way.
+  assert.doesNotMatch(html, /No plan yet\./);
+});
+
+test("the card never unmounts itself on an empty plan", () => {
+  // The old early return is what made the card vanish; the visibility rule belongs to
+  // the conversation page (`planToolAvailable` in ChatWindow), never to the card.
+  assert.doesNotMatch(panelSource, /if \(!plan && subagents\.length === 0 && !activity && !stall\) return null;/);
+  assert.doesNotMatch(panelSource, /return null;\n\}\nexport/);
+});
+
+test("a started conversation keeps the card; a fresh composer shows no card", () => {
+  assert.match(chatWindowSource, /const planToolAvailable = session\?\.relation\?\.kind !== "side" && \(!chatOnly \|\| chatAccess\?\.state\.unlocked === true\);/);
+  // `isEmptyNew` is the composer that has never sent a prompt: no work to track, so no card.
+  // Once the session has started the card is a fixture: it survives the end of every turn.
+  assert.match(chatWindowSource, /const showTaskProgress = hasTaskTrackerContent \|\| \(planToolAvailable && !isEmptyNew\);/);
+  assert.match(chatWindowSource, /\{\(showTaskProgress \|\| aboveEditorWidgets\.length > 0\) && \(/);
+  assert.match(chatWindowSource, /\{showTaskProgress && \(\n              <TaskProgressPanel/);
+  assert.match(chatWindowSource, /canEditPlan=\{planToolAvailable\}/);
+  // The content-only gate alone is gone: it is the rule that hid the card the moment a turn settled.
+  assert.doesNotMatch(chatWindowSource, /\{hasTaskTrackerContent && \(/);
+});
+
+test("the card's styles are fork-sheet rules, not a stylesheet a component owns", () => {
+  // Every fork rule belongs to app/native-theme.css; the card's rules sat in a component-side
+  // sheet, the one shape this project forbids (and a css import a component cannot resolve).
+  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  for (const name of [
+    "task-progress-panel",
+    "task-progress-content",
+    "task-progress-heading",
+    "task-progress-empty",
+    "task-progress-empty-copy",
+    "task-progress-empty-add",
+  ]) {
+    assert.ok(theme.includes(`.${name}`), `.${name} is a rule in app/native-theme.css`);
+  }
+  assert.doesNotMatch(panelSource, /import "\.\/[^"]+\.css";/);
+  assert.throws(() => statSync(new URL("./task-progress.css", import.meta.url)));
+});

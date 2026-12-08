@@ -2074,6 +2074,18 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       : undefined;
   const subagentTasks = subagentProgressFromMessages(messages, activeToolResults);
   const hasTaskTrackerContent = Boolean(taskTrackerLines || subagentTasks.length || agentPhase || runStall);
+  // Once a conversation has started, the card is a fixture of it: it opens on the first prompt
+  // and stays when the run ends. Two rules the old code got backwards: a composer that has never
+  // sent a prompt shows no card (there is no work to track yet), and a started one never loses it
+  // — the old gate (a plan, a delegated agent, a live phase or a stall must exist) made the card
+  // flash up for the seconds a turn spends `waiting_model` and vanish the moment the turn settled,
+  // because a model that never called `update_plan` leaves no plan. `lib/task-tracker/extension.ts`
+  // now asks every session for a plan, and the card paints its empty state when none arrived.
+  // The exception is a conversation whose session registers no `update_plan` tool (a locked chat,
+  // a side chat — `lib/rpc-manager.ts` builds no Pi Desk builtins for them): an always-on card
+  // there is a promise they cannot keep, so they keep the content-gated card and no write affordance.
+  const planToolAvailable = session?.relation?.kind !== "side" && (!chatOnly || chatAccess?.state.unlocked === true);
+  const showTaskProgress = hasTaskTrackerContent || (planToolAvailable && !isEmptyNew);
   const saveManualTaskPlan = (plan: { title: string; tasks: Array<{ id: string; title: string; status: string; description?: string }> }) => {
     const exactPlan = JSON.stringify({ title: plan.title, tasks: plan.tasks });
     void handleSend(`Update the task tracker to match this exact manually edited plan. Use the update_plan tool with these values and do not otherwise change the task or perform additional work:\n\n${exactPlan}`);
@@ -2743,14 +2755,15 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             </button>
           </div>
         )}
-        {(hasTaskTrackerContent || aboveEditorWidgets.length > 0) && (
+        {(showTaskProgress || aboveEditorWidgets.length > 0) && (
           <div className="chat-task-tracker-band mb-2 w-full">
-            {hasTaskTrackerContent && (
+            {showTaskProgress && (
               <TaskProgressPanel
                 lines={taskTrackerLines ?? []}
                 subagents={subagentTasks}
                 activity={agentPhase}
                 stall={runStall}
+                canEditPlan={planToolAvailable}
                 onSavePlan={saveManualTaskPlan}
               />
             )}

@@ -606,6 +606,41 @@ narrow-column cap, the phone's gutter and the wiring; the geometry was measured 
 with the sidebar dragged to 480px at 1000px, 900px and 430px (viewport, panel, and every row's
 box inside it).
 
+## The Task Progress card belongs to a started conversation
+
+The Task Progress card (`components/TaskProgressPanel.tsx`) shows the plan behind the `update_plan`
+tool that `lib/task-tracker/extension.ts` registers, in the composer's band
+(`.chat-task-tracker-band`). Two rules, and the code used to do the opposite of both. It is a
+fixture of a **started** conversation: the first prompt puts it on screen and it never leaves —
+not when a turn settles, not when the plan is gone — while a composer that has never sent a prompt
+shows no card, because there is no work to track. And a session is asked for a plan: the
+extension's `before_agent_start` section tells a session that has none to call `update_plan` as
+its first tool call of the run that begins the work, and stops saying it once a plan exists.
+
+The old rule mounted the card only while a plan, a delegated agent, a live activity phase or a
+stall existed. A model that answered a task in prose never created a plan, so the card flashed up
+for the seconds a turn spent in `waiting_model` and vanished the moment the turn settled —
+"the panel shows for a few seconds, then it is gone". The gate is now `ChatWindow`'s
+`showTaskProgress = hasTaskTrackerContent || (planToolAvailable && !isEmptyNew)`, and the card
+never unmounts itself on an empty plan: it paints its empty state ("No plan yet…" plus an
+**Add tasks** button that opens the plan editor and hands the result to the agent through
+`update_plan`).
+
+The exceptions are the conversations whose session registers no `update_plan`: a locked chat and
+a side chat, because `lib/rpc-manager.ts` builds no Pi Desk builtins for them (`builtins` is
+`undefined` when `chatOnly || sideChatTools`). Those keep the content-gated card and receive
+`canEditPlan={false}`, so the card never offers a plan that conversation cannot persist — the
+same class as a silent refusal that leaves the model explaining tool schemas to the reader
+([fork-chat-workspace.md](fork-chat-workspace.md)). A chat the user let use their computer is an
+ordinary session and gets the fixture.
+
+The card's rules are the `.task-progress-*` rules in `app/native-theme.css`, beside the band
+that centres them; the component imports no stylesheet of its own. A component-side sheet is the
+shape this sheet exists to prevent, and it is unresolvable outside the bundler — the render tests
+import the module in Node. `components/TaskProgressPanel.test.mjs` pins the empty state, the two exceptions, and the sheet;
+`lib/task-tracker/extension.test.mjs` pins the plan-first prompt for a session that has no plan
+and its silence once one exists.
+
 ## Conversation find
 
 `ConversationFind` is mounted by `ChatWindow`. Ctrl+F / Cmd+F searches the current

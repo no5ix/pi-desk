@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import "./task-progress.css";
 import {
   parseTaskPlanLines,
   taskPlanProgress,
@@ -159,18 +158,33 @@ function TaskEditor({ plan, onCancel, onSave }: { plan: TaskPlan; onCancel: () =
   );
 }
 
+/** A plan the reader starts by hand: one empty row, so the editor is already in the shape
+ *  a plan has to have (a title and one task) the moment they open it. */
+function emptyPlanDraft(): TaskPlan {
+  return {
+    version: 1,
+    title: "",
+    tasks: [{ id: `manual-${Date.now()}`, title: "", status: "pending" }],
+    updatedAt: Date.now(),
+  };
+}
+
 export function TaskProgressPanel({
   lines,
   subagents = [],
   activity = null,
   stall = null,
   onSavePlan,
+  canEditPlan = true,
 }: {
   lines: string[];
   subagents?: SubagentProgressItem[];
   activity?: AgentPhase;
   stall?: AgentRunStall | null;
   onSavePlan?: (plan: TaskPlan) => void;
+  /** False where the conversation registers no `update_plan` tool — a locked chat, a side
+   *  chat — so the card never offers a plan that conversation cannot persist. */
+  canEditPlan?: boolean;
 }) {
   const planKey = lines.join("\n");
   const plan = useMemo(() => parseTaskPlanLines(planKey ? [planKey] : []), [planKey]);
@@ -180,7 +194,12 @@ export function TaskProgressPanel({
   useEffect(() => {
     if (!editing) setDraft(plan);
   }, [plan, editing]);
-  if (!plan && subagents.length === 0 && !activity && !stall) return null;
+  // The card is a fixture of the conversation, never a widget that comes and goes: an
+  // empty plan is a state it renders, not a reason to unmount. The conversation page owns
+  // the one visibility rule that remains (a session with no plan tool shows the card only
+  // when it has content) — see `planToolAvailable` in `ChatWindow`.
+  const hasContent = Boolean(plan) || subagents.length > 0 || Boolean(activity) || Boolean(stall);
+  const canWritePlan = Boolean(onSavePlan) && canEditPlan;
 
   const displayedPlan = editing ? draft : plan;
   const progress = displayedPlan ? taskPlanProgress(displayedPlan) : null;
@@ -215,12 +234,13 @@ export function TaskProgressPanel({
             {progress && <span className="task-progress-count">{progress.completed}/{progress.total}</span>}
           </span>
           <span className="task-progress-heading-meta">
+            {!progress && <span className="task-progress-count">No plan</span>}
             {blockedCount > 0 && <span className="task-progress-blocked-count">{blockedCount} blocked</span>}
             {runningSubagents > 0 && <span className="task-progress-count">{runningSubagents} agent{runningSubagents === 1 ? "" : "s"} running</span>}
             <Chevron className="task-progress-chevron" />
           </span>
         </button>
-        {plan && onSavePlan && !editing && (
+        {plan && canWritePlan && !editing && (
           <button type="button" className="task-progress-edit" onClick={() => { setDraft({ ...plan, tasks: plan.tasks.map((task) => ({ ...task })) }); setEditing(true); }}>Edit</button>
         )}
       </div>
@@ -241,6 +261,24 @@ export function TaskProgressPanel({
         {!editing && (
           <div className={`task-progress-body${expanded ? " is-open" : ""}`} inert={!expanded}>
             <div className="task-progress-body-inner">
+              {/* Nothing to show is a state with words, and where the conversation can write a
+                  plan it carries the way to start one. */}
+              {!hasContent && (
+                <div className="task-progress-empty">
+                  <span className="task-progress-empty-copy">
+                    No plan yet. During multi-step work the agent keeps its steps here.
+                  </span>
+                  {canWritePlan && (
+                    <button
+                      type="button"
+                      className="task-progress-empty-add"
+                      onClick={() => { setDraft(emptyPlanDraft()); setEditing(true); }}
+                    >
+                      Add tasks
+                    </button>
+                  )}
+                </div>
+              )}
               {/* The plan's own title is the panel's first line: the band says what the card
                   is, the first line says which plan this is. */}
               {displayedPlan && <div className="task-progress-plan-title">{displayedPlan.title}</div>}

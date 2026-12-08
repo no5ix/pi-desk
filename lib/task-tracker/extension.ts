@@ -2,7 +2,13 @@ import { Type } from "typebox";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import { createTaskPlan, taskPlanFromSessionEntries, TASK_TRACKER_SESSION_ENTRY_TYPE, TASK_TRACKER_WIDGET_KEY, type TaskPlanItem } from "./plan";
 
-const TASK_TRACKER_GUIDANCE = `For substantial multi-step work, maintain a visible task plan with the update_plan tool. Create the plan before implementation when the work has several meaningful steps. Keep it current as work progresses: mark a task in_progress when you begin it, completed only after its work is actually verified, and blocked when progress depends on an unresolved issue or user input. Update the complete task list when the plan changes. Do not create plans for simple questions or trivial edits. Keep the completed plan visible as a durable session record; do not clear it automatically when work finishes. Replace it when a new substantial task begins. Only clear it when the user explicitly asks to remove it.`;
+const TASK_TRACKER_GUIDANCE = `Every session that asks for work carries a visible task plan, so the reader can track it. Create the plan with the update_plan tool as your first action of the run that starts the session's work — the steps you intend to take, before you take them — and keep it current from then on: mark a task in_progress when you begin it, completed only after its work is actually verified, and blocked when progress depends on an unresolved issue or on the user. Send the complete task list on every update. A plain question that runs no tool needs no plan; anything with a step to read, run, change, check, or delegate does. Keep the completed plan visible as a durable session record: never clear it when work finishes, replace it when a new task begins in this session, and clear it only when the user explicitly asks.`;
+
+// A session with no plan is the case the guidance alone kept missing: a model that opens its
+// answer with prose never creates one, and the reader's Task Progress card has nothing to show.
+// The prompt says so for the run that starts the session, and stops saying it once a plan exists.
+const TASK_TRACKER_START_GUIDANCE = `${TASK_TRACKER_GUIDANCE}
+This session has no task plan yet: when the user's message asks for work of any kind, your first tool call is update_plan with this session's steps, before any other work.`;
 
 const taskStatus = Type.Union([
   Type.Literal("pending"),
@@ -50,15 +56,18 @@ export function createTaskTrackerExtension(): InlineExtension {
         restorePlan(ctx);
       });
 
-      pi.on("before_agent_start", (event) => {
-        event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
+      pi.on("before_agent_start", (event, ctx) => {
+        const entries = (ctx as TaskTrackerUi | undefined)?.sessionManager?.getEntries?.() ?? [];
+        event.systemPromptOptions.sections.task_tracker = taskPlanFromSessionEntries(entries)
+          ? TASK_TRACKER_GUIDANCE
+          : TASK_TRACKER_START_GUIDANCE;
         return undefined;
       });
 
       pi.registerTool(defineTool({
         name: "update_plan",
         label: "Update task plan",
-        description: "Create or replace the visible task plan for this session. Use this for substantial multi-step work, and update it as tasks start, finish, or become blocked. Send the complete current task list each time. Mark tasks completed only after verifying their work.",
+        description: "Create or replace the visible task plan for this session. Start a session's work with it: as the first action of the run that begins the work, send the steps you intend to take, then update the plan as tasks start, finish, or become blocked. Send the complete current task list each time, and mark tasks completed only after verifying their work.",
         parameters: Type.Object({
           title: Type.String({ description: "Short title for the overall task." }),
           tasks: Type.Array(Type.Object({
