@@ -31,7 +31,7 @@ import { NewSessionWelcome } from "./NewSessionWelcome";
 import { ConversationNavigator, type ConversationTurnLocation } from "./ConversationNavigator";
 import { ExtensionWidgets } from "./ExtensionWidgets";
 import { TaskProgressPanel } from "./TaskProgressPanel";
-import { TASK_TRACKER_WIDGET_KEY, subagentProgressFromMessages, taskPlanFromMessages } from "@/lib/task-tracker/plan";
+import { TASK_TRACKER_WIDGET_KEY, parseTaskPlanLines, subagentProgressFromMessages, taskPlanFromMessages } from "@/lib/task-tracker/plan";
 import { AnsiText } from "./AnsiText";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -2061,8 +2061,17 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }
 
   const taskTrackerWidget = extensionWidgets.find((widget) => widget.key === TASK_TRACKER_WIDGET_KEY);
-  const recoveredTaskPlan = taskTrackerWidget ? null : taskPlanFromMessages(messages);
-  const taskTrackerLines = taskTrackerWidget?.lines ?? (recoveredTaskPlan ? [JSON.stringify(recoveredTaskPlan)] : undefined);
+  // The live widget is the freshest view while a tool call is in flight. Once it
+  // disappears (session reload, runtime restart, or widget reset), recover from
+  // the persisted update_plan tool result instead of treating widget presence as
+  // proof that the transcript no longer matters.
+  const liveTaskPlan = parseTaskPlanLines(taskTrackerWidget?.lines);
+  const recoveredTaskPlan = taskPlanFromMessages(messages);
+  const taskTrackerLines = liveTaskPlan && taskTrackerWidget
+    ? taskTrackerWidget.lines
+    : recoveredTaskPlan
+      ? [JSON.stringify(recoveredTaskPlan)]
+      : undefined;
   const subagentTasks = subagentProgressFromMessages(messages, activeToolResults);
   const hasTaskTrackerContent = Boolean(taskTrackerLines || subagentTasks.length || agentPhase || runStall);
   const saveManualTaskPlan = (plan: { title: string; tasks: Array<{ id: string; title: string; status: string; description?: string }> }) => {
