@@ -87,6 +87,7 @@ import {
 import {
   listSubagentProfiles,
   hasSubagentResourceSnapshot,
+  readSubagentParentSessionId,
   readSubagentRun,
   readSubagentSessionResources,
   settleOrphanedSubagentStatus,
@@ -524,6 +525,13 @@ export interface RpcSessionStartOptions {
   thinkingLevel?: ThinkingLevel;
   /** Header `parentSession` of a brand-new session (ignored when opening a file). */
   parentSession?: string;
+  /**
+   * The model runtime a **subagent child** reopens on: the parent's, as at spawn. The parent's
+   * model can come from a provider only the parent's extensions registered, which a child that
+   * loads no extensions cannot register for itself, so a reopened child that built its own
+   * runtime lost the model it was spawned with.
+   */
+  parentModelRuntime?: ModelRuntime;
 }
 
 const CODING_TOOL_NAMES = ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"];
@@ -4444,8 +4452,10 @@ const SUBAGENT_CONTROLLER = createSubagentController({
     registerRpcWrapper(wrapper);
     return wrapper;
   },
-  reopenSession: async (sessionId, sessionFile) =>
-    (await startRpcSession(sessionId, sessionFile, undefined)).session,
+  reopenSession: async (sessionId, sessionFile, options) =>
+    (await startRpcSession(sessionId, sessionFile, undefined, {
+      ...(options?.parentModelRuntime ? { parentModelRuntime: options.parentModelRuntime } : {}),
+    })).session,
   resolveSessionPath,
   invalidateSessionList: invalidateSessionListCache,
   isBuiltInSubagentsEnabled,
@@ -5236,6 +5246,13 @@ export function getCompletionNotificationSuppressedRpcSessionIds(): string[] {
  * thinking pin, and SDK scopedModels share one settings snapshot.
  * Pass options.toolNames to pre-configure active tools (empty = all disabled).
  */
+/** The model runtime of a subagent child's parent, while the parent's session is open here. */
+function openParentModelRuntime(entries: readonly SessionEntry[]): ModelRuntime | undefined {
+  const parentId = readSubagentParentSessionId(entries);
+  const parent = parentId ? getRegistry().get(parentId) : undefined;
+  return parent?.isAlive() ? parent.inner.modelRuntime as ModelRuntime : undefined;
+}
+
 export async function startRpcSession(
   sessionId: string,
   sessionFile: string,
@@ -5295,6 +5312,13 @@ export async function startRpcSession(
   if (hasPersistedSubagentSnapshot && !subagentResources) {
     throw new Error("Invalid subagent resource snapshot");
   }
+  // A child runs on its parent's model runtime, as at spawn (lib/subagent-runtime.ts): the
+  // parent's model may come from a provider only the parent's extensions registered. A child
+  // whose parent is not open here (after a restart, or a resume from another process) builds its
+  // own runtime, as any session does.
+  const parentModelRuntime = subagentResources
+    ? options.parentModelRuntime ?? openParentModelRuntime(sessionEntries)
+    : undefined;
   const persistedToolNames = subagentResources
     ? undefined
     : readSessionToolSelection(sessionEntries);
@@ -5403,7 +5427,8 @@ export async function startRpcSession(
         ?? (chatOnly ? subagentResources.appendSystemPrompt[0] ?? "" : undefined),
     }) : undefined;
     const subagentExtensionFactories = [
-      llamaCppExtension,
+      // A shared runtime already carries the provider, from the parent's own load.
+      ...(parentModelRuntime ? [] : [llamaCppExtension]),
       // A background run that stops on a printed tool call is invisible, so the
       // note that keeps it going matters more here than in a watched session.
       createUnparsedToolCallExtension(),
@@ -5430,6 +5455,7 @@ export async function startRpcSession(
     const services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
+      ...(parentModelRuntime ? { modelRuntime: parentModelRuntime } : {}),
       settingsManager,
       resourceLoaderOptions: subagentResources
         ? {
