@@ -266,14 +266,17 @@ Code in the root of this repository is under the MIT License in [`LICENSE`](./LI
     - prod: 
         - clear first: run `npm run ci:safe` first; (`npm run ci:safe` stops this checkout's server and its Pi SDK runtime before reinstalling; plain `npm ci` stops nothing and can fail or wedge the runtime - see [Reinstalling Dependencies](#reinstalling-dependencies))
         - start: `npm run build` first;  then `npm run runtime:prod` or `npm run runtime:prod --bg`
-            - `npm run start -- --no-runtime`
+            - only start prod next-server without pi-sdk-runtime: `npm run start -- --no-runtime`
+            - when using dev runtime and dev next-server, but next-server is crash but not down(when modify some pi-desk files such as merging), you can open a new tab then stop next-server only: `npm run ns:stop` then `npm start` / `npm run start -- --no-runtime`
         - stop: after `Ctrl + C`, just `npm run runtime:stop`
     - dev: 
         - run `npm run ci:safe` first
         - `npm run runtime:dev` or `npm run runtime:dev --bg`,
             - `npm run dev -- --no-runtime`
+            - a second dev server with passwd and LAN support: `PI_WEB_PASSWORD='12345678' npm run dev:lan -p 30143`
         - after `Ctrl + C`, just `npm run runtime:stop`
         - stop next-server and pi-sdk-runtime: `npm run dev:stop`
+            - stop next-server only: `npm run ns:stop`
       
 - desktop version (the AI agent will stop if you close the desktop app): 
     - dev: `npm run desktop:dev`
