@@ -128,7 +128,7 @@ test("a locked chat or side chat gets no write affordance in any state", () => {
   assert.doesNotMatch(planned, /aria-label="Edit plan"/);
 });
 
-test("a plan renders its rows, its current task and the header fraction", () => {
+test("a plan renders its rows and the header fraction; the mark is the state, never a word", () => {
   const html = render({
     lines: planLines([
       task("a", "completed", "Read the report"),
@@ -139,18 +139,27 @@ test("a plan renders its rows, its current task and the header fraction", () => 
   });
   assert.match(html, /Ship the fix/);
   assert.match(html, /1\/3/);
-  assert.match(html, /CURRENT/);
   assert.match(html, /Patch the gate/);
   assert.match(html, /1 blocked/);
   // The header's write control is a glyph on a plate, not a word: its name is the label.
   assert.match(html, /aria-label="Edit plan"/);
   assert.doesNotMatch(html, /No plan/);
+  // No `CURRENT` line: the active task is the row whose dot breathes, and the row itself names
+  // the task — a second copy of it above the list restated the list.
+  assert.doesNotMatch(html, /CURRENT/);
+  // A row's state is the mark. The words stay as its accessible name and its pointer tip, where
+  // "Completed" carries meaning a check cannot; painted, they repeat the glyph being looked at.
+  assert.match(html, /task-progress-mark is-dot/);
+  assert.match(html, /aria-label="In progress"/);
+  assert.match(html, /title="In progress"/);
+  for (const word of ["Completed", "In progress", "Upcoming", "Blocked"]) {
+    assert.doesNotMatch(html, new RegExp(`>${word}<`), `${word} is not painted as a row's status`);
+  }
 });
 
-test("activity and delegated agents keep their sections in an empty-plan card", () => {
+test("delegated agents keep their section, and the dot is the row's state", () => {
   const html = render({
     lines: [],
-    activity: { kind: "running_tools", tools: [{ id: "t1", name: "read", progress: "src/a.ts" }] },
     subagents: [{
       sessionId: "s1",
       description: "Inspect the gate",
@@ -158,13 +167,37 @@ test("activity and delegated agents keep their sections in an empty-plan card", 
       status: "running",
     }],
   });
-  assert.match(html, /CURRENT ACTIVITY/);
-  assert.match(html, /read/);
   assert.match(html, /DELEGATED AGENTS/);
   assert.match(html, /Inspect the gate/);
   assert.match(html, /1 agent running/);
+  assert.match(html, /task-progress-subagent-dot is-running/);
+  assert.match(html, /aria-label="Running"/);
+  assert.doesNotMatch(html, />Running</);
+  assert.doesNotMatch(html, />Completed</);
+  // The live phase is the conversation's status line under the composer (`phaseLabel`), never a
+  // second list in the card: the card takes no `activity` prop at all.
+  assert.doesNotMatch(html, /CURRENT ACTIVITY/);
   // The sections are the content, so the empty-state line stays out of the way.
   assert.doesNotMatch(html, /No plan yet\./);
+});
+
+test("the running dots breathe, and the card carries no live-phase stream", () => {
+  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  // One running beat for the card: the active task's dot and a live agent's dot, 1.6s, damped
+  // for a reader who asks for no motion.
+  assert.match(theme, /\.task-progress-mark\.is-dot::after \{[^}]*task-progress-dot-breathe/);
+  assert.match(theme, /\.task-progress-subagent-dot\.is-running,[^{]*\{[^}]*task-progress-dot-breathe/);
+  assert.match(theme, /@keyframes task-progress-dot-breathe/);
+  assert.match(
+    theme,
+    /@media \(prefers-reduced-motion: reduce\) \{\s*\.task-progress-mark\.is-dot::after,\s*\.task-progress-subagent-dot \{\s*animation: none;/,
+  );
+  // The two blocks and the stream that fed them are gone from the card; the composer's status
+  // line is the one place the running phase is read.
+  assert.doesNotMatch(panelSource, /AgentPhase|CURRENT ACTIVITY|task-progress-activity|task-progress-current|task-progress-item-status/);
+  assert.doesNotMatch(chatWindowSource, /activity=\{agentPhase\}/);
+  assert.doesNotMatch(chatWindowSource, /const hasTaskTrackerContent = Boolean\(taskTrackerLines \|\| subagentTasks\.length \|\| agentPhase/);
+  assert.match(chatWindowSource, /phaseLabel\(agentPhase, t, isCompacting, 0, runStall\)/);
 });
 
 test("the card never unmounts itself on an empty plan", () => {

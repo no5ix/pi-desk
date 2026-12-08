@@ -9,7 +9,7 @@ import {
   type TaskPlanItem,
   type TaskStatus,
 } from "@/lib/task-tracker/plan";
-import type { AgentPhase, AgentRunStall } from "@/hooks/useAgentSession";
+import type { AgentRunStall } from "@/hooks/useAgentSession";
 
 /** The same chevron the turn's "Edited files" header uses: it points right folded
  *  and turns a quarter turn when the card opens, so the motion is the control's answer. */
@@ -58,13 +58,18 @@ function ChevronDown({ className }: { className?: string }) {
   );
 }
 
+/** The row's mark. The active task wears a breathing dot (`.task-progress-mark.is-dot`), so
+ *  `statusMark` answers only the states that are a glyph: a check, the blocked bang, the
+ *  upcoming ring. */
 function statusMark(status: TaskStatus): string {
   if (status === "completed") return "✓";
-  if (status === "in_progress") return "●";
   if (status === "blocked") return "!";
   return "○";
 }
 
+/** The state's words. They are never painted — the mark is the state, and a row that says
+ *  `Create task plan  Completed` under a green check says it twice — and they stay the row's
+ *  accessible name and its pointer tip, where "Completed" carries meaning a check cannot. */
 function statusLabel(status: TaskStatus): string {
   if (status === "completed") return "Completed";
   if (status === "in_progress") return "In progress";
@@ -93,13 +98,16 @@ function durationLabel(ms: number): string {
  *  completed plan is nine rows of prose, and the reader comes for the titles first. Only the
  *  arrow opens it — clicking the title does nothing, so a row never expands under a reader
  *  who was reading the row. A finished task keeps its muted ink and loses its strike: the
- *  check and the word "Completed" say done, and struck text reads as a task that was deleted. */
+ *  check says done, and struck text reads as a task that was deleted. */
 function TaskRow({ task }: { task: TaskPlanItem }) {
   const [open, setOpen] = useState(false);
   const details = task.description?.trim() ?? "";
+  const state = statusLabel(task.status);
   return (
     <li className={`task-progress-item task-progress-item--${task.status}`}>
-      <span className="task-progress-mark" aria-hidden="true">{statusMark(task.status)}</span>
+      {task.status === "in_progress"
+        ? <span className="task-progress-mark is-dot" role="img" aria-label={state} title={state} />
+        : <span className="task-progress-mark" role="img" aria-label={state} title={state}>{statusMark(task.status)}</span>}
       <span className="task-progress-item-copy">
         <span className="task-progress-item-line">
           <span className={`task-progress-item-title${task.status === "completed" ? " is-complete" : ""}`}>{task.title}</span>
@@ -121,7 +129,6 @@ function TaskRow({ task }: { task: TaskPlanItem }) {
           </span>
         )}
       </span>
-      <span className="task-progress-item-status">{statusLabel(task.status)}</span>
     </li>
   );
 }
@@ -266,14 +273,12 @@ function emptyPlanDraft(): TaskPlan {
 export function TaskProgressPanel({
   lines,
   subagents = [],
-  activity = null,
   stall = null,
   onSavePlan,
   canEditPlan = true,
 }: {
   lines: string[];
   subagents?: SubagentProgressItem[];
-  activity?: AgentPhase;
   stall?: AgentRunStall | null;
   onSavePlan?: (plan: TaskPlan) => void;
   /** False where the conversation registers no `update_plan` tool — a locked chat, a side
@@ -286,7 +291,7 @@ export function TaskProgressPanel({
   // empty plan is a state it renders, not a reason to unmount. The conversation page owns
   // the one visibility rule that remains (a session with no plan tool shows the card only
   // when it has content) — see `planToolAvailable` in `ChatWindow`.
-  const hasContent = Boolean(plan) || subagents.length > 0 || Boolean(activity) || Boolean(stall);
+  const hasContent = Boolean(plan) || subagents.length > 0 || Boolean(stall);
   // A card with nothing to read is folded by default: its band is one line reading `0/0` and
   // takes no room above the composer until there is a step to show. A card with content opens.
   // It is the default, never a lock — the fold stays the reader's control.
@@ -344,7 +349,6 @@ export function TaskProgressPanel({
 
   const displayedPlan = editing ? draft : plan;
   const progress = displayedPlan ? taskPlanProgress(displayedPlan) : null;
-  const activeTask = displayedPlan?.tasks.find((task) => task.status === "in_progress");
   const blockedCount = displayedPlan?.tasks.filter((task) => task.status === "blocked").length ?? 0;
   const runningSubagents = subagents.filter((item) => ["starting", "queued", "running"].includes(item.status)).length;
   const save = (next: TaskPlan) => {
@@ -491,25 +495,11 @@ export function TaskProgressPanel({
               {/* The plan's own title is the panel's first line: the band says what the card
                   is, the first line says which plan this is. */}
               {displayedPlan && <div className="task-progress-plan-title">{displayedPlan.title}</div>}
-              {activeTask && (
-                <div className="task-progress-current">
-                  <span className="task-progress-current-label">CURRENT</span>
-                  <span>{activeTask.title}</span>
-                </div>
-              )}
-              {activity && (
-                <div className="task-progress-activity">
-                  <span className="task-progress-section-label">CURRENT ACTIVITY</span>
-                  {activity.kind === "running_tools"
-                    ? activity.tools.map((tool) => (
-                        <div className="task-progress-activity-row" key={tool.id}>
-                          <span>{tool.name}</span>
-                          {tool.progress && <span>{tool.progress}</span>}
-                        </div>
-                      ))
-                    : <div className="task-progress-activity-row">{activity.kind === "running_command" ? "Running command" : "Waiting for model response"}</div>}
-                </div>
-              )}
+              {/* No "CURRENT" line and no live-activity list: the active task is the row whose
+                  dot breathes, and the running tool with its live output is already the
+                  conversation's own status line under the composer. Repeating them here made the
+                  card restate the page, and it pulled the phase stream into a component that
+                  showed nothing the rows did not already say. */}
               {displayedPlan && (
                 <ol className="task-progress-list">
                   {displayedPlan.tasks.map((task) => <TaskRow key={task.id} task={task} />)}
@@ -523,12 +513,11 @@ export function TaskProgressPanel({
                       {/* A finished run is ticked, not dotted: the check is the same mark the
                           plan's own rows use, so the two lists read as one idea. */}
                       {item.status === "completed"
-                        ? <span className="task-progress-subagent-mark" aria-hidden="true">{statusMark("completed")}</span>
-                        : <span className={`task-progress-subagent-dot is-${item.status}`} />}
+                        ? <span className="task-progress-subagent-mark" role="img" aria-label={subagentStatusLabel(item.status)} title={subagentStatusLabel(item.status)}>{statusMark("completed")}</span>
+                        : <span className={`task-progress-subagent-dot is-${item.status}`} role="img" aria-label={subagentStatusLabel(item.status)} title={subagentStatusLabel(item.status)} />}
                       <span className="task-progress-subagent-copy">
                         <strong>{item.description}</strong>
                       </span>
-                      <span className="task-progress-item-status">{subagentStatusLabel(item.status)}</span>
                     </div>
                   ))}
                 </div>

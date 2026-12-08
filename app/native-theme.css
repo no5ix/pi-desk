@@ -16773,7 +16773,6 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   white-space: nowrap;
 }
 .task-progress-count,
-.task-progress-item-status,
 .task-progress-blocked-count {
   color: var(--text-muted, currentColor);
   font-size: var(--fs-micro, 11px);
@@ -16824,20 +16823,6 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   font-weight: var(--fw-medium, 500);
   overflow-wrap: anywhere;
 }
-.task-progress-current {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-top: 10px;
-  color: var(--text-secondary, var(--text-muted, currentColor));
-  font-size: var(--fs-caption, 12px);
-}
-.task-progress-current-label {
-  color: var(--text-muted, currentColor);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: .06em;
-}
 .task-progress-list {
   display: grid;
   gap: 7px;
@@ -16857,6 +16842,24 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   color: var(--text-muted, currentColor);
   font-size: 12px;
   text-align: center;
+}
+/* The active task's mark is a dot, not the `●` glyph, and it breathes: this app says "work is
+   arriving" with movement (the task chip, the sidebar's running badge, the composer's `+` disc
+   and the running subagent's head all pulse on the same 1.6s beat), and a static bullet said
+   "in progress" without saying "right now". The 14px box stays, so the dot sits in the same
+   column as the checks and the rings. */
+.task-progress-mark.is-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.task-progress-mark.is-dot::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-info, #3986bd);
+  animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
 }
 .task-progress-item--completed .task-progress-mark { color: var(--text-success, #299764); }
 .task-progress-item--in_progress .task-progress-mark { color: var(--text-info, #3986bd); }
@@ -16878,8 +16881,8 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   overflow-wrap: anywhere;
   font-size: var(--fs-caption, 12px);
 }
-/* A finished task is muted, never struck through: the check and the word "Completed" say
-   done, and struck text reads as a task that was removed. */
+/* A finished task is muted, never struck through: the check says done, and struck text reads
+   as a task that was removed. */
 .task-progress-item-title.is-complete {
   color: var(--text-muted, currentColor);
 }
@@ -16940,9 +16943,6 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   opacity: 1;
   padding-top: 2px;
 }
-.task-progress-item-status { font-size: 10px; }
-
-
 .task-progress-heading-row {
   display: flex;
   flex-shrink: 0;
@@ -17132,9 +17132,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   font-weight: 600;
   letter-spacing: .06em;
 }
-.task-progress-activity,
 .task-progress-subagents { margin-top: 11px; }
-.task-progress-activity-row,
 .task-progress-subagent {
   display: flex;
   min-width: 0;
@@ -17144,9 +17142,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   color: var(--text-secondary);
   font-size: var(--fs-caption, 12px);
 }
-.task-progress-activity-row > span:first-child,
 .task-progress-subagent-copy { min-width: 0; flex: 1; }
-.task-progress-activity-row > span:last-child { color: var(--text-muted); font-size: var(--fs-micro); }
 .task-progress-subagent-dot {
   width: 7px;
   height: 7px;
@@ -17154,17 +17150,35 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   border-radius: 50%;
   background: var(--text-muted);
 }
+/* The live agents' dots — the head of a row the header counts as running — breathe on the
+   card's one running beat, shared with the active task's dot above. A filled dot that never
+   moves is a dot about a run that already ended. */
 .task-progress-subagent-dot.is-running,
-.task-progress-subagent-dot.is-starting { background: var(--text-info, #3986bd); }
+.task-progress-subagent-dot.is-starting,
+.task-progress-subagent-dot.is-queued {
+  background: var(--text-info, #3986bd);
+  animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
+}
 .task-progress-subagent-dot.is-completed { background: var(--text-success, #299764); }
 .task-progress-subagent-dot.is-failed,
 .task-progress-subagent-dot.is-aborted,
 .task-progress-subagent-dot.is-interrupted { background: var(--text-danger, #c55); }
+@keyframes task-progress-dot-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-progress-mark.is-dot::after,
+  .task-progress-subagent-dot {
+    animation: none;
+  }
+}
 .task-progress-subagent-copy { display: grid; gap: 1px; }
 /* A delegated agent is a row of the same list as the plan's tasks, so its title carries
-   `.task-progress-item-title`'s size and weight exactly: 12px, unbolded, and the two
-   sections read as one document and not a table and a headline. The agent's profile is not
-   painted at all — the row is the work it was given, and the status word says where it is. */
+   `.task-progress-item-title`'s size and weight exactly: 12px, unbolded, and the two sections
+   read as one document and not a table and a headline. The agent's profile and its status word
+   are not painted at all — the row is the work it was given, and its dot (breathing while the
+   run is live, ticked when it finished) is where it is. */
 .task-progress-subagent-copy strong {
   overflow: hidden;
   text-overflow: ellipsis;

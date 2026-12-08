@@ -36,7 +36,7 @@ import { AnsiText } from "./AnsiText";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { phaseLabel } from "@/lib/chat-phase-label";
-import { useAgentSession, type AgentEndInfo, type AgentPhase, type AgentRunStall, type NoticeItem } from "@/hooks/useAgentSession";
+import { useAgentSession, type AgentEndInfo, type AgentRunStall, type NoticeItem } from "@/hooks/useAgentSession";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
 import { useArtifactPublisher } from "@/hooks/useArtifactPublisher";
@@ -2073,7 +2073,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       ? [JSON.stringify(recoveredTaskPlan)]
       : undefined;
   const subagentTasks = subagentProgressFromMessages(messages, activeToolResults);
-  const hasTaskTrackerContent = Boolean(taskTrackerLines || subagentTasks.length || agentPhase || runStall);
+  const hasTaskTrackerContent = Boolean(taskTrackerLines || subagentTasks.length || runStall);
   // Once a conversation has started, the card is a fixture of it: it opens on the first prompt
   // and stays when the run ends. The task-tracker extension creates and persists a one-task starter
   // in before_agent_start, before the model can skip update_plan; larger tasks can expand it into
@@ -2763,7 +2763,6 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 key={session?.id ?? "new-session"}
                 lines={taskTrackerLines ?? []}
                 subagents={subagentTasks}
-                activity={agentPhase}
                 stall={runStall}
                 canEditPlan={planToolAvailable}
                 onSavePlan={saveManualTaskPlan}

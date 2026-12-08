@@ -664,6 +664,19 @@ Three rules keep that empty card cheap and its editor honest:
   leaves); the empty state's words belong to the body. A `No plan` label at the far right made the
   card's one number vanish exactly when the card had nothing else to show.
 
+- **A row's state is its mark, never a word beside it.** The painted `Completed`, `In progress`,
+  `Upcoming`, `Running` and `Blocked` are gone: the check, the dot, the ring and the bang say it, and
+  a row that reads `Create task plan  Completed` under a green check says it twice. The words stay as
+  the mark's `aria-label` and `title`, where "Completed" carries meaning a glyph cannot. The active
+  task's mark is a **breathing dot** (`.task-progress-mark.is-dot`), and a live delegated agent's dot
+  breathes with it on the app's one running beat (1.6s, the rhythm of the task chip, the sidebar's
+  running badge and the composer's `+` disc), damped to a static dot under `prefers-reduced-motion`.
+  The card has **no `CURRENT` line and no live-activity list**: the breathing row *is* the current
+  task, and the running tool with its live output is the conversation's own status line under the
+  composer (`phaseLabel(agentPhase, …)` in `components/ChatWindow.tsx`), which is where that phase
+  stream belongs. So the card takes no `activity` prop and `hasTaskTrackerContent` no longer reads
+  `agentPhase` — a card whose only content was a restated status line is a card that shows nothing.
+
 In the editor, every box is a `.task-progress-field`: a glyph in front of the words (the plan's
 list, a task's checks, the detail's lines) inside the 30px well, with the input transparent and
 the focus ring on the box (`:focus-within`) so it rings glyph and words as one field. The row's
@@ -685,7 +698,8 @@ that centres them; the component imports no stylesheet of its own. A component-s
 shape this sheet exists to prevent, and it is unresolvable outside the bundler — the render tests
 import the module in Node. `components/TaskProgressPanel.test.mjs` pins the folded empty state,
 the header's left-side fraction, the header's edit glyph, the editor's animated track and the Cancel
-cross-fade, the field glyphs and the remove plate, the two
+cross-fade, the field glyphs and the remove plate, the row's mark-without-a-status-word and its
+breathing dot, the delegated agent's dot, the two
 exceptions, and the sheet;
 `lib/task-tracker/extension.test.mjs` pins automatic durable plan creation before model work, including tiny tasks and replacement on subsequent runs; `lib/task-tracker/plan.test.mjs` pins the one-task starter shape.
 
