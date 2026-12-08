@@ -146,7 +146,7 @@ export function TaskProgressPanel({
 
   return (
     <section className="task-progress-panel" aria-label="Task progress">
-      <div className="task-progress-heading-row">
+      <div className="task-progress-heading-row collapsible-card-header">
         <button
           type="button"
           className="task-progress-heading"
