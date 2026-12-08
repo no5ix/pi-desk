@@ -185,7 +185,12 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   composer through `ChatInputHandle.restoreScheduledPrompt` (the composer's own restore path, so the pictures and the
   attached-file markup come back as attachments) and re-arms the moment above the card, and only then deletes the task:
   a prompt deleted before the box took it has no home, and a delete that failed is said out loud, because a prompt in
-  the box **and** scheduled goes twice. That card is **derived** from the task (`pendingSendLaterTasks()` filters this session's `Once`
+  the box **and** scheduled goes twice. The armed moment is a field of the draft (`ChatDraft.sendLaterAt`,
+  `lib/draft-store.ts`; see *Composer drafts* in [fork-ui.md](fork-ui.md)), so a Send Later prompt being rewritten in the
+  composer is auto-saved **as a scheduled prompt**: a tab switch and a return brings the words back with the pill, not as
+  a box whose Send fires at once, and every refusal that hands the words back (`chat.sendLaterUnavailable`,
+  `chat.sendLaterPast`, `chat.sendLaterEditBusy`, a branch that would not move, a task the server would not take) hands
+  back the moment that press was scheduling for. That card is **derived** from the task (`pendingSendLaterTasks()` filters this session's `Once`
   Send Later tasks whose run has not landed **in this conversation** — `sendLaterPromptArrived()` compares the run's
   `sessionId` with the conversation's own id) and never a copy of the prompt, so one route ends it for every way the
   wait ends: the chat's × deletes the task, the pencil deletes it once the composer has taken the words, the Scheduled

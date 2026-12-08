@@ -88,7 +88,13 @@ async function sendPush(key: string): Promise<void> {
         label: device.label,
         kind: device.kind,
         browser: device.browser,
-        ...snapshot,
+        // The composer's draft carries more than this record holds: the armed Send Later moment
+        // travels with the prompt on the machine that armed it (ChatDraft.sendLaterAt). A copy is
+        // words and attachments, and a row on another device has no pill to show a wait on, so the
+        // fields are named here rather than spread — a schedule is never portable.
+        value: snapshot.value,
+        images: snapshot.images,
+        files: snapshot.files,
         updatedAt: Date.now(),
       }),
     });

@@ -35,6 +35,23 @@ export interface ChatDraft {
    * so a reload brings them back (lib/draft-attachment-store.ts).
    */
   files?: ChatDraftFile[];
+  /**
+   * The Send Later moment this box's Send is armed for, in ms since the epoch; absent means the
+   * box sends now.
+   *
+   * It travels with the prompt because the two are one composition: the reader who writes a prompt
+   * for 09:00 tomorrow is writing a *scheduled* prompt, and a tab switch that brought the words
+   * back without the pill left them a normal prompt whose Send fires at once — the words survived,
+   * the schedule did not, and the press does the opposite of what was written (components/ChatInput.tsx).
+   * A moment already past restores armed exactly as a live one does: the composer's own pill calls
+   * it past and the press is refused in words, never silently turned into an immediate send.
+   */
+  sendLaterAt?: number | null;
+}
+
+/** A moment is a finite ms timestamp or nothing at all; a junk stored value is never an armed pill. */
+export function normalizeSendLaterAt(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 const drafts = new Map<string, ChatDraft>();
@@ -343,7 +360,7 @@ function writeMirroredDraft(mirror: string, draft: ChatDraft): void {
   const previous = drafts.get(mirror);
   setMemoryDraft(mirror, draft);
   if (!draft.value) removeStoredDraft(mirror);
-  else if (previous?.value !== draft.value) scheduleStoredDraft(mirror);
+  else if (draftChangedSinceStored(previous, draft)) scheduleStoredDraft(mirror);
 }
 
 function readStoredDraft(key: string): ChatDraft | null {
@@ -355,9 +372,17 @@ function readStoredDraft(key: string): ChatDraft | null {
     const raw = storage.getItem(STORAGE_PREFIX + key);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    const text = parsed && typeof parsed === "object" ? (parsed as { text?: unknown }).text : null;
+    const record = parsed && typeof parsed === "object"
+      ? (parsed as { text?: unknown; sendLaterAt?: unknown })
+      : null;
+    const text = record?.text ?? null;
     if (typeof text !== "string" || !text || text.length > MAX_STORED_DRAFT_LENGTH) return null;
-    const draft: ChatDraft = { value: text, images: [] };
+    const sendLaterAt = normalizeSendLaterAt(record?.sendLaterAt);
+    const draft: ChatDraft = {
+      value: text,
+      images: [],
+      ...(sendLaterAt !== null ? { sendLaterAt } : {}),
+    };
     drafts.set(key, draft);
     return draft;
   } catch {
@@ -395,14 +420,20 @@ function evictOldStoredDrafts(storage: DraftStorage): void {
 
 function writeStoredDraft(storage: DraftStorage, key: string): void {
   const storageKey = STORAGE_PREFIX + key;
-  const text = drafts.get(key)?.value ?? "";
+  const draft = drafts.get(key);
+  const text = draft?.value ?? "";
+  const sendLaterAt = normalizeSendLaterAt(draft?.sendLaterAt);
   try {
     if (!text || text.length > MAX_STORED_DRAFT_LENGTH) {
       storage.removeItem(storageKey);
       return;
     }
     const added = storage.getItem(storageKey) === null;
-    storage.setItem(storageKey, JSON.stringify({ text, at: Date.now() }));
+    storage.setItem(storageKey, JSON.stringify({
+      text,
+      at: Date.now(),
+      ...(sendLaterAt !== null ? { sendLaterAt } : {}),
+    }));
     if (added) evictOldStoredDrafts(storage);
   } catch {
     // Full or refused storage: an older copy must not come back instead.
@@ -491,10 +522,12 @@ export function clearStoredDrafts(): void {
 }
 
 function cloneDraft(draft: ChatDraft): ChatDraft {
+  const sendLaterAt = normalizeSendLaterAt(draft.sendLaterAt);
   return {
     value: draft.value,
     images: draft.images.map((image) => ({ ...image })),
     ...(draft.files ? { files: draft.files.map((file) => ({ ...file })) } : {}),
+    ...(sendLaterAt !== null ? { sendLaterAt } : {}),
   };
 }
 
@@ -564,7 +597,7 @@ export function setDraft(key: string, draft: ChatDraft, options: DraftWriteOptio
   const previous = drafts.get(key);
   setMemoryDraft(key, draft);
   if (!draft.value) removeStoredDraft(key);
-  else if (previous?.value !== draft.value) scheduleStoredDraft(key);
+  else if (draftChangedSinceStored(previous, draft)) scheduleStoredDraft(key);
   const mirror = mirrorKeyFor(key);
   if (mirror) writeMirroredDraft(mirror, draft);
   persistDraftAttachments(key, draft, options);
@@ -622,6 +655,16 @@ function clearDraftWithMirror(key: string, mode: ClearOptions = {}): void {
   dropDurableRecord(mirror, mode);
 }
 
+/**
+ * Whether a draft says anything the stored copy does not: its words, or the moment its Send is
+ * armed for. A pill armed over unchanged words is a change, and the stored draft must see it —
+ * the text comparison alone leaves the moment in memory and off the disk, so a reload loses it.
+ */
+function draftChangedSinceStored(previous: ChatDraft | null | undefined, draft: ChatDraft): boolean {
+  return previous?.value !== draft.value
+    || normalizeSendLaterAt(previous?.sendLaterAt) !== normalizeSendLaterAt(draft.sendLaterAt);
+}
+
 export function mergeRestoredSubmissionText(submitted: string, current: string): string {
   if (!submitted.trim()) return current;
   if (!current.trim()) return submitted;
@@ -635,6 +678,7 @@ export function mergeRestoredSubmissionDraft(
   currentImages: ChatDraftImage[],
   submittedFiles: ChatDraftFile[] | undefined = undefined,
   currentFiles: ChatDraftFile[] | undefined = undefined,
+  currentSendLaterAt: number | null | undefined = undefined,
 ): ChatDraft {
   const images = [...(submittedImages ?? []), ...currentImages]
     .filter(isBase64ImageWithinLimits)
@@ -645,10 +689,12 @@ export function mergeRestoredSubmissionDraft(
     .slice(0, CHAT_ATTACHMENT_MAX_FILES)
     .map((file) => ({ ...file }));
 
+  const sendLaterAt = normalizeSendLaterAt(currentSendLaterAt);
   return {
     value: mergeRestoredSubmissionText(submittedText, currentText),
     images,
     ...(files.length ? { files } : {}),
+    ...(sendLaterAt !== null ? { sendLaterAt } : {}),
   };
 }
 
@@ -657,6 +703,7 @@ export function restoreDraftSubmission(
   text: string,
   images?: ChatDraftImage[],
   files?: ChatDraftFile[],
+  sendLaterAt?: number | null,
 ): ChatDraft {
   const current = getDraft(key) ?? { value: "", images: [] };
   // A submission that carried attached files comes back as attachments, not as markup.
@@ -668,6 +715,7 @@ export function restoreDraftSubmission(
     current.images,
     [...(files ?? []), ...split.files],
     current.files,
+    normalizeSendLaterAt(sendLaterAt) ?? current.sendLaterAt,
   );
   setDraft(key, restored);
   return restored;
@@ -713,10 +761,12 @@ function mergeRekeyedDraft(next: ChatDraft, previous: ChatDraft): ChatDraft {
     .filter((file, index, all) => all.findIndex((other) => other.id === file.id) === index)
     .slice(0, CHAT_ATTACHMENT_MAX_FILES)
     .map((file) => ({ ...file }));
+  const sendLaterAt = normalizeSendLaterAt(previous.sendLaterAt) ?? normalizeSendLaterAt(next.sendLaterAt);
   return {
     value,
     images: dedupeDraftImages([...previous.images, ...next.images]),
     ...(files.length > 0 ? { files } : {}),
+    ...(sendLaterAt !== null ? { sendLaterAt } : {}),
   };
 }
 

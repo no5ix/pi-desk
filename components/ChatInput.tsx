@@ -13,6 +13,7 @@ import {
   loadStoredDraftAttachments,
   mergeRestoredSubmissionDraft,
   mergeRestoredSubmissionText,
+  normalizeSendLaterAt,
   rekeyDraft as rekeyStoredDraft,
   setDraft,
   type ChatDraftImage,
@@ -270,7 +271,17 @@ export interface ChatInputHandle {
   addTextFiles: (files: File[]) => Promise<ChatAttachmentRejection[]>;
   focus: () => void;
   rekeyDraft: (previousKey: string, nextKey: string) => void;
-  restoreSubmission: (text: string, images?: ChatDraftImage[], targetDraftKey?: string) => void;
+  /**
+   * A submission that came back (a queue refusal, a schedule the server refused): its words, pictures
+   * and files return to the box that sent them. `sendLaterAt` re-arms the moment that press was
+   * scheduling for, so a prompt returned without its schedule never becomes an immediate send.
+   */
+  restoreSubmission: (
+    text: string,
+    images?: ChatDraftImage[],
+    targetDraftKey?: string,
+    sendLaterAt?: number | null,
+  ) => void;
   /**
    * A scheduled prompt the reader is taking back to rewrite: its words, pictures and attached
    * files return to this box (the composer's own restore path, attachments included) and the moment
@@ -845,7 +856,15 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // the composer always sent — now. It belongs to the box (the dock's card and the
   // editing row's card each arm their own), and it is one-shot: a scheduled send clears it,
   // so one pill never schedules two runs of the same prompt.
-  const [sendLaterAt, setSendLaterAt] = useState<number | null>(null);
+  // The moment is part of the draft, so it comes back with the words it was written for: a tab
+  // switch, a file tab, a reload — the box reopens armed, and the pill above the card is where the
+  // reader reads the wait again. A moment in the past restores armed too, and the existing rules
+  // answer it: the pill says past, the press is refused in words, nothing sends at once.
+  const [sendLaterAt, setSendLaterAt] = useState<number | null>(() => (
+    draftKey ? normalizeSendLaterAt(getDraft(draftKey)?.sendLaterAt) : null
+  ));
+  const sendLaterAtRef = useRef(sendLaterAt);
+  sendLaterAtRef.current = sendLaterAt;
   const sendLaterAvailable = !compact && Boolean(onSendLater);
   const sendLaterArmed = sendLaterAvailable && sendLaterAt !== null;
   // The armed moment is picked once and read for as long as the draft lives, so it goes stale:
@@ -1321,6 +1340,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         value: valueRef.current,
         images: attachedImagesRef.current.map(imageToDraftImage),
         files: attachedFilesRef.current,
+        ...(sendLaterAtRef.current !== null
+          ? { sendLaterAt: sendLaterAtRef.current }
+          : {}),
       };
       const moved = rekeyStoredDraft(previousKey, nextKey, currentDraft) ?? { value: "", images: [] };
       const unchanged = moved.value === currentDraft.value
@@ -1346,7 +1368,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       setAtQuery(null);
       setHistoryMenuOpen(false);
     },
-    restoreSubmission(text: string, images?: ChatDraftImage[], targetDraftKey?: string) {
+    restoreSubmission(
+      text: string,
+      images?: ChatDraftImage[],
+      targetDraftKey?: string,
+      scheduledAt?: number | null,
+    ) {
       // A queued or rejected message carries its files as markup; they return as attachments.
       const { text: typedText, files: submittedFiles } = splitMessageForComposer(text);
       if (!typedText.trim() && !images?.length && !submittedFiles.length) return;
@@ -1360,6 +1387,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       const storedDraft = !targetsCurrentComposer && destinationDraftKey
         ? getDraft(destinationDraftKey)
         : null;
+      // The moment the box was armed for travels with the words: a schedule the app refused hands
+      // the prompt back, and a prompt handed back without its pill is a prompt whose Send fires
+      // now. The caller names the moment it was scheduling; a plain rejected queue keeps whatever
+      // this box already had armed.
+      const restoredMoment = normalizeSendLaterAt(scheduledAt)
+        ?? normalizeSendLaterAt(targetsCurrentComposer ? sendLaterAtRef.current : storedDraft?.sendLaterAt);
       const restoredDraft = mergeRestoredSubmissionDraft(
         typedText,
         images,
@@ -1369,6 +1402,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           : (storedDraft?.images ?? []),
         submittedFiles,
         targetsCurrentComposer ? attachedFilesRef.current : storedDraft?.files,
+        restoredMoment,
       );
       // The first optimistic message switches ChatWindow out of its empty-state
       // layout and remounts this component. Persist synchronously so recovery is
@@ -1397,6 +1431,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       });
       setAtQuery(null);
       setHistoryMenuOpen(false);
+      // The moment comes back with the words it was scheduled for, so the same box and the same
+      // Send are the ones that schedule it again.
+      if (restoredMoment !== null) armSendLaterAt(restoredMoment);
       if (images?.length) {
         setAttachedImages((current) => {
           const available = Math.max(0, MAX_ATTACHED_IMAGES - current.length);
@@ -1475,7 +1512,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       textareaRef.current?.focus();
     },
     restoreScheduledPrompt(text: string, images?: ChatDraftImage[], at?: number | null) {
-      handle.restoreSubmission(text, images);
+      handle.restoreSubmission(text, images, undefined, at);
       // The moment returns with the words: the box that holds the prompt is the box whose Send
       // schedules it. A moment already in the past arms the same way and is refused in words by the
       // pill and the notice above the card, so the reader picks a new one with the prompt in place.
@@ -1599,14 +1636,18 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       value,
       images: attachedImages.map(imageToDraftImage),
       files: attachedFiles,
+      ...(sendLaterAt !== null ? { sendLaterAt } : {}),
     };
     setDraft(draftKey, draft);
     // This device's copy of its own composer (lib/composer-copies.ts). No other
     // device can write this record, so there is no race to lose and nothing that
     // can come back over what is being typed: the other devices read the copy as
-    // a row, and a row never writes here.
+    // a row, and a row never writes here. The copy carries the words and the
+    // attachments only — the armed moment belongs to the machine that armed it, and
+    // a row on another device has no pill to show it on (lib/composer-copies.ts
+    // `sendPush` is where that field is dropped).
     pushDeviceCopy(draftKey, draft);
-  }, [attachedFiles, attachedImages, draftKey, value]);
+  }, [attachedFiles, attachedImages, draftKey, value, sendLaterAt]);
 
   // A reload brings the prompt back from localStorage. The attachments are bytes, so they come
   // from the byte store a moment later (lib/draft-attachment-store.ts), and only a composer that
@@ -1648,6 +1689,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         value: valueRef.current,
         images: attachedImagesRef.current.map(imageToDraftImage),
         files: attachedFilesRef.current,
+        ...(sendLaterAtRef.current !== null
+          ? { sendLaterAt: sendLaterAtRef.current }
+          : {}),
       });
     }
 
@@ -1656,6 +1700,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const nextValue = draft?.value ?? "";
     const nextImages = draftImagesToAttachedImages(draft?.images);
     const nextFiles = draft?.files ?? [];
+    // The box changes conversations with its own wait, and leaves the previous one's behind: the
+    // pill belongs to the draft it was armed over, never to whichever conversation is on screen.
+    setSendLaterAt(normalizeSendLaterAt(draft?.sendLaterAt));
+    setSendLaterPastNotice(false);
     valueRef.current = nextValue;
     attachedImagesRef.current = nextImages;
     attachedFilesRef.current = nextFiles;

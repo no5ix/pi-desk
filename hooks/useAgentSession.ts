@@ -1096,6 +1096,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     text: string,
     images: AttachedImage[] | undefined,
     targetDraftKey: string | undefined,
+    sendLaterAt?: number | null,
   ) => {
     const draftImages = images?.map(({ data, mimeType }) => ({ data, mimeType }));
     const destinationDraftKey = resolveComposerDraftKey(targetDraftKey);
@@ -1111,9 +1112,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ? (opts.editChatInputRef?.current ?? opts.chatInputRef?.current)
       : opts.chatInputRef?.current;
     if (input) {
-      input.restoreSubmission(text, draftImages, destinationDraftKey);
+      input.restoreSubmission(text, draftImages, destinationDraftKey, sendLaterAt);
     } else if (destinationDraftKey) {
-      restoreDraftSubmission(destinationDraftKey, text, draftImages);
+      restoreDraftSubmission(destinationDraftKey, text, draftImages, undefined, sendLaterAt);
     }
   }, [newSessionDraftKey, opts.chatInputRef, opts.editChatInputRef, resolveComposerDraftKey, session?.id]);
 
@@ -2764,12 +2765,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Nothing to schedule into: the task's folder is the conversation's own, and a task with
       // no folder would run in a folder the reader never chose.
       addNotice({ type: "error", message: t("chat.sendLaterUnavailable") });
-      restoreSubmission(message, images, sendDraftKey);
+      // The moment comes back with the words: a scheduled prompt returned without its pill is a
+      // prompt whose Send fires at once, the opposite of what the reader wrote it for.
+      restoreSubmission(message, images, sendDraftKey, atMs);
       return;
     }
     if (!sendLaterTimeIsValid(atMs)) {
       addNotice({ type: "error", message: t("chat.sendLaterPast") });
-      restoreSubmission(message, images, sendDraftKey);
+      restoreSubmission(message, images, sendDraftKey, atMs);
       return;
     }
 
@@ -2785,7 +2788,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // a prompt scheduled onto the un-moved leaf is the bug this branch exists to fix.
         // Nothing moves and nothing is created; the words stay in the row's box.
         addNotice({ type: "error", message: t("chat.sendLaterEditBusy") });
-        restoreSubmission(message, images, sendDraftKey);
+        restoreSubmission(message, images, sendDraftKey, atMs);
         return;
       }
       const entryId = editTarget;
@@ -2795,7 +2798,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // The refusal left the leaf where it was, so the prompt's row is still on screen:
         // re-arm its composer and hand the words back to it.
         setEdit(entryId);
-        restoreSubmission(message, images, sendDraftKey);
+        restoreSubmission(message, images, sendDraftKey, atMs);
         return;
       }
     }
@@ -2855,7 +2858,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (movedLeafFrom) await handleNavigateRef.current?.(movedLeafFrom);
         setEdit(editTarget);
       }
-      restoreSubmission(message, images, sendDraftKey);
+      restoreSubmission(message, images, sendDraftKey, atMs);
     }
   }, [addNotice, branchSummarySessionIdRef, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, ensureNewSession, isNew, newSessionCwd, promoteNewSession, restoreSubmission, session, setEdit, t]);
 

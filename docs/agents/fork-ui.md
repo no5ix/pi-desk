@@ -2163,6 +2163,25 @@ The composer adds one guard of its own: `attachmentsTouchedRef` in `components/C
 a key whose attachments the user edited on this page, and a restore snapshot that lands after that
 is dropped — the box the user just cleared must not be refilled by the store's older answer.
 
+**The armed Send Later moment travels with the draft** (`ChatDraft.sendLaterAt`,
+`components/ChatInput.tsx`). The words of a prompt written for 09:00 tomorrow are only half of what
+the reader composed; the pill above the card is the other half. The moment is composer state, so a
+tab switch (or a reload) brought the words back over a box that sent **now** — the draft was
+recovered and the schedule was not, and the Send that followed did the opposite of what was written.
+So the moment is a field of the draft: written by the composer's own persist effect (memory and the
+localStorage copy — `draftChangedSinceStored` counts a moment over unchanged words as a change, the
+way a text-only comparison silently leaves it off the disk), read by the composer's state
+initializer on mount and by the draft-key switch effect, which hands the previous conversation's
+moment into its own draft and takes the incoming one from the draft it opens. A moment already past
+restores armed, exactly as the waiting row's pencil arms one: the pill calls it past, the press is
+refused in words, and nothing fires at once. A submission that comes back carries the moment with it
+(`ChatInputHandle.restoreSubmission`'s fourth argument, and `restoreDraftSubmission` for a box that
+is not mounted), which is how a refused schedule returns a prompt *with its schedule*, and
+`restoreScheduledPrompt` passes the moment it is re-arming through that one path. The moment stays
+out of the per-device composer copy (`pushDeviceCopy` is handed a snapshot without it): a copy read
+on another machine is a prompt to pick up, there is no pill on a row, and the wait belongs to the
+machine that armed it.
+
 `lib/draft-attachment-store.test.mjs`, `lib/draft-store.test.mjs`,
 `components/sidebar-insert-into-chat.test.mjs`, `components/SessionSidebar.session-search.test.mjs`
 and `e2e/search-draft-insert.mjs` pin these.
