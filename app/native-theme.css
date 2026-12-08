@@ -16883,8 +16883,10 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 .task-progress-item-title.is-complete {
   color: var(--text-muted, currentColor);
 }
-/* The arrow after the title is the only way into a task's detail, so it is a real button
-   with a real plate on hover — not the row. */
+/* The arrow after the title is the only way into a task's detail, so it is a real button —
+   not the row. Its affordance is the glyph alone: under the pointer the chevron brightens and
+   nothing is painted behind it. A plate behind one 18px arrow repeats the row's own hover band
+   and reads as a selected task inside a list of tasks. */
 .task-progress-item-toggle {
   display: inline-flex;
   width: 18px;
@@ -16900,7 +16902,6 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   cursor: pointer;
 }
 .task-progress-item-toggle:hover {
-  background: var(--bg-hover, rgba(128, 128, 128, .12));
   color: var(--text-muted, currentColor);
 }
 .task-progress-item-toggle:focus-visible {
@@ -16950,9 +16951,10 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 }
 .task-progress-heading-row .task-progress-heading { flex: 1; min-width: 0; }
 /* The header's two glyph controls are ghosts: the band is one surface, so the fold and the
-   `Edit` pen carry no plate at rest and take one only under the pointer, never a border. A
-   filled pen next to a bare arrow read as the band's primary action, and it is not — the
-   card's committed plate belongs to the draft's `Save plan`. */
+   `Edit` pen carry no plate at rest and take none under the pointer either — only their glyphs
+   brighten, never a border. A filled pen next to a bare arrow read as the band's primary
+   action, and it is not — the card's committed plate belongs to the draft's `Save plan`, and a
+   plate on the header's arrows competes with the progress meter on the same band. */
 .task-progress-collapse,
 .task-progress-edit {
   display: inline-flex;
@@ -16967,13 +16969,10 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  transition:
-    color var(--dur-fast) var(--ease-native),
-    background var(--dur-fast) var(--ease-native);
+  transition: color var(--dur-fast) var(--ease-native);
 }
 .task-progress-collapse:hover,
 .task-progress-edit:hover {
-  background: var(--bg-hover);
   color: var(--text-muted);
 }
 .task-progress-collapse:focus-visible,
