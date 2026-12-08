@@ -129,10 +129,48 @@ export function measureField(input: HTMLInputElement): Omit<FieldGeometry, "x" |
 function openCalendar(input: HTMLInputElement): void {
   try {
     input.showPicker();
+    watchForDismissal(input);
   } catch {
     // The browser refused (no user activation, or a page that hides the control). The press is
     // already over: the field keeps the value and the caret, which is what the reader has.
   }
+}
+
+/** The fields whose picker this code opened, to the one call that stops watching that picker. */
+const openPickers = new WeakMap<HTMLInputElement, () => void>();
+
+/** The platform's own ways out of its picker: focus gone, dismissed, a value chosen. */
+const PICKER_DISMISS_EVENTS = ["blur", "cancel", "change", "input"] as const;
+
+/**
+ * Is this field's platform picker one this code opened and has not seen dismissed?
+ *
+ * `showPicker()` is the whole picker API: there is no `hidePicker()` and no state to read, so an
+ * open picker is not measured — it is remembered at the call that opened it and forgotten at the
+ * first of the platform's own closings (the field blurs, Escape is pressed, the `cancel` event
+ * says the widget was dismissed, a value lands). The question is only ever asked at a press
+ * inside the field, which is where the answer changes what the press should do.
+ */
+export function pickerIsOpen(input: HTMLInputElement): boolean {
+  return openPickers.has(input);
+}
+
+/** Remember that this field's picker is open, until the platform says it is not. */
+function watchForDismissal(input: HTMLInputElement): void {
+  if (openPickers.has(input)) return;
+  const stop = () => {
+    for (const type of PICKER_DISMISS_EVENTS) input.removeEventListener(type, dismiss);
+    input.removeEventListener("keydown", dismiss);
+  };
+  function dismiss(event: Event): void {
+    // A key that is not Escape leaves the widget alone: typing in a segment is not a closing.
+    if (event.type === "keydown" && (event as KeyboardEvent).key !== "Escape") return;
+    openPickers.delete(input);
+    stop();
+  }
+  openPickers.set(input, stop);
+  for (const type of PICKER_DISMISS_EVENTS) input.addEventListener(type, dismiss);
+  input.addEventListener("keydown", dismiss);
 }
 
 /**
@@ -164,6 +202,12 @@ export function suppressCalendarOnTimeSegment(event: MouseEvent<HTMLInputElement
     // Safari does not expose showPicker(). Still cancel the input's broad native click action
     // for the time segment: mousedown has already placed the caret, so the segment remains
     // selectable/editable while the date picker stays closed.
+    //
+    // With this field's own picker open, the press is the way out of it. There is no API to close
+    // the widget, and suppressing this press is what kept it on screen, so the app stands down and
+    // lets the platform light-dismiss its own popup — the report "when the date picker is open and
+    // I click the hour/minute, the date picker should disappear".
+    if (pickerIsOpen(input)) return press;
     event.preventDefault();
     return press;
   }

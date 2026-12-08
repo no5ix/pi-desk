@@ -216,7 +216,14 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
       <div
         className="composer-plus-row composer-send-later-pick-row"
         role="presentation"
-        onClick={confirmPick}
+        onClick={(event) => {
+          // The field is the row's editor: a press that lands on it — its segments, its calendar
+          // glyph — moves the moment and keeps the page open, and the row's own area is the
+          // confirm. The split is by press target, not a `stopPropagation` inside the field, so the
+          // field's click stays the one shipped handler.
+          if (event.target instanceof Node && pickRef.current?.contains(event.target)) return;
+          confirmPick();
+        }}
       >
         <input
           id="composer-send-later-time"
@@ -226,13 +233,10 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
           value={field}
           aria-label={t("chat.sendLaterCustom")}
           onChange={(event) => applyField(event.target.value)}
-          // Pressing the Hour/Minute box is a keystroke, not a request for the month calendar:
-          // lib/datetime-input.ts stops the platform's picker for that press alone. The press is
-          // also not the row's confirm, so it never reaches the row's own area.
-          onClick={(event) => {
-            suppressCalendarOnTimeSegment(event);
-            event.stopPropagation();
-          }}
+          // Pressing the Hour/Minute box is a keystroke, not a request for the month calendar, and
+          // with the platform's calendar already open the same press is the way out of it:
+          // lib/datetime-input.ts aims that press at the segment it lands on.
+          onClick={suppressCalendarOnTimeSegment}
           onKeyDown={(event) => {
             // `Enter` confirms from the keyboard, the way a press on the row's area does. The
             // arrows belong to the field and stay with it (`hooks/useMenuNavigation.ts`).

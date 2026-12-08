@@ -255,6 +255,15 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   click is left to the platform untouched. Swallowing a press instead of aiming it is the report this pins: the first
   fix assumed the segments were DOM nodes, fell back to "the right half is the time", ate the calendar glyph's own
   click zone, and left the reader with "even if I click it, nothing happens".
+  With the widget **open** there is nothing to call: `showPicker()` is the whole picker API, there is no
+  `hidePicker()` and no state to read, and suppressing a press inside the field is what kept the month calendar sitting
+  over the field the reader was typing in ("when the date picker is open, if I click the hour/minute picker, the date
+  picker should automatically disappear"). So the app **remembers its own** `showPicker()` call (a `WeakMap` keyed by the
+  field) and forgets it at the platform's own closings — `blur`, the `cancel` event, `change`/`input`, and Escape among
+  the keys (`watchForDismissal`). `pickerIsOpen` is the one question, asked only at a press inside the field, and it is
+  never inferred from the field's focus: the field holds focus with its calendar open and with its calendar gone. A press
+  on the **time** half while that flag stands keeps its default action, which is the platform's light dismiss of its own
+  popup, and the caret mousedown placed survives; every other press behaves exactly as above.
   The field's **arrow keys belong to the field.** `hooks/useMenuNavigation.ts` roves the menu's focus on ArrowUp/Down
   from a `keydown` listener on the panel, and a key pressed inside a field inside that panel bubbles there: stealing it
   is the report "in Send Later's time picker the up/down keys sometimes move the focus to the row above", where the
@@ -274,7 +283,9 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   `node e2e/datetime-field-picker.mjs` measures it in a real Chromium (which presses call `showPicker`, that the hour
   press types into the value, a pixel differential of the plate (accent on, accent
   muted) and of the ring (ring on, ring muted), and that a rule written on the segment selector reaches the segment's pixels);
-  `lib/datetime-input.test.mjs` pins the split and the CSS forms. The calendar popup's **pixels** and Chromium's own
+  `lib/datetime-input.test.mjs` pins the split, the CSS forms, and the open-picker rule (a time press stands down while
+  the app's `showPicker()` is un-dismissed, and the moment row keeps the field's press from its own confirm). The calendar
+  popup's **pixels** and Chromium's own
   focus ring are the two things headless Chromium does not paint, so those are confirmed by eye.
 - The sidebar carries the same wait in **two halves of one rule** (`lib/sidebar-send-later.ts`), so a
   scheduled prompt is visible in the tree and not only in the chat's dashed bubble. A conversation with **no
