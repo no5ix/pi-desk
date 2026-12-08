@@ -493,6 +493,14 @@ click and typing and the live card's header still takes a press (the band is not
 disabled), and ends with a pass that hands the pointer back to the bands and expects the wheel
 to do nothing.
 
+Every card docked above the composer takes its side inset from one token, `--composer-band-inline-padding`
+(16px): the Task Progress band, the live "Edited files" band, the chat's "needs the computer" row and
+the composer's shell are one column on every viewport. The phone pass used to shrink only the live
+card's inset (`16px → 10px` at `max-width: 640px`) and nothing else, which is the report "on the
+mobile device, the edited files panel width should be the same as task progress" — the "Edited N files"
+card sat wider than the Task Progress card directly above it. A band that wants a different inset moves
+the token, never one card's `padding`.
+
 A row that appears above the composer card **opens**, and the row that leaves **closes** —
 `components/ComposerPrepareRow.tsx` and its keyframes in `app/native-theme.css` (the image
 previews, the armed Send Later pill). The composer floats over the transcript and the list ends with

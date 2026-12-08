@@ -43,6 +43,13 @@
    * one border shorthand and cannot drift. It is a token because the composer's own edge
    * width lives inside `.chat-composer` and is not readable from a row of the transcript. */
   --send-later-edge: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
+  /* The inset every card docked above the composer takes from the chat column's edges: the
+   * Task Progress band, the live "Edited files" band, the chat's "needs the computer" row and
+   * the composer's own shell name this one token, so those cards are one column on every
+   * viewport and cannot drift. It is a token because the phone pass used to shrink only the
+   * live card's inset (16px → 10px) and leave nothing else, which made the "Edited N files"
+   * card a different width than the Task Progress card directly above it. */
+  --composer-band-inline-padding: 16px;
 }
 @media (min-resolution: 2dppx) {
   :root { --hairline: 0.5px; }
@@ -16022,7 +16029,7 @@ html.native-desktop :is(
   width: 100%;
   max-width: var(--chat-content-max-width, 820px);
   margin: 0 auto 8px;
-  padding: 0 16px;
+  padding: 0 var(--composer-band-inline-padding, 16px);
 }
 
 .chat-shell-prompt {
@@ -16739,7 +16746,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    specificity, so the source order here is what wins); the card and the widgets
    take it. */
 .chat-task-tracker-band {
-  padding-inline: 16px;
+  padding-inline: var(--composer-band-inline-padding, 16px);
   pointer-events: none;
 }
 .chat-task-tracker-band > * {
@@ -18783,7 +18790,7 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
    so it reports the count without covering the input. */
 .chat-live-files {
   width: 100%;
-  padding: 0 16px;
+  padding: 0 var(--composer-band-inline-padding, 16px);
   margin-bottom: 8px;
 }
 .chat-live-files-inner {
@@ -19024,11 +19031,11 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 640px) {
-  .chat-live-files {
-    padding: 0 10px;
-  }
-}
+/* The live "Edited files" card used to shrink its own inset to 10px at phone widths, the one
+   band above the composer that did: the Task Progress card, the composer's shell and the chat
+   shell prompt kept 16px, so the two docked cards were visibly two different widths on the
+   phone ("on the mobile device, the edited files panel width should be the same as task
+   progress"). Both bands read `--composer-band-inline-padding`, so one number sets the column. */
 
 /* Settings › Skills › "This project": the note beside the project's own
    buttons. It says where the skill is saved and, when the project's copy and
