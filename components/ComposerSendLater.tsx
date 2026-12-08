@@ -91,8 +91,8 @@ export function useSendLaterClock(active: boolean): number {
 /**
  * The `+` › Send Later page: the quick moments as rows, and the reader's own moment as the
  * last row of the same shape. The custom row wears no caption and its field wears no box: the
- * `datetime-local` control IS the row's value, sitting at the row's right edge where every
- * other row's time sits, and the row lights up under the pointer exactly as the presets do.
+ * `datetime-local` control IS the row's content, starting at the row's left edge where every
+ * other row's name starts, and the row lights up under the pointer exactly as the presets do.
  * The row's two areas split the work: a press on the field edits the moment (its segments, the
  * the platform's calendar) and keeps the page open, and a press on the rest of the row confirms
  * the moment shown and closes the page. Nothing repeats the chosen time back in words — the pill

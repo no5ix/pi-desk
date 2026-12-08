@@ -165,8 +165,8 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   row's card and this box are the three boxes that share it.
 - **Send Later** (`lib/send-later.ts`, `components/ComposerSendLater.tsx`): the `+` hub's row opens a page of quick
   moments whose **last row is the reader's own moment** — one `datetime-local` field wearing the row's shape (no caption
-  line, no border, its value at the row's right edge where every preset's time sits, the row lighting up under the pointer
-  as the presets do). The row's areas split the work: a press **on the field** edits the moment and keeps the page open,
+  line, no border, its text at the row's **left edge** where every preset's name starts, the row lighting up under the pointer
+  as the presets do; the field sizes to its own text, so the row keeps an empty area on its other side). The row's areas split the work: a press **on the field** edits the moment and keeps the page open,
   a press on the rest of the row **confirms** the moment shown and closes the page (`confirmPick`; `Enter` is the
   keyboard's confirm), and a moment the page will refuse arms nothing and puts the caret in the field under its note.
   The chosen moment rides above the composer card as a pill. The pill and the

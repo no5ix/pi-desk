@@ -14468,15 +14468,15 @@ html.native-desktop :is(
   color: var(--warning);
 }
 /* The reader's own moment on the `+` page is a row of this menu, not a labelled box: the quick
- * moments above it are rows, so the field is the row's value — no caption line, no border, no plate
- * of its own, and the row's own hover plate is the only surface it wears. It sizes to its own text
- * and sits at the row's right edge, where every row's value sits, on the value's muted ink and
- * caption size. It must NOT fill the row: the row's empty area is the press that confirms the
- * moment (`SendLaterRows`), so the boxed field's `width: 100%` is dropped here. WebKit sizes a
- * datetime field from its locale template, so `min-width: 0` is what lets it give inside a phone's
- * `+` panel, which clips sideways. */
+ * moments above it are rows, so the field is the row's content — no caption line, no border, no
+ * plate of its own, and the row's own hover plate is the only surface it wears. It sizes to its own
+ * text and starts at the row's left edge, where every preset's name starts, on the row value's
+ * muted ink and caption size. It must NOT fill the row: the row's empty area is the press that
+ * confirms the moment (`SendLaterRows`), so the boxed field's `width: 100%` is dropped here. WebKit
+ * sizes a datetime field from its locale template, so `min-width: 0` is what lets it give inside a
+ * phone's `+` panel, which clips sideways. */
 .composer-send-later-pick-row {
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 4px;
 }
 .composer-send-later-pick-row .composer-send-later-input {
