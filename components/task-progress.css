@@ -132,10 +132,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px;
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  overflow: hidden;
-  /* The same plate as `.turn-files-header`: an opaque base with the palette's
+  /* Shared `.collapsible-card-header` styling supplies the header plate. The same plate as `.turn-files-header`: an opaque base with the palette's
      selected wash laid over it as one flat gradient, never a two-colour `color-mix`
      that leaves a half-transparent layer the page shows through. */
   background-color: color-mix(in srgb, var(--surface) 88%, transparent);
