@@ -66,6 +66,38 @@ checkout that owns the runtime: `stop` reads this checkout's endpoint record, pr
 MCP children, writes `runtime-state.json`, and removes its own record. `npm run runtime:status` then
 prints `Pi SDK runtime: not running (…)`, and that is the verification an agent puts in its report.
 
+### The launcher's own shutdown: Next's process tree, and the start-up window
+
+`bin/process-lifecycle.js` is the whole supervision policy for the **Next.js** child, and it is the
+half that keeps the runtime rule honest. Two shapes it pins:
+
+- **The child is a group.** `spawnOwnedChildProcess()` starts Next in a process group of its own
+  (POSIX), because `next dev` forks the real server as a child of its own: a signal to the spawned
+  CLI process alone leaves that server running and holding the port, which is the shape behind
+  "the dev server is still on 30141 after I stopped it". A group is signalled only when the child
+  leads it and, on Linux, only when `/proc` confirms the group belongs to a process that predates
+  the check (a PID is reused, and a group kill aimed at a reused PID reaches a stranger's
+  processes). Where that cannot be verified, the single process is signalled and the group is not.
+  The **runtime is never in reach**: it is spawned `detached` in a session of its own, so no
+  launcher's group kill, and no group at all, names it.
+- **Stopping is a ladder.** The signal the operator sent is forwarded, the child gets its grace
+  window, and a child that is gone is never chased. The launcher exits once — from the child's
+  exit, or from the ladder's release when the child never arrives — and a user-requested shutdown
+  prints nothing.
+- **The start-up window has a gate.** A launcher starts the runtime before it has a child to
+  supervise, and a signal in that window used to be taken by Node's default handler: the launcher
+  died and left behind what the start-up had produced. `createTerminationSignalGate()` records the
+  signal, runs the launcher's own cleanup, and exits with the conventional status. That cleanup is
+  the §7 rule in code: `dev-server.mjs` and `scripts/start-server.mjs` stop a runtime **only** when
+  this launcher started it (`adopted !== true`), through `stopRuntime()` over its own socket, and
+  print that an adopted runtime keeps running because it is the user's daemon. A launcher never
+  signals a runtime process.
+
+`lib/process-lifecycle-termination.test.mjs` measures this on real process trees (a child that
+ignores `SIGTERM`, a child that forks a grandchild, a non-detached child whose group *is* the
+launcher's), and `lib/process-lifecycle.test.mjs` / `lib/process-lifecycle-restart.test.mjs` keep
+the exit taxonomy and the restart budget.
+
 Nothing else is a stop. `pkill`/`killall` cannot tell this checkout's runtime from another checkout's;
 a hard kill skips the shutdown sequence and leaves a record a later probe must prove stale; removing
 an endpoint record or unlinking a socket takes the address away from a live runtime and strands every

@@ -14,18 +14,17 @@
 // Dev also keeps sessions warm for less time (DEV_ENV_DEFAULTS): a dev process
 // lives for hours and is browsed, while the production defaults keep a wrapper
 // ten minutes to make switching back instant.
-import { spawn } from "node:child_process";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLaunchLine } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine, stopRuntime } from "../bin/runtime.mjs";
 
 const require = createRequire(import.meta.url);
 const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
 const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir } = require("../bin/worktree-port.js");
 const { resolveNextBin } = require("../bin/next-launch.js");
-const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
+const { wireChildProcessLifecycle, createTerminationSignalGate, spawnOwnedChildProcess, shutdownChild } = require("../bin/process-lifecycle.js");
 const { startParentDeathWatch } = require("../bin/parent-death-watch.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv, maxOldSpaceMb } = require("../bin/server-flags.js");
 
@@ -67,10 +66,36 @@ const nextArgsFromCli = scriptArgs.filter((arg) => arg !== "--no-runtime");
 process.env.PI_WEB_GATEWAY_NEXT_MODE ??= "dev";
 const noRuntime = scriptArgs.includes("--no-runtime");
 const runtimeOnly = scriptArgs.includes("--runtime-only");
+// The window the supervision cannot cover: the runtime starts before there is a
+// child to protect, and a signal in that window used to kill the launcher by
+// Node's default and leave behind whatever the start-up had produced. What this
+// launcher *started* is its own to stop; an adopted runtime is the user's daemon
+// and is never touched (AGENTS §7).
+const runtimeCwd = process.env.PI_RUNTIME_CWD ?? pkgDir;
+let runtimeStartedByThisLauncher = false;
+const startupSignals = createTerminationSignalGate(process, {
+  onStartupSignal: async () => {
+    console.log(`[pi-web] ${startupSignals.getSignal()}: the launcher was stopped before the Next.js server started.`);
+    if (runtimeStartedByThisLauncher) {
+      try {
+        await stopRuntime({ cwd: runtimeCwd });
+        console.log("[pi-web] stopped the Pi SDK runtime this launcher started.");
+      } catch (error) {
+        console.log(
+          `[pi-web] the Pi SDK runtime this launcher started is left running: ${error instanceof Error ? error.message : String(error)}\n`
+          + "           stop it with: npm run runtime:stop",
+        );
+      }
+    } else {
+      console.log("[pi-web] the Pi SDK runtime was adopted, not started here: it keeps running (it is the user's daemon).");
+    }
+  },
+});
 if (!noRuntime) {
-  const cwd = process.env.PI_RUNTIME_CWD ?? pkgDir;
+  const cwd = runtimeCwd;
   try {
     const runtime = await ensureRuntime({ cwd });
+    runtimeStartedByThisLauncher = runtime?.adopted !== true;
     console.log(runtimeLaunchLine(runtime, { cwd, tail: " · Next restarts do not stop it" }));
   } catch (error) {
     console.error(`[pi-web] the Pi SDK runtime did not start: ${error instanceof Error ? error.message : String(error)}`);
@@ -114,7 +139,9 @@ const nextArgs = ["dev", "-H", "127.0.0.1", ...stripPortArguments(nextArgsFromCl
 // `lib/agent-runtime-state.ts`, so it is visible in the app instead of being a
 // missing session in the sidebar.
 function startNext() {
-  return spawn(
+  // A child of its own process group (POSIX), so the shutdown ladder reaches the
+  // server `next dev` forks under itself, not only the CLI process spawned here.
+  return spawnOwnedChildProcess(
     process.execPath,
     getNextNodeArgs(nextBin, nextArgs),
     {
@@ -127,6 +154,9 @@ function startNext() {
   );
 }
 const lifecycle = wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
+// The child exists and is supervised: from this call it owns shutdown, and a
+// signal that arrived during the runtime start takes effect now.
+startupSignals.open();
 
 // The gateway that started this launcher holds its stdin open and never writes to it;
 // the pipe closes when the runtime dies - a heap-exhaustion abort or a SIGKILL skips
@@ -143,11 +173,9 @@ startParentDeathWatch({
         // Not a group leader; the supervised child's own kill below covers it.
       }
     }
-    lifecycle.getChild()?.kill("SIGTERM");
-    const backstop = setTimeout(() => {
-      lifecycle.getChild()?.kill("SIGKILL");
-      process.exit(0);
-    }, 10_000);
-    backstop.unref?.();
+    // The whole ladder, into the group the child leads: SIGTERM, SIGINT, SIGKILL.
+    // A group is signalled only while it is verifiably this child's; the Pi SDK
+    // runtime runs in a session of its own and is never reachable from here.
+    void shutdownChild(lifecycle.getChild(), 10_000, { politeStages: ["SIGINT"] }).then(() => process.exit(0));
   },
 });
