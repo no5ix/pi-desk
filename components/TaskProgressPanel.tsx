@@ -12,6 +12,16 @@ import {
 } from "@/lib/task-tracker/plan";
 import type { AgentPhase, AgentRunStall } from "@/hooks/useAgentSession";
 
+/** The same chevron the turn's "Edited files" header uses: it points right folded
+ *  and turns a quarter turn when the card opens, so the motion is the control's answer. */
+function Chevron({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="4.5 2.5 8 6 4.5 9.5" />
+    </svg>
+  );
+}
+
 function statusMark(status: TaskStatus): string {
   if (status === "completed") return "✓";
   if (status === "in_progress") return "●";
@@ -150,68 +160,79 @@ export function TaskProgressPanel({
           <span className="task-progress-heading-meta">
             {blockedCount > 0 && <span className="task-progress-blocked-count">{blockedCount} blocked</span>}
             {runningSubagents > 0 && <span className="task-progress-count">{runningSubagents} agent{runningSubagents === 1 ? "" : "s"} running</span>}
-            <span className="task-progress-chevron" aria-hidden="true">{expanded ? "⌃" : "⌄"}</span>
+            <Chevron className="task-progress-chevron" />
           </span>
         </button>
         {plan && onSavePlan && !editing && (
           <button type="button" className="task-progress-edit" onClick={() => { setDraft({ ...plan, tasks: plan.tasks.map((task) => ({ ...task })) }); setEditing(true); }}>Edit</button>
         )}
       </div>
-      {progress && (
-        <div className="task-progress-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-label={`${progress.percent}% complete`}>
-          <span className="task-progress-meter-fill" style={{ width: `${progress.percent}%` }} />
-        </div>
-      )}
-      {stall && (
-        <div className="task-progress-stall" role="status">
-          <strong>Session may be stalled</strong>
-          <span>No progress for {durationLabel(stall.noProgressMs)} during {stall.phase.replaceAll("_", " ")}. The existing Stop control remains available.</span>
-        </div>
-      )}
-      {expanded && !editing && (
-        <>
-          {activeTask && (
-            <div className="task-progress-current">
-              <span className="task-progress-current-label">CURRENT</span>
-              <span>{activeTask.title}</span>
-            </div>
-          )}
-          {activity && (
-            <div className="task-progress-activity">
-              <span className="task-progress-section-label">CURRENT ACTIVITY</span>
-              {activity.kind === "running_tools"
-                ? activity.tools.map((tool) => (
-                    <div className="task-progress-activity-row" key={tool.id}>
-                      <span>{tool.name}</span>
-                      {tool.progress && <span>{tool.progress}</span>}
-                    </div>
-                  ))
-                : <div className="task-progress-activity-row">{activity.kind === "running_command" ? "Running command" : "Waiting for model response"}</div>}
-            </div>
-          )}
-          {displayedPlan && (
-            <ol className="task-progress-list">
-              {displayedPlan.tasks.map((task) => <TaskRow key={task.id} task={task} />)}
-            </ol>
-          )}
-          {subagents.length > 0 && (
-            <div className="task-progress-subagents">
-              <span className="task-progress-section-label">DELEGATED AGENTS</span>
-              {subagents.map((item) => (
-                <div className="task-progress-subagent" key={item.sessionId}>
-                  <span className={`task-progress-subagent-dot is-${item.status}`} />
-                  <span className="task-progress-subagent-copy">
-                    <strong>{item.description}</strong>
-                    <small>{item.profile}</small>
-                  </span>
-                  <span className="task-progress-item-status">{subagentStatusLabel(item.status)}</span>
+      {/* Everything under the header band is padded by this box: the band itself runs
+          edge to edge so its plate carries the card's radius. */}
+      <div className="task-progress-content">
+        {progress && (
+          <div className="task-progress-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-label={`${progress.percent}% complete`}>
+            <span className="task-progress-meter-fill" style={{ width: `${progress.percent}%` }} />
+          </div>
+        )}
+        {stall && (
+          <div className="task-progress-stall" role="status">
+            <strong>Session may be stalled</strong>
+            <span>No progress for {durationLabel(stall.noProgressMs)} during {stall.phase.replaceAll("_", " ")}. The existing Stop control remains available.</span>
+          </div>
+        )}
+        {/* Folded, the rows stay mounted and the grid track closes over them
+            (`grid-template-rows: 0fr → 1fr` with a child that clips): the one height-to-auto
+            transition every engine in this app animates, and `inert` takes the clipped rows
+            out of the tab order. Unmounting them — as this card used to — is a collapse
+            that jumps. */}
+        {!editing && (
+          <div className={`task-progress-body${expanded ? " is-open" : ""}`} inert={!expanded}>
+            <div className="task-progress-body-inner">
+              {activeTask && (
+                <div className="task-progress-current">
+                  <span className="task-progress-current-label">CURRENT</span>
+                  <span>{activeTask.title}</span>
                 </div>
-              ))}
+              )}
+              {activity && (
+                <div className="task-progress-activity">
+                  <span className="task-progress-section-label">CURRENT ACTIVITY</span>
+                  {activity.kind === "running_tools"
+                    ? activity.tools.map((tool) => (
+                        <div className="task-progress-activity-row" key={tool.id}>
+                          <span>{tool.name}</span>
+                          {tool.progress && <span>{tool.progress}</span>}
+                        </div>
+                      ))
+                    : <div className="task-progress-activity-row">{activity.kind === "running_command" ? "Running command" : "Waiting for model response"}</div>}
+                </div>
+              )}
+              {displayedPlan && (
+                <ol className="task-progress-list">
+                  {displayedPlan.tasks.map((task) => <TaskRow key={task.id} task={task} />)}
+                </ol>
+              )}
+              {subagents.length > 0 && (
+                <div className="task-progress-subagents">
+                  <span className="task-progress-section-label">DELEGATED AGENTS</span>
+                  {subagents.map((item) => (
+                    <div className="task-progress-subagent" key={item.sessionId}>
+                      <span className={`task-progress-subagent-dot is-${item.status}`} />
+                      <span className="task-progress-subagent-copy">
+                        <strong>{item.description}</strong>
+                        <small>{item.profile}</small>
+                      </span>
+                      <span className="task-progress-item-status">{subagentStatusLabel(item.status)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-        </>
-      )}
-      {expanded && editing && draft && <TaskEditor plan={draft} onCancel={() => setEditing(false)} onSave={save} />}
+          </div>
+        )}
+        {expanded && editing && draft && <TaskEditor plan={draft} onCancel={() => setEditing(false)} onSave={save} />}
+      </div>
     </section>
   );
 }
