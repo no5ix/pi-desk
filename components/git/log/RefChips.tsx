@@ -3,6 +3,7 @@
 import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { TopbarTip, useTopbarTip } from "../../TopbarTip";
+import { GitTagIcon } from "../git-ui";
 import { chipMatchesRef, refChips, refTipRows, type CommitRef } from "./ref-chips";
 
 /**
@@ -63,6 +64,11 @@ export function CommitRefChips({
             key={chip.key}
             className={`git-ref-chip ${chip.className}${highlight && chipMatchesRef(chip, highlight) ? " is-located" : ""}${currentBranch && chipMatchesRef(chip, currentBranch) ? " is-current" : ""}`}
           >
+            {chip.icon === "tag" ? (
+              <span className="git-ref-chip-icon">
+                <GitTagIcon />
+              </span>
+            ) : null}
             {chip.label}
           </span>
         ))}

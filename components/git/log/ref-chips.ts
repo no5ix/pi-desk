@@ -21,6 +21,10 @@ export interface RefChip {
   /** The class suffix the chip is drawn with, plus `is-synced` when it is a pair. */
   className: string;
   synced: boolean;
+  /** The glyph the component draws before the label. Only `"tag"` exists: a tag's
+   *  name is shaped like a branch's (`backup/wt-sync-…`), so the border alone did not
+   *  say *tag* and the reader read a tag as an unpushed branch. */
+  icon?: "tag";
 }
 
 /**
@@ -164,6 +168,7 @@ export function refChips(refs: CommitRef[]): RefChip[] {
       label: ref.name,
       className: CHIP_CLASS[ref.type] ?? "git-ref-branch",
       synced: false,
+      icon: ref.type === "tag" ? "tag" : undefined,
     });
   }
   return chips;

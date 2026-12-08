@@ -22369,6 +22369,9 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 .git-ref-chip {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 0 5px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -22415,6 +22418,22 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 .git-ref-tag {
   border-color: color-mix(in srgb, var(--text-warm, var(--accent)) 40%, var(--border));
+}
+
+/* A tag's name is shaped like a branch's (`backup/wt-sync-pi-web-0-21-0-start`), so a
+   chip with nothing but text in it read as a branch. The label glyph in front of the
+   name is the fact: the same shape the branch list wears on its tag rows, drawn at the
+   chip's micro size. Size lives here, not in the markup. */
+.git-ref-chip-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  opacity: 0.85;
+}
+
+.git-ref-chip-icon > svg {
+  width: 11px;
+  height: 11px;
 }
 
 /* The tip a chip opens: every ref at that checkpoint, in full. The surface is the

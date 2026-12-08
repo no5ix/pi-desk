@@ -369,6 +369,17 @@ export function GitBranchIcon() {
   );
 }
 
+/** A tag: the label with its hole — the glyph the branch list already wears on its
+ *  tag rows, so a tag says the same thing in the commit log's chips. */
+export function GitTagIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <path d="M2.5 2.5h5.6l5.4 5.4-5.6 5.6-5.4-5.4z" />
+      <circle cx="5.4" cy="5.4" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 /** The Shelf — a stash: the box that holds the work away. */
 export function GitShelfIcon() {
   return (
