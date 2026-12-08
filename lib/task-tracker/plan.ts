@@ -51,6 +51,37 @@ function summarizeStarterPrompt(request: string): { title: string; taskTitle: st
   };
 }
 
+function starterTasksForPrompt(request: string, fallbackTitle: string): TaskPlanItem[] {
+  // Preserve explicit user checklists as the initial plan. This is host-side
+  // decomposition, so the panel is multi-step even if the model overlooks
+  // the instruction to call update_plan before its first tool.
+  const checklist = request.split(/\r?\n/)
+    .map((line) => line.match(/^\s*(?:\d+[.)]|[-*])\s+(.+?)\s*$/)?.[1]?.trim())
+    .filter((line): line is string => Boolean(line))
+    .slice(0, 8);
+
+  if (checklist.length >= 2) {
+    return checklist.map((title, index) => ({
+      id: "step-" + (index + 1),
+      title: title.replace(/^\*\*(.+)\*\*$/, "$1").slice(0, 240),
+      status: index === 0 ? "in_progress" : "pending",
+    }));
+  }
+
+  const compact = request.replace(/\s+/g, " ").trim();
+  const complex = compact.length >= 180
+    || /\b(and then|in addition|additionally|multiple|several|end-to-end|across the|both .{1,50} and)\b/i.test(compact);
+  if (complex) {
+    return [
+      { id: "inspect", title: "Inspect the relevant code and identify the required changes", status: "in_progress" },
+      { id: "implement", title: "Implement the requested changes", status: "pending" },
+      { id: "verify", title: "Review the implementation and verify the expected behavior", status: "pending" },
+    ];
+  }
+
+  return [{ id: "request", title: fallbackTitle, status: "in_progress" }];
+}
+
 export function createStarterTaskPlan(prompt: unknown, now = Date.now()): TaskPlan {
   const request = typeof prompt === "string" ? prompt.trim() : "";
   const summary = summarizeStarterPrompt(request);
@@ -164,11 +195,14 @@ export function taskPlanFromSessionEntries(
  * Pending and blocked tasks are deliberately preserved: only work the agent
  * had actually started can be inferred as complete from a successful finish.
  */
-export function completeInProgressTasks(plan: TaskPlan, now = Date.now()): TaskPlan | null {
-  if (!plan.tasks.some((task) => task.status === "in_progress")) return null;
+export function completeUnfinishedTasks(plan: TaskPlan, now = Date.now()): TaskPlan | null {
+  // A normal successful agent stop means the requested run is finished.
+  // Close pending and active steps together, but retain blocked steps because
+  // those explicitly represent work that could not be completed.
+  if (!plan.tasks.some((task) => task.status === "in_progress" || task.status === "pending")) return null;
   return createTaskPlan({
     title: plan.title,
-    tasks: plan.tasks.map((task) => task.status === "in_progress"
+    tasks: plan.tasks.map((task) => task.status === "in_progress" || task.status === "pending"
       ? { ...task, status: "completed" as const }
       : task),
   }, now);
