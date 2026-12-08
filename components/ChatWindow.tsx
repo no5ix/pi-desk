@@ -30,6 +30,8 @@ import { APP_PREF_KEYS, getPrefBool, setPrefBool } from "@/lib/app-prefs";
 import { NewSessionWelcome } from "./NewSessionWelcome";
 import { ConversationNavigator, type ConversationTurnLocation } from "./ConversationNavigator";
 import { ExtensionWidgets } from "./ExtensionWidgets";
+import { TaskProgressPanel } from "./TaskProgressPanel";
+import { TASK_TRACKER_WIDGET_KEY, taskPlanFromMessages } from "@/lib/task-tracker/plan";
 import { AnsiText } from "./AnsiText";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -2058,7 +2060,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     );
   }
 
-  const aboveEditorWidgets = extensionWidgets.filter((widget) => widget.placement !== "belowEditor");
+  const taskTrackerWidget = extensionWidgets.find((widget) => widget.key === TASK_TRACKER_WIDGET_KEY);
+  const recoveredTaskPlan = taskTrackerWidget ? null : taskPlanFromMessages(messages);
+  const taskTrackerLines = taskTrackerWidget?.lines ?? (recoveredTaskPlan ? [JSON.stringify(recoveredTaskPlan)] : undefined);
+  const aboveEditorWidgets = extensionWidgets.filter((widget) => widget.placement !== "belowEditor" && widget.key !== TASK_TRACKER_WIDGET_KEY);
   const belowEditorWidgets = extensionWidgets.filter((widget) => widget.placement === "belowEditor");
 
   return (
@@ -2723,11 +2728,14 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             </button>
           </div>
         )}
-        {aboveEditorWidgets.length > 0 && (
+        {(taskTrackerLines || aboveEditorWidgets.length > 0) && (
           <div className="mb-2 w-full" style={{ padding: "0 16px" }}>
-            <div style={{ maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
-              <ExtensionWidgets widgets={aboveEditorWidgets} />
-            </div>
+            {taskTrackerLines && <TaskProgressPanel lines={taskTrackerLines} />}
+            {aboveEditorWidgets.length > 0 && (
+              <div style={{ maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
+                <ExtensionWidgets widgets={aboveEditorWidgets} />
+              </div>
+            )}
           </div>
         )}
         {chatNeedsComputer && chatAccess && (
