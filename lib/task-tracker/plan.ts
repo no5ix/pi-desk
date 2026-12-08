@@ -87,7 +87,7 @@ export function createStarterTaskPlan(prompt: unknown, now = Date.now()): TaskPl
   const summary = summarizeStarterPrompt(request);
   return createTaskPlan({
     title: summary.title,
-    tasks: [{ id: "request", title: summary.taskTitle, status: "in_progress" }],
+    tasks: starterTasksForPrompt(request, summary.taskTitle),
   }, now);
 }
 
@@ -191,9 +191,8 @@ export function taskPlanFromSessionEntries(
 }
 
 /**
- * Close tasks that were still active when a successful agent run settled.
- * Pending and blocked tasks are deliberately preserved: only work the agent
- * had actually started can be inferred as complete from a successful finish.
+ * Close unfinished tasks when an agent run settles successfully.
+ * Blocked tasks remain visible because they represent unresolved work.
  */
 export function completeUnfinishedTasks(plan: TaskPlan, now = Date.now()): TaskPlan | null {
   // A normal successful agent stop means the requested run is finished.
