@@ -62,7 +62,8 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
 ## Server (`lib/scheduled-tasks/`)
 - `scheduler.ts`: a 30 s tick (so a task can start up to 30 s late), `decideSlot()` from
   `catch-up.ts`, `claimSlot()`, overlap and concurrency rules, auto-pause after 5 failures in a
-  row, `runNow()`. `runner.ts` runs one task: starts a session, tags it, names it, sends the
+  row, `runNow()` (runs the task in the process that was asked — see Pitfalls; a scheduled tick stays
+  lease-only). `runner.ts` runs one task: starts a session, tags it, names it, sends the
   prompt and waits for `prompt_done`; a model error in the last reply fails the run, a manual Stop
   does not count against the task, and a run past its time limit is aborted.
 - A task with `targetSessionId` is the chat composer's **Send Later** (`lib/send-later.ts`): the run opens that
@@ -329,12 +330,24 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   (`Send later · 12-7-26- 10:24 AM · <conversation> · 12-07 10:24`). The runner now refuses that shape (it
   fails with the prompt unsent, and the chat's card stays), so an old owner costs a visible failure, never a
   prompt in the wrong chat.
+- **A manual "Run now" is never refused for the lease.** `runNow()` takes the lease when it is free
+  and otherwise runs the task in the process that was asked, because the lease is one process's claim
+  on the *schedule* while the exclusivity one manual run needs is **per task and lives in the shared
+  store**: `claimTaskRun()` is an exclusive create with one winner across processes, `hasLiveRun()`
+  refuses a run that overlaps one a live process is mid-run on, and `deliveredTargetRun()` refuses a
+  Send Later whose prompt already reached its conversation. The run record carries the executing `pid`,
+  so the owner counts it as a live run on its next tick. Measured failure: a Send Later row's
+  **Send now** answered "Could not send it now: Another live process owns the scheduler lease" whenever
+  the lease sat with a process the page cannot reach (the desktop app's own web server, a runtime from
+  another checkout) — the reader had no way at all to send the prompt in front of them. The lease still
+  gates a **scheduled** tick, and `takeover()` keeps its refusal with the owner's pid in it.
 - **The fallback clock releases the lease when it stops.** A web scheduler that stops ticking while still
   holding the lease strands the schedule for the whole takeover window (90 s) after the runtime comes
   back, which a user reads as "the task did not fire". `applyRule` stops it with `stopScheduler()`.
 - Never compare errors from the scheduler with `instanceof` in a route; see the ADR. Across the runtime
   boundary the same rule applies with a wire shape: a refusal travels as `data.code`
-  (`isRunRejectedError`, `owner_live`), because the exception class lives in the other process.
+  (`isRunRejectedError`, and `owner_live` from `takeover` alone), because the exception class lives in
+  the other process.
 - Tests that start runs must finish every session they hold open (`session.finish()`): a run
   keeps a time-limit timer, and a leftover one keeps the test process alive.
 - `next dev` appends an agent-rules block to the repository's `AGENTS.md`; do not commit it.

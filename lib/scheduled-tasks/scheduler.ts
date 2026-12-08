@@ -278,9 +278,17 @@ export class Scheduler {
 
   /** Start a run now, whatever the schedule says. */
   async runNow(taskId: string): Promise<StartedRun> {
-    // Manual runs must be executed by the lease holder too; a capable runtime is not necessarily owner.
+    // Take the lease if the lease is free (`tick()`), because the process that ticks is the process
+    // that counts this run against the task's overlap and concurrency rules. Do not *require* it.
+    // The lease is one process's claim on the whole schedule; the exclusivity a manual run needs is
+    // per task, and that lives in the shared store: `claimTaskRun()` is an exclusive create with
+    // exactly one winner across processes, `hasLiveRun()` refuses a run that would overlap one a live
+    // process is mid-run on, and `deliveredTargetRun()` refuses a Send Later whose prompt already
+    // reached its conversation. Measured failure: a Send Later row's "Send it now" answered
+    // "Another live process owns the scheduler lease" whenever the lease sat with a process the page
+    // cannot reach (the desktop app's own web server, a runtime from another checkout), so the reader
+    // who pressed the arrow had no way at all to send a prompt sitting in front of them.
     await this.tick();
-    if (!this.owner) throw new SchedulerTakeoverError(this.ownerInfo());
     const task = getTask(taskId, this.agentDir);
     if (!task) throw new RunRejectedError("not_found", "Task not found");
     if (this.hasLiveRun(taskId)) throw new RunRejectedError("already_running", "This task is already running");
