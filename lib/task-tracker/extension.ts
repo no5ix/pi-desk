@@ -1,8 +1,6 @@
 import { Type } from "typebox";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
-import { createTaskPlan, parseTaskPlanValue, TASK_TRACKER_WIDGET_KEY, type TaskPlanItem } from "./plan";
-
-const TASK_TRACKER_ENTRY_TYPE = "pi-desk-task-plan";
+import { createTaskPlan, taskPlanFromSessionEntries, TASK_TRACKER_SESSION_ENTRY_TYPE, TASK_TRACKER_WIDGET_KEY, type TaskPlanItem } from "./plan";
 
 const TASK_TRACKER_GUIDANCE = `For substantial multi-step work, maintain a visible task plan with the update_plan tool. Create the plan before implementation when the work has several meaningful steps. Keep it current as work progresses: mark a task in_progress when you begin it, completed only after its work is actually verified, and blocked when progress depends on an unresolved issue or user input. Update the complete task list when the plan changes. Do not create plans for simple questions or trivial edits. Keep the completed plan visible as a durable session record; do not clear it automatically when work finishes. Replace it when a new substantial task begins. Only clear it when the user explicitly asks to remove it.`;
 
@@ -62,7 +60,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
           try {
             const plan = createTaskPlan({ title: params.title, tasks: params.tasks as TaskPlanItem[] });
-            pi.appendEntry(TASK_TRACKER_ENTRY_TYPE, plan);
+            pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, plan);
             publishPlan(ctx, plan);
             const completed = plan.tasks.filter((task) => task.status === "completed").length;
             return {
