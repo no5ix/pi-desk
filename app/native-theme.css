@@ -16921,7 +16921,6 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 }
 .task-progress-item-description {
   min-height: 0;
-  padding-top: 2px;
   overflow: hidden;
   opacity: 0;
   color: var(--text-muted, currentColor);
@@ -16929,8 +16928,12 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   overflow-wrap: anywhere;
   transition: opacity 160ms ease;
 }
+/* The gap under the row's title is padding only while the detail is open: this element IS
+   the clipping child of the `0fr` track, and padding on it would leave the closed row 2px
+   tall (the same box-extras rule as the card body above). */
 .task-progress-item-details.is-open .task-progress-item-description {
   opacity: 1;
+  padding-top: 2px;
 }
 .task-progress-item-status { font-size: 10px; }
 
@@ -16947,8 +16950,16 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    `grid-template-rows: 0fr → 1fr` with a child that clips (`interpolate-size` and
    `calc-size()` are Chromium-only, so the collapse would jump on the desktop's
    WKWebView and on a phone). The blocks fade with the track, so a collapse is one
-   move and not a stack of sections snapping; the bottom padding rides inside the
-   clipped box, so a folded card ends at its header band. */
+   move and not a stack of sections snapping.
+
+   The clipping child carries NO box extras (no padding, no border). A `0fr` track's
+   base size is the item's min-content contribution *plus its box extras* (the content-
+   based minimum size, CSS Grid §8.22.2 applied to flexible tracks §12.7), and
+   `overflow: hidden` + `min-height: 0` only zero the content part: `padding-bottom: 10px`
+   here made the folded track 10px tall, so a collapsed card showed an empty band under
+   its header — the "Edited N files" card folds to nothing because its `.turn-files-list-inner`
+   has no padding. The breathing room lives on the last section inside the clipped box,
+   where it costs nothing folded and the open card keeps its bottom margin. */
 .task-progress-body {
   display: grid;
   grid-template-rows: 0fr;
@@ -16960,11 +16971,16 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 .task-progress-body-inner {
   overflow: hidden;
   min-height: 0;
-  padding-bottom: 10px;
 }
 .task-progress-body-inner > * {
   opacity: 0;
   transition: opacity 180ms ease;
+}
+/* The card's bottom breathing room, as the last section's margin: a BFC (`overflow:
+   hidden`) counts its last child's bottom margin in its own height, so the open card ends
+   10px under the last row and the folded card ends at its header band. */
+.task-progress-body-inner > :last-child {
+  margin-bottom: 10px;
 }
 .task-progress-body.is-open .task-progress-body-inner > * {
   opacity: 1;
