@@ -35,7 +35,7 @@ import {
 } from "./subagents";
 import type { SessionEntry } from "./types";
 import type { DebugParentNotification, DebugSubagentRun } from "./debug-types";
-import { buildSubagentPromptPlan } from "./subagent-prompt";
+import { buildSubagentPromptPlan, subagentPromptLoaderOptions } from "./subagent-prompt";
 import { createSubagentSkillsBinding } from "./subagent-skills";
 import { appendSubagentInputFiles, loadSubagentInputFiles, subagentInputLimits } from "./subagent-input";
 import { projectTrustReloadOptions } from "./project-trust";
@@ -769,16 +769,10 @@ export function createSubagentController(
           ...subagentExtensionLoaderOptions({ ...profile, mcp: mcpEnabled }, configuredPackageRoots(childCwd, agentDir, settingsManager)),
           ...skillsBinding.loaderOptions,
           ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
-          noPromptTemplates: true,
-          noThemes: true,
-          noContextFiles: true,
-          ...(chatOnly || promptPlan.exactSystemPrompt !== undefined
-            ? {
-                systemPrompt: " ",
-                systemPromptOverride: () => undefined,
-              }
-            : {}),
-          appendSystemPrompt,
+          ...subagentPromptLoaderOptions({
+            appendSystemPrompt,
+            exactSystemPrompt: promptPlan.exactSystemPrompt,
+          }),
         },
         ...((profile.loadExtensions || profile.loadSkills || codemodeEnabled || mcpEnabled)
           ? { resourceLoaderReloadOptions: projectTrustReloadOptions(childCwd, agentDir) }
