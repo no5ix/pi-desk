@@ -16950,8 +16950,8 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 }
 .task-progress-heading-row .task-progress-heading { flex: 1; min-width: 0; }
 /* The header's two glyph controls are ghosts: the band is one surface, so the fold and the
-   `Edit` pencil carry no plate at rest and take one only under the pointer, never a border. A
-   filled pencil next to a bare arrow read as the band's primary action, and it is not — the
+   `Edit` pen carry no plate at rest and take one only under the pointer, never a border. A
+   filled pen next to a bare arrow read as the band's primary action, and it is not — the
    card's committed plate belongs to the draft's `Save plan`. */
 .task-progress-collapse,
 .task-progress-edit {
@@ -17054,7 +17054,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    The controls are 24px glyph squares and carry no words: the editing header's `Add task`
    (plus), `Cancel` (cross) and `Save plan` (check). A card header at a phone's width has no
    room for four words, and every one of them is a real button with an `aria-label` and a `title`
-   that spells the glyph out. The header's `Edit` pencil is a ghost of the band, not a plate
+   that spells the glyph out. The header's `Edit` pen is a ghost of the band, not a plate
    (above), and a task row's remove is the exception below: a destructive plate cut to the size
    of the box it deletes, tinted 70% shallower than the app's destructive ink. */
 .task-progress-editor-action {

@@ -634,12 +634,16 @@ Three rules keep that empty card cheap and its editor honest:
   creates opens the card, a plan the agent empties folds it. Keyed on the transition, not the
   state, is what leaves a reader who folded a card full of rows alone — it has content the whole
   time, so nothing re-opens it under them. A card with content opens.
-- **Every verb is in the header band, never in the body.** The pencil (`aria-label="Edit plan"`)
-  is the card's one way into a plan in every state, the empty one included: with a plan it edits
+- **Every verb is in the header band, never in the body.** The edit glyph — a sheet with a pen over
+  its corner, `aria-label="Edit plan"` — is the card's one way into a plan in every state, the
+  empty one included: with a plan it edits
   that plan, with none it opens the same one-row draft the body used to carry an "Add tasks"
   button for. That button is gone — the body is words only. Opening the editor also opens the
-  fold, because a draft behind a closed band is a draft nobody sees. The pencil is a **ghost** of
-  the band, sharing `.task-progress-collapse`'s rule: no plate at rest, one only under the
+  fold, because a draft behind a closed band is a draft nobody sees. The card shipped with a bare
+  diagonal there: at 13px one lone stroke reads as a mark, not as a verb, and the sheet is what
+  says the verb targets the plan (and keeps the control distinct from the card's own checked
+  square). The pen is a **ghost** of the band, sharing `.task-progress-collapse`'s rule: no plate
+  at rest, one only under the
   pointer, because the card's one committed plate belongs to the draft's `Save plan`.
 - **The rows and the draft are one animated pair, never two boxes that trade places.** The editor
   is a second `.task-progress-body` (`0fr → 1fr`, clipped, `inert` when closed) and the two tracks
@@ -678,7 +682,7 @@ The card's rules are the `.task-progress-*` rules in `app/native-theme.css`, bes
 that centres them; the component imports no stylesheet of its own. A component-side sheet is the
 shape this sheet exists to prevent, and it is unresolvable outside the bundler — the render tests
 import the module in Node. `components/TaskProgressPanel.test.mjs` pins the folded empty state,
-the header's left-side fraction, the header pencil, the editor's animated track and the Cancel
+the header's left-side fraction, the header's edit glyph, the editor's animated track and the Cancel
 cross-fade, the field glyphs and the remove plate, the two
 exceptions, and the sheet;
 `lib/task-tracker/extension.test.mjs` pins the plan-first instruction both with and without an existing session plan, including one-task sizing and follow-up continuity.

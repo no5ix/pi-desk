@@ -129,10 +129,16 @@ function TaskRow({ task }: { task: TaskPlanItem }) {
 /** The header band's one-glyph controls. A card header has no room for words at a phone's
  *  width, so `Edit`, `Add task`, `Cancel` and `Save plan` are glyphs on a plate: each is a real
  *  button carrying its own `aria-label` and the `title` that spells it out on the pointer. */
-function PencilIcon({ className }: { className?: string }) {
+/** The band's way into the plan. The bare diagonal this card shipped with was a 13px slash: one
+ *  stroke with nothing around it, so at the band's size it read as a mark, not as a verb, and it
+ *  rhymed with nothing on the card. This is the "edit" affordance with a body — a sheet and the
+ *  pen over its corner — so the glyph says *edit this plan*, and it stays distinct from the
+ *  card's own checked square (the plan) and from the chevron (the fold). */
+function EditPlanIcon({ className }: { className?: string }) {
   return (
     <svg className={className} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+      <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+      <path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 17l-4 1 1-4 9.375-9.375Z" />
     </svg>
   );
 }
@@ -406,7 +412,7 @@ export function TaskProgressPanel({
             title="Edit plan"
             onClick={startEditing}
           >
-            <PencilIcon />
+            <EditPlanIcon />
           </button>
         )}
         {editing && draft && (

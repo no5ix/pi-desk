@@ -44,6 +44,12 @@ test("the empty state opens a plan from the header, not from a button in its bod
   assert.match(writable, /task-progress-edit/);
   assert.doesNotMatch(writable, /Add tasks/);
   assert.doesNotMatch(writable, /task-progress-empty-add/);
+  // The glyph is a sheet with a pen over its corner, not the bare diagonal this band shipped
+  // with: at 13px one lone stroke read as a mark, not as a verb, and the sheet is what says the
+  // verb targets the plan (and keeps the control distinct from the card's checked square).
+  assert.match(panelSource, /function EditPlanIcon/);
+  assert.match(panelSource, /<EditPlanIcon \/>/);
+  assert.doesNotMatch(panelSource, /function PencilIcon|<PencilIcon \/>/);
 });
 
 test("a card with nothing to read is folded by default; a card with a plan opens", () => {
