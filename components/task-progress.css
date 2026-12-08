@@ -132,16 +132,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  /* Shared `.collapsible-card-header` styling supplies the header plate. The same plate as `.turn-files-header`: an opaque base with the palette's
-     selected wash laid over it as one flat gradient, never a two-colour `color-mix`
-     that leaves a half-transparent layer the page shows through. */
-  background-color: color-mix(in srgb, var(--surface) 88%, transparent);
-  background-image: linear-gradient(color-mix(in srgb, var(--bg-selected) 62%, transparent), color-mix(in srgb, var(--bg-selected) 62%, transparent));
-  transition: background-color var(--dur-fast) var(--ease-native), background-image var(--dur-fast) var(--ease-native);
-}
-.task-progress-heading-row:hover {
-  background-color: color-mix(in srgb, var(--surface) 96%, transparent);
-  background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
 }
 .task-progress-heading-row .task-progress-heading { flex: 1; min-width: 0; }
 
