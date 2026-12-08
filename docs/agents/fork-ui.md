@@ -613,9 +613,12 @@ tool that `lib/task-tracker/extension.ts` registers, in the composer's band
 (`.chat-task-tracker-band`). Two rules, and the code used to do the opposite of both. It is a
 fixture of a **started** conversation: the first prompt puts it on screen and it never leaves —
 not when a turn settles, not when the plan is gone — while a composer that has never sent a prompt
-shows no card, because there is no work to track. And a session is asked for a plan: the
-extension's `before_agent_start` section tells a session that has none to call `update_plan` as
-its first tool call of the run that begins the work, and stops saying it once a plan exists.
+shows no card, because there is no work to track. And the plan lifecycle is request-scoped, not session-scoped: the extension's
+`before_agent_start` section always gives the same instruction, so an existing saved plan never
+suppresses the requirement to create a fresh plan for the next distinct actionable user request.
+A small fix gets one task; larger work gets meaningful steps. A follow-up clarification or
+assistant/tool continuation keeps the current plan. Each new `update_plan` entry replaces the
+visible plan while earlier entries remain in the session log as history.
 
 The old rule mounted the card only while a plan, a delegated agent, a live activity phase or a
 stall existed. A model that answered a task in prose never created a plan, so the card flashed up
@@ -638,8 +641,7 @@ The card's rules are the `.task-progress-*` rules in `app/native-theme.css`, bes
 that centres them; the component imports no stylesheet of its own. A component-side sheet is the
 shape this sheet exists to prevent, and it is unresolvable outside the bundler — the render tests
 import the module in Node. `components/TaskProgressPanel.test.mjs` pins the empty state, the two exceptions, and the sheet;
-`lib/task-tracker/extension.test.mjs` pins the plan-first prompt for a session that has no plan
-and its silence once one exists.
+`lib/task-tracker/extension.test.mjs` pins the plan-first instruction both with and without an existing session plan, including one-task sizing and follow-up continuity.
 
 ## Conversation find
 
