@@ -65,7 +65,7 @@ export function createTaskTrackerExtension(): InlineExtension {
       // The model should keep the plan current, but it must not be responsible
       // for remembering one final update_plan call. Only a normal assistant
       // stop is evidence that the run finished successfully; aborts and errors
-      // deliberately leave the active task in progress for accurate recovery.
+      // deliberately leave unfinished tasks untouched for accurate recovery.
       pi.on("agent_end", (event, ctx) => {
         const messages = (event as { messages?: Array<{ role?: string; stopReason?: string }> }).messages ?? [];
         const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
@@ -85,7 +85,7 @@ export function createTaskTrackerExtension(): InlineExtension {
       pi.registerTool(defineTool({
         name: "update_plan",
         label: "Update task plan",
-        description: "Expand or revise the automatic one-task starter plan for the current request. Use this before doing other work when the request needs multiple independently meaningful steps; keep the starter unchanged for a tiny one-step task. Send the complete list each time and mark tasks completed only after verifying their work.",
+        description: "Expand or revise the host-generated starter plan for the current request. Use this before doing other work when the request needs more or better-defined steps; keep a one-step plan only for a genuinely tiny request. Send the complete list each time and mark tasks completed only after verifying their work.",
         parameters: Type.Object({
           title: Type.String({ description: "Short title for the overall task." }),
           tasks: Type.Array(Type.Object({
