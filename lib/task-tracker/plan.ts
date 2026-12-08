@@ -84,13 +84,26 @@ export function taskPlanFromMessages(
 
 /** Recover the latest durable task-plan entry written to the session log. */
 export function taskPlanFromSessionEntries(
-  entries: Array<{ type?: string; customType?: string; data?: unknown }>,
+  entries: Array<{
+    type?: string;
+    customType?: string;
+    data?: unknown;
+    message?: { role?: string; toolName?: string; details?: unknown };
+  }>,
 ): TaskPlan | null {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
-    if (entry.type !== "custom" || entry.customType !== TASK_TRACKER_SESSION_ENTRY_TYPE) continue;
-    if ((entry.data as { clearTaskPlan?: unknown } | undefined)?.clearTaskPlan === true) return null;
-    return parseTaskPlanValue(entry.data);
+    if (entry.type === "custom" && entry.customType === TASK_TRACKER_SESSION_ENTRY_TYPE) {
+      if ((entry.data as { clearTaskPlan?: unknown } | undefined)?.clearTaskPlan === true) return null;
+      return parseTaskPlanValue(entry.data);
+    }
+    // Migrate sessions created before durable custom entries were introduced.
+    // The tool result is part of the session log even when the live widget is gone.
+    if (entry.type === "message" && entry.message?.role === "toolResult") {
+      if (entry.message.toolName === "clear_plan"
+        || (entry.message.details as { clearTaskPlan?: unknown } | undefined)?.clearTaskPlan === true) return null;
+      if (entry.message.toolName === "update_plan") return parseTaskPlanValue(entry.message.details);
+    }
   }
   return null;
 }
