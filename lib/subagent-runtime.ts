@@ -337,6 +337,28 @@ function dropSubagentRun(sessionId: string, stored: StoredSubagentExecution): bo
 }
 
 /**
+ * Claim a child for one run, in a single operation: `has` and `set` never separate.
+ *
+ * `Agent` runs in parallel, so two `resume` calls of one child both read it settled — the wrapper
+ * is not running yet and the persisted status is the *previous* run's — and each would store its
+ * own run and prompt the child session twice, the second replacing the first's record. Nothing
+ * between a claim and the queue hand-off awaits, so the claim is the reservation. A claim taken
+ * after a `await`ed check is a reservation only if the check is repeated here; `resume` keeps all
+ * of its refusals ahead of the claim, so a refused call never holds one.
+ *
+ * The map entry *is* the reservation, and every path that ends the run releases it: `runToResult`'
+ * result write, `finishQueuedAbort`, the queue's rejection, and `execute`'s `finally` (success,
+ * failure, cancellation and a throw before the result entry are each covered by one of them).
+ */
+function reserveSubagentRun(sessionId: string, build: () => StoredSubagentExecution): StoredSubagentExecution | undefined {
+  const runs = getSubagentRuns();
+  if (runs.has(sessionId)) return undefined;
+  const stored = build();
+  runs.set(sessionId, stored);
+  return stored;
+}
+
+/**
  * Whether pi takes a steer queued at this `turn_end` before the parent's next model call. It does
  * not after an error or aborted response, which end the run, nor once Stop aborted it; nor into a
  * parent that is itself a subagent and has used its turns (`max_turns`): a steer there would start
@@ -1015,6 +1037,10 @@ export function createSubagentController(
     if (!wrapper?.isAlive()) wrapper = await dependencies.reopenSession(request.sessionId, sessionPath);
     if (!wrapper.isAlive()) throw new Error("Subagent session is no longer available");
     if (wrapper.isRunning()) throw new Error("Subagent is already running");
+    // Read again after the awaits above (`resolveSessionPath`, `reopenSession`): two parallel
+    // `resume` calls of one child both read it settled, and the second would replace the first's
+    // stored run and prompt the session twice (#1937).
+    if (getSubagentRuns().has(request.sessionId)) throw new Error("Subagent is already running");
     refuseWriteCapableChild(request.parentContext, existing.profile, () => wrapper.inner.getActiveToolNames());
     // The run prompts the SDK session directly, past the wrapper's `send()`, so refuse here as
     // `send()` does: an isolated child's worktree is removed when its run ends, and a run in the
@@ -1041,8 +1067,16 @@ export function createSubagentController(
     const manager = wrapper.inner.sessionManager;
     let resolveCompletion!: (run: SubagentRunInfo) => void;
     const completion = new Promise<SubagentRunInfo>((resolve) => { resolveCompletion = resolve; });
-    const stored: StoredSubagentExecution = { run: initialRun, completion, abortRequested: false, dispatchedAt: Date.now(), entryBase: manager.getEntries().length };
-    getSubagentRuns().set(request.sessionId, stored);
+    // The claim, taken synchronously with the check above: nothing between them awaits, so no other
+    // resume of this child can pass it (lib/reserveSubagentRun, #1937).
+    const stored = reserveSubagentRun(request.sessionId, () => ({
+      run: initialRun,
+      completion,
+      abortRequested: false,
+      dispatchedAt: Date.now(),
+      entryBase: manager.getEntries().length,
+    }));
+    if (!stored) throw new Error("Subagent is already running");
     request.onUpdate?.(initialRun);
     dependencies.invalidateSessionList();
     const handleParentAbort = () => {
