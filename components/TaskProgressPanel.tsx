@@ -113,51 +113,71 @@ function TaskRow({ task }: { task: TaskPlanItem }) {
   );
 }
 
-function TaskEditor({ plan, onCancel, onSave }: { plan: TaskPlan; onCancel: () => void; onSave: (plan: TaskPlan) => void }) {
-  const [draft, setDraft] = useState<TaskPlan>(() => ({ ...plan, tasks: plan.tasks.map((task) => ({ ...task })) }));
-  const updateTask = (id: string, patch: Partial<TaskPlanItem>) => setDraft((current) => ({
-    ...current,
-    tasks: current.tasks.map((task) => task.id === id
+/** The header band's one-glyph controls. A card header has no room for words at a phone's
+ *  width, so `Edit`, `Add task`, `Cancel` and `Save plan` are glyphs on a plate: each is a real
+ *  button carrying its own `aria-label` and the `title` that spells it out on the pointer. */
+function PencilIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+    </svg>
+  );
+}
+
+function PlusIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+function CloseIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M6 6 18 18M18 6 6 18" />
+    </svg>
+  );
+}
+
+function CheckIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m5 13 4 4L19 7" />
+    </svg>
+  );
+}
+
+/** A plan cannot carry more tasks than the tracker's own ceiling. */
+const MAX_PLAN_TASKS = 30;
+
+/** The plan's editable body: the fields, and only the fields. The draft's state and its verbs
+ *  live in the card's header band (beside the fold, where the card's controls are), so this
+ *  reads the draft and reports every change upward. The labels live *inside* the boxes as the
+ *  placeholders a plan needs when it is empty: `Plan title`, `Task title`, `Optional detail`. */
+function TaskEditor({ plan, onChange, onRemoveTask }: { plan: TaskPlan; onChange: (next: TaskPlan) => void; onRemoveTask: (id: string) => void }) {
+  const updateTask = (id: string, patch: Partial<TaskPlanItem>) => onChange({
+    ...plan,
+    tasks: plan.tasks.map((task) => task.id === id
       ? { ...task, ...patch }
       : patch.status === "in_progress" ? { ...task, status: "pending" } : task),
-  }));
-  const addTask = () => {
-    if (draft.tasks.length >= 30) return;
-    const id = `manual-${Date.now()}-${draft.tasks.length}`;
-    setDraft((current) => ({ ...current, tasks: [...current.tasks, { id, title: "", status: "pending" }] }));
-  };
-  const removeTask = (id: string) => setDraft((current) => ({ ...current, tasks: current.tasks.filter((task) => task.id !== id) }));
-  const valid = draft.title.trim().length > 0 && draft.tasks.length > 0 && draft.tasks.every((task) => task.title.trim().length > 0);
+  });
   return (
     <div className="task-progress-editor">
-      <label className="task-progress-editor-label">
-        Plan title
-        <input value={draft.title} maxLength={160} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} />
-      </label>
-      {draft.tasks.map((task) => (
+      <input aria-label="Plan title" placeholder="Plan title" value={plan.title} maxLength={160} onChange={(event) => onChange({ ...plan, title: event.target.value })} />
+      {plan.tasks.map((task) => (
         <div className="task-progress-editor-task" key={task.id}>
-          <input aria-label="Task title" value={task.title} maxLength={240} onChange={(event) => updateTask(task.id, { title: event.target.value })} />
+          <input aria-label="Task title" placeholder="Task title" value={task.title} maxLength={240} onChange={(event) => updateTask(task.id, { title: event.target.value })} />
           <select aria-label="Task status" value={task.status} onChange={(event) => updateTask(task.id, { status: event.target.value as TaskStatus })}>
             <option value="pending">Upcoming</option>
             <option value="in_progress">In progress</option>
             <option value="completed">Completed</option>
             <option value="blocked">Blocked</option>
           </select>
-          <button type="button" className="task-progress-editor-remove" onClick={() => removeTask(task.id)} aria-label="Remove task">×</button>
-          {/* A row the reader has not written yet has nothing to add detail *to*: the empty
-              plan opens as a title box, a status and a ×, and the detail box appears with the
-              first word of a task. */}
-          {(task.description?.trim() || task.title.trim()) && (
-            <input className="task-progress-editor-description" aria-label="Task description" placeholder="Optional detail" value={task.description ?? ""} maxLength={500} onChange={(event) => updateTask(task.id, { description: event.target.value })} />
-          )}
+          <button type="button" className="task-progress-editor-remove" onClick={() => onRemoveTask(task.id)} aria-label="Remove task" title="Remove task"><CloseIcon /></button>
+          <input className="task-progress-editor-description" aria-label="Task description" placeholder="Optional detail" value={task.description ?? ""} maxLength={500} onChange={(event) => updateTask(task.id, { description: event.target.value })} />
         </div>
       ))}
-      <div className="task-progress-editor-actions">
-        <button type="button" onClick={addTask} disabled={draft.tasks.length >= 30}>Add task</button>
-        <span />
-        <button type="button" onClick={onCancel}>Cancel</button>
-        <button type="button" className="is-primary" disabled={!valid} onClick={() => onSave(draft)}>Save plan</button>
-      </div>
       <p className="task-progress-editor-hint">Saving asks the agent to persist these changes with its task-plan tool.</p>
     </div>
   );
@@ -215,6 +235,15 @@ export function TaskProgressPanel({
     onSavePlan?.(next);
     setEditing(false);
   };
+  // The draft's verbs live in the header band, beside the fold, so the draft's state lives
+  // here too: the editor under the band is the fields, the band is the verbs.
+  const addDraftTask = () => setDraft((current) => !current || current.tasks.length >= MAX_PLAN_TASKS
+    ? current
+    : { ...current, tasks: [...current.tasks, { id: `manual-${Date.now()}-${current.tasks.length}`, title: "", status: "pending" }] });
+  const removeDraftTask = (id: string) => setDraft((current) => current && { ...current, tasks: current.tasks.filter((task) => task.id !== id) });
+  const canSaveDraft = Boolean(draft?.title.trim())
+    && (draft?.tasks.length ?? 0) > 0
+    && (draft?.tasks.every((task) => task.title.trim().length > 0) ?? false);
 
   return (
     <section className="task-progress-panel" aria-label="Task progress">
@@ -244,12 +273,54 @@ export function TaskProgressPanel({
             {runningSubagents > 0 && <span className="task-progress-count">{runningSubagents} agent{runningSubagents === 1 ? "" : "s"} running</span>}
           </span>
         </button>
-        {/* The band's order is the card's own: words, the plan's fraction, then the two
-            controls at the end of the line — `Edit` first, the fold last, the arrow the
-            rightmost thing on the header. The arrow is the card's fold, so it is its own
-            button and carries the `aria-expanded` its rotation answers. */}
+        {/* The band's order is the card's own: words, the plan's fraction, then its controls
+            at the end of the line — and the fold last, the arrow the rightmost thing on the
+            header. The arrow is the card's fold, so it is its own button and carries the
+            `aria-expanded` its rotation answers. Editing takes the band over: `Add task`,
+            `Cancel` and `Save plan` ride here as glyphs, the deepest plate committed last. */}
         {plan && canWritePlan && !editing && (
-          <button type="button" className="task-progress-edit" onClick={() => { setDraft({ ...plan, tasks: plan.tasks.map((task) => ({ ...task })) }); setEditing(true); }}>Edit</button>
+          <button
+            type="button"
+            className="task-progress-edit"
+            aria-label="Edit plan"
+            title="Edit plan"
+            onClick={() => { setDraft({ ...plan, tasks: plan.tasks.map((task) => ({ ...task })) }); setEditing(true); }}
+          >
+            <PencilIcon />
+          </button>
+        )}
+        {editing && draft && (
+          <>
+            <button
+              type="button"
+              className="task-progress-editor-action"
+              aria-label="Add task"
+              title="Add task"
+              onClick={addDraftTask}
+              disabled={draft.tasks.length >= MAX_PLAN_TASKS}
+            >
+              <PlusIcon />
+            </button>
+            <button
+              type="button"
+              className="task-progress-editor-action"
+              aria-label="Cancel editing"
+              title="Cancel"
+              onClick={() => setEditing(false)}
+            >
+              <CloseIcon />
+            </button>
+            <button
+              type="button"
+              className="task-progress-editor-action is-primary"
+              aria-label="Save plan"
+              title="Save plan"
+              disabled={!canSaveDraft}
+              onClick={() => draft && save(draft)}
+            >
+              <CheckIcon />
+            </button>
+          </>
         )}
         <button
           type="button"
@@ -344,7 +415,7 @@ export function TaskProgressPanel({
             </div>
           </div>
         )}
-        {expanded && editing && draft && <TaskEditor plan={draft} onCancel={() => setEditing(false)} onSave={save} />}
+        {expanded && editing && draft && <TaskEditor plan={draft} onChange={(next) => setDraft(next)} onRemoveTask={removeDraftTask} />}
       </div>
     </section>
   );

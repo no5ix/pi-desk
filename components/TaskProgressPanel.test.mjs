@@ -54,7 +54,7 @@ test("a locked chat or side chat gets no write affordance in any state", () => {
     canEditPlan: false,
   });
   assert.match(planned, /Read the report/);
-  assert.doesNotMatch(planned, />Edit</);
+  assert.doesNotMatch(planned, /aria-label="Edit plan"/);
 });
 
 test("a plan renders its rows, its current task and the header fraction", () => {
@@ -71,7 +71,8 @@ test("a plan renders its rows, its current task and the header fraction", () => 
   assert.match(html, /CURRENT/);
   assert.match(html, /Patch the gate/);
   assert.match(html, /1 blocked/);
-  assert.match(html, />Edit</);
+  // The header's write control is a glyph on a plate, not a word: its name is the label.
+  assert.match(html, /aria-label="Edit plan"/);
   assert.doesNotMatch(html, /No plan/);
 });
 

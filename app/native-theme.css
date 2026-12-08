@@ -16946,7 +16946,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 .task-progress-heading-row .task-progress-heading { flex: 1; min-width: 0; }
 /* The fold is the rightmost thing on the header, after `Edit`. A ghost control: the band is
@@ -17032,39 +17032,65 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 }
 /* Every button on this card is a borderless plate, the recipe `.bg-tasks-action` uses: a film
    of the page's ink over the card's surface, one notch brighter on the pointer, the focus a
-   ring drawn inside the plate. No hairlines anywhere on the card. */
+   ring drawn inside the plate. No hairlines anywhere on the card.
+
+   The controls are 24px glyph squares and carry no words: the header's `Edit` (pencil), the
+   editing header's `Add task` (plus), `Cancel` (cross) and `Save plan` (check), and a task
+   row's remove (cross). A card header at a phone's width has no room for four words, and every
+   one of them is a real button with an `aria-label` and a `title` that spells the glyph out. */
 .task-progress-edit,
 .task-progress-empty-add,
 .task-progress-editor-remove,
-.task-progress-editor-actions button {
+.task-progress-editor-action {
   display: inline-flex;
-  min-height: 24px;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
   align-items: center;
   justify-content: center;
   border: 0;
   border-radius: var(--menu-row-radius);
-  padding: 0 8px;
+  padding: 0;
   background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-muted);
-  font-size: var(--fs-micro);
   cursor: pointer;
   transition:
     color var(--dur-fast) var(--ease-native),
     background var(--dur-fast) var(--ease-native);
 }
+/* The card's one worded control: the empty state's invitation, where the sentence it opens is
+   the thing that needs explaining. */
+.task-progress-empty-add {
+  width: auto;
+  padding: 0 8px;
+  font-size: var(--fs-micro);
+}
 .task-progress-edit:hover,
 .task-progress-empty-add:hover,
 .task-progress-editor-remove:hover,
-.task-progress-editor-actions button:hover:not(:disabled) {
+.task-progress-editor-action:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text);
 }
 .task-progress-edit:focus-visible,
 .task-progress-empty-add:focus-visible,
 .task-progress-editor-remove:focus-visible,
-.task-progress-editor-actions button:focus-visible {
+.task-progress-editor-action:focus-visible {
   outline: 2px solid var(--menu-focus-ring);
   outline-offset: -2px;
+}
+.task-progress-editor-action:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+/* The card's one committed action is the deepest plate on it, in the card's own ink —
+   a plate, never an outline. */
+.task-progress-editor-action.is-primary {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.task-progress-editor-action.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 20%, transparent);
 }
 /* The card is on screen from the first moment of a conversation, so the empty state is a
    state it paints in words: one muted line, and the way to start a plan where the
@@ -17153,7 +17179,8 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   text-align: center;
 }
 .task-progress-editor { display: grid; gap: 9px; margin: 10px 0; }
-.task-progress-editor-label { display: grid; gap: 4px; color: var(--text-muted); font-size: var(--fs-micro); }
+/* The fields' labels are the placeholders inside them (`Plan title`, `Task title`, `Optional
+   detail`), so the editor is boxes only: the plan's title box is the editor's first row. */
 /* The editor's fields are borderless wells: the same film of ink as the buttons, a step
    deeper when the caret is in them. The plate is the boundary; no hairline is drawn. */
 .task-progress-editor input,
@@ -17184,19 +17211,6 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 }
 .task-progress-editor-task { display: grid; grid-template-columns: minmax(0, 1fr) auto 24px; gap: 5px; }
 .task-progress-editor-description { grid-column: 1 / -1; }
-.task-progress-editor-remove { width: 24px; padding: 0; }
-.task-progress-editor-actions { display: flex; align-items: center; gap: 6px; }
-.task-progress-editor-actions span { flex: 1; }
-.task-progress-editor-actions button:disabled { opacity: .45; cursor: not-allowed; }
-/* The card's one committed action is the deepest plate on it, in the card's own ink —
-   a plate, never an outline. */
-.task-progress-editor-actions button.is-primary {
-  background: var(--bg-selected);
-  color: var(--text);
-}
-.task-progress-editor-actions button.is-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text) 20%, transparent);
-}
 .task-progress-editor-hint { margin: 0; color: var(--text-muted); font-size: var(--fs-micro); }
 
 /* The composer's shell is the same full-width band and paints the band's
