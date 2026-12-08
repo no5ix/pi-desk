@@ -1,8 +1,8 @@
 import { Type } from "typebox";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
-import { completeInProgressTasks, createStarterTaskPlan, createTaskPlan, taskPlanFromSessionEntries, TASK_TRACKER_SESSION_ENTRY_TYPE, TASK_TRACKER_WIDGET_KEY, type TaskPlanItem } from "./plan";
+import { completeUnfinishedTasks, createStarterTaskPlan, createTaskPlan, taskPlanFromSessionEntries, TASK_TRACKER_SESSION_ENTRY_TYPE, TASK_TRACKER_WIDGET_KEY, type TaskPlanItem } from "./plan";
 
-const TASK_TRACKER_GUIDANCE = `Every agent run already begins with a durable one-task starter plan created automatically from the submitted prompt before you start working. This guarantees a visible plan even for a tiny task. If the request can be completed as one step, keep the starter task and update its status as you work; do not call update_plan just to recreate it. If the request needs multiple independently meaningful steps, your first tool call must be update_plan to replace the starter with the complete multi-step plan before reading, running, changing, checking, or delegating anything. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current: mark a task in_progress when you begin it, completed only after its work is actually verified, and blocked when progress depends on an unresolved issue or on the user. Send the complete task list on every update. The host automatically marks any remaining in_progress tasks completed only after a normal successful agent stop; failed, aborted, or incomplete runs are not auto-completed. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
+const TASK_TRACKER_GUIDANCE = `Every agent run begins with a durable starter plan created automatically from the submitted prompt. Simple requests get one step; checklists and sufficiently complex multi-part requests are seeded with several actionable steps before you start working, so the Task Progress panel does not depend on you remembering to create its initial structure. Inspect that plan immediately. If it does not cover all independently meaningful parts of the request, your first tool call must be update_plan to replace it with a complete plan before reading, running, changing, checking, or delegating anything. Do not collapse a multi-part request into a single generic step. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current: mark a task in_progress when you begin it, completed only after its work is actually verified, and blocked when progress depends on an unresolved issue or on the user. Send the complete task list on every update. The host automatically completes remaining pending and in_progress tasks only after a normal successful agent stop, while preserving blocked tasks; failed, aborted, or incomplete runs are not auto-completed. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
 
 const taskStatus = Type.Union([
   Type.Literal("pending"),
@@ -75,7 +75,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         const currentPlan = taskPlanFromSessionEntries(entries);
         if (!currentPlan) return;
 
-        const completedPlan = completeInProgressTasks(currentPlan);
+        const completedPlan = completeUnfinishedTasks(currentPlan);
         if (!completedPlan) return;
 
         pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, completedPlan);
