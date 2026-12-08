@@ -50,7 +50,8 @@ import { markSubagentReportRun } from "./subagent-report-runs";
 import { SubagentQueue } from "./subagent-queue";
 import { addWorktree, removeWorktree } from "./worktree";
 import { randomUUID } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { isThinkingLevel } from "./thinking-levels.ts";
 import { errorMessage } from "./errors.ts";
 
@@ -615,6 +616,11 @@ function persistChildSession(sessionManager: SessionManager): void {
   const header = sessionManager.getHeader();
   if (!sessionFile || !header || existsSync(sessionFile)) return;
   const lines = [header, ...sessionManager.getEntries()].map((entry) => JSON.stringify(entry));
+  // Since pi 1.8.0 a session's file can name a folder of the session's cwd that
+  // pi has not created yet: pi makes the directory on its own first write, and
+  // this is the write that comes first. The folder is made here, so a child
+  // dispatched before its prompt reaches the model is not lost to `ENOENT`.
+  mkdirSync(dirname(sessionFile), { recursive: true });
   writeFileSync(sessionFile, `${lines.join("\n")}\n`, { flag: "wx" });
   sessionManager.setSessionFile(sessionFile);
 }

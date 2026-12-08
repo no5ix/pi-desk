@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "crypto";
 import { existsSync, readFileSync, writeFileSync } from "fs";
+import { dirname } from "path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { forkSessionName, sessionDisplayTitle } from "./session-fork-name";
 import { scanSessionFileInfo } from "./session-list-scanner";
@@ -114,7 +115,15 @@ function copySessionBranch(
       ? new SessionForkError("unsaved", "This session has not been saved yet. Send a message before forking it.")
       : new SessionForkError("not_found", "Session not found");
   }
-  const manager = SessionManager.open(sourcePath);
+  // The copy is written **beside the source**, which is how the sidebar reads it:
+  // a row of its own next to the session it came from. Since pi 1.8.0
+  // `SessionManager.open(path)` without a `sessionDir` sends a new session to the
+  // default directory of the opened session's cwd, so the source's own folder is
+  // named here: pi's documented way to keep the copy where its source lives. A
+  // session under a custom session directory (the chat root, a relocated
+  // `sessions/` folder, a worktree whose cwd encodes elsewhere) would otherwise
+  // fork into a folder the sidebar does not list it from.
+  const manager = SessionManager.open(sourcePath, dirname(sourcePath));
   const leafId = live ? liveLeafId : manager.getLeafId();
   if (!leafId) throw new SessionForkError("empty", "Nothing to fork: the session has no messages");
   // The wrapper's leaf is an entry not written yet.
