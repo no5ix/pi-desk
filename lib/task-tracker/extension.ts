@@ -25,7 +25,6 @@ function publishPlan(ctx: unknown, plan: ReturnType<typeof createTaskPlan>): voi
   );
 }
 
-
 export function createTaskTrackerExtension(): InlineExtension {
   return {
     name: "pi-desk-task-tracker",
@@ -66,8 +65,6 @@ export function createTaskTrackerExtension(): InlineExtension {
           }
         },
       }));
-
-;
     },
   };
 }
