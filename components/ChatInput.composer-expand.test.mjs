@@ -309,6 +309,23 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   assert.match(tall, /height: auto !important;/, "it out-inlines the box the composer grew to the text");
   assert.match(tall, /min-height: min\(42dvh, 300px\) !important;/, "the bounds are the card's, not the text's");
   assert.match(tall, /max-height: min\(58dvh, 520px\) !important;/, "so a longer prompt scrolls inside the editor instead of pushing the card past the screen");
+  // A pointer's device: the opened editor is the height the reader chose, 60% of the window, so
+  // the field is pinned (height = min = max) 60dvh less the card's own chrome — the card, the
+  // box the reader sees, lands on 60dvh. The chrome is written from the card's numbers, so the
+  // fold's measured target and the resting box are the same number and the animation stops on
+  // 60% instead of jumping when the hand-written height is handed back.
+  const desktop = cssRule(css, ".chat-composer.is-expanded .chat-composer-editor > .chat-input-textarea", 2);
+  assert.ok(desktop, "the pointer's tier is the third rule for the tall editor (base, phone width, pointer)");
+  const desktopAt = css.indexOf(desktop);
+  const fineTierAt = css.lastIndexOf("@media (pointer: fine) {", desktopAt);
+  assert.ok(fineTierAt > -1 && !css.slice(fineTierAt, desktopAt).includes("}"),
+    "the tier is a pointer: fine device rule, not a window width: a narrow desktop window gets the same editor as a wide one");
+  for (const property of ["height", "min-height", "max-height"]) {
+    assert.match(desktop, new RegExp(`${property}:\\s*max\\(160px, calc\\(60dvh - var\\(--composer-expanded-chrome\\)\\)\\) !important;`),
+      `${property} is pinned at 60dvh less the card's chrome, so typing does not move a box the reader picked`);
+  }
+  assert.match(desktop, /--composer-expanded-chrome: calc\(\s*var\(--composer-border-width\) \* 2 \+ var\(--composer-inset\) \* 2\s*\+ 6px \+ 8px \+ var\(--control-h-lg\)/,
+    "the chrome is the card's own arithmetic (hairline, inset, the field's margin, the row gap, Send's disc), not a magic pixel total");
   const keyboard = cssRule(css, "html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .chat-input-textarea");
   assert.match(keyboard, /min-height: clamp\(224px, calc\(var\(--app-viewport-height, 100dvh\) \* 0\.52\), calc\(var\(--app-viewport-height, 100dvh\) \* 0\.72\)\) !important;/,
     "with the keyboard up the editor is measured against the keyboard's own height, and floored above the collapsed box's 200px: the keyboard may not size the open editor back under the box it grew out of (the phone's report: it 'changes back' when the keyboard pops out)");

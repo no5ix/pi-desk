@@ -304,6 +304,16 @@ mirrored onto that diagonal, so the two states stay one shape turning around its
 turns the card into a tall editor for a long prompt —
 `is-expanded` on the card, and `app/native-theme.css` owns the height, out-inlining the
 textarea's own `min-height: 24px / max-height: 200px` box, which the composer sets inline.
+**On a pointer's device the opened editor is 60% of the window** (`@media (pointer: fine)`): the
+field takes `max(160px, calc(60dvh - var(--composer-expanded-chrome)))` written three times —
+`height` = `min-height` = `max-height` — so the prompt's length never resizes a box the reader
+chose, and the CARD lands on exactly 60dvh, because `--composer-expanded-chrome` is the card's
+own arithmetic (hairline ×2, inset ×2, the field's 6px above the control row, the editor's 8px
+row gap, Send's `--control-h-lg` as that row's height). Writing the same number three times is
+also what makes the fold land: the composer measures the card's target with the box released, so
+the animation runs to 60% and stops, instead of jumping when the hand-written height is handed
+back. It is a device tier, not a width tier — a desktop window dragged narrow keeps the same
+editor.
 With the phone's keyboard up the editor is measured against `--app-viewport-height`, so a tall
 prompt is typed in the room above the keyboard and never under it — and it is **floored at 224px**
 (`clamp(224px, 0.52 * viewport, 0.72 * viewport)`): the collapsed card's text box is 200px, and
