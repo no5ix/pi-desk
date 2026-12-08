@@ -432,7 +432,13 @@ export interface ChatInputHandle {
   prependText: (text: string) => void;
   addImages: (files: File[]) => void;
   rekeyDraft: (previousKey: string, nextKey: string) => void;
-  restoreSubmission: (text: string, images?: Array<{ data: string; mimeType: string }>, targetDraftKey?: string) => void;
+  /** `sendLaterAt` re-arms the moment the returned press was scheduling for (`components/ChatInput.tsx`). */
+  restoreSubmission: (
+    text: string,
+    images?: Array<{ data: string; mimeType: string }>,
+    targetDraftKey?: string,
+    sendLaterAt?: number | null,
+  ) => void;
 }
 
 export interface AttachedImage {
