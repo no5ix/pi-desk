@@ -292,10 +292,13 @@ export function TaskProgressPanel({
   // the one visibility rule that remains (a session with no plan tool shows the card only
   // when it has content) — see `planToolAvailable` in `ChatWindow`.
   const hasContent = Boolean(plan) || subagents.length > 0 || Boolean(stall);
-  // A card with nothing to read is folded by default: its band is one line reading `0/0` and
-  // takes no room above the composer until there is a step to show. A card with content opens.
-  // It is the default, never a lock — the fold stays the reader's control.
-  const [expanded, setExpanded] = useState(hasContent);
+  // The card is born folded, in every state. It is keyed on the session, so opening a conversation
+  // is a fresh mount: a card that opened itself over a plan already there pushed a block of rows
+  // above the composer that the reader never watched appear ("switching to a session expands the
+  // task progress"). The band still reads its count in one line, and the reader opens it.
+  // Opening stays a reaction to the plan *arriving* — the transition below — never to the plan
+  // existing, and the fold stays the reader's control in both directions.
+  const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<TaskPlan | null>(plan);
   // The rows and the draft are one animated pair, never two boxes that trade places: the rows
@@ -334,10 +337,11 @@ export function TaskProgressPanel({
     if (!editing && !editorMounted) setDraft(plan);
   }, [plan, editing, editorMounted]);
   // The fold follows the card's one content rule, and the *transition* is the trigger
-  // (`hadContentRef`), never the state: an empty card is folded (the default the reader met), a
-  // card the agent just gave a plan opens to show it, and a plan the agent empties folds back.
-  // Keying on the transition is what leaves a reader who folded a card full of rows alone: the
-  // card has content the whole time, so nothing ever re-opens it under them.
+  // (`hadContentRef`), never the state: a card the agent just gave a plan opens to show it, and a
+  // plan the agent empties folds back. Keying on the transition is what leaves a reader who folded
+  // a card full of rows alone: the card has content the whole time, so nothing ever re-opens it
+  // under them. The ref is seeded with the mount's own content, so a card **born** over a plan — a
+  // session switch, the panel being keyed on the session — is not a transition and stays folded.
   const hadContentRef = useRef(hasContent);
   useEffect(() => {
     const hadContent = hadContentRef.current;

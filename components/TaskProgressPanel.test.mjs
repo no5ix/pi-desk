@@ -52,12 +52,21 @@ test("the empty state opens a plan from the header, not from a button in its bod
   assert.doesNotMatch(panelSource, /function PencilIcon|<PencilIcon \/>/);
 });
 
-test("a card with nothing to read is folded by default; a card with a plan opens", () => {
+test("a card is folded when it is opened, and a plan that arrives in it opens it", () => {
+  // The report: "when switch to a session, don't expand the task progress by default." The panel is
+  // keyed on the session, so a switch is a fresh mount, and a card that opened itself over a plan
+  // already on disk pushed rows above the composer the reader never watched appear.
   const empty = render({ lines: [], onSavePlan: () => {} });
   assert.match(empty, /aria-expanded="false"/);
   assert.doesNotMatch(empty, /aria-expanded="true"/);
   const planned = render({ lines: planLines([task("a", "in_progress", "Read the report")]), onSavePlan: () => {} });
-  assert.match(planned, /aria-expanded="true"/);
+  assert.match(planned, /aria-expanded="false"/);
+  assert.doesNotMatch(planned, /aria-expanded="true"/);
+  // Opening is a reaction to content *arriving*, never to content existing: the fold follows the
+  // content transition, and the ref that detects it is seeded with the mount's own content.
+  assert.match(panelSource, /const \[expanded, setExpanded\] = useState\(false\);/);
+  assert.match(panelSource, /const hadContentRef = useRef\(hasContent\);/);
+  assert.match(panelSource, /if \(editing \|\| hadContent === hasContent\) return;\n\s*setExpanded\(hasContent\);/);
 });
 
 test("the draft rides the card's animated fold instead of unmounting under it", () => {

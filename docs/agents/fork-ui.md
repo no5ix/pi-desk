@@ -678,11 +678,17 @@ sessions that do not load the task-tracker extension.
 
 Three rules keep that empty card cheap and its editor honest:
 
-- **A card with nothing to read is folded by default** (`useState(hasContent)`), and the fold
-  follows the card's one content rule at its **transitions** (`hadContentRef`): a plan the agent
-  creates opens the card, a plan the agent empties folds it. Keyed on the transition, not the
-  state, is what leaves a reader who folded a card full of rows alone — it has content the whole
-  time, so nothing re-opens it under them. A card with content opens.
+- **The card is folded whenever it is opened** (`useState(false)`), and opening it is a reaction to
+  content **arriving** — the fold follows the card's one content rule at its **transitions**
+  (`hadContentRef`, seeded with the mount's own content): a plan that arrives in a card already on
+  screen opens it, a plan the agent empties folds it. Keyed on the transition, not the state, is
+  what leaves a reader who folded a card full of rows alone — it has content the whole
+  time, so nothing re-opens it under them. And it is what keeps a **session switch** folded:
+  the panel is keyed on the session, so switching conversations is a fresh mount over a plan already
+  on disk, which is not a transition — the card that opened itself there pushed rows above the
+  composer the reader never watched appear ("when switch to a session, don't expand the task
+  progress by default"). A first prompt is the ordinary opening: the card mounts with the composer's
+  empty plan and opens when the run's starter plan lands.
 - **Every verb is in the header band, never in the body.** The edit glyph — a sheet with a pen over
   its corner, `aria-label="Edit plan"` — is the card's one way into a plan in every state, the
   empty one included: with a plan it edits
