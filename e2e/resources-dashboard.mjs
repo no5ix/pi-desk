@@ -141,6 +141,9 @@ const MEASURE = () => {
     close: box(document.querySelector(".res-button--stop")),
     overflowY: getComputedStyle(view).overflowY,
     status: box(document.querySelector(".res-header-status")),
+    header: box(document.querySelector(".res-header")),
+    stamp: box(document.querySelector(".res-header .res-chip")),
+    stampText: text(document.querySelector(".res-header .res-chip")),
     ink: {
       view: getComputedStyle(view).backgroundColor,
       viewToken: probe("--bg", "backgroundColor"),
@@ -258,6 +261,15 @@ try {
     desktop.close.right <= desktop.view.right + 1 && desktop.close.left >= desktop.view.left,
     { close: desktop.close, view: desktop.view });
 
+  // The reading's stamp — the polling's word and the moment of the last beat — is the header's
+  // upper-right corner. The reader's own clock cannot say this page's age: a backgrounded tab stops
+  // polling, and a monitor that stopped answering keeps its last good snapshot on screen.
+  check("the reading's stamp is the header's upper-right corner",
+    desktop.stamp.right >= desktop.header.right - 2 && desktop.stamp.top <= desktop.header.top + 2,
+    { stamp: desktop.stamp, header: desktop.header, stampText: desktop.stampText });
+  check("the stamp says the reading's state in the page's own word",
+    /live|reading|stale|paused/.test(desktop.stampText ?? ""), desktop.stampText);
+
   // The page opens short — the header over a "reading the meters" line — and is long the moment the
   // first sample lands, so a bar that takes layout space would arrive by itself and take its width
   // out of every row. It is never allowed to arrive: `overflow-y: scroll` holds the bar's space from
@@ -321,6 +333,9 @@ try {
     { cards: small.cards.length, charts: small.chartBoxes.length });
   check("the phone charts fit the viewport", small.chartBoxes.every((box) => box.width <= small.viewport && box.left >= 0), small.chartBoxes);
   check("the phone's stop control is reachable", small.close.width >= 28 && small.close.height >= 24, small.close);
+  // The corner is the phone's reading too: the sheet pushes the stamp to the right edge of its own line
+  // when the header's boxes stack.
+  check("the phone keeps the stamp on the corner", small.stamp.right >= small.header.right - 2, { stamp: small.stamp, header: small.header });
   check("the phone renders the same unavailable marks", small.figuresByLabel.used === "—", small.figuresByLabel);
 
   // --- Stop stops the polling and keeps the page; Resume starts it; unmount releases it ---------
@@ -336,6 +351,7 @@ try {
       onScreen: document.querySelector(".res-view") !== null,
       pressed: document.querySelector(".res-button--stop").getAttribute("aria-pressed"),
       label: document.querySelector(".res-button--stop").textContent,
+      chip: document.querySelector(".res-header .res-chip")?.textContent ?? null,
       figures: document.querySelectorAll(".res-metric-value").length,
     };
     document.querySelector(".res-button--stop").click();
@@ -349,10 +365,10 @@ try {
   check("the page polled while it was open", polling.before >= 2, polling);
   check("Stop stops the polling", polling.stopped.after === polling.atStop, polling);
   check("Stop keeps the page and every figure on it", polling.stopped.onScreen && polling.stopped.figures > 0, polling.stopped);
-  // The page prints no freshness chip (the reader asked it out: an open, polling page needs no clock
-  // proving it works), so the switch is the control that says the meters are stopped.
+  // Both boxes say the state: the switch that set it, and the stamp in the corner that carries the
+  // reading's age.
   check("the switch says what state the page is in",
-    polling.stopped.pressed === "true" && /Resume/.test(polling.stopped.label ?? ""),
+    polling.stopped.pressed === "true" && /Resume/.test(polling.stopped.label ?? "") && /paused/.test(polling.stopped.chip ?? ""),
     polling.stopped);
   check("Resume starts the polling again", polling.resumed.beats > polling.atStop && /Stop/.test(polling.resumed.label ?? ""), polling.resumed);
   check("unmounting the page releases its polling", polling.afterUnmount === polling.atUnmount, polling);

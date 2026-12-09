@@ -26363,9 +26363,10 @@ button.workspace-search-file-head:hover {
   /* Two tokens the header's own geometry is built from:
      `--res-header-button-width` is the width of one header button ("Sample now"), so the range
      control is sized as a multiple of the controls it sits beside — two of them — and never as the
-     width of the line; `--res-header-control-height` is the tallest control's box, which every row
-     of the header is matched to. The header carries no title and no status stamp of its own (the top
-     bar and the sidebar's row name the page), so it is the reader's two rows and nothing else. */
+     width of the line; `--res-header-control-height` is the tallest control's box, which every box of
+     the header is matched to. The header carries no title of its own (the top bar and the sidebar's row
+     name the page): its boxes are the reader's two rows on the left and the reading's stamp on the
+     right. */
   --res-header-button-width: 7rem;
   --res-header-control-height: 32px;
   display: flex;
@@ -26400,6 +26401,15 @@ button.workspace-search-file-head:hover {
      rows keep a fixed rhythm whatever words the chip and the labels carry. */
   min-height: var(--res-header-control-height);
 }
+
+/* The reading's stamp, in the header's **upper-right corner**. The header is `align-items: flex-start`,
+   so the stamp is on the header's top row, and the control block beside it is `flex: 1 1 auto`, so the
+   stamp's **right** edge is the page's padding box: the state's words ("reading" → "live · 06:52:43 PM"
+   → "paused") grow leftward from a fixed edge, and the left-anchored control rows they share the header
+   with cannot move. It is the tallest control's box tall, so its words sit on the range control's
+   centreline, and `flex: 0 0 auto` keeps a long label from squeezing its own time off the end. Scoped
+   to the header: the cards' chips stay content-sized. */
+.res-header .res-chip { flex: 0 0 auto; min-height: var(--res-header-control-height); }
 
 /* The header's controls are plates, not boxes: they are told apart by their fill and
    the gap between them, so the hairline around each is dropped here. The border box is
@@ -26845,6 +26855,9 @@ html.dark .res-button {
 @media (max-width: 900px) {
   .res-view { padding: 16px 12px 48px 12px; }
   .res-header-status { margin-left: 0; width: 100%; align-items: flex-start; }
+  /* The stamp keeps the corner when the header's boxes stack: on its own line it is pushed to the
+     right edge, so "upper right" is the phone's reading too. */
+  .res-header .res-chip { margin-left: auto; }
   .res-table-head,
   .res-table-row { grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.6fr) minmax(0, 0.8fr) minmax(0, 1fr); }
 }

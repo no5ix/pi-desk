@@ -166,13 +166,14 @@ The page has no controls that act on the process: no release, no restart, no ses
 - **The page owns its polling, and the reader owns the switch.** `hooks/useResourceMonitor.ts` runs
   one interval, skips a beat while one is in flight, asks for nothing while the tab is hidden, samples
   on the tab becoming visible, and on unmount clears the interval, drops the `visibilitychange`
-  listener and aborts the request. A failed beat keeps the last snapshot and marks the reading stale:
-  the scope line under the header says the monitor stopped answering and the figures below are the last
-  good sample, with the beat's own reason as its tooltip.
+  listener and aborts the request. A failed beat keeps the last snapshot and marks the reading *stale*:
+  the header's stamp reads stale (with the beat's own reason as its tooltip), and the scope line under
+  the header says the monitor stopped answering and the figures below are the last good sample.
   The header's **Stop / Resume** control (`aria-pressed`, the pressed plate) is the reader's hand on
   that timer: stopped, the tick and the visible-tab sample return without asking, an in-flight beat is
-  aborted, and the last snapshot stays on screen with the switch wearing the word *Resume* — stopping
-  the meters never closes the page, which is what the reader who reaches for the button wants. Starting it again samples at once.
+  aborted, and the last snapshot stays on screen with the stamp reading *paused* and the switch wearing
+  the word *Resume* — stopping the meters never closes the page, which is what the reader who reaches
+  for the button wants. Starting it again samples at once.
   "Sample now" is explicit and samples even while stopped. `pausedRef` (not a captured render value)
   is what the tick reads. The click **answers**: a forced beat sets `refreshing`, and the button is
   disabled with a spinning glyph and the word *Sampling…* until it settles (the beat the page asked
@@ -198,12 +199,17 @@ The page has no controls that act on the process: no release, no restart, no ses
   row was the regression: a right-anchored group's left edge is `right − content width`, so every label
   that changes length ("Sample now" ↔ "Sampling…", "Stop" ↔ "Resume", the range's own word) slid the
   controls beside it. The header carries **no title of its own** (the top bar and the sidebar's row
-  already name the page, and a third copy of the same words is one too many) and **no freshness stamp**
-  (the `live · 06:52:43 PM` chip the reader asked out: an open, polling page needs no clock proving that
-  it works). The region keeps its `aria-label`, so the page is still named, and the reading's news is
-  printed where it acts — the scope line's "the monitor stopped answering; the figures below are the
-  last good sample", and the Stop switch's pressed state while the reader has the meters stopped. Two
-  tokens on `.res-header` are its geometry:
+  already name the page, and a third copy of the same words is one too many); the region keeps its
+  `aria-label`, so the page is still named. The one box of the header that *is* right-anchored is the
+  reading's **stamp** in the **upper-right corner** — `.res-header .res-chip`, scoped to the header so
+  the cards' chips stay content-sized: `flex: 0 0 auto` at the tallest control's height, so a long label
+  cannot squeeze its own time off the end, its words grow **leftward** from the page's right edge, and
+  the left-anchored control rows beside it cannot move; under 900px `margin-left: auto` keeps it on the
+  corner when the boxes stack. The stamp is the reading's **age** — the polling's word (`reading` /
+  `live` / `stale` / `paused`) beside the moment of the last beat — and it is the one figure the
+  reader's own clock cannot supply: a backgrounded tab stops polling, so this tab's numbers can be twenty
+  minutes old while another tab of the same page is live, and a monitor that stopped answering keeps its
+  last good snapshot on screen as figures that look alive. Two tokens on `.res-header` are its geometry:
   `--res-header-control-height` (the tallest control's box, which every row is matched to, so the
   28px buttons sit on the 32px select's centreline) and `--res-header-button-width`, so the range
   control is `calc(var(--res-header-button-width) * 2)` — **two buttons wide**, never the width of the
