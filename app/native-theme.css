@@ -224,12 +224,21 @@
    takes (0 as an overlay, 7px on a WebKit that has no overlay).
    The sidebar's *session* list is deliberately not in this group: its strip is 10px, the
    width `--session-tree-scrollbar` names in globals.css for the scroll-fade mask, and
-   narrowing it to the group's 7px would move that mask. */
+   narrowing it to the group's 7px would move that mask.
+
+   `.chat-gutter-probe` is in this group because it is this group's scrollbar *measured*: the
+   zero-content twin in `components/ChatWindow.tsx` reports the width the conversation's bar takes and
+   the app pads the transcript's left edge by that number, so the centred column shares the composer's
+   centre. A probe OUTSIDE this group answers the engine's default bar — 15px in a WebKit that takes the
+   group's 7px, 17px in a Chromium that takes none with `thin` — and pads the column by the difference:
+   the chat content lands a few pixels right of the "Edited files" card, the Task Progress card and the
+   composer it is meant to share a centre with, on the desktop shell and on a phone. Same scrollbar styling
+   is not a nicety here, it is the measurement. */
 :is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container) {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe) {
   /* The standard properties are the technology, and they make the thumb an **overlay**: it
      takes no layout, measured 0px reserved in Chromium, which is why no row moves when it
      appears. Engines without them fall through to the 7px legacy bar below, whose footprint
@@ -242,7 +251,7 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container).is-scrolling {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe).is-scrolling {
   scrollbar-color: var(--border) transparent;
 }
 
@@ -250,7 +259,7 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container)::-webkit-scrollbar {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe)::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
@@ -259,7 +268,7 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container)::-webkit-scrollbar-thumb {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe)::-webkit-scrollbar-thumb {
   background: transparent;
   border-radius: var(--radius-md);
 }
@@ -268,7 +277,7 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container).is-scrolling::-webkit-scrollbar-thumb {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe).is-scrolling::-webkit-scrollbar-thumb {
   background: var(--border);
 }
 
@@ -276,7 +285,7 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container).is-scrolling::-webkit-scrollbar-thumb:hover {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe).is-scrolling::-webkit-scrollbar-thumb:hover {
   background: var(--text-dim);
 }
 

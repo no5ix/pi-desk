@@ -515,6 +515,21 @@ running app with the right panel open and closed, at the 820px cap and under it:
 Progress card and the composer's card share x and width at every width. `components/ChatWindow.composer-alignment.test.mjs`
 pins the token, the cap and the card's own emptiness.
 
+Sharing a width is only half of sharing a centre. The transcript column is padded on the left by the
+width the scrollport's bar takes, read at runtime from a zero-content twin (`scrollbarGutter` in
+`components/ChatWindow.tsx`), because the track lives on the right and the centred column would
+otherwise sit half a bar left of the composer; the cards docked above the composer are padded by that
+same number on both edges. The two centres coincide exactly when the measured number IS the bar the
+conversation takes — so the probe carries `chat-gutter-probe`, the class that puts it inside the
+overlay-scrollbar family in `app/native-theme.css` beside `.chat-scroll-container` (`scrollbar-width: thin`,
+7px on a WebKit with no overlay). A bare twin answers the engine's default bar — 15px in the WebKit that
+takes the family's 7px, 17px in the Chromium that takes none with `thin` — and pads the column by the
+difference: "the chat content is centred a little to the right", on the desktop shell and on a phone,
+running and completed alike. The composer's shell names the same token for its gutter (no literal 16px
+in `components/ChatInput.tsx`), so all four — the chat content, the "Edited files" card in both its states,
+Task Progress and the composer — are one width on one centre from one number. The test pins the probe's
+class and every rule of the family that shapes the bar.
+
 A row that appears above the composer card **opens**, and the row that leaves **closes** —
 `components/ComposerPrepareRow.tsx` and its keyframes in `app/native-theme.css` (the image
 previews, the armed Send Later pill). The composer floats over the transcript and the list ends with
