@@ -574,6 +574,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     setEntryIds((prev) => (prev.length === 0 ? prev : [...prev.slice(0, -1), entryId]));
   }, []);
+  /**
+   * Forget the ids queued for rows that are no longer on screen.
+   *
+   * The queue is handed to rows in order by the alignment effect, so an id left behind by a
+   * window that was replaced wholesale (a session switch, the view cache's fast path, a session
+   * reload, a 404) is a surplus — and one surplus shifts every row after it. The thinking card
+   * then names its neighbour's entry, the route answers 404 down the retry ladder, and the card
+   * calls a complete reply's reasoning "unavailable" until the page is reloaded.
+   */
+  const resetLiveEntryIds = useCallback(() => {
+    pendingEntryIdsRef.current.length = 0;
+  }, []);
+  /**
+   * Forget the id queued for one row this page is taking back: the optimistic bubble of a prompt
+   * the server rejected. `handleSend` queued its slot; leaving the id behind is the same shift.
+   */
+  const dropQueuedLiveEntryId = useCallback(() => {
+    const queue = pendingEntryIdsRef.current;
+    if (queue.length > 0) queue.pop();
+  }, []);
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
   const [streamState, dispatch] = useReducer(streamReducer, INITIAL_STREAMING_STATE);
@@ -1029,6 +1049,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setMessages([]);
     setActiveToolResults(new Map());
     setEntryIds([]);
+    resetLiveEntryIds();
     // The rows are gone with the identity, so their owner is gone too: an owner kept
     // from the last conversation would outlive the rows it described.
     setHistorySessionId(isNew ? null : existingSessionId ?? null);
@@ -1214,6 +1235,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setActiveLeafId(null);
           setMessages([]);
           setEntryIds([]);
+          resetLiveEntryIds();
           setHistorySessionId(sid);
           setHistoryCursor(null);
           setHasEarlierMessages(false);
@@ -1276,6 +1298,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       } else {
         setMessages(persistedMessages);
         setEntryIds(d.context.entryIds ?? []);
+        resetLiveEntryIds();
         setHistoryCursor(d.context.oldestEntryId);
         setHasEarlierMessages(d.context.hasMore);
       }
@@ -1372,7 +1395,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (loadFlightsRef.current.get(flightKey) === flight) loadFlightsRef.current.delete(flightKey);
     });
     return await flight;
-  }, [cachedHistoryFlags, chatWorkspace, seedStreamingSnapshot, setToolPresetState, syncLiveModel]);
+  }, [cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncLiveModel]);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal; onLanded?: (rows: number, pageBytes: number) => void }) => {
     // Two staleness counters, because these are two unrelated reads wearing one name.
@@ -1460,6 +1483,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       } else {
         setMessages(d.context.messages);
         setEntryIds(d.context.entryIds ?? []);
+        resetLiveEntryIds();
       }
       // The page came from this session's file, and it joined this session's rows: the
       // window's owner is unchanged, and naming it here keeps that a fact rather than an
@@ -1469,7 +1493,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch (e) {
       if (isCurrent()) console.error("Failed to load context:", e);
     }
-  }, []);
+  }, [resetLiveEntryIds]);
 
   const loadTools = useCallback(async (sid: string) => {
     const requestId = ++toolsLoadIdRef.current;
@@ -2381,12 +2405,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       }
       case "message_end": {
-        // Same late-event guard: after reconcile finished this run,
-        // loadSession already loaded this message from the session file —
-        // appending it again would duplicate it.
-        if (!agentRunningRef.current) break;
         if (isSystemMessageEvent(event)) break;
         const completed = event.message as AgentMessage | undefined;
+        // Same late-event guard: after reconcile finished this run,
+        // loadSession already loaded this message from the session file —
+        // appending it again would duplicate it. A user row is no streaming bubble, so it
+        // keeps its way in: a queued prompt is delivered by the server, and its frame can
+        // name the entry before this view has marked the run active (the run began while the
+        // stream was closed, and the reconnect's replay starts after the user message). Dropping
+        // that frame is the report "the session took my queued prompt and the conversation shows
+        // nothing until I reload".
+        const idleUserRow = !agentRunningRef.current && completed?.role === "user";
+        if (!agentRunningRef.current && !idleUserRow) break;
         // The stream names the session entry this message became (Phase 5), so a
         // live message's deferred thinking and media are fetched by the same
         // entry-scoped route a historical one uses, and the row carries an entry
@@ -2416,6 +2446,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const consumesOptimistic = Boolean(
             optimisticKey && lastRendered?.role === "user" && userMessageKey(lastRendered) === optimisticKey,
           );
+          // An idle page whose last row is already this delivery has the row from the file
+          // (a reload, a reconcile): appending the frame again would print the prompt twice.
+          const tailIsTheDelivery = idleUserRow
+            && lastRendered?.role === "user" && userMessageKey(lastRendered) === deliveredKey;
           setMessages((prev) => {
             const last = prev[prev.length - 1];
             if (optimisticKey && last?.role === "user" && userMessageKey(last) === optimisticKey) {
@@ -2428,12 +2462,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
               }
               return [...prev.slice(0, -1), delivered];
             }
+            if (tailIsTheDelivery && last?.role === "user" && userMessageKey(last) === deliveredKey) {
+              return event.deferredContent === true ? [...prev.slice(0, -1), delivered] : prev;
+            }
             return [...prev, delivered];
           });
           // One slot for one message. A delivery that *replaced* the last row is
           // addressed by the array's tail slot, because that slot exists; a delivery
           // the page appended as a new row takes the next slot the render opens.
-          if (consumesOptimistic) replaceTrailingEntryId(liveEntryId);
+          if (consumesOptimistic || tailIsTheDelivery) replaceTrailingEntryId(liveEntryId);
           else queueLiveEntryId(liveEntryId);
         } else if (completedWithMarker) {
           setMessages((prev) => [...prev, withMarker(normalizeToolCalls(completedWithMarker))]);
@@ -2541,9 +2578,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }));
         break;
       case "composer_queue_update":
-        setQueuedMessages(previous => ({ ...previous, ...mergeComposerQueueSnapshot(previous, {
-          pending: event.items as PendingComposerMessage[], pendingVersion: event.pendingVersion as number | undefined,
-        }) }));
+        {
+          // A row that left the outbox left it because the server claimed it (a drained
+          // queue, `Send now`) or the reader deleted it. The transcript must agree with the
+          // file for the claim: the delivered prompt is a user row of the session, and a
+          // page that never appended it shows a run with no prompt until the reader reloads.
+          // The merge's own version rule decides what the list becomes, so a stale frame the
+          // snapshot refuses cannot read the session for a change this page never accepted.
+          const previousQueue = queuedMessagesRef.current;
+          const frame = mergeComposerQueueSnapshot(previousQueue, {
+            pending: event.items as PendingComposerMessage[], pendingVersion: event.pendingVersion as number | undefined,
+          });
+          const claimed = (frame.pending?.length ?? 0) < (previousQueue.pending?.length ?? 0);
+          setQueuedMessages(previous => ({ ...previous, ...mergeComposerQueueSnapshot(previous, {
+            pending: event.items as PendingComposerMessage[], pendingVersion: event.pendingVersion as number | undefined,
+          }) }));
+          const sid = sessionIdRef.current;
+          if (sid && claimed) {
+            void Promise.resolve(loadSession(sid, false, false)).catch(() => { /* the streams own this */ });
+          }
+        }
         break;
       case "auto_retry_start":
         setRetryInfo({ attempt: event.attempt as number, maxAttempts: event.maxAttempts as number, errorMessage: event.errorMessage as string | undefined });
@@ -2721,6 +2775,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           ? prev
           : [...prev.slice(0, optimisticIndex), ...prev.slice(optimisticIndex + 1)];
       });
+      // The bubble is back out of the list, so the id queued for its slot is a surplus: left
+      // in the queue it is taken by the next live row, and every live row after it is then
+      // addressed by its neighbour's entry.
+      dropQueuedLiveEntryId();
       addNotice({ type: "error", message: errorMessage(e) });
       restoreSubmission(message, images, composerDraftKey);
       optimisticUserMessageKeyRef.current = null;
@@ -2737,7 +2795,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId]);
 
   /**
    * Send Later: the prompt is scheduled, not sent. It becomes a `Scheduled task` of the
@@ -3770,6 +3828,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setActiveLeafId(cached.leafId);
         setMessages(cached.messages);
         setEntryIds(cached.entryIds);
+        resetLiveEntryIds();
         setHistorySessionId(session.id);
         setHistoryCursor(cached.oldestEntryId);
         setHasEarlierMessages(cached.hasMore);

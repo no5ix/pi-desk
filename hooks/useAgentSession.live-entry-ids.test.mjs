@@ -61,6 +61,7 @@ function effectScript(marker) {
 const handleAgentEventScript = callbackScript("handleAgentEvent");
 const queueLiveEntryIdScript = callbackScript("queueLiveEntryId");
 const replaceTrailingEntryIdScript = callbackScript("replaceTrailingEntryId");
+const resetLiveEntryIdsScript = callbackScript("resetLiveEntryIds");
 const alignEntryIdsScript = effectScript("const deficit = messages.length - entryIds.length;");
 
 /** The vm context has its own `Array`, so a list read out of it is copied into a host
@@ -101,6 +102,9 @@ function model() {
     pendingEntryIdsRef: refs.pendingEntryIdsRef,
     setEntryIds,
   });
+  const resetLiveEntryIds = resetLiveEntryIdsScript.runInNewContext({
+    pendingEntryIdsRef: refs.pendingEntryIdsRef,
+  });
   const commitEffect = alignEntryIdsScript.runInNewContext({
     pendingEntryIdsRef: refs.pendingEntryIdsRef,
     setEntryIds,
@@ -139,6 +143,15 @@ function model() {
   return {
     state, refs, handle, commit, sendOptimistic,
     queueLiveEntryId, replaceTrailingEntryId,
+    // A wholesale window replacement (a session switch, the view cache's fast path, a session
+    // reload): the rows are swapped for a window read from the file, and the ids queued for the
+    // rows that left go with them.
+    replaceWindow: (messages, entryIds) => {
+      setMessages(messages);
+      setEntryIds(entryIds);
+      resetLiveEntryIds();
+      commit();
+    },
     user: (text) => ({ role: "user", content: [{ type: "text", text }] }),
     assistant: (chars) => ({
       role: "assistant",
@@ -227,4 +240,53 @@ test("a row the list drops takes its id with it, and later ids are not handed to
   m.commit();
   assert.deepStrictEqual(plain(m.state.entryIds), ["e-user"], "the ids of dropped rows leave with them");
   assert.deepStrictEqual(plain(m.refs.pendingEntryIdsRef.current), [], "the queue is cleared with them");
+});
+
+test("a window replaced wholesale leaves no id to be handed to the new window's rows", () => {
+  const m = model();
+  m.sendOptimistic("first");
+  m.end("e-user", m.user("first"), { deferredContent: true });
+  m.commit();
+  // An answer whose row the page appended, whose id is still in the queue (the render has
+  // not run), and then the reader opened another conversation: the window is replaced whole.
+  m.end("e-asst", m.assistant(2000), { deferredContent: true });
+  m.replaceWindow([m.user("opened elsewhere")], ["e-other"]);
+  assert.deepStrictEqual(plain(m.refs.pendingEntryIdsRef.current), [], "the ids of the replaced window are gone");
+
+  // The new session's run streams. Its first live row must take its own entry, not the id of
+  // a row this window never showed — the shifted address is what made a thinking card name a
+  // user entry, 404 down the retry ladder, and print "Thinking content unavailable".
+  m.end("e-new", m.assistant(2000), { deferredContent: true });
+  m.commit();
+  assert.deepStrictEqual(plain(m.state.entryIds), ["e-other", "e-new"], "no row inherits its neighbour's entry");
+});
+
+test("a queued prompt the page never sent lands as a row while the page sits idle", () => {
+  const m = model();
+  // The composer queued the prompt; the server drained it into a new run. The frame that names
+  // the entry can reach a page that has not marked the run active (the run began while the event
+  // stream was closed). Dropping it is the report "the session took my queued prompt and the
+  // conversation shows nothing until I reload".
+  m.refs.agentRunningRef.current = false;
+  m.end("e-queued", m.user("do this when you can"));
+  m.commit();
+  assert.equal(m.state.messages.length, 1, "the delivered prompt is on screen, not only after a reload");
+  assert.deepStrictEqual(plain(m.state.entryIds), ["e-queued"], "and its row is addressed by its own entry");
+
+  // The run goes on as any other: the rows after it keep their own addresses.
+  m.refs.agentRunningRef.current = true;
+  m.end("e-asst", m.assistant(2000), { deferredContent: true });
+  m.commit();
+  assert.deepStrictEqual(plain(m.state.entryIds), ["e-queued", "e-asst"]);
+});
+
+test("a delivered prompt the idle page already loaded from the file is not printed twice", () => {
+  const m = model();
+  // A reload read the window from the session file: the delivered prompt is already a row.
+  m.replaceWindow([m.user("do this when you can")], ["e-queued"]);
+  m.refs.agentRunningRef.current = false;
+  m.end("e-queued", m.user("do this when you can"));
+  m.commit();
+  assert.equal(m.state.messages.length, 1, "the row the file already carries is not appended again");
+  assert.deepStrictEqual(plain(m.state.entryIds), ["e-queued"], "the row keeps its own entry");
 });

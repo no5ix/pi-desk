@@ -29,6 +29,17 @@ one next message through the existing MCP/preflight path. Rejection restores tha
 pauses automatic delivery. Stop also pauses delivery, preserving entries for edit/delete or
 explicit Send now; it must not stop one run only to start the next queued task immediately.
 `composer_queue_update` and `get_state.queuedMessages.pending` keep views synchronized.
+**A row that leaves the tray for the session must appear in the transcript.** The claim is
+server-side, so a page learns of it only from `composer_queue_update`: a *shrinking* pending list
+re-reads the session in that frame's handler (`loadSession`, with no loading state), and the
+`message_end` of a **user** row is never dropped by the run's late-event guard — a queued prompt
+drained while the event stream was closed names its entry on a page that has not marked the run
+active, and the guard used to read that frame as a ghost streaming bubble. Both halves are needed:
+without the first the conversation shows a run with no prompt until the reader reloads (the report),
+and a row that arrives on a page whose ids shifted carries the wrong entry, which is the thinking
+card's 404. A delivered prompt the idle page already read from the file is not appended twice — the
+row whose key is the delivery takes the tail slot. Pinned by
+`hooks/useAgentSession.composer-queue.test.mjs` and `hooks/useAgentSession.live-entry-ids.test.mjs`.
 The process-global outbox survives page reloads and idle wrapper eviction, but not application
 exit. Outbox data must not enter model context before delivery. Queue tests include real wrapper
 admission and mocked run lifecycles; they do not call paid models or use user sessions.

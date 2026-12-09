@@ -95,7 +95,10 @@ try {
     await page.reload(); await page.evaluate(theme => document.documentElement.classList.toggle('dark', theme === 'dark'), theme);
     await page.waitForFunction(() => document.querySelectorAll('.composer-outbox-row').length === 2);
     const layout = await page.locator('.composer-outbox').evaluate(el => {
-      const r = el.getBoundingClientRect(), card = el.nextElementSibling.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      // The tray docks on the row it is wrapped in (ComposerPrepareRow): the row carries the
+      // -12px that merges the tray's square edge into the card, so the card is the row's sibling.
+      const card = (el.closest('.composer-outbox-prepare') ?? el).nextElementSibling.getBoundingClientRect();
       return { left: r.left, right: r.right, bottom: r.bottom, cardTop: card.top, viewport: innerWidth };
     });
     assert.ok(layout.left >= 0 && layout.right <= layout.viewport, JSON.stringify(layout));

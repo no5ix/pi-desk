@@ -21,7 +21,11 @@ test("every read of a session claims a ticket", () => {
 test("a read applies only while its ticket is the newest", () => {
   const guard = source.match(/const isCurrent = \(\) => \(\n\s*sessionIdRef\.current === sid\n\s*&& sessionGenerationRef\.current === sessionGeneration\n\s*&& sessionLoadSequenceRef\.current\.isLatest\(loadTicket\)\n\s*\);/);
   assert.ok(guard, "isCurrent includes the newest-claim test");
-  const load = source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, seedStreamingSnapshot, setToolPresetState, syncLiveModel\]\);/);
+  // The dep list is part of the shape: a wholesale window replacement (the branches below) must
+  // drop the entry ids queued for the rows it replaces, so `resetLiveEntryIds` is a dependency
+  // here, not a free-floating reference (a surplus id is the shifted-address bug the live-entry-ids
+  // test pins).
+  const load = source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncLiveModel\]\);/);
   assert.ok(load, "loadSession body found");
   const applies = load[0].match(/if \(!isCurrent\(\)\) return null;/g) ?? [];
   assert.equal(applies.length, 2, "the transcript apply and the agent-state apply both respect the guard");

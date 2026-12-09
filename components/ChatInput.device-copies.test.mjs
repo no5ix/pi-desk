@@ -70,6 +70,6 @@ test("the copy rows dock above the composer, over the outbox", () => {
   const outboxAt = chatInput.indexOf("<ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} />");
   assert.ok(copiesAt > 0 && outboxAt > copiesAt, "the rows stack in one dock, copies first");
   const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  assert.match(css, /\.composer-device-copies \+ \.composer-outbox \{/, "two docks in a row join into one panel");
+  assert.match(css, /\.composer-device-copies \+ \.composer-outbox-prepare \{/, "two docks in a row join into one panel");
   assert.match(css, /\.composer-copy-text \{ min-width: 0; overflow: hidden; text-overflow: ellipsis;/, "a long copy is ellipsised, as a queued row's text is");
 });

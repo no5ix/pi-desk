@@ -332,6 +332,19 @@ handler, the real queue, the real tail-slot rule and the real alignment effect t
 a whole run (optimistic bubble, delivery that replaces it, the answer, a tool result,
 a steering message, an evicted row) and pins that no row inherits its neighbour's id.
 
+The same shift has a second source, and it is the one a tab reload fixes by accident: the
+id queue lives in a ref, so it outlives every window the page replaces **wholesale** — a
+session switch, the view cache's fast path, a session reload, a 404. An id queued for a
+row of the window that is gone is a surplus: the next live append takes it, every live
+row after it is addressed by its neighbour's entry, the thinking card names a user entry,
+the route answers 404 down the ladder, and the card prints "Thinking content unavailable"
+under a complete reply of a session that is still running — in the conversation the reader
+just opened. So **every wholesale replacement of `messages` clears the queue**
+(`resetLiveEntryIds` in `hooks/useAgentSession.ts`, called beside each `setEntryIds` that
+replaces the array), and the bubble a rejected send takes back drops the id it queued
+(`dropQueuedLiveEntryId`). The eviction side was already self-healing — the alignment
+effect truncates the array when rows leave — the queue never was.
+
 
 ## A tool update is the growth, not the snapshot (Phase 7)
 

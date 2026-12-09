@@ -2831,8 +2831,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           />
         )}
         {/* Queued steering / follow-up messages (delivered by pi on upcoming turns) */}
-        {((queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0)) > 0 && (
-          <div className="composer-queue-panel">
+        <ComposerPrepareRow open={((queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0)) > 0} className="composer-queue-prepare">
+          {((queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0)) > 0 && (
+            <div className="composer-queue-panel">
             <div className="composer-queue-header">
               <span className="composer-queue-count">
                 {t("chat.queued", { count: (queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0) })}
@@ -2857,8 +2858,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             {queuedMessages?.followUp.map((text, i) => (
               <QueuedMessageRow key={`followup-${i}`} kind="follow-up" label={t("chat.followUp")} text={text} />
             ))}
-          </div>
-        )}
+            </div>
+          )}
+        </ComposerPrepareRow>
         {/* Retry banner */}
         {retryInfo && (
           <div style={{
@@ -3356,7 +3358,15 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             )}
           </ComposerPrepareRow>
           <ComposerDeviceCopies copies={deviceCopies} onUse={applyDeviceCopy} />
-          <ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} />
+          <ComposerPrepareRow open={(queuedMessages?.pending?.length ?? 0) > 0} className="composer-outbox-prepare">
+            {/* The queued prompts dock above the card. They open and close on the previews' curve
+                for the same reason: the tray lives in the band the composer floats over the
+                transcript's tail, so queueing a prompt, pressing Send now, or deleting a row must
+                fold the space it takes, never shove the conversation by it in one frame. */}
+            {(queuedMessages?.pending?.length ?? 0) > 0 && (
+              <ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} />
+            )}
+          </ComposerPrepareRow>
           <div
             ref={composerRef}
             className={`chat-composer${compact ? " is-compact" : ""}${expanded ? " is-expanded" : ""}${cornerVisible ? " has-expand" : ""}`}

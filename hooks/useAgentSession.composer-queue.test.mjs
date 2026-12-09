@@ -113,3 +113,33 @@ test('delayed polling snapshots cannot overwrite newer queue events', () => {
   const added = mergeComposerQueueSnapshot(next, { pending: [{ id: 'new' }], pendingVersion: 6 });
   assert.equal(added.pending[0].id, 'new');
 });
+
+// The outbox is the server's queue, and the page only learns a row left it through this frame.
+// A drained row is a prompt the session is now running, so the transcript has to carry it: a page
+// that never appended it shows a run with no prompt until the reader reloads (the report this
+// pins), and the reconnect's replay can start after the delivered user message.
+function queueFrame(items, pendingVersion, previous, loads, previousVersion = 3) {
+  return callback('handleAgentEvent', {
+    queuedMessagesRef: { current: { steering: [], followUp: [], pending: previous, pendingVersion: previousVersion } },
+    setQueuedMessages: (update) => update({ steering: [], followUp: [], pending: previous, pendingVersion: previousVersion }),
+    loadSession: async (sid, showLoading, includeState) => { loads.push({ sid, showLoading, includeState }); return null; },
+  }).run({ type: 'composer_queue_update', items, pendingVersion });
+}
+
+test('a claimed outbox row reconciles the transcript so the delivered prompt shows without a reload', async () => {
+  const loads = [];
+  queueFrame([{ id: 'b' }], 4, [{ id: 'a' }, { id: 'b' }], loads);
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(loads, [{ sid: 'session-a', showLoading: false, includeState: false }],
+    'a row that left the tray for the session is read back from the file, with no loading flash');
+});
+
+test('a frame that only fills the tray reads nothing, and a version-guarded stale frame reads nothing', async () => {
+  const loads = [];
+  queueFrame([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 4, [{ id: 'a' }, { id: 'b' }], loads);
+  // The snapshot's version rule refuses this older frame, so the page keeps the list it already
+  // has and the count the transcript check reads is the list's, not the frame's.
+  queueFrame([], 3, [{ id: 'a' }], loads, 5);
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(loads, [], 'nothing left the tray for the session, so nothing is re-read');
+});

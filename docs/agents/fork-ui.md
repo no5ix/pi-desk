@@ -558,6 +558,22 @@ the track: the closed row is exactly 0 tall and the unmount moves nothing. Measu
 Chromium over the 220ms: +13, +18, +18, +8, +4, +4, +2, +2, +1, +1 …, the row at 0 by ~200ms, and no
 step at the unmount — the same front-loaded curve the opening uses, in both directions.
 
+The **queued tray** rides the same curve, and so does the steering queue: `ComposerOutbox` is
+wrapped in `ComposerPrepareRow` as `.composer-outbox-prepare` and the steering panel as
+`.composer-queue-prepare`, because queueing a prompt, pressing **Send now**, and deleting a row are
+exactly the gestures that made the previews snap. Two rules came out of the wrap. The `-12px` that
+merges the tray's square edge into the card's top lives on the **row**, not the tray, and only while
+the row is open — the tray is inside the clipped item, where a negative margin would floor the
+closing track, and an empty row that kept the margin would pull the card up 12px for nothing. (The
+dock-joining selector is therefore `.composer-device-copies + .composer-outbox-prepare`.) And a tray
+that **stays** open animates its own rows: each row is wrapped in `.composer-outbox-row-clip` (200ms,
+`--ease-fold`), so deleting one of three queued prompts folds that row and leaves the tray, while a
+row joining an open tray fades in (`composer-outbox-row-in`, as does a steering row). The closing row
+is a ghost like the closing previews: `aria-hidden`, `pointer-events: none`, and **no controls** — a
+second "Send now" / "edit" / "delete" with the same accessible name would answer a click whose row
+the server already claimed, and would double every role query in `e2e/composer-outbox.mjs`, which is
+the browser check for this tray.
+
 The row under the card (`.composer-context-row`) is the composer's second line on every
 tier: the project a new session picks, the branch of it, and the model a routed request
 went to. Its left padding is `--composer-ink-inset` (`app/native-theme.css`, declared on
@@ -2255,7 +2271,7 @@ prepends the copy's text *before* what is typed here and joins its attachments t
 this composer's, through the existing prepend / `mergeRestoredSubmissionDraft` rule,
 focuses the textarea, and leaves the row in place so the same copy can be picked up
 again. The rows dock above the composer, over the outbox
-(`.composer-device-copies + .composer-outbox` joins the two docks into one panel),
+(`.composer-device-copies + .composer-outbox-prepare` joins the two docks into one panel),
 ordered desktop → phone → tablet and newest first within a kind, so an iPad lists the
 mac's copy above the phone's.
 

@@ -14144,6 +14144,22 @@ html.native-desktop :is(
   font-size: var(--fs-caption);
   color: var(--text-muted);
   min-width: 0;
+  /* A steer that joins the queue while the panel is open has no band animation of its own to
+   * ride, so its row fades in on the composer's own curve (the tray's rows do the same). */
+  animation: composer-queue-row-in var(--dur-outbox-row, 200ms) var(--ease-fold) backwards;
+}
+@keyframes composer-queue-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-queue-row { animation: none; }
 }
 .composer-queue-kind {
   flex-shrink: 0;
@@ -15636,9 +15652,23 @@ html.native-desktop :is(
   box-shadow: none;
 }
 
-/* One action in the editor; editable pending messages dock above its surface. */
+/* One action in the editor; editable pending messages dock above its surface.
+ * The tray's room with the card is the prepare row's, not the tray's: the row is the box the
+ * composer's band lays out (app/native-theme.css, `composer-prepare-row`), and the tray inside it
+ * is clipped by the row's grid track, so a margin on the tray would floor a closing 0fr track.
+ * The -12px that merges the tray's square edge into the card therefore lives on the row, and only
+ * while the row has content — an empty row must not pull the card up by 12px. */
+.composer-outbox-prepare {
+  margin-inline: 18px;
+  min-width: 0;
+}
+.composer-outbox-prepare.is-open,
+.composer-outbox-prepare.is-closing {
+  margin-bottom: -12px;
+}
+.composer-outbox-prepare + .chat-composer { position: relative; }
 .composer-outbox {
-  margin: 0 18px -12px;
+  margin: 0;
   padding: 4px 6px 16px;
   max-height: 188px;
   overflow-y: auto;
@@ -15650,7 +15680,38 @@ html.native-desktop :is(
      lighter tray read as two boxes meeting. */
   background: var(--composer-bg);
 }
-.composer-outbox + .chat-composer { position: relative; }
+/* A row of the tray arrives and leaves on the previews' curve, per row: the tray can hold several
+ * queued prompts, and deleting one of them is the report "it vanished in one frame". The clip is
+ * the grid track that travels 0fr <-> 1fr (`--dur-outbox-row`), the row inside it carries no
+ * `min-height` of its own — a box cannot shrink below its min-height, so a 36px floor would stop
+ * the close 36px short (the same measured rule as `.composer-prepare-row`). */
+.composer-outbox-row-clip {
+  --dur-outbox-row: 200ms;
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+}
+.composer-outbox-row-clip + .composer-outbox-row-clip { margin-top: 4px; }
+.composer-outbox-row-clip > .composer-outbox-row {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.composer-outbox-row-clip.is-closing {
+  animation: composer-outbox-row-close var(--dur-outbox-row) var(--ease-fold) forwards;
+  /* A closing ghost is not a control: its actions belong to a row the server already took. */
+  pointer-events: none;
+}
+@keyframes composer-outbox-row-close {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
 .composer-outbox-row {
   display: flex;
   align-items: center;
@@ -15660,8 +15721,20 @@ html.native-desktop :is(
   padding: 0 4px;
   color: var(--text-muted);
   font-size: var(--fs-small);
+  /* A row that joins a tray already open has no band animation of its own to ride, so it fades in
+   * on the same curve. `backwards`: the resting row is the declared state. */
+  animation: composer-outbox-row-in var(--dur-outbox-row, 200ms) var(--ease-fold) backwards;
 }
-.composer-outbox-row + .composer-outbox-row { margin-top: 4px; }
+@keyframes composer-outbox-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 .composer-outbox-mark { flex: 0 0 auto; color: var(--text-dim); }
 .composer-outbox button {
   border: 0;
@@ -15700,7 +15773,8 @@ html.native-desktop :is(
 .composer-outbox button:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
 .composer-outbox button:disabled { opacity: 0.5; cursor: default; }
 @media (max-width: 480px) {
-  .composer-outbox { margin-inline: 10px; }
+  .composer-outbox-prepare { margin-inline: 10px; }
+  .composer-outbox { margin-inline: 0; }
   .composer-outbox-row { gap: 4px; }
   .composer-outbox-mark { display: none; }
   .composer-outbox-send-label { display: none; }
@@ -15708,17 +15782,22 @@ html.native-desktop :is(
 @media (pointer: coarse) {
   .composer-outbox-actions button { min-width: 44px; min-height: 44px; }
   .composer-outbox-row { min-height: 44px; }
+  .composer-outbox-row-clip > .composer-outbox-row { min-height: 0; }
   .composer-outbox-preview { padding-block: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-outbox button { transition: none; }
+  .composer-outbox-row,
+  .composer-outbox-row-clip { animation: none; }
 }
 
 /* The other devices' composer copies, docked above this composer (`lib/composer-copies.ts`).
    Same surface as the outbox, one action per row: a copy belongs to the device that
    typed it, so there is no edit and no delete — the row adds its content here. */
-.composer-device-copies + .composer-outbox {
+.composer-device-copies + .composer-outbox-prepare {
   margin-top: -12px;
+}
+.composer-device-copies + .composer-outbox-prepare .composer-outbox {
   border-top: 0;
   border-radius: 0;
   padding-top: 0;
