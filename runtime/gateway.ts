@@ -23,6 +23,23 @@ import { DEFAULT_SERVE_PORT, ensureTailscaleServe, tailscaleServeDisabled } from
 const GATEWAY_PORT = DEFAULT_SERVE_PORT;
 const DEFAULT_NEXT_PORT = 30142;
 const DEFAULT_IDLE_TIMEOUT_MS = 3 * 60_000;
+/**
+ * The ceiling on how long a gateway-owned Next.js stays up when the page behind the proxy is open
+ * and silent. `DEFAULT_IDLE_TIMEOUT_MS` only elapses while **no request is in flight**, and the app
+ * keeps its event streams open for the whole life of a page: an app-events stream, an agent stream,
+ * a file-watch stream and a running-tasks stream are four requests that never finish, so an open tab
+ * that nobody is using is counted as activity forever (measured on a live gateway: `activeRequests: 4`
+ * and its Next.js 35 minutes past the three-minute grace, with the browser on six idle connections).
+ * This second clock is keyed on **requests** - a page that is used starts and completes them; a page
+ * that is only open does not - so the on-demand server really does go back to sleep.
+ */
+const DEFAULT_ACTIVITY_TIMEOUT_MS = 30 * 60_000;
+/** The beat the idle rule re-evaluates on, so no single request's accounting can wedge Next awake. */
+const IDLE_TICK_MS = 5_000;
+/** How often the idle rule waits out a run in progress before it stops the server anyway. */
+const RUN_DEFERRAL_MS = 60_000;
+/** The most the idle rule ever waits for a run: a session that never settles must not mean forever. */
+const RUN_DEFERRAL_MAX_MS = 30 * 60_000;
 const START_TIMEOUT_MS = 45_000;
 
 export interface RemoteGatewayOptions {
@@ -145,6 +162,14 @@ function idleTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
     : DEFAULT_IDLE_TIMEOUT_MS;
 }
 
+/** `PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS`: the request-keyed ceiling on Next's uptime (`0` = never). */
+function activityTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS);
+  return Number.isFinite(value) && value >= 0 && value <= 2_147_483_647
+    ? Math.floor(value)
+    : DEFAULT_ACTIVITY_TIMEOUT_MS;
+}
+
 function toWebRequest(request: IncomingMessage): Request {
   const headers = new Headers();
   for (const [name, value] of Object.entries(request.headers)) {
@@ -237,22 +262,73 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
   const listenPort = options.port ?? gatewayPort();
   const listenHost = options.host ?? "127.0.0.1";
   const timeoutMs = idleTimeoutMs();
+  const activityMs = activityTimeoutMs();
   const packageRoot = resolve(options.cwd);
   const nextMode = process.env.PI_WEB_GATEWAY_NEXT_MODE === "start" ? "start" : "dev";
   const launcher = join(packageRoot, "scripts", nextMode === "start" ? "start-server.mjs" : "dev-server.mjs");
 
   let nextChild: ChildProcess | null = null;
   let nextOwned = false;
+  /** A Next.js the gateway found on its Next port and only proxies to: never this process's to stop. */
+  let nextAttached = false;
+  let attachedReported = false;
   let starting: Promise<void> | null = null;
   let stoppingNext: Promise<void> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTick: ReturnType<typeof setInterval> | null = null;
+  /** The last moment a request started or completed - the thing the idle rule calls activity. */
+  let lastActivityAt = Date.now();
+  /** The deadline the armed idle timer points at, or `null` while nothing is armed. */
+  let idleStopAt: number | null = null;
+  /** The idle rule's own state, as the status endpoint reports it. */
+  let idleState: "idle" | "active" | "armed" | "waiting-for-run" | "not-owned" | "disabled" = "idle";
+  let runDeferredSince: number | null = null;
   let activeRequests = 0;
+  /** The requests in flight, so stopping the server this process owns also closes their accounting. */
+  const liveRequests = new Set<() => void>();
   let closed = false;
   const sockets = new Set<Socket>();
 
   const clearIdleTimer = () => {
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = null;
+    idleStopAt = null;
+  };
+
+  const touchActivity = () => {
+    lastActivityAt = Date.now();
+    runDeferredSince = null;
+  };
+
+  /**
+   * Whether the runtime is in the middle of an agent run.
+   *
+   * Stopping the web process never ends a run - every AgentSession lives in the runtime - but it
+   * does cut the page's streams, and a reader watching a long run has done nothing wrong. So the
+   * idle rule asks the runtime before it stops the server a page is talking to, and a health read
+   * that throws counts as busy: an unreadable runtime is not a licence to stop its server.
+   */
+  const runtimeBusy = (): boolean => {
+    try {
+      const status = options.runtimeStatus() as { running?: unknown } | null;
+      return typeof status?.running === "number" && status.running > 0;
+    } catch {
+      return true;
+    }
+  };
+
+  const armIdleStop = (stopAt: number) => {
+    // The deadline only moves when the activity it is measured from moves, so the beat re-arming
+    // this on `IDLE_TICK_MS` is a no-op in the common case.
+    if (idleTimer && idleStopAt !== null && Math.abs(idleStopAt - stopAt) < 1_000) return;
+    if (idleTimer) clearTimeout(idleTimer);
+    idleStopAt = stopAt;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      idleStopAt = null;
+      evaluateIdleStop();
+    }, Math.max(0, stopAt - Date.now()));
+    idleTimer.unref?.();
   };
 
   const stopNext = async (): Promise<boolean> => {
@@ -292,31 +368,96 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
       stoppingNext = null;
     });
     await stoppingNext;
+    // Every request proxied to the child that just died is over, whatever its socket thinks: release
+    // the counts so the idle rule is never holding a stream with no server behind it.
+    for (const finish of [...liveRequests]) finish();
+    touchActivity();
     log("stopped the Next.js server; Pi runtime remains running");
     return true;
   };
 
-  const scheduleIdleStop = () => {
-    if (closed || !nextOwned || activeRequests > 0 || timeoutMs === 0) return;
+  /**
+   * Decide what the idle rule does right now, and arm the timer for the next moment it can act.
+   *
+   * Two clocks, one decision:
+   *  - the grace (`PI_WEB_GATEWAY_IDLE_TIMEOUT_MS`, three minutes): the classic rule - nothing in
+   *    flight, so the server goes back to sleep;
+   *  - the activity ceiling (`PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS`, thirty minutes): a gateway-owned
+   *    Next.js also stops when no request has *started or completed* for that long, open streams
+   *    included. The grace alone never elapses on a page that is open and silent, because the app's
+   *    event streams are requests that never finish; the ceiling is the rule that answers the
+   *    report "I disconnected for five minutes and the Next.js server is still running".
+   *
+   * Two refusals: a Next.js this gateway did not start is never its to stop (AGENTS §7), and a run
+   * in progress is waited out, bounded by `RUN_DEFERRAL_MAX_MS`.
+   *
+   * A hoisted declaration, not a `const`: `armIdleStop`'s timer fires this, and the beat calls it
+   * from below - one function, no forward reference to resolve.
+   */
+  function evaluateIdleStop(): void {
+    if (closed) return;
+    const now = Date.now();
+    if (!nextOwned) {
+      // The attached case: a Next.js started by a terminal's `npm run dev`, or left by an older
+      // generation. Without this branch the three-minute promise sat inert with no trace at all -
+      // the status line said `next: "running"`, `activeRequests: 0`, forever.
+      idleState = nextAttached ? "not-owned" : "idle";
+      clearIdleTimer();
+      return;
+    }
+    if (timeoutMs === 0 && activityMs === 0) {
+      idleState = "disabled";
+      clearIdleTimer();
+      return;
+    }
+    const grace = timeoutMs > 0 && activeRequests === 0 ? lastActivityAt + timeoutMs : null;
+    const ceiling = activityMs > 0 ? lastActivityAt + activityMs : null;
+    const deadline = grace !== null && ceiling !== null ? Math.min(grace, ceiling) : grace ?? ceiling;
+    if (deadline === null) {
+      idleState = "active";
+      clearIdleTimer();
+      return;
+    }
+    if (now < deadline) {
+      idleState = "armed";
+      armIdleStop(deadline);
+      return;
+    }
+    if (runtimeBusy() && (runDeferredSince === null || now - runDeferredSince < RUN_DEFERRAL_MAX_MS)) {
+      runDeferredSince = runDeferredSince ?? now;
+      idleState = "waiting-for-run";
+      armIdleStop(now + RUN_DEFERRAL_MS);
+      return;
+    }
+    idleState = "idle";
     clearIdleTimer();
-    idleTimer = setTimeout(() => {
-      idleTimer = null;
-      if (activeRequests === 0) void stopNext();
-    }, timeoutMs);
-    idleTimer.unref?.();
-  };
+    void stopNext();
+  }
 
   const ensureNext = async () => {
     if (closed) throw new Error("gateway is shutting down");
     clearIdleTimer();
     if (stoppingNext) await stoppingNext;
-    if (await portOpen(nextPort)) return;
+    if (await portOpen(nextPort)) {
+      // Somebody else's server: a terminal's `npm run dev`, or a listener left by an older gateway.
+      // The idle rule cannot stop what it did not start, so say so once - the report the gateway
+      // otherwise produces is a Next.js that never sleeps and a status line that says nothing.
+      if (!nextOwned && !attachedReported) {
+        attachedReported = true;
+        nextAttached = true;
+        log(`Next.js on 127.0.0.1:${String(nextPort)} is not this gateway's child: the idle grace does not stop it. `
+          + "Stop it from the terminal that started it, or run this gateway's Next.js by stopping that server first.");
+      }
+      return;
+    }
     if (starting) return starting;
     starting = (async () => {
       const plan = nextLauncherSpawn({ cwd: packageRoot, nextPort, launcher, env: process.env });
       const child = spawn(plan.file, plan.args, plan.options);
       nextChild = child;
       nextOwned = true;
+      nextAttached = false;
+      touchActivity();
       // The piped stdin is the launcher's parent-death signal: nothing writes to it,
       // and once the child is gone the parent side must not keep the pipe's write end.
       child.stdin?.on("error", () => {});
@@ -346,14 +487,19 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
 
   const beginRequest = () => {
     activeRequests += 1;
+    touchActivity();
     clearIdleTimer();
     let finished = false;
-    return () => {
+    const finish = () => {
       if (finished) return;
       finished = true;
+      liveRequests.delete(finish);
       activeRequests = Math.max(0, activeRequests - 1);
-      scheduleIdleStop();
+      touchActivity();
+      evaluateIdleStop();
     };
+    liveRequests.add(finish);
+    return finish;
   };
 
   const sendError = (response: ServerResponse, status: number, message: string) => {
@@ -377,10 +523,19 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         response.end(JSON.stringify({
           gateway: "running",
           runtime: options.runtimeStatus(),
-          next: nextAvailable ? "running" : "stopped",
+          next: nextAvailable
+            ? (nextOwned ? "running" : "running (not started by this gateway)")
+            : "stopped",
           nextPort,
+          nextOwned,
           activeRequests,
           idleTimeoutMs: timeoutMs,
+          activityTimeoutMs: activityMs,
+          idle: {
+            state: idleState,
+            idleMs: Math.max(0, Date.now() - lastActivityAt),
+            stopInMs: idleStopAt === null ? null : Math.max(0, idleStopAt - Date.now()),
+          },
         }));
       });
       return;
@@ -440,6 +595,17 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         // a truncated body, not an exception: `pipe` forwards this error onto `response`, whose own
         // handler below closes the upstream and the idle clock.
         upstreamResponse.once("error", () => { upstreamResponse.destroy(); });
+        // A body truncated by the upstream's death - the idle stop, a Next restart - is announced by
+        // `close`, never by `end` or `error`: a socket closed with a FIN mid-chunk is a truncation,
+        // not a fault. Release the request count and close the client's response with it, or the
+        // gateway keeps answering a stream that has no server behind it, and the count it holds is a
+        // request the idle rule can never see finish (measured: `activeRequests: 1` after a stop).
+        // The browser's EventSource reconnects the moment it sees the end, and the next request
+        // starts Next again.
+        upstreamResponse.once("close", () => {
+          finish();
+          if (!response.writableEnded && !response.destroyed) response.destroy();
+        });
       });
       upstream.once("error", (error) => {
         finish();
@@ -547,6 +713,11 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
       resolveResult();
     });
   });
+  // The beat the idle rule rides: the stop used to be armed only by the last request's completion,
+  // so a stream whose `close` never landed (a phone that roamed, a sleeping tab) left the clock
+  // unarmed and the server awake forever. Re-evaluating on a beat makes the rule self-healing.
+  idleTick = setInterval(() => evaluateIdleStop(), IDLE_TICK_MS);
+  idleTick.unref?.();
   const bound = server.address();
   const port = typeof bound === "object" && bound ? bound.port : listenPort;
   log("listening on " + listenHost + ":" + String(port) + "; Next.js starts on demand");
@@ -565,6 +736,8 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     close: async () => {
       if (closed) return;
       closed = true;
+      if (idleTick) clearInterval(idleTick);
+      idleTick = null;
       clearIdleTimer();
       await stopNext();
       for (const socket of sockets) socket.destroy();

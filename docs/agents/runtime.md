@@ -613,9 +613,45 @@ The gateway that fronts this process for the tailnet has its own switches:
 off 30141 for a test on an ephemeral port (`startRemoteGateway` returns the bound port and prints it
 in its "listening on" line, and only 30141 is registered with Tailscale Serve); `PI_WEB_GATEWAY_NEXT_PORT`
 (30142) is the loopback port it proxies to and starts on demand; `PI_WEB_GATEWAY_IDLE_TIMEOUT_MS` is
-the idle grace that stops Next.js again (three minutes, `0` = never). None of them ends a runtime;
+the idle grace that stops Next.js again (three minutes, `0` = never); `PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS`
+is the ceiling on how long an owned Next.js stays up with no request **starting or completing**, open
+streams included (thirty minutes, `0` = never). None of them ends a runtime;
 the gateway is a listener inside it, and its sockets are guarded - see
 [what ends the process](#what-ends-the-process-a-client-that-hung-up-is-not-a-crash).
+
+**The gateway's sleep rule is keyed on requests, not on connections, and it refuses twice.**
+The grace elapses only while **no request is in flight**, and the app keeps its event streams open
+for the whole life of a page: app-events, an agent stream, a file-watch stream and the running-tasks
+stream are four requests that never finish. A page that is open and silent is therefore counted as
+activity forever and the three-minute grace never runs (measured on a live gateway: `activeRequests: 4`,
+a browser on six idle connections, its Next.js 35 minutes past the grace - the report "I disconnected
+for five minutes and the Next.js server is still running"). The activity ceiling is the rule that
+answers it: a page that is *used* starts and completes requests, a page that is only open does not.
+The two refusals, both of them reported rather than silently inert:
+
+- **The gateway never stops a Next.js it did not start** (AGENTS §7). When a listener is already on
+  the Next port - a terminal's `npm run dev`, a server left by an older generation - the gateway
+  *attaches*: it proxies, logs one line naming the server it cannot stop, and the status answers
+  `next: "running (not started by this gateway)"`, `nextOwned: false`, `idle.state: "not-owned"`.
+  Before that the promise sat inert with no trace at all: `next: "running"`, `activeRequests: 0`,
+  forever - which is the other half of the report above, and the half a developer hits by testing
+  `--bg` with a dev server already running in a terminal.
+- **A run in progress is waited out.** Stopping the web process never ends an agent run (every
+  AgentSession lives in the runtime), but it does cut the page's streams, and a reader watching a
+  long run has done nothing wrong. The rule defers while the runtime reports `running > 0`
+  (`idle.state: "waiting-for-run"`, re-armed each minute, bounded at 30 minutes so a session that
+  never settles cannot mean forever), and a health read that throws counts as busy.
+
+The rule is re-evaluated on a five-second beat, so a stream whose `close` never lands (a phone that
+roamed, a tab the OS froze) can no longer leave the clock unarmed and the server awake forever; and
+stopping the owned launcher releases every request proxied to it, because a body truncated by a FIN
+mid-chunk is announced by `close`, never by `end` or `error` (measured: `activeRequests: 1` parked on
+a stream with no server behind it). `/__gateway/status` answers the whole decision - `next`,
+`nextOwned`, `activeRequests`, `idleTimeoutMs`, `activityTimeoutMs`, `idle.{state,idleMs,stopInMs}` -
+so "why is the server up?" is one request, not a debugger. Tests:
+`runtime/gateway-idle-stop.test.mjs` (a real gateway child in front of a stub launcher that signs its
+own death: the grace stops its own server, an open event stream buys no immunity, an attached server
+is never stopped and says so, a run defers) and `runtime/gateway-socket-resets.test.mjs` (the sockets).
 
 A launcher honours these from its own environment, which is a trap and not a bug: the Pi desktop app's
 shell exports `PI_RUNTIME_CWD`, `PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG` and
