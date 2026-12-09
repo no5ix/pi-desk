@@ -289,7 +289,9 @@ export function ResourceDashboard() {
 
       {snapshot?.pressure.reasons.length ? (
         <div className={`res-pressure res-pressure--${snapshot.pressure.level}`} role="status">
-          <ResourceGlyph name="alert" size={15} />
+          {/* The glyph sits on the level's 13px line, so it is that size: a 15px triangle fills its
+              box and reads heavier than the word it marks. */}
+          <ResourceGlyph name="alert" size={13} />
           <div className="res-pressure-body">
             <span className="res-pressure-level">
               {snapshot.pressure.level === "critical" ? t("resources.pressure.critical") : t("resources.pressure.elevated")}
