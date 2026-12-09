@@ -110,6 +110,49 @@ Where this belongs in the task is `docs/agents/workflow.md`: teardown is a step 
 sequence, before the final report, and it applies to blocked work exactly as it applies to finished
 work.
 
+## What ends the process: a client that hung up is not a crash
+
+The runtime's `uncaughtException` handler exits, because a bug in the process that owns every
+`AgentSession` is the reason to stop and let the supervisor restart it. It is not a general "any
+error" valve, and one TCP peer used to be able to end every session in the process:
+
+```
+[runtime] FATAL Error: read ECONNRESET
+    at TCP.onStreamRead (node:internal/stream_base_commons:221:20)
+[pi-web] the Pi SDK runtime (pid 21016) is gone; stopping the Next.js server it started.
+```
+
+`runtime/crash-policy.ts` is the rule. A connection-level fault - a `code` of `ECONNRESET`,
+`ECONNABORTED`, `EPIPE`, `ENOTSOCK` or `ERR_STREAM_*`, or Node's bare `read ECONNRESET` /
+`write EPIPE` / `socket hang up` message when a wrapper dropped the code - is logged, counted and
+survived: a peer hanging up says nothing about the health of the sessions this process serves, exactly
+as a late promise rejection says nothing (which is what the `unhandledRejection` handler has always
+said). One line per code per fifteen seconds, with the suppressed count in it, so a storm of
+HMR reconnects cannot bury `PI_RUNTIME_LOG`. Everything else - a `TypeError`, an assertion, a
+`Cannot find module` - stays fatal, writes `crash-<runtimeId>.log`, exits 1. `ECONNREFUSED` and
+`EAI_AGAIN` are deliberately **not** tolerated: they name a missing error handler in our own code, and
+a classifier that absorbs them hides the bug it should be reporting.
+
+The load-bearing half is at the sockets, not at the gate. **Node's HTTP server stops answering
+socket errors the moment it hands the connection to the `upgrade` handler** - a websocket becomes
+this process's raw `net.Socket`, detached - and `runtime/gateway.ts` proxied websockets by piping one
+raw socket into another with no `error` handler on either. `guardSocket` and `pipeUpgradePair` are
+the fix, and `guardSocket` is the pattern for any socket this process takes over: name the side that
+hung up in the log, destroy the socket, never re-emit. The gate is the last line, for the sockets
+this process cannot guard at the source (a proxy tunnel from `https-proxy-agent`, an SDK's keep-alive
+socket, an MCP child's pipe), and a tolerated-fault count that climbs is the report of a socket with
+no owner: the gate is evidence about a missing guard, never a licence to leave one out.
+
+The blast radius is why this is not cosmetic: the gateway lives in the runtime process, and both
+launchers watch that process's stdin pipe (`bin/parent-death-watch.js`), so one browser tab closing
+took the runtime **and** the Next.js server down with it. Tests: `runtime/gateway-socket-resets.test.mjs`
+(a real gateway child in front of a fake Next that answers upgrades, streams, and takes uploads: a
+reset mid-handshake, mid-stream, mid-upload and mid-tunnel; a 12-socket storm in which every tunnel
+closes exactly once and `activeRequests` returns to 0; an unowned listener's socket absorbed by the
+crash policy - and, with both defences neutered, the same suite reproduces the reported
+`FATAL Error: read ECONNRESET` and exits 1), `runtime/crash-policy.test.mjs` (the class boundaries,
+the storm window, and the fatal path kept intact).
+
 ## Discovery, and what "not running" means
 
 `lib/runtime-endpoint.ts` owns the layout: `<agentDir>/pi-desk/runtime` (or
@@ -560,6 +603,15 @@ removing it from that harness was measured to change which port the TCP branch l
 stays set there and the doc is the place the truth is stated. A switch that is documented and not
 read is a switch a person sets and then debugs by.
 
+The gateway that fronts this process for the tailnet has its own switches:
+`PI_WEB_DISABLE_GATEWAY=1` keeps the runtime from binding it at all; `PI_WEB_GATEWAY_PORT` moves it
+off 30141 for a test on an ephemeral port (`startRemoteGateway` returns the bound port and prints it
+in its "listening on" line, and only 30141 is registered with Tailscale Serve); `PI_WEB_GATEWAY_NEXT_PORT`
+(30142) is the loopback port it proxies to and starts on demand; `PI_WEB_GATEWAY_IDLE_TIMEOUT_MS` is
+the idle grace that stops Next.js again (three minutes, `0` = never). None of them ends a runtime;
+the gateway is a listener inside it, and its sockets are guarded - see
+[what ends the process](#what-ends-the-process-a-client-that-hung-up-is-not-a-crash).
+
 A launcher honours these from its own environment, which is a trap and not a bug: the Pi desktop app's
 shell exports `PI_RUNTIME_CWD`, `PI_RUNTIME_PROJECT_ROOT`, `PI_RUNTIME_LOG` and
 `PI_RUNTIME_ENDPOINT_FILE` for the checkout it launched from, and `scripts/dev-server.mjs` passes
@@ -612,7 +664,11 @@ no network),
 `lib/runtime-architecture.test.mjs` (ownership, the
 one registry, local-only, no abort on disconnect, the UI states), `runtime/events.test.mjs`
 (the numbering, the window, the gap), `runtime/process.test.mjs` (a real runtime process: health,
-info, RPC, auth, protocol refusal, idempotency, replay, and the shutdown record). The modules the
+info, RPC, auth, protocol refusal, idempotency, replay, and the shutdown record),
+`runtime/gateway-socket-resets.test.mjs` (the gateway's raw sockets in a real child process: a client
+reset at every point of a proxied connection, a reset storm, and the crash policy taking a fault from
+a socket no guard owns), and `runtime/crash-policy.test.mjs` (which faults the daemon survives and
+which still exit it, and the storm window that keeps the log readable). The modules the
 web process loads are strip-types-safe, and the architecture test says so — a type form `node
 --experimental-strip-types` cannot erase breaks the suite in a way that reads as a test bug.
 

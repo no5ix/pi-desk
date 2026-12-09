@@ -4,6 +4,12 @@
  * Tailscale Serve points at this process. The UI server is started on first authenticated
  * request and stopped after its last request/stream has been idle for a short grace period.
  * The Pi SDK runtime is a separate process and is never stopped here.
+ *
+ * This gateway proxies raw TCP as well as requests - a websocket upgrade leaves Node's HTTP server
+ * and becomes this process's socket - so every socket it takes is guarded (`guardSocket`,
+ * `pipeUpgradePair`). The process behind it owns every AgentSession: one client that hung up, left
+ * unowned, was an uncaught `read ECONNRESET`, and the whole runtime died with it. See
+ * `runtime/crash-policy.ts`.
  */
 
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
@@ -23,6 +29,113 @@ export interface RemoteGatewayOptions {
   cwd: string;
   runtimeStatus: () => unknown;
   log?: (message: string) => void;
+  /**
+   * The TCP address to bind. Defaults to 127.0.0.1:30141, the port Tailscale Serve points at.
+   * A test (or a second listener) binds an ephemeral port and reads the bound one back.
+   */
+  port?: number;
+  host?: string;
+}
+
+/**
+ * The gateway's listen port. `PI_WEB_GATEWAY_PORT` moves it off 30141 for a test on an ephemeral
+ * port; in normal use it stays 30141, because that is the port the tailnet name is configured to
+ * forward and the port a concurrent checkout's Next.js walks away from.
+ */
+export function gatewayPort(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.PI_WEB_GATEWAY_PORT);
+  return Number.isInteger(value) && value >= 0 && value <= 65_535 ? value : GATEWAY_PORT;
+}
+
+/**
+ * Own a TCP socket's `error` event, in this process, on this process's behalf.
+ *
+ * Node's HTTP server answers a socket error on a request it is parsing (`_http_server.js` destroys
+ * the socket, and emits `clientError` when the app is listening). It does **not** keep doing that
+ * once it hands the socket to the app: on an `upgrade` (a websocket) the server detaches its own
+ * handlers, and from that moment an unhandled `error` travels to `process.on("uncaughtException")`.
+ * In the Pi SDK runtime process that is fatal, and the process owns every AgentSession - so a
+ * browser tab closing, a phone's tailnet roaming, or Next's HMR socket reconnecting ended every
+ * running agent (`FATAL Error: read ECONNRESET at TCP.onStreamRead`, exit 1, and the parent-death
+ * watch then stopped the Next.js server started with it). That is the outage this function is the
+ * guard for.
+ *
+ * The event is logged with the name of the side that hung up, so the count stays auditable, and the
+ * socket is destroyed. Never re-emit, never throw.
+ */
+export function guardSocket(socket: Socket, side: string, log: (message: string) => void): void {
+  socket.once("error", (error: NodeJS.ErrnoException) => {
+    // The code is the readable half (`ECONNRESET`); the message carries the syscall (`read ECONNRESET`).
+    log(`dropped the ${side} connection: ${error.code ? `${error.code} ${error.message}` : error.message}`);
+    socket.destroy();
+  });
+}
+
+/**
+ * Bridge an upgraded connection between a client and the upstream it is proxied to.
+ *
+ * The pair is one tunnel: both sockets get owners, the first reset (either side) tears **both**
+ * down, and `onDone` runs exactly once so the gateway's idle clock sees the request as finished.
+ * `pipe()` forwards a source's `error` to its destination - destroying it and emitting `error` there
+ * - which is why both sockets must carry a handler *before* the pipes are wired, not after.
+ */
+export function pipeUpgradePair(
+  clientSocket: Socket,
+  upstreamSocket: Socket,
+  clientHead: Buffer,
+  options: { onDone: () => void; log?: (message: string) => void },
+): void {
+  const log = options.log ?? (() => undefined);
+  guardSocket(clientSocket, "client (websocket)", log);
+  guardSocket(upstreamSocket, "Next.js (websocket)", log);
+  let done = false;
+  const tear = () => {
+    if (done) return;
+    done = true;
+    clientSocket.destroy();
+    upstreamSocket.destroy();
+    options.onDone();
+  };
+  clientSocket.once("close", tear);
+  upstreamSocket.once("close", tear);
+  if (clientHead.length) {
+    try {
+      upstreamSocket.write(clientHead);
+    } catch {
+      // The peer is already gone; the `close` handlers finish the tunnel.
+      tear();
+      return;
+    }
+  }
+  clientSocket.pipe(upstreamSocket);
+  upstreamSocket.pipe(clientSocket);
+}
+
+/** The `101 Switching Protocols` answer, relayed verbatim; a client that left mid-handshake is not an error. */
+function relayUpgradeResponse(clientSocket: Socket, upstreamResponse: IncomingMessage, upstreamHead: Buffer): boolean {
+  const lines = [
+    "HTTP/" + upstreamResponse.httpVersion + " " + String(upstreamResponse.statusCode)
+      + " " + String(upstreamResponse.statusMessage ?? "Switching Protocols"),
+  ];
+  for (let index = 0; index < upstreamResponse.rawHeaders.length; index += 2) {
+    lines.push(upstreamResponse.rawHeaders[index] + ": " + upstreamResponse.rawHeaders[index + 1]);
+  }
+  try {
+    clientSocket.write(lines.join("\r\n") + "\r\n\r\n");
+    if (upstreamHead.length) clientSocket.write(upstreamHead);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The answer to a client that is already gone. */
+function answerClientGone(socket: { destroy: () => void }): void {
+  try {
+    socket.destroy();
+  } catch {
+    // It is already destroyed.
+  }
 }
 
 function idleTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
@@ -118,9 +231,11 @@ export function nextLauncherSpawn(options: {
   };
 }
 
-export async function startRemoteGateway(options: RemoteGatewayOptions): Promise<{ close: () => Promise<void> }> {
+export async function startRemoteGateway(options: RemoteGatewayOptions): Promise<{ close: () => Promise<void>; port: number }> {
   const log = options.log ?? ((message: string) => console.log("[gateway] " + message));
   const nextPort = Number(process.env.PI_WEB_GATEWAY_NEXT_PORT) || DEFAULT_NEXT_PORT;
+  const listenPort = options.port ?? gatewayPort();
+  const listenHost = options.host ?? "127.0.0.1";
   const timeoutMs = idleTimeoutMs();
   const packageRoot = resolve(options.cwd);
   const nextMode = process.env.PI_WEB_GATEWAY_NEXT_MODE === "start" ? "start" : "dev";
@@ -305,16 +420,41 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         path: request.url ?? "/",
         headers: { ...request.headers, host: request.headers.host ?? "127.0.0.1:" + String(nextPort) },
       }, (upstreamResponse) => {
-        response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.statusMessage, upstreamResponse.headers);
+        if (response.headersSent || response.writableEnded) {
+          // The client left while Next was answering; drain the upstream and finish the request.
+          upstreamResponse.resume();
+          finish();
+          return;
+        }
+        try {
+          response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.statusMessage, upstreamResponse.headers);
+        } catch (error: unknown) {
+          upstreamResponse.resume();
+          finish();
+          log("could not relay the response: " + (error instanceof Error ? error.message : String(error)));
+          return;
+        }
         upstreamResponse.pipe(response);
         upstreamResponse.once("end", finish);
-        upstreamResponse.once("error", finish);
+        // A response that dies half-way (Next restarting, a stream cut) is a finished request with
+        // a truncated body, not an exception: `pipe` forwards this error onto `response`, whose own
+        // handler below closes the upstream and the idle clock.
+        upstreamResponse.once("error", () => { upstreamResponse.destroy(); });
       });
       upstream.once("error", (error) => {
         finish();
         sendError(response, 502, "Next.js proxy failed: " + error.message);
       });
-      response.once("close", finish);
+      const abandonUpstream = () => {
+        if (!upstream.destroyed) upstream.destroy();
+      };
+      // The client is a browser tab, and a tab closes mid-upload. Its request stream then errors -
+      // an unowned `error` on a stream is fatal - and the upstream request must not be left holding
+      // a Next.js socket for a body that will never arrive. `aborted` is the abridged-request event,
+      // `error` the stream's own, `close` the client's last word.
+      request.once("aborted", abandonUpstream);
+      request.once("error", () => { abandonUpstream(); finish(); });
+      response.once("close", () => { abandonUpstream(); finish(); });
       request.pipe(upstream);
     }).catch((error: unknown) => {
       finish();
@@ -324,10 +464,29 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
 
   server.on("connection", (socket) => {
     sockets.add(socket);
+    // Take ownership of the socket's `error` event now, while it is still a plain connection. Once
+    // the server hands this same socket to the `upgrade` handler it stops answering socket errors,
+    // and a client that resets a live websocket would then land on the process's uncaughtException
+    // handler - which in this process means every AgentSession it owns dies with a browser tab.
+    guardSocket(socket, "client", log);
     socket.once("close", () => sockets.delete(socket));
   });
 
-  server.on("upgrade", (request, clientSocket, clientHead) => {
+  // A malformed request line, announced by Node in place of its own silent socket destroy. Logged,
+  // refused, closed: a scanner's garbage is news for the log, never a crash.
+  server.on("clientError", (error: NodeJS.ErrnoException, socket) => {
+    log(`refused a malformed request: ${error.code ? `${error.code} ${error.message}` : error.message}`);
+    answerClientGone(socket);
+  });
+
+  server.on("upgrade", (request, rawClientSocket, clientHead) => {
+    // Node types the socket of an upgrade as a `stream.Duplex`; what it hands over is the accepted
+    // connection's own `net.Socket`, detached from the server. The socket guards below speak to that
+    // surface (`once("error")`, `destroy`), so this is the one cast, taken at the boundary.
+    const clientSocket = rawClientSocket as Socket;
+    // From this line the gateway owns this socket: Node's HTTP server has detached its own socket
+    // handlers, so every `error` on it belongs to this process. Guard it before anything can await.
+    guardSocket(clientSocket, "client (upgrade)", log);
     if (!authorized(request)) {
       clientSocket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
@@ -342,36 +501,36 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         headers: { ...request.headers, host: request.headers.host ?? "127.0.0.1:" + String(nextPort) },
       });
       upstreamRequest.once("upgrade", (upstreamResponse, upstreamSocket, upstreamHead) => {
-        const lines = ["HTTP/" + upstreamResponse.httpVersion + " " + String(upstreamResponse.statusCode)
-          + " " + String(upstreamResponse.statusMessage ?? "Switching Protocols")];
-        for (let index = 0; index < upstreamResponse.rawHeaders.length; index += 2) {
-          lines.push(upstreamResponse.rawHeaders[index] + ": " + upstreamResponse.rawHeaders[index + 1]);
-        }
-        clientSocket.write(lines.join("\r\n") + "\r\n\r\n");
-        if (upstreamHead.length) clientSocket.write(upstreamHead);
-        if (clientHead.length) upstreamSocket.write(clientHead);
-        clientSocket.pipe(upstreamSocket);
-        upstreamSocket.pipe(clientSocket);
-        const closeBoth = () => {
-          clientSocket.destroy();
+        if (!relayUpgradeResponse(clientSocket, upstreamResponse, upstreamHead)) {
+          // The client is gone; close the tunnel's upstream side and report the request finished.
           upstreamSocket.destroy();
           finish();
-        };
-        clientSocket.once("close", closeBoth);
-        upstreamSocket.once("close", closeBoth);
+          return;
+        }
+        pipeUpgradePair(clientSocket, upstreamSocket, clientHead, { onDone: finish, log });
       });
       upstreamRequest.once("response", (upstreamResponse) => {
-        clientSocket.write("HTTP/1.1 " + String(upstreamResponse.statusCode) + " " + String(upstreamResponse.statusMessage) + "\r\n");
+        // Not an upgrade after all (Next refused the handshake): relay the answer and drain it.
+        const head = ["HTTP/1.1 " + String(upstreamResponse.statusCode) + " " + String(upstreamResponse.statusMessage ?? "")];
         for (let index = 0; index < upstreamResponse.rawHeaders.length; index += 2) {
-          clientSocket.write(upstreamResponse.rawHeaders[index] + ": " + upstreamResponse.rawHeaders[index + 1] + "\r\n");
+          head.push(upstreamResponse.rawHeaders[index] + ": " + upstreamResponse.rawHeaders[index + 1]);
         }
-        clientSocket.write("\r\n");
+        try {
+          clientSocket.write(head.join("\r\n") + "\r\n\r\n");
+        } catch {
+          upstreamResponse.resume();
+          finish();
+          return;
+        }
         upstreamResponse.pipe(clientSocket);
         upstreamResponse.once("end", finish);
+        upstreamResponse.once("error", () => { upstreamResponse.destroy(); finish(); });
+        clientSocket.once("close", () => { upstreamResponse.destroy(); finish(); });
       });
-      upstreamRequest.once("error", () => {
+      upstreamRequest.once("error", (error) => {
         finish();
         clientSocket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+        log("websocket proxy failed: " + error.message);
       });
       upstreamRequest.end();
     }).catch((error: unknown) => {
@@ -383,13 +542,17 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
 
   await new Promise<void>((resolveResult, reject) => {
     server.once("error", reject);
-    server.listen(GATEWAY_PORT, "127.0.0.1", () => {
+    server.listen(listenPort, listenHost, () => {
       server.removeListener("error", reject);
       resolveResult();
     });
   });
-  log("listening on 127.0.0.1:" + String(GATEWAY_PORT) + "; Next.js starts on demand");
-  if (process.platform === "darwin" && !tailscaleServeDisabled()) {
+  const bound = server.address();
+  const port = typeof bound === "object" && bound ? bound.port : listenPort;
+  log("listening on " + listenHost + ":" + String(port) + "; Next.js starts on demand");
+  // Only the default port is the tailnet's target: an ephemeral or moved port must never rewrite
+  // the machine's `tailscale serve` config off the Pi the user actually opens.
+  if (process.platform === "darwin" && port === GATEWAY_PORT && !tailscaleServeDisabled()) {
     void ensureTailscaleServe(GATEWAY_PORT).then((result) => {
       log("Tailscale Serve: " + result.state + (result.detail ? " (" + result.detail + ")" : ""));
     }).catch((error: unknown) => {
@@ -398,6 +561,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
   }
 
   return {
+    port,
     close: async () => {
       if (closed) return;
       closed = true;
