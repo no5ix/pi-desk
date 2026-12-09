@@ -268,7 +268,8 @@ Code in the root of this repository is under the MIT License in [`LICENSE`](./LI
         - start: `npm run build` first;  then `npm run runtime:prod` or `npm run runtime:prod -- --bg`
             - only start prod next-server without pi-sdk-runtime: `npm run start -- --no-runtime`
             - when using dev runtime and dev next-server, but next-server is crash but not down(when modify some pi-desk files such as merging), you can open a new tab then stop next-server only: `npm run ns:stop` then `npm start` / `npm run start -- --no-runtime`
-        - stop: after `Ctrl + C`, just `npm run runtime:stop`
+        - stop: if fg, after `Ctrl + C`, just `npm run runtime:stop`
+            - stop next-server only: `npm run ns:stop`
     - dev: 
         - run `npm run ci:safe` first
         - `npm run runtime:dev` or `npm run runtime:dev -- --bg`,
