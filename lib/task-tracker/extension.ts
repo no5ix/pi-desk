@@ -1,6 +1,20 @@
 import { Type } from "typebox";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
-import { advanceTaskPlan, completeUnfinishedTasks, createStarterTaskPlan, createTaskPlan, taskPlanFromSessionEntries, TASK_TRACKER_SESSION_ENTRY_TYPE, TASK_TRACKER_WIDGET_KEY, type TaskPlanItem } from "./plan";
+import {
+  advanceTaskPlan,
+  completeUnfinishedTasks,
+  createStarterTaskPlan,
+  createTaskPlan,
+  inferTaskPlanFocus,
+  PLAN_NUDGE_BUDGET,
+  PLAN_NUDGE_TURNS,
+  taskPlanFromSessionEntries,
+  taskPlanNudgeText,
+  TASK_TRACKER_SESSION_ENTRY_TYPE,
+  TASK_TRACKER_WIDGET_KEY,
+  type TaskPlan,
+  type TaskPlanItem,
+} from "./plan";
 
 const TASK_TRACKER_GUIDANCE = `Every agent run begins with a durable starter plan created automatically from the submitted prompt. Simple requests get one step; checklists and sufficiently complex multi-part requests are seeded with several actionable steps before you start working, so the Task Progress panel does not depend on you remembering to create its initial structure. Inspect that plan immediately. If it does not cover all independently meaningful parts of the request, your first tool call must be update_plan to replace it with a complete plan before reading, running, changing, checking, or delegating anything. Do not collapse a multi-part request into a single generic step. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current throughout execution. When you finish and verify the active task, call advance_task immediately, before starting the next task; this completes the current step and activates the next pending step. Do not wait until the end of the run or batch several finished steps into one update. Call it once per completed step, including between delegated phases. If the work changes scope, use update_plan to revise the full list. Mark a task blocked with update_plan when progress depends on an unresolved issue or on the user. A task must not remain in_progress while you are actively working on a later task. The host automatically completes remaining pending and in_progress tasks only after a normal successful agent stop, while preserving blocked tasks; failed, aborted, or incomplete runs are not auto-completed. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
 
@@ -32,11 +46,12 @@ function clearPlan(ctx: unknown): void {
   (ctx as TaskTrackerUi | undefined)?.ui?.setWidget?.(TASK_TRACKER_WIDGET_KEY, undefined);
 }
 
-function restorePlan(ctx: unknown): void {
+function restorePlan(ctx: unknown): TaskPlan | null {
   const entries = (ctx as TaskTrackerUi | undefined)?.sessionManager?.getEntries?.() ?? [];
   const plan = taskPlanFromSessionEntries(entries);
   if (plan) publishPlan(ctx, plan);
   else clearPlan(ctx);
+  return plan;
 }
 
 export function createTaskTrackerExtension(): InlineExtension {
@@ -44,10 +59,34 @@ export function createTaskTrackerExtension(): InlineExtension {
     name: "pi-desk-task-tracker",
     hidden: true,
     factory: (pi) => {
+      // The plan this extension published last. The card's dot and the nudge both need it on every
+      // turn, and reading it back out of the session log per request is a full walk of the entry
+      // list per LLM call for a fact the extension just wrote.
+      let publishedPlan: TaskPlan | null = null;
+      // Turns since the plan last changed. The measured reality of this app's own sessions is that
+      // a run calls no plan tool at all, so this counter, not the agent, is what knows the plan is
+      // stale: a 12-minute run published one plan and left the card on row 1 the whole time.
+      let turnsSincePlanChange = 0;
+      // Asks spent on this run. The nudge is a prompt, and a prompt that repeats is noise.
+      let nudgesThisRun = 0;
+
+      const planForBeat = (ctx: unknown): TaskPlan | null => {
+        if (publishedPlan) return publishedPlan;
+        const entries = (ctx as TaskTrackerUi | undefined)?.sessionManager?.getEntries?.() ?? [];
+        return taskPlanFromSessionEntries(entries);
+      };
+
+      const planChanged = (plan: TaskPlan | null) => {
+        turnsSincePlanChange = 0;
+        publishedPlan = plan;
+      };
+
       // Unlike a transient extension widget, custom session entries survive
       // runtime/server restarts and are restored whenever this session opens.
       pi.on("session_start", (_event, ctx) => {
-        restorePlan(ctx);
+        publishedPlan = restorePlan(ctx);
+        turnsSincePlanChange = 0;
+        nudgesThisRun = 0;
       });
 
       // Guarantee a durable plan before the model sees the request. A model can ignore
@@ -57,9 +96,43 @@ export function createTaskTrackerExtension(): InlineExtension {
         const prompt = (event as { prompt?: unknown }).prompt;
         const starterPlan = createStarterTaskPlan(prompt);
         pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, starterPlan);
+        planChanged(starterPlan);
+        nudgesThisRun = 0;
         publishPlan(ctx, starterPlan);
         event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
         return undefined;
+      });
+
+      // A turn the agent did not move its plan on is a turn of evidence that the plan is behind
+      // the work. The card's dot follows that evidence (`inferTaskPlanFocus`): it moves the row,
+      // marks nothing completed, and is drawn as a hollow ring so an inference is never read as a
+      // check. The dot is the reader's only answer to "how far in is this?", and the agent is not
+      // going to supply it — measured, most runs call no plan tool at all.
+      pi.on("turn_end", (_event, ctx) => {
+        turnsSincePlanChange += 1;
+        const plan = planForBeat(ctx);
+        if (!plan) return undefined;
+        const inferred = inferTaskPlanFocus(plan, turnsSincePlanChange);
+        if (!inferred) return undefined;
+        pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, inferred);
+        publishedPlan = inferred;
+        publishPlan(ctx, inferred);
+        return undefined;
+      });
+
+      // The inference is the display's answer. This is the real one: ask the run to move its own
+      // plan, at multiples of `PLAN_NUDGE_TURNS` turns, `PLAN_NUDGE_BUDGET` times a run. The
+      // message is a context transform, not a transcript write — a run that answers with
+      // `advance_task` never sees it again, and a reader's transcript gains no note about the card.
+      pi.on("context", (event) => {
+        const plan = publishedPlan;
+        if (!plan) return undefined;
+        if (turnsSincePlanChange <= 0 || turnsSincePlanChange % PLAN_NUDGE_TURNS !== 0) return undefined;
+        if (nudgesThisRun >= PLAN_NUDGE_BUDGET) return undefined;
+        const text = taskPlanNudgeText(plan, turnsSincePlanChange);
+        if (!text) return undefined;
+        nudgesThisRun += 1;
+        return { messages: [...event.messages, { role: "user" as const, content: text, timestamp: Date.now() }] };
       });
 
       // The model should keep the plan current, but it must not be responsible
@@ -79,6 +152,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         if (!completedPlan) return;
 
         pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, completedPlan);
+        publishedPlan = completedPlan;
         publishPlan(ctx, completedPlan);
       });
 
@@ -99,6 +173,7 @@ export function createTaskTrackerExtension(): InlineExtension {
           try {
             const plan = createTaskPlan({ title: params.title, tasks: params.tasks as TaskPlanItem[] });
             pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, plan);
+            planChanged(plan);
             publishPlan(ctx, plan);
             const completed = plan.tasks.filter((task) => task.status === "completed").length;
             return {
@@ -140,6 +215,7 @@ export function createTaskTrackerExtension(): InlineExtension {
           }
 
           pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, nextPlan);
+          planChanged(nextPlan);
           publishPlan(ctx, nextPlan);
           const nextTask = nextPlan.tasks.find((task) => task.status === "in_progress");
           return {
@@ -161,6 +237,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         parameters: Type.Object({}),
         async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
           pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, { clearTaskPlan: true });
+          planChanged(null);
           clearPlan(ctx);
           return {
             content: [{ type: "text", text: "Task plan cleared." }],

@@ -685,6 +685,32 @@ starter with a complete multi-step plan using `update_plan` as its first tool ca
 run creates a fresh visible plan while earlier plans remain in the session log. Assistant/tool
 continuation within the same run does not create another plan.
 
+The plan's **content** is model-driven, and that is right; its **position** is not, because the
+measured reality of this app's own sessions is that a run calls no plan tool at all. A 12-minute
+run through steps 2, 3 and 4 published exactly one plan — the starter plan, row 1 in progress — and
+then the auto-complete at a successful stop jumped every row to a check at once. The card sat on
+step 1 for the whole run, which is the report "the task progress panel will not update". Three
+rules close that, all of them in `lib/task-tracker/plan.ts`:
+
+- `inferTaskPlanFocus` walks the card's dot forward one row per `INFERRED_FOCUS_TURNS` turns that a
+  run goes without touching its plan, clamped to the last row. It marks **no** task completed and
+  never touches the header's fraction — a run that spent 20 turns on row 1 has proven nothing about
+  rows 2 and 3 — so the row it dots is drawn as a **hollow ring**
+  (`.task-progress-mark.is-dot.is-inferred`) whose tip says "In progress (inferred from the run)".
+  The filled disc stays the row the agent moved itself with `advance_task`/`update_plan`, and the
+  fraction stays the agent's: an inference is never painted as a finished step. The dot is published
+  as a durable plan entry, so a page opened mid-run reads the same position, and the agent moving
+  its own plan resets the dot's clock (turns it already spent are not charged against the new row).
+- `taskPlanNudgeText` asks the run to move its own plan, at multiples of `PLAN_NUDGE_TURNS` turns
+  and at most `PLAN_NUDGE_BUDGET` times a run. It is a `context` transform, never a transcript
+  write: a run that answers with `advance_task` never sees it again, and a reader's transcript
+  gains no note about the card. The nudge is the truth; the dot is the inference that covers the
+  run that ignores it.
+- The card shows the fresher of the live widget and the persisted tool result by `updatedAt`
+  (`freshestTaskPlan`). Presence is not freshness: the widget published at `before_agent_start` is
+  the oldest view of the plan there is, so preferring it merely because it exists is the card frozen
+  on step 1 while the session is three steps in.
+
 The old rule mounted the card only while a plan, a delegated agent, a live activity phase or a
 stall existed. A model that skipped `update_plan` therefore left the card without content. The
 gate is now `ChatWindow`'s
@@ -778,8 +804,8 @@ the header's left-side fraction, the header's edit glyph, the editor's animated 
 cross-fade, the field glyphs and the remove plate, the row's mark-without-a-status-word and its
 breathing dot, the delegated agent's dot, the two
 exceptions, and the sheet;
-`lib/task-tracker/extension.test.mjs` pins automatic durable plan creation before model work, including tiny tasks and replacement on subsequent runs; `lib/task-tracker/plan.test.mjs` pins the one-task starter shape;
-`lib/task-tracker/fold.test.mjs` drives the fold beat by beat — the session switch that replays a plan stays folded, a run the card sees start opens it, the reader's fold stands.
+`lib/task-tracker/extension.test.mjs` pins automatic durable plan creation before model work, including tiny tasks and replacement on subsequent runs; `lib/task-tracker/plan.test.mjs` pins the one-task starter shape, the dot's walk (never a check, clamped to the last row, silent when nothing moves), the nudge's threshold, and `freshestTaskPlan`;
+`lib/task-tracker/fold.test.mjs` drives the fold beat by beat — the session switch that replays a plan stays folded, a run the card sees start opens it, the reader's fold stands; `lib/task-tracker/extension.test.mjs` also pins that the dot walks from turn beats (and appends nothing on a beat that changes nothing), that the agent's own plan tool resets its clock, and that the nudge fires at the threshold, writes no session entry, and stops at its budget.
 
 ## Conversation find
 

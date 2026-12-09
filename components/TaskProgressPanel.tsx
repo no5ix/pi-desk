@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   parseTaskPlanLines,
+  taskPlanActiveIndex,
   taskPlanProgress,
   type SubagentProgressItem,
   type TaskPlan,
@@ -95,19 +96,29 @@ function durationLabel(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+/** The row's accessible name and pointer tip. The active row says which kind of active it is: the
+ *  step the agent moved itself with `advance_task`/`update_plan`, or the row the host inferred from
+ *  a run that never touched its plan. The two must not read the same — a hollow ring is a fact about
+ *  the run's length, not a claim that the earlier steps were verified. */
+function rowState(task: TaskPlanItem, active: boolean, inferred: boolean): string {
+  if (active) return inferred ? "In progress (inferred from the run)" : "In progress";
+  if (task.status === "in_progress") return "Marked in progress";
+  return statusLabel(task.status);
+}
+
 /** One task's row. Its detail text is folded behind the small arrow after the title: a
  *  completed plan is nine rows of prose, and the reader comes for the titles first. Only the
  *  arrow opens it — clicking the title does nothing, so a row never expands under a reader
  *  who was reading the row. A finished task keeps its muted ink and loses its strike: the
  *  check says done, and struck text reads as a task that was deleted. */
-function TaskRow({ task }: { task: TaskPlanItem }) {
+function TaskRow({ task, active = false, inferred = false }: { task: TaskPlanItem; active?: boolean; inferred?: boolean }) {
   const [open, setOpen] = useState(false);
   const details = task.description?.trim() ?? "";
-  const state = statusLabel(task.status);
+  const state = rowState(task, active, inferred);
   return (
-    <li className={`task-progress-item task-progress-item--${task.status}`}>
-      {task.status === "in_progress"
-        ? <span className="task-progress-mark is-dot" role="img" aria-label={state} title={state} />
+    <li className={`task-progress-item task-progress-item--${task.status}${active ? " is-active" : ""}`}>
+      {active
+        ? <span className={`task-progress-mark is-dot${inferred ? " is-inferred" : ""}`} role="img" aria-label={state} title={state} />
         : <span className="task-progress-mark" role="img" aria-label={state} title={state}>{statusMark(task.status)}</span>}
       <span className="task-progress-item-copy">
         <span className="task-progress-item-line">
@@ -368,6 +379,17 @@ export function TaskProgressPanel({
   const canWritePlan = Boolean(onSavePlan) && canEditPlan;
 
   const displayedPlan = editing ? draft : plan;
+  // The dot is the run's position, and `focus` is the one field that says it: the agent's own row
+  // when it moved the plan, the host's inferred row when it did not (the hollow ring, and the tip
+  // that names the inference). The checks and the header's fraction are untouched by an inference:
+  // a run that spent 20 turns on row 1 has proven nothing about rows 2 and 3.
+  const focusIndex = displayedPlan?.focus?.index;
+  const activeIndex = displayedPlan
+    ? (typeof focusIndex === "number" && focusIndex >= 0 && focusIndex < displayedPlan.tasks.length
+      ? focusIndex
+      : taskPlanActiveIndex(displayedPlan))
+    : -1;
+  const focusInferred = displayedPlan?.focus?.inferred === true && displayedPlan.focus.index === activeIndex;
   const progress = displayedPlan ? taskPlanProgress(displayedPlan) : null;
   const blockedCount = displayedPlan?.tasks.filter((task) => task.status === "blocked").length ?? 0;
   const runningSubagents = subagents.filter((item) => ["starting", "queued", "running"].includes(item.status)).length;
@@ -523,7 +545,14 @@ export function TaskProgressPanel({
                   showed nothing the rows did not already say. */}
               {displayedPlan && (
                 <ol className="task-progress-list">
-                  {displayedPlan.tasks.map((task) => <TaskRow key={task.id} task={task} />)}
+                  {displayedPlan.tasks.map((task, index) => (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      active={index === activeIndex}
+                      inferred={focusInferred && index === activeIndex}
+                    />
+                  ))}
                 </ol>
               )}
               {subagents.length > 0 && (

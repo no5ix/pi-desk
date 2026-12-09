@@ -31,7 +31,7 @@ import { NewSessionWelcome } from "./NewSessionWelcome";
 import { ConversationNavigator, type ConversationTurnLocation } from "./ConversationNavigator";
 import { ExtensionWidgets } from "./ExtensionWidgets";
 import { TaskProgressPanel } from "./TaskProgressPanel";
-import { TASK_TRACKER_WIDGET_KEY, parseTaskPlanLines, subagentProgressFromMessages, taskPlanFromMessages } from "@/lib/task-tracker/plan";
+import { TASK_TRACKER_WIDGET_KEY, freshestTaskPlan, parseTaskPlanLines, subagentProgressFromMessages, taskPlanFromMessages } from "@/lib/task-tracker/plan";
 import { AnsiText } from "./AnsiText";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -2070,17 +2070,14 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }
 
   const taskTrackerWidget = extensionWidgets.find((widget) => widget.key === TASK_TRACKER_WIDGET_KEY);
-  // The live widget is the freshest view while a tool call is in flight. Once it
-  // disappears (session reload, runtime restart, or widget reset), recover from
-  // the persisted update_plan tool result instead of treating widget presence as
-  // proof that the transcript no longer matters.
   const liveTaskPlan = parseTaskPlanLines(taskTrackerWidget?.lines);
   const recoveredTaskPlan = taskPlanFromMessages(messages);
-  const taskTrackerLines = liveTaskPlan && taskTrackerWidget
-    ? taskTrackerWidget.lines
-    : recoveredTaskPlan
-      ? [JSON.stringify(recoveredTaskPlan)]
-      : undefined;
+  // The live widget and the persisted `update_plan`/`advance_task` tool result are two views of the
+  // same plan, and presence is not freshness: the widget published at `before_agent_start` is the
+  // oldest view there is, so preferring it because it exists is the card that sat on step 1 while
+  // the session ran steps 3, 4 and 5. The newer `updatedAt` is the truth of the pair.
+  const currentTaskPlan = freshestTaskPlan(liveTaskPlan, recoveredTaskPlan);
+  const taskTrackerLines = currentTaskPlan ? [JSON.stringify(currentTaskPlan)] : undefined;
   const subagentTasks = subagentProgressFromMessages(messages, activeToolResults);
   const hasTaskTrackerContent = Boolean(taskTrackerLines || subagentTasks.length || runStall);
   // Once a conversation has started, the card is a fixture of it: it opens on the first prompt

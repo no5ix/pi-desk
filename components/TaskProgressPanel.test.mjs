@@ -178,6 +178,46 @@ test("a plan renders its rows and the header fraction; the mark is the state, ne
   }
 });
 
+test("the dot the host moves is a ring, and it says so on the pointer", () => {
+  const html = render({
+    lines: [JSON.stringify({
+      version: 1,
+      title: "Fix three reports",
+      tasks: [
+        task("a", "in_progress", "Investigate root causes"),
+        task("b", "pending", "Fix the queued prompt row"),
+        task("c", "pending", "Run the focused tests"),
+      ],
+      updatedAt: 1_700_000_000_000,
+      focus: { index: 2, inferred: true },
+    })],
+    onSavePlan: () => {},
+  });
+  // The report: the card sat on row 1 for a whole run because the agent called no plan tool, so the
+  // card dots where the run has walked to. The ring, not the disc, is what says the app inferred it.
+  assert.match(html, /class="task-progress-mark is-dot is-inferred"/);
+  assert.match(html, /aria-label="In progress \(inferred from the run\)"/);
+  assert.equal(html.match(/task-progress-mark is-dot/g)?.length, 1, "the run's dot is on one row only");
+  // An inference never ticks a box: the fraction is still the agent's.
+  assert.match(html, /0\/3/);
+  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  assert.match(theme, /\.task-progress-mark\.is-dot\.is-inferred::after \{[^}]*background: transparent/);
+});
+
+test("the row the agent marked in progress is the dotted row, in its own filled disc", () => {
+  const html = render({
+    lines: planLines([
+      task("a", "completed", "Investigate root causes"),
+      task("b", "in_progress", "Fix the queued prompt row"),
+      task("c", "pending", "Run the focused tests"),
+    ]),
+    onSavePlan: () => {},
+  });
+  assert.match(html, /class="task-progress-mark is-dot"/);
+  assert.match(html, /aria-label="In progress"/);
+  assert.doesNotMatch(html, /is-inferred/);
+});
+
 test("delegated agents keep their section, and the dot is the row's state", () => {
   const html = render({
     lines: [],
