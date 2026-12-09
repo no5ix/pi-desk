@@ -139,6 +139,8 @@ const MEASURE = () => {
     meta: text(document.querySelector(".res-meta")),
     cardNotes: [...document.querySelectorAll(".res-card-note")].map(text),
     close: box(document.querySelector(".res-button--stop")),
+    rangeSelect: box(document.querySelector(".res-range-select")),
+    sampleButton: box(document.querySelector(".res-header-row--actions .res-button:not(.res-button--stop)")),
     overflowY: getComputedStyle(view).overflowY,
     status: box(document.querySelector(".res-header-status")),
     header: box(document.querySelector(".res-header")),
@@ -269,6 +271,13 @@ try {
     { stamp: desktop.stamp, header: desktop.header, stampText: desktop.stampText });
   check("the stamp says the reading's state in the page's own word",
     /live|reading|stale|paused/.test(desktop.stampText ?? ""), desktop.stampText);
+
+  // The range control is the Sample button's width, **doubled** — the ratio the reader asked for, read
+  // off the live boxes (the page measures the button and publishes the token the sheet doubles), so this
+  // is the ratio in pixels and not a number copied out of the stylesheet.
+  check("the range control is exactly twice the Sample button",
+    desktop.sampleButton.width > 0 && Math.abs(desktop.rangeSelect.width - desktop.sampleButton.width * 2) <= 2,
+    { range: desktop.rangeSelect.width, sample: desktop.sampleButton.width });
 
   // The page opens short — the header over a "reading the meters" line — and is long the moment the
   // first sample lands, so a bar that takes layout space would arrive by itself and take its width

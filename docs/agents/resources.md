@@ -211,11 +211,16 @@ The page has no controls that act on the process: no release, no restart, no ses
   minutes old while another tab of the same page is live, and a monitor that stopped answering keeps its
   last good snapshot on screen as figures that look alive. Two tokens on `.res-header` are its geometry:
   `--res-header-control-height` (the tallest control's box, which every row is matched to, so the
-  28px buttons sit on the 32px select's centreline) and `--res-header-button-width`, so the range
-  control is `calc(var(--res-header-button-width) * 2)` — **two buttons wide**, never the width of the
-  line. The shared `.app-select-trigger` is `width: 100%` because everywhere else it is a form field
-  filling its row; inside a flex header row that made the range control the whole leftover line and
-  pushed the two control rows apart.
+  28px buttons sit on the 32px select's centreline) and `--res-header-button-width`, which is the
+  **Sample button's measured width**: `ResourceDashboard` observes that button and publishes its border
+  box on the header, because a content-sized button's width (glyph + gap + label + padding) is not
+  computable in CSS, and the sheet's `7rem` is only the paint before the measure lands. The range control
+  is `calc(var(--res-header-button-width) * 2)` — **exactly twice the button**, and never the width of
+  the line (the shared `.app-select-trigger` is `width: 100%` because everywhere else it is a form field
+  filling its row; in a flex header row that made the select the whole leftover line and pushed the two
+  control rows apart). The measure is published for the **resting label only**: while the button reads
+  "Sampling…" it is narrower, and a control that changed width on every click is jitter, so that measure
+  is dropped and the label returning republishes the number it had.
 - The dashboard starts **no** timer of its own in the server: the web numbers come from
   `lib/server-memory.ts`'s existing sampler and the runtime's own ring. A dashboard never opened
   costs nothing.

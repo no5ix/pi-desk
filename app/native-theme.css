@@ -26360,13 +26360,17 @@ button.workspace-search-file-head:hover {
 }
 
 .res-header {
-  /* Two tokens the header's own geometry is built from:
-     `--res-header-button-width` is the width of one header button ("Sample now"), so the range
-     control is sized as a multiple of the controls it sits beside — two of them — and never as the
-     width of the line; `--res-header-control-height` is the tallest control's box, which every box of
-     the header is matched to. The header carries no title of its own (the top bar and the sidebar's row
-     name the page): its boxes are the reader's two rows on the left and the reading's stamp on the
-     right. */
+  /* Two tokens the header's own geometry is built from.
+     `--res-header-button-width` is the width of one header button — the "Sample now" button — and it is
+     **measured, not guessed**: `ResourceDashboard` observes that button and publishes its border box on
+     this element, because a content-sized button's width (glyph + gap + label + padding) is not
+     computable in CSS. `7rem` is the fallback for the paint before the measure lands. The range control
+     is twice the token, so the two boxes are in a stated ratio and the select is never the width of the
+     line — which is what the shared `.app-select-trigger` (`width: 100%`, a form field) makes it in a
+     flex row.
+     `--res-header-control-height` is the tallest control's box, which every box of the header is
+     matched to. The header carries no title of its own (the top bar and the sidebar's row name the
+     page): its boxes are the reader's two rows on the left and the reading's stamp on the right. */
   --res-header-button-width: 7rem;
   --res-header-control-height: 32px;
   display: flex;
@@ -26434,11 +26438,11 @@ html.dark .res-button {
 }
 
 .res-range-select {
-  /* Two header buttons wide, not the whole header. The shared trigger is `width: 100%` because
-     everywhere else it is a form field filling its row; in the header's flex row that made the
-     range control the whole leftover line, so the chip, the select and the two buttons each landed
-     on a line of their own, the header grew to three lines, and the page's title fell to its
-     vertical middle. */
+  /* Exactly twice the Sample button's measured width — the token the header publishes, with `7rem` as
+     the first paint's fallback. The shared trigger is `width: 100%` because everywhere else it is a
+     form field filling its row; in the header's flex row that made the range control the whole leftover
+     line, so the chip, the select and the two buttons each landed on a line of their own, the header
+     grew to three lines, and the page's title fell to its vertical middle. */
   width: calc(var(--res-header-button-width) * 2);
   max-width: 100%;
   min-width: 0;

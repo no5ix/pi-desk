@@ -282,6 +282,15 @@ test("opening the page never steps its header rows sideways", () => {
   assert.match(theme, /\.res-header-status \{ margin-left: 0; width: 100%; align-items: flex-start; \}/);
   assert.match(theme, /\.res-header-row \{[\s\S]*?min-height: var\(--res-header-control-height\);/);
   assert.match(theme, /\.res-range-select \{[\s\S]*?width: calc\(var\(--res-header-button-width\) \* 2\);/);
+  // …and that width is **measured, not guessed**: the page observes the Sample button and publishes its
+  // border box as the token the sheet doubles, so the select is exactly twice the button. The sheet's
+  // `7rem` is only the paint before the measure lands, and the measure is ignored while the button reads
+  // "Sampling…" (it is narrower then), so the ratio is the resting one and no control resizes on a click.
+  assert.match(dashboard, /ref=\{sampleButtonRef\}/);
+  assert.match(dashboard, /style=\{buttonWidth === null \? undefined : \{ "--res-header-button-width": `\$\{buttonWidth\}px` \} as CSSProperties\}/);
+  assert.match(dashboard, /const observer = new ResizeObserver\(publish\);/);
+  assert.match(dashboard, /if \(refreshingRef\.current\) return;/);
+  assert.match(theme, /--res-header-button-width: 7rem;/);
   // The stamp: in the corner, at the controls' height, never squeezed, and still on the corner when the
   // phone stacks the header's boxes. Scoped to the header, because the cards' chips stay content-sized.
   assert.match(dashboard, /<span className=\{`res-chip res-chip--\$\{freshness\.level\}`\} title=\{error \? String\(error\) : undefined\}>/);

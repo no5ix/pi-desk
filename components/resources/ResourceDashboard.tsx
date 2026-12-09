@@ -41,7 +41,7 @@
  * content grows the moment the first sample lands) never steps the controls sideways.
  */
 
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useElapsedSince } from "@/hooks/useElapsedSince";
 import { AppSelect } from "@/components/AppSelect";
@@ -128,6 +128,40 @@ export function ResourceDashboard() {
     if (match) setRange(match.id);
   }, [setRange]);
 
+  /**
+   * The range control is the Sample button's width, **doubled**. A ratio of a content-sized button is
+   * not computable in CSS — the button's width is its glyph, its gap, its label and its padding — so
+   * the button is measured in the browser and published as the token the sheet multiplies
+   * (`--res-header-button-width`; the sheet keeps a fallback for the first paint, before the measure).
+   *
+   * Only the resting label is published. While the button reads "Sampling…" it is narrower, and a
+   * control that changed width on every click is the jitter this page must not add, so the measure is
+   * ignored while a sample is in flight; the label returning to "Sample now" republishes the value it
+   * had, which is the same number and changes no render.
+   */
+  const sampleButtonRef = useRef<HTMLButtonElement | null>(null);
+  const refreshingRef = useRef(refreshing);
+  const [buttonWidth, setButtonWidth] = useState<number | null>(null);
+
+  useEffect(() => {
+    refreshingRef.current = refreshing;
+  }, [refreshing]);
+
+  useEffect(() => {
+    const node = sampleButtonRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const publish = () => {
+      if (refreshingRef.current) return;
+      const width = Math.round(node.getBoundingClientRect().width);
+      if (width <= 0) return;
+      setButtonWidth((previous) => (previous === width ? previous : width));
+    };
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
   const times = useMemo(() => history.map((point) => point.at), [history]);
 
   /**
@@ -200,7 +234,12 @@ export function ResourceDashboard() {
           time: a backgrounded tab stops polling, so this tab's figures can be twenty minutes old while
           another tab of the same page is live, and a monitor that stopped answering keeps its last good
           snapshot on screen as figures that look alive. The stamp is that difference. */}
-      <header className="res-header">
+      <header
+        className="res-header"
+        // The measured Sample button, published as the token the sheet doubles. Only a measured number
+        // goes here; the static part of the rule is `.res-range-select` in `app/native-theme.css`.
+        style={buttonWidth === null ? undefined : { "--res-header-button-width": `${buttonWidth}px` } as CSSProperties}
+      >
         <div className="res-header-status">
           <div className="res-header-row res-header-row--state">
             <AppSelect
@@ -216,6 +255,7 @@ export function ResourceDashboard() {
                 so "Sample now" is visibly a hand on the meters between the page's own beats. */}
             <button
               type="button"
+              ref={sampleButtonRef}
               className="res-button"
               onClick={refresh}
               disabled={refreshing}
