@@ -154,6 +154,18 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   one opened mid-run), a task it says has finished stops. The one exception is a task added **after** the
   request began: a list read before the run started cannot speak about that run, and retiring its badge for
   a debounce plus a round trip is a flicker over the honest answer. Pinned by `lib/scheduled-tasks/running-state.test.mjs`.
+- **While a run is in flight, the store re-reads the list on its own** (`nextRunningPollDelayMs` /
+  `runningPollNeeded` in the same file, armed by `syncRunningPoll()` in `hooks/useScheduledTasks.ts` on
+  every state change). The list is the authority, and the frames are what normally ask it — so a run
+  that ends with its `run_finished` frame lost leaves **nothing** to ask, and both halves of the badge
+  stay as stale as the answer they came from: the live set keeps the id *and* the list's own `lastRun`
+  still says `running`, so the reconcile has nothing correct. Measured: a Send Later whose conversation
+  had finished sat on the Scheduled page as `Running` for 20-30 seconds — the time until an unrelated
+  frame (the next tick's news, a stream reconnect) happened to trigger a re-read, while its detail view's
+  freshly-read run row already said `Finished`. The poll is 1.5 s, doubling to a 15 s cap, and bounded at
+  `MAX_RUNNING_POLLS` so a run of hours costs a read every 15 s and a `running` record no process owns
+  (until `recoverOrphanedRuns` repairs it) is polled for minutes, not forever. The timer is cleared on the
+  store's last unsubscribe, and the count resets when no run is believed in flight.
 - `components/scheduled/`: `ScheduledSidebarRow`, `ScheduledView` (list, detail, delete dialog),
   `ScheduledTaskEditor`, `ScheduledRunHistory`, `scheduled-helpers.ts`.
   `lib/scheduled-tasks/schedule-presets.ts` converts between the editor's presets and cron.

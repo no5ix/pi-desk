@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { scheduledApi } from "@/lib/scheduled-tasks/client";
 import type { SchedulerOwnerInfo, SchedulerOwnerKind } from "@/lib/scheduled-tasks/client";
 import { subscribeAppEvent } from "@/lib/app-events/bus";
-import { reconcileRunningTaskIds, runningTaskIdsFromList } from "@/lib/scheduled-tasks/running-state";
+import { nextRunningPollDelayMs, reconcileRunningTaskIds, runningPollNeeded, runningTaskIdsFromList } from "@/lib/scheduled-tasks/running-state";
 import type { ScheduledTaskEvent, ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { errorMessage } from "@/lib/errors";
 
@@ -62,6 +62,16 @@ let state = INITIAL;
 const listeners = new Set<() => void>();
 let stopStream: (() => void) | null = null;
 let refetchTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * The store's own re-read while a run is in flight, and how many re-reads it has taken since one
+ * was first believed. The frames are what normally ask for a re-read, and a run that ends with its
+ * `run_finished` frame lost leaves nothing to ask — so both halves of the badge (the live set and
+ * the list's own `lastRun`) stay as stale as the answer they came from, and the finished task sits
+ * badged `Running` until some unrelated frame happens to land. `nextRunningPollDelayMs` is the whole
+ * decision: fast while a run is close to its end, bounded so a long run is not hammered.
+ */
+let runningPollTimer: ReturnType<typeof setTimeout> | null = null;
+let runningPolls = 0;
 let loadId = 0;
 /** Raw events, for consumers that act on them (notifications) rather than on the list. */
 const eventHandlers = new Set<(event: ScheduledTaskEvent) => void>();
@@ -125,6 +135,27 @@ function isTargetedTask(taskId: string | undefined): boolean {
 function setState(next: Partial<ScheduledTasksState>): void {
   state = { ...state, ...next };
   for (const listener of listeners) listener();
+  syncRunningPoll();
+}
+
+/** Arm or drop the in-flight re-read. Called on every state change, so the answer is always current. */
+function syncRunningPoll(): void {
+  const delay = nextRunningPollDelayMs({ tasks: state.tasks, running: state.runningTaskIds, polls: runningPolls });
+  if (delay === null) {
+    if (runningPollTimer) {
+      clearTimeout(runningPollTimer);
+      runningPollTimer = null;
+    }
+    // The count belongs to one run, not to the tab: it starts again with the next run.
+    if (!runningPollNeeded(state.tasks, state.runningTaskIds)) runningPolls = 0;
+    return;
+  }
+  if (runningPollTimer) return;
+  runningPollTimer = setTimeout(() => {
+    runningPollTimer = null;
+    runningPolls += 1;
+    void refreshScheduledTasks();
+  }, delay);
 }
 
 export async function refreshScheduledTasks(): Promise<void> {
@@ -239,6 +270,9 @@ function disconnect(): void {
   stopStream = null;
   if (refetchTimer) clearTimeout(refetchTimer);
   refetchTimer = null;
+  if (runningPollTimer) clearTimeout(runningPollTimer);
+  runningPollTimer = null;
+  runningPolls = 0;
 }
 
 function subscribe(listener: () => void): () => void {
