@@ -26360,8 +26360,19 @@ button.workspace-search-file-head:hover {
 }
 
 .res-header {
+  /* Two tokens the header's own geometry is built from:
+     `--res-header-button-width` is the width of one header button ("Sample now"), so the range
+     control is sized as a multiple of the controls it sits beside — two of them — and never as the
+     width of the line; `--res-header-control-height` is the tallest control's box, which is what
+     the title's box is matched to.
+     `align-items: flex-start` is the page's upper-left corner: with `center`, a header whose control
+     block needs more than one line put the title in the vertical middle of the header, under the
+     freshness chip. The title's own box is the controls' height, so on the single line its words
+     still sit on the buttons' centreline. */
+  --res-header-button-width: 7rem;
+  --res-header-control-height: 32px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   flex-wrap: wrap;
   padding-bottom: 10px;
@@ -26373,6 +26384,8 @@ button.workspace-search-file-head:hover {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 0 0 auto;
+  min-height: var(--res-header-control-height);
 }
 
 .res-header-title h2 {
@@ -26395,6 +26408,9 @@ button.workspace-search-file-head:hover {
   flex: 1 1 auto;
   min-width: 0;
   justify-content: flex-end;
+  /* The block is as tall as the tallest control, so its own 28px buttons centre on the 32px range
+     control's row while the block's top edge stays on the header's. */
+  min-height: var(--res-header-control-height);
 }
 
 /* The header's controls are plates, not boxes: they are told apart by their fill and
@@ -26420,7 +26436,15 @@ html.dark .res-button {
 }
 
 .res-range-select {
-  min-width: 96px;
+  /* Two header buttons wide, not the whole header. The shared trigger is `width: 100%` because
+     everywhere else it is a form field filling its row; in the header's flex row that made the
+     range control the whole leftover line, so the chip, the select and the two buttons each landed
+     on a line of their own, the header grew to three lines, and the page's title fell to its
+     vertical middle. */
+  width: calc(var(--res-header-button-width) * 2);
+  max-width: 100%;
+  min-width: 0;
+  flex: 0 0 auto;
   font-size: var(--fs-caption);
   border-color: transparent;
   /* With no hairline, the fill is the only thing that says "this is a control": the
@@ -26450,6 +26474,16 @@ html.dark .res-button {
 }
 .res-button:hover { background: var(--res-control-bg-press); color: var(--text); }
 .res-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* "Sample now" answers the click: the button wears the running state while the beat is in flight,
+   so a hand on the meter is visible news and not a click into the page's own 15 s cadence. The bar
+   is taken out of the layout by the label's own width, so nothing beside it moves. */
+.res-button:disabled { opacity: 0.6; cursor: default; }
+.res-glyph--spin { animation: res-sample-spin 0.9s linear infinite; transform-origin: 50% 50%; }
+@keyframes res-sample-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .res-glyph--spin { animation: none; }
+}
 
 /* The polling switch, in the header beside "Sample now". Stopped, it is the way back in, so it
    wears the pressed plate: the control says which state the page is in, not only what the click

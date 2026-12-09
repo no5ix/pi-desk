@@ -85,6 +85,8 @@ export interface ResourceMonitorState {
   historyPid: number | null;
   /** The window the chart's points came from, as the last history read reported it. */
   historyMeta: ResourceHistoryMeta | null;
+  /** True while the reader's own "Sample now" beat is in flight, so the click answers visibly. */
+  refreshing: boolean;
   refresh: () => void;
   setRange: (range: ResourceRangeId) => void;
   range: ResourceRangeId;
@@ -117,6 +119,9 @@ export function useResourceMonitor(initialRange: ResourceRangeId = RESOURCE_DEFA
   const [historyMeta, setHistoryMeta] = useState<ResourceHistoryMeta | null>(null);
   const [currentRange, setRangeState] = useState<ResourceRangeId>(initialRange);
   const [paused, setPausedState] = useState(false);
+  // The click's own answer. Only a forced beat ("Sample now") sets it: the page's 15 s cadence is
+  // not news the reader asked for, and a spinner that fires by itself would say nothing.
+  const [refreshing, setRefreshing] = useState(false);
 
   // A beat in flight, and the abort for the page's teardown.
   const inFlightRef = useRef<AbortController | null>(null);
@@ -193,6 +198,8 @@ export function useResourceMonitor(initialRange: ResourceRangeId = RESOURCE_DEFA
    */
   const beat = useCallback(async (options: { force?: boolean } = {}) => {
     if (inFlightRef.current) return;
+    const forced = options.force === true;
+    if (forced) setRefreshing(true);
     const controller = new AbortController();
     inFlightRef.current = controller;
     try {
@@ -221,6 +228,7 @@ export function useResourceMonitor(initialRange: ResourceRangeId = RESOURCE_DEFA
       markFailure(describeError(caught, null));
     } finally {
       if (inFlightRef.current === controller) inFlightRef.current = null;
+      if (forced && mountedRef.current) setRefreshing(false);
     }
   }, [loadHistory, markFailure]);
 
@@ -293,6 +301,7 @@ export function useResourceMonitor(initialRange: ResourceRangeId = RESOURCE_DEFA
     serverStartedAt,
     historyPid,
     historyMeta,
+    refreshing,
     // "Sample now" is the reader's own hand on the page: a stopped page samples when it is asked to,
     // and stays stopped.
     refresh: () => void beat({ force: true }),

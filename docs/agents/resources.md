@@ -117,10 +117,16 @@ returns — a threshold in a component is a threshold the monitoring layer does 
 bands are the app's existing triggers, by name: `PI_WEB_MEMORY_BUDGET_MB` against managed memory
 (over it is **critical**, because the valve is already releasing; 80 % of it is elevated),
 `SSE_HIGH_WATER_MARK_BYTES` and `resolveSseBacklogLimitBytes()` (past the backlog limit the app is
-**closing** streams), the runtime's `PI_RUNTIME_HEAP_PRESSURE` water mark and `pressureActive`, and
-the runtime's replay/idempotency bounds at 90 %. Only two bands are this app's own declaration: the
-machine's 80 %/92 % (no OS pressure object is readable from Node) and `WEB_APPROACH_RATIO`.
-The banner prints the reason and the metric, so the page says **which** resource tripped.
+**closing** streams), the runtime's `PI_RUNTIME_HEAP_PRESSURE_MB` water mark — a **byte** figure that
+is **off** by default — and `pressureActive`, and the runtime's replay/idempotency bounds at 90 %.
+Only three bands are this app's own declaration: the machine's 80 %/92 % (no OS pressure object is
+readable from Node), `WEB_APPROACH_RATIO`, and `RUNTIME_HEAP_PRESSURE_RATIO` (0.72 of a process's
+committed heap, used when no byte budget names a trigger). **A reason raised at a declared band says
+so in its own detail, beside the policy's real state.** The banner once read "the runtime's
+heap-pressure policy acts at 72 % of V8's limit" while the policy was off and the ratio was
+`heapUsed / heapTotal`, not V8's limit: the reader was told the app acts at that mark and waited for
+an action that is never coming. The banner prints the reason and the metric, so the page says
+**which** resource tripped.
 
 The page has no controls that act on the process: no release, no restart, no session eviction.
 
@@ -167,7 +173,12 @@ The page has no controls that act on the process: no release, no restart, no ses
   last snapshot stays on screen with the chip reading *paused* — stopping the meters never closes the
   page, which is what the reader who reaches for the button wants. Starting it again samples at once.
   "Sample now" is explicit and samples even while stopped. `pausedRef` (not a captured render value)
-  is what the tick reads.
+  is what the tick reads. The click **answers**: a forced beat sets `refreshing`, and the button is
+  disabled with a spinning glyph and the word *Sampling…* until it settles (the beat the page asked
+  for is the only thing that sets it, so a 15 s tick never spins by itself). A sample that lands
+  inside the chart's current bucket changes no plotted point and no sample count, so without that
+  state the reader's hand on the meters looks like a click into nothing — the report was "I click
+  Sample and nothing happens".
 - **The header's rows never step sideways.** The page opens short (the header over a *reading the
   meters* line) and is long the moment the first sample lands, so a bar that takes layout space used
   to arrive by itself, steal 8px from every row, and slide the header's controls left under the
@@ -184,6 +195,15 @@ The page has no controls that act on the process: no release, no restart, no ses
   title leaves (`flex: 1 1 auto; min-width: 0; justify-content: flex-end`, `width: 100%` with
   `flex-start` under 900px), never a box its own content sizes: a content-sized block anchored on the
   right moves every row in it the moment the chip grows from "reading" to "live · 06:50:59 PM".
+  The header's own geometry is two tokens on `.res-header`: `--res-header-control-height` (the
+  tallest control's box, which the title's box and the status block's box are matched to, so the
+  title's words sit on the buttons' centreline) and `--res-header-button-width`, so the range control
+  is `calc(var(--res-header-button-width) * 2)` — **two buttons wide**, not the whole header. The
+  shared `.app-select-trigger` is `width: 100%` because everywhere else it is a form field filling its
+  row; inside this flex row that made the range control the whole leftover line, so the chip, the
+  select and the two buttons each landed on a line of their own. With `align-items: center` the header
+  then grew to three lines and put the page's title in its **vertical middle**, under the chip; the
+  header is `align-items: flex-start` so the title keeps the page's upper-left corner at every width.
 - The dashboard starts **no** timer of its own in the server: the web numbers come from
   `lib/server-memory.ts`'s existing sampler and the runtime's own ring. A dashboard never opened
   costs nothing.

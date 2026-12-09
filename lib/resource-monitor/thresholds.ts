@@ -12,10 +12,10 @@
  *  - the web valve's own budget — `PI_WEB_MEMORY_BUDGET_MB` against managed memory
  *    (`lib/server-memory.ts`); over it, the app is *already releasing*. That is the critical band,
  *    because it is not a prediction, it is a running valve.
- *  - the runtime's heap-pressure policy — `PI_RUNTIME_HEAP_PRESSURE >= 0.72` of V8's limit, and
- *    `pressureActive` while it is releasing (`runtime/host.ts`, `lib/runtime-memory-settings.mjs`).
- *    Its high-water byte figure is in the memory report, so the dashboard reads the number the
- *    runtime is using rather than inventing a ratio.
+ *  - the runtime's heap-pressure policy — `PI_RUNTIME_HEAP_PRESSURE_MB` is a **byte** mark and is
+ *    **off** by default, and `pressureActive` says when it is releasing (`runtime/host.ts`,
+ *    `lib/runtime-memory-settings.mjs`). Its high-water byte figure is in the memory report, so the
+ *    dashboard reads the number the runtime acts on rather than inventing a ratio.
  *  - SSE backpressure — `SSE_HIGH_WATER_MARK_BYTES` (the queue a droppable frame is dropped past)
  *    and `resolveSseBacklogLimitBytes()` (the backlog at which the app **closes** the stream), both
  *    from `lib/sse-backpressure.ts`.
@@ -37,7 +37,12 @@ import type { PressureLevel, PressureReason, PressureState } from "./protocol.ts
 
 /** A fraction of the app's own managed-memory budget at which the page starts calling it elevated. */
 export const WEB_APPROACH_RATIO = 0.8;
-/** The runtime policy's own water mark, for a runtime whose byte figure the report did not carry. */
+/**
+ * The heap-utilization band this dashboard declares, for a process whose only ceiling is the heap it
+ * was given: `heapUsed / heapTotal` for the runtime, `heapUsed / heap_size_limit` for the web process
+ * (its budget is off). It is **not** a trigger the app acts on — the runtime's release policy is the
+ * byte mark `PI_RUNTIME_HEAP_PRESSURE_MB`, off by default — so every reason raised at it says so.
+ */
 export const RUNTIME_HEAP_PRESSURE_RATIO = 0.72;
 /** A store at this fraction of its declared bound. */
 export const CACHE_APPROACH_RATIO = 0.9;
@@ -129,7 +134,7 @@ export function classifyPressure(input: PressureInput): PressureState {
       label: `Web heap at ${Math.round((web.heapUsed / web.heapLimit) * 100)} % of V8's limit (${bytes(web.heapUsed)} of ${bytes(web.heapLimit)})`,
       level: web.heapUsed >= 0.9 * web.heapLimit ? "critical" : "elevated",
       metric: "web.heapUsed",
-      detail: "PI_WEB_MEMORY_BUDGET_MB is off, so this band is V8's ceiling and the runtime policy's 0.72 water mark.",
+      detail: "PI_WEB_MEMORY_BUDGET_MB is off, so this band is the heap the process was given; the 72 % mark is this dashboard's own early warning (thresholds.ts).",
     });
   }
 
@@ -186,11 +191,20 @@ export function classifyPressure(input: PressureInput): PressureState {
         detail: "PI_RUNTIME_HEAP_PRESSURE in force; the runtime releases idle sessions at this point.",
       });
     } else if (runtime.heapUtilization !== null && runtime.heapUtilization >= RUNTIME_HEAP_PRESSURE_RATIO * 100) {
+      // `heapUtilization` is `heapUsed / heapTotal` — the share of the heap the runtime has actually
+      // reserved — and the release policy triggers on a byte mark (`PI_RUNTIME_HEAP_PRESSURE_MB`),
+      // off by default. So the reason names whose band this is: the dashboard's early warning, with
+      // the policy's real state beside it. A sentence claiming the app releases at this percentage is
+      // the failure this module exists to prevent, and the reader is left waiting for an action that
+      // is never coming ("the runtime's heap-pressure policy acts at 72 % of V8's limit").
+      const policy = runtime.pressureEnabled && runtime.pressureHighWaterBytes > 0
+        ? `The runtime's release policy is armed at ${bytes(runtime.pressureHighWaterBytes)} of heap, not at this reading.`
+        : "The runtime's release policy is off (PI_RUNTIME_HEAP_PRESSURE_MB), so nothing is released at this reading.";
       reasons.push({
         label: `Pi runtime heap at ${runtime.heapUtilization} % of its reservation`,
         level: "elevated",
         metric: "runtime.heapUtilization",
-        detail: `The runtime's heap-pressure policy acts at ${Math.round(RUNTIME_HEAP_PRESSURE_RATIO * 100)} % of V8's limit.`,
+        detail: `${policy} The ${Math.round(RUNTIME_HEAP_PRESSURE_RATIO * 100)} % band is this dashboard's own early warning (lib/resource-monitor/thresholds.ts).`,
       });
     }
     for (const [name, value, max, metric] of [

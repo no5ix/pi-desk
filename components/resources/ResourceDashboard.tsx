@@ -114,6 +114,7 @@ export function ResourceDashboard() {
     historyPid,
     historyMeta,
     serverPid,
+    refreshing,
     refresh,
     range,
     setRange,
@@ -205,9 +206,17 @@ export function ResourceDashboard() {
             onValueChange={changeRange}
             options={RESOURCE_RANGES.map((entry) => ({ value: entry.id, label: t(`resources.range.${entry.id}`) }))}
           />
-          <button type="button" className="res-button" onClick={refresh} title={t("resources.refresh.tip")}>
-            <ResourceGlyph name="refresh" />
-            <span>{t("resources.refresh")}</span>
+          {/* The click answers: the button wears the running state while the sample is being taken,
+              so "Sample now" is visibly a hand on the meters between the page's own beats. */}
+          <button
+            type="button"
+            className="res-button"
+            onClick={refresh}
+            disabled={refreshing}
+            title={t("resources.refresh.tip")}
+          >
+            <ResourceGlyph name="refresh" className={refreshing ? "res-glyph--spin" : undefined} />
+            <span>{t(refreshing ? "resources.refreshing" : "resources.refresh")}</span>
           </button>
           {/* The reader's switch over the polling, in Close's place: stopping the meters keeps the
               page and every figure on it, and the same switch starts the polling again. */}
