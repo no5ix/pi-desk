@@ -336,7 +336,6 @@ try {
       onScreen: document.querySelector(".res-view") !== null,
       pressed: document.querySelector(".res-button--stop").getAttribute("aria-pressed"),
       label: document.querySelector(".res-button--stop").textContent,
-      chip: document.querySelector(".res-chip")?.textContent ?? null,
       figures: document.querySelectorAll(".res-metric-value").length,
     };
     document.querySelector(".res-button--stop").click();
@@ -350,8 +349,10 @@ try {
   check("the page polled while it was open", polling.before >= 2, polling);
   check("Stop stops the polling", polling.stopped.after === polling.atStop, polling);
   check("Stop keeps the page and every figure on it", polling.stopped.onScreen && polling.stopped.figures > 0, polling.stopped);
+  // The page prints no freshness chip (the reader asked it out: an open, polling page needs no clock
+  // proving it works), so the switch is the control that says the meters are stopped.
   check("the switch says what state the page is in",
-    polling.stopped.pressed === "true" && /Resume/.test(polling.stopped.label ?? "") && /paused/.test(polling.stopped.chip ?? ""),
+    polling.stopped.pressed === "true" && /Resume/.test(polling.stopped.label ?? ""),
     polling.stopped);
   check("Resume starts the polling again", polling.resumed.beats > polling.atStop && /Stop/.test(polling.resumed.label ?? ""), polling.resumed);
   check("unmounting the page releases its polling", polling.afterUnmount === polling.atUnmount, polling);

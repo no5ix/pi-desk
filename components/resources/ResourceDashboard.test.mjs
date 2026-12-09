@@ -235,8 +235,12 @@ test("the header's Stop switch stops the polling and keeps the page open", () =>
   assert.match(dashboard, /aria-pressed=\{paused\}/);
   assert.match(dashboard, /t\(paused \? "resources\.resume" : "resources\.stop"\)/);
   assert.match(dashboard, /ResourceGlyph name=\{paused \? "play" : "pause"\}/);
-  // The reading stays on screen and says it was stopped, in the chip that carries its age.
-  assert.match(dashboard, /if \(paused\) return \{ label: t\("resources\.freshness\.paused"\), level: "normal" \};/);
+  // The reading stays on screen and the switch is what says the page is stopped (`aria-pressed`, the
+  // pressed plate, the word "Resume"): the page prints no freshness chip, so nothing else carries it.
+  assert.match(theme, /\.res-button--stop\[aria-pressed="true"\] \{/);
+  // When the monitor goes silent the scope line under the header says so in the page's own words, and
+  // the beat's reason rides on it as the tooltip the chip used to carry.
+  assert.match(dashboard, /<span className="res-meta-warn" title=\{error \? String\(error\) : undefined\}>\{t\("resources\.scope\.stale"\)\}<\/span>/);
   // The timer's tick and the visible-tab sample answer the switch; the teardown is the page's own and
   // is untouched by it.
   assert.match(hook, /if \(pausedRef\.current\) return;/);
@@ -245,7 +249,7 @@ test("the header's Stop switch stops the polling and keeps the page open", () =>
   // Stopped, the page still samples when the reader puts a hand on it.
   assert.match(hook, /refresh: \(\) => void beat\(\{ force: true \}\)/);
   // Every locale carries the words of both states.
-  for (const key of ["resources.stop", "resources.stop.tip", "resources.resume", "resources.resume.tip", "resources.freshness.paused"]) {
+  for (const key of ["resources.stop", "resources.stop.tip", "resources.resume", "resources.resume.tip"]) {
     assert.equal(i18n.split(`"${key}":`).length - 1, 3, `${key} is in en, zh-CN and zh-TW`);
   }
 });
@@ -263,22 +267,24 @@ test("opening the page never steps its header rows sideways", () => {
   assert.doesNotMatch(theme, /--res-gutter/, "the padding-reserved gutter is the mechanism that does not fire in WebKit");
   // The narrow page pads the same box, in the same shorthand, and inherits the same bar.
   assert.match(theme, /\.res-view \{ padding: 16px 12px 48px 12px; \}/);
-  // The page paints no title of its own (the top bar and the sidebar's row name it), so the header is
-  // the reader's two rows — the freshness chip and the range over it, the two controls under it —
-  // anchored on the page's **left** edge. Left-anchored is the geometry that keeps the rows still: a
-  // right-anchored group's left edge is `right − content width`, so the chip growing from "reading" to
-  // "live · 06:50:59 PM" moved every control beside it. The chip's state word is bounded by a reserved
-  // width so a state change moves nothing, and the range control is two header buttons wide, never the
-  // width of the line (the shared `.app-select-trigger` is `width: 100%` as a form field).
+  // The page paints no title and no freshness stamp of its own (the top bar and the sidebar's row name
+  // it, and an open, polling page needs no clock proving that it works), so the header is the reader's
+  // two rows — the window's range, and the two controls under it — anchored on the page's **left**
+  // edge. Left-anchored is the geometry that keeps the rows still: a right-anchored group's left edge
+  // is `right − content width`, so every label that changes length ("Sample now" ↔ "Sampling…",
+  // "Stop" ↔ "Resume", the range's own word) slid the controls beside it. The range control is two
+  // header buttons wide, never the width of the line (the shared `.app-select-trigger` is `width: 100%`
+  // as a form field).
   assert.match(theme, /\.res-header-status \{[\s\S]*?flex: 1 1 auto;\s*min-width: 0;\s*\}/);
   assert.match(theme, /\.res-header-status \{ margin-left: 0; width: 100%; align-items: flex-start; \}/);
   assert.match(theme, /\.res-header-row \{[\s\S]*?min-height: var\(--res-header-control-height\);/);
-  assert.match(theme, /\.res-header-row--state \.res-chip \{ min-width: 8\.5rem;/);
   assert.match(theme, /\.res-range-select \{[\s\S]*?width: calc\(var\(--res-header-button-width\) \* 2\);/);
-  // The redundant title is gone in both directions: the page paints no title block, and the sheet
-  // keeps no rule for one.
+  // What is gone stays gone, in both directions: no title block in the page and no rule for one in the
+  // sheet, and no freshness chip — the page paints no `res-chip` and reads no `resources.freshness.*`.
   assert.doesNotMatch(dashboard, /res-header-title|<h2>/);
   assert.doesNotMatch(theme, /\.res-header-title/);
+  assert.doesNotMatch(dashboard, /res-chip|resources\.freshness\./);
+  assert.doesNotMatch(theme, /\.res-header-row--state \.res-chip/);
 });
 
 test("the page's styles are the app's tokens, and no literal appearance is written inline", () => {

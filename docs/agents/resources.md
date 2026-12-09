@@ -166,12 +166,13 @@ The page has no controls that act on the process: no release, no restart, no ses
 - **The page owns its polling, and the reader owns the switch.** `hooks/useResourceMonitor.ts` runs
   one interval, skips a beat while one is in flight, asks for nothing while the tab is hidden, samples
   on the tab becoming visible, and on unmount clears the interval, drops the `visibilitychange`
-  listener and aborts the request. A failed beat keeps the last snapshot and moves the label to
-  *stale*.
-  The header's **Stop / Resume** control (`aria-pressed`) is the reader's hand on that timer: stopped,
-  the tick and the visible-tab sample return without asking, an in-flight beat is aborted, and the
-  last snapshot stays on screen with the chip reading *paused* — stopping the meters never closes the
-  page, which is what the reader who reaches for the button wants. Starting it again samples at once.
+  listener and aborts the request. A failed beat keeps the last snapshot and marks the reading stale:
+  the scope line under the header says the monitor stopped answering and the figures below are the last
+  good sample, with the beat's own reason as its tooltip.
+  The header's **Stop / Resume** control (`aria-pressed`, the pressed plate) is the reader's hand on
+  that timer: stopped, the tick and the visible-tab sample return without asking, an in-flight beat is
+  aborted, and the last snapshot stays on screen with the switch wearing the word *Resume* — stopping
+  the meters never closes the page, which is what the reader who reaches for the button wants. Starting it again samples at once.
   "Sample now" is explicit and samples even while stopped. `pausedRef` (not a captured render value)
   is what the tick reads. The click **answers**: a forced beat sets `refreshing`, and the button is
   disabled with a spinning glyph and the word *Sampling…* until it settles (the beat the page asked
@@ -192,22 +193,23 @@ The page has no controls that act on the process: no release, no restart, no ses
   went 1182px → 1174px at a 1230px window when the content grew). Padding cannot fix it either: it is
   added to the box while the bar is taken from it, so the box moves by the bar's width whenever the
   bar appears. `.res-header-status` is the page's control block, never a box its own content sizes:
-  it is a **left-anchored column** of two `.res-header-row`s — the freshness chip with the range
-  select beside it, and the two controls under them — so every row's left edge belongs to the page
-  box. The old right-aligned row was the regression: a right-anchored group's left edge is
-  `right − content width`, so the chip growing from "reading" to "live · 06:50:59 PM" moved every
-  control in it. Left-anchored makes the chip the row's leftmost box, so its width is bounded by the
-  widest label it can carry (`.res-header-row--state .res-chip { min-width: 8.5rem }`, tabular digits;
-  the cards' chips stay content-sized, so the reservation is the header row's alone) and a state change
-  slides nothing beside it. The header carries **no title of its own**: the top bar and the sidebar's
-  row already name the page, and a third copy of the same words is one too many — the region keeps its
-  `aria-label`, so the page is still named. Two tokens on `.res-header` are its geometry:
+  it is a **left-anchored column** of two `.res-header-row`s — the range over the window, and the two
+  controls under it — so every row's left edge belongs to the page's padding box. The old right-aligned
+  row was the regression: a right-anchored group's left edge is `right − content width`, so every label
+  that changes length ("Sample now" ↔ "Sampling…", "Stop" ↔ "Resume", the range's own word) slid the
+  controls beside it. The header carries **no title of its own** (the top bar and the sidebar's row
+  already name the page, and a third copy of the same words is one too many) and **no freshness stamp**
+  (the `live · 06:52:43 PM` chip the reader asked out: an open, polling page needs no clock proving that
+  it works). The region keeps its `aria-label`, so the page is still named, and the reading's news is
+  printed where it acts — the scope line's "the monitor stopped answering; the figures below are the
+  last good sample", and the Stop switch's pressed state while the reader has the meters stopped. Two
+  tokens on `.res-header` are its geometry:
   `--res-header-control-height` (the tallest control's box, which every row is matched to, so the
   28px buttons sit on the 32px select's centreline) and `--res-header-button-width`, so the range
   control is `calc(var(--res-header-button-width) * 2)` — **two buttons wide**, never the width of the
   line. The shared `.app-select-trigger` is `width: 100%` because everywhere else it is a form field
   filling its row; inside a flex header row that made the range control the whole leftover line and
-  pushed the chip and the two buttons onto lines of their own.
+  pushed the two control rows apart.
 - The dashboard starts **no** timer of its own in the server: the web numbers come from
   `lib/server-memory.ts`'s existing sampler and the runtime's own ring. A dashboard never opened
   costs nothing.

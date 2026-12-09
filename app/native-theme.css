@@ -26364,8 +26364,8 @@ button.workspace-search-file-head:hover {
      `--res-header-button-width` is the width of one header button ("Sample now"), so the range
      control is sized as a multiple of the controls it sits beside — two of them — and never as the
      width of the line; `--res-header-control-height` is the tallest control's box, which every row
-     of the header is matched to. The header carries no title of its own (the top bar and the
-     sidebar's row name the page), so it is the reader's two rows and nothing else. */
+     of the header is matched to. The header carries no title and no status stamp of its own (the top
+     bar and the sidebar's row name the page), so it is the reader's two rows and nothing else. */
   --res-header-button-width: 7rem;
   --res-header-control-height: 32px;
   display: flex;
@@ -26383,9 +26383,9 @@ button.workspace-search-file-head:hover {
   gap: 8px;
   /* The page's control block, never a box its own content sizes: it fills the header's width and its
      rows are anchored on the page's **left** edge. A right-anchored group's left edge is
-     `right − content width`, so the sample chip growing from "reading" to "live · 06:50:59 PM" moved
-     every control beside it; here each row's left edge belongs to the page box and to nothing that
-     changes when a sample lands. The chip's state word is bounded by a reserved width (`.res-chip`). */
+     `right − content width`, so every label that changes length — "Sample now" ↔ "Sampling…",
+     "Stop" ↔ "Resume", the range's own word — slid the controls beside it. Anchored on the left, a
+     row's edge belongs to the page's padding box and to nothing the controls' words do. */
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -26497,13 +26497,6 @@ html.dark .res-button {
 }
 .res-chip--elevated { color: var(--warning); }
 .res-chip--critical { color: var(--danger); }
-
-/* The header's chip is its row's leftmost box, so its width is the widest label the state can print
-   ("live · 06:52:43 PM") and not the word of the moment: "reading", "paused" and "stale" occupy the
-   same box, so the range control beside it never steps sideways when the state changes. The card
-   chips stay content-sized, which is why the reservation belongs to the header's row and not to
-   `.res-chip`. */
-.res-header-row--state .res-chip { min-width: 8.5rem; justify-content: flex-start; }
 
 /* The line under the header: which process, how long, how much history. */
 .res-meta {

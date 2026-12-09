@@ -31,9 +31,9 @@
  * The page costs nothing when it is closed: the polling timer, the in-flight request and the
  * listeners belong to `useResourceMonitor`, and its cleanup runs on unmount. While it is open, the
  * header's **Stop** switch is the reader's own control over that polling: it silences the timer and
- * keeps every figure on screen, stamped with the beat that produced it, and the same switch starts
- * the polling again. Stopping the meters is not leaving the page — the page is left the way every
- * page of this row is left, by the sidebar row and by picking a conversation.
+ * keeps every figure on screen on the switch's own pressed state (its word becomes *Resume*), and the
+ * same switch starts the polling again. Stopping the meters is not leaving the page — the page is left
+ * the way every page of this row is left, by the sidebar row and by picking a conversation.
  *
  * The header's control block is a box the content never resizes: the rows sit in a box whose edges
  * come from the page's own padding and its reserved scrollbar gutter, so opening the page (whose
@@ -42,7 +42,6 @@
 
 import { useCallback, useMemo, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { useElapsedSince } from "@/hooks/useElapsedSince";
 import { AppSelect } from "@/components/AppSelect";
 import { ResourceGlyph } from "./ResourceGlyph.tsx";
 import {
@@ -50,7 +49,7 @@ import {
   type PressureLevel,
   type ResourceSnapshotResponse,
 } from "@/lib/resource-monitor/protocol.ts";
-import { RESOURCE_STALE_AFTER_MS, useResourceMonitor } from "@/hooks/useResourceMonitor.ts";
+import { useResourceMonitor } from "@/hooks/useResourceMonitor.ts";
 import { ResourceBar, ResourceCardHead, ResourceMetric, ResourceRow, ResourceUnavailable } from "./ResourceCards.tsx";
 import { ResourceChart, type ChartSeries } from "./ResourceChart.tsx";
 import { formatBytes, formatCount, formatDuration, formatMegabytes, formatTime } from "./resource-format.ts";
@@ -110,7 +109,6 @@ export function ResourceDashboard() {
     editors,
     state,
     error,
-    lastSuccessAt,
     historyPid,
     historyMeta,
     serverPid,
@@ -171,20 +169,6 @@ export function ResourceDashboard() {
   const runtimeLevel = snapshot ? levelFor(snapshot, "runtime.") : "normal";
   const sseLevel = snapshot ? levelFor(snapshot, "sse.") : "normal";
 
-  // The age is a live duration, so it is asked of the hook that owns the one-second tick: a
-  // `Date.now()` here would make the render impure, and the label would move on its own.
-  const ageMs = useElapsedSince(lastSuccessAt);
-  const freshness: { label: string; level: PressureLevel } = (() => {
-    // A stopped page is not a broken page: the reading is the last one, and the reader stopped it.
-    if (paused) return { label: t("resources.freshness.paused"), level: "normal" };
-    if (state === "loading" && !snapshot) return { label: t("resources.freshness.loading"), level: "normal" };
-    if (state === "error" || state === "stale") {
-      return { label: t("resources.freshness.stale"), level: "critical" };
-    }
-    if (ageMs !== null && ageMs > RESOURCE_STALE_AFTER_MS) return { label: t("resources.freshness.stale"), level: "elevated" };
-    return { label: t("resources.freshness.live"), level: "normal" };
-  })();
-
   const runtimeMissing = snapshot?.runtime.at === null;
 
   return (
@@ -192,17 +176,14 @@ export function ResourceDashboard() {
       {/* The page paints no title of its own: the top bar and the sidebar's row already name it, and a
           third copy of the same words is one too many. The region keeps its `aria-label`, so the page
           stays named. What is left in the header is the reader's own pair of rows, both anchored on
-          the page's left edge: the reading with the window it is drawn over, and under it the two
-          controls. Left-anchored is the point — a row's left edge belongs to the page box, and the
-          chip's state word is bounded by the width the sheet reserves for it, so "reading" becoming
-          "live · 06:50:59 PM" slides nothing beside it. */}
+          the page's left edge: the window the chart is drawn over, and under it the two controls.
+          Left-anchored is the point — a row's left edge belongs to the page's padding box, so nothing
+          in a row moves the row beside it. The page prints no "live · time" stamp: a page that is
+          polling needs no clock telling it the page works, and the reading's own age is printed where
+          it matters, in the scope line under the header, when the monitor goes silent. */}
       <header className="res-header">
         <div className="res-header-status">
           <div className="res-header-row res-header-row--state">
-            <span className={`res-chip res-chip--${freshness.level}`} title={error ? String(error) : undefined}>
-              {freshness.label}
-              {lastSuccessAt ? ` · ${formatTime(lastSuccessAt)}` : ""}
-            </span>
             <AppSelect
               aria-label={t("resources.range.aria")}
               className="res-range-select"
@@ -274,7 +255,10 @@ export function ResourceDashboard() {
               <span className="res-meta-warn">{t("resources.scope.restarted")}</span>
             ) : null}
             {state === "stale" || state === "error" ? (
-              <span className="res-meta-warn">{t("resources.scope.stale")}</span>
+              // The page prints no freshness stamp of its own, so this is where the reading says it
+              // went quiet — and the reason the beat failed rides on it as the tooltip, the way the
+              // old chip's `title` carried it.
+              <span className="res-meta-warn" title={error ? String(error) : undefined}>{t("resources.scope.stale")}</span>
             ) : null}
           </div>
 
