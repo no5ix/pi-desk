@@ -193,15 +193,21 @@ export function swapTab(layout: EditorLayout, fromTabId: string, toTabId: string
   if (!home) return openInGroup(layout, toTabId);
   const groups = layout.groups.map((group) => {
     if (group.id === home.id) {
-      return {
-        ...group,
-        tabIds: group.tabIds.map((id) => (id === fromTabId ? toTabId : id)),
-        activeTabId: toTabId,
-      };
+      // The closed tab's slot is the replacement's slot. A record that already
+      // lists the replacement id keeps one copy — a tab in two slots is the same
+      // editor painted twice, the invariant this module exists for — and the
+      // earlier copy is the one the strip is already showing.
+      const tabIds: string[] = [];
+      for (const id of group.tabIds) {
+        const mapped = id === fromTabId ? toTabId : id;
+        if (mapped === toTabId && tabIds.includes(toTabId)) continue;
+        tabIds.push(mapped);
+      }
+      return { ...group, tabIds, activeTabId: toTabId };
     }
     if (!group.tabIds.includes(toTabId)) return group;
-    // One tab, one column: a record that already lists the replacement id loses it
-    // here, rather than painting the same shell in two strips.
+    // One tab, one column: a record that already lists the replacement id in a
+    // *different* column loses it here, rather than painting the same shell twice.
     const tabIds = group.tabIds.filter((id) => id !== toTabId);
     return {
       ...group,
