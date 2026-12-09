@@ -775,7 +775,10 @@ Each one undid a real regression; the linked note has the reasoning.
 - The panel's tab list is wider than its editors: a terminal tab carries the shell's cwd
   as its `filePath` and the Git view carries the project. `renderPanelGroupBody` gates the
   text viewer on an **editor** tab (`editorTab` — no `kind` plus a path, or `kind ===
-  "untitled"`) and answers `null` for a terminal *before* that branch; the viewer's dirty
+  "untitled"`) and refuses a shell tab through the `shellTab` gate *before* that branch;
+  a shell is mounted by the column that holds its tab (`.panel-terminal-host`, hidden when
+  the column shows another tab), never by a layer under the columns, which is what makes
+  `Split Right` work on a terminal tab; the viewer's dirty
   report goes through `onDirtyChangeRef` with deps `[dirty]`; and `setTabDraft` /
   `setTabDirty` in `components/file-tab-state.ts` return the same array when the id matches
   no file tab. Gate on `tab.filePath` alone, or answer an unknown tab id with `prev.map`,

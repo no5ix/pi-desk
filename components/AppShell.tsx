@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, Fragment, type PointerEvent as ReactPointerEvent } from "react";
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, Fragment, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -3484,10 +3484,16 @@ export function AppShell() {
   /**
    * One column's content: its own active tab, looked up for that column.
    *
-   * A terminal answers from the panel level (its pty is one process, kept mounted
-   * for as long as the panel is open — mounting it twice is opening a shell
-   * twice), so a column whose tab is a terminal draws nothing and the panel's own
-   * terminal layer shows.
+   * A shell is mounted by the column that holds its tab, exactly like a document
+   * is. That is what makes `Split Right` work on a terminal tab: the shell moves
+   * into the column beside the file and both are on screen, each with its own
+   * strip — the panel-level terminal layer hid every column, so splitting a shell
+   * hid the document next to it and the split was a full-width shell again.
+   *
+   * One mount per shell, because a shell's pty is one process: `lib/editor-groups.ts`
+   * keeps a tab in exactly one column, so the column that holds the tab is the only
+   * place that mounts it, and a shell the column is not showing stays mounted in
+   * that column, hidden, with its command running.
    */
   const renderPanelGroupBody = (group: EditorGroup) => {
     const tabId = group.activeTabId;
@@ -3498,8 +3504,13 @@ export function AppShell() {
     const artifactTab = tabId?.startsWith("artifact:")
       ? artifactTabs.find((item) => item.id === tabId) ?? null
       : null;
+    /** The shells this column owns: every terminal tab in the column's tab list. */
+    const shells = terminalTabs.filter((item) => group.tabIds.includes(item.id));
+    /** The shell this column is showing, if its active tab is one. */
+    const shellTab = tabId ? shells.find((item) => item.id === tabId) ?? null : null;
+    let content: ReactNode = null;
     if (sideTab) {
-      return (
+      content = (
         <div className="session-chat-panel" key={sideTab.sessionId}>
           <SessionChatPanel
             sessionId={sideTab.sessionId}
@@ -3525,8 +3536,8 @@ export function AppShell() {
         </div>
       );
     }
-    if (artifactTab) {
-      return (
+    if (!content && artifactTab) {
+      content = (
         <ArtifactPanel
           key={artifactTab.id}
           sessionId={artifactTab.sessionId}
@@ -3542,12 +3553,12 @@ export function AppShell() {
     // buffer are editors, and only an editor gets a viewer. Before the gate, a
     // restored terminal tab opened a text viewer for a *directory*, whose dirty
     // report named a tab the shell has no file tab for — a render of the shell per
-    // report, forever (`handleFileDirtyChange` below).
-    const editorTab = tab && (tab.kind === "untitled" || (!tab.kind && tab.filePath)) ? tab : null;
-    // A terminal is one pty the panel mounts below the columns, never inside one.
-    if (tabId && terminalTabs.some((item) => item.id === tabId)) return null;
-    if (editorTab) {
-      return (
+    // report, forever (`handleFileDirtyChange` below). `shellTab` is the same gate
+    // written as the shell it is: a shell is mounted by the host row this function
+    // returns, never read as a directory.
+    const editorTab = !shellTab && tab && (tab.kind === "untitled" || (!tab.kind && tab.filePath)) ? tab : null;
+    if (!content && editorTab) {
+      content = (
         <FileViewer
           key={`${editorTab.id}:${editorTab.viewerRevision ?? 0}`}
           filePath={editorTab.filePath}
@@ -3623,16 +3634,42 @@ export function AppShell() {
         />
       );
     }
+    if (!content && !shellTab) {
+      content = (
+        <div className="right-panel-empty">
+          <span>{translate("files.noneOpen")}</span>
+          {/* The file list starts hidden; offer it where the panel is empty. */}
+          {panelFolder && !fileTreeShown && (
+            <button type="button" className="right-panel-empty-action" onClick={handleFileTreeToggle}>
+              {translate("contextPanel.showFileList")}
+            </button>
+          )}
+        </div>
+      );
+    }
     return (
-      <div className="right-panel-empty">
-        <span>{translate("files.noneOpen")}</span>
-        {/* The file list starts hidden; offer it where the panel is empty. */}
-        {panelFolder && !fileTreeShown && (
-          <button type="button" className="right-panel-empty-action" onClick={handleFileTreeToggle}>
-            {translate("contextPanel.showFileList")}
-          </button>
-        )}
-      </div>
+      <>
+        {shells.map((shell) => (
+          <div
+            key={shell.id}
+            className="panel-terminal-host"
+            hidden={shell.id !== group.activeTabId}
+          >
+            <TerminalPanel
+              tab={shell}
+              // Visible means: the panel open, the Git view off screen, this shell the
+              // tab its column shows. A hidden shell is not told it is active — its
+              // xterm must not repaint, and it must not take the focus from a shell
+              // that is on screen.
+              active={rightPanelOpen && !gitPanelOpen && shell.id === group.activeTabId}
+              onRestart={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === shell.id ? { ...item, closing: "restart" } : item))}
+              onClosed={() => handleTerminalClosed(shell)}
+              onCloseError={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === shell.id ? { ...item, closing: undefined } : item))}
+            />
+          </div>
+        ))}
+        {content}
+      </>
     );
   };
 
@@ -6126,15 +6163,17 @@ export function AppShell() {
             The panel edits in one column, or in two side by side
             (`lib/editor-groups.ts`). Each column is a tab strip and a body, each
             with its own active tab, and the split is the whole point: two documents
-            read at once. A terminal is not in a column — its pty is one process the
-            panel keeps mounted below — and neither is the Git view, which is the
-            panel talking about a repository rather than about a file.
+            read at once. The Git view is not in a column — it is the panel talking
+            about a repository rather than about a file. A shell **is** in a column:
+            its tab is in one column and one only, so the column mounts it, and a
+            split puts a shell beside a document the same way it puts two documents
+            side by side.
           */}
           <div
             ref={editorGroupsRef}
             className="editor-groups"
             data-split={panelIsSplit ? "true" : "false"}
-            hidden={gitPanelOpen || terminalTabs.some((tab) => tab.id === activeFileTabId)}
+            hidden={gitPanelOpen}
           >
             {editorLayout.groups.map((group, index) => (
               <Fragment key={group.id}>
@@ -6172,17 +6211,6 @@ export function AppShell() {
               </Fragment>
             ))}
           </div>
-          {terminalTabs.map((tab) => (
-            <div key={tab.id} hidden={tab.id !== activeFileTabId || gitPanelOpen} style={{ width: "100%", height: "100%" }}>
-              <TerminalPanel
-                tab={tab}
-                active={rightPanelOpen && tab.id === activeFileTabId && !gitPanelOpen}
-                onRestart={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: "restart" } : item))}
-                onClosed={() => handleTerminalClosed(tab)}
-                onCloseError={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: undefined } : item))}
-              />
-            </div>
-          ))}
         </div>
       
         {/* Explorer column — always-on project file tree */}

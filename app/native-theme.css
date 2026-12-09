@@ -4350,9 +4350,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
    the other column's strip a lie. The divider is the columns' own; the panel's
    header row keeps the panel's controls and the way back to one column.
 
-   The Git view and the terminals are not in a column: the Git view is the panel
-   talking about a repository, and a terminal's pty is one process the panel keeps
-   mounted once, at the panel level. */
+   The Git view is not in a column: the Git view is the panel talking about a
+   repository, not about a file. A terminal **is** in a column: the layout keeps a
+   tab in exactly one column, so the column that holds a shell's tab is the one
+   place that mounts it — one process, one mount — and that is what lets `Split
+   Right` put a shell beside a document. Shells the column is not showing stay
+   mounted in it, hidden, with their commands running. */
 .editor-groups {
   flex: 1;
   min-height: 0;
@@ -4378,6 +4381,23 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* The host a column gives one of its shells: the full body, the way a file's viewer
+   gets it, and `hidden` for the shells the column is not showing — hidden, never
+   unmounted, because the pty and its scrollback belong to the shell, not to the row
+   in the strip. */
+.panel-terminal-host {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.panel-terminal-host[hidden] {
+  display: none;
 }
 
 .editor-group-strip {

@@ -75,14 +75,14 @@ test("the Git view is gated on the panel's own folder, and so is its button", ()
 });
 
 test("opening the Git view takes the panel's content area, and gives it back", () => {
-  assert.match(appShell, /hidden=\{tab\.id !== activeFileTabId \|\| gitPanelOpen\}/,
-    "a shell is hidden while the Git view is on screen");
-  assert.match(appShell, /active=\{rightPanelOpen && tab\.id === activeFileTabId && !gitPanelOpen\}/,
+  assert.match(appShell, /className="panel-terminal-host"[\s\S]*?hidden=\{shell\.id !== group\.activeTabId\}/,
+    "a shell is hidden while its column shows another tab (the Git view hides the whole column block)");
+  assert.match(appShell, /active=\{rightPanelOpen && !gitPanelOpen && shell\.id === group\.activeTabId\}/,
     "and a hidden shell is not told it is active — its xterm must not repaint under the view");
   const at = appShell.indexOf('<div className="git-panel-keepalive"');
   const body = appShell.slice(
     appShell.lastIndexOf("{gitFolder ? (", at),
-    appShell.indexOf("{terminalTabs.map((tab) => ("),
+    appShell.indexOf("{/* Explorer column"),
   );
   assert.ok(body.length > 1200, "the panel's content area is read from AppShell");
   assert.ok(/<GitPanel/.test(body.slice(0, 900)), "the Git view is the branch's first case");
@@ -114,8 +114,8 @@ test("opening the Git view takes the panel's content area, and gives it back", (
   assert.doesNotMatch(adopt, /setGitCwd\(/, "and it never moves the repository the Git view is reading");
   assert.match(appShell, /const gitFolder = gitListedCwd;/,
     "the Git view reads the folder its own state carries, and the folder only moves once the probe has answered (a probe in flight never blanks the view)");
-  assert.match(appShell, /className="editor-groups"[\s\S]*?hidden=\{gitPanelOpen \|\| terminalTabs\.some\(\(tab\) => tab\.id === activeFileTabId\)\}/,
-    "the editors step aside as one block while the Git view (or a shell) is on screen");
+  assert.match(appShell, /className="editor-groups"[\s\S]*?hidden=\{gitPanelOpen\}/,
+    "the editors step aside as one block while the Git view is on screen; a shell is **in** a column now, so it never hides the block — that is the split the terminal tab's `Split Right` needs");
   assert.match(appShell, /const renderPanelGroupBody = \(group: EditorGroup\) => \{[\s\S]*?className="session-chat-panel"[\s\S]*?className="right-panel-empty"/,
     "the side-chat tab and the \"no file open\" line live in that block, so they step aside with it");
   const openFile = appShell.slice(appShell.indexOf("const handleGitPanelOpenFile"), appShell.indexOf("const handleGitPanelOpenFile") + 260);

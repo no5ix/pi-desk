@@ -241,16 +241,22 @@ above.
 - **A split moves a tab, it never copies it.** One document with two editors is
   two unsaved drafts of one file.
 - Each column has its own active tab — reading two documents at once is the point.
-- Terminals and the Git view stay panel-level: a terminal is one pty kept mounted,
-  the Git view is repository state. A column renders through
-  `AppShell.renderPanelGroupBody(group)`.
+- **A terminal lives in the column that holds its tab**, the same way a file does, so
+  the tab's `Split Right` puts a shell beside a document. The layout keeps a tab in one
+  column, so that column is the one place that mounts the shell's pty; the shells the
+  column is not showing stay mounted in it, hidden, with their commands running. The
+  old panel-level terminal layer is what made `Split Right` on a shell useless: the
+  layer hid the whole column block, so the split collapsed into one full-width shell.
+  The Git view stays panel-level — it is repository state, not a document. A column
+  renders through `AppShell.renderPanelGroupBody(group)`.
 - **The panel's tab list is wider than its editors, and the renderer knows the
   difference.** One `Tab[]` lists files, terminals, artifacts, side chats and the Git
   view, and three of them carry a `filePath`: a terminal tab's is the shell's cwd, the
   Git view's is the project. So "has a path" is not "is a document": the viewer branch
   is gated on `editorTab` — a file tab (no `kind`) with a path, or a temp buffer
-  (`kind === "untitled"`) — and a column whose tab is a terminal answers `null` *before*
-  that branch. Gate on `tab.filePath` alone and a load that restored a terminal tab
+  (`kind === "untitled"`) — and a column whose tab is a shell is refused by the
+  `shellTab` gate *before* that branch. Gate on `tab.filePath` alone and a load that
+  restored a terminal tab
   mounts a text viewer for a **directory**: the viewer reports a dirty flag for a tab id
   the shell has no file tab for, the shell's `setFileTabs` answers a `prev.map` (a brand
   new array every call), the array renders the shell, the render hands the viewer a fresh

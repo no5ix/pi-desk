@@ -33,10 +33,10 @@ test("a column shows a viewer for an editor tab, not for any tab with a path", (
   const block = bodyBlock();
   assert.match(
     block,
-    /const editorTab = tab && \(tab\.kind === "untitled" \|\| \(!tab\.kind && tab\.filePath\)\) \? tab : null;/,
+    /const editorTab = !shellTab && tab && \(tab\.kind === "untitled" \|\| \(!tab\.kind && tab\.filePath\)\) \? tab : null;/,
     "an editor is a file tab (no kind) with a path, or a temp buffer; a terminal, Git, artifact or side tab is not",
   );
-  assert.match(block, /if \(editorTab\) \{/, "the viewer branch is gated on that");
+  assert.match(block, /if \(!content && editorTab\) \{/, "the viewer branch is gated on that");
   assert.match(block, /filePath=\{editorTab\.filePath\}/, "and the viewer reads the editor tab it was gated on");
   assert.equal(block.match(/<FileViewer/g)?.length, 1, "one viewer in the renderer, per column");
   assert.doesNotMatch(block, /if \(tab && \(tab\.filePath \|\| tab\.kind === "untitled"\)\)/,
@@ -55,14 +55,19 @@ test("a comparison tab hands the viewer the whole pair", () => {
     "the comparison's second path travels with the file's own props, into the viewer");
   assert.match(viewerSource, /compareWith\?: string \| null;/, "and the viewer takes it as a prop");
 });
-test("a terminal tab's column renders no viewer, and says so before the editor branch", () => {
+test("a terminal tab's column mounts the shell, and mounts no viewer for it", () => {
   const block = bodyBlock();
-  const terminalGate = block.indexOf('if (tabId && terminalTabs.some((item) => item.id === tabId)) return null;');
-  const viewerGate = block.indexOf("if (editorTab) {");
-  assert.notEqual(terminalGate, -1, "a terminal is one pty the panel mounts below the columns, never inside one");
+  const shellGate = block.indexOf('const shellTab = tabId ? shells.find((item) => item.id === tabId) ?? null : null;');
+  const viewerGate = block.indexOf("if (!content && editorTab) {");
+  assert.notEqual(shellGate, -1,
+    "the column knows which of its shells it is showing: one pty, mounted by the one column that holds the tab — that is what lets a shell sit in a split column beside a document");
   assert.notEqual(viewerGate, -1, "the editor branch is there");
-  assert.ok(terminalGate < viewerGate,
-    "the terminal answers first: the panel's tab record carries the shell's cwd as a filePath, so the editor branch would take it");
+  assert.ok(shellGate < viewerGate,
+    "the shell is known before the editor gate: the panel's tab record carries the shell's cwd as a filePath, so the editor branch would take it");
+  assert.match(block, /className="panel-terminal-host"/, "the shell's host is inside this column, not a layer under all of them");
+  assert.match(block, /hidden=\{shell\.id !== group\.activeTabId\}/,
+    "a shell the column is not showing is hidden, not unmounted: its command keeps running");
+  assert.equal(block.match(/<FileViewer/g)?.length, 1, "and the column still mounts one viewer, for an editor tab");
 });
 
 test("an answer with no tab behind it changes nothing, in the tab-state module", () => {

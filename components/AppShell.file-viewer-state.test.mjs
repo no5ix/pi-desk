@@ -27,7 +27,7 @@ test("only the active file tab mounts a FileViewer", () => {
   // The gate is an *editor* tab, not "a tab with a path": a terminal tab carries the
   // shell's cwd as its `filePath` and the Git view carries the project, and neither
   // is a document. See components/AppShell.panel-body-kinds.test.mjs.
-  assert.match(block, /const editorTab = tab && \(tab\.kind === "untitled" \|\| \(!tab\.kind && tab\.filePath\)\) \? tab : null;/);
+  assert.match(block, /const editorTab = !shellTab && tab && \(tab\.kind === "untitled" \|\| \(!tab\.kind && tab\.filePath\)\) \? tab : null;/);
   assert.doesNotMatch(block, /fileTabs\.map\(/);
   assert.equal(block.match(/<FileViewer/g)?.length, 1, "one viewer in the renderer: the columns, not the tab list");
 });
