@@ -17011,7 +17011,11 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    arriving" with movement (the task chip, the sidebar's running badge, the composer's `+` disc
    and the running subagent's head all pulse on the same 1.6s beat), and a static bullet said
    "in progress" without saying "right now". The 14px box stays, so the dot sits in the same
-   column as the checks and the rings. */
+   column as the checks and the rings.
+   Its diameter is the ring's, not a bullet's: the upcoming rows' `○` is a glyph drawn at the
+   mark's own 12px, so its ink is ~11px wide, and the 7px disc the card used to paint read as a
+   smaller mark beside them ("the blue dot should have the same size as those hollow circles").
+   11px is that ink, in px so the breathing has a fixed box, centred in the same 14px column. */
 .task-progress-mark.is-dot {
   display: inline-flex;
   align-items: center;
@@ -17019,8 +17023,8 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 }
 .task-progress-mark.is-dot::after {
   content: "";
-  width: 7px;
-  height: 7px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   background: var(--text-info, #3986bd);
   animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
