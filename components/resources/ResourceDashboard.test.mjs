@@ -263,11 +263,22 @@ test("opening the page never steps its header rows sideways", () => {
   assert.doesNotMatch(theme, /--res-gutter/, "the padding-reserved gutter is the mechanism that does not fire in WebKit");
   // The narrow page pads the same box, in the same shorthand, and inherits the same bar.
   assert.match(theme, /\.res-view \{ padding: 16px 12px 48px 12px; \}/);
-  // The header's control block is the line the title leaves, so a row's edge belongs to the page box
-  // and not to the width of the words in it ("reading" → "live · 06:50:59 PM" grew the chip and moved
-  // every row under it).
-  assert.match(theme, /\.res-header-status \{[\s\S]*?flex: 1 1 auto;\s*min-width: 0;\s*justify-content: flex-end;/);
-  assert.match(theme, /\.res-header-status \{ margin-left: 0; width: 100%; justify-content: flex-start; \}/);
+  // The page paints no title of its own (the top bar and the sidebar's row name it), so the header is
+  // the reader's two rows — the freshness chip and the range over it, the two controls under it —
+  // anchored on the page's **left** edge. Left-anchored is the geometry that keeps the rows still: a
+  // right-anchored group's left edge is `right − content width`, so the chip growing from "reading" to
+  // "live · 06:50:59 PM" moved every control beside it. The chip's state word is bounded by a reserved
+  // width so a state change moves nothing, and the range control is two header buttons wide, never the
+  // width of the line (the shared `.app-select-trigger` is `width: 100%` as a form field).
+  assert.match(theme, /\.res-header-status \{[\s\S]*?flex: 1 1 auto;\s*min-width: 0;\s*\}/);
+  assert.match(theme, /\.res-header-status \{ margin-left: 0; width: 100%; align-items: flex-start; \}/);
+  assert.match(theme, /\.res-header-row \{[\s\S]*?min-height: var\(--res-header-control-height\);/);
+  assert.match(theme, /\.res-header-row--state \.res-chip \{ min-width: 8\.5rem;/);
+  assert.match(theme, /\.res-range-select \{[\s\S]*?width: calc\(var\(--res-header-button-width\) \* 2\);/);
+  // The redundant title is gone in both directions: the page paints no title block, and the sheet
+  // keeps no rule for one.
+  assert.doesNotMatch(dashboard, /res-header-title|<h2>/);
+  assert.doesNotMatch(theme, /\.res-header-title/);
 });
 
 test("the page's styles are the app's tokens, and no literal appearance is written inline", () => {

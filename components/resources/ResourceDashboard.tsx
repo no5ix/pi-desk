@@ -189,47 +189,54 @@ export function ResourceDashboard() {
 
   return (
     <div className="res-view" role="region" aria-label={t("resources.title")}>
+      {/* The page paints no title of its own: the top bar and the sidebar's row already name it, and a
+          third copy of the same words is one too many. The region keeps its `aria-label`, so the page
+          stays named. What is left in the header is the reader's own pair of rows, both anchored on
+          the page's left edge: the reading with the window it is drawn over, and under it the two
+          controls. Left-anchored is the point — a row's left edge belongs to the page box, and the
+          chip's state word is bounded by the width the sheet reserves for it, so "reading" becoming
+          "live · 06:50:59 PM" slides nothing beside it. */}
       <header className="res-header">
-        <div className="res-header-title">
-          <ResourceGlyph name="gauge" size={18} />
-          <h2>{t("resources.title")}</h2>
-        </div>
         <div className="res-header-status">
-          <span className={`res-chip res-chip--${freshness.level}`} title={error ? String(error) : undefined}>
-            {freshness.label}
-            {lastSuccessAt ? ` · ${formatTime(lastSuccessAt)}` : ""}
-          </span>
-          <AppSelect
-            aria-label={t("resources.range.aria")}
-            className="res-range-select"
-            value={range}
-            onValueChange={changeRange}
-            options={RESOURCE_RANGES.map((entry) => ({ value: entry.id, label: t(`resources.range.${entry.id}`) }))}
-          />
-          {/* The click answers: the button wears the running state while the sample is being taken,
-              so "Sample now" is visibly a hand on the meters between the page's own beats. */}
-          <button
-            type="button"
-            className="res-button"
-            onClick={refresh}
-            disabled={refreshing}
-            title={t("resources.refresh.tip")}
-          >
-            <ResourceGlyph name="refresh" className={refreshing ? "res-glyph--spin" : undefined} />
-            <span>{t(refreshing ? "resources.refreshing" : "resources.refresh")}</span>
-          </button>
-          {/* The reader's switch over the polling, in Close's place: stopping the meters keeps the
-              page and every figure on it, and the same switch starts the polling again. */}
-          <button
-            type="button"
-            className="res-button res-button--stop"
-            onClick={togglePaused}
-            aria-pressed={paused}
-            title={t(paused ? "resources.resume.tip" : "resources.stop.tip")}
-          >
-            <ResourceGlyph name={paused ? "play" : "pause"} />
-            <span>{t(paused ? "resources.resume" : "resources.stop")}</span>
-          </button>
+          <div className="res-header-row res-header-row--state">
+            <span className={`res-chip res-chip--${freshness.level}`} title={error ? String(error) : undefined}>
+              {freshness.label}
+              {lastSuccessAt ? ` · ${formatTime(lastSuccessAt)}` : ""}
+            </span>
+            <AppSelect
+              aria-label={t("resources.range.aria")}
+              className="res-range-select"
+              value={range}
+              onValueChange={changeRange}
+              options={RESOURCE_RANGES.map((entry) => ({ value: entry.id, label: t(`resources.range.${entry.id}`) }))}
+            />
+          </div>
+          <div className="res-header-row res-header-row--actions">
+            {/* The click answers: the button wears the running state while the sample is being taken,
+                so "Sample now" is visibly a hand on the meters between the page's own beats. */}
+            <button
+              type="button"
+              className="res-button"
+              onClick={refresh}
+              disabled={refreshing}
+              title={t("resources.refresh.tip")}
+            >
+              <ResourceGlyph name="refresh" className={refreshing ? "res-glyph--spin" : undefined} />
+              <span>{t(refreshing ? "resources.refreshing" : "resources.refresh")}</span>
+            </button>
+            {/* The reader's switch over the polling, in Close's place: stopping the meters keeps the
+                page and every figure on it, and the same switch starts the polling again. */}
+            <button
+              type="button"
+              className="res-button res-button--stop"
+              onClick={togglePaused}
+              aria-pressed={paused}
+              title={t(paused ? "resources.resume.tip" : "resources.stop.tip")}
+            >
+              <ResourceGlyph name={paused ? "play" : "pause"} />
+              <span>{t(paused ? "resources.resume" : "resources.stop")}</span>
+            </button>
+          </div>
         </div>
       </header>
 

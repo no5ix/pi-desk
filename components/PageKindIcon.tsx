@@ -61,7 +61,8 @@ export function ArtifactsPageIcon({ size = 14, strokeWidth = 2, className }: Gly
   return <ArtifactsGridIcon size={size} strokeWidth={strokeWidth} className={className} />;
 }
 
-/** The Resources glyph: the gauge the Resource dashboard's own header paints beside its words. The
+/** The Resources glyph: the gauge the sidebar's row and the top bar's title of the Resource page
+ * both lead with — the page itself paints no title. The
  * stroke is the row glyph's 2, not the dashboard's 1.75: in the sidebar and the header this mark
  * sits at 14 px next to the other pages' glyphs, and a lighter stroke reads as a thinner drawing. */
 export function ResourcesPageIcon({ size = 14, strokeWidth = 2, className }: GlyphProps) {

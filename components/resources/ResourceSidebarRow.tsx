@@ -15,8 +15,9 @@ interface Props {
  * `sidebar-header-row sidebar-scheduled-row` classes, the same 14 px stroke icon, the same
  * `is-active` ink and `aria-current="page"`, the same label span — so it inherits the hover,
  * spacing and active treatment from `app/native-theme.css` instead of adding any of its own. The
- * glyph is the gauge, drawn by `components/PageKindIcon.tsx` — the same drawing the header's title
- * leads with for `?view=resources`, so the row and the page are one mark.
+ * glyph is the gauge, drawn by `components/PageKindIcon.tsx` — the same drawing the top bar leads the
+ * page's title with for `?view=resources`, so the row, the bar and the page are one mark (and the
+ * page therefore paints no title of its own: the bar's words are the page's name).
  */
 export function ResourceSidebarRow({ active, onOpen }: Props) {
   const { t } = useI18n();

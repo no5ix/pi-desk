@@ -26363,53 +26363,41 @@ button.workspace-search-file-head:hover {
   /* Two tokens the header's own geometry is built from:
      `--res-header-button-width` is the width of one header button ("Sample now"), so the range
      control is sized as a multiple of the controls it sits beside — two of them — and never as the
-     width of the line; `--res-header-control-height` is the tallest control's box, which is what
-     the title's box is matched to.
-     `align-items: flex-start` is the page's upper-left corner: with `center`, a header whose control
-     block needs more than one line put the title in the vertical middle of the header, under the
-     freshness chip. The title's own box is the controls' height, so on the single line its words
-     still sit on the buttons' centreline. */
+     width of the line; `--res-header-control-height` is the tallest control's box, which every row
+     of the header is matched to. The header carries no title of its own (the top bar and the
+     sidebar's row name the page), so it is the reader's two rows and nothing else. */
   --res-header-button-width: 7rem;
   --res-header-control-height: 32px;
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
   padding-bottom: 10px;
   border-bottom: var(--hairline) solid var(--border);
 }
 
-.res-header-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 0 0 auto;
-  min-height: var(--res-header-control-height);
-}
-
-.res-header-title h2 {
-  margin: 0;
-  font-size: var(--fs-title);
-  font-weight: var(--fw-semibold);
-}
-
 .res-header-status {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
-  margin-left: auto;
-  flex-wrap: wrap;
-  /* The block is the header's leftover line, not a box the controls size: with a content-sized box
-     the whole group's left edge is `right − content width`, so the sample chip growing from
-     "reading" to "live · 06:50:59 PM" moved every row under it. The block fills the space the title
-     leaves, and the rows are placed against its right edge, so each row's edge belongs to the page
-     box and to nothing that changes when a sample lands. */
+  /* The page's control block, never a box its own content sizes: it fills the header's width and its
+     rows are anchored on the page's **left** edge. A right-anchored group's left edge is
+     `right − content width`, so the sample chip growing from "reading" to "live · 06:50:59 PM" moved
+     every control beside it; here each row's left edge belongs to the page box and to nothing that
+     changes when a sample lands. The chip's state word is bounded by a reserved width (`.res-chip`). */
   flex: 1 1 auto;
   min-width: 0;
-  justify-content: flex-end;
-  /* The block is as tall as the tallest control, so its own 28px buttons centre on the 32px range
-     control's row while the block's top edge stays on the header's. */
+}
+
+.res-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  /* One control's height per row, so the 28px buttons sit on the 32px select's centreline and the two
+     rows keep a fixed rhythm whatever words the chip and the labels carry. */
   min-height: var(--res-header-control-height);
 }
 
@@ -26509,6 +26497,13 @@ html.dark .res-button {
 }
 .res-chip--elevated { color: var(--warning); }
 .res-chip--critical { color: var(--danger); }
+
+/* The header's chip is its row's leftmost box, so its width is the widest label the state can print
+   ("live · 06:52:43 PM") and not the word of the moment: "reading", "paused" and "stale" occupy the
+   same box, so the range control beside it never steps sideways when the state changes. The card
+   chips stay content-sized, which is why the reservation belongs to the header's row and not to
+   `.res-chip`. */
+.res-header-row--state .res-chip { min-width: 8.5rem; justify-content: flex-start; }
 
 /* The line under the header: which process, how long, how much history. */
 .res-meta {
@@ -26856,7 +26851,7 @@ html.dark .res-button {
 
 @media (max-width: 900px) {
   .res-view { padding: 16px 12px 48px 12px; }
-  .res-header-status { margin-left: 0; width: 100%; justify-content: flex-start; }
+  .res-header-status { margin-left: 0; width: 100%; align-items: flex-start; }
   .res-table-head,
   .res-table-row { grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.6fr) minmax(0, 0.8fr) minmax(0, 1fr); }
 }

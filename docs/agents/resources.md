@@ -191,19 +191,23 @@ The page has no controls that act on the process: no release, no restart, no ses
   styles with `::-webkit-scrollbar` (a legacy bar, which takes the content's space: the content box
   went 1182px → 1174px at a 1230px window when the content grew). Padding cannot fix it either: it is
   added to the box while the bar is taken from it, so the box moves by the bar's width whenever the
-  bar appears. `.res-header-status` is the line the
-  title leaves (`flex: 1 1 auto; min-width: 0; justify-content: flex-end`, `width: 100%` with
-  `flex-start` under 900px), never a box its own content sizes: a content-sized block anchored on the
-  right moves every row in it the moment the chip grows from "reading" to "live · 06:50:59 PM".
-  The header's own geometry is two tokens on `.res-header`: `--res-header-control-height` (the
-  tallest control's box, which the title's box and the status block's box are matched to, so the
-  title's words sit on the buttons' centreline) and `--res-header-button-width`, so the range control
-  is `calc(var(--res-header-button-width) * 2)` — **two buttons wide**, not the whole header. The
-  shared `.app-select-trigger` is `width: 100%` because everywhere else it is a form field filling its
-  row; inside this flex row that made the range control the whole leftover line, so the chip, the
-  select and the two buttons each landed on a line of their own. With `align-items: center` the header
-  then grew to three lines and put the page's title in its **vertical middle**, under the chip; the
-  header is `align-items: flex-start` so the title keeps the page's upper-left corner at every width.
+  bar appears. `.res-header-status` is the page's control block, never a box its own content sizes:
+  it is a **left-anchored column** of two `.res-header-row`s — the freshness chip with the range
+  select beside it, and the two controls under them — so every row's left edge belongs to the page
+  box. The old right-aligned row was the regression: a right-anchored group's left edge is
+  `right − content width`, so the chip growing from "reading" to "live · 06:50:59 PM" moved every
+  control in it. Left-anchored makes the chip the row's leftmost box, so its width is bounded by the
+  widest label it can carry (`.res-header-row--state .res-chip { min-width: 8.5rem }`, tabular digits;
+  the cards' chips stay content-sized, so the reservation is the header row's alone) and a state change
+  slides nothing beside it. The header carries **no title of its own**: the top bar and the sidebar's
+  row already name the page, and a third copy of the same words is one too many — the region keeps its
+  `aria-label`, so the page is still named. Two tokens on `.res-header` are its geometry:
+  `--res-header-control-height` (the tallest control's box, which every row is matched to, so the
+  28px buttons sit on the 32px select's centreline) and `--res-header-button-width`, so the range
+  control is `calc(var(--res-header-button-width) * 2)` — **two buttons wide**, never the width of the
+  line. The shared `.app-select-trigger` is `width: 100%` because everywhere else it is a form field
+  filling its row; inside a flex header row that made the range control the whole leftover line and
+  pushed the chip and the two buttons onto lines of their own.
 - The dashboard starts **no** timer of its own in the server: the web numbers come from
   `lib/server-memory.ts`'s existing sampler and the runtime's own ring. A dashboard never opened
   costs nothing.
