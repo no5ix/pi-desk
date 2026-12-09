@@ -54,6 +54,7 @@ import {
   startInstallGuard,
 } from "../lib/runtime-install-stamp.mjs";
 import { RuntimeHost, type RuntimeCallError } from "./host.ts";
+import { installRuntimeCrashGuards } from "./crash-policy.ts";
 import { startRuntimeSchedulerService, type RuntimeSchedulerService } from "../lib/scheduled-tasks/service-runtime.ts";
 import { startRemoteGateway } from "./gateway.ts";
 
@@ -433,23 +434,20 @@ export async function main(): Promise<void> {
   });
   log(`install fingerprint: ${formatInstallStamp(installStamp)}.`);
 
-  process.on("uncaughtException", (error: Error) => {
-    // A crash ends the runs this process owns; the state record is left open so the next runtime
-    // reports them as interrupted. Exiting is the only honest continuation, and the supervisor
-    // restarts a crashed runtime under a bounded policy.
-    log(`FATAL ${error.stack ?? error.message}`);
-    const crashPath = `${stateDir}/crash-${runtimeId}.log`;
-    try {
-      writeFileSync(crashPath, `${new Date().toISOString()} uncaughtException\n${error.stack ?? error.message}\n`, { mode: 0o600 });
-    } catch {
-      // The log line is enough; a crash report is a convenience.
-    }
-    process.exit(1);
-  });
-  process.on("unhandledRejection", (reason) => {
-    // pi's SDK, the MCP clients and the extensions all have promises that can reject late. A
-    // rejection is news, not a reason to end the agents that are running.
-    log(`unhandled rejection: ${reason instanceof Error ? reason.stack ?? reason.message : String(reason)}`);
+  // The crash policy, in one place: `runtime/crash-policy.ts`.
+  //
+  // A peer hanging up is not a crash. The measured outage was one reset TCP connection - a browser
+  // tab, a phone on the tailnet, Next's dev-server websocket - whose `error` event landed on a
+  // socket nobody owned: `FATAL Error: read ECONNRESET at TCP.onStreamRead`, exit 1, every session
+  // in this process ended, and the parent-death watch stopped the Next.js server started with it.
+  // A connection-level fault is now news (logged, counted, rate-limited) and the daemon keeps
+  // serving; a real bug in this process stays fatal exactly as it was, with the same crash report.
+  installRuntimeCrashGuards({
+    log,
+    writeCrashReport: (error: unknown) => {
+      const stack = error instanceof Error ? (error.stack ?? error.message) : String(error);
+      writeFileSync(`${stateDir}/crash-${runtimeId}.log`, `${new Date().toISOString()} uncaughtException\n${stack}\n`, { mode: 0o600 });
+    },
   });
   process.on("exit", () => {
     // A kill that skipped the signal handlers still leaves the socket behind; removing it is a
