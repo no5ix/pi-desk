@@ -2752,7 +2752,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         margin: 0,
         border: 0,
         background: "transparent",
-        padding: compact || inlinePlacement ? 0 : "0 16px 8px",
+        /* The composer's shell is inset from the chat column's edges by the inset every card
+         * docked above the composer takes — the band token, never a literal: the Task Progress
+         * card, the live "Edited files" band and the transcript column (CHAT_COLUMN_PADDING in
+         * components/ChatWindow.tsx) all name it, so the composer's card is one column with them,
+         * centred, on every device. A literal here is what puts the composer's card a band's width
+         * outside the conversation it belongs to. The compact and inline placements take no gutter:
+         * the editing row owns its own width and side. */
+        padding: compact || inlinePlacement ? 0 : "0 var(--composer-band-inline-padding, 16px) 8px",
         opacity: builtinCommandPending ? 0.5 : 1,
         transition: "opacity var(--dur-base) var(--ease-native)",
       }}

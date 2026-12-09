@@ -77,7 +77,12 @@ test("composer and message columns share one padding and one max width", () => {
 
   // The dock's fieldset insets the column; the editing row's composer (placement="inline",
   // "Edit from here") takes no gutter because the row owns the width and the side.
-  const composerPadding = Number(/padding: compact \|\| inlinePlacement \? 0 : "0 (\d+)px 8px"/.exec(inputSource)?.[1]);
+  // The composer's shell insets the column by the band token. A literal 16px here is a third copy of
+  // one measurement (column, bands, composer), and the copy that drifts is the composer's card sitting
+  // a band's width outside the conversation.
+  const composerRule = /padding: compact \|\| inlinePlacement \? 0 : "0 var\(--composer-band-inline-padding, (\d+)px\) 8px"/.exec(inputSource);
+  assert.ok(composerRule, "the composer's shell must inset the column by the composer band token");
+  const composerPadding = Number(composerRule[1]);
   // The extension widgets' band no longer carries an inline gutter: the band class owns it, from
   // the same token the column names. Read the rule, not a literal — the inline padding this
   // assertion used to scrape out of ChatWindow.tsx is gone, and its absence is the point.
@@ -141,4 +146,37 @@ test("the transcript column and the cards docked above the composer are one inse
     /margin-inline|margin-left|margin-right|padding-inline|padding-left|padding-right|max-width/,
     "the turn's files card carries no side inset of its own: it stands on its container's axis",
   );
+});
+
+test("the gutter probe measures the conversation's own scrollbar, not the engine's default", () => {
+  // "The chat content is centred a little to the right." The centred transcript column is padded
+  // on the left by the width the scrollport's bar takes, read from a zero-content twin; the cards
+  // docked above the composer are padded by the same number on both edges. They share a centre
+  // only while that number IS the conversation's bar. In app/native-theme.css the conversation's
+  // bar is the overlay-scrollbar family — `scrollbar-width: thin`, and a 7px legacy bar on engines
+  // without it — while a bare twin answers the engine default: 15px in a WebKit that takes 7px, 17px
+  // in a Chromium that takes none. The column then sits half the difference right of the "Edited
+  // files" card, the Task Progress card and the composer, on the desktop shell and on a phone.
+  assert.match(
+    source,
+    /className="chat-gutter-probe pointer-events-none absolute left-0 top-0 h-px w-24 overflow-y-scroll opacity-0"/,
+    "the gutter probe must carry the class that gives it the conversation's scrollbar styling",
+  );
+  const groups = [
+    /\.chat-scroll-container, \.chat-gutter-probe\) \{/,
+    /\.chat-scroll-container, \.chat-gutter-probe\)\.is-scrolling \{/,
+    /\.chat-scroll-container, \.chat-gutter-probe\)::-webkit-scrollbar \{/,
+    /\.chat-scroll-container, \.chat-gutter-probe\)::-webkit-scrollbar-thumb \{/,
+    /\.chat-scroll-container, \.chat-gutter-probe\)\.is-scrolling::-webkit-scrollbar-thumb \{/,
+    /\.chat-scroll-container, \.chat-gutter-probe\)\.is-scrolling::-webkit-scrollbar-thumb:hover \{/,
+  ];
+  for (const group of groups) {
+    assert.match(nativeThemeCss, group, "every rule that shapes the conversation's bar must shape the probe's bar");
+  }
+  // The thin bar is the declaration that makes the reserved width 0 in Chromium; a probe outside
+  // the family never sees it.
+  const familyOpen = nativeThemeCss.indexOf(":is(.file-tree-scroll");
+  const familyRule = nativeThemeCss.slice(familyOpen, nativeThemeCss.indexOf("\n}", familyOpen));
+  assert.match(familyRule, /scrollbar-width: thin;/, "the family's thin bar is what the probe has to measure");
+  assert.match(familyRule, /scrollbar-color: transparent transparent;/);
 });

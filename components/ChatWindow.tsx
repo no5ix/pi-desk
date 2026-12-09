@@ -2153,11 +2153,19 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       />
       {/* Zero-content twin of the message scrollport: same scrollbar styling and
           a forced track, so it reports the exact width the real scrollbar takes
-          before any content renders one. */}
+          before any content renders one. `chat-gutter-probe` is what makes "same
+          scrollbar styling" true — it is the class that puts this box in the
+          overlay-scrollbar family in app/native-theme.css, beside
+          `chat-scroll-container`. Without it the probe answers the engine's
+          default bar (15px in a WebKit that takes the family's 7px, 17px in a
+          Chromium that takes none with `thin`) and the transcript gets padded by
+          the difference: the chat content lands a few pixels right of the "Edited
+          files" card, the Task Progress card and the composer, running or completed,
+          on the desktop shell and on a phone. */}
       <div
         ref={scrollbarGutterProbeRef}
         aria-hidden="true"
-        className="pointer-events-none absolute left-0 top-0 h-px w-24 overflow-y-scroll opacity-0"
+        className="chat-gutter-probe pointer-events-none absolute left-0 top-0 h-px w-24 overflow-y-scroll opacity-0"
       />
 
       {isDragOver && (
