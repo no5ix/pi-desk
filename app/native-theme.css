@@ -48,7 +48,13 @@
    * the composer's own shell name this one token, so those cards are one column on every
    * viewport and cannot drift. It is a token because the phone pass used to shrink only the
    * live card's inset (16px → 10px) and leave nothing else, which made the "Edited N files"
-   * card a different width than the Task Progress card directly above it. */
+   * card a different width than the Task Progress card directly above it.
+   *
+   * The transcript column names this token too: `CHAT_COLUMN_PADDING` in components/ChatWindow.tsx
+   * is `var(--composer-band-inline-padding, 16px)`, never a second literal 16. That is the axis a
+   * finished turn's "Edited N files" card stands on — the card is in the column, while the running
+   * turn's copy of it is inside the band — so the token is what keeps the one card on the Task
+   * Progress card's edges in both states. Change the number here and the transcript moves with it. */
   --composer-band-inline-padding: 16px;
 }
 @media (min-resolution: 2dppx) {
@@ -14995,6 +15001,11 @@ html.native-desktop :is(
 /* Spans the reply's full width and uses the table / process-details card
    recipe (hairline border, 10px radius, translucent surface) so it reads as
    part of the transcript under vibrancy and in both themes. */
+/* No side inset and no width of its own: the card stands on its container's axis, which is
+   * exactly the point. In the transcript that axis is `CHAT_COLUMN_PADDING` (the band token),
+   * docked above the composer it is `.chat-live-files-inner` inside `.chat-live-files` (the same
+   * token). An inset written here would move the finished turn's card off the Task Progress
+   * card's edges — the two states would stop being one column. */
 .turn-files-card {
   width: 100%;
   margin-top: 10px;

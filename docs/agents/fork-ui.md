@@ -501,6 +501,20 @@ mobile device, the edited files panel width should be the same as task progress"
 card sat wider than the Task Progress card directly above it. A band that wants a different inset moves
 the token, never one card's `padding`.
 
+The transcript reads the same token: `CHAT_COLUMN_PADDING` in `components/ChatWindow.tsx` is
+`var(--composer-band-inline-padding, 16px)`, never a literal, because the two copies of the "Edited N files"
+card live on different containers — the running turn's card is inside `.chat-live-files`, a band inset by the
+token, and a finished turn's card is a row of the transcript, inset by the column's padding. A literal in the
+column is a second copy of one measurement, and the pair drifting is the report "when the session is completed
+the edited files panel is a little to the right; while it is running it is normal": the finished card sat a
+band's width wider than the Task Progress card under it while the running card, already inside the inset band,
+stood aligned. The cap is the same single source: the Task Progress panel and the message column are both
+capped by `--chat-content-max-width`, and `.turn-files-card` insets nothing of its own — it stands on its
+container's axis, which is the only axis at which both states of the card are one column. Measured on the
+running app with the right panel open and closed, at the 820px cap and under it: the finished card, the Task
+Progress card and the composer's card share x and width at every width. `components/ChatWindow.composer-alignment.test.mjs`
+pins the token, the cap and the card's own emptiness.
+
 A row that appears above the composer card **opens**, and the row that leaves **closes** —
 `components/ComposerPrepareRow.tsx` and its keyframes in `app/native-theme.css` (the image
 previews, the armed Send Later pill). The composer floats over the transcript and the list ends with

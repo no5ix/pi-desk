@@ -173,7 +173,16 @@ interface Props {
 // The chat-minimap gutter was removed with the fork's ChatMinimap deletion;
 // the overlay keeps the name with zero width so the toast column spans full width.
 const CHAT_MINIMAP_WIDTH = 0;
-const CHAT_COLUMN_PADDING = 16;
+/* The transcript column's side inset IS the inset of the cards docked above the composer, and
+ * it names the CSS token that owns that inset (`--composer-band-inline-padding` in
+ * app/native-theme.css). The running turn's "Edited files" card, the Task Progress card, the
+ * chat's "needs the computer" row and the composer's shell take that token as their band inset;
+ * a finished turn's "Edited N files" card takes this padding on the column, because it lives in
+ * the transcript, not in a band. Two numbers for one column is the drift that leaves the
+ * finished card a band's width wider than the Task Progress card directly under it — the
+ * "Edited files" panel reading as shoved out of the column while the session runs it sits
+ * perfectly aligned. One number, in one place, on every viewport. */
+const CHAT_COLUMN_PADDING = "var(--composer-band-inline-padding, 16px)";
 
 function hasFinalAssistantAnswer(message: AgentMessage): boolean {
   if (message.role !== "assistant") return false;
@@ -2203,7 +2212,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           display: "flex",
           // Toasts live in the top-right corner
           justifyContent: "flex-end",
-          padding: `0 ${CHAT_COLUMN_PADDING}px`,
+          padding: `0 ${CHAT_COLUMN_PADDING}`,
           pointerEvents: "none",
         }}
       >
@@ -2238,7 +2247,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             visibility: pendingScrollRestore && !loading ? "hidden" : undefined,
           }}
         >
-          <div style={{ minWidth: 0, padding: `0 ${CHAT_COLUMN_PADDING}px` }}>
+          <div style={{ minWidth: 0, padding: `0 ${CHAT_COLUMN_PADDING}` }}>
             <div ref={messageContentRef} onPointerUp={captureQuotedSelection} style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
             {loading ? (
               <div className="chat-loading-hint">{t("chat.loadingSession")}</div>
