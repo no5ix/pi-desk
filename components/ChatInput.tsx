@@ -1807,6 +1807,9 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // insertText keeps the edit on the native undo stack and fires the input
       // event that updates the controlled value.
       document.execCommand(edit.text ? "insertText" : "delete", false, edit.text);
+      // An ordered item's edit carries the renumbered siblings below it, so the
+      // caret goes back to the new item's text, not to the end of that tail.
+      ta.setSelectionRange(edit.caret, edit.caret);
     };
     ta.addEventListener("beforeinput", continueList);
     return () => ta.removeEventListener("beforeinput", continueList);
