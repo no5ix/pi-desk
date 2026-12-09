@@ -354,6 +354,17 @@ export function TaskProgressPanel({
     foldRef.current = next;
     setExpanded(next.expanded);
   }, [hasContent, runActive, editing]);
+  // The reader's own gestures are the rule's fourth case, and they are written into the rule's
+  // **state**, never only into `expanded`. A fold set on the state alone leaves `foldRef.expanded`
+  // on the fold the reader left, and the next beat of the effect — the `editing` beat that opening
+  // the plan editor is — writes that stale value back over the gesture. That is the pair: the edit
+  // glyph on a folded band opened nothing, and Cancel folded the card back to a bare band instead of
+  // leaving the expanded rows the draft replaced.
+  const setFold = (next: boolean) => {
+    foldRef.current = { ...foldRef.current, expanded: next };
+    setExpanded(next);
+  };
+  const toggleFold = () => setFold(!foldRef.current.expanded);
   const canWritePlan = Boolean(onSavePlan) && canEditPlan;
 
   const displayedPlan = editing ? draft : plan;
@@ -375,8 +386,9 @@ export function TaskProgressPanel({
   const startEditing = () => {
     setDraft(plan ? { ...plan, tasks: plan.tasks.map((task) => ({ ...task })) } : emptyPlanDraft());
     setEditing(true);
-    // A draft behind a folded band is a draft nobody sees, so opening the editor opens the card.
-    setExpanded(true);
+    // A draft behind a folded band is a draft nobody sees, so opening the editor opens the card —
+    // through the fold's own state, so the rule's next beat leaves it open.
+    setFold(true);
   };
   const canSaveDraft = Boolean(draft?.title.trim())
     && (draft?.tasks.length ?? 0) > 0
@@ -389,7 +401,7 @@ export function TaskProgressPanel({
           type="button"
           className="task-progress-heading"
           aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
+          onClick={toggleFold}
         >
           <span className="task-progress-heading-main">
             <PlanGlyph className="task-progress-heading-icon" />
@@ -466,7 +478,7 @@ export function TaskProgressPanel({
           className="task-progress-collapse"
           aria-expanded={expanded}
           aria-label={expanded ? "Collapse task progress" : "Expand task progress"}
-          onClick={() => setExpanded((value) => !value)}
+          onClick={toggleFold}
         >
           <Chevron className="task-progress-chevron" />
         </button>

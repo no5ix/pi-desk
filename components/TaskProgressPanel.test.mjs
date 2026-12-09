@@ -69,6 +69,15 @@ test("a card is folded when it is opened, and the conversation's own run is what
   assert.match(panelSource, /const \[expanded, setExpanded\] = useState\(false\);/);
   assert.match(panelSource, /const foldRef = useRef\(initialTaskPlanFold\(hasContent\)\);/);
   assert.match(panelSource, /taskPlanFoldStep\(foldRef\.current, \{ hasContent, runActive, editing \}\)/);
+  // The reader's own gestures are written into the rule's **state**, never only into `expanded`:
+  // a fold set on the state alone leaves `foldRef.expanded` on the fold the reader left, and the
+  // `editing` beat that opening the plan editor is writes that stale value back over the gesture.
+  // That is the pair: the edit glyph on a folded band opened nothing, and Cancel folded the card
+  // back to a bare band instead of leaving the expanded rows the draft had replaced.
+  assert.match(panelSource, /const setFold = \(next: boolean\) => \{[\s\S]*?expanded: next/);
+  assert.match(panelSource, /const toggleFold = \(\) => setFold\(!foldRef\.current\.expanded\);/);
+  assert.match(panelSource, /setEditing\(true\);[\s\S]*?setFold\(true\);/, "opening the editor opens the card through the fold's state");
+  assert.doesNotMatch(panelSource, /setExpanded\(\(value\) => !value\)/, "no fold gesture bypasses the rule's state");
   assert.match(chatWindowSource, /runActive=\{sessionBusy\}/);
 });
 

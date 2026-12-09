@@ -689,7 +689,14 @@ Three rules keep that empty card cheap and its editor honest:
   the composer for a conversation the reader only walked into, which is the report "when switch to a
   session, don't expand the task progress by default". `ChatWindow` hands the card
   `runActive={sessionBusy}`, the conversation's own run: switching to an idle conversation stays
-  folded, the reader's first prompt opens the card it is working in.
+  folded, the reader's first prompt opens the card it is working in. The reader's own gestures are
+  that rule's fourth case, and they are written into the rule's **state** — `setFold`/`toggleFold`
+  record into `foldRef` and then set `expanded`. A fold set on the state alone leaves
+  `foldRef.expanded` on the fold the reader left, and the next beat of the effect (the `editing` beat
+  that opening the plan editor is) writes that stale value back over the gesture: the edit glyph on a
+  folded band opened nothing, and Cancel folded the card to a bare band instead of leaving the
+  expanded rows the draft had replaced. So Edit from a folded band opens the draft, and Cancel (and
+  Save) leave the card **expanded over its rows**.
 - **Every verb is in the header band, never in the body.** The edit glyph — a sheet with a pen over
   its corner, `aria-label="Edit plan"` — is the card's one way into a plan in every state, the
   empty one included: with a plan it edits
