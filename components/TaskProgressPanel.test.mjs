@@ -52,12 +52,24 @@ test("the empty state opens a plan from the header, not from a button in its bod
   assert.doesNotMatch(panelSource, /function PencilIcon|<PencilIcon \/>/);
 });
 
-test("a card with nothing to read is folded by default; a card with a plan opens", () => {
+test("a card is folded when it is opened, and the conversation's own run is what opens it", () => {
+  // The report: "when switch to a session, don't expand the task progress by default". The panel is
+  // keyed on the session and mounts while that session's messages load, so a switch is a fresh mount
+  // over an empty plan and the conversation's own plan arrives on the beat after. A fold that
+  // follows content appearing expands rows above the composer for a conversation the reader only
+  // walked into. `lib/task-tracker/fold.test.mjs` drives the sequence; this pins the card's mount.
   const empty = render({ lines: [], onSavePlan: () => {} });
   assert.match(empty, /aria-expanded="false"/);
   assert.doesNotMatch(empty, /aria-expanded="true"/);
   const planned = render({ lines: planLines([task("a", "in_progress", "Read the report")]), onSavePlan: () => {} });
-  assert.match(planned, /aria-expanded="true"/);
+  assert.match(planned, /aria-expanded="false"/);
+  assert.doesNotMatch(planned, /aria-expanded="true"/);
+  // The rule lives in one pure module, and the conversation's run — not the plan's presence — is
+  // the signal the page hands it.
+  assert.match(panelSource, /const \[expanded, setExpanded\] = useState\(false\);/);
+  assert.match(panelSource, /const foldRef = useRef\(initialTaskPlanFold\(hasContent\)\);/);
+  assert.match(panelSource, /taskPlanFoldStep\(foldRef\.current, \{ hasContent, runActive, editing \}\)/);
+  assert.match(chatWindowSource, /runActive=\{sessionBusy\}/);
 });
 
 test("the draft rides the card's animated fold instead of unmounting under it", () => {

@@ -678,11 +678,18 @@ sessions that do not load the task-tracker extension.
 
 Three rules keep that empty card cheap and its editor honest:
 
-- **A card with nothing to read is folded by default** (`useState(hasContent)`), and the fold
-  follows the card's one content rule at its **transitions** (`hadContentRef`): a plan the agent
-  creates opens the card, a plan the agent empties folds it. Keyed on the transition, not the
-  state, is what leaves a reader who folded a card full of rows alone — it has content the whole
-  time, so nothing re-opens it under them. A card with content opens.
+- **The card is folded whenever it is opened, and the conversation's own run is what opens it.**
+  The rule is a pure module, `lib/task-tracker/fold.ts`: a card starts **folded**, a run the card
+  sees **start** opens it, a plan the agent **empties** folds it, and every other beat leaves the
+  reader's own fold standing (so a reader who folded a card full of rows is never re-opened under —
+  the plan has content the whole time). The card is keyed on the session **and mounts while that
+  session's messages load**, so a **session switch** is a fresh mount over an empty plan and then the
+  conversation's replayed plan arriving. Folding on the plan's presence — the old
+  `useState(hasContent)` plus the `hadContentRef` content transition — expanded a block of rows above
+  the composer for a conversation the reader only walked into, which is the report "when switch to a
+  session, don't expand the task progress by default". `ChatWindow` hands the card
+  `runActive={sessionBusy}`, the conversation's own run: switching to an idle conversation stays
+  folded, the reader's first prompt opens the card it is working in.
 - **Every verb is in the header band, never in the body.** The edit glyph — a sheet with a pen over
   its corner, `aria-label="Edit plan"` — is the card's one way into a plan in every state, the
   empty one included: with a plan it edits
@@ -748,7 +755,8 @@ the header's left-side fraction, the header's edit glyph, the editor's animated 
 cross-fade, the field glyphs and the remove plate, the row's mark-without-a-status-word and its
 breathing dot, the delegated agent's dot, the two
 exceptions, and the sheet;
-`lib/task-tracker/extension.test.mjs` pins automatic durable plan creation before model work, including tiny tasks and replacement on subsequent runs; `lib/task-tracker/plan.test.mjs` pins the one-task starter shape.
+`lib/task-tracker/extension.test.mjs` pins automatic durable plan creation before model work, including tiny tasks and replacement on subsequent runs; `lib/task-tracker/plan.test.mjs` pins the one-task starter shape;
+`lib/task-tracker/fold.test.mjs` drives the fold beat by beat — the session switch that replays a plan stays folded, a run the card sees start opens it, the reader's fold stands.
 
 ## Conversation find
 

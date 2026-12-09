@@ -9,6 +9,7 @@ import {
   type TaskPlanItem,
   type TaskStatus,
 } from "@/lib/task-tracker/plan";
+import { initialTaskPlanFold, taskPlanFoldStep } from "@/lib/task-tracker/fold";
 import type { AgentRunStall } from "@/hooks/useAgentSession";
 
 /** The same chevron the turn's "Edited files" header uses: it points right folded
@@ -274,12 +275,16 @@ export function TaskProgressPanel({
   lines,
   subagents = [],
   stall = null,
+  runActive = false,
   onSavePlan,
   canEditPlan = true,
 }: {
   lines: string[];
   subagents?: SubagentProgressItem[];
   stall?: AgentRunStall | null;
+  /** True while this conversation has a run in flight. The card opens for a run the reader is
+   *  watching; a plan a session load replays opens nothing (see `lib/task-tracker/fold.ts`). */
+  runActive?: boolean;
   onSavePlan?: (plan: TaskPlan) => void;
   /** False where the conversation registers no `update_plan` tool — a locked chat, a side
    *  chat — so the card never offers a plan that conversation cannot persist. */
@@ -292,10 +297,11 @@ export function TaskProgressPanel({
   // the one visibility rule that remains (a session with no plan tool shows the card only
   // when it has content) — see `planToolAvailable` in `ChatWindow`.
   const hasContent = Boolean(plan) || subagents.length > 0 || Boolean(stall);
-  // A card with nothing to read is folded by default: its band is one line reading `0/0` and
-  // takes no room above the composer until there is a step to show. A card with content opens.
-  // It is the default, never a lock — the fold stays the reader's control.
-  const [expanded, setExpanded] = useState(hasContent);
+  // The card is born folded, in every state. A card that opens itself over a plan it did not watch
+  // appear pushes a block of rows above the composer for a conversation the reader only walked into
+  // — and it is what a card mounted while a session's messages load does next, because the plan
+  // arrives on the beat after. The band reads its count in one line; the reader opens the card.
+  const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<TaskPlan | null>(plan);
   // The rows and the draft are one animated pair, never two boxes that trade places: the rows
@@ -333,18 +339,21 @@ export function TaskProgressPanel({
   useEffect(() => {
     if (!editing && !editorMounted) setDraft(plan);
   }, [plan, editing, editorMounted]);
-  // The fold follows the card's one content rule, and the *transition* is the trigger
-  // (`hadContentRef`), never the state: an empty card is folded (the default the reader met), a
-  // card the agent just gave a plan opens to show it, and a plan the agent empties folds back.
-  // Keying on the transition is what leaves a reader who folded a card full of rows alone: the
-  // card has content the whole time, so nothing ever re-opens it under them.
-  const hadContentRef = useRef(hasContent);
+  // The fold is a rule about the reader, not the plan's shadow (`lib/task-tracker/fold.ts`): a card
+  // is folded when it is opened, a run the card sees **start** opens it, a plan the agent empties
+  // folds it, and every other beat leaves the reader's own fold standing.
+  //
+  // The card is keyed on the session and mounts while that session's messages load, so a **session
+  // switch** is: mount with no plan → the session's replayed plan arrives. A fold that follows
+  // content arrival expands that pair above the composer for a conversation the reader only walked
+  // into — the whole report — and the same rule re-opens a card the reader folded over a plan that
+  // stayed full. A run in flight is the one thing allowed to move the card by itself.
+  const foldRef = useRef(initialTaskPlanFold(hasContent));
   useEffect(() => {
-    const hadContent = hadContentRef.current;
-    hadContentRef.current = hasContent;
-    if (editing || hadContent === hasContent) return;
-    setExpanded(hasContent);
-  }, [hasContent, editing]);
+    const next = taskPlanFoldStep(foldRef.current, { hasContent, runActive, editing });
+    foldRef.current = next;
+    setExpanded(next.expanded);
+  }, [hasContent, runActive, editing]);
   const canWritePlan = Boolean(onSavePlan) && canEditPlan;
 
   const displayedPlan = editing ? draft : plan;

@@ -2781,6 +2781,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 lines={taskTrackerLines ?? []}
                 subagents={subagentTasks}
                 stall={runStall}
+                // The card opens for a run the reader watches, never for the plan a session load
+                // replays: `sessionBusy` is that conversation's own run, so switching to an idle
+                // conversation leaves its card folded.
+                runActive={sessionBusy}
                 canEditPlan={planToolAvailable}
                 onSavePlan={saveManualTaskPlan}
               />
