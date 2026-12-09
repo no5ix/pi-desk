@@ -31,7 +31,18 @@ test("a connection-level fault is a transport fault, with its code and syscall n
   assert.deepEqual(transportFault(reset), { code: "ECONNRESET", syscall: "read", message: "read ECONNRESET" });
 
   // The write side of the same event, and the socket destroyed under a write: measured, a reset
-  // peer whose read side is handled dies next on `EPIPE at afterWriteDispatched`.
+  // peer whose read side is handled dies next on `EPIPE at afterWriteDispatched` - and that is the
+  // second report this fork received:
+  //   FATAL Error: write EPIPE
+  //     at afterWriteDispatched (node:internal/stream_base_commons:138:10)
+  //     at writeGeneric (node:internal/stream_base_commons:126:10)
+  //     at Socket._writeGeneric (node:net:1324:11)
+  //     ...
+  //     at Socket.ondata (node:internal/streams/readable:1031:24)
+  // a pipe's data handler writing into a socket whose peer is gone.
+  const writeEpipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE", errno: -32, syscall: "write" });
+  assert.equal(isTransientTransportError(writeEpipe), true);
+  assert.deepEqual(transportFault(writeEpipe), { code: "EPIPE", syscall: "write", message: "write EPIPE" });
   for (const code of ["EPIPE", "ECONNABORTED", "ENOTSOCK"]) {
     assert.equal(isTransientTransportError(socketError(`write ${code}`, { code })), true, code);
   }

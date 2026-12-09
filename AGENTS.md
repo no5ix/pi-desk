@@ -567,7 +567,9 @@ Each one undid a real regression; the linked note has the reasoning.
   guarded (`guardSocket`, `pipeUpgradePair`), and `runtime/crash-policy.ts` tolerates a connection-level
   fault (`ECONNRESET`, `EPIPE`, `ECONNABORTED`, `ENOTSOCK`, `ERR_STREAM_*`, Node's bare `read ECONNRESET`)
   as a logged, counted, rate-limited line while the daemon keeps serving; every other exception stays
-  fatal with its crash report. The measured outage was one browser tab: `FATAL Error: read ECONNRESET at
+  fatal with its crash report. The read side (`read ECONNRESET at TCP.onStreamRead`) and the write side
+  (`write EPIPE at afterWriteDispatched`, a pipe writing into a socket whose peer is gone) are one class
+  on one pair: guard only one side and the process dies on the other. The measured outage was one browser tab: `FATAL Error: read ECONNRESET at
   TCP.onStreamRead`, exit 1, every session in the process ended, and the parent-death watch stopped the
   Next.js server with it. Never give a socket in the runtime process no owner, and never widen the
   tolerated list (`ECONNREFUSED` and `EAI_AGAIN` are excluded on purpose: they name a missing handler).

@@ -136,7 +136,12 @@ a classifier that absorbs them hides the bug it should be reporting.
 The load-bearing half is at the sockets, not at the gate. **Node's HTTP server stops answering
 socket errors the moment it hands the connection to the `upgrade` handler** - a websocket becomes
 this process's raw `net.Socket`, detached - and `runtime/gateway.ts` proxied websockets by piping one
-raw socket into another with no `error` handler on either. `guardSocket` and `pipeUpgradePair` are
+raw socket into another with no `error` handler on either. The fault arrives from either end of that
+pair: the read side (`read ECONNRESET at TCP.onStreamRead`) and the write side (`write EPIPE at
+afterWriteDispatched`, a pipe's data handler writing into a socket whose peer is gone - the second
+outage reported here, whose launcher line said `pid 1` because the runtime was already gone and the
+launcher had been reparented to init). One guard per socket owns both directions, and measured, a pair
+with only one side guarded simply dies on the other. `guardSocket` and `pipeUpgradePair` are
 the fix, and `guardSocket` is the pattern for any socket this process takes over: name the side that
 hung up in the log, destroy the socket, never re-emit. The gate is the last line, for the sockets
 this process cannot guard at the source (a proxy tunnel from `https-proxy-agent`, an SDK's keep-alive
@@ -666,7 +671,8 @@ one registry, local-only, no abort on disconnect, the UI states), `runtime/event
 (the numbering, the window, the gap), `runtime/process.test.mjs` (a real runtime process: health,
 info, RPC, auth, protocol refusal, idempotency, replay, and the shutdown record),
 `runtime/gateway-socket-resets.test.mjs` (the gateway's raw sockets in a real child process: a client
-reset at every point of a proxied connection, a reset storm, and the crash policy taking a fault from
+reset at every point of a proxied connection, a reset storm, the tunnel's **write** direction - a
+Next-side reset while the client keeps streaming - and the crash policy taking a fault from
 a socket no guard owns), and `runtime/crash-policy.test.mjs` (which faults the daemon survives and
 which still exit it, and the storm window that keeps the log readable). The modules the
 web process loads are strip-types-safe, and the architecture test says so — a type form `node

@@ -55,7 +55,18 @@ const unowned = createNetServer((socket) => {
 });
 unowned.listen(0, "127.0.0.1");
 
+const tunnels = new Set();
 const next = createServer((request, response) => {
+  if (request.url === "/__kill-tunnels") {
+    // Next restarts and the dev server's HMR server goes away: every tunnel socket this side owns is
+    // reset while the gateway is writing into it. This is the write direction of the same fault -
+    // 'write EPIPE at afterWriteDispatched', inside a pipe's data handler - the twin of the read-side
+    // ECONNRESET, and the report the gateway's guards have to own on the Next side of the tunnel.
+    for (const socket of tunnels) socket.resetAndDestroy();
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end("tunnels-reset");
+    return;
+  }
   if (request.url === "/__leak") {
     // Arm the fault: a client that resets the unowned listener's accepted socket. The error event
     // lands on a socket nobody guards, which is the reported crash.
@@ -87,7 +98,8 @@ const next = createServer((request, response) => {
 next.on("upgrade", (request, socket) => {
   socket.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: aa==\\r\\n\\r\\n");
   const tick = setInterval(() => { try { socket.write(": ping\\n\\n"); } catch { /* gone */ } }, 20);
-  socket.on("close", () => { clearInterval(tick); console.log("NEXT_TUNNEL_CLOSED"); });
+  tunnels.add(socket);
+  socket.on("close", () => { clearInterval(tick); tunnels.delete(socket); console.log("NEXT_TUNNEL_CLOSED"); });
   socket.on("error", () => { clearInterval(tick); console.log("NEXT_TUNNEL_ERROR"); });
 });
 await new Promise((resolveReady) => next.listen(0, "127.0.0.1", resolveReady));
@@ -301,6 +313,53 @@ test("a client that vanishes mid-stream, mid-upload, or mid-handshake is closed,
     for (let attempt = 0; attempt < 60 && !survivor.text().includes("next-ok"); attempt += 1) await sleep(50);
     assert.match(survivor.text(), /next-ok/);
     for (const socket of [stream, upload, garbage, early, survivor]) socket.socket.destroy();
+  });
+});
+
+test("the tunnel's write side: Next resetting mid-stream is owned, not fatal", async () => {
+  await withGateway(async (gateway) => {
+    // The twin of the reported read-side crash. The user's second report is the write direction:
+    //   FATAL Error: write EPIPE
+    //     at afterWriteDispatched (node:internal/stream_base_commons:138:10)
+    //     ...
+    //     at Socket.ondata (node:internal/streams/readable:1031:24)
+    // - a pipe's data handler writing into a socket whose peer is gone, on a socket that had no
+    // owner. Here the gateway is streaming client bytes into the tunnel while the Next side resets:
+    // a dev-server restart, an HMR server that goes away, Next killed mid-request.
+    const tab = client(gateway.port);
+    tab.send("GET /_next/webpack-hmr?id=write HTTP/1.1\r\nHost: 127.0.0.1:" + String(gateway.port)
+      + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: AAAA\r\n\r\n");
+    for (let attempt = 0; attempt < 60 && !tab.text().includes("101 Switching Protocols"); attempt += 1) await sleep(50);
+    assert.match(tab.text(), /101 Switching Protocols/);
+
+    // The client keeps talking, so the gateway keeps writing into the tunnel's Next side.
+    const streaming = setInterval(() => { try { tab.socket.write(Buffer.alloc(4096, 120)); } catch { /* gone */ } }, 15);
+    try {
+      const killer = client(gateway.port);
+      killer.send("GET /__kill-tunnels HTTP/1.1\r\nHost: 127.0.0.1:" + String(gateway.port) + "\r\n\r\n");
+      for (let attempt = 0; attempt < 60 && !killer.text().includes("tunnels-reset"); attempt += 1) await sleep(50);
+      // An unowned tunnel socket dies here: the reset of the Next side is the fault, and a process
+      // that dies of it never answers the kill request. Say that in the message, with the log.
+      gateway.assertAlive("after the tunnel's Next side was reset mid-write");
+      assert.match(killer.text(), /tunnels-reset/, "the gateway relayed the kill request: " + gateway.output());
+
+      await gateway.expect(/dropped the Next.js \(websocket\) connection:/, "the guard's line for the tunnel's Next side");
+      await sleep(250);
+      gateway.assertAlive("after the tunnel's Next side reset mid-write");
+      assert.doesNotMatch(gateway.output(), /GUARD FATAL/, "the write-side fault never reached the fatal path");
+      assert.doesNotMatch(gateway.output(), /GUARD transport reset tolerated/,
+        "the tunnel socket is owned, so the crash policy never had to take it: " + gateway.output());
+
+      // The tunnel is torn down on both sides and the gateway keeps serving.
+      await gateway.expect(/NEXT_TUNNEL_CLOSED/, "the tunnel's close, seen by Next");
+      const survivor = client(gateway.port);
+      survivor.send("GET / HTTP/1.1\r\nHost: 127.0.0.1:" + String(gateway.port) + "\r\n\r\n");
+      for (let attempt = 0; attempt < 60 && !survivor.text().includes("next-ok"); attempt += 1) await sleep(50);
+      assert.match(survivor.text(), /next-ok/);
+      for (const socket of [tab, killer, survivor]) socket.socket.destroy();
+    } finally {
+      clearInterval(streaming);
+    }
   });
 });
 
