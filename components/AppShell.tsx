@@ -35,6 +35,7 @@ import {
   persistedEditorLayout,
   showTab,
   splitGroup,
+  swapTab,
   withSplitRatio,
   type EditorGroup,
   type EditorLayout,
@@ -2823,8 +2824,22 @@ export function AppShell() {
     const replacement = tab.closing === "restart" ? newTerminalTab(tab.cwd) : null;
     const remaining = terminalTabs.filter((item) => item.id !== tab.id);
     setTerminalTabs((tabs) => tabs.flatMap((item) => item.id !== tab.id ? [item] : replacement ? [replacement] : []));
+    if (replacement) {
+      // A restart is the same tab with a new shell, so the reader stays on it. The
+      // shell's id is the tab's id, so the tab changes identity, and the close-then-
+      // show pair gets that wrong: `closeTabs` falls the column back to the tab that
+      // is last in its strip, and the "keep the active tab unless it is the tab that
+      // closed" updater reads the layout **after** that write — it is handed the
+      // fallback, never the closed id, so it keeps the fallback. Restart terminal
+      // landed on a document while the restarted shell sat mounted, listed, and
+      // hidden. Swap the ids in one write, in the closed tab's own slot, and carry
+      // the strip's order with them so the row does not jump to the end either.
+      setEditorLayout((prev) => swapTab(prev, tab.id, replacement.id));
+      setPanelTabOrder((order) => order.map((id) => (id === tab.id ? replacement.id : id)));
+      return;
+    }
     setEditorLayout((prev) => closeTabs(prev, [tab.id]));
-    setActiveFileTabId((current) => current !== tab.id ? current : replacement?.id ?? remaining.at(-1)?.id ?? fileTabs.at(-1)?.id ?? null);
+    setActiveFileTabId((current) => current !== tab.id ? current : remaining.at(-1)?.id ?? fileTabs.at(-1)?.id ?? null);
     // Closing a shell does not close the panel: the tabs that are left are what the
     // reader opened, and a panel that empties itself is not theirs to lose.
   };

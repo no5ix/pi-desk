@@ -170,6 +170,48 @@ export function showTab(layout: EditorLayout, tabId: string): EditorLayout {
   return home ? focusTab(layout, home.id, tabId) : openInGroup(layout, tabId);
 }
 
+/**
+ * One tab becomes another: same column, same slot, and the column keeps showing it.
+ *
+ * A workspace shell restarted from its own header is a new process, and the shell's
+ * id *is* the tab's id, so the tab has to change identity under the reader. The
+ * obvious pair — `closeTabs` then `showTab` for the new id — is what moves the
+ * reader: `closeTabs` falls the column back to the tab that is **last in its
+ * strip**, and a caller that then asks for the new id with the usual "keep the
+ * active tab unless it is the tab that closed" updater reads the layout *after*
+ * that write, so it is handed that fallback, never the closed id, and keeps it.
+ * The restarted shell ends up mounted, listed in the strip, and hidden behind a
+ * document nobody picked.
+ *
+ * One write, in place: the slot, the order, the column and the shown tab stay
+ * exactly where the reader left them.
+ */
+export function swapTab(layout: EditorLayout, fromTabId: string, toTabId: string): EditorLayout {
+  const home = groupOfTab(layout, fromTabId);
+  // A tab no column holds has no slot to inherit: the replacement joins the active
+  // column, the same rule `showTab` uses for a tab that arrives unowned.
+  if (!home) return openInGroup(layout, toTabId);
+  const groups = layout.groups.map((group) => {
+    if (group.id === home.id) {
+      return {
+        ...group,
+        tabIds: group.tabIds.map((id) => (id === fromTabId ? toTabId : id)),
+        activeTabId: toTabId,
+      };
+    }
+    if (!group.tabIds.includes(toTabId)) return group;
+    // One tab, one column: a record that already lists the replacement id loses it
+    // here, rather than painting the same shell in two strips.
+    const tabIds = group.tabIds.filter((id) => id !== toTabId);
+    return {
+      ...group,
+      tabIds,
+      activeTabId: keepActive(tabIds, group.activeTabId === toTabId ? null : group.activeTabId),
+    };
+  });
+  return { ...layout, groups, activeGroupId: home.id };
+}
+
 export function focusGroup(layout: EditorLayout, groupId: string): EditorLayout {
   if (layout.activeGroupId === groupId || !groupById(layout, groupId)) return layout;
   return { ...layout, activeGroupId: groupId };

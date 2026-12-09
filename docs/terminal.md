@@ -20,6 +20,15 @@ mounted behind inactive tabs, hidden panels, and session or project switches.
   clients. Explicitly terminating a tab waits for creation and in-flight input
   before deleting the PTY. Restart waits for termination before creating a new
   ID. Failed termination leaves the tab available to retry.
+- A restart stays on the terminal tab. The new shell's ID is the new tab's ID,
+  so the panel swaps the two IDs in place (`swapTab` in `lib/editor-groups.ts`)
+  and carries the strip's tab order with them: same column, same slot, still the
+  shown tab. Close-then-show is the wrong shape here — `closeTabs` falls a
+  column back to its last tab, and the "keep the active tab unless it is the tab
+  that closed" updater reads the layout after that write, so it keeps that
+  fallback: the reader lands on a document and the restarted shell sits mounted,
+  listed, and hidden. Explicitly closing a tab keeps the usual fallback to a tab
+  that is still open.
 - A shell exit closes the SSE stream and retains its output and exit code in
   the browser. Unobserved server records expire after the same grace period.
 - Explicit termination and expiry signal the shell, escalating to SIGKILL after
