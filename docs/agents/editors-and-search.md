@@ -155,7 +155,9 @@ own width rule off, the phone clamp kept, a whitespace-only change marked,
 `automaticLayout`, the model swap and its release), `components/monaco-diff-models.test.mjs`
 (the pair's address: one basename two directories, two views of one path, a refreshed pair,
 a side's own scheme, the per-segment escape, and a release walk that survives a model disposed
-first), `components/FileViewer.diff-identity.test.mjs` (the commit's SHA is a dependency, a
+first, and the line-read guard: the clamp past the end, every reader guarded, an in-range
+read untouched, the count read at the call, `NaN`, the guard on the instance and never the
+prototype, and the widget guarding both sides), `components/FileViewer.diff-identity.test.mjs` (the commit's SHA is a dependency, a
 new identity clears the previous diff and its denial, the late-reply guards stay, a comparison
 is read-only), `components/file-tab-state.diff-source.test.mjs` (one source per tab, in every
 direction, and the comparison's id in either order), `lib/git-changes.commit-diff.test.mjs`
@@ -1314,6 +1316,31 @@ reader came to the change to read it, and could not fix it where it was written.
   answer's `modified`: a write's settle clears the buffer a beat before the working tree is
   re-read, and painted from the record the column shows the **pre-write** text for that beat
   — the reader's words vanishing at the moment they are saved.
+- **A line number the text has given up is answered by the document's last line.** Monaco
+  computes the diff in its worker, so the change list the widget paints lags the text by one
+  computation, and the right column is the file: a delete that takes the tail away leaves a
+  short model while the list computed for the **old** text still names lines the file gave
+  up. The widget's change gutter renders from that list — `EditorGutter.render` →
+  `getBottomForLineNumber(mapping.modified.end - 1)` → `getLineMaxColumn(line)` — and
+  `TextModel` throws `Illegal value for lineNumber` inside the observable transaction that
+  renders the pane. In a development build (the app's dev server, the page the report came
+  from) the throw escapes Monaco's observer and the reader gets a crash overlay over the diff
+  they were editing; in a production build the observer files it as a constraint and the
+  change toolbar quietly stops updating. Monaco guards the range's start and not its end, so
+  the app guards the documents it owns: `guardDiffModelLineReads`
+  (`components/monaco-diff-models.ts`) is applied to both sides at the one place the pair is
+  created — the left side too, because the round trip above writes a refetched baseline into
+  it under a live diff, which is the same shrink on the other side. The clamp reads
+  `getLineCount()` at the call, so it answers about the text the document has **now**, and a
+  number that is not a number goes to the last line (Monaco's own bounds test passes `NaN`).
+  The guard is an own property of the instance, never the prototype: the `Edit` panel's
+  documents keep the strict answer, so a bad line in the app's own code stays a bug. Pinned
+  by `components/monaco-diff-models.test.mjs` (the clamp, every reader guarded, an in-range
+  read untouched, the count read at the call, `NaN`, the guard on the instance and not the
+  prototype, and the widget applying it to both sides) and `e2e/file-diff-edit.mjs`, whose
+  `?big=1` scenario runs the real widget over a 426-line pair on a **development** bundle (a
+  production bundle swallows the throw), deletes the file below a five-line change block, and
+  reads the ask for a line the file no longer has.
 - The left side is never typed in: `originalEditable: false` in every shape, and Monaco's
   `readOnly` reaches only the right column. The revert arrows and the gutter menu that an
   editable side brings apply changes **into** the right side (discard a change), and the save

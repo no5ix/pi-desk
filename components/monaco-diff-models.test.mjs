@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { diffModelUri, disposeDiffModels } from "./monaco-diff-models.ts";
+import { readFile } from "node:fs/promises";
+import { diffModelUri, disposeDiffModels, guardDiffModelLineReads } from "./monaco-diff-models.ts";
 
 /**
  * The Diff view's model addresses.
@@ -79,4 +80,118 @@ test("releasing a pair survives a model the widget disposed first", () => {
   assert.doesNotThrow(() => disposeDiffModels(pair));
   assert.equal(released.asks, 2, "the release walks the whole pair, both times");
   assert.equal(disposedTwice.asks, 2, "the already-gone model was asked, and its throw absorbed");
+});
+
+/**
+ * A document that answers line numbers the way Monaco's `TextModel` does: a line
+ * outside the text throws `Illegal value for lineNumber`, and the answer for a line
+ * inside it comes from the line itself.
+ */
+function strictModel(lines) {
+  const text = [...lines];
+  const at = (lineNumber) => {
+    if (lineNumber < 1 || lineNumber > text.length) throw new Error("Illegal value for lineNumber");
+    return text[lineNumber - 1];
+  };
+  return {
+    getLineCount: () => text.length,
+    setLines: (next) => {
+      text.length = 0;
+      text.push(...next);
+    },
+    getLineMaxColumn: (n) => at(n).length + 1,
+    getLineMinColumn: (n) => (at(n).trim().length ? at(n).search(/\S/) + 1 : 1),
+    getLineLength: (n) => at(n).length,
+    getLineContent: (n) => at(n),
+    getLineFirstNonWhitespaceColumn: (n) => (at(n).trim().length ? at(n).search(/\S/) + 1 : at(n).length + 1),
+    getLineLastNonWhitespaceColumn: (n) => (at(n).trimEnd().length ? at(n).trimEnd().length + 1 : 1),
+  };
+}
+
+const LINE_READS = [
+  "getLineMaxColumn",
+  "getLineMinColumn",
+  "getLineLength",
+  "getLineContent",
+  "getLineFirstNonWhitespaceColumn",
+  "getLineLastNonWhitespaceColumn",
+];
+
+test("a line the document no longer has is answered for its last line, not a throw", () => {
+  // The report: a Diff pane whose right column is the file, select-all and Delete.
+  // The keystroke lands in the model while the diff the worker computed for the old
+  // text is still what the widget paints, and the widget's change gutter renders
+  // that old list: `EditorGutter.render` → `getBottomForLineNumber(end - 1)` →
+  // `getLineMaxColumn(line)` → a throw inside Monaco's own render transaction, over
+  // a diff the reader was editing. Measured live in `e2e/file-diff-edit.mjs`.
+  const model = strictModel(["one", "two", "three"]);
+  assert.throws(() => model.getLineMaxColumn(400), /Illegal value for lineNumber/,
+    "the document is strict before the guard — that is the shape of the crash");
+  guardDiffModelLineReads(model);
+  assert.equal(model.getLineMaxColumn(400), model.getLineMaxColumn(3), "past the end is the last line");
+  assert.equal(model.getLineMaxColumn(0), model.getLineMaxColumn(1), "a line below the first is the first");
+  assert.equal(model.getLineContent(999), "three");
+});
+
+test("every line-taking reader is guarded", () => {
+  const model = strictModel(["  a line  ", "second"]);
+  guardDiffModelLineReads(model);
+  for (const read of LINE_READS) {
+    assert.doesNotThrow(() => model[read](9999), `${read} asked past the end`);
+    assert.doesNotThrow(() => model[read](0), `${read} asked below the first line`);
+  }
+});
+
+test("a line the document has is answered by the document, untouched", () => {
+  const model = strictModel(["alpha", "beta gamma"]);
+  guardDiffModelLineReads(model);
+  assert.equal(model.getLineContent(2), "beta gamma");
+  assert.equal(model.getLineMaxColumn(2), "beta gamma".length + 1);
+  assert.equal(model.getLineLength(1), 5);
+  assert.equal(model.getLineFirstNonWhitespaceColumn(1), 1);
+});
+
+test("the guard answers about the text the document has now", () => {
+  const model = strictModel(["a", "b", "c", "d"]);
+  guardDiffModelLineReads(model);
+  assert.equal(model.getLineContent(4), "d");
+  model.setLines(["only"]);
+  assert.equal(model.getLineContent(4), "only", "shrunk to one line: the ask lands on the line that is left");
+  assert.throws(() => strictModel(["only"]).getLineContent(4), /Illegal value for lineNumber/,
+    "the same ask on an unguarded document is the throw");
+  model.setLines(["x", "y"]);
+  assert.equal(model.getLineContent(4), "y", "and it follows the document back out");
+});
+
+test("a line number that is not a number never reaches the document", () => {
+  const model = strictModel(["first", "last"]);
+  // Monaco's own bounds test passes NaN (`NaN < 1` and `NaN > n` are both false), so
+  // an unguarded ask walks into the line projection with garbage.
+  assert.notEqual(model.getLineCount(), 0);
+  guardDiffModelLineReads(model);
+  assert.equal(model.getLineContent(Number.NaN), "last");
+  assert.equal(model.getLineMaxColumn(Number.POSITIVE_INFINITY), model.getLineMaxColumn(2));
+});
+
+test("the guard belongs to the document, never to every document", () => {
+  const guarded = strictModel(["one", "two"]);
+  const untouched = strictModel(["one", "two"]);
+  guardDiffModelLineReads(guarded);
+  assert.ok(Object.getOwnPropertyNames(guarded).includes("getLineMaxColumn"),
+    "the guard is an own property of the instance, not TextModel's prototype");
+  assert.ok(!Object.keys(guarded).includes("getLineMaxColumn"),
+    "and it is not enumerable, so copying the document does not carry it");
+  assert.throws(() => untouched.getLineMaxColumn(999), /Illegal value for lineNumber/,
+    "the `Edit` panel's documents keep the strict answer: a bad line in the app's own code stays a bug");
+});
+
+test("the Diff view guards both documents of the pair it creates", async () => {
+  // The pair's documents are born in one loop in the widget; guarding them anywhere
+  // else (only the modified side, say) leaves the other side's stale ranges — the
+  // baseline is rewritten under a live diff when a watcher's read arrives.
+  const source = (await readFile(new URL("./MonacoDiffView.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+  assert.match(source, /import \{[^}]*guardDiffModelLineReads[^}]*\} from "\.\/monaco-diff-models"/,
+    "the widget asks the module that owns the pair's documents");
+  assert.match(source, /guardDiffModelLineReads\(monaco\.editor\.createModel\(/,
+    "the guard is on the model as it is created, so no pair reaches the widget unguarded");
 });

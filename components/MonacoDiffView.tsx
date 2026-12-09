@@ -18,7 +18,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { editorOptionsOf, readEditorSettings, registerEditorCommands } from "@/lib/editor/settings/apply";
 import { registerDiffEditor } from "@/lib/editor/diff-editor-registry";
 import { installCancellationGate } from "@/lib/cancellation-gate";
-import { diffModelUri, disposeDiffModels, type DiffModel } from "./monaco-diff-models";
+import { diffModelUri, disposeDiffModels, guardDiffModelLineReads, type DiffModel } from "./monaco-diff-models";
 import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
 /**
  * The file panel's Diff view, painted by Monaco's own diff editor.
@@ -458,11 +458,14 @@ export function MonacoDiffView({
       const sidePath = side === "modified" ? (modifiedPath ?? filePath) : filePath;
       const sideLanguage = side === "modified" ? modifiedLanguage : language;
       try {
-        created.push(monaco.editor.createModel(
+        // Guarded at the one place the pair's documents are born: the worker's diff
+        // lags the text, so a keystroke that deletes lines leaves the widget's change
+        // gutter naming lines the document has given up (`monaco-diff-models.ts`).
+        created.push(guardDiffModelLineReads(monaco.editor.createModel(
           side === "original" ? original : modified,
           sideLanguage,
           monaco.Uri.parse(diffModelUri(sidePath, side, pairId)),
-        ));
+        )));
       } catch {
         // A pair is created as a unit. A side that got registered is released and
         // the widget stays on the pair it already had, so a failure never leaves

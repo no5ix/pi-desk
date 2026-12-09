@@ -30,7 +30,12 @@ import { chromium } from "playwright";
  *  6. undo in the right column gives the file back, and the machine writes that too;
  *  7. a **commit** tab's pair is history: neither column is a buffer, so both are closed;
  *  8. a comparison (`a ↔ b`) stays a reading view: its columns belong to no buffer,
- *     so its right column is closed.
+ *     so its right column is closed;
+ *  9. a keystroke that takes the file's tail away keeps the pane: the change gutter renders
+ *     the change list the worker computed for the **old** text, and the pair's documents
+ *     answer a line the file has given up with its last line. This runs on a **development**
+ *     bundle of the same fixture, because a production build files the throw as an observable
+ *     constraint and the crash the reader reported only surfaces in development.
  */
 
 const out = "test-results/e2e-file-diff-edit";
@@ -49,6 +54,32 @@ await build({
   entryNames: "fixture",
   chunkNames: "chunks/[name]-[hash]",
   assetNames: "assets/[name]-[hash]",
+});
+
+/**
+ * The same fixture in a **development** bundle of Monaco.
+ *
+ * The observable scheduler that runs the change gutter catches a computation that
+ * throws and files it as a constraint in a production build, and lets it out of the
+ * render loop in a development one. The report came from the app's dev server — the
+ * development page, with the crash overlay over the diff — so the delete scenario
+ * below runs against the build that shows the failure, and the fix is measured where
+ * the reader met it.
+ */
+await build({
+  bundle: true,
+  platform: "browser",
+  format: "esm",
+  jsx: "automatic",
+  alias: { "@": process.cwd() },
+  define: { "process.env.NODE_ENV": '"development"' },
+  loader: { ".ttf": "base64", ".woff2": "dataurl", ".woff": "dataurl", ".svg": "dataurl" },
+  logLevel: "warning",
+  entryPoints: ["e2e/file-diff-edit.fixture.jsx"],
+  outdir: out,
+  entryNames: "fixture-dev",
+  chunkNames: "chunks-dev/[name]-[hash]",
+  assetNames: "assets-dev/[name]-[hash]",
 });
 
 // Monaco computes the text diff in `editorWorkerService`. The app asks for its worker
@@ -93,9 +124,10 @@ const server = createServer(async (req, res) => {
       // fall through to the page
     }
   }
+  const stem = wanted === "/dev" ? "fixture-dev" : "fixture";
   res.setHeader("Content-Type", "text/html");
-  res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/fixture.css"><link rel="stylesheet" href="/styles.css"></head>
-<body style="margin:0;background:var(--bg)"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>`);
+  res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/${stem}.css"><link rel="stylesheet" href="/styles.css"></head>
+<body style="margin:0;background:var(--bg)"><div id="root"></div><script type="module" src="/${stem}.js"></script></body></html>`);
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}/`;
@@ -138,9 +170,14 @@ const state = () => page.evaluate(() => window.__diffState());
 async function focusRightColumn(lineIndex = 2) {
   const box = await page.locator(".monaco-diff-editor .modified-in-monaco-diff-editor").first().boundingBox();
   assert.ok(box, "the Diff pane's right column is on screen");
-  const lines = await page.locator(".monaco-diff-editor .modified-in-monaco-diff-editor .view-line").all();
+  // The column's rows appear when the diff lands, and a beat of the re-render leaves
+  // none on screen, so the row is waited for before the click is aimed at it.
+  const rows = page.locator(".monaco-diff-editor .modified-in-monaco-diff-editor .view-line");
+  await rows.first().waitFor({ state: "attached", timeout: 20000 });
+  const lines = await rows.all();
   const target = lines[Math.min(lineIndex, lines.length - 1)];
   const lineBox = await target.boundingBox();
+  assert.ok(lineBox, "the row has a box to click");
   await page.mouse.click(lineBox.x + lineBox.width - 2, lineBox.y + lineBox.height / 2);
   await page.keyboard.press("End");
 }
@@ -325,6 +362,60 @@ check("a comparison's right column is not a buffer to type in",
   `readOnly modified=${pair?.modifiedReadOnly} original=${pair?.originalReadOnly}`);
 check("the comparison's Diff pane carries no Save chip",
   (await page.evaluate(() => window.__saveChip())) === false);
+
+// 9. A keystroke that takes the file's lines away keeps the pane.
+//
+// Monaco computes the diff in its worker, so the change list the widget paints lags
+// the text by one computation. The pane's right column is the file, and select-all
+// plus Delete leaves one line while the change list computed for the old text still
+// names lines the file has given up. The widget's change gutter renders from that
+// list and asks the document for a line it does not have: `Illegal value for
+// lineNumber`, thrown inside Monaco's own render transaction — the report was a crash
+// over a diff the reader was typing in. Monaco guards the range's start and not its
+// end, so the app guards the pair's documents (`guardDiffModelLineReads`).
+await page.goto(`${base}dev?big=1`, { waitUntil: "domcontentloaded" });
+const reopened = await page
+  .waitForFunction(() => (window.__diffState?.()?.lineCount ?? 0) >= 420
+    && document.querySelectorAll(".view-line").length > 0, null, { timeout: 30000 })
+  .then(() => true)
+  .catch(() => false);
+check("the Diff tab reopened on a file whose diff is real work for the worker", reopened,
+  JSON.stringify({ lines: (await state())?.lineCount }));
+// The reader's ordinary beat, where a keystroke writes on its own: the section above
+// switched auto save off, and the setting belongs to the device, not to one page load.
+await page.evaluate(() => window.__setAutoSave(true));
+await page.waitForTimeout(250);
+// The reader's gesture: the caret inside the file's first change block, the whole tail
+// below it selected, one Delete. What is left is **fewer lines than the block spans**.
+const tail = await page.evaluate(() => window.__selectTail(5));
+check("the reader's selection runs from inside the change block to the end of the file",
+  (tail?.lines ?? 0) >= 420, JSON.stringify(tail));
+await page.keyboard.press("Delete");
+// The beat the crash lived in: the short model is here, the worker's answer for it is
+// on its way, and the change gutter renders the change list it already has — whose first
+// block spans modified lines 3..7, and the file now has five lines.
+await page.waitForTimeout(400);
+const shrunk = await state();
+check("the delete leaves the block's first lines and nothing below them",
+  (shrunk?.lineCount ?? -1) === 5 && (shrunk?.modified ?? "").startsWith("line 0\nline 1\nTOP A"),
+  JSON.stringify({ lines: shrunk?.lineCount, head: (shrunk?.modified ?? "").slice(0, 30) }));
+const gutter = await page.evaluate(() => window.__gutter());
+check("the change gutter that renders the stale list is live in this pane",
+  gutter?.present && gutter.height > 0, JSON.stringify(gutter));
+const staleAsk = await page.evaluate(() => window.__askLine(999));
+check("the gutter's ask for a line the file gave up meets the last line, not a throw",
+  staleAsk?.ok === true, JSON.stringify(staleAsk));
+check("the pane is still a live diff after the delete",
+  await page.evaluate(() => Boolean(document.querySelector(".monaco-diff-editor .modified-in-monaco-diff-editor .view-line"))));
+const shrunkDisk = await page
+  .waitForFunction(() => (window.__disk() ?? "").startsWith("line 0\nline 1\nTOP A")
+    && window.__disk().split("\n").length <= 6, null, { timeout: SAVE_BUDGET_MS })
+  .then(() => true)
+  .catch(() => false);
+check("the shortened file is written by auto save", shrunkDisk,
+  JSON.stringify((await page.evaluate(() => window.__disk())).slice(0, 34)));
+check("the delete that outlives the worker's diff raises no script error",
+  realPageErrors().length === 0, realPageErrors().slice(0, 2).join(" | "));
 
 check("the page reported no script errors", realPageErrors().length === 0, realPageErrors().slice(0, 3).join(" | "));
 

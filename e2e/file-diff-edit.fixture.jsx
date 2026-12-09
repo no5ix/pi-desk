@@ -27,15 +27,32 @@ import { writeEditorAutoSave } from "@/lib/editor/auto-save-settings";
  * neither the reader nor the working tree, where the right column must stay closed.
  */
 const COMPARE = new URLSearchParams(location.search).has("compare");
+/** A file big enough that the worker's diff takes real time — the staleness window. */
+const BIG = new URLSearchParams(location.search).has("big");
 /** The commit a Diff tab was opened from: its pair is history, not the working file. */
 const COMMIT = new URLSearchParams(location.search).get("commit");
 const FILE_PATH = COMPARE ? "/repo/a.json" : "/repo/README.md";
 const PAIR_PATH = "/repo/b.json";
 
+/** Many lines, with change blocks every few lines: the diff is real work for the worker. */
+const many = (from, count, marker, every) =>
+  Array.from({ length: count }, (_, i) => (i % every === 0 ? `${marker} ${i + from}` : `line ${i + from}`));
 /** HEAD's copy, the baseline the Diff pane shows on the left. */
-const HEAD_TEXT = "line one\nline two\nline three\nline four\nline five\n";
-/** The working tree's copy: the file, changed. */
-let disk = "line one\nline two\nthe file, as it lies on disk\nline four\nline five\nline six\n";
+const HEAD_TEXT = BIG
+  ? ["line 0", "line 1", ...many(2, 398, "HEAD", 11)].join("\n") + "\n"
+  : "line one\nline two\nline three\nline four\nline five\n";
+/**
+ * The working tree's copy: the file, changed.
+ *
+ * In the big pair the first change block is **five lines** (lines 3..7), so the change
+ * list's first mapping spans several modified lines. Delete from inside that block to the
+ * end of the file and the file is left with fewer lines than that mapping names: exactly
+ * the stale range the widget's change gutter renders and the model cannot answer. The
+ * scattered changes below keep the worker busy, so the list lags by a real beat.
+ */
+let disk = BIG
+  ? ["line 0", "line 1", "TOP A", "TOP B", "TOP C", "TOP D", "TOP E", ...many(7, 419, "DISK", 9)].join("\n") + "\n"
+  : "line one\nline two\nthe file, as it lies on disk\nline four\nline five\nline six\n";
 let pairDisk = "{\n  \"b\": 2\n}\n";
 let version = 1;
 
@@ -76,8 +93,65 @@ window.__diffState = () => {
     originalReadOnly: original.getOption(monaco.editor.EditorOption.readOnly),
     lineNumber: position?.lineNumber ?? null,
     column: position?.column ?? null,
+    lineCount: modified.getModel()?.getLineCount() ?? null,
     sideBySide: Boolean(document.querySelector(".monaco-diff-editor.side-by-side")),
   };
+};
+
+/**
+ * Select from one line of the right column to the end of the file, so the runner's
+ * Backspace deletes a whole tail in one core editing command — the shape the report's
+ * stack shows (`_executeCursorEdit` → the change gutter's render).
+ */
+window.__selectTail = (startLine) => {
+  const widget = monaco.editor.getDiffEditors()[0];
+  if (!widget) return null;
+  const modified = widget.getModifiedEditor();
+  const model = modified.getModel();
+  if (!model) return null;
+  modified.focus();
+  modified.setSelection({
+    startLineNumber: startLine,
+    startColumn: 1,
+    endLineNumber: model.getLineCount(),
+    endColumn: 1,
+  });
+  return { lines: model.getLineCount() };
+};
+
+/**
+ * The widget's own change gutter, in facts/**
+ * The widget's own change gutter, in facts: the item count, its box, and its display.
+ * It is the renderer that asks about the stale line, so a gutter with no box renders
+ * nothing and the crash cannot reach the page.
+ */
+window.__gutter = () => {
+  const root = document.querySelector(".monaco-diff-editor .gutter");
+  if (!root) return { present: false, items: 0, height: 0, display: null };
+  return {
+    present: true,
+    items: root.querySelectorAll("div:not(.scroll-decoration)").length,
+    height: root.clientHeight,
+    display: getComputedStyle(root).display,
+  };
+};
+
+/**
+ * The document asked for a line the text has given up — the call that takes Monaco's
+ * change gutter down: `EditorGutter.render` reads the change list the worker computed
+ * for the **previous** text, and `getBottomForLineNumber(end - 1)` asks the model
+ * `getLineMaxColumn(line)`. A Diff pane whose right column is the file shrinks under
+ * the reader's own Delete, so the stale ask is a fact of the surface, and the answer
+ * is what decides whether the pane survives it.
+ */
+window.__askLine = (lineNumber) => {
+  const model = monaco.editor.getDiffEditors()[0]?.getModifiedEditor()?.getModel();
+  if (!model) return null;
+  try {
+    return { ok: true, value: model.getLineMaxColumn(lineNumber), lines: model.getLineCount() };
+  } catch (error) {
+    return { ok: false, error: String(error?.message ?? error), lines: model.getLineCount() };
+  }
 };
 
 /**
