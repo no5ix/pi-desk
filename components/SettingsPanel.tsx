@@ -48,6 +48,7 @@ import { NetworkProxySection } from "./NetworkProxySection";
 import { ChatsSettingsSection } from "./ChatsSettingsSection";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { TerminalSettingsSection } from "./TerminalSettingsSection";
+import { SupervisorSettingsSection } from "./SupervisorSettingsSection";
 import { errorMessage } from "@/lib/errors";
 
 interface Props {
@@ -373,6 +374,8 @@ function GeneralSettings({
             <NetworkProxySection />
 
             <TerminalSettingsSection />
+
+            <SupervisorSettingsSection />
 
             {shellSettings?.isWindows && (
               <section className="settings-general-section">

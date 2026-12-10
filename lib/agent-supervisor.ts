@@ -1,3 +1,5 @@
+import { getSupervisorTimeoutsSync } from "./supervisor-settings";
+
 /**
  * Lightweight same-session task supervision.
  *
@@ -189,13 +191,14 @@ export interface SupervisorEnv {
   followUpDelayMs: number;
   /** How long a owed check survives a conversation that never goes quiet. */
   maxWaitMs: number;
+  blockedWaitMs: number;
   schedule: (delayMs: number, run: () => void) => SupervisorTimer;
   log: (line: string) => void;
 }
 
 export type SupervisorEnvOverrides = Partial<SupervisorEnv>;
 
-export const SUPERVISION_FOLLOW_UP_DELAY_MS = 1_000;
+export const SUPERVISION_FOLLOW_UP_DELAY_MS = 30_000;
 /** A check owed to a conversation whose work never settles is nobody's business after half an hour. */
 export const SUPERVISION_MAX_WAIT_MS = 30 * 60_000;
 const MAX_SUPERVISED_SESSIONS = 200;
@@ -207,6 +210,7 @@ const SUPERVISION_ENV_DEFAULTS: SupervisorEnv = {
   maxAttempts: () => supervisorMaxAttempts(),
   followUpDelayMs: SUPERVISION_FOLLOW_UP_DELAY_MS,
   maxWaitMs: SUPERVISION_MAX_WAIT_MS,
+  blockedWaitMs: 5 * 60_000,
   schedule: (delayMs, run) => {
     const timer = setTimeout(run, delayMs);
     timer.unref?.();
@@ -222,8 +226,9 @@ export function resolveSupervisorEnv(overrides: SupervisorEnvOverrides = {}): Su
     now: overrides.now ?? SUPERVISION_ENV_DEFAULTS.now,
     enabled: overrides.enabled ?? SUPERVISION_ENV_DEFAULTS.enabled,
     maxAttempts: overrides.maxAttempts ?? SUPERVISION_ENV_DEFAULTS.maxAttempts,
-    followUpDelayMs: overrides.followUpDelayMs ?? SUPERVISION_ENV_DEFAULTS.followUpDelayMs,
+    followUpDelayMs: overrides.followUpDelayMs ?? getSupervisorTimeoutsSync().turnFinishedMs,
     maxWaitMs: overrides.maxWaitMs ?? SUPERVISION_ENV_DEFAULTS.maxWaitMs,
+    blockedWaitMs: overrides.blockedWaitMs ?? getSupervisorTimeoutsSync().blockedWaitMs,
     schedule: overrides.schedule ?? SUPERVISION_ENV_DEFAULTS.schedule,
     log: overrides.log ?? SUPERVISION_ENV_DEFAULTS.log,
   };
@@ -235,6 +240,8 @@ interface SupervisionEntry {
   owed: { outcome: "done" | "failed" | "aborted"; at: number } | null;
   /** A check scheduled and not yet sent. */
   timer: SupervisorTimer | null;
+  blockedTimer: SupervisorTimer | null;
+  blockedAt: number | null;
   /** Prevent overlapping evaluator sessions for one worker. */
   evaluatorRunning: boolean;
   /** Bound evaluator escalations independently of the existing recovery-attempt counter. */
@@ -261,11 +268,13 @@ function supervise(host: SupervisorHost): SupervisionEntry {
   if (existing) {
     existing.host = host;
     // Hot reload can carry entries created by the previous module shape.
+    existing.blockedTimer ??= null;
+    existing.blockedAt ??= null;
     existing.evaluatorRunning ??= false;
     existing.evaluatorAttempts ??= 0;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, evaluatorRunning: false, evaluatorAttempts: 0 };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, evaluatorAttempts: 0 };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -333,10 +342,24 @@ function cancelFollowUp(entry: SupervisionEntry): void {
   entry.timer = null;
 }
 
+function cancelBlockedWait(entry: SupervisionEntry): void {
+  entry.blockedTimer?.cancel();
+  entry.blockedTimer = null;
+  entry.blockedAt = null;
+}
+
+export function noteSupervisedUserInput(sessionId: string): void {
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry || !entry.blockedTimer) return;
+  cancelBlockedWait(entry);
+  console.info(`[supervisor] ${shortSession(sessionId)}: user input received; blocked escalation cancelled.`);
+}
+
 /** Nothing is owed and nothing is scheduled for this conversation any more. */
 function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: string): void {
   const had = entry.owed !== null || entry.timer !== null;
   cancelFollowUp(entry);
+  cancelBlockedWait(entry);
   entry.owed = null;
   if (had) env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: ${reason}.`);
 }
@@ -472,6 +495,7 @@ export function releaseSupervisedSession(sessionId: string): boolean {
   const entry = store.sessions.get(sessionId);
   if (!entry) return false;
   cancelFollowUp(entry);
+  cancelBlockedWait(entry);
   store.sessions.delete(sessionId);
   return true;
 }
@@ -483,7 +507,7 @@ export function supervisionSnapshot(now = Date.now()): Record<string, { owed: bo
     out[sessionId] = {
       owed: entry.owed !== null,
       owedForMs: entry.owed ? Math.max(0, now - entry.owed.at) : null,
-      scheduled: entry.timer !== null,
+      scheduled: entry.timer !== null || entry.blockedTimer !== null,
     };
   }
   return out;
@@ -493,7 +517,7 @@ export function supervisionSnapshot(now = Date.now()): Record<string, { owed: bo
 export function clearAllSupervision(): number {
   const store = supervisionStore();
   const count = store.sessions.size;
-  for (const entry of store.sessions.values()) cancelFollowUp(entry);
+  for (const entry of store.sessions.values()) { cancelFollowUp(entry); cancelBlockedWait(entry); }
   store.sessions.clear();
   return count;
 }
@@ -540,12 +564,34 @@ function evaluateSupervision(entry: SupervisionEntry, env: SupervisorEnv, why?: 
   }
   if (decision.kind === "complete") {
     entry.evaluatorAttempts = 0;
+    cancelBlockedWait(entry);
     env.log(`[supervisor] ${shortSession(host.sessionId)} reported verified completion.`);
   }
   else if (decision.kind === "blocked") {
-    env.log(`[supervisor] ${shortSession(host.sessionId)} reported blocked; escalating to an independent evaluator.`);
-    runSupervisorEvaluator(entry, { kind: "blocked" }, env);
+    if (entry.evaluatorAttempts > 0) {
+      env.log(`[supervisor] ${shortSession(host.sessionId)} reported blocked again; reusing its evaluator.`);
+      runSupervisorEvaluator(entry, { kind: "blocked" }, env);
+    } else {
+      scheduleBlockedEscalation(entry, env);
+    }
   } else if (decision.kind === "exhausted") env.log(`[supervisor] ${shortSession(host.sessionId)} reached the recovery limit (${String(decision.attempts)}).`);
+}
+
+/**
+ * Give the user time to resolve a blocked worker before opening the evaluator.
+ */
+function scheduleBlockedEscalation(entry: SupervisionEntry, env: SupervisorEnv): void {
+  if (entry.blockedTimer) return;
+  const host = entry.host;
+  entry.blockedAt = env.now();
+  env.log(`[supervisor] ${shortSession(host.sessionId)} is blocked; waiting ${Math.round(env.blockedWaitMs / 1000)}s for user input.`);
+  entry.blockedTimer = env.schedule(env.blockedWaitMs, () => {
+    entry.blockedTimer = null;
+    entry.blockedAt = null;
+    if (!env.enabled() || !supervisorOn(host)) return;
+    if (!readAssistantText(host).includes(SUPERVISOR_BLOCKED_MARKER)) return;
+    runSupervisorEvaluator(entry, { kind: "blocked" }, env);
+  });
 }
 
 /**

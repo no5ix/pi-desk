@@ -25,12 +25,14 @@ import {
   noteSupervisedConversationQuiet,
   noteSupervisedRunEnd,
   noteSupervisedStall,
+  noteSupervisedUserInput,
   registerSupervisedHost,
   type SupervisorEvaluationResult,
   type SupervisorEvaluationTrigger,
   releaseSupervisedSession,
   type SupervisorHost,
 } from "./agent-supervisor";
+import { getSupervisorTimeoutsSync } from "./supervisor-settings";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount } from "./background-tasks/running-index";
@@ -837,6 +839,8 @@ export class AgentSessionWrapper {
   private stallNotifiedMs = 0;
   // The watchdog already stopped this run; a second abort is never sent.
   private stallAborted = false;
+  private awaitingInputSince: number | null = null;
+  private awaitingInputNotified = false;
 
   constructor(
     public readonly inner: AgentSessionLike,
@@ -1140,16 +1144,33 @@ export class AgentSessionWrapper {
     if (!this._alive || this.closing) return;
     if (!this.isRunning()) {
       this.endRunLiveness();
+      this.awaitingInputSince = null;
+      this.awaitingInputNotified = false;
       return;
     }
+    const timeouts = getSupervisorTimeoutsSync();
+    if (this.isAwaitingInput()) {
+      const now = Date.now();
+      this.awaitingInputSince ??= now;
+      const waitingMs = Math.max(0, now - this.awaitingInputSince);
+      if (!this.awaitingInputNotified && timeouts.waitingForInputMs > 0 && waitingMs >= timeouts.waitingForInputMs) {
+        this.awaitingInputNotified = true;
+        this.emit({ type: "agent_stalled", phase: "awaiting_input", noProgressMs: waitingMs, at: now, waitingForMcp: false, noticeMs: timeouts.waitingForInputMs, abortMs: 0, toolNoticeMs: timeouts.toolNoProgressMs, reason: "awaiting_input" });
+        try { this.onRunStalled?.({ phase: "awaiting_input", noProgressMs: waitingMs, waitingForMcp: false, runningTool: null, unboundedCommand: false }); }
+        catch (error) { console.error("[supervisor] could not escalate an unanswered input request:", error instanceof Error ? error.message : error); }
+      }
+      return;
+    }
+    this.awaitingInputSince = null;
+    this.awaitingInputNotified = false;
     const watch = this.toolWatch();
     const verdict = decideAgentRunStall(this.runProgressFlags(), {
       now: Date.now(),
       lastProgressAt: this.lastProgressAt,
       thresholds: {
-        noticeMs: this.livenessNoticeMs,
+        noticeMs: timeouts.modelNoProgressMs,
         abortMs: this.livenessAbortMs,
-        toolNoticeMs: this.livenessToolNoticeMs,
+        toolNoticeMs: timeouts.toolNoProgressMs,
         unboundedCommandMs: this.livenessUnboundedCommandMs,
       },
       unboundedCommand: watch.unboundedCommand,
@@ -1174,9 +1195,9 @@ export class AgentSessionWrapper {
         noProgressMs: verdict.noProgressMs,
         at: Date.now(),
         waitingForMcp: flags.waitingForMcp,
-        noticeMs: this.livenessNoticeMs,
+        noticeMs: timeouts.modelNoProgressMs,
         abortMs: this.livenessAbortMs,
-        toolNoticeMs: this.livenessToolNoticeMs,
+        toolNoticeMs: timeouts.toolNoProgressMs,
         runningTool: watch.runningTool,
         unboundedCommand: watch.unboundedCommand,
         reason: "stalled",
@@ -2538,7 +2559,10 @@ export class AgentSessionWrapper {
     }
     // The commands that ask this conversation for work. A run that follows one of them is the
     // user's task and its finish is announced, whatever the background task card has to say.
-    if (RUN_STARTING_COMMANDS.has(type)) this.localRunRequestedAt = Date.now();
+    if (RUN_STARTING_COMMANDS.has(type)) {
+      this.localRunRequestedAt = Date.now();
+      noteSupervisedUserInput(this.sessionId);
+    }
     const allowedDuringReplacement = COMMANDS_ALLOWED_DURING_SESSION_REPLACEMENT.has(type);
     if (this.sessionReplacement && !allowedDuringReplacement) {
       throw new Error("Session is being copied to a new session");
@@ -3300,6 +3324,7 @@ export class AgentSessionWrapper {
     // The supervisor keeps one entry per live conversation: what a finished run owes, and a check
     // scheduled and not yet sent. A closed conversation supervises nothing and sends nothing.
     releaseSupervisedSession(this.sessionId);
+    releaseSupervisorEvaluator(this.sessionId);
     // Tell attached SSE listeners to drop this instance so the browser
     // EventSource errors and reconnects instead of staying OPEN on a dead wrapper.
     this.emit({ type: "session_shutdown" });
@@ -5287,6 +5312,9 @@ function openParentModelRuntime(entries: readonly SessionEntry[]): ModelRuntime 
 const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
 const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
 
+interface PersistentSupervisorEvaluator { session: AgentSessionWrapper; sessionDir: string; }
+const supervisorEvaluatorSessions = new Map<string, PersistentSupervisorEvaluator>();
+
 /** Parse the evaluator's deliberately small, machine-readable decision contract. */
 function parseSupervisorEvaluation(text: string): SupervisorEvaluationResult {
   const trimmed = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
@@ -5336,21 +5364,28 @@ async function runSupervisorEvaluator(
     timeout.unref?.();
   });
   try {
-    evaluatorSessionDir = mkdtempSync(`${tmpdir()}/pi-supervisor-evaluator-`);
-    startPromise = startRpcSession(
-      `__supervisor_evaluator__${randomUUID()}`,
-      "",
-      worker.cwd,
-      {
-        toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
-        allowInitialModelFallback: true,
-        internalRole: "supervisor-evaluator",
-        sessionDir: evaluatorSessionDir,
-      },
-    );
-    const started = await Promise.race([startPromise, timedOut]);
-    evaluator = started.session;
-    await Promise.race([evaluator.waitUntilReady(), timedOut]);
+    let cached = supervisorEvaluatorSessions.get(workerSessionId);
+    if (cached && !cached.session.isAlive()) {
+      supervisorEvaluatorSessions.delete(workerSessionId);
+      rmSync(cached.sessionDir, { recursive: true, force: true });
+      cached = undefined;
+    }
+    if (cached) {
+      evaluator = cached.session;
+      evaluatorSessionDir = cached.sessionDir;
+    } else {
+      evaluatorSessionDir = mkdtempSync(`${tmpdir()}/pi-supervisor-evaluator-`);
+      startPromise = startRpcSession(
+        `__supervisor_evaluator__${randomUUID()}`,
+        "",
+        worker.cwd,
+        { toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES, allowInitialModelFallback: true, internalRole: "supervisor-evaluator", sessionDir: evaluatorSessionDir },
+      );
+      const started = await Promise.race([startPromise, timedOut]);
+      evaluator = started.session;
+      await Promise.race([evaluator.waitUntilReady(), timedOut]);
+      supervisorEvaluatorSessions.set(workerSessionId, { session: evaluator, sessionDir: evaluatorSessionDir });
+    }
 
     const prompt = [
       "You are a temporary, independent, read-only evaluator for a Pi worker session.",
@@ -5380,38 +5415,25 @@ async function runSupervisorEvaluator(
     };
   } finally {
     if (timeout) clearTimeout(timeout);
-    if (evaluator?.isAlive()) {
-      try {
-        await evaluator.shutdown();
-      } catch (error) {
-        console.error("[supervisor] evaluator shutdown failed:", error instanceof Error ? error.message : error);
-      }
-    }
-    if (evaluatorSessionDir) {
-      if (evaluator) {
-        invalidateSessionPathCache(evaluator.sessionId);
-        if (evaluator.sessionFile) invalidateSessionManagerCache(evaluator.sessionFile);
-      }
-      if (!evaluator && startPromise) {
-        // A session start that resolves after the timeout must not leave an orphan evaluator alive.
-        void startPromise.then(async ({ session }) => {
-          try {
-            await session.shutdown();
-          } finally {
-            invalidateSessionPathCache(session.sessionId);
-            if (session.sessionFile) invalidateSessionManagerCache(session.sessionFile);
-            rmSync(evaluatorSessionDir!, { recursive: true, force: true });
-            invalidateSessionListCache();
-          }
-        }, () => {
-          rmSync(evaluatorSessionDir!, { recursive: true, force: true });
-        });
-      } else {
-        rmSync(evaluatorSessionDir, { recursive: true, force: true });
-        invalidateSessionListCache();
-      }
-    }
+    // Keep this read-only evaluator alive for subsequent escalations from the same worker.
+
   }
+}
+
+function releaseSupervisorEvaluator(workerSessionId: string): void {
+  const cached = supervisorEvaluatorSessions.get(workerSessionId);
+  if (!cached) return;
+  supervisorEvaluatorSessions.delete(workerSessionId);
+  void (async () => {
+    try { if (cached.session.isAlive()) await cached.session.shutdown(); }
+    catch (error) { console.error("[supervisor] evaluator shutdown failed:", error instanceof Error ? error.message : error); }
+    finally {
+      invalidateSessionPathCache(cached.session.sessionId);
+      if (cached.session.sessionFile) invalidateSessionManagerCache(cached.session.sessionFile);
+      rmSync(cached.sessionDir, { recursive: true, force: true });
+      invalidateSessionListCache();
+    }
+  })();
 }
 
 export async function startRpcSession(
