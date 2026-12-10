@@ -17182,7 +17182,9 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    accessible name. A neutral plate in the card's muted ink, never the stall's danger stripe: late
    bookkeeping is not a broken run. The disc is a pill at 18px and grows for a three-digit count
    (`39`, `225` — the measured run spent 225 turns), and the whole badge is one `role="img"` whose
-   label reads both numbers, so its parts are `aria-hidden` and a screen reader hears one fact. */
+   label reads both numbers, so its parts are `aria-hidden` and a screen reader hears one fact.
+   The disc is a **plate only**: surface, never a ring. An outline around it drew a control where
+   the card shows a count. */
 .task-progress-item-stale {
   display: inline-flex;
   flex: 0 0 auto;
@@ -17200,7 +17202,6 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   padding: 0 5px;
   border-radius: 999px;
   background: var(--bg-selected);
-  box-shadow: 0 0 0 1px var(--border);
   color: var(--text-muted, currentColor);
   font-size: 10px;
   font-weight: var(--fw-semibold, 600);
