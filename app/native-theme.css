@@ -19892,6 +19892,112 @@ button.custom-message-header {
   font-size: 1em;
 }
 
+/* ── The supervisor's row in a worker's conversation ─────────────────────────────
+   The coordinator's verdict is read in the middle of a transcript, so it is one
+   recessed panel like every other note the app writes (a subagent report, a
+   compaction summary): no border, no shadow, the tone is the boundary. Its only
+   hue is the header dot's supervision yellow — the reader's eye already knows that
+   ink means "this conversation is supervised", and the card is the same fact
+   stated where the work is. The reason is the evaluator's own sentence and keeps
+   its line breaks; the advice and the outcome line are quieter, so the card reads
+   head → the blocker → the advice → what the coordinator did. */
+.supervisor-notice-card {
+  margin: 0 0 16px;
+  padding: 10px 12px 11px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text);
+}
+
+.supervisor-notice-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+}
+
+/* The topbar dot's ink and halo at a caption's size: the switch and the card name
+   the same thing, so they wear the same light in both themes. */
+.supervisor-notice-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--supervisor-on-ink);
+  box-shadow: 0 0 4px var(--supervisor-on-ink);
+}
+
+.supervisor-notice-title {
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+
+.supervisor-notice-verdict {
+  color: var(--text-muted);
+}
+
+.supervisor-notice-time {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.supervisor-notice-reason {
+  margin: 7px 0 0;
+  font-size: var(--fs-caption);
+  line-height: 1.65;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+.supervisor-notice-advice {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 7px 0 0;
+  font-size: var(--fs-caption);
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+.supervisor-notice-label {
+  font-size: var(--fs-micro);
+  color: var(--text-dim);
+}
+
+.supervisor-notice-advice-text {
+  white-space: pre-wrap;
+}
+
+/* The sentence that says what the coordinator did — the worker was sent nothing.
+   Dim, last, and never omitted: it is the answer to "it said blocked, so what?". */
+.supervisor-notice-outcome {
+  margin: 8px 0 0;
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+
+.supervisor-notice-open {
+  margin-top: 8px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: var(--fs-micro);
+  cursor: pointer;
+  transition: background var(--dur-base) var(--ease-native);
+}
+
+.supervisor-notice-open:hover {
+  background: var(--bg-hover);
+}
+
 /* The scroll-to-latest disc: the hairline made it read as a form control and
    the shadow was too quiet to lift it off moving prose. A floating control:
    no edge, a drop that is obvious over text and over a code fence alike. */

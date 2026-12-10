@@ -15,6 +15,7 @@ import { formatDurationHms } from "@/lib/completion-notification";
 import { formatTurnDurationCompact } from "@/lib/turn-duration";
 import { UNPARSED_TOOL_CALL_CUSTOM_TYPE } from "@/lib/unparsed-tool-call";
 import { isBackgroundTaskNotification } from "@/lib/background-tasks/notification";
+import { SUPERVISOR_NOTICE_CUSTOM_TYPE, supervisorNoticeFromMessage } from "@/lib/supervisor-notice";
 import { ClockIcon } from "./ClockIcon";
 import { ProcessDetailsContext } from "./process-details-context";
 import { MessageBranchAction } from "./message-branch-action";
@@ -585,6 +586,11 @@ export const MessageView = memo(function MessageView({ message, isStreaming, run
     // untouched: the session file, the transcript, the export and what the model was shown all
     // keep it.
     if (isBackgroundTaskNotification((message as CustomMessage).customType)) return null;
+    // The coordinator's verdict is the supervisor speaking **in the conversation it is about**, so it is a
+    // card of its own, named for the reader: the evaluator's reason, its advice, and what was done.
+    if ((message as CustomMessage).customType === SUPERVISOR_NOTICE_CUSTOM_TYPE) {
+      return <SupervisorNoticeView message={message as CustomMessage} onOpenSession={onOpenSession} />;
+    }
     if ((message as CustomMessage).customType === "compaction") {
       return <CompactionMessageView message={message as CustomMessage} onContentToggle={notifyContentToggle} />;
     }
@@ -2593,6 +2599,62 @@ function CompactionFileList({ title, files }: { title: string; files: string[] }
           <li key={file}>{file}</li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/**
+ * The supervisor's own row in a worker's conversation: an evaluator confirmed a blocker, and the
+ * coordinator says so here in the reader's words.
+ *
+ * It renders only what the coordinator recorded (`details`), never a paraphrase, and it always carries the
+ * sentence about what the coordinator **did** — the worker was sent nothing. That sentence is the point of
+ * the card: a blocked verdict that lives only in a log line and in the evaluator's session reads as a
+ * supervision that never ran, which is the report "the evaluator's decision is `blocked`, but the
+ * coordinator didn't come out in the worker session". A row with unrecognised `details` (a foreign writer,
+ * an older shape) falls back to the entry's own text, which says the same facts.
+ */
+function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessage; onOpenSession?: (sessionId: string) => void }) {
+  const { t, locale } = useI18n();
+  const notice = supervisorNoticeFromMessage(message);
+  const text = getMessageText(message.content);
+  const time = formatTime(message.timestamp, locale);
+  const evaluatorId = notice?.evaluatorSessionId ?? null;
+  const outcomeKey = notice?.trigger === "stalled"
+    ? (notice.refusedStop ? "chat.supervisorNoticeKeptRunRefused" : "chat.supervisorNoticeKeptRun")
+    : "chat.supervisorNoticeWaiting";
+  return (
+    <div className="supervisor-notice-card">
+      <div className="supervisor-notice-head">
+        <span className="supervisor-notice-dot" aria-hidden="true" />
+        <span className="supervisor-notice-title">{t("chat.supervisorNoticeTitle")}</span>
+        <span className="supervisor-notice-verdict">{t(notice?.trigger === "stalled" ? "chat.supervisorNoticeVerdictStalled" : "chat.supervisorNoticeVerdict")}</span>
+        {time && <span className="supervisor-notice-time">{time}</span>}
+      </div>
+      {notice ? (
+        <>
+          <p className="supervisor-notice-reason">{notice.reason}</p>
+          <p className="supervisor-notice-advice">
+            <span className="supervisor-notice-label">
+              {t(notice.instruction ? "chat.supervisorNoticeAdvice" : "chat.supervisorNoticeNoAdvice")}
+            </span>
+            {notice.instruction && <span className="supervisor-notice-advice-text">{notice.instruction}</span>}
+          </p>
+          <p className="supervisor-notice-outcome">{t(outcomeKey)}</p>
+          {evaluatorId && onOpenSession && (
+            <button
+              type="button"
+              className="supervisor-notice-open"
+              onClick={() => onOpenSession(evaluatorId)}
+              title={t("chat.supervisorNoticeOpenEvaluator")}
+            >
+              {t("chat.supervisorNoticeOpenEvaluator")}
+            </button>
+          )}
+        </>
+      ) : (
+        text && <p className="supervisor-notice-reason">{text}</p>
+      )}
     </div>
   );
 }

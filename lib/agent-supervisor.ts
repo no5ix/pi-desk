@@ -1,4 +1,5 @@
 import { getSupervisorTimeoutsSync } from "./supervisor-settings.ts";
+import type { SupervisorNoticeInput } from "./supervisor-notice.ts";
 
 /**
  * Lightweight same-session task supervision.
@@ -211,6 +212,18 @@ export interface SupervisorHost {
    *  answer written after the brief was sent. A verdict is never read out of a transcript the evaluator has
    *  not finished writing, so a `blocked` verdict always carries text the evaluator really produced. */
   evaluate: (trigger: SupervisorEvaluationTrigger) => Promise<SupervisorEvaluationResult>;
+  /**
+   * Write the coordinator's own row into the **worker's conversation**: a display-only custom message that
+   * names the verdict, the evaluator's reason, its advice, and what the coordinator did.
+   *
+   * This is not a prompt and it is not a steer. The host appends it with `triggerTurn: false`, which in
+   * pi's `sendCustomMessage` is the one branch that commits the entry and emits its message events without
+   * starting a run — so the reader sees the supervision happen in the conversation they are looking at,
+   * and the blocked worker stays blocked and stays idle. A host that omits it is a conversation the
+   * coordinator can only describe in its own log, which is the report "the evaluator said `blocked` and the
+   * coordinator didn't come out in the worker session".
+   */
+  postNotice?: (notice: SupervisorNoticeInput) => void | Promise<void>;
   /**
    * Whether the coordinator may end this run: a run is in flight, the wrapper is alive, and what holds it
    * is something nothing will ever stop. A host that does not answer is a host the coordinator never
@@ -999,6 +1012,32 @@ export function noteSupervisedStall(
 }
 
 /**
+ * Hand the verdict to the worker's conversation through the host, and say in the log which way it went.
+ *
+ * The coordinator never writes the row itself: appending to a session is the wrapper's act, and the host is
+ * the session that owns the wrapper. A host with no `postNotice` (a fake in a test, a wiring that has not
+ * granted the capability) is a named outcome in the log, never a silent one — "the coordinator came out"
+ * has to be answerable from the log alone when the card is not on screen.
+ */
+function postCoordinatorNotice(entry: SupervisionEntry, env: SupervisorEnv, notice: SupervisorNoticeInput): void {
+  const host = entry.host;
+  if (!host.postNotice) {
+    env.log(`[supervisor] ${shortSession(host.sessionId)}: this host has no conversation notice, so the verdict stays in the log and in the evaluator's session.`);
+    return;
+  }
+  try {
+    const posted = host.postNotice(notice);
+    if (posted && typeof posted.then === "function") {
+      posted.catch((error: unknown) => {
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: the coordinator's row did not reach the conversation: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
+  } catch (error) {
+    env.log(`[supervisor] ${shortSession(host.sessionId)}: the coordinator's row did not reach the conversation: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
  * Run one evaluator at a time for this worker. It never contacts the worker itself, and neither
  * decision becomes a prompt on a **blocked** trigger: **CONTINUE sends nothing** (a worker the evaluator
  * finds able to finish needs no prompt, and steering it is talking over it), and **BLOCKED sends nothing
@@ -1080,11 +1119,25 @@ function runSupervisorEvaluator(
         await stopUnboundedRun(entry, env, trigger, result);
         return;
       }
-      if (result.intervention === "stop_run") {
+      const refusedStop = result.intervention === "stop_run";
+      if (refusedStop) {
         // The evaluator asked for a stop the coordinator does not give on this trigger. Named, because the
         // reader's next question is why a worker that looked stuck kept running.
         env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator recommended ending the run and the coordinator keeps it: the stop belongs to a stalled run a command with no bound is holding (trigger ${trigger.kind}, verdict ${result.kind}).`);
       }
+      // **The coordinator comes out in the worker's conversation.** A confirmed blocker used to live only in
+      // the runtime's log and in the evaluator's kept session, and the worker's page — the one screen the
+      // reader is looking at — kept showing the blocked reply and nothing else, which is the report "the
+      // evaluator's decision is `blocked`, but the coordinator didn't come out in the worker session". A
+      // prompt is not the answer (it restarts a conversation waiting on the user, and that removal is
+      // deliberate), so the coordinator appends a display-only row of its own: the verdict, the evaluator's
+      // reason in its words, its advice, and the sentence that says plainly that the worker was sent nothing.
+      postCoordinatorNotice(entry, env, {
+        trigger: trigger.kind,
+        reason: result.reason,
+        instruction: result.instruction,
+        refusedStop,
+      });
       env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator confirmed a genuine blocker: ${result.reason} · instruction: ${result.instruction ?? "none written"} · nothing is sent to the worker.`);
     })
     .catch((error: unknown) => {

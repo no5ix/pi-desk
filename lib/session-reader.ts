@@ -11,6 +11,7 @@ import { normalizeToolCalls } from "./normalize";
 import { withoutMessageSignatures } from "./message-signatures";
 import { isMessageGroupAnchor } from "./message-display";
 import { BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE } from "./background-tasks/notification.ts";
+import { SUPERVISOR_NOTICE_CUSTOM_TYPE } from "./supervisor-notice.ts";
 import { deferThinkingBlocks, deferToolResultBase64Images } from "./deferred-message-content";
 import { projectIdentityKey } from "./project-identity";
 import { sessionPathKey } from "./session-path";
@@ -1060,6 +1061,9 @@ function startsTurn(entry: SessionEntry): boolean {
   if (entry.type === "custom_message") {
     const custom = entry as { customType?: string; display?: boolean };
     if (custom.customType === "pi-web:subagent-notification") return true;
+    // The coordinator's verdict row opens a displayed turn, exactly as `isMessageGroupAnchor()` says, so a
+    // page cut at the notice walks back to it and the blocked reply above stays with its own turn.
+    if (custom.customType === SUPERVISOR_NOTICE_CUSTOM_TYPE) return Boolean(custom.display);
     // A finished background task opens the run it woke, so a page cut at that notice must walk
     // back to it: the report before the notice belongs to the turn before, and a page starting
     // below it would fold that report with no anchor above it.

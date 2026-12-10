@@ -4,6 +4,7 @@ import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, use
 import type {
   AgentMessage,
   BlockingExtensionUiRequest,
+  CustomMessage,
   ExtensionUiRequest,
   ExtensionWidgetItem,
   SessionInfo,
@@ -34,6 +35,7 @@ import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getToolNamesForPreset, 
 import type { ContextUsage, SessionStatsInfo } from "@/lib/pi-types";
 import { mergeSessionStats, type SessionFileStats } from "@/lib/session-stats";
 import { userMessageKey } from "@/lib/prompt-recovery";
+import { isSupervisorNotice } from "@/lib/supervisor-notice";
 import { AgentEventConnection } from "@/lib/agent-event-connection";
 import { AGENT_EVENT_HEARTBEAT_MS, isNestedToolExecutionEvent, isSystemMessageEvent } from "@/lib/agent-event-wire";
 import { applyToolUpdateDelta, rememberToolUpdateState, type ToolUpdateState } from "@/lib/tool-update-delta";
@@ -372,6 +374,20 @@ function createNoticeId(): string {
     return crypto.randomUUID();
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * A coordinator notice row's identity: its instant and its text.
+ *
+ * The page meets the same row from two places — the frame the stream delivers and the file a reload reads —
+ * so the live append has one key to compare its tail against, the job `userMessageKey` does for a delivered
+ * prompt. `""` means "not a notice", so no ordinary row ever matches one.
+ */
+function supervisorNoticeKey(message: AgentMessage | undefined): string {
+  const custom = message as CustomMessage | undefined;
+  if (!isSupervisorNotice(custom?.customType)) return "";
+  const text = typeof custom?.content === "string" ? custom.content : JSON.stringify(custom?.content ?? "");
+  return `${String(custom?.timestamp ?? "")}|${text}`;
 }
 
 function delay(ms: number): Promise<void> {
@@ -2437,7 +2453,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // that frame is the report "the session took my queued prompt and the conversation shows
         // nothing until I reload".
         const idleUserRow = !agentRunningRef.current && completed?.role === "user";
-        if (!agentRunningRef.current && !idleUserRow) break;
+        // The coordinator's verdict is written into a conversation that is **idle by definition** — a blocked
+        // worker waiting on the reader — and pi commits it with `triggerTurn: false`, so its `message_end`
+        // names an entry no run ever marked active. That is the same shape as a queued prompt's frame, and
+        // dropping it is the same report one frame later: "the supervisor's row only shows up after I
+        // reload", in the one screen the reader is watching. It lands in this frame.
+        const idleSupervisorNotice = !agentRunningRef.current
+          && isSupervisorNotice((completed as CustomMessage | undefined)?.customType)
+          && (completed as CustomMessage | undefined)?.display !== false;
+        if (!agentRunningRef.current && !idleUserRow && !idleSupervisorNotice) break;
         // The stream names the session entry this message became (Phase 5), so a
         // live message's deferred thinking and media are fetched by the same
         // entry-scoped route a historical one uses, and the row carries an entry
@@ -2493,6 +2517,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           // the page appended as a new row takes the next slot the render opens.
           if (consumesOptimistic || tailIsTheDelivery) replaceTrailingEntryId(liveEntryId);
           else queueLiveEntryId(liveEntryId);
+        } else if (idleSupervisorNotice && completedWithMarker) {
+          // The notice's identity is its instant and its text: a page that reloaded has the row from the
+          // file, and the replay of the same frame must not print the supervisor twice.
+          const noticeKey = supervisorNoticeKey(completedWithMarker);
+          const tailIsTheNotice = noticeKey !== "" && supervisorNoticeKey(messagesRef.current[messagesRef.current.length - 1]) === noticeKey;
+          setMessages((prev) => {
+            const tail = prev[prev.length - 1];
+            if (noticeKey !== "" && supervisorNoticeKey(tail) === noticeKey) return prev;
+            return [...prev, withMarker(normalizeToolCalls(completedWithMarker))];
+          });
+          if (tailIsTheNotice) replaceTrailingEntryId(liveEntryId);
+          else queueLiveEntryId(liveEntryId);
+          // No run state is touched: this row is not the end of anything. The queued-prompt path above
+          // settles a run and moves the phase to `waiting_model` because a run follows its row; a
+          // coordinator notice is written to a conversation that is idle and stays idle, so a phase change
+          // here would paint a waiting indicator over a conversation that is waiting on the **reader**.
+          break;
         } else if (completedWithMarker) {
           setMessages((prev) => [...prev, withMarker(normalizeToolCalls(completedWithMarker))]);
           queueLiveEntryId(liveEntryId);

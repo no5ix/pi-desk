@@ -1,7 +1,10 @@
+import { SUPERVISOR_NOTICE_CUSTOM_TYPE } from "./supervisor-notice.ts";
+
 interface TimingEntry {
   type: string;
   id?: string;
   timestamp: string;
+  customType?: string;
   message?: { role?: string };
 }
 
@@ -29,6 +32,13 @@ export function computeSessionTotalActiveMs(entries: readonly TimingEntry[]): nu
 
     const role = entry.type === "message" ? entry.message?.role : undefined;
     if (role === "user" || role === "bashExecution") {
+      previousTimestamp = timestamp;
+      continue;
+    }
+    // The coordinator's verdict row is written when the reader's blocked window runs out, so the gap that
+    // ends at it is a human wait and not work: the same boundary a user message is. Counted as active, the
+    // session's duration would grow by the whole blocked window for every escalation it survives.
+    if (entry.type === "custom_message" && entry.customType === SUPERVISOR_NOTICE_CUSTOM_TYPE) {
       previousTimestamp = timestamp;
       continue;
     }

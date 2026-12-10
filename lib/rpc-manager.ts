@@ -56,6 +56,7 @@ import {
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, resolveSessionPath } from "./session-reader";
 import { readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
+import { supervisorNoticeMessage } from "./supervisor-notice.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
@@ -6283,6 +6284,26 @@ export async function startRpcSession(
         && supervisorWrapper.isSupervisorAbortable(),
       abort: (reason) => supervisorWrapper?.abortRunForSupervisor(reason),
       evaluate: (trigger) => runSupervisorEvaluator(supervisedSessionId, trigger),
+      // The coordinator's verdict becomes a row **in this conversation**, and the run is never touched.
+      //
+      // `triggerTurn: false` is the whole mechanism: pi's `sendCustomMessage` appends the entry to the
+      // session and emits its `message_start`/`message_end` without starting a run when the session is not
+      // streaming. A blocked worker is idle by definition, so the card appears on the open page and in the
+      // file, and the conversation stays where the reader left it. `deliverAs` is left out on purpose: a
+      // `steer`/`followUp` delivery is a message queued for the model inside a run, and this is not a
+      // message for the worker — it is the coordinator reporting to the reader.
+      postNotice: (notice) => {
+        if (supervisorWrapper && !supervisorWrapper.isAlive()) {
+          console.info(`[supervisor] ${supervisedSessionId.slice(0, 8)}: the conversation closed, so the coordinator's verdict was not written to it.`);
+          return;
+        }
+        const evaluatorId = readSupervisorEvaluatorRecord(supervisedSessionId)?.evaluatorSessionId ?? null;
+        const message = supervisorNoticeMessage({ ...notice, evaluatorSessionId: evaluatorId });
+        return Promise.resolve(inner.sendCustomMessage(message, { triggerTurn: false })).then(
+          () => console.info(`[supervisor] ${supervisedSessionId.slice(0, 8)}: the coordinator's verdict is in the conversation.`),
+          (error: unknown) => console.error(`[supervisor] ${supervisedSessionId.slice(0, 8)}: the coordinator's row did not reach the conversation:`, error instanceof Error ? error.message : String(error)),
+        );
+      },
     };
     const wrapper = new AgentSessionWrapper(inner, {
       exactSystemPrompt,

@@ -1,6 +1,7 @@
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, ThinkingContent, ToolCallContent } from "./types";
 import { UNPARSED_TOOL_CALL_CUSTOM_TYPE } from "./unparsed-tool-call.ts";
 import { BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE } from "./background-tasks/notification.ts";
+import { SUPERVISOR_NOTICE_CUSTOM_TYPE } from "./supervisor-notice.ts";
 
 interface DisplayOptions {
   isStreaming?: boolean;
@@ -89,6 +90,12 @@ export function isMessageGroupAnchor(message: { role?: AgentMessage["role"]; cus
       || message.customType === BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE
       // Pi Web's own "your tool call was printed as text" note opens the turn it starts.
       || message.customType === UNPARSED_TOOL_CALL_CUSTOM_TYPE
+      // The coordinator's verdict opens a row of its own. It is appended **after** a blocked reply with no
+      // run behind it, so without the anchor it joins that reply's turn and becomes the turn's displayed
+      // report — the worker's own "I need X from you" folds into Process details, the exact regression the
+      // background-task anchor pins. With it, the blocked reply stays the report and the notice reads as
+      // what it is: the supervisor speaking to the reader, in the conversation it is about.
+      || message.customType === SUPERVISOR_NOTICE_CUSTOM_TYPE
     ));
 }
 
