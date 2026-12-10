@@ -31,6 +31,14 @@
      commit. The colour is an asked-for one, and it lives here so the panel's
      section of this file names tokens and carries no literal colour. */
   --git-ref-synced: #cdc12d;
+  /* A remote-only ref's chip edge (a branch that exists only on the remote, so no local
+     half to pair with). The dashes say *remote*; the ink must be strong enough that the
+     reader sees the dashes at all. The chip's inherited `--border` is 12% of black on
+     paper, and a dashed stroke at that strength read as nothing beside the row's plate,
+     so the edge is the full `--accent`: near-black ink on paper, near-white on dark, the
+     same ink the unpushed-branch chip is tinted from, at full strength. Named with the
+     synced token above so the panel's section carries no literal colour. */
+  --git-ref-remote-edge: 1.5px dashed var(--accent);
   /* The supervisor dot's **on** ink, and the ink of what sits on it. The yellow is an asked-for
      one — the same tone the Git panel's synced chip carries — and it is named here so the dot's
      rule, the composer's Send disc and every theme carry no literal colour of their own. The glyph
@@ -22671,7 +22679,10 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 .git-ref-remote {
-  border-style: dashed;
+  /* The shorthand, not `border-style` alone: naming the whole edge is what makes the
+     width and the ink part of the token, so the remote chip cannot fall back to the
+     base chip's hairline `--border`. */
+  border: var(--git-ref-remote-edge);
 }
 
 /* A branch and its remote at the same commit: one chip, and a border in the
