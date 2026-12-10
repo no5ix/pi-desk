@@ -192,8 +192,11 @@ export type SupervisorEvaluationTrigger =
     };
 
 export type SupervisorEvaluationResult =
-  | { kind: "continue"; prompt: string }
-  | { kind: "blocked"; reason: string };
+  /** The worker can finish the original task on its own: the supervisor sends it **nothing**.
+   *  `note` is the evaluator's own one-sentence account, for the log. */
+  | { kind: "continue"; note: string }
+  /** A genuine blocker, confirmed by the evaluator: its reason, and the instruction the worker is sent. */
+  | { kind: "blocked"; reason: string; instruction: string };
 
 /** The run that has just ended, as the supervisor needs it. */
 export interface SupervisorRunEnd {
@@ -684,8 +687,11 @@ export function noteSupervisedStall(
 }
 
 /**
- * Run one disposable evaluator at a time for this worker. It never contacts the worker itself:
- * the coordinator validates the result and sends the continuation through the worker's own host.
+ * Run one evaluator at a time for this worker. It never contacts the worker itself: the coordinator
+ * reads the decision and acts on it through the worker's own host - **CONTINUE sends nothing at all**
+ * (a worker the evaluator finds able to finish needs no prompt, and steering it is talking over it),
+ * and **BLOCKED is delivered to the worker** (the confirmed reason plus the evaluator's instruction),
+ * which is the half that used to stop at the log line and leave the worker untouched.
  */
 function runSupervisorEvaluator(
   entry: SupervisionEntry,
@@ -713,30 +719,36 @@ function runSupervisorEvaluator(
     .then((result) => {
       if (supervisionStore().sessions.get(host.sessionId) !== entry) return;
       if (!env.enabled() || !supervisorOn(host)) return;
-      if (result.kind === "blocked") {
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator confirmed a genuine blocker: ${result.reason}`);
+      if (result.kind === "continue") {
+        // The evaluator's whole answer is "this worker needs nothing". The conversation is neither
+        // blocked nor at fault, so no prompt is built and nothing is steered. The attempt count is
+        // deliberately left standing: a worker that keeps landing on the blocked marker cannot
+        // re-open the evaluator forever.
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator found no blocker${result.note ? `: ${result.note}` : ""}; nothing is sent to the worker.`);
         return;
       }
+      // A confirmed blocker is the decision that reaches the worker, and it is not left in the log.
+      // The report this pins: the evaluator answered BLOCKED and the worker got no steer at all.
+      env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator confirmed a genuine blocker: ${result.reason}`);
       const prompt = [
-        "Pi Supervisor coordinator: an independent evaluator inspected your task.",
-        "Continue the original user request using the evaluator's concrete direction below.",
-        "Do not ask the user to choose an ordinary engineering approach. Make reasonable decisions yourself.",
-        "Preserve completed work, avoid repeating completed operations, and do not claim completion until every requirement is satisfied.",
-        "Evaluator direction:",
-        result.prompt.trim(),
+        "Pi Supervisor coordinator: an independent evaluator inspected your task and confirmed you are blocked.",
+        `The evaluator's read of the blocker: ${result.reason}`,
+        "Do not stop at the blocker: do every part of the original request that does not depend on it, then end with one short sentence naming exactly what you need from the user.",
+        "Evaluator instruction:",
+        result.instruction,
       ].join("\n\n");
       try {
         if (host.isRunning()) {
           host.steer(prompt);
-          env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator direction queued as a steer.`);
+          env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocker was steered to the running worker.`);
         } else if (canSend(host)) {
           host.send(prompt);
-          env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator direction sent as a continuation.`);
+          env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocker was sent to the worker as a continuation.`);
         } else {
-          env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator finished, but the worker cannot currently accept a continuation.`);
+          env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator confirmed a blocker, but the worker cannot currently accept a prompt.`);
         }
       } catch (error) {
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: could not deliver evaluator direction: ${error instanceof Error ? error.message : String(error)}`);
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: could not deliver the evaluator's blocker: ${error instanceof Error ? error.message : String(error)}`);
       }
     })
     .catch((error: unknown) => {

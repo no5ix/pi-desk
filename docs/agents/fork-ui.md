@@ -1397,11 +1397,32 @@ reads the machine's own Settings.
 **The evaluator session's store is a function, and its failure path is answered, not rethrown.** The
 worker's one reusable evaluator lives on `globalThis` behind `supervisorEvaluatorSessions()`. Read as a
 Map, the store throws `supervisorEvaluatorSessions.has is not a function` in the two places that must
-not throw: the `catch` that reaps a start which timed out (the evaluator is never shut down, its temporary
-session folder is never removed, and the escalation dies as `evaluator failed: …` — the same report, "no
-evaluator came", with the cleanup itself broken), and the wrapper's release, which hands the evaluator
-back with the conversation. `node_modules/.bin/tsc --noEmit` named all three sites; the shape is pinned by
+not throw: the `catch` that reaps a start which timed out (the evaluator is never shut down, its caches
+are never dropped, and the escalation dies as `evaluator failed: …` — the same report, "no evaluator
+came", with the cleanup itself broken), and the wrapper's release, which hands the evaluator back with
+the conversation. `node_modules/.bin/tsc --noEmit` named all three sites; the shape is pinned by
 `lib/supervisor-evaluator-store.test.mjs`.
+
+**The evaluator's session is kept, and its decision decides what the worker hears.** The evaluator is
+started with **no `sessionDir`**, so its transcript lands where every session's lands and the sidebar's
+row outlives the wrapper — the row is the reader's evidence that an escalation ran at all. It used to be
+created in `/tmp/pi-supervisor-evaluator-*` and `rmSync`ed on release, which is the report "the evaluator
+session disappeared by itself": nothing outside `sessions/<cwd>` is ever listed, so the row existed only
+while the wrapper was alive. `releaseSupervisorEvaluator` shuts the session down and leaves the file, and
+the row is named `Supervisor evaluator · blocked|stalled` (`inner.setSessionName`), because its first
+message is the whole inspection brief and a sidebar of those is unreadable.
+
+The decision contract is one JSON object. `{"decision":"CONTINUE"}` (with an optional one-sentence
+`note`) means the worker needs nothing, and **nothing is sent to it**: no prompt is built and nothing is
+steered, because a supervisor that talks over a healthy conversation is the bug this pins — the
+evaluator's note goes to the runtime's log, and the attempt count stays standing so a worker that keeps
+landing on the blocked marker cannot re-open the evaluator forever. `{"decision":"BLOCKED","reason":…,
+"prompt":…}` is the decision that reaches the worker: the coordinator sends the confirmed reason and the
+evaluator's instruction through the worker's own host — steered while it runs, sent as a continuation when
+it can take a prompt, and named in the log when it can take neither. A BLOCKED that stops at a log line is
+the report "the evaluator said BLOCKED and the coordinator sent nothing". `parseSupervisorEvaluation`
+fills a default instruction when the evaluator names none, and malformed output stays a blocker —
+unvalidated text never reaches a worker. Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs`.
 
 **A check that is owed needs a checkpoint that can reach it, and the SDK's `agent_settled` is not one.**
 The coordinator never re-asks on a timer of its own — that is the point of the owed check — so the

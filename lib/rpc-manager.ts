@@ -2,8 +2,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { existsSync, statSync, writeFileSync } from "fs";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
 import { userImageDisplayText, userMessageImageCount } from "./user-image-display";
@@ -5319,7 +5318,12 @@ function openParentModelRuntime(entries: readonly SessionEntry[]): ModelRuntime 
 const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
 const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
 
-interface PersistentSupervisorEvaluator { session: AgentSessionWrapper; sessionDir: string; }
+/**
+ * The worker's reusable evaluator. Its session file is **kept**: the sidebar's row is the reader's
+ * evidence that an escalation ran and what it decided, so nothing here writes to a temporary folder
+ * or deletes a transcript.
+ */
+interface PersistentSupervisorEvaluator { session: AgentSessionWrapper; }
 const SUPERVISOR_EVALUATORS_KEY = "__piWebSupervisorEvaluators";
 function supervisorEvaluatorSessions(): Map<string, PersistentSupervisorEvaluator> {
   const globals = globalThis as Record<string, unknown>;
@@ -5330,26 +5334,40 @@ function supervisorEvaluatorSessions(): Map<string, PersistentSupervisorEvaluato
   return created;
 }
 
+/** What a blocked worker is told to do when the evaluator confirmed the blocker named no next step. */
+const SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION = "Do the work that does not depend on the blocker, then ask the user one short question naming exactly what you need from them.";
+
 /** Parse the evaluator's deliberately small, machine-readable decision contract. */
 function parseSupervisorEvaluation(text: string): SupervisorEvaluationResult {
   const trimmed = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   const start = trimmed.indexOf("{");
   const end = trimmed.lastIndexOf("}");
   if (start < 0 || end <= start) {
-    return { kind: "blocked", reason: "The evaluator returned no valid JSON decision." };
+    return { kind: "blocked", reason: "The evaluator returned no valid JSON decision.", instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION };
   }
   try {
     const value = JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
-    if (value.decision === "CONTINUE" && typeof value.prompt === "string" && value.prompt.trim()) {
-      return { kind: "continue", prompt: value.prompt.trim().slice(0, 20_000) };
+    if (value.decision === "CONTINUE") {
+      // CONTINUE is the whole answer. A worker the evaluator finds able to finish the original task
+      // needs nothing, so there is no prompt to build and nothing is sent to it - the coordinator
+      // used to write one and steer it, which is a supervisor talking over a healthy conversation.
+      return { kind: "continue", note: typeof value.note === "string" ? value.note.trim().slice(0, 2_000) : "" };
     }
-    if (value.decision === "BLOCKED" && typeof value.reason === "string" && value.reason.trim()) {
-      return { kind: "blocked", reason: value.reason.trim().slice(0, 2_000) };
+    if (value.decision === "BLOCKED") {
+      // A confirmed blocker is the decision that reaches the worker: the reason, and the evaluator's
+      // concrete instruction for what to do without the missing input.
+      const reason = typeof value.reason === "string" && value.reason.trim()
+        ? value.reason.trim().slice(0, 2_000)
+        : "The evaluator confirmed the worker is blocked, without naming the input it needs.";
+      const instruction = typeof value.prompt === "string" && value.prompt.trim()
+        ? value.prompt.trim().slice(0, 20_000)
+        : SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION;
+      return { kind: "blocked", reason, instruction };
     }
   } catch {
     // Malformed evaluator output is treated as a blocker; never send unvalidated text to a worker.
   }
-  return { kind: "blocked", reason: "The evaluator returned an invalid decision or an empty continuation prompt." };
+  return { kind: "blocked", reason: "The evaluator returned an invalid decision.", instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION };
 }
 
 /**
@@ -5363,16 +5381,21 @@ async function runSupervisorEvaluator(
   trigger: SupervisorEvaluationTrigger,
 ): Promise<SupervisorEvaluationResult> {
   const worker = getLiveRpcSession(workerSessionId);
-  if (!worker) return { kind: "blocked", reason: "The original worker session is no longer available." };
+  if (!worker) {
+    return { kind: "blocked", reason: "The original worker session is no longer available.", instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION };
+  }
 
   const workerSessionFile = await resolveSessionPath(workerSessionId) ?? persistRpcSessionFile(workerSessionId);
   if (!workerSessionFile) {
-    return { kind: "blocked", reason: "The worker's session history could not be persisted for read-only inspection." };
+    return {
+      kind: "blocked",
+      reason: "The worker's session history could not be persisted for read-only inspection.",
+      instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION,
+    };
   }
 
   let evaluator: AgentSessionWrapper | undefined;
   let startPromise: Promise<{ session: AgentSessionWrapper; realSessionId: string }> | undefined;
-  let evaluatorSessionDir: string | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_resolve, reject) => {
     timeout = setTimeout(() => reject(new Error("Supervisor evaluator timed out")), SUPERVISOR_EVALUATOR_TIMEOUT_MS);
@@ -5382,24 +5405,32 @@ async function runSupervisorEvaluator(
     let cached = supervisorEvaluatorSessions().get(workerSessionId);
     if (cached && !cached.session.isAlive()) {
       supervisorEvaluatorSessions().delete(workerSessionId);
-      rmSync(cached.sessionDir, { recursive: true, force: true });
       cached = undefined;
     }
     if (cached) {
       evaluator = cached.session;
-      evaluatorSessionDir = cached.sessionDir;
     } else {
-      evaluatorSessionDir = mkdtempSync(`${tmpdir()}/pi-supervisor-evaluator-`);
+      // No `sessionDir`: the evaluator's transcript is written where every session's is, so its row
+      // outlives the wrapper and keeps its place in the sidebar. A temporary folder made the row
+      // exist only while the wrapper was alive - the report that the evaluator session "disappeared
+      // by itself" - and nothing outside the sessions root is ever listed again.
       startPromise = startRpcSession(
         `__supervisor_evaluator__${randomUUID()}`,
         "",
         worker.cwd,
-        { toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES, allowInitialModelFallback: true, internalRole: "supervisor-evaluator", sessionDir: evaluatorSessionDir },
+        { toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES, allowInitialModelFallback: true, internalRole: "supervisor-evaluator" },
       );
       const started = await Promise.race([startPromise, timedOut]);
       evaluator = started.session;
       await Promise.race([evaluator.waitUntilReady(), timedOut]);
-      supervisorEvaluatorSessions().set(workerSessionId, { session: evaluator, sessionDir: evaluatorSessionDir });
+      supervisorEvaluatorSessions().set(workerSessionId, { session: evaluator });
+      // A kept row needs a title: its first message is the whole inspection brief, and a sidebar of
+      // those is unreadable. A name the SDK refuses is worth a log line, not a failed evaluation.
+      try {
+        evaluator.inner.setSessionName(`Supervisor evaluator · ${trigger.kind}`);
+      } catch (error) {
+        console.error("[supervisor] evaluator session name failed:", error instanceof Error ? error.message : String(error));
+      }
     }
 
     const prompt = [
@@ -5411,11 +5442,11 @@ async function runSupervisorEvaluator(
       "",
       "Use your read-only tools to inspect the worker's session JSONL. Identify the original user request, the latest work and decisions, and whether the worker can safely continue. Inspect relevant project files or Git state when necessary. Do not modify files, run commands, change Git state, or communicate with the worker.",
       'If trigger.kind is "blocked", challenge the worker\'s claim: ordinary engineering choices should be made autonomously using the existing architecture and project conventions. Return BLOCKED only when a genuine human decision, authorization, or unavailable external dependency is required.',
-      'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. Do not recommend duplicating or interrupting a tool that is still doing useful work. Give the worker a concrete instruction that can be queued while it finishes if necessary.',
+      'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. A tool doing useful work needs nothing: that answer is CONTINUE. When the worker does need a new instruction, return BLOCKED and put the concrete instruction in "prompt".',
       "Return exactly one JSON object and no Markdown:",
-      '{"decision":"CONTINUE","prompt":"A concise, concrete instruction for the original worker to continue the original task."}',
-      'or {"decision":"BLOCKED","reason":"Why genuine human input or an unavailable dependency is required."}',
-      "For CONTINUE, do not merely tell the worker to try again: specify the next useful action, the relevant evidence, and any reasonable decision it should make.",
+      '{"decision":"CONTINUE"} - the worker is not blocked and can finish the original task on its own. Nothing at all is sent to it, so add nothing beyond an optional one-sentence "note".',
+      '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"The concrete instruction for the worker: what to do without the missing input, and the one short question to put to the user."}',
+      "Do not return CONTINUE to be agreeable: CONTINUE means the worker needs nothing from the supervisor. Do not return BLOCKED for an ordinary engineering choice you can make yourself.",
     ].join("\n");
 
     await Promise.race([
@@ -5424,34 +5455,40 @@ async function runSupervisorEvaluator(
     ]);
     return parseSupervisorEvaluation(lastAssistantText(evaluator.inner.sessionManager.getEntries() as unknown[]));
   } catch (error) {
-    // Reap a timed-out startup that resolves later, or a session that never became ready.
+    // Reap a timed-out startup that resolves later, or a session that never became ready. Its
+    // transcript stays on disk: a failed evaluation is evidence the reader can read, and its row is
+    // the only sign the escalation happened at all.
     if (evaluator && !supervisorEvaluatorSessions().has(workerSessionId)) {
       void evaluator.shutdown().finally(() => {
         invalidateSessionPathCache(evaluator!.sessionId);
         if (evaluator!.sessionFile) invalidateSessionManagerCache(evaluator!.sessionFile);
-        if (evaluatorSessionDir) rmSync(evaluatorSessionDir, { recursive: true, force: true });
         invalidateSessionListCache();
       });
-    } else if (!evaluator && startPromise && evaluatorSessionDir) {
+    } else if (!evaluator && startPromise) {
       void startPromise.then(async ({ session }) => {
         try { await session.shutdown(); }
         finally {
           invalidateSessionPathCache(session.sessionId);
           if (session.sessionFile) invalidateSessionManagerCache(session.sessionFile);
-          rmSync(evaluatorSessionDir!, { recursive: true, force: true });
           invalidateSessionListCache();
         }
-      }, () => { rmSync(evaluatorSessionDir!, { recursive: true, force: true }); });
+      }, () => undefined);
     }
     return {
       kind: "blocked",
       reason: `The evaluator could not complete its inspection: ${error instanceof Error ? error.message : String(error)}`,
+      instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION,
     };
   } finally {
     if (timeout) clearTimeout(timeout);
   }
 }
 
+/**
+ * Close the worker's evaluator with the worker. The session file is kept on purpose: the sidebar's
+ * row is the reader's record that the escalation ran and what it decided, and a row that vanished
+ * when the wrapper was released is the report that the evaluator "disappeared by itself".
+ */
 function releaseSupervisorEvaluator(workerSessionId: string): void {
   const cached = supervisorEvaluatorSessions().get(workerSessionId);
   if (!cached) return;
@@ -5462,7 +5499,6 @@ function releaseSupervisorEvaluator(workerSessionId: string): void {
     finally {
       invalidateSessionPathCache(cached.session.sessionId);
       if (cached.session.sessionFile) invalidateSessionManagerCache(cached.session.sessionFile);
-      rmSync(cached.sessionDir, { recursive: true, force: true });
       invalidateSessionListCache();
     }
   })();
