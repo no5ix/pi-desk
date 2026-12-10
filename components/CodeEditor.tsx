@@ -56,6 +56,7 @@ import {
   releaseEditorModel,
 } from "@/lib/editor/model-registry";
 import { markdownChordOverrides, subscribeKeybindings } from "@/lib/editor/settings/keybindings";
+import { formatJsonDocument } from "@/lib/editor/json-format";
 
 /** How long a revealed line keeps its flash, matching the source view's own flash. */
 const REVEAL_FLASH_MS = 1400;
@@ -916,6 +917,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const clipboardRef = useRef<string | null>(null);
   const languageRef = useRef(language);
   languageRef.current = language;
+  const filePathRef = useRef(filePath);
+  filePathRef.current = filePath;
+  const jsonFileContextRef = useRef<{ set(value: boolean): void } | null>(null);
+
+  useEffect(() => {
+    jsonFileContextRef.current?.set(filePath.toLowerCase().endsWith(".json"));
+  }, [filePath]);
 
   /** The bridge for the current editor: cheap and stateless, built per command. */
   function markdownBridge() {
@@ -1007,6 +1015,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         ariaLabel: `Editing ${filePath}`,
       });
       editorRef.current = editor;
+      // Restrict this formatter to strict `.json` files; the JSON language id also
+      // covers JSONC and JSONL, which have different syntax rules.
+      jsonFileContextRef.current = editor.createContextKey(
+        "piJsonFile",
+        filePathRef.current.toLowerCase().endsWith(".json"),
+      );
       doneCreate({ readOnly });
       // Pi Desk's two editor commands. Their chords are not written here: the
       // record in Settings › Editor › Keyboard Shortcuts names them, and the
@@ -1046,6 +1060,33 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           },
         },
         {
+          // One undoable model edit: formatting marks the buffer dirty but never saves it.
+          // The context key excludes JSONC/JSONL, which strict JSON.parse cannot format.
+          id: "pi.editor.jsonFormat",
+          label: t("editor.command.jsonFormat"),
+          precondition: "editorTextFocus && editorLangId == json && piJsonFile",
+          contextMenuGroupId: "1_modification",
+          contextMenuOrder: 7,
+          run: () => {
+            const activeEditor = editorRef.current;
+            const model = activeEditor?.getModel();
+            if (!activeEditor || !model) return;
+            const options = model.getOptions();
+            const indent = options.insertSpaces ? " ".repeat(options.tabSize) : "\t";
+            const current = model.getValue();
+            const formatted = formatJsonDocument(current, indent);
+            // Invalid JSON is left exactly as it was; there is no partial rewrite.
+            if (formatted === null || formatted === current) return;
+            activeEditor.pushUndoStop();
+            activeEditor.executeEdits("pi.editor.jsonFormat", [{
+              range: model.getFullModelRange(),
+              text: formatted,
+              forceMoveMarkers: true,
+            }]);
+            activeEditor.pushUndoStop();
+          },
+        },
+        {
           // The file's blame page on GitHub, read from the checkout's own remote and
           // ref (`lib/git/github-url.ts`). No chord: it is a gesture of the menu the
           // reader is already in, and Settings › Editor lists no key for it. The label
@@ -1055,7 +1096,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           label: t("files.gitBlame"),
           precondition: "editorTextFocus",
           contextMenuGroupId: "1_modification",
-          contextMenuOrder: 7,
+          contextMenuOrder: 8,
           run: () => {
             onGitBlameRef.current?.();
           },
