@@ -256,18 +256,17 @@ export type SupervisorEvaluationTrigger =
     };
 
 export type SupervisorEvaluationResult =
-  /** The worker can finish the original task on its own: the supervisor sends it **nothing**.
-   *  `note` is the evaluator's own one-sentence account, for the log. */
+  /** The worker can proceed without a human decision. On a blocked trigger the evaluator's
+   *  `instruction` is sent as the worker's next prompt; on a stalled trigger the active run is left alone.
+   *  `note` is the evaluator's one-sentence account, for the log. */
   | { kind: "continue"; note: string; instruction: string | null }
   /** A genuine blocker, confirmed by the evaluator: its reason and the instruction it proposed.
    *
-   *  `instruction` is the evaluator's own next step, in its words, or `null` when it named none. It is the
-   *  **only** text the coordinator ever puts in a worker's prompt as the evaluator's advice, so a verdict
-   *  with no instruction sends no advice and no prompt — the coordinator has no sentence of its own to put
-   *  in its place. On a confirmed blocker the coordinator writes its row in the worker's conversation **and**
-   *  gives the worker this instruction as its next prompt (`deliverEvaluatorInstruction`), except on a
-   *  stalled run a command with no bound is holding, where the run is ended first and the instruction
-   *  follows it (`stopUnboundedRun`).
+   *  `instruction` is the evaluator's own next step, in its words, or `null` when it named none. On a blocked
+   *  trigger, a missing instruction is replaced by a clearly labeled coordinator fallback so the worker is
+   *  never left idle; otherwise the evaluator's instruction is forwarded verbatim. On a stalled run, a
+   *  command with no bound is holding, the coordinator ends the run first and then sends the instruction
+   *  (`stopUnboundedRun`).
    *
    *  `intervention` is the evaluator's **request about the run**: `"stop_run"` asks the coordinator to end
    *  a run a command with no bound is holding, `"none"` declines to ask, and absent means it named no
@@ -1129,18 +1128,11 @@ async function postCoordinatorNotice(entry: SupervisionEntry, env: SupervisorEnv
 }
 
 /**
- * Run one evaluator at a time for this worker. It never contacts the worker itself, and neither
- * decision becomes a prompt on a **blocked** trigger: **CONTINUE sends nothing** (a worker the evaluator
- * finds able to finish needs no prompt, and steering it is talking over it), and **BLOCKED sends nothing
- * either** - the worker's blocked reply has already asked the user for exactly what it needs, so reading
- * the evaluator's confirmation and its generic instruction back at the worker is noise that restarts and
- * talks over a conversation whose only honest state is "waiting on the user". Both decisions are logged,
- * and the evaluator's kept session is where the reader opens its full reasoning.
- *
- * The stalled trigger is the one case with no reader inside the run, and it has one extra outcome: an
- * evaluator that answers `intervention: "stop_run"` about a run a command with no bound is holding gets
- * the run ended by the coordinator, with the instruction following it (`stopUnboundedRun`). The evaluator
- * is never given the stop itself - it stays the read-only judge whose answer is evidence.
+ * Run one evaluator at a time for this worker. It never contacts the worker itself. On a blocked trigger,
+ * both decisions produce an actionable next instruction: CONTINUE tells the stopped worker how to proceed
+ * autonomously, while BLOCKED tells it what independent work remains and which concise question to ask.
+ * On a stalled trigger, CONTINUE leaves the active run alone. BLOCKED can release only a stalled run held
+ * by an unbounded command, and the coordinator—not the evaluator—owns that stop.
  */
 function runSupervisorEvaluator(
   entry: SupervisionEntry,
@@ -1230,12 +1222,9 @@ function runSupervisorEvaluator(
         env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator found no blocker${result.note ? `: ${result.note}` : ""}; the stalled run is left alone.`);
         return;
       }
-      // A confirmed blocker is the evaluator's read of the conversation, and it stays the coordinator's
-      // information. The worker is sent nothing on a **blocked** trigger: its blocked reply already named
-      // the input it is waiting on, so the injected "you are blocked, do the rest and ask me one question"
-      // prompt restated that reply to the worker and pushed a blocked conversation back into work. The
-      // decision, the evaluator's reason and its instruction all go to the log; the evaluator's kept
-      // session carries the full read.
+      // The evaluator's verdict stays the coordinator's information and its instruction is the worker's
+      // next step. The coordinator records the verdict first, then forwards the evaluator's prompt verbatim
+      // (or a clearly labeled fallback if the evaluator omitted it) so the stopped worker can resume.
       //
       // One case is not a report to the reader, because there is no reader inside the run: a **stalled**
       // trigger whose run a command nothing will stop is holding. Nothing can reach that worker while the
