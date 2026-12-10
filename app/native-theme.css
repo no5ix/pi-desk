@@ -17029,14 +17029,17 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   background: var(--text-info, #3986bd);
   animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
 }
-/* The dot the host moves is a ring, not a disc. The filled disc is a step the agent stated itself
-   with `advance_task`/`update_plan`; the ring is this app's inference of where a run that never
-   touched its plan has walked to — measured, most runs call no plan tool at all, and the card used
-   to sit on row 1 for a whole 12-minute run. The checks and the header's fraction are never touched
-   by the inference, and the row's tip names it, so a hollow ring is never read as a finished step. */
+/* The dot the host moves is the same **solid** disc, wearing a dashed ring. "In progress" is one
+   state and it has one shape — a filled, breathing dot — and the card's earlier answer was to hollow
+   the inferred one out: that is the upcoming rows' `○` in blue, so the reader met nine hollow rings
+   and a hollow breathing dot and asked "what does a blue hollow dot stand for?" (measured: an
+   hour-long run whose panel showed exactly that). The ring and the row's own words are what say the
+   position is this app's inference; the checks and the header's fraction stay the agent's claim, so
+   an inference is never read as a finished step. */
 .task-progress-mark.is-dot.is-inferred::after {
-  background: transparent;
-  box-shadow: inset 0 0 0 2px var(--text-info, #3986bd);
+  background: var(--text-info, #3986bd);
+  outline: 1px dashed color-mix(in srgb, var(--text-info, #3986bd) 65%, transparent);
+  outline-offset: 2px;
 }
 .task-progress-item--completed .task-progress-mark { color: var(--text-success, #299764); }
 .task-progress-item--in_progress .task-progress-mark { color: var(--text-info, #3986bd); }
@@ -17057,6 +17060,16 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--fs-caption, 12px);
+}
+/* The inferred row's own words, after the title: small, muted, italic — a note on the row, never a
+   second title. It is the only place the card explains that a position is the host's inference, and
+   the mark's dashed ring is too small a cue to carry that alone. */
+.task-progress-item-inferred {
+  flex: 0 0 auto;
+  color: var(--text-dim, var(--text-muted, currentColor));
+  font-size: var(--fs-micro, 11px);
+  font-style: italic;
+  white-space: nowrap;
 }
 /* A finished task is muted, never struck through: the check says done, and struck text reads
    as a task that was removed. */

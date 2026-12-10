@@ -692,18 +692,31 @@ then the auto-complete at a successful stop jumped every row to a check at once.
 step 1 for the whole run, which is the report "the task progress panel will not update". Three
 rules close that, all of them in `lib/task-tracker/plan.ts`:
 
-- `inferTaskPlanFocus` walks the card's dot forward one row per `INFERRED_FOCUS_TURNS` turns that a
-  run goes without touching its plan, clamped to the last row. It marks **no** task completed and
-  never touches the header's fraction — a run that spent 20 turns on row 1 has proven nothing about
-  rows 2 and 3 — so the row it dots is drawn as a **hollow ring**
-  (`.task-progress-mark.is-dot.is-inferred`) whose tip says "In progress (inferred from the run)".
-  The filled disc stays the row the agent moved itself with `advance_task`/`update_plan`, and the
-  fraction stays the agent's: an inference is never painted as a finished step. The dot is published
-  as a durable plan entry, so a page opened mid-run reads the same position, and the agent moving
-  its own plan resets the dot's clock (turns it already spent are not charged against the new row).
-- `taskPlanNudgeText` asks the run to move its own plan, at multiples of `PLAN_NUDGE_TURNS` turns
-  and at most `PLAN_NUDGE_BUDGET` times a run. It is a `context` transform, never a transcript
-  write: a run that answers with `advance_task` never sees it again, and a reader's transcript
+- `inferTaskPlanFocus` walks the card's dot forward as a run goes without touching its plan. The
+  cost of a row **scales with the plan** (`inferredFocusTurnsPerRow` = `INFERRED_FOCUS_TURNS *` rows:
+  12 turns a row on a 3-step plan, 40 on a 10-step plan), and the walk is capped at the plan's last
+  **unfinished** row, skipping rows it already calls finished. The flat four turns a row was
+  measured lying: the 10-step session `01a25f22` (225 assistant turns, an hour, one `update_plan`
+  and one `advance_task`) reached the final row in ten minutes and froze there for fifty, printing
+  "the last step is running" under a `1/10` meter. It marks **no** task completed and never touches
+  the header's fraction — a run that spent 20 turns on row 1 has proven nothing about rows 2 and 3 —
+  and the row it dots is a **solid breathing dot wearing a dashed ring**
+  (`.task-progress-mark.is-dot.is-inferred`) plus the row's own "inferred from the run" words
+  (`.task-progress-item-inferred`) and the tip "In progress (inferred from the run)". In progress is
+  one state with one shape, a filled dot: the hollow centre this card shipped with was the upcoming
+  rows' `○` in blue, and the reader asked "what does a blue hollow dot stand for?". The filled disc
+  of the agent's own row, and the fraction, stay the agent's: an inference is never painted as a
+  finished step. The inference is published to the widget only, **never appended as a session
+  entry** — it is a display state derived from the run's length, not a plan the agent stated, and
+  the measured session carried 16 plan entries for the two calls the agent really made. The agent
+  moving its own plan resets the dot's clock (turns it already spent are not charged against the new
+  row).
+- `taskPlanNudgeText` asks the run to move its own plan on a **widening ladder** (`planNudgeDue`:
+  turns 6, 18, 36, 60, 90 — `PLAN_NUDGE_TURNS * n(n+1)/2`), at most `PLAN_NUDGE_BUDGET` times a run.
+  The old beat (every 6th turn, three asks) spent the whole budget inside the first 18 turns of that
+  225-turn run, so nothing asked about the panel for the remaining hour. It is a `context` transform,
+  never a transcript write: a run that answers with `advance_task` never sees it again, and a
+  reader's transcript
   gains no note about the card. The nudge is the truth; the dot is the inference that covers the
   run that ignores it.
 - The card shows the fresher of the live widget and the persisted tool result by `updatedAt`

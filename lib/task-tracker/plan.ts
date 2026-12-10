@@ -28,20 +28,47 @@ export interface TaskPlan {
   focus?: TaskPlanFocus;
 }
 
-/** Turns a run spends on one row before the card lets its dot walk to the next one. The dot is
- *  the reader's only answer to "how far in is this?", and a measured run of this app's own
- *  sessions showed the card frozen on row 1 for a 12-minute run: the agent called no plan tool
- *  at all, so nothing moved. Four turns is one real work cycle (read, change, check) — early
- *  enough that the dot tracks the run, late enough that it never outruns a working step. */
+/** Turns a run spends on one row before the card lets its dot walk to the next one, for a plan of
+ *  one step. A plan's rows are not that cheap: the cost of one row is
+ *  `INFERRED_FOCUS_TURNS * taskCount` (`inferredFocusTurnsPerRow`).
+ *  The flat four was measured lying: a 10-step session (225 assistant turns, an hour) walked the
+ *  dot from row 2 to row 10 in ten minutes and then sat on the last row for the remaining fifty,
+ *  because the walk is clamped to the last row and a dot already there is no news. "The last step
+ *  is running" printed for an hour beside a `1/10` meter is worse than no dot at all. */
 export const INFERRED_FOCUS_TURNS = 4;
+
+/** Turns a run must spend to earn one row of inference on a plan of `taskCount` rows. The dot's
+ *  job is to track the run's length against the plan's length: on a 3-step plan a row is worth 12
+ *  turns, on a 10-step plan 40 — so the dot of a long plan walks at a tenth of the pace, and the
+ *  reader of an hour-long run sees "six rows in", not "the final step". */
+export function inferredFocusTurnsPerRow(taskCount: number): number {
+  return INFERRED_FOCUS_TURNS * Math.max(1, taskCount);
+}
 
 /** Turns a plan may go untouched before the run is asked, once, to move it. Cheaper than the dot
  *  and the honest fix: the agent's own `advance_task` is the truth, the dot is the inference. */
 export const PLAN_NUDGE_TURNS = 6;
 
-/** Asks one run may spend. A model that will not move its plan after three asks is not moved by a
- *  fourth, and a prompt that repeats every six turns is a run that burns tokens on the card. */
-export const PLAN_NUDGE_BUDGET = 3;
+/** Asks one run may spend. A model that will not move its plan after a few asks is not moved by
+ *  another, and a prompt that repeats every six turns is a run that burns tokens on the card. The
+ *  asks widen (`planNudgeTurnThreshold`): the measured 225-turn run spent all three of its asks
+ *  inside its first 18 turns and then never heard about its plan again for the rest of the hour. */
+export const PLAN_NUDGE_BUDGET = 5;
+
+/** The turn count at which ask number `nudgesSoFar + 1` is due — 6, 18, 36, 60, 90. The gap grows
+ *  with every ask, so a run that ignores the card is asked less, not more, while a long run is
+ *  still asked through the hour rather than only in its opening minutes. */
+export function planNudgeTurnThreshold(nudgesSoFar: number): number {
+  const ask = Math.max(0, nudgesSoFar) + 1;
+  return (PLAN_NUDGE_TURNS * ask * (ask + 1)) / 2;
+}
+
+/** True on the beat that the next ask is due. The caller counts its own asks, because the ask is a
+ *  context transform and the plan does not know how many the run has already ignored. */
+export function planNudgeDue(turnsSincePlanChange: number, nudgesSoFar: number): boolean {
+  if (nudgesSoFar >= PLAN_NUDGE_BUDGET) return false;
+  return turnsSincePlanChange >= planNudgeTurnThreshold(nudgesSoFar);
+}
 
 /**
  * A guaranteed starter plan to publish before the model begins a run.
@@ -297,18 +324,32 @@ export function taskPlanActiveIndex(plan: TaskPlan): number {
  * The inference moves **only the dot**. It marks no task completed and never touches the header's
  * fraction, because a run that stayed on row 1 for 20 turns has not proven rows 2 and 3 finished;
  * `advance_task` and `update_plan` are what prove that. `focus.inferred` is what lets the card
- * draw that row's dot as a hollow ring and name the inference on the pointer.
+ * draw that row's dot with the inference's own ring and name the inference on the pointer.
+ *
+ * The walk is scaled to the plan (`inferredFocusTurnsPerRow`) and capped at the plan's last
+ * **unfinished** row, skipping rows the plan already claims are done. It never parks on the final
+ * row of a long plan: the measured 10-step session reached row 10 ten minutes into an hour-long
+ * run and froze there, which reads as "the run is finishing" for fifty minutes.
  *
  * Returns null when there is nothing to show: a one-row plan, a finished plan, a run that has not
- * spent a full cycle on the current row, or a dot already exactly there (so a beat that changes
- * nothing writes no session entry).
+ * spent a full scaled cycle on the current row, or a dot already exactly there (so a beat that
+ * changes nothing publishes nothing).
  */
 export function inferTaskPlanFocus(plan: TaskPlan, turnsSincePlanChange: number, now = Date.now()): TaskPlan | null {
   if (plan.tasks.length < 2) return null;
   const base = taskPlanActiveIndex(plan);
   if (base < 0) return null;
-  const steps = Math.floor(Math.max(0, turnsSincePlanChange) / INFERRED_FOCUS_TURNS);
-  const target = Math.min(plan.tasks.length - 1, base + steps);
+  // Rows the run can honestly be standing on: after the agent's own row, and never a row the plan
+  // says is finished — dotting a checked row as "running" is a contradiction on one line.
+  const ahead = plan.tasks
+    .map((task, index) => ({ task, index }))
+    .filter(({ task, index }) => index > base && task.status !== "completed")
+    .map(({ index }) => index);
+  if (ahead.length === 0) return null;
+  const perRow = inferredFocusTurnsPerRow(plan.tasks.length);
+  const steps = Math.floor(Math.max(0, turnsSincePlanChange) / perRow);
+  if (steps <= 0) return null;
+  const target = Math.min(base + steps, ahead[ahead.length - 1]);
   if (target <= base) return null;
   if (plan.focus?.inferred && plan.focus.index === target) return null;
   return createTaskPlan({ title: plan.title, tasks: plan.tasks, focus: { index: target, inferred: true } }, now);

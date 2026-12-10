@@ -60,9 +60,11 @@ function ChevronDown({ className }: { className?: string }) {
   );
 }
 
-/** The row's mark. The active task wears a breathing dot (`.task-progress-mark.is-dot`), so
- *  `statusMark` answers only the states that are a glyph: a check, the blocked bang, the
- *  upcoming ring. */
+/** The row's mark. The active task wears a breathing **solid** dot (`.task-progress-mark.is-dot`),
+ *  in progress being the one thing a dot may say; the host's inference adds a dashed ring and the
+ *  row's own caption, never a hollow centre. A hollow dot read as the upcoming rows' `○` ring, so
+ *  the card's answer to "which step is running?" looked like nine steps that had not started. So
+ *  `statusMark` answers only the states that are a glyph: a check, the blocked bang, the ring. */
 function statusMark(status: TaskStatus): string {
   if (status === "completed") return "✓";
   if (status === "blocked") return "!";
@@ -98,8 +100,10 @@ function durationLabel(ms: number): string {
 
 /** The row's accessible name and pointer tip. The active row says which kind of active it is: the
  *  step the agent moved itself with `advance_task`/`update_plan`, or the row the host inferred from
- *  a run that never touched its plan. The two must not read the same — a hollow ring is a fact about
- *  the run's length, not a claim that the earlier steps were verified. */
+ *  a run that never touched its plan. The two must not read the same — an inferred row is a fact
+ *  about the run's length, not a claim that the earlier steps were verified — and the inference is
+ *  painted in words as well as in the dot's ring, because a mark alone explained nothing to the
+ *  reader who asked "what does that dot stand for?". */
 function rowState(task: TaskPlanItem, active: boolean, inferred: boolean): string {
   if (active) return inferred ? "In progress (inferred from the run)" : "In progress";
   if (task.status === "in_progress") return "Marked in progress";
@@ -123,6 +127,11 @@ function TaskRow({ task, active = false, inferred = false }: { task: TaskPlanIte
       <span className="task-progress-item-copy">
         <span className="task-progress-item-line">
           <span className={`task-progress-item-title${task.status === "completed" ? " is-complete" : ""}`}>{task.title}</span>
+          {/* The inference says itself, in the row. The ring alone was the whole explanation, and
+              the report was a reader staring at a dot that meant "this app guessed"; the words are
+              the smallest thing that makes the guess readable, and they ride only on the inferred
+              row, so a plan the agent is driving stays a bare list of titles. */}
+          {active && inferred && <span className="task-progress-item-inferred">inferred from the run</span>}
           {details && (
             <button
               type="button"
@@ -380,9 +389,10 @@ export function TaskProgressPanel({
 
   const displayedPlan = editing ? draft : plan;
   // The dot is the run's position, and `focus` is the one field that says it: the agent's own row
-  // when it moved the plan, the host's inferred row when it did not (the hollow ring, and the tip
-  // that names the inference). The checks and the header's fraction are untouched by an inference:
-  // a run that spent 20 turns on row 1 has proven nothing about rows 2 and 3.
+  // when it moved the plan, the host's inferred row when it did not (the dashed ring, the row's
+  // "inferred from the run" words, and the tip that names the inference). The checks and the
+  // header's fraction are untouched by an inference: a run that spent 20 turns on row 1 has proven
+  // nothing about rows 2 and 3.
   const focusIndex = displayedPlan?.focus?.index;
   const activeIndex = displayedPlan
     ? (typeof focusIndex === "number" && focusIndex >= 0 && focusIndex < displayedPlan.tasks.length

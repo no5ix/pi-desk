@@ -6,8 +6,7 @@ import {
   createStarterTaskPlan,
   createTaskPlan,
   inferTaskPlanFocus,
-  PLAN_NUDGE_BUDGET,
-  PLAN_NUDGE_TURNS,
+  planNudgeDue,
   taskPlanFromSessionEntries,
   taskPlanNudgeText,
   TASK_TRACKER_SESSION_ENTRY_TYPE,
@@ -104,31 +103,39 @@ export function createTaskTrackerExtension(): InlineExtension {
       });
 
       // A turn the agent did not move its plan on is a turn of evidence that the plan is behind
-      // the work. The card's dot follows that evidence (`inferTaskPlanFocus`): it moves the row,
-      // marks nothing completed, and is drawn as a hollow ring so an inference is never read as a
-      // check. The dot is the reader's only answer to "how far in is this?", and the agent is not
-      // going to supply it — measured, most runs call no plan tool at all.
+      // the work. The card's dot follows that evidence (`inferTaskPlanFocus`): it moves the row and
+      // marks nothing completed, so an inference is never read as a check. The dot is the reader's
+      // only answer to "how far in is this?", and the agent is not going to supply it — measured,
+      // most runs call no plan tool at all.
+      //
+      // The inference is published to the widget and written **nowhere else**. It is a display
+      // state derived from the run's length, not a plan the agent stated, and the durable log is
+      // the record of what the agent claimed: the measured session carried 16 plan entries for one
+      // real `update_plan` and one `advance_task`, and a page that reopens that session reads an
+      // inference the run has already outgrown. The widget is the live card; the entries are the
+      // agent's plan, and the dot re-derives from the run on every open.
       pi.on("turn_end", (_event, ctx) => {
         turnsSincePlanChange += 1;
         const plan = planForBeat(ctx);
         if (!plan) return undefined;
         const inferred = inferTaskPlanFocus(plan, turnsSincePlanChange);
         if (!inferred) return undefined;
-        pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, inferred);
         publishedPlan = inferred;
         publishPlan(ctx, inferred);
         return undefined;
       });
 
       // The inference is the display's answer. This is the real one: ask the run to move its own
-      // plan, at multiples of `PLAN_NUDGE_TURNS` turns, `PLAN_NUDGE_BUDGET` times a run. The
-      // message is a context transform, not a transcript write — a run that answers with
+      // plan, on the widening ladder (`planNudgeDue`: 6, 18, 36, 60, 90 turns), at most
+      // `PLAN_NUDGE_BUDGET` times a run. The old rule fired at turns 6, 12 and 18 and stopped, so
+      // the measured 225-turn run was asked three times in its first few minutes and never again
+      // while its panel sat on one step for the rest of the hour.
+      // The message is a context transform, not a transcript write — a run that answers with
       // `advance_task` never sees it again, and a reader's transcript gains no note about the card.
       pi.on("context", (event) => {
         const plan = publishedPlan;
         if (!plan) return undefined;
-        if (turnsSincePlanChange <= 0 || turnsSincePlanChange % PLAN_NUDGE_TURNS !== 0) return undefined;
-        if (nudgesThisRun >= PLAN_NUDGE_BUDGET) return undefined;
+        if (!planNudgeDue(turnsSincePlanChange, nudgesThisRun)) return undefined;
         const text = taskPlanNudgeText(plan, turnsSincePlanChange);
         if (!text) return undefined;
         nudgesThisRun += 1;

@@ -178,7 +178,7 @@ test("a plan renders its rows and the header fraction; the mark is the state, ne
   }
 });
 
-test("the dot the host moves is a ring, and it says so on the pointer", () => {
+test("the row the host inferred is a solid breathing dot that says it was inferred", () => {
   const html = render({
     lines: [JSON.stringify({
       version: 1,
@@ -194,14 +194,21 @@ test("the dot the host moves is a ring, and it says so on the pointer", () => {
     onSavePlan: () => {},
   });
   // The report: the card sat on row 1 for a whole run because the agent called no plan tool, so the
-  // card dots where the run has walked to. The ring, not the disc, is what says the app inferred it.
+  // card dots where the run has walked to. "In progress" is one state with one shape — a filled,
+  // breathing dot — and the hollow centre this card shipped with was the upcoming rows' `○` in blue:
+  // the reader met nine hollow rings, a hollow breathing dot, and asked what it stood for.
   assert.match(html, /class="task-progress-mark is-dot is-inferred"/);
   assert.match(html, /aria-label="In progress \(inferred from the run\)"/);
   assert.equal(html.match(/task-progress-mark is-dot/g)?.length, 1, "the run's dot is on one row only");
+  // The inference says itself in words: a mark's ring alone explained nothing.
+  assert.match(html, /class="task-progress-item-inferred">inferred from the run</);
   // An inference never ticks a box: the fraction is still the agent's.
   assert.match(html, /0\/3/);
   const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  assert.match(theme, /\.task-progress-mark\.is-dot\.is-inferred::after \{[^}]*background: transparent/);
+  const inferredRule = theme.match(/\.task-progress-mark\.is-dot\.is-inferred::after \{[^}]*\}/)?.[0] ?? "";
+  assert.match(inferredRule, /background: var\(--text-info/, "the inferred dot is filled, not hollow");
+  assert.match(inferredRule, /outline: 1px dashed/, "and wears a dashed ring as the inference's cue");
+  assert.match(theme, /\.task-progress-item-inferred \{/, "the caption has its own rule, not an inline style");
 });
 
 test("the row the agent marked in progress is the dotted row, in its own filled disc", () => {
