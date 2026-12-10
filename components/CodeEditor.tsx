@@ -921,9 +921,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   filePathRef.current = filePath;
   const jsonFileContextRef = useRef<{ set(value: boolean): void } | null>(null);
 
+  // The formatter follows the active language mode, not the backing path: untitled
+  // buffers have no .json suffix, but choosing JSON mode must still expose the command.
   useEffect(() => {
-    jsonFileContextRef.current?.set(filePath.toLowerCase().endsWith(".json"));
-  }, [filePath]);
+    jsonFileContextRef.current?.set(language === "json");
+  }, [language]);
 
   /** The bridge for the current editor: cheap and stateless, built per command. */
   function markdownBridge() {
@@ -1015,11 +1017,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         ariaLabel: `Editing ${filePath}`,
       });
       editorRef.current = editor;
-      // Restrict this formatter to strict `.json` files; the JSON language id also
-      // covers JSONC and JSONL, which have different syntax rules.
+      // Follow the selected language mode rather than the path: untitled buffers
+      // can be formatted after the reader chooses JSON from the language menu.
       jsonFileContextRef.current = editor.createContextKey(
         "piJsonFile",
-        filePathRef.current.toLowerCase().endsWith(".json"),
+        languageRef.current === "json",
       );
       doneCreate({ readOnly });
       // Pi Desk's two editor commands. Their chords are not written here: the
