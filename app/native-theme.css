@@ -12615,9 +12615,19 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 }
 
 .sidebar-scheduled-badge {
+  /* Flex centering, not `line-height` equal to `height`: the old coupling put the digit
+     where the font's own metrics said so, and in the rendered dot (measured on a real
+     screenshot: an 18px plate, a 9px-tall "2") the ink sat **0.5px below** the plate's
+     centre. A digit has a flat bottom and a curved top, so a geometrically centred one
+     reads low inside a circle; the plate is flex-centred and carries a 1px bottom pad —
+     the content area shifts up half of it, a 0.5px optical lift, which is what makes the
+     number read as centred in the dot. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 5px 1px;
   box-sizing: border-box;
   /* A count plate is a dot, not a chip: at 18px tall a 999px radius is a circle for a
      single digit and a true pill when the number grows, so the Tasks and Scheduled
@@ -12627,7 +12637,8 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   color: var(--accent-contrast);
   font-size: var(--fs-caption);
   font-weight: var(--fw-semibold);
-  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   text-align: center;
 }
 
