@@ -5334,7 +5334,7 @@ function supervisorEvaluatorSessions(): Map<string, PersistentSupervisorEvaluato
   return created;
 }
 
-/** What a blocked worker is told to do when the evaluator confirmed the blocker named no next step. */
+/** The fallback instruction logged when the evaluator confirmed a blocker and named no next step. */
 const SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION = "Do the work that does not depend on the blocker, then ask the user one short question naming exactly what you need from them.";
 
 /** Parse the evaluator's deliberately small, machine-readable decision contract. */
@@ -5354,8 +5354,9 @@ function parseSupervisorEvaluation(text: string): SupervisorEvaluationResult {
       return { kind: "continue", note: typeof value.note === "string" ? value.note.trim().slice(0, 2_000) : "" };
     }
     if (value.decision === "BLOCKED") {
-      // A confirmed blocker is the decision that reaches the worker: the reason, and the evaluator's
-      // concrete instruction for what to do without the missing input.
+      // A confirmed blocker is the decision the coordinator logs: the reason, and the evaluator's
+      // concrete instruction for what to do without the missing input. Neither reaches the worker - the
+      // worker's own blocked reply is the thing that asked the user for the input.
       const reason = typeof value.reason === "string" && value.reason.trim()
         ? value.reason.trim().slice(0, 2_000)
         : "The evaluator confirmed the worker is blocked, without naming the input it needs.";
@@ -5365,7 +5366,8 @@ function parseSupervisorEvaluation(text: string): SupervisorEvaluationResult {
       return { kind: "blocked", reason, instruction };
     }
   } catch {
-    // Malformed evaluator output is treated as a blocker; never send unvalidated text to a worker.
+    // Malformed evaluator output is treated as a blocker, in the app's own words; the unvalidated
+    // text is never reported as the evaluator's account of the conversation.
   }
   return { kind: "blocked", reason: "The evaluator returned an invalid decision.", instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION };
 }
@@ -5442,10 +5444,11 @@ async function runSupervisorEvaluator(
       "",
       "Use your read-only tools to inspect the worker's session JSONL. Identify the original user request, the latest work and decisions, and whether the worker can safely continue. Inspect relevant project files or Git state when necessary. Do not modify files, run commands, change Git state, or communicate with the worker.",
       'If trigger.kind is "blocked", challenge the worker\'s claim: ordinary engineering choices should be made autonomously using the existing architecture and project conventions. Return BLOCKED only when a genuine human decision, authorization, or unavailable external dependency is required.',
-      'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. A tool doing useful work needs nothing: that answer is CONTINUE. When the worker does need a new instruction, return BLOCKED and put the concrete instruction in "prompt".',
+      'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. A tool doing useful work needs nothing: that answer is CONTINUE. When the worker does need a new instruction, return BLOCKED and put that instruction in "prompt".',
       "Return exactly one JSON object and no Markdown:",
       '{"decision":"CONTINUE"} - the worker is not blocked and can finish the original task on its own. Nothing at all is sent to it, so add nothing beyond an optional one-sentence "note".',
-      '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"The concrete instruction for the worker: what to do without the missing input, and the one short question to put to the user."}',
+      '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"What you advise next: what the worker could do without the missing input, and the one short question to put to the user."}',
+      "Your decision is recorded in the runtime's log and read from your own session; the coordinator sends no prompt to the worker on either answer, so write the reason and the advice for the reader, not as a message to the worker.",
       "Do not return CONTINUE to be agreeable: CONTINUE means the worker needs nothing from the supervisor. Do not return BLOCKED for an ordinary engineering choice you can make yourself.",
     ].join("\n");
 

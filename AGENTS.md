@@ -555,16 +555,19 @@ Each one undid a real regression; the linked note has the reasoning.
   dropped, the escalation dies as `evaluator failed: …`) and in the wrapper's release
   (`releaseSupervisorEvaluator`). Pinned by `lib/supervisor-evaluator-store.test.mjs`; `tsc --noEmit`
   named all three sites. ([fork-ui](docs/agents/fork-ui.md))
-- **The supervisor's evaluator is a kept session, and its decision is what the worker hears.** It starts
+- **The supervisor's evaluator is a kept session, and its decision is the coordinator's — it sends the
+  worker nothing.** It starts
   with no `sessionDir`, so its transcript lives under `sessions/<cwd>` like any session: release shuts it
   down and leaves the file, and the row is named `Supervisor evaluator · blocked|stalled` (its first
   message is the whole inspection brief). A temporary folder deleted at release is the report "the
   evaluator session disappeared by itself" — nothing outside the sessions root is ever listed. `CONTINUE`
   sends the worker **nothing** (no prompt built, no steer; the evaluator's `note` goes to the runtime's
-  log), and `BLOCKED` is **delivered** to the worker through its own host — the confirmed reason plus the
-  evaluator's instruction, steered while the worker runs, sent as a continuation when it can take a prompt.
-  A BLOCKED that stops at a log line is the report "the evaluator said BLOCKED and the coordinator sent
-  nothing". Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs`.
+  log), and `BLOCKED` sends **nothing** either: the confirmed reason and the evaluator's advice go to the
+  runtime's log and to the evaluator's own kept session, never to the worker. The worker's blocked reply
+  already named the input it is waiting on, so the injected "you are blocked, do the rest and ask me one
+  question" coordinator prompt was the report "this coordinator prompt is unnecessary, remove it, don't send
+  it" — it restated that reply to the worker and pushed a conversation waiting on the user back into work.
+  Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs`.
   ([fork-ui](docs/agents/fork-ui.md))
 - **A `lib/*.ts` module in a test's import chain imports its siblings with the `.ts` extension.**
   Extensionless specifiers resolve in the app (Turbopack) and in the Pi runtime (`runtime/resolve-hook.mjs`),

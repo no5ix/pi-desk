@@ -1403,7 +1403,8 @@ came", with the cleanup itself broken), and the wrapper's release, which hands t
 the conversation. `node_modules/.bin/tsc --noEmit` named all three sites; the shape is pinned by
 `lib/supervisor-evaluator-store.test.mjs`.
 
-**The evaluator's session is kept, and its decision decides what the worker hears.** The evaluator is
+**The evaluator's session is kept, and its decision is the coordinator's — it sends the worker nothing.**
+The evaluator is
 started with **no `sessionDir`**, so its transcript lands where every session's lands and the sidebar's
 row outlives the wrapper — the row is the reader's evidence that an escalation ran at all. It used to be
 created in `/tmp/pi-supervisor-evaluator-*` and `rmSync`ed on release, which is the report "the evaluator
@@ -1417,12 +1418,15 @@ The decision contract is one JSON object. `{"decision":"CONTINUE"}` (with an opt
 steered, because a supervisor that talks over a healthy conversation is the bug this pins — the
 evaluator's note goes to the runtime's log, and the attempt count stays standing so a worker that keeps
 landing on the blocked marker cannot re-open the evaluator forever. `{"decision":"BLOCKED","reason":…,
-"prompt":…}` is the decision that reaches the worker: the coordinator sends the confirmed reason and the
-evaluator's instruction through the worker's own host — steered while it runs, sent as a continuation when
-it can take a prompt, and named in the log when it can take neither. A BLOCKED that stops at a log line is
-the report "the evaluator said BLOCKED and the coordinator sent nothing". `parseSupervisorEvaluation`
-fills a default instruction when the evaluator names none, and malformed output stays a blocker —
-unvalidated text never reaches a worker. Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs`.
+"prompt":…}` is the coordinator's information and **reaches the worker neither**: the confirmed reason and
+the evaluator's advice are written to the runtime's log and read from the evaluator's own kept session, and
+no prompt is built, steered or sent. The injected "you are blocked: do the rest and ask me one question"
+prompt was the report "this coordinator prompt is unnecessary, remove it, don't send it" — the worker's
+blocked reply had already asked the user for exactly that input, so the coordinator read a generic second
+copy of it back at the worker and pushed a conversation whose honest state is *waiting on the user* back
+into work. `parseSupervisorEvaluation` fills a default instruction when the evaluator names none, and
+malformed output stays a blocker in the app's own words — unvalidated text is never logged as the
+evaluator's account. Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs`.
 
 **A check that is owed needs a checkpoint that can reach it, and the SDK's `agent_settled` is not one.**
 The coordinator never re-asks on a timer of its own — that is the point of the owed check — so the

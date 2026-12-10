@@ -172,9 +172,11 @@ export interface SupervisorHost {
   assistantText: () => string;
   /** Ask the conversation to continue: the supervisor's own prompt. */
   send: (prompt: string) => void;
-  /** Whether the worker is currently running (a stalled worker needs a steer, not a new prompt). */
+  /** Whether the worker is running. The coordinator asks it nothing today: the evaluator sends no
+   *  prompt on either answer, and the follow-up check reaches an idle conversation only. */
   isRunning: () => boolean;
-  /** Queue a continuation into a running worker. */
+  /** Queue a continuation into a running worker. Nothing steers today - a confirmed blocker is logged,
+   *  never delivered - so this is the host's capability, not a coordinator prompt path. */
   steer: (prompt: string) => void;
   /** Start a temporary, independent read-only evaluator for this worker. */
   evaluate: (trigger: SupervisorEvaluationTrigger) => Promise<SupervisorEvaluationResult>;
@@ -195,7 +197,8 @@ export type SupervisorEvaluationResult =
   /** The worker can finish the original task on its own: the supervisor sends it **nothing**.
    *  `note` is the evaluator's own one-sentence account, for the log. */
   | { kind: "continue"; note: string }
-  /** A genuine blocker, confirmed by the evaluator: its reason, and the instruction the worker is sent. */
+  /** A genuine blocker, confirmed by the evaluator: its reason and the instruction it proposes. Both
+   *  go to the log; the coordinator sends neither of them to the worker. */
   | { kind: "blocked"; reason: string; instruction: string };
 
 /** The run that has just ended, as the supervisor needs it. */
@@ -687,11 +690,13 @@ export function noteSupervisedStall(
 }
 
 /**
- * Run one evaluator at a time for this worker. It never contacts the worker itself: the coordinator
- * reads the decision and acts on it through the worker's own host - **CONTINUE sends nothing at all**
- * (a worker the evaluator finds able to finish needs no prompt, and steering it is talking over it),
- * and **BLOCKED is delivered to the worker** (the confirmed reason plus the evaluator's instruction),
- * which is the half that used to stop at the log line and leave the worker untouched.
+ * Run one evaluator at a time for this worker. It never contacts the worker itself, and neither
+ * decision becomes a prompt: **CONTINUE sends nothing** (a worker the evaluator finds able to finish
+ * needs no prompt, and steering it is talking over it), and **BLOCKED sends nothing either** - the
+ * worker's blocked reply has already asked the user for exactly what it needs, so reading the
+ * evaluator's confirmation and its generic instruction back at the worker is noise that restarts and
+ * talks over a conversation whose only honest state is "waiting on the user". Both decisions are
+ * logged, and the evaluator's kept session is where the reader opens its full reasoning.
  */
 function runSupervisorEvaluator(
   entry: SupervisionEntry,
@@ -727,29 +732,12 @@ function runSupervisorEvaluator(
         env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator found no blocker${result.note ? `: ${result.note}` : ""}; nothing is sent to the worker.`);
         return;
       }
-      // A confirmed blocker is the decision that reaches the worker, and it is not left in the log.
-      // The report this pins: the evaluator answered BLOCKED and the worker got no steer at all.
-      env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator confirmed a genuine blocker: ${result.reason}`);
-      const prompt = [
-        "Pi Supervisor coordinator: an independent evaluator inspected your task and confirmed you are blocked.",
-        `The evaluator's read of the blocker: ${result.reason}`,
-        "Do not stop at the blocker: do every part of the original request that does not depend on it, then end with one short sentence naming exactly what you need from the user.",
-        "Evaluator instruction:",
-        result.instruction,
-      ].join("\n\n");
-      try {
-        if (host.isRunning()) {
-          host.steer(prompt);
-          env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocker was steered to the running worker.`);
-        } else if (canSend(host)) {
-          host.send(prompt);
-          env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocker was sent to the worker as a continuation.`);
-        } else {
-          env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator confirmed a blocker, but the worker cannot currently accept a prompt.`);
-        }
-      } catch (error) {
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: could not deliver the evaluator's blocker: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      // A confirmed blocker is the evaluator's read of the conversation, and it stays the coordinator's
+      // information. The worker is sent nothing: its blocked reply already named the input it is waiting
+      // on, so the injected "you are blocked, do the rest and ask me one question" prompt restated that
+      // reply to the worker and pushed a blocked conversation back into work. The decision, the evaluator's
+      // reason and its instruction all go to the log; the evaluator's kept session carries the full read.
+      env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator confirmed a genuine blocker: ${result.reason} · instruction: ${result.instruction} · nothing is sent to the worker.`);
     })
     .catch((error: unknown) => {
       env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator failed: ${error instanceof Error ? error.message : String(error)}`);
