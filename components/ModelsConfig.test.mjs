@@ -433,6 +433,23 @@ test("the Google AI Ultra plan is offered as Google's own brand", () => {
   assert.ok(!source.includes("google-ai-ultra"), "the provider list comes from the runtime, not from pi-desk ids");
 });
 
+test("the provider's notice is rendered in the sign-in card, beside the paste box", () => {
+  // The reducer keeps the provider's `info` lines across the auth/progress/prompt
+  // steps; the card has to show them, and show them next to the paste box: a
+  // refusal that arrives as "sign in failed" is only useful beside the plan/terms
+  // sentence that explains it. The block is gated by the reducer's own visibility
+  // rule, so it never lingers over an idle or finished panel.
+  const notes = source.slice(source.indexOf("oauthLoginNotesVisible(login) && ("));
+  const paste = source.indexOf("<OAuthPastePanel");
+  assert.ok(notes.includes("login.notes.map("), "every note line is rendered");
+  assert.ok(notes.includes("{piText(note.message)}"), "pi's line is localized, not printed raw");
+  const notesBlock = notes.slice(0, notes.indexOf("<OAuthPastePanel"));
+  assert.ok(notesBlock.includes('rel="noopener noreferrer"'), "the notice's link opens safely");
+  assert.ok(notesBlock.includes("const href = oauthInfoLink(link.url);"), "a link is an href only through the sanitizer");
+  assert.ok(notesBlock.includes("href ? ("), "a link the sanitizer rejects is rendered as text");
+  assert.ok(paste > source.indexOf("oauthLoginNotesVisible(login) && ("), "the notice sits in the sign-in's status area, above the paste box");
+});
+
 test("pi's sign-in lines are shown in the user's locale", () => {
   assert.match(oauthCard, /const piText = \(text: string\) => localizeOAuthText\(text, t\);/);
   for (const marker of ["piText(note.message)", "piText(loginState.message)", "piText(option.label)"]) {
