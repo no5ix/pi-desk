@@ -6,16 +6,24 @@
  * Code mode's QuickJS sandbox loads `quickjs-wasi` through runtime
  * `import.meta.resolve`, which Next's file tracer cannot follow, so a packaged
  * install can lose the wasm file while every source-tree test still passes
- * (see the quickjs-wasi copy in prepare-desktop.mjs). This starts the staged
- * server the way the desktop shell does, creates a session (which runs the
- * sandbox self-test in lib/builtin-extensions.ts) and reads the verdict from
- * `GET /api/mcp`, and fails on any "Cannot find module" in the server log.
+ * (see the quickjs-wasi copy in prepare-desktop.mjs). The checks run against
+ * the staged tree with the bundled Node: the codemode extension's lazy `execute`
+ * half is imported, and `quickjs-wasi` is resolved from the staged
+ * `pi-codemode` directory with its wasm file checked on disk — the paths a
+ * session reaches at run time, which Next's file tracer can lose. Any
+ * "Cannot find module" fails the run.
  *
  * It also imports pi-ai's Amazon Bedrock implementation from the staged tree
  * with the bundled Node. pi-ai reaches it through a variable specifier, so the
  * file tracer drops `@aws-sdk/client-bedrock-runtime` and a packaged
  * amazon-bedrock session would die with ERR_MODULE_NOT_FOUND at the first
  * stream (see stageResolvedClosure in prepare-desktop.mjs).
+ *
+ * When the payload carries its own `bin/runtime.mjs`, the app-level check runs
+ * as well: it starts the staged server the way the desktop shell does, creates a
+ * session and reads the sandbox verdict from `GET /api/mcp`. That check does not
+ * run on this payload, because ADR 0008 moved sessions into the Pi SDK runtime
+ * daemon and the desktop shell starts that daemon outside the staged tree.
  *
  * Not covered: jiti (user-extension loading). Its lib/jiti.cjs is only reached
  * on the lazy transform path, which a session start without a real extension
@@ -111,6 +119,67 @@ function importStagedBedrock(nodePath) {
   });
 }
 
+/**
+ * The one line of a failed probe that names the fault. Node's CLI prints a code
+ * line (`Error [ERR_MODULE_NOT_FOUND]: Cannot find module …`), then a stack, then
+ * its version banner, and the tail of that is the least useful part of a report.
+ */
+function probeFailure(stderr, code) {
+  const lines = stderr.split("\n").map((line) => line.trim()).filter(Boolean);
+  const named = lines.find((line) => /Cannot find module/.test(line) || /^Error \[ERR_MODULE_NOT_FOUND\]/.test(line) || /^code: 'ERR_MODULE_NOT_FOUND'/.test(line));
+  if (named) return named;
+  const detail = lines.find((line) => !line.startsWith("Node.js v") && !line.startsWith("(") && !line.startsWith("throw ") && !line.startsWith("at ") && !/^[{}\[\]()]+$/.test(line) && !line.includes("trace-warnings"));
+  return detail ?? `exit code ${code}`;
+}
+
+/**
+ * Resolves the staged Code mode tree with the bundled Node, from inside the staged
+ * tree: the package root, the codemode extension's lazy `execute` half (Next's
+ * tracer drops a file a package reaches through a computed specifier), and
+ * `quickjs-wasi` resolved from the staged `pi-codemode` directory — the sandbox
+ * loads it at run time through `import.meta.resolve`, so its wasm file and
+ * extension modules are a packaging hazard no source-tree test can see (see the
+ * quickjs-wasi copy in `prepare-desktop.mjs`). Every binary asset the package
+ * exports is checked on disk: a partial staged copy is the failure this check
+ * has always been about, and the report names the file that is gone.
+ *
+ * It runs no script: the sandbox's own behaviour is what the source tree covers
+ * (`lib/subagent-runtime.integration.test.mjs`, `lib/rpc-manager-tool-exposure.integration.test.mjs`),
+ * and running it needs a session, which ADR 0008 put in the runtime daemon — not
+ * in this payload (`src-tauri/resources/server/bin/` ships no `runtime.mjs`; the
+ * desktop shell starts the runtime as a separate process).
+ */
+function probeStagedCodemode(nodePath) {
+  const script = `
+import { existsSync, readFileSync } from "node:fs";
+const root = ${JSON.stringify(pathToFileURL(serverDir).href)} + "/";
+const codemodeRoot = new URL("node_modules/@earendil-works/pi-coding-agent/dist/index.js", root);
+const codemodeLazy = new URL("node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/execute.lazy.js", root);
+const sandboxEntry = new URL("node_modules/@earendil-works/pi-codemode/dist/index.js", root);
+const pi = await import(codemodeRoot.href);
+if (typeof pi.createCodemodeExtension !== "function") { console.error("the staged pi-coding-agent exports no createCodemodeExtension"); process.exit(1); }
+await import(codemodeLazy.href);
+const pkgUrl = new URL(import.meta.resolve("quickjs-wasi/package.json", sandboxEntry.href));
+const pkg = JSON.parse(readFileSync(pkgUrl, "utf8"));
+const assets = Object.values(pkg.exports ?? {})
+  .map((spec) => (typeof spec === "string" ? spec : spec?.default))
+  .filter((spec) => typeof spec === "string" && /\.(wasm|so|node)$/.test(spec));
+if (assets.length === 0) { console.error("the staged quickjs-wasi exports no binary asset"); process.exit(1); }
+for (const spec of assets) {
+  const file = new URL(spec, new URL(".", pkgUrl));
+  if (!existsSync(file)) { console.error("the staged tree has no " + decodeURI(file.pathname)); process.exit(1); }
+}
+process.exit(0);
+`;
+  return new Promise((resolve) => {
+    const probe = spawn(nodePath, ["--input-type=module", "-e", script], { cwd: serverDir, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    probe.stderr.on("data", (chunk) => (stderr += chunk.toString()));
+    probe.once("error", (error) => resolve(error.message));
+    probe.once("exit", (code) => resolve(code === 0 ? null : probeFailure(stderr, code)));
+  });
+}
+
 async function main() {
   const nodePath = NODE_CANDIDATES.find((candidate) => existsSync(candidate));
   if (!nodePath || !existsSync(join(serverDir, "server.js"))) {
@@ -125,6 +194,23 @@ async function main() {
   }
   console.log("bedrock: the staged Amazon Bedrock implementation imports.");
 
+  const codemodeError = await probeStagedCodemode(nodePath);
+  if (codemodeError) {
+    fail(`the staged Code mode tree does not resolve: ${codemodeError}`);
+    return;
+  }
+  console.log("codemode: the staged codemode extension, its lazy execute half and every quickjs-wasi binary asset resolve.");
+
+  if (existsSync(join(serverDir, "bin", "runtime.mjs"))) {
+    await runPackagedSessionCheck(nodePath);
+  } else {
+    console.log(
+      "app: the payload ships no bin/runtime.mjs, so no session is created here; the desktop shell runs the Pi SDK runtime as a separate daemon (ADR 0008), and the probes above are what the staged tree can break.",
+    );
+  }
+}
+
+async function runPackagedSessionCheck(nodePath) {
   const scratch = await mkdtemp(join(tmpdir(), "pi-packaged-codemode-"));
   const agentDir = join(scratch, "agent");
   const workDir = join(scratch, "project");
