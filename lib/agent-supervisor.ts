@@ -143,7 +143,28 @@ export interface SupervisorHost {
   assistantText: () => string;
   /** Ask the conversation to continue: the supervisor's own prompt. */
   send: (prompt: string) => void;
+  /** Whether the worker is currently running (a stalled worker needs a steer, not a new prompt). */
+  isRunning: () => boolean;
+  /** Queue a continuation into a running worker. */
+  steer: (prompt: string) => void;
+  /** Start a temporary, independent read-only evaluator for this worker. */
+  evaluate: (trigger: SupervisorEvaluationTrigger) => Promise<SupervisorEvaluationResult>;
 }
+
+export type SupervisorEvaluationTrigger =
+  | { kind: "blocked" }
+  | {
+      kind: "stalled";
+      phase: string;
+      noProgressMs: number;
+      waitingForMcp: boolean;
+      runningTool: { name: string; bounded: boolean | undefined } | null;
+      unboundedCommand: boolean;
+    };
+
+export type SupervisorEvaluationResult =
+  | { kind: "continue"; prompt: string }
+  | { kind: "blocked"; reason: string };
 
 /** The run that has just ended, as the supervisor needs it. */
 export interface SupervisorRunEnd {
@@ -214,6 +235,10 @@ interface SupervisionEntry {
   owed: { outcome: "done" | "failed" | "aborted"; at: number } | null;
   /** A check scheduled and not yet sent. */
   timer: SupervisorTimer | null;
+  /** Prevent overlapping evaluator sessions for one worker. */
+  evaluatorRunning: boolean;
+  /** Bound evaluator escalations independently of the existing recovery-attempt counter. */
+  evaluatorAttempts: number;
 }
 
 interface SupervisionStore {
@@ -235,9 +260,12 @@ function supervise(host: SupervisorHost): SupervisionEntry {
   const existing = store.sessions.get(host.sessionId);
   if (existing) {
     existing.host = host;
+    // Hot reload can carry entries created by the previous module shape.
+    existing.evaluatorRunning ??= false;
+    existing.evaluatorAttempts ??= 0;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, evaluatorRunning: false, evaluatorAttempts: 0 };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -510,9 +538,90 @@ function evaluateSupervision(entry: SupervisionEntry, env: SupervisorEnv, why?: 
     scheduleSupervisorFollowUp(entry, owed.outcome, decision.attempt, env);
     return;
   }
-  if (decision.kind === "complete") env.log(`[supervisor] ${shortSession(host.sessionId)} reported verified completion.`);
-  else if (decision.kind === "blocked") env.log(`[supervisor] ${shortSession(host.sessionId)} is blocked and needs attention.`);
-  else if (decision.kind === "exhausted") env.log(`[supervisor] ${shortSession(host.sessionId)} reached the recovery limit (${String(decision.attempts)}).`);
+  if (decision.kind === "complete") {
+    entry.evaluatorAttempts = 0;
+    env.log(`[supervisor] ${shortSession(host.sessionId)} reported verified completion.`);
+  }
+  else if (decision.kind === "blocked") {
+    env.log(`[supervisor] ${shortSession(host.sessionId)} reported blocked; escalating to an independent evaluator.`);
+    runSupervisorEvaluator(entry, { kind: "blocked" }, env);
+  } else if (decision.kind === "exhausted") env.log(`[supervisor] ${shortSession(host.sessionId)} reached the recovery limit (${String(decision.attempts)}).`);
+}
+
+/**
+ * A running worker has exceeded the existing liveness notice threshold. The liveness watchdog
+ * already distinguishes silent model/MCP waits from tools and commands; the evaluator gets that
+ * phase information and decides what the worker should do next.
+ */
+export function noteSupervisedStall(
+  sessionId: string,
+  details: Omit<Extract<SupervisorEvaluationTrigger, { kind: "stalled" }>, "kind">,
+  overrides: SupervisorEnvOverrides = {},
+): void {
+  const env = resolveSupervisorEnv(overrides);
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry || !env.enabled() || !supervisorOn(entry.host)) return;
+  entry.evaluatorRunning ??= false;
+  entry.evaluatorAttempts ??= 0;
+  runSupervisorEvaluator(entry, { kind: "stalled", ...details }, env);
+}
+
+/**
+ * Run one disposable evaluator at a time for this worker. It never contacts the worker itself:
+ * the coordinator validates the result and sends the continuation through the worker's own host.
+ */
+function runSupervisorEvaluator(
+  entry: SupervisionEntry,
+  trigger: SupervisorEvaluationTrigger,
+  env: SupervisorEnv,
+): void {
+  if (entry.evaluatorRunning || !env.enabled() || !supervisorOn(entry.host)) return;
+  if (entry.evaluatorAttempts >= env.maxAttempts()) {
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)} reached the evaluator escalation limit (${String(env.maxAttempts())}).`);
+    return;
+  }
+  entry.evaluatorAttempts += 1;
+  entry.evaluatorRunning = true;
+  const host = entry.host;
+  env.log(`[supervisor] ${shortSession(host.sessionId)}: starting evaluator (${trigger.kind}).`);
+
+  void Promise.resolve()
+    .then(() => host.evaluate(trigger))
+    .then((result) => {
+      if (supervisionStore().sessions.get(host.sessionId) !== entry) return;
+      if (!env.enabled() || !supervisorOn(host)) return;
+      if (result.kind === "blocked") {
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator confirmed a genuine blocker: ${result.reason}`);
+        return;
+      }
+      const prompt = [
+        "Pi Supervisor coordinator: an independent evaluator inspected your task.",
+        "Continue the original user request using the evaluator's concrete direction below.",
+        "Do not ask the user to choose an ordinary engineering approach. Make reasonable decisions yourself.",
+        "Preserve completed work, avoid repeating completed operations, and do not claim completion until every requirement is satisfied.",
+        "Evaluator direction:",
+        result.prompt.trim(),
+      ].join("\n\n");
+      try {
+        if (host.isRunning()) {
+          host.steer(prompt);
+          env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator direction queued as a steer.`);
+        } else if (canSend(host)) {
+          host.send(prompt);
+          env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator direction sent as a continuation.`);
+        } else {
+          env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator finished, but the worker cannot currently accept a continuation.`);
+        }
+      } catch (error) {
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: could not deliver evaluator direction: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    })
+    .catch((error: unknown) => {
+      env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator failed: ${error instanceof Error ? error.message : String(error)}`);
+    })
+    .finally(() => {
+      entry.evaluatorRunning = false;
+    });
 }
 
 /**
