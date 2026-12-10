@@ -17089,13 +17089,17 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   border-radius: 50%;
   background: var(--text-info, #3986bd);
   /* The row aligns on the baseline, and a box with no text in it has no baseline of its own:
-     flexbox synthesizes one at the box's **bottom edge**, so the 11px disc was centred 5.5px
-     above the title's baseline while the words' visual centre (their x-height) sits ~3px above
-     it — the dot read as riding slightly above the step text, unlike the `✓`/`○` glyphs on the
-     other rows, which sit on the baseline and read centred. Nudging it down by a fifth of the
-     mark's own 12px puts the disc on the words' centre; it stays font-relative so a caption size
-     that moves keeps the pair aligned. The breathe is opacity-only, so nothing fights the shift. */
-  transform: translateY(0.2em);
+     flexbox synthesizes one at the box's **bottom edge**, so the disc's centre starts half its
+     own 11px — 0.46em of the mark's 12px — above the title's baseline. The marks beside it are
+     glyphs (`✓`, `○`, `!`) drawn on that same 12px and sitting on the baseline, so their ink
+     spans the cap height and centres ~0.38em above it. The shift is the difference, written as
+     the two halves it is: the disc lands on the same line as the ticks and the rings, and it
+     stays font-relative, so a caption size that moves keeps the column aligned.
+     The nudge used to be a flat 0.2em (2.4px), measured against the words' **x-height** centre
+     (~0.26em) and not against the row's other marks: that put the disc ~1.3px under the ring's
+     centre, and the reader saw the dot sitting below the step text ("the dot is slightly lower
+     than the step text"). The breathe is opacity-only, so nothing fights the shift. */
+  transform: translateY(calc(0.46em - 0.38em));
   animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
 }
 /* The dot the host moves no longer exists: the card's dot is the row the agent marked, and a plan
