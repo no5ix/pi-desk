@@ -6176,6 +6176,16 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   --segment-gap: var(--choice-row-gap);
   --segment-radius: calc(var(--choice-row-radius) + var(--segment-inset));
   --segment-selected: var(--surface-elevated);
+  /* A segmented strip needs **two** plates that differ, not one: the groove the keys sit in
+     and the key that is on. The groove was `--bg-hover`, the app's generic 4%/5% hover film,
+     so in the dark theme the strip's ground (#333 over a settings card) sat nine levels under
+     the raised `--segment-selected` (#3c3c3c) — the selected key in Settings › Appearance ›
+     Color mode read as unstyled, and the strip as an empty row of words (2026-07). The light
+     theme's film is fine there (231 against a #fff key: a 24-level step), so only the dark
+     theme pays for the groove, and it pays with a **deep** groove like every other dark strip:
+     a key lifted out of a recess, never a film over a film. */
+  --segment-groove: var(--bg-hover);
+  --segment-groove-shadow: none;
   /* A strip's plate at rest and under the pointer is the row's ink mixed at a **strength**,
      so one pair of numbers sizes every strip in the app: the file header's tabs, the Git
      view's `Log` / `Commit`, the file list's `Names` / `Content` and the deeper `Content`
@@ -6231,6 +6241,11 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 
 html.dark {
   --segment-selected: color-mix(in srgb, var(--surface-elevated) 90%, white);
+  /* The deep groove (see `:root`): 24% of black over the settings card's plate lands ~30
+     levels under the raised `--segment-selected`, the step the light theme gets for free, and
+     the inset edge is what makes it read as recessed rather than as another dark rectangle. */
+  --segment-groove: rgba(0, 0, 0, 0.24);
+  --segment-groove-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.35);
   /* The shallow plate: `--text` is light here, so these strengths are what keep a tab at
      rest **under** the raised `--segment-selected` (mixed at 13% the rest plate would
      outshine the lit one and the strip would invert). */
@@ -6314,7 +6329,8 @@ html.dark {
   gap: var(--segment-gap);
   border: 0;
   border-radius: var(--segment-radius);
-  background: var(--bg-hover);
+  background: var(--segment-groove);
+  box-shadow: var(--segment-groove-shadow);
   overflow: visible;
 }
 :is(.settings-theme-options, .settings-language-options, .settings-send-mode-options,
@@ -12172,6 +12188,9 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
      "Source" — and a plate under the strip drew a box inside a row that has none. */
   padding: 0;
   background: transparent;
+  /* The dark theme's groove shadow belongs to a track that insets its keys. This strip is
+     flush with the header, so an inset edge would paint a line inside the row. */
+  box-shadow: none;
   /* The strip hugs its labels: the tabs never grow, so no free space opens inside the
      strip between the last label at rest and the active tab. */
   justify-content: flex-start;
