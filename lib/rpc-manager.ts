@@ -2,7 +2,8 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import { existsSync, statSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
 import { userImageDisplayText, userMessageImageCount } from "./user-image-display";
@@ -23,7 +24,10 @@ import {
   lastAssistantText,
   noteSupervisedConversationQuiet,
   noteSupervisedRunEnd,
+  noteSupervisedStall,
   registerSupervisedHost,
+  type SupervisorEvaluationResult,
+  type SupervisorEvaluationTrigger,
   releaseSupervisedSession,
   type SupervisorHost,
 } from "./agent-supervisor";
@@ -46,13 +50,14 @@ import {
   type AgentToolWatch,
 } from "./agent-run-liveness";
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from "./command-timeout";
-import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, readLatestSessionEntryId, resolveSessionPath } from "./session-reader";
+import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, resolveSessionPath } from "./session-reader";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import { announceAttention, announceRunEnd, noteConversationRunSettled, noteConversationRunStart } from "./task-completion-server";
 import type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { errorMessage } from "./errors.ts";
+import { PRESET_READ_ONLY } from "./tool-presets";
 export type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { isVerboseLogging } from "../bin/pi-web-options.js";
 import { hasActiveSessionLivenessProvider } from "./session-liveness";
@@ -317,6 +322,14 @@ type AgentSessionWrapperOptions = {
   /** The user let this chat use their computer. */
   chatUnlocked?: boolean;
   onAgentRunComplete?: AgentRunCompleteListener;
+  /** The existing liveness watchdog crossed its notice threshold for this run. */
+  onRunStalled?: (details: {
+    phase: string;
+    noProgressMs: number;
+    waitingForMcp: boolean;
+    runningTool: AgentRunningTool | null;
+    unboundedCommand: boolean;
+  }) => void;
   /**
    * A run of this conversation settled and announced nothing of its own: it is the turn a finished
    * background task woke to hand in its result, so its end is very often the last thing the user's
@@ -533,6 +546,10 @@ export interface RpcSessionStartOptions {
    * runtime lost the model it was spawned with.
    */
   parentModelRuntime?: ModelRuntime;
+  /** Internal runtime session that must not enter normal task supervision. */
+  internalRole?: "supervisor-evaluator";
+  /** Optional private session directory for a disposable internal session. */
+  sessionDir?: string;
 }
 
 const CODING_TOOL_NAMES = ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"];
@@ -728,6 +745,7 @@ export class AgentSessionWrapper {
   private readonly policy: SessionPolicy;
   private readonly chatFolder: boolean;
   private readonly onAgentRunComplete?: AgentRunCompleteListener;
+  private readonly onRunStalled?: AgentSessionWrapperOptions["onRunStalled"];
   private readonly onConversationQuiet?: (sessionId: string) => void;
   private readonly onAttentionNeeded?: AttentionNeededListener;
   private readonly onDirectTurnSettled?: (aborted: boolean) => void;
@@ -832,6 +850,7 @@ export class AgentSessionWrapper {
     });
     this.chatFolder = options.chatFolder === true;
     this.onAgentRunComplete = options.onAgentRunComplete;
+    this.onRunStalled = options.onRunStalled;
     this.onConversationQuiet = options.onConversationQuiet;
     this.onAttentionNeeded = options.onAttentionNeeded;
     this.onDirectTurnSettled = options.onDirectTurnSettled;
@@ -1162,6 +1181,17 @@ export class AgentSessionWrapper {
         unboundedCommand: watch.unboundedCommand,
         reason: "stalled",
       });
+      try {
+        this.onRunStalled?.({
+          phase: verdict.phase,
+          noProgressMs: verdict.noProgressMs,
+          waitingForMcp: flags.waitingForMcp,
+          runningTool: watch.runningTool,
+          unboundedCommand: watch.unboundedCommand,
+        });
+      } catch (error) {
+        console.error("[supervisor] could not escalate a stalled run:", error instanceof Error ? error.message : error);
+      }
       return;
     }
     this.stallAborted = true;
@@ -5254,6 +5284,136 @@ function openParentModelRuntime(entries: readonly SessionEntry[]): ModelRuntime 
   return parent?.isAlive() ? parent.inner.modelRuntime as ModelRuntime : undefined;
 }
 
+const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
+const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
+
+/** Parse the evaluator's deliberately small, machine-readable decision contract. */
+function parseSupervisorEvaluation(text: string): SupervisorEvaluationResult {
+  const trimmed = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) {
+    return { kind: "blocked", reason: "The evaluator returned no valid JSON decision." };
+  }
+  try {
+    const value = JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
+    if (value.decision === "CONTINUE" && typeof value.prompt === "string" && value.prompt.trim()) {
+      return { kind: "continue", prompt: value.prompt.trim().slice(0, 20_000) };
+    }
+    if (value.decision === "BLOCKED" && typeof value.reason === "string" && value.reason.trim()) {
+      return { kind: "blocked", reason: value.reason.trim().slice(0, 2_000) };
+    }
+  } catch {
+    // Malformed evaluator output is treated as a blocker; never send unvalidated text to a worker.
+  }
+  return { kind: "blocked", reason: "The evaluator returned an invalid decision or an empty continuation prompt." };
+}
+
+/**
+ * Run an independent, disposable evaluator in the worker's project context. Omitting model and
+ * thinkingLevel deliberately selects the configured defaults; the explicit read-only preset
+ * matches the scheduled-task default. The worker's transcript is read from its session JSONL,
+ * rather than copied into this prompt.
+ */
+async function runSupervisorEvaluator(
+  workerSessionId: string,
+  trigger: SupervisorEvaluationTrigger,
+): Promise<SupervisorEvaluationResult> {
+  const worker = getLiveRpcSession(workerSessionId);
+  if (!worker) return { kind: "blocked", reason: "The original worker session is no longer available." };
+
+  const workerSessionFile = await resolveSessionPath(workerSessionId) ?? persistRpcSessionFile(workerSessionId);
+  if (!workerSessionFile) {
+    return { kind: "blocked", reason: "The worker's session history could not be persisted for read-only inspection." };
+  }
+
+  let evaluator: AgentSessionWrapper | undefined;
+  let startPromise: Promise<{ session: AgentSessionWrapper; realSessionId: string }> | undefined;
+  let evaluatorSessionDir: string | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => reject(new Error("Supervisor evaluator timed out")), SUPERVISOR_EVALUATOR_TIMEOUT_MS);
+    timeout.unref?.();
+  });
+  try {
+    evaluatorSessionDir = mkdtempSync(`${tmpdir()}/pi-supervisor-evaluator-`);
+    startPromise = startRpcSession(
+      `__supervisor_evaluator__${randomUUID()}`,
+      "",
+      worker.cwd,
+      {
+        toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
+        allowInitialModelFallback: true,
+        internalRole: "supervisor-evaluator",
+        sessionDir: evaluatorSessionDir,
+      },
+    );
+    const started = await Promise.race([startPromise, timedOut]);
+    evaluator = started.session;
+    await Promise.race([evaluator.waitUntilReady(), timedOut]);
+
+    const prompt = [
+      "You are a temporary, independent, read-only evaluator for a Pi worker session.",
+      `Worker session ID: ${workerSessionId}`,
+      `Worker session JSONL file: ${workerSessionFile}`,
+      `Project working directory: ${worker.cwd}`,
+      `Escalation trigger: ${JSON.stringify(trigger)}`,
+      "",
+      "Use your read-only tools to inspect the worker's session JSONL. Identify the original user request, the latest work and decisions, and whether the worker can safely continue. Inspect relevant project files or Git state when necessary. Do not modify files, run commands, change Git state, or communicate with the worker.",
+      'If trigger.kind is "blocked", challenge the worker\'s claim: ordinary engineering choices should be made autonomously using the existing architecture and project conventions. Return BLOCKED only when a genuine human decision, authorization, or unavailable external dependency is required.',
+      'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. Do not recommend duplicating or interrupting a tool that is still doing useful work. Give the worker a concrete instruction that can be queued while it finishes if necessary.',
+      "Return exactly one JSON object and no Markdown:",
+      '{"decision":"CONTINUE","prompt":"A concise, concrete instruction for the original worker to continue the original task."}',
+      'or {"decision":"BLOCKED","reason":"Why genuine human input or an unavailable dependency is required."}',
+      "For CONTINUE, do not merely tell the worker to try again: specify the next useful action, the relevant evidence, and any reasonable decision it should make.",
+    ].join("\n");
+
+    await Promise.race([
+      evaluator.send({ type: "prompt", message: prompt }),
+      timedOut,
+    ]);
+    return parseSupervisorEvaluation(lastAssistantText(evaluator.inner.sessionManager.getEntries() as unknown[]));
+  } catch (error) {
+    return {
+      kind: "blocked",
+      reason: `The evaluator could not complete its inspection: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  } finally {
+    if (timeout) clearTimeout(timeout);
+    if (evaluator?.isAlive()) {
+      try {
+        await evaluator.shutdown();
+      } catch (error) {
+        console.error("[supervisor] evaluator shutdown failed:", error instanceof Error ? error.message : error);
+      }
+    }
+    if (evaluatorSessionDir) {
+      if (evaluator) {
+        invalidateSessionPathCache(evaluator.sessionId);
+        if (evaluator.sessionFile) invalidateSessionManagerCache(evaluator.sessionFile);
+      }
+      if (!evaluator && startPromise) {
+        // A session start that resolves after the timeout must not leave an orphan evaluator alive.
+        void startPromise.then(async ({ session }) => {
+          try {
+            await session.shutdown();
+          } finally {
+            invalidateSessionPathCache(session.sessionId);
+            if (session.sessionFile) invalidateSessionManagerCache(session.sessionFile);
+            rmSync(evaluatorSessionDir!, { recursive: true, force: true });
+            invalidateSessionListCache();
+          }
+        }, () => {
+          rmSync(evaluatorSessionDir!, { recursive: true, force: true });
+        });
+      } else {
+        rmSync(evaluatorSessionDir, { recursive: true, force: true });
+        invalidateSessionListCache();
+      }
+    }
+  }
+}
+
 export async function startRpcSession(
   sessionId: string,
   sessionFile: string,
@@ -5261,6 +5421,7 @@ export async function startRpcSession(
   options: RpcSessionStartOptions = {},
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
   const { initialModel, allowInitialModelFallback, thinkingLevel } = options;
+  const isSupervisorEvaluator = options.internalRole === "supervisor-evaluator";
   const requestedToolNames = options.toolNames === undefined
     ? undefined
     : validateSessionToolSelection(options.toolNames);
@@ -5292,7 +5453,7 @@ export async function startRpcSession(
     // A new chat is requested with the chat root; it gets a folder of its own.
     sessionManager = SessionManager.create(
       isChatRootPath(cwd) ? await createChatFolder() : cwd,
-      undefined,
+      options.sessionDir,
       options.parentSession ? { parentSession: options.parentSession } : undefined,
     );
   }
@@ -5403,7 +5564,7 @@ export async function startRpcSession(
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
-    const builtins = subagentResources || chatOnly || sideChatTools
+    const builtins = subagentResources || chatOnly || sideChatTools || isSupervisorEvaluator
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir });
     const subagentCodemode = subagentResources?.codemode
@@ -5453,7 +5614,7 @@ export async function startRpcSession(
     // that bus it has to own the instance, so the session gets a bus from here and the
     // extension's entrypoint as an extra loader path. A subagent run and a Chat-only session
     // load no extensions at all, so they get neither.
-    const backgroundTasksSource = subagentResources || chatOnly
+    const backgroundTasksSource = subagentResources || chatOnly || isSupervisorEvaluator
       ? { entryPath: null as string | null, reason: null as "disabled" | "not-installed" | null }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const backgroundTasksEventBus = backgroundTasksSource.entryPath ? createEventBus() : undefined;
@@ -5523,17 +5684,23 @@ export async function startRpcSession(
               createReadOnlyMcpPolicyExtension(),
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
-              createProjectCommandBashExtension({
-                cwd: sessionCwd,
-                settings: settingsManager,
-              }),
-              createSubagentExtension(
-                SUBAGENT_CONTROLLER.extensionRuntime,
-                () => listSubagentProfiles(sessionCwd),
-                isBuiltInSubagentsEnabled,
-              ),
+              ...(!isSupervisorEvaluator
+                ? [
+                    createProjectCommandBashExtension({
+                      cwd: sessionCwd,
+                      settings: settingsManager,
+                    }),
+                    createSubagentExtension(
+                      SUBAGENT_CONTROLLER.extensionRuntime,
+                      () => listSubagentProfiles(sessionCwd),
+                      isBuiltInSubagentsEnabled,
+                    ),
+                  ]
+                : []),
             ],
-            extensionsOverride: withBackgroundTasksDedupe((base) => preferUserBashExtension(preferPiWebSubagentExtension(base))),
+            extensionsOverride: withBackgroundTasksDedupe((base) => isSupervisorEvaluator
+              ? withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)
+              : preferUserBashExtension(preferPiWebSubagentExtension(base))),
             ...(backgroundTasksOptions.additionalExtensionPaths
               ? { additionalExtensionPaths: backgroundTasksOptions.additionalExtensionPaths }
               : {}),
@@ -5663,13 +5830,15 @@ export async function startRpcSession(
     if (!subagentResources && !chatOnly) {
       const initialToolNames = inner.getActiveToolNames();
       const chatRestricted = chatWorkspace && !chatUnlocked;
-      const activeToolNames = resolveActiveToolNames(
-        inner,
-        chatRestricted
-          ? chatFolder ? [...CHAT_FOLDER_TOOL_NAMES] : [CHAT_READ_TOOL_NAME]
-          : selectedToolNames ?? initialToolNames,
-        initialToolNames,
-      );
+      const activeToolNames = isSupervisorEvaluator
+        ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
+        : resolveActiveToolNames(
+            inner,
+            chatRestricted
+              ? chatFolder ? [...CHAT_FOLDER_TOOL_NAMES] : [CHAT_READ_TOOL_NAME]
+              : selectedToolNames ?? initialToolNames,
+            initialToolNames,
+          );
       inner.setActiveToolsByName(chatRestricted ? restrictToChatTools(inner, activeToolNames, chatFolder) : activeToolNames);
     }
 
@@ -5696,11 +5865,18 @@ export async function startRpcSession(
         && !supervisorWrapper.isRunning()
         && !supervisorWrapper.isAwaitingInput(),
       assistantText: () => lastAssistantText(inner.sessionManager.getEntries() as unknown[]),
+      isRunning: () => supervisorWrapper?.isRunning() ?? false,
       send: (prompt) => {
         void supervisorWrapper?.send({ type: "prompt", message: prompt }).catch((error: unknown) => {
           console.error("[supervisor] continuation prompt failed:", error instanceof Error ? error.message : String(error));
         });
       },
+      steer: (prompt) => {
+        void supervisorWrapper?.send({ type: "steer", message: prompt }).catch((error: unknown) => {
+          console.error("[supervisor] evaluator steer failed:", error instanceof Error ? error.message : String(error));
+        });
+      },
+      evaluate: (trigger) => runSupervisorEvaluator(supervisedSessionId, trigger),
     };
     const wrapper = new AgentSessionWrapper(inner, {
       exactSystemPrompt,
@@ -5708,6 +5884,12 @@ export async function startRpcSession(
       chatWorkspace,
       chatFolder,
       chatUnlocked,
+      ...(!subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator
+        ? { onRunStalled: (details: Parameters<NonNullable<AgentSessionWrapperOptions["onRunStalled"]>>[0]) => noteSupervisedStall(supervisedSessionId, details) }
+        : {}),
+      ...(isSupervisorEvaluator
+        ? { liveness: { noticeMs: 0, abortMs: 0, toolNoticeMs: 0, unboundedCommandMs: 0 } }
+        : {}),
       onAgentRunComplete: (completedSessionId, outcome, requestedAt, backgroundWorkStarted) => {
         // Supervision is asked BEFORE the announcement's exclusions, because a report run is a real
         // turn of this conversation: the completion of the work its subagents were doing. Skipping
@@ -5715,12 +5897,11 @@ export async function startRpcSession(
         // check at all — the switch on, the last report in, the session finished, and the supervisor
         // never came out. The coordinator's own rule is what keeps it out of the middle of work:
         // `subagentsRunning` (unsettled runs) keeps the check owed for every report before the last.
-        // Same-session supervision is deliberately lightweight: no second AgentSession or model is
-        // loaded, and the latest transcript is already owned by this runtime. The decision is the
-        // coordinator's (lib/agent-supervisor.ts), because two things about this conversation are only
-        // true at the instant of the decision: the reader's switch, and whether the conversation is
-        // over.
-        if (!subagentResources && !chatOnly && !isSideChat) {
+        // The ordinary completion audit remains same-session and lightweight: it uses the latest
+        // transcript already owned by this runtime. Only the two explicit escalation cases (a liveness
+        // notice or PI_SUPERVISOR_BLOCKED) create a temporary independent evaluator; the coordinator
+        // owns that lifecycle and delivers its result back to this worker.
+        if (!subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator) {
           noteSupervisedRunEnd({
             host: supervisorHost,
             outcome: outcome.status,
@@ -5756,7 +5937,7 @@ export async function startRpcSession(
           console.error("[pi-web] failed to send attention push:", error instanceof Error ? error.message : error);
         });
       },
-      suppressCompletionNotifications: Boolean(subagentResources) || isSideChat,
+      suppressCompletionNotifications: Boolean(subagentResources) || isSideChat || isSupervisorEvaluator,
       ...(subagentResources
         ? { onDirectTurnSettled: (aborted: boolean) => SUBAGENT_CONTROLLER.settleDirectTurn(inner.sessionId, aborted) }
         : {}),
@@ -5775,7 +5956,7 @@ export async function startRpcSession(
     // owed check and no log line to answer it. Only the conversations supervision can act on are
     // registered, so a chat, a side chat and a subagent run stay out of it exactly as `noteSupervisedRunEnd`
     // keeps them out.
-    if (!subagentResources && !chatOnly && !isSideChat) registerSupervisedHost(supervisorHost);
+    if (!subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator) registerSupervisedHost(supervisorHost);
     const realSessionId = inner.sessionId as string;
     registerRpcWrapper(wrapper);
     recordStartRegisteredId(sessionId, realSessionId);
