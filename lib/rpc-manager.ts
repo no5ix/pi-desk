@@ -5317,7 +5317,15 @@ const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
 const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
 
 interface PersistentSupervisorEvaluator { session: AgentSessionWrapper; sessionDir: string; }
-const supervisorEvaluatorSessions = new Map<string, PersistentSupervisorEvaluator>();
+const SUPERVISOR_EVALUATORS_KEY = "__piWebSupervisorEvaluators";
+function supervisorEvaluatorSessions(): Map<string, PersistentSupervisorEvaluator> {
+  const globals = globalThis as Record<string, unknown>;
+  const existing = globals[SUPERVISOR_EVALUATORS_KEY];
+  if (existing instanceof Map) return existing as Map<string, PersistentSupervisorEvaluator>;
+  const created = new Map<string, PersistentSupervisorEvaluator>();
+  globals[SUPERVISOR_EVALUATORS_KEY] = created;
+  return created;
+}
 
 /** Parse the evaluator's deliberately small, machine-readable decision contract. */
 function parseSupervisorEvaluation(text: string): SupervisorEvaluationResult {
@@ -5368,9 +5376,9 @@ async function runSupervisorEvaluator(
     timeout.unref?.();
   });
   try {
-    let cached = supervisorEvaluatorSessions.get(workerSessionId);
+    let cached = supervisorEvaluatorSessions().get(workerSessionId);
     if (cached && !cached.session.isAlive()) {
-      supervisorEvaluatorSessions.delete(workerSessionId);
+      supervisorEvaluatorSessions().delete(workerSessionId);
       rmSync(cached.sessionDir, { recursive: true, force: true });
       cached = undefined;
     }
@@ -5388,7 +5396,7 @@ async function runSupervisorEvaluator(
       const started = await Promise.race([startPromise, timedOut]);
       evaluator = started.session;
       await Promise.race([evaluator.waitUntilReady(), timedOut]);
-      supervisorEvaluatorSessions.set(workerSessionId, { session: evaluator, sessionDir: evaluatorSessionDir });
+      supervisorEvaluatorSessions().set(workerSessionId, { session: evaluator, sessionDir: evaluatorSessionDir });
     }
 
     const prompt = [
@@ -5408,7 +5416,7 @@ async function runSupervisorEvaluator(
     ].join("\n");
 
     await Promise.race([
-      evaluator.send({ type: "prompt", message: prompt }),
+      evaluator.send({ type: evaluator.isRunning() ? "steer" : "prompt", message: prompt }),
       timedOut,
     ]);
     return parseSupervisorEvaluation(lastAssistantText(evaluator.inner.sessionManager.getEntries() as unknown[]));
