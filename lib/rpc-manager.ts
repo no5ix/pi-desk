@@ -1070,9 +1070,12 @@ export class AgentSessionWrapper {
       // The ids are what the client needs, not the name: a tool card with no result
       // concludes "cancelled", and a reloaded page has no events to tell it otherwise.
       const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : "";
-      if (toolCallId && toolCallIds.length < MAX_LIVENESS_TOOL_IDS) toolCallIds.push(toolCallId);
+      if (toolCallId) toolCallIds.push(toolCallId);
     }
-    return { runningTool, toolCallIds, unboundedCommand };
+    // The cap keeps the newest calls. The map is in event order, so cutting the tail would drop
+    // exactly the call a page is watching - the newest one, the card on screen - and that card
+    // reads a command the runtime is still running as cancelled.
+    return { runningTool, toolCallIds: toolCallIds.slice(-MAX_LIVENESS_TOOL_IDS), unboundedCommand };
   }
 
   /** What the run is busy with, and how long it has said nothing about it. */

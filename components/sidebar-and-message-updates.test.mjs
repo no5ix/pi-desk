@@ -48,19 +48,38 @@ test("a tool call is cancelled only when the run is not inside it", () => {
   // session had no events to correct it, because the row's events are never replayed. The
   // card now asks which calls are live: the ones this view's events opened, plus the ones the
   // server says the run holds.
-  assert.match(messageSource, /aborted=\{!isStreaming && !result && !held\}/);
+  assert.match(messageSource, /aborted=\{!isStreaming && !result && !held && !pending\}/);
   assert.match(messageSource, /runningToolCallIds\?\.has\(tc\.toolCallId\)/);
   // Membership decides the card, so the comparator compares it — by content, because the set
   // is rebuilt whenever the run's phase object changes and no row re-renders for that.
   assert.match(messageSource, /haveSameRunningToolCalls\(prev\.runningToolCallIds, next\.runningToolCallIds\)/);
+  // "Not held" is not the fact "ended", and the card said the second from the first. pi writes
+  // the assistant row with its toolCall block *before* the call's `tool_execution_start`, and the
+  // `tool_call` hooks sit in that gap (an MCP host connecting a server, a subagent queue, an
+  // approval); a call's `tool_execution_end` lands a beat before its result's `message_end`; and
+  // a page opened mid-command holds no tool events at all. So an unpaired call at the live edge
+  // of a conversation that is still working is pending, and only a run that has ENDED — or a row
+  // the transcript has moved past — leaves a call cancelled.
+  assert.match(messageSource, /const pending = runActive === true && isLastRow === true;/);
+  assert.match(messageSource, /&& prev\.runActive === next\.runActive/);
+  assert.match(messageSource, /&& prev\.isLastRow === next\.isLastRow/);
 
   const chatWindowSource = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
   assert.match(chatWindowSource, /runningToolCallIds=\{runningToolCallIds\}/, "the row is handed the set");
+  assert.match(chatWindowSource, /runActive=\{sessionBusy\}/, "the row is told whether the conversation is working");
+  assert.match(chatWindowSource, /isLastRow=\{idx === messages\.length - 1\}/, "the row is told whether it is the live edge");
   const hookSource = readFileSync(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8");
   assert.match(hookSource, /const runningToolCallIds = useMemo<ReadonlySet<string>>/, "the set is the union of both halves");
   assert.match(hookSource, /state\?\.runLiveness\?\.runningToolCallIds/, "the server's list is the half a reload has");
+  // The open read is that half. The reconcile net runs only while the page already believes a run
+  // is active, so without it a session opened mid-command answers no liveness read for a whole
+  // tick, and every unpaired call of the loaded window reads as cancelled in that window.
+  assert.match(hookSource, /syncRunningToolCallIds\(agentState\.state\);/, "opening a session mid-run asks its liveness read at once");
   const rpcSource = readFileSync(new URL("../lib/rpc-manager.ts", import.meta.url), "utf8");
   assert.match(rpcSource, /runningToolCallIds: watch\.toolCallIds/, "the run's own tool events answer it");
+  // The cap keeps the newest ids: the call a page is watching is the newest one, and a bound that
+  // cut the tail hid it while naming older calls.
+  assert.match(rpcSource, /toolCallIds: toolCallIds\.slice\(-MAX_LIVENESS_TOOL_IDS\)/, "the bound keeps the newest calls");
 
   assert.match(messageSource, /t\("chat\.toolCancelled"\)/);
   // Aborted styling is neutral slate, distinct from success: the card names its state

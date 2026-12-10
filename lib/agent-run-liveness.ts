@@ -217,7 +217,8 @@ export interface AgentRunningTool {
 export interface AgentToolWatch {
   /** The tool call the run is holding, newest first, or null while none is running. */
   runningTool: AgentRunningTool | null;
-  /** The ids of the calls the run holds, in event order, bounded by `MAX_LIVENESS_TOOL_IDS`. */
+  /** The ids of the calls the run holds, in event order, bounded by `MAX_LIVENESS_TOOL_IDS`
+   * with the newest kept. */
   toolCallIds: string[];
   /** A shell command is running that nothing will ever stop. */
   unboundedCommand: boolean;
@@ -341,7 +342,10 @@ export const RUN_UNBOUNDED_COMMAND_MS = resolveLivenessTimeoutMs(
 );
 
 /** How many live tool call ids one liveness snapshot carries. The wrapper's tool-event map
- * is bounded by the run itself; this bounds what crosses the wire on every state read. */
+ * is bounded by the run itself; this bounds what crosses the wire on every state read. The
+ * newest ids are the ones kept: a page looks at the call it is watching, and a bound that cut
+ * from the tail would hide that visible call while naming older ones, and its card would
+ * conclude "cancelled" over a command the runtime is running. */
 export const MAX_LIVENESS_TOOL_IDS = 16;
 
 /** The stall report `get_state` carries, and the browser reconciles from. */

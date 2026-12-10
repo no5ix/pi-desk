@@ -3882,6 +3882,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }
         }
         if (agentState?.state) {
+          // The calls the run is holding, and how long it has said nothing about them: asked at
+          // the open, not only by the reconcile net. A page that opens a session mid-command
+          // holds no tool events at all - they belong to a run that started before this view
+          // existed - and the tool card's "is this call live?" set is built from this read plus
+          // its own events. Synced here, the row does not paint "cancelled" over a command the
+          // runtime is running while it waits for the first reconcile tick.
+          syncRunStall(agentState.state);
+          syncRunningToolCallIds(agentState.state);
           if (agentState.state.isCompacting !== undefined) setIsCompacting(agentState.state.isCompacting);
           if (agentState.state.contextUsage !== undefined) setContextUsage(agentState.state.contextUsage ?? null);
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);

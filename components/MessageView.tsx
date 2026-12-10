@@ -394,6 +394,22 @@ interface Props {
    * over. A row that has this set asks it before it says anything is over.
    */
   runningToolCallIds?: ReadonlySet<string>;
+  /**
+   * True while the conversation is still working: a run is in flight, or a shell command is.
+   *
+   * Only a run that has ENDED can leave a tool call with no result, so a card with no result
+   * asks this, and `isLastRow`, before it says anything is cancelled.
+   */
+  runActive?: boolean;
+  /**
+   * True for the conversation's newest row - the live edge. An unpaired tool call there while
+   * `runActive` is pending, not cancelled: pi writes the assistant row (with its toolCall block)
+   * before the call's `tool_execution_start`, and the `tool_call` hooks sit in that gap (a slow
+   * MCP server's connect, a subagent queue, an approval); a call's `tool_execution_end` lands a
+   * beat before its result's `message_end`; and a page opened mid-command holds no events at all
+   * until its first liveness read. Once the transcript has moved past a row, cancelled is honest.
+   */
+  isLastRow?: boolean;
   toolResults?: Map<string, ToolResultMessage>;
   cwd?: string;
   onOpenFile?: (filePath: string, page?: number) => void;
@@ -542,7 +558,7 @@ function haveSameRunningToolCalls(prev?: ReadonlySet<string>, next?: ReadonlySet
   return true;
 }
 
-export const MessageView = memo(function MessageView({ message, isStreaming, runningToolCallIds, toolResults, cwd, onOpenFile, onOpenFileDiff, onOpenSession, entryId, searchBlock, onBranchInNewChat, forking, onEditContent, editDuringRun, onCancelEdit, isEditing, onEditSlot, showTimestamp, prevTimestamp, sessionId, writtenFiles, onCompact, isCompacting, compactError, onOpenModelSettings, turnDurationMs, expandLatestThinking, onContentToggle }: Props) {
+export const MessageView = memo(function MessageView({ message, isStreaming, runningToolCallIds, runActive, isLastRow, toolResults, cwd, onOpenFile, onOpenFileDiff, onOpenSession, entryId, searchBlock, onBranchInNewChat, forking, onEditContent, editDuringRun, onCancelEdit, isEditing, onEditSlot, showTimestamp, prevTimestamp, sessionId, writtenFiles, onCompact, isCompacting, compactError, onOpenModelSettings, turnDurationMs, expandLatestThinking, onContentToggle }: Props) {
   // The row's own entry id rides with the control, so the viewport knows which row is
   // about to grow. The prop from ChatWindow stays a stable reference, which the memo
   // comparator below relies on.
@@ -554,7 +570,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, run
     return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onEditContent={onEditContent} editDuringRun={editDuringRun} onCancelEdit={onCancelEdit} isEditing={isEditing} onEditSlot={onEditSlot} onContentToggle={notifyContentToggle} />;
   }
   if (message.role === "assistant") {
-    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} runningToolCallIds={runningToolCallIds} toolResults={toolResults} cwd={cwd} onOpenFile={onOpenFile} onOpenFileDiff={onOpenFileDiff} onOpenSession={onOpenSession} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} onBranchInNewChat={onBranchInNewChat} forking={forking} writtenFiles={writtenFiles} onCompact={onCompact} isCompacting={isCompacting} compactError={compactError} onOpenModelSettings={onOpenModelSettings} turnDurationMs={turnDurationMs} expandLatestThinking={expandLatestThinking} />;
+    return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} runningToolCallIds={runningToolCallIds} runActive={runActive} isLastRow={isLastRow} toolResults={toolResults} cwd={cwd} onOpenFile={onOpenFile} onOpenFileDiff={onOpenFileDiff} onOpenSession={onOpenSession} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} onBranchInNewChat={onBranchInNewChat} forking={forking} writtenFiles={writtenFiles} onCompact={onCompact} isCompacting={isCompacting} compactError={compactError} onOpenModelSettings={onOpenModelSettings} turnDurationMs={turnDurationMs} expandLatestThinking={expandLatestThinking} />;
   }
   if (message.role === "toolResult") {
     // Rendered inline under its toolCall — skip standalone rendering if paired
@@ -588,6 +604,10 @@ export const MessageView = memo(function MessageView({ message, isStreaming, run
     // must reach the rows. Content-compared: the set is rebuilt with every phase event, and
     // a phase change that changed no membership is no reason to re-render a conversation.
     && haveSameRunningToolCalls(prev.runningToolCallIds, next.runningToolCallIds)
+    // The run's busy state and the row's place at the live edge decide whether an unpaired
+    // tool call reads as pending or cancelled, so both reach the rows.
+    && prev.runActive === next.runActive
+    && prev.isLastRow === next.isLastRow
     && haveSameRelevantToolResults(prev.message, prev.toolResults, next.toolResults)
     && prev.cwd === next.cwd
     && prev.onOpenFile === next.onOpenFile
@@ -937,6 +957,8 @@ function AssistantMessageView({
   message,
   isStreaming,
   runningToolCallIds,
+  runActive,
+  isLastRow,
   toolResults,
   cwd,
   onOpenFile,
@@ -960,6 +982,8 @@ function AssistantMessageView({
   message: AssistantMessage;
   isStreaming?: boolean;
   runningToolCallIds?: ReadonlySet<string>;
+  runActive?: boolean;
+  isLastRow?: boolean;
   toolResults?: Map<string, ToolResultMessage>;
   cwd?: string;
   onOpenFile?: (filePath: string, page?: number) => void;
@@ -1190,7 +1214,7 @@ function AssistantMessageView({
 
       <div className="message-assistant-content" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {blockItems.map(({ block, originalIndex }, orderIndex) => (
-          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} searchTarget={block === searchBlock} runningToolCallIds={runningToolCallIds} toolResults={toolResults} isStreaming={isStreaming} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} cwd={cwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} expandByDefault={expandLatestThinking && orderIndex === lastThinkingOrderIndex} latestReply={expandLatestThinking} answerFromReasoning={reasoningAnswer && orderIndex === lastThinkingOrderIndex} />
+          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} searchTarget={block === searchBlock} runningToolCallIds={runningToolCallIds} runActive={runActive} isLastRow={isLastRow} toolResults={toolResults} isStreaming={isStreaming} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} cwd={cwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} expandByDefault={expandLatestThinking && orderIndex === lastThinkingOrderIndex} latestReply={expandLatestThinking} answerFromReasoning={reasoningAnswer && orderIndex === lastThinkingOrderIndex} />
         ))}
       </div>
 
@@ -1359,7 +1383,7 @@ function AssistantMessageView({
   );
 }
 
-function BlockView({ block, searchTarget, runningToolCallIds, toolResults, isStreaming, streamingDuration, toolCallDurations, cwd, onOpenFile, onOpenSession, sessionId, entryId, blockIndex, expandByDefault, latestReply, answerFromReasoning }: { block: AssistantContentBlock; searchTarget?: boolean; runningToolCallIds?: ReadonlySet<string>; toolResults?: Map<string, ToolResultMessage>; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; cwd?: string; onOpenFile?: (filePath: string, page?: number) => void; onOpenSession?: (sessionId: string) => void; sessionId?: string; entryId?: string; blockIndex: number; expandByDefault?: boolean; latestReply?: boolean; answerFromReasoning?: boolean }) {
+function BlockView({ block, searchTarget, runningToolCallIds, runActive, isLastRow, toolResults, isStreaming, streamingDuration, toolCallDurations, cwd, onOpenFile, onOpenSession, sessionId, entryId, blockIndex, expandByDefault, latestReply, answerFromReasoning }: { block: AssistantContentBlock; searchTarget?: boolean; runningToolCallIds?: ReadonlySet<string>; runActive?: boolean; isLastRow?: boolean; toolResults?: Map<string, ToolResultMessage>; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; cwd?: string; onOpenFile?: (filePath: string, page?: number) => void; onOpenSession?: (sessionId: string) => void; sessionId?: string; entryId?: string; blockIndex: number; expandByDefault?: boolean; latestReply?: boolean; answerFromReasoning?: boolean }) {
   if (block.type === "text") {
     return <div data-message-text data-search-target={searchTarget || undefined}><TextBlock block={block as TextContent} isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} /></div>;
   }
@@ -1397,7 +1421,17 @@ function BlockView({ block, searchTarget, runningToolCallIds, toolResults, isStr
     // ran. The set is the other half — the calls this view's events opened and the calls
     // the server says the run holds. A caller with no set keeps the old inference.
     const held = runningToolCallIds?.has(tc.toolCallId) === true;
-    return <ToolCallBlock block={tc} result={result} duration={duration} onOpenSession={onOpenSession} aborted={!isStreaming && !result && !held} />;
+    // "No result, and not in the running set" is not yet the news that the call was cancelled.
+    // At the live edge of a conversation that is still working it is a call whose end has not been
+    // shown, and the card says nothing: pi writes the assistant row (with its toolCall block)
+    // before the call's `tool_execution_start`, and the `tool_call` hooks sit in that gap (an MCP
+    // host connecting a server, a subagent queue, an approval); a call's `tool_execution_end`
+    // frame lands a beat before its result's `message_end`; and a page that opens mid-command
+    // holds no events at all until its first liveness read. Only a run that has ENDED leaves a
+    // call unfinished, and the transcript moving past a row is what says that row is finished
+    // from the run's point of view - there, "cancelled" is the honest word.
+    const pending = runActive === true && isLastRow === true;
+    return <ToolCallBlock block={tc} result={result} duration={duration} onOpenSession={onOpenSession} aborted={!isStreaming && !result && !held && !pending} />;
   }
   return null;
 }

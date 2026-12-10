@@ -2332,6 +2332,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                     // command the runtime is still running painted a finished card over a live
                     // process, and a reload of that session had no events to correct it.
                     runningToolCallIds={runningToolCallIds}
+                    // A tool call with no result is cancelled only once the run has ended, and
+                    // only for a call the transcript has moved past. These two say where the run
+                    // is and where the row sits, so a call whose start, hooks, result frame, or
+                    // liveness read has not reached this page is left without a verdict.
+                    runActive={sessionBusy}
+                    isLastRow={idx === messages.length - 1}
                     // A row that grows the page (a long prompt's "Expand", a report's
                     // header) keeps its place: the handler is stable, and the row's own
                     // entry id travels with the control.
