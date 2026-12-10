@@ -1,4 +1,4 @@
-import { getRunningRpcSessionIds, subscribeRunningSessions } from "@/lib/runtime-client";
+import { getLiveSessionEpoch, getRunningRpcSessionIds, subscribeLiveSessionChange, subscribeRunningSessions } from "@/lib/runtime-client";
 import { getSessionListVersion } from "@/lib/session-reader";
 import { getSessionUiStateRevision, subscribeSessionUiStateChange } from "@/lib/session-ui-state";
 import { createSseWriter, sseQueuingStrategy } from "@/lib/sse-backpressure";
@@ -16,6 +16,7 @@ export async function GET(req: Request) {
       let closed = false;
       let unsubscribe = () => {};
       let unsubscribeUiState = () => {};
+      let unsubscribeLive = () => {};
       let heartbeat: ReturnType<typeof setInterval> | null = null;
       const cleanup = () => {
         if (closed) return;
@@ -23,6 +24,7 @@ export async function GET(req: Request) {
         if (heartbeat) clearInterval(heartbeat);
         unsubscribe();
         unsubscribeUiState();
+        unsubscribeLive();
         req.signal?.removeEventListener("abort", cleanup);
         try { controller.close(); } catch { /* already closed/cancelled */ }
       };
@@ -57,9 +59,18 @@ export async function GET(req: Request) {
       if (closed) nextUiStateUnsubscribe();
       else unsubscribeUiState = nextUiStateUnsubscribe;
 
+      // A session the runtime created (the supervisor's evaluator, a subagent child, a
+      // conversation started elsewhere) is no one's disk scan and bumps no list version, so a
+      // sidebar that only watched the frames above would show its row after a page reload.
+      const nextLiveUnsubscribe = subscribeLiveSessionChange(() => {
+        encode({ type: "live-sessions", liveSessionEpoch: getLiveSessionEpoch(), sessionUiStateRevision: getSessionUiStateRevision() });
+      });
+      if (closed) nextLiveUnsubscribe();
+      else unsubscribeLive = nextLiveUnsubscribe;
+
       // Initial snapshot so the client renders the correct state immediately.
       // (A duplicate frame here is harmless: the client just sets the same set.)
-      encode({ type: "running", runningSessionIds: getRunningRpcSessionIds(), sessionListVersion: getSessionListVersion(), sessionUiStateRevision: getSessionUiStateRevision() });
+      encode({ type: "running", runningSessionIds: getRunningRpcSessionIds(), sessionListVersion: getSessionListVersion(), sessionUiStateRevision: getSessionUiStateRevision(), liveSessionEpoch: getLiveSessionEpoch() });
 
       // Heartbeat to keep the connection alive through proxies/timeouts.
       if (!closed) heartbeat = setInterval(() => {

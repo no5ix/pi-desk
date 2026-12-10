@@ -1,4 +1,4 @@
-import { getRunningRpcSessionIds, getRuntimeStatus, subscribeRuntimeStatus, subscribeRunningSessions } from "@/lib/runtime-client";
+import { getLiveSessionEpoch, getRunningRpcSessionIds, getRuntimeStatus, subscribeLiveSessionChange, subscribeRuntimeStatus, subscribeRunningSessions } from "@/lib/runtime-client";
 import { getSessionListVersion } from "@/lib/session-reader";
 import { getSessionUiStateRevision, subscribeSessionUiStateChange } from "@/lib/session-ui-state";
 import { subscribeScheduledTaskEvents } from "@/lib/scheduled-tasks";
@@ -79,15 +79,27 @@ export const appEventSources: Record<AppEventTopic, AppEventSource> = {
       const unsubscribeUiState = subscribeSessionUiStateChange(() => {
         send({ type: "ui-state", sessionUiStateRevision: getSessionUiStateRevision() });
       });
+      // A session the **runtime** created - the supervisor's evaluator, a subagent child, a
+      // conversation another window started - is in no disk scan and bumps no session-list
+      // version, so this frame is the only news a sidebar ever gets of the row.
+      const unsubscribeLive = subscribeLiveSessionChange(() => {
+        send({
+          type: "live-sessions",
+          liveSessionEpoch: getLiveSessionEpoch(),
+          sessionUiStateRevision: getSessionUiStateRevision(),
+        });
+      });
       send({
         type: "running",
         runningSessionIds: getRunningRpcSessionIds(),
         sessionListVersion: getSessionListVersion(),
         sessionUiStateRevision: getSessionUiStateRevision(),
+        liveSessionEpoch: getLiveSessionEpoch(),
       });
       return () => {
         unsubscribeRunning();
         unsubscribeUiState();
+        unsubscribeLive();
       };
     },
   },

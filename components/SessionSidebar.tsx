@@ -385,6 +385,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   // Tracked in a ref only: the version is compared against the polled value to
   // decide whether the list needs reloading, and no render reads it.
   const sessionListVersionRef = useRef<number | null>(null);
+  // The runtime's live-session epoch: a session the runtime created (the supervisor's evaluator,
+  // a subagent child) is in no disk scan and bumps no list version, so this is the only news of
+  // its row. The first frame is the snapshot taken at subscribe, so the ref starts empty here and
+  // is filled without reloading.
+  const liveSessionEpochRef = useRef<number | null>(null);
   const sessionLoadIdRef = useRef(0);
   // While the first summary list is in flight, the running stream must not take the
   // unknown list version for an invalidation and supersede it with a full scan.
@@ -751,7 +756,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   useEffect(() => {
     // Live running status, pushed — no polling: the server sends the current set of
     // running session ids whenever any session starts or stops working.
-    type RunningFrame = { type?: string; runningSessionIds?: string[]; sessionListVersion?: number; sessionUiStateRevision?: number | null };
+    type RunningFrame = { type?: string; runningSessionIds?: string[]; sessionListVersion?: number; sessionUiStateRevision?: number | null; liveSessionEpoch?: number };
     const applyFrame = async (data: RunningFrame) => {
       // A pin, an archive or a project move is no run, so it comes as its own
       // frame (and rides along in every running frame): re-read the sidebar's
@@ -761,8 +766,20 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         sseAuthoritativeRef.current = true;
         setRunningSessionIds(new Set(data.runningSessionIds ?? []));
       }
-      if (typeof data.sessionListVersion === "number"
-        && data.sessionListVersion !== sessionListVersionRef.current) {
+      // A live session the runtime created has no row here, and nothing the list version tracks
+      // moves for it: its transcript is in a temporary folder (an evaluator), or on disk only
+      // after the first turn (a session being built). So the epoch is a reload of its own.
+      let liveSessionsChanged = false;
+      if (typeof data.liveSessionEpoch === "number") {
+        if (liveSessionEpochRef.current === null) liveSessionEpochRef.current = data.liveSessionEpoch;
+        else if (data.liveSessionEpoch !== liveSessionEpochRef.current) {
+          liveSessionEpochRef.current = data.liveSessionEpoch;
+          liveSessionsChanged = true;
+        }
+      }
+      if (liveSessionsChanged
+        || (typeof data.sessionListVersion === "number"
+          && data.sessionListVersion !== sessionListVersionRef.current)) {
         // The first summary may still be in flight (a cold disk): its version is
         // unknown, not stale, so a full scan must not supersede it.
         const summaryStartedAt = initialSummaryStartedAtRef.current;
@@ -943,18 +960,28 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }, [runningSessionIds, selectedSessionId, loadSessions, allSessions]);
 
   // A session that just started running has no row yet: pi had not flushed it
-  // to disk when the list was last fetched. /api/sessions merges live runs, so
-  // one refetch per unknown id is enough to make it appear mid-stream instead
-  // of only when the turn ends.
-  const refetchedRunningIdsRef = useRef<Set<string>>(new Set());
+  // to disk when the list was last fetched, and a session the runtime made for
+  // itself (the supervisor's evaluator) has no file in the scan at all.
+  // /api/sessions merges the runtime's live sessions, so a refetch answers it -
+  // but the server serves that merge from a short-lived cache, so one attempt
+  // can come back without the row and strand it for the session's whole life.
+  // Attempts are bounded, not one-shot: a bounded retry repairs a cached answer,
+  // and the cap keeps a session that never lists from reloading the tree forever.
+  const RUNNING_REFETCH_MAX_ATTEMPTS = 3;
+  const refetchedRunningIdsRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
+    const attempts = refetchedRunningIdsRef.current;
+    // A session that stopped running is no longer a row to chase; drop its counter so the map
+    // holds only live ids and a later run of the same session gets its attempts back.
+    for (const id of [...attempts.keys()]) if (!runningSessionIds.has(id)) attempts.delete(id);
     const known = new Set(allSessions.map((s) => s.id));
     const missing = [...runningSessionIds].filter(
-      (id) => !known.has(id) && !refetchedRunningIdsRef.current.has(id),
+      (id) => !known.has(id) && (attempts.get(id) ?? 0) < RUNNING_REFETCH_MAX_ATTEMPTS,
     );
     if (missing.length === 0) return;
-    missing.forEach((id) => refetchedRunningIdsRef.current.add(id));
-    void loadSessions(false);
+    missing.forEach((id) => attempts.set(id, (attempts.get(id) ?? 0) + 1));
+    // Forced: the row is missing precisely because a cached read answered without it.
+    void loadSessions(false, true);
   }, [runningSessionIds, allSessions, loadSessions]);
 
   useEffect(() => {

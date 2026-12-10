@@ -181,7 +181,18 @@ interface RuntimeClientState {
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   reconnects: number;
   reconnectDelay: number;
-  sessionListVersion: number;
+  /**
+   * Count of live sessions this process has seen **appear** in the runtime's registry.
+   *
+   * The runtime owns the sessions, so a session it creates - a supervisor's evaluator, a
+   * subagent child, a conversation started in another window - writes no file this process
+   * scans and bumps no `getSessionListVersion()`. Nothing the sidebar compares would move, so
+   * the row appeared only after the reader reloaded the page. This epoch is that news.
+   */
+  liveSessionEpoch: number;
+  /** Ids the sidebar's list can already show: the live sets and the ids it last reported. */
+  liveSessionIds: Set<string>;
+  liveSessionListeners: Set<() => void>;
   closed: boolean;
 }
 
@@ -190,7 +201,22 @@ const STATE_KEY = "__piWebRuntimeClient";
 function state(): RuntimeClientState {
   const host = globalThis as unknown as { [STATE_KEY]?: RuntimeClientState };
   const existing = host[STATE_KEY];
-  if (existing && !existing.closed) return existing;
+  if (existing && !existing.closed) {
+    // A state object born before this field existed (a hot reload keeps the connection, and
+    // with it this object) has no live-session bookkeeping. Seed it from the live sets and the
+    // last list so a reload never re-announces a session the sidebar already shows.
+    if (!(existing.liveSessionIds instanceof Set)) {
+      const seeded = new Set(existing.running);
+      for (const info of existing.sessionInfos) {
+        const id = info.id ?? (info as { sessionId?: string }).sessionId;
+        if (id) seeded.add(id);
+      }
+      existing.liveSessionIds = seeded;
+    }
+    if (!(existing.liveSessionListeners instanceof Set)) existing.liveSessionListeners = new Set();
+    if (typeof existing.liveSessionEpoch !== "number") existing.liveSessionEpoch = 0;
+    return existing;
+  }
   const created: RuntimeClientState = {
     status: {
       state: "idle",
@@ -224,7 +250,9 @@ function state(): RuntimeClientState {
     reconnectTimer: null,
     reconnects: 0,
     reconnectDelay: RUNTIME_RECONNECT_MIN_DELAY_MS,
-    sessionListVersion: 0,
+    liveSessionEpoch: 0,
+    liveSessionIds: new Set(),
+    liveSessionListeners: new Set(),
     closed: false,
   };
   Object.defineProperty(host, STATE_KEY, { value: created, configurable: true, writable: true });
@@ -446,6 +474,7 @@ async function refreshSnapshots(): Promise<void> {
   // and every listener sees the same `message_end` twice: duplicate rows in the chat. Forward
   // is the only direction a cursor has.
   setState({ runtime: status, seq: Math.max(current.status.seq, status.seq) });
+  noteLiveSessions(current.running);
   notifyRunningListeners();
   for (const listener of [...current.bgRunningListeners]) {
     try { listener(current.bgRunning.sessions); } catch { /* a page stream ended */ }
@@ -702,6 +731,7 @@ function applyFrame(frame: RuntimeEventFrame): void {
         mirror.running = current.running.has(mirror.sessionId);
         mirror.awaitingInput = current.awaitingInput.has(mirror.sessionId);
       }
+      noteLiveSessions(current.running);
       notifyRunningListeners();
       return;
     }
@@ -723,6 +753,9 @@ function applyFrame(frame: RuntimeEventFrame): void {
         mirror.alive = true;
         mirror.sessionFile = payload?.sessionFile ?? mirror.sessionFile;
         mirror.cwd = payload?.cwd ?? mirror.cwd;
+        // The runtime registered a wrapper. Nothing else in this process told the browser: no
+        // file was scanned, no running set moved yet, and the disk list's version is unchanged.
+        noteLiveSessions([frame.sessionId]);
       }
       current.sessionInfosAt = 0;
       void refreshSnapshots().catch(() => undefined);
@@ -788,6 +821,48 @@ function notifyRunningListeners(): void {
   for (const listener of [...current.runningListeners]) {
     try { listener(ids); } catch { /* a page stream ended */ }
   }
+}
+
+/**
+ * Record the sessions the runtime is holding, and announce the ids this process has never seen.
+ *
+ * A session the runtime creates (the supervisor's evaluator, a subagent child, a conversation
+ * another window started) is a row the sidebar does not have, and it is a row no disk scan will
+ * ever report: the evaluator's transcript lives in a temporary folder, and a session the runtime
+ * is building has no file at all. So it bumps no `getSessionListVersion()`, and the running set
+ * alone cannot carry the news - the id leaves the running set long before the reader looks.
+ *
+ * An id the current list already shows is not news, and the known set is rebuilt from the live
+ * sets and the last list, so it cannot grow with every session this process ever met.
+ */
+function noteLiveSessions(currentIds: Iterable<string>): void {
+  const current = state();
+  const ids = [...currentIds].filter((id) => id !== "");
+  const appeared = ids.filter((id) => !current.liveSessionIds.has(id));
+  const known = new Set<string>(current.running);
+  for (const info of current.sessionInfos) {
+    const id = info.id ?? (info as { sessionId?: string }).sessionId;
+    if (id) known.add(id);
+  }
+  for (const id of ids) known.add(id);
+  current.liveSessionIds = known;
+  if (appeared.length === 0) return;
+  current.liveSessionEpoch += 1;
+  for (const listener of [...current.liveSessionListeners]) {
+    try { listener(); } catch { /* a page stream ended */ }
+  }
+}
+
+/** The live-session epoch - the sidebar's reload signal for rows only the runtime knows about. */
+export function getLiveSessionEpoch(): number {
+  return state().liveSessionEpoch;
+}
+
+/** Subscribe to "the runtime created a session no list has reported". */
+export function subscribeLiveSessionChange(listener: () => void): () => void {
+  const current = state();
+  current.liveSessionListeners.add(listener);
+  return () => { current.liveSessionListeners.delete(listener); };
 }
 
 function ensureMirror(sessionId: string, info?: SessionInfo): SessionMirror {
