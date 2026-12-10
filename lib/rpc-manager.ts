@@ -5422,7 +5422,7 @@ async function runSupervisorEvaluator(
     return parseSupervisorEvaluation(lastAssistantText(evaluator.inner.sessionManager.getEntries() as unknown[]));
   } catch (error) {
     // Reap a timed-out startup that resolves later, or a session that never became ready.
-    if (evaluator && !supervisorEvaluatorSessions.has(workerSessionId)) {
+    if (evaluator && !supervisorEvaluatorSessions().has(workerSessionId)) {
       void evaluator.shutdown().finally(() => {
         invalidateSessionPathCache(evaluator!.sessionId);
         if (evaluator!.sessionFile) invalidateSessionManagerCache(evaluator!.sessionFile);
@@ -5450,9 +5450,9 @@ async function runSupervisorEvaluator(
 }
 
 function releaseSupervisorEvaluator(workerSessionId: string): void {
-  const cached = supervisorEvaluatorSessions.get(workerSessionId);
+  const cached = supervisorEvaluatorSessions().get(workerSessionId);
   if (!cached) return;
-  supervisorEvaluatorSessions.delete(workerSessionId);
+  supervisorEvaluatorSessions().delete(workerSessionId);
   void (async () => {
     try { if (cached.session.isAlive()) await cached.session.shutdown(); }
     catch (error) { console.error("[supervisor] evaluator shutdown failed:", error instanceof Error ? error.message : error); }
