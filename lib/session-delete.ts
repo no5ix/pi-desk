@@ -30,6 +30,7 @@ import { sessionPathKey } from "./session-path";
 import { forgetSessionUiState } from "./session-ui-state";
 import { readSubagentRun, SUBAGENT_META_TYPE } from "./subagents";
 import { readSideRelation } from "./side-session";
+import { deleteSupervisorEvaluatorRecords } from "./supervisor-evaluator-store.ts";
 import type { SessionEntry } from "./types";
 import { errorMessage } from "./errors.ts";
 
@@ -260,6 +261,30 @@ export async function deleteSessions(
     await forgetSessionUiState(deletedSessionIds);
   } catch (error) {
     console.warn(`[pi-web] could not clear the sidebar state of deleted sessions: ${errorMessage(error)}`);
+  }
+  // A worker's evaluator session belongs to its worker (one pair, `lib/supervisor-evaluator-store.ts`):
+  // deleting the conversation takes the evaluator's row with it, so the sidebar never keeps a judge
+  // whose worker is gone. Best effort — the pair's record is a cache of an id and a path, and the
+  // worker's own file is already deleted.
+  try {
+    for (const record of deleteSupervisorEvaluatorRecords(deletedSessionIds)) {
+      const evaluatorPath = record.sessionFile ?? await resolveSessionPath(record.evaluatorSessionId);
+      if (!evaluatorPath) continue;
+      try {
+        await shutdownRuntimeSession(record.evaluatorSessionId);
+      } catch { /* not loaded in the runtime */ }
+      try {
+        unlinkSync(evaluatorPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          console.warn(`[pi-web] could not delete the evaluator session of a deleted conversation: ${errorMessage(error)}`);
+        }
+      }
+      invalidateSessionPathCache(record.evaluatorSessionId);
+      invalidateSessionManagerCache(evaluatorPath);
+    }
+  } catch (error) {
+    console.warn(`[pi-web] could not clear the supervisor evaluator records of deleted sessions: ${errorMessage(error)}`);
   }
   invalidateSessionListCache();
   return { deleted: [...deletedSessionIds], missing, running };

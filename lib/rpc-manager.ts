@@ -54,6 +54,7 @@ import {
 } from "./agent-run-liveness";
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, resolveSessionPath } from "./session-reader";
+import { readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
@@ -5399,6 +5400,10 @@ const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
  * The worker's reusable evaluator. Its session file is **kept**: the sidebar's row is the reader's
  * evidence that an escalation ran and what it decided, so nothing here writes to a temporary folder
  * or deletes a transcript.
+ *
+ * "Reusable" is one session per worker for the worker's whole life, not one per escalation. The live
+ * wrapper is the fast path; the durable record in `lib/supervisor-evaluator-store.ts` is what makes
+ * the rule survive the wrapper's release and the runtime's restart.
  */
 interface PersistentSupervisorEvaluator { session: AgentSessionWrapper; }
 const SUPERVISOR_EVALUATORS_KEY = "__piWebSupervisorEvaluators";
@@ -5458,31 +5463,55 @@ async function runSupervisorEvaluator(
     if (cached) {
       evaluator = cached.session;
     } else {
-      // No `sessionDir`: the evaluator's transcript is written where every session's is, so its row
-      // outlives the wrapper and keeps its place in the sidebar. A temporary folder made the row
-      // exist only while the wrapper was alive - the report that the evaluator session "disappeared
-      // by itself" - and nothing outside the sessions root is ever listed again.
-      startPromise = startRpcSession(
-        `__supervisor_evaluator__${randomUUID()}`,
-        "",
-        worker.cwd,
-        { toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES, allowInitialModelFallback: true, internalRole: "supervisor-evaluator" },
-      );
+      // One evaluator session per worker session, for as long as that worker exists. The in-process
+      // map holds the live wrapper, and the map alone was the report "every time the worker blocks
+      // there is a new evaluator session": the wrapper is released with the worker (the ten-minute
+      // idle timeout, the memory valve, a page's release on switch) and the runtime restarts, and a
+      // worker that blocked afterwards met an empty map - so it got a fresh session with a fresh
+      // random id, and the sidebar grew a `Supervisor evaluator · blocked` row per block. The record
+      // in `<agentDir>/pi-web/supervisor-evaluators.json` names the evaluator this worker owns, so
+      // the next escalation reopens **that** transcript and writes its verdict into the row the
+      // reader already has.
+      const record = readSupervisorEvaluatorRecord(workerSessionId);
+      const reopenFile = await resolveSupervisorEvaluatorFile(record, {
+        exists: (filePath) => existsSync(filePath),
+        resolveById: (sessionId) => resolveSessionPath(sessionId),
+      });
+      const evaluatorOptions = {
+        toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
+        allowInitialModelFallback: true,
+        internalRole: "supervisor-evaluator" as const,
+      };
+      startPromise = reopenFile
+        ? startRpcSession(record!.evaluatorSessionId, reopenFile, worker.cwd, evaluatorOptions)
+        : startRpcSession(`__supervisor_evaluator__${randomUUID()}`, "", worker.cwd, evaluatorOptions);
       const started = await Promise.race([startPromise, timedOut]);
       evaluator = started.session;
       await Promise.race([evaluator.waitUntilReady(), timedOut]);
       supervisorEvaluatorSessions().set(workerSessionId, { session: evaluator });
-      // A kept row needs a title: its first message is the whole inspection brief, and a sidebar of
-      // those is unreadable. A name the SDK refuses is worth a log line, not a failed evaluation.
-      try {
-        evaluator.inner.setSessionName(`Supervisor evaluator · ${trigger.kind}`);
-      } catch (error) {
-        console.error("[supervisor] evaluator session name failed:", error instanceof Error ? error.message : String(error));
+      // Bound the pair before the brief is sent: an evaluation that dies mid-run must not strand the
+      // worker with an unowned evaluator that the next escalation replaces with another row.
+      writeSupervisorEvaluatorRecord(workerSessionId, {
+        evaluatorSessionId: evaluator.sessionId,
+        sessionFile: evaluator.sessionFile || null,
+        updatedAt: Date.now(),
+      });
+      if (!reopenFile) {
+        // A kept row needs a title: its first message is the whole inspection brief, and a sidebar of
+        // those is unreadable. A name the SDK refuses is worth a log line, not a failed evaluation.
+        // Written once, at the row's birth: the row is the worker's one evaluator, so its name does
+        // not change with the trigger that created it.
+        try {
+          evaluator.inner.setSessionName(`Supervisor evaluator · ${trigger.kind}`);
+        } catch (error) {
+          console.error("[supervisor] evaluator session name failed:", error instanceof Error ? error.message : String(error));
+        }
       }
     }
 
     const prompt = [
-      "You are a temporary, independent, read-only evaluator for a Pi worker session.",
+      "You are an independent, read-only evaluator for a Pi worker session.",
+      "This session is the worker's own evaluator and may already hold earlier inspections of it: that history is context, not evidence. Judge the worker's transcript as it is now and answer on the trigger in front of you alone — a verdict you gave earlier does not carry over.",
       `Worker session ID: ${workerSessionId}`,
       `Worker session JSONL file: ${workerSessionFile}`,
       `Project working directory: ${worker.cwd}`,
@@ -5538,7 +5567,10 @@ async function runSupervisorEvaluator(
 /**
  * Close the worker's evaluator with the worker. The session file is kept on purpose: the sidebar's
  * row is the reader's record that the escalation ran and what it decided, and a row that vanished
- * when the wrapper was released is the report that the evaluator "disappeared by itself".
+ * when the wrapper was released is the report that the evaluator "disappeared by itself". The
+ * durable record is kept too — this releases the **wrapper**, not the pair. The next escalation
+ * reopens the same transcript, which is what keeps one worker to one evaluator session across an
+ * idle timeout and a runtime restart.
  */
 function releaseSupervisorEvaluator(workerSessionId: string): void {
   const cached = supervisorEvaluatorSessions().get(workerSessionId);

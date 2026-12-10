@@ -203,7 +203,8 @@ export interface SupervisorHost {
   /** Queue a continuation into a running worker. Nothing steers today - a confirmed blocker is logged,
    *  never delivered - so this is the host's capability, not a coordinator prompt path. */
   steer: (prompt: string) => void;
-  /** Start a temporary, independent read-only evaluator for this worker. */
+  /** Ask this worker's evaluator — the **one** session the worker owns, reused for every escalation
+   *  (`lib/supervisor-evaluator-store.ts`) — for an independent read-only verdict. */
   evaluate: (trigger: SupervisorEvaluationTrigger) => Promise<SupervisorEvaluationResult>;
   /**
    * Whether the coordinator may end this run: a run is in flight, the wrapper is alive, and what holds it

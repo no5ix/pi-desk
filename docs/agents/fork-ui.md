@@ -1403,6 +1403,29 @@ came", with the cleanup itself broken), and the wrapper's release, which hands t
 the conversation. `node_modules/.bin/tsc --noEmit` named all three sites; the shape is pinned by
 `lib/supervisor-evaluator-store.test.mjs`.
 
+**One evaluator session per worker session, for the worker's whole life, and the pair lives on disk.**
+The rule is A1 → A2: the worker blocks, the evaluator opens; the worker blocks again, the **same**
+evaluator is asked; a second worker gets its own. The in-process map alone was the report "every time
+the worker session blocks, there is a new evaluator session", two `Supervisor evaluator · blocked` rows
+stacked around one worker: the map holds the **live wrapper**, and the wrapper is released with the
+worker (the ten-minute idle timeout, the memory valve, a page's release on switch) and the runtime
+process restarts, so a worker that blocked later met an empty map and minted a fresh evaluator with a
+fresh random id.
+
+So the pair is written to `<agentDir>/pi-web/supervisor-evaluators.json` (`lib/supervisor-evaluator-store.ts`,
+the same shape as `lib/allowed-roots.ts`: the cache answers the fast path, the file answers the process
+that lost it). An escalation reads the record, resolves the evaluator's transcript **by its id** first
+(pi names the file, and a moved sessions folder is the scanner's business), falls back to the recorded
+path, and calls `startRpcSession(id, file, …)` — the same sidebar row, the same name, the next verdict
+appended to the transcript the reader already opens. Only a worker with **no** record, or one whose
+evaluator's file the reader deleted, mints a session; the record is written when the evaluator is taken
+(not after the brief answers), so an evaluation that dies mid-run cannot leave an unowned evaluator that
+the next escalation replaces with a third row. `releaseSupervisorEvaluator` releases the wrapper and
+keeps the record: it is the pair, not the process. Deleting the worker takes its evaluator's row with it
+(`lib/session-delete.ts` forgets the record and unlinks the transcript), and the file is bounded to
+`MAX_SUPERVISOR_EVALUATOR_RECORDS` by the oldest `updatedAt`, because workers live forever. Pinned by
+`lib/supervisor-evaluator-record.test.mjs`.
+
 **The evaluator's session is kept, and its decision is the coordinator's — it sends the worker nothing.**
 The evaluator is
 started with **no `sessionDir`**, so its transcript lands where every session's lands and the sidebar's
@@ -1410,7 +1433,9 @@ row outlives the wrapper — the row is the reader's evidence that an escalation
 created in `/tmp/pi-supervisor-evaluator-*` and `rmSync`ed on release, which is the report "the evaluator
 session disappeared by itself": nothing outside `sessions/<cwd>` is ever listed, so the row existed only
 while the wrapper was alive. `releaseSupervisorEvaluator` shuts the session down and leaves the file, and
-the row is named `Supervisor evaluator · blocked|stalled` (`inner.setSessionName`), because its first
+the row is named `Supervisor evaluator · blocked|stalled` (`inner.setSessionName`) **once, at the row's
+birth** — the row is the worker's one evaluator, so its title does not change with the trigger that
+created it — because its first
 message is the whole inspection brief and a sidebar of those is unreadable.
 
 The decision contract is one JSON object. `{"decision":"CONTINUE"}` (with an optional one-sentence

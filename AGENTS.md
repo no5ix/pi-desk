@@ -555,10 +555,25 @@ Each one undid a real regression; the linked note has the reasoning.
   dropped, the escalation dies as `evaluator failed: …`) and in the wrapper's release
   (`releaseSupervisorEvaluator`). Pinned by `lib/supervisor-evaluator-store.test.mjs`; `tsc --noEmit`
   named all three sites. ([fork-ui](docs/agents/fork-ui.md))
+- **One evaluator session per worker session, for the worker's whole life, and the pair lives on disk.**
+  Worker A1's evaluator is A2; A1 blocks again, the same A2 is asked; worker B1 has its own B2. The
+  in-process `supervisorEvaluatorSessions()` map holds only the **live wrapper**: it goes with the worker
+  (the ten-minute idle timeout, the memory valve, a page's release on switch) and with the runtime's
+  restart, so the map alone is the report "every time the worker session blocked, there was a new
+  evaluator session" — two `Supervisor evaluator · blocked` rows around one worker. The pair is recorded
+  in `<agentDir>/pi-web/supervisor-evaluators.json` (`lib/supervisor-evaluator-store.ts`, the
+  `lib/allowed-roots.ts` shape): an escalation resolves the recorded evaluator's transcript **by its id**
+  first, falls back to the recorded path, and reopens it with `startRpcSession(id, file, …)`. Write the
+  record when the evaluator is **taken** (not after the brief answers), mint a session only for a worker
+  with no record or a transcript the reader deleted, keep the record at `releaseSupervisorEvaluator`
+  (that releases the wrapper, not the pair), take the record and the evaluator's file only with the
+  worker (`lib/session-delete.ts`), bound the file by the oldest `updatedAt`, and title the row once at
+  its birth. Pinned by `lib/supervisor-evaluator-record.test.mjs`. ([fork-ui](docs/agents/fork-ui.md))
 - **The supervisor's evaluator is a kept session, and its decision is the coordinator's — it sends the
   worker nothing.** It starts
   with no `sessionDir`, so its transcript lives under `sessions/<cwd>` like any session: release shuts it
-  down and leaves the file, and the row is named `Supervisor evaluator · blocked|stalled` (its first
+  down and leaves the file, and the row is named `Supervisor evaluator · blocked|stalled` once, at the
+  row's birth (its first
   message is the whole inspection brief). A temporary folder deleted at release is the report "the
   evaluator session disappeared by itself" — nothing outside the sessions root is ever listed. `CONTINUE`
   sends the worker **nothing** (no prompt built, no steer; the evaluator's `note` goes to the runtime's
