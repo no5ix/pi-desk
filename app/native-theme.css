@@ -1491,6 +1491,20 @@
   row-gap: 6px;
 }
 
+/* A Pi Supervisor timeout row: the threshold's name and its sentence stacked, the
+   seconds plate under them — the shape the Chats section already uses. The row used
+   to carry upstream's `.settings-chat-range-header`, a three-column grid sized for a
+   label, a range input and its `output`; a sentence in that middle cell sizes the cell
+   to the whole sentence, so the label column collapses to one word per line and the
+   sentence runs over the label and past the card's right edge. */
+.settings-supervisor-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  font-size: var(--fs-small);
+}
+
 .settings-theme-options + .settings-option-list {
   margin-top: 8px;
 }

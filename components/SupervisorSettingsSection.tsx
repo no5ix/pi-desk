@@ -57,11 +57,11 @@ export function SupervisorSettingsSection() {
       <h3 className="settings-general-heading">Pi Supervisor timeouts</h3>
       <p className="settings-general-description">Set each threshold in seconds. Use 0 to disable that timeout. Changes apply to active sessions on their next watchdog check.</p>
       {FIELDS.map(({ key, label, description }) => (
-        <div className="settings-chat-option settings-chat-range-option" key={key}>
-          <div className="settings-chat-range-header">
-            <label htmlFor={"supervisor-timeout-" + key}>{label}</label>
-            <span className="settings-general-description">{description}</span>
-          </div>
+        <div className="settings-chat-option settings-chat-range-option settings-supervisor-field" key={key}>
+          <span className="settings-option-text">
+            <label className="settings-option-title" htmlFor={"supervisor-timeout-" + key}>{label}</label>
+            <span className="settings-option-hint">{description}</span>
+          </span>
           <div className="settings-shell-option">
             <input id={"supervisor-timeout-" + key} type="number" min="0" max="86400" step="1" inputMode="numeric"
               value={draft[key]} disabled={loading || saving !== null}
