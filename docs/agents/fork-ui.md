@@ -1417,8 +1417,10 @@ a sentence in the log. This is why the evaluator's read of a **released** worker
 wrapper: `runSupervisorEvaluator` in `lib/rpc-manager.ts` resolves the worker's session file through the
 path cache/scanner and its project from the session header (`readSessionHeader`), keeping the live wrapper
 only as the fast path for a conversation pi has not written a file for yet. A verdict that arrives after
-the host is gone is named in the log and stays in the evaluator's kept session — the row the reader is
-looking for — and the coordinator's row into a closed conversation is refused by the host's own alive check.
+the host is gone is **not dropped**: the coordinator's row is appended to the conversation's own file
+(`appendSupervisorNoticeToFile` in `lib/rpc-manager.ts`), because the conversation outlives the wrapper and
+the reader who walked away mid-evaluation is the reader who comes back looking for that row. See the entry
+rule below.
 
 **The evaluator session's store is a function, and its failure path is answered, not rethrown.** The
 worker's one reusable evaluator lives on `globalThis` behind `supervisorEvaluatorSessions()`. Read as a
@@ -1452,7 +1454,8 @@ keeps the record: it is the pair, not the process. Deleting the worker takes its
 `MAX_SUPERVISOR_EVALUATOR_RECORDS` by the oldest `updatedAt`, because workers live forever. Pinned by
 `lib/supervisor-evaluator-record.test.mjs`.
 
-**The evaluator's session is kept, and its decision is the coordinator's — it sends the worker nothing.**
+**The evaluator's session is kept, and its decision is the coordinator's to carry — into the worker's
+conversation.**
 The evaluator is
 started with **no `sessionDir`**, so its transcript lands where every session's lands and the sidebar's
 row outlives the wrapper — the row is the reader's evidence that an escalation ran at all. It used to be
@@ -1483,13 +1486,15 @@ The decision contract is one JSON object. `{"decision":"CONTINUE"}` (with an opt
 steered, because a supervisor that talks over a healthy conversation is the bug this pins — the
 evaluator's note goes to the runtime's log, and the attempt count stays standing so a worker that keeps
 landing on the blocked marker cannot re-open the evaluator forever. `{"decision":"BLOCKED","reason":…,
-"prompt":…}` is the coordinator's information on a **blocked** trigger and **reaches the worker neither**:
-the confirmed reason and the evaluator's advice are written to the runtime's log and read from the
-evaluator's own kept session, and no prompt is built, steered or sent. The injected "you are blocked: do
-the rest and ask me one question" prompt was the report "this coordinator prompt is unnecessary, remove
-it, don't send it" — the worker's blocked reply had already asked the user for exactly that input, so the
-coordinator read a generic second copy of it back at the worker and pushed a conversation whose honest
-state is *waiting on the user* back into work.
+"prompt":…}` is acted on: the coordinator writes its **own** row in the worker's conversation (the verdict,
+the evaluator's reason, its advice, and the sentence naming what it did) and gives the worker the
+evaluator's `prompt` **verbatim** as its next prompt — framed ("an independent read-only evaluator inspected
+this conversation and confirmed the blocker your last reply reported") and never rewritten. A verdict that
+named **no** `prompt` is the row alone: the coordinator has no sentence of its own to put in the evaluator's
+mouth, and the worker's blocked reply already named the input it is waiting on. What stays forbidden is the
+coordinator's own boilerplate: the injected "you are blocked: do the rest and ask me one question" prompt was
+the report "this coordinator prompt is unnecessary, remove it, don't send it", because it restated the
+worker's own reply to it in the coordinator's words — the payload is the evaluator's text or nothing.
 
 `parseSupervisorEvaluation` keeps what the evaluator wrote and invents nothing. `prompt` (or
 `instruction` / `advice`, the words a model reaches for when it forgets the brief) is the instruction;
@@ -1498,6 +1503,45 @@ whole as its instruction; and an answer that is not there is `{ kind: "none" }` 
 blocker. There is no default instruction in the contract any more: as a `blocked` result it ended locked
 runs and pushed boilerplate at workers whose evaluator had never answered. Pinned by
 `lib/supervisor-evaluation.test.mjs` and the evaluator cases in `lib/agent-supervisor.test.mjs`.
+
+**The verdict belongs to the conversation, and the conversation is not the wrapper that asked for it.** The
+coordinator used to act on a verdict only when the entry it escalated from was still in the supervision store,
+and `releaseSupervisedSession` deletes that entry when the wrapper goes — a page's release on switch (the
+five-second `RELEASE_GRACE_MS`), the ten-minute idle timeout, the memory valve. An evaluation takes tens of
+seconds, so the reader who opened the evaluator's row (the natural gesture: a new `Supervisor evaluator ·
+blocked` row appeared in the sidebar) released the **worker's** wrapper and silently cancelled its own
+verdict. Measured on the pair the reader named: the worker's reply ended on `[PI_SUPERVISOR_BLOCKED]` at
+`21:06:17Z`, the evaluator's row opened at `21:06:27Z`, its `BLOCKED` verdict was written at `21:07:14Z`, and
+the worker's transcript carries no coordinator row at all — across the seven evaluator sessions on disk, not
+one notice had ever landed. So two rules:
+
+- **The entry is re-resolved by session id at the verdict** (`runSupervisorEvaluator`). A conversation that
+  was reopened is answered by the host that lives now — `supervise()` hands the same entry the new host, so
+  the row and the instruction land in the open conversation with its message events. A conversation that is
+  closed is answered in its **file**: `postNotice` on a released host appends the same `custom_message` with
+  `SessionManager.open(file).appendCustomMessageEntry(...)` and drops the caches that name the file, so the
+  card is there when the reader opens the conversation (a closed conversation has no way to emit the message
+  events, and no page is showing it). Every case is a sentence in the log.
+- **An evaluation in flight keeps its entry alive.** `releaseSupervisedSession` releases the wrapper's timers
+  and its owed check, marks the entry `closing`, and leaves it in the store for the length of the evaluation
+  (the protocol in `lib/supervisor-evaluator-run.ts` is bounded); the verdict's `finally` clears
+  `evaluatorRunning` and takes the entry out. A wrapper that re-registers takes the entry back alive and
+  clears the flag, so no entry outlives the evaluation it was kept for and no verdict is dropped.
+
+The row itself is `lib/supervisor-notice.ts` (custom type `pi-web:supervisor-notice`, `display: true`,
+`triggerTurn: false` — pi's one branch that commits the entry and emits its events without starting a run),
+rendered by `SupervisorNoticeView` in `components/MessageView.tsx`, treated as a turn anchor by
+`lib/message-display.ts`, and kept out of the timing arithmetic by `lib/session-timing.ts`. Its last sentence
+is the **delivery** — `sent` (the conversation could take a prompt, and the evaluator's instruction went out
+as its next prompt), `queued` (the worker was inside a run, so the instruction is armed for its next quiet
+moment), `none` (the evaluator wrote no instruction). The row is appended **before** the prompt goes out, so
+the state is read at that moment and stored in `details`: pi defers a custom message appended mid-run to the
+end of that turn, a row that arrived after the worker's next reply would report the verdict too late to read,
+and a row that claims a send the coordinator will not make is worse than no row. A row written before the
+field existed reads its delivery from the instruction it carries. Pinned by the notice cases in
+`lib/agent-supervisor.test.mjs` (row lands, conversation closed mid-evaluation, conversation reopened
+mid-evaluation), by `lib/supervisor-notice.test.mjs`, and by the wiring assertions at the end of the first
+file.
 
 **The answer belongs to the evaluator's run, so the coordinator reads it at that run's end.** The report
 this pins: "the prompt provided by evaluator is different from the prompt sent by coordinator, and even

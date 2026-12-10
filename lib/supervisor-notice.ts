@@ -3,19 +3,25 @@
  * finished and confirmed a blocker.
  *
  * The rule this file exists for: a confirmed BLOCKED verdict must be visible **in the conversation it
- * describes**, and a prompt is not how. A prompt restarts a conversation whose only honest state is
- * "waiting on the user" — that was the report "this coordinator prompt is unnecessary, remove it, don't
- * send it" — and sending nothing at all is the report "the evaluator's decision is `blocked`, and the
- * coordinator didn't come out in the worker session": the evaluator's row exists in the sidebar, the
- * runtime's log holds the verdict, and the conversation the reader is looking at says nothing at all,
- * so a supervision that ran looks exactly like a supervision that never ran.
+ * describes**. The evaluator's row sits in the sidebar and the verdict sits in the runtime's log, and the
+ * conversation the reader is looking at says nothing at all — that is the report "the evaluator's decision
+ * is `blocked`, and the coordinator didn't come out in the worker session", and it made a supervision that
+ * ran look exactly like a supervision that never ran.
  *
  * So the coordinator appends a `custom_message` with `display: true` and **`triggerTurn: false`**. In
  * pi's `sendCustomMessage` that combination is the one branch that commits the entry to the session and
  * emits its `message_start`/`message_end` without starting a run: the card appears on the page that is
- * open, and on every page after it, and the worker keeps its idle state. `isMessageGroupAnchor()` treats
- * the row as a turn anchor so the worker's blocked reply stays the report of its own turn and the notice
- * opens a displayed row of its own, exactly as a subagent report and a finished background task do.
+ * open, and on every page after it. This row is the coordinator's report, never a prompt — the evaluator's
+ * instruction reaches the worker as a prompt of its own (`deliverEvaluatorInstruction` in
+ * `lib/agent-supervisor.ts`), so the row never carries advice the evaluator did not write.
+ *
+ * A conversation whose wrapper is gone gets the same entry written into its **file**
+ * (`appendSupervisorNoticeToFile` in `lib/rpc-manager.ts`): the conversation outlives the wrapper, and the
+ * reader who walked away mid-evaluation is the reader who comes back looking for this row.
+ *
+ * `isMessageGroupAnchor()` treats the row as a turn anchor so the worker's blocked reply stays the report of
+ * its own turn and the notice opens a displayed row of its own, exactly as a subagent report and a finished
+ * background task do.
  *
  * Kept apart from `lib/agent-supervisor.ts` because the chat (`lib/message-display.ts`,
  * `components/MessageView.tsx`) and the session reader import it, and neither may import the
@@ -36,6 +42,13 @@ export interface SupervisorNoticePayload {
   instruction: string | null;
   /** The evaluator asked for the run to be ended and the coordinator kept it running. */
   refusedStop: boolean;
+  /**
+   * What the coordinator did with the evaluator's instruction, decided **before** the row is written so the
+   * row cannot claim more than the coordinator did: `"sent"` (the conversation could take a prompt, and the
+   * instruction went out as its next prompt), `"queued"` (it is armed and arrives at the conversation's next
+   * quiet moment), `"none"` (the evaluator wrote no instruction, so the worker is sent nothing).
+   */
+  delivery: SupervisorNoticeDelivery;
   /** The worker's one evaluator session, so the card can open the full read. */
   evaluatorSessionId: string | null;
 }
@@ -44,6 +57,9 @@ export interface SupervisorNoticePayload {
 export interface SupervisorNoticeDetails extends SupervisorNoticePayload {
   version: 1;
 }
+
+/** The coordinator's own account of where the evaluator's instruction went. */
+export type SupervisorNoticeDelivery = "sent" | "queued" | "none";
 
 /**
  * What the coordinator hands the host. The evaluator session's id is **not** the coordinator's
@@ -64,13 +80,20 @@ export function readSupervisorNoticeDetails(details: unknown): SupervisorNoticeD
   if (candidate.version !== 1) return null;
   if (typeof candidate.reason !== "string") return null;
   if (candidate.trigger !== "blocked" && candidate.trigger !== "stalled") return null;
+  const instruction = typeof candidate.instruction === "string" && candidate.instruction.trim()
+    ? candidate.instruction
+    : null;
+  // A row written before the delivery was recorded is read from what it does carry: an instruction means the
+  // coordinator had one to carry, and the card says so.
+  const delivery: SupervisorNoticeDelivery = candidate.delivery === "sent" || candidate.delivery === "queued" || candidate.delivery === "none"
+    ? candidate.delivery
+    : (instruction ? "sent" : "none");
   return {
     version: 1,
     trigger: candidate.trigger,
     reason: candidate.reason,
-    instruction: typeof candidate.instruction === "string" && candidate.instruction.trim()
-      ? candidate.instruction
-      : null,
+    instruction,
+    delivery,
     refusedStop: candidate.refusedStop === true,
     evaluatorSessionId: typeof candidate.evaluatorSessionId === "string" && candidate.evaluatorSessionId
       ? candidate.evaluatorSessionId
@@ -107,10 +130,21 @@ export function supervisorNoticeText(payload: SupervisorNoticePayload): string {
     lines.push(payload.refusedStop
       // The evaluator asked for the run to be ended. The coordinator ends a run only when a shell command
       // with no bound is holding it, so on every other stalled run the answer is a named refusal.
-      ? "The evaluator asked for the run to be ended and the coordinator kept it: a coordinator stop belongs to a run a shell command with no bound is holding. Nothing was sent to the worker."
-      : "The coordinator did not end the run: a coordinator stop belongs to a run a shell command with no bound is holding. Nothing was sent to the worker.");
+      ? "The evaluator asked for the run to be ended and the coordinator kept it: a coordinator stop belongs to a run a shell command with no bound is holding."
+      : "The coordinator did not end the run: a coordinator stop belongs to a run a shell command with no bound is holding.");
   } else {
-    lines.push("Nothing was sent to the worker and no run was started: its own last reply already named the input it is waiting on, so the conversation is waiting for the user. Answer it and the worker continues.");
+    lines.push(payload.delivery === "sent"
+      // The evaluator wrote a next step and the conversation could take it, so the coordinator carried it:
+      // this row is the verdict, and the worker's next prompt is the evaluator's own paragraph.
+      ? "The coordinator sent the evaluator's instruction to the worker as its next prompt. Read the worker's next reply for what it did with it."
+      : payload.delivery === "queued"
+        // The worker was inside a run, and a prompt cannot be delivered into one. The instruction is armed,
+        // and the conversation's next quiet moment is what releases it — the row says so rather than
+        // claiming a delivery that has not happened.
+        ? "The worker was inside a run, so the coordinator armed the evaluator's instruction for the conversation's next quiet moment; nothing is sent into a run in flight."
+        // No instruction: the worker stays where its own reply put it. The coordinator has no sentence of its
+        // own to send in the evaluator's place.
+        : "The evaluator wrote no instruction, so nothing was sent to the worker and no run was started: its own last reply already named the input it is waiting on. Answer it and the worker continues.");
   }
   return lines.join("\n");
 }
@@ -127,6 +161,7 @@ export function supervisorNoticeMessage(payload: SupervisorNoticePayload): {
     trigger: payload.trigger,
     reason: payload.reason,
     instruction: payload.instruction,
+    delivery: payload.delivery,
     refusedStop: payload.refusedStop === true,
     evaluatorSessionId: payload.evaluatorSessionId,
   };

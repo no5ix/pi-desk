@@ -569,21 +569,39 @@ Each one undid a real regression; the linked note has the reasoning.
   (that releases the wrapper, not the pair), take the record and the evaluator's file only with the
   worker (`lib/session-delete.ts`), bound the file by the oldest `updatedAt`, and title the row once at
   its birth. Pinned by `lib/supervisor-evaluator-record.test.mjs`. ([fork-ui](docs/agents/fork-ui.md))
-- **The supervisor's evaluator is a kept session, and its decision is the coordinator's — it sends the
-  worker nothing.** It starts
+- **The supervisor's evaluator is a kept session, and its decision is the coordinator's to carry into the
+  worker's conversation.** It starts
   with no `sessionDir`, so its transcript lives under `sessions/<cwd>` like any session: release shuts it
   down and leaves the file, and the row is named `Supervisor evaluator · blocked|stalled` once, at the
   row's birth (its first
   message is the whole inspection brief). A temporary folder deleted at release is the report "the
   evaluator session disappeared by itself" — nothing outside the sessions root is ever listed. `CONTINUE`
   sends the worker **nothing** (no prompt built, no steer; the evaluator's `note` goes to the runtime's
-  log), and `BLOCKED` sends **nothing** either: the confirmed reason and the evaluator's advice go to the
-  runtime's log and to the evaluator's own kept session, never to the worker. The worker's blocked reply
-  already named the input it is waiting on, so the injected "you are blocked, do the rest and ask me one
-  question" coordinator prompt was the report "this coordinator prompt is unnecessary, remove it, don't send
-  it" — it restated that reply to the worker and pushed a conversation waiting on the user back into work.
-  Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs`.
+  log). A confirmed `BLOCKED` is acted on, twice over, in the worker's conversation: the coordinator appends
+  a display-only row of its own (`lib/supervisor-notice.ts`, `triggerTurn: false`) **and** gives the worker
+  the evaluator's `prompt` **verbatim** as its next prompt (`deliverEvaluatorInstruction`, framed by the
+  coordinator, armed as a `pendingContinuation` when the conversation cannot take it). A verdict that named
+  no `prompt` is the row alone, and the coordinator's own boilerplate stays forbidden: the injected "you are
+  blocked, do the rest and ask me one question" prompt was the report "this coordinator prompt is
+  unnecessary, remove it, don't send it" — it restated the worker's own reply to it in the coordinator's
+  words. The row states the **delivery** (`sent` / `queued` / `none`) and is appended **before** the prompt
+  goes out, so the state is read at that instant and recorded in `details`: pi defers a custom message
+  appended mid-run to that turn's end, and a row that claims a send the coordinator will not make is worse
+  than no row. Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs` and
+  `lib/supervisor-notice.test.mjs`.
   ([fork-ui](docs/agents/fork-ui.md))
+- **A verdict belongs to the conversation, never to the wrapper that asked for it, and no wrapper lifecycle
+  event may drop it.** The coordinator used to act only when the entry it escalated from was still in the
+  supervision store, and `releaseSupervisedSession` deletes that entry when the wrapper goes (a page's release
+  on switch, the 5 s grace, the idle timeout, the memory valve) — while an evaluation takes tens of seconds.
+  Seven evaluator rows on disk, not one coordinator row in a worker: the reader who opened the evaluator's row
+  cancelled their own verdict. So `runSupervisorEvaluator` **re-resolves the entry by session id** at the
+  verdict (a reopened conversation is answered by the host that lives now, a closed one by
+  `appendSupervisorNoticeToFile`, which appends the same `custom_message` to the session file and drops the
+  caches that name it), and `releaseSupervisedSession` keeps the entry, marked `closing`, for exactly the
+  length of the evaluation, releasing it in the verdict's `finally`. Never delete a supervision entry while
+  its evaluator is in flight, and never read a released wrapper as a closed conversation. Pinned by the notice
+  cases in `lib/agent-supervisor.test.mjs`. ([fork-ui](docs/agents/fork-ui.md))
 - **An evaluator's run is never closed with its worker.** A wrapper's `shutdown()` ends in the SDK's
   `dispose()` → `agent.abort()`, so closing a **running** evaluator is an abort, not a hand-over: every
   evaluator row ended "interrupted" at its last tool result with no verdict, and the gesture that ended it

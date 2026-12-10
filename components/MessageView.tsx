@@ -2608,11 +2608,12 @@ function CompactionFileList({ title, files }: { title: string; files: string[] }
  * coordinator says so here in the reader's words.
  *
  * It renders only what the coordinator recorded (`details`), never a paraphrase, and it always carries the
- * sentence about what the coordinator **did** — the worker was sent nothing. That sentence is the point of
- * the card: a blocked verdict that lives only in a log line and in the evaluator's session reads as a
- * supervision that never ran, which is the report "the evaluator's decision is `blocked`, but the
- * coordinator didn't come out in the worker session". A row with unrecognised `details` (a foreign writer,
- * an older shape) falls back to the entry's own text, which says the same facts.
+ * sentence about what the coordinator **did** — the evaluator's instruction went to the worker, or the
+ * evaluator wrote none. That sentence is the point of the card: a blocked verdict that lives only in a log
+ * line and in the evaluator's session reads as a supervision that never ran, which is the report "the
+ * evaluator's decision is `blocked`, but the coordinator didn't come out in the worker session". A row with
+ * unrecognised `details` (a foreign writer, an older shape) falls back to the entry's own text, which says
+ * the same facts.
  */
 function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessage; onOpenSession?: (sessionId: string) => void }) {
   const { t, locale } = useI18n();
@@ -2622,7 +2623,15 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
   const evaluatorId = notice?.evaluatorSessionId ?? null;
   const outcomeKey = notice?.trigger === "stalled"
     ? (notice.refusedStop ? "chat.supervisorNoticeKeptRunRefused" : "chat.supervisorNoticeKeptRun")
-    : "chat.supervisorNoticeWaiting";
+    // A blocked verdict's last sentence is what the coordinator **did** with the evaluator's instruction:
+    // sent it, armed it because the worker was inside a run, or sent nothing because the evaluator wrote
+    // none. The reader's question is "did anything happen?", and the three states look the same from the
+    // verdict alone.
+    : (notice?.delivery === "queued"
+      ? "chat.supervisorNoticeQueuedPrompt"
+      : (notice?.delivery === "sent" || Boolean(notice?.instruction))
+        ? "chat.supervisorNoticeSentPrompt"
+        : "chat.supervisorNoticeWaiting");
   return (
     <div className="supervisor-notice-card">
       <div className="supervisor-notice-head">

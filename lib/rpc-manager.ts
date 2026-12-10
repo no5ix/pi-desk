@@ -5445,6 +5445,36 @@ function openParentModelRuntime(entries: readonly SessionEntry[]): ModelRuntime 
   return parent?.isAlive() ? parent.inner.modelRuntime as ModelRuntime : undefined;
 }
 
+/**
+ * Write the coordinator's row into a conversation this process no longer holds.
+ *
+ * A released wrapper is not a closed conversation: the file stays, the sidebar row stays, and the reader
+ * comes back to it. The entry appended here is the same `custom_message` pi's `sendCustomMessage` appends on
+ * a live session (`appendCustomMessageEntry` is the same call), so the card renders identically; what a
+ * closed conversation has no way to do is emit the message events, so the row arrives on the reader's next
+ * read of the conversation rather than in a page that is not showing it.
+ *
+ * The file is re-opened fresh rather than the disposed wrapper's `SessionManager`: a disposed session answers
+ * nothing dependable, and the file is the authority for a conversation nobody has open.
+ */
+async function appendSupervisorNoticeToFile(
+  sessionId: string,
+  wrapperSessionFile: string | null,
+  notice: ReturnType<typeof supervisorNoticeMessage>,
+): Promise<void> {
+  const file = (wrapperSessionFile && existsSync(wrapperSessionFile) ? wrapperSessionFile : null)
+    ?? await resolveSessionPath(sessionId)
+    ?? null;
+  if (!file || !existsSync(file)) {
+    throw new Error("the conversation's session file could not be found");
+  }
+  const manager = SessionManager.open(file, undefined);
+  manager.appendCustomMessageEntry(notice.customType, notice.content, notice.display, notice.details);
+  invalidateSessionPathCache(sessionId);
+  invalidateSessionManagerCache(file);
+  invalidateSessionListCache();
+}
+
 const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
 /**
  * How long one phase of an evaluation may take: an inspection already in flight, the admission of the
@@ -5652,7 +5682,7 @@ async function runSupervisorEvaluator(
       '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"What you advise next: what the worker could do without the missing input, and the one short question to put to the user."}',
       'Write "reason" in two sentences and under 1,200 characters: it is the runtime\'s log line and one sentence in the worker\'s prompt, and past the coordinator\'s bound it is cut with a […] marker, so the sentences you keep are the ones the worker reads. Write "prompt" as one complete paragraph: it is the payload, and the worker obeys exactly the words that arrive.',
       'On a stalled, locked run (trigger.unboundedCommand is true) that BLOCKED answer is what releases the worker: the coordinator ends the command and sends the worker your "prompt" with the call it ended named. Write "prompt" as the instruction a worker needs the moment its command is gone — above all, do not re-issue that command in the foreground. Add "intervention":"stop_run" to say so explicitly; leaving the field out changes nothing on a locked run, and "intervention":"none" is for a blocker on a run that is not locked.',
-      "Your decision is recorded in the runtime's log and read from your own session. The coordinator reads your answer only once your run has ended, and it sends the worker only what you wrote: on a blocked marker nothing goes to the worker (its own last reply already asked the user for what it needs, so write the reason and the advice for the reader), and on a stalled run that ends in a coordinator stop your \"prompt\" is sent to the worker verbatim, so write it as an instruction it can act on. Name no prompt and the worker is sent no advice.",
+      "Your decision is recorded in the runtime's log and read from your own session. The coordinator reads your answer only once your run has ended, and it sends the worker only what you wrote: on a confirmed blocker the coordinator writes its own row in the worker's conversation **and** gives the worker your \"prompt\" verbatim as its next instruction, so write \"prompt\" as the step the worker can take now plus the one short question to put to the user. Write no \"prompt\" and the worker is sent nothing at all — the coordinator's row reports your verdict to the reader and the worker keeps waiting, so a BLOCKED verdict you intend to leave the worker alone over must name no prompt.",
       "Do not return CONTINUE to be agreeable: CONTINUE means the worker needs nothing from the supervisor. Do not return BLOCKED for an ordinary engineering choice you can make yourself.",
       'Never write that the user asked for a command to be ended. A coordinator stop is the supervisor\'s own act and the worker\'s prompt says so in its first sentence; a "prompt" that says the stop came \"as the user requested\" hands the worker two authorities and a false account of one of them, and it is sent verbatim.',
     ].join("\n");
@@ -6299,15 +6329,22 @@ export async function startRpcSession(
       // `steer`/`followUp` delivery is a message queued for the model inside a run, and this is not a
       // message for the worker — it is the coordinator reporting to the reader.
       postNotice: (notice) => {
-        if (supervisorWrapper && !supervisorWrapper.isAlive()) {
-          console.info(`[supervisor] ${supervisedSessionId.slice(0, 8)}: the conversation closed, so the coordinator's verdict was not written to it.`);
-          return;
-        }
         const evaluatorId = readSupervisorEvaluatorRecord(supervisedSessionId)?.evaluatorSessionId ?? null;
         const message = supervisorNoticeMessage({ ...notice, evaluatorSessionId: evaluatorId });
-        return Promise.resolve(inner.sendCustomMessage(message, { triggerTurn: false })).then(
-          () => console.info(`[supervisor] ${supervisedSessionId.slice(0, 8)}: the coordinator's verdict is in the conversation.`),
-          (error: unknown) => console.error(`[supervisor] ${supervisedSessionId.slice(0, 8)}: the coordinator's row did not reach the conversation:`, error instanceof Error ? error.message : String(error)),
+        const short = supervisedSessionId.slice(0, 8);
+        if (supervisorWrapper?.isAlive()) {
+          return Promise.resolve(inner.sendCustomMessage(message, { triggerTurn: false })).then(
+            () => console.info(`[supervisor] ${short}: the coordinator's verdict is in the conversation.`),
+            (error: unknown) => console.error(`[supervisor] ${short}: the coordinator's row did not reach the conversation:`, error instanceof Error ? error.message : String(error)),
+          );
+        }
+        // The wrapper is gone: the reader left the worker's page and its release grace ran out while the
+        // evaluator was still reading. The conversation is not gone — it is its file, and the reader opens
+        // that file. Writing the row there is the difference between a supervision the reader can read and
+        // a verdict dropped because they navigated away.
+        return appendSupervisorNoticeToFile(supervisedSessionId, supervisorWrapper?.sessionFile ?? null, message).then(
+          () => console.info(`[supervisor] ${short}: the conversation was closed, so the coordinator wrote its verdict into the session file.`),
+          (error: unknown) => console.error(`[supervisor] ${short}: the coordinator's row did not reach the conversation's file:`, error instanceof Error ? error.message : String(error)),
         );
       },
     };
