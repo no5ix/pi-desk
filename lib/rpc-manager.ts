@@ -32,7 +32,8 @@ import {
   type SupervisorHost,
 } from "./agent-supervisor";
 import { getSupervisorTimeoutsSync } from "./supervisor-settings";
-import { parseSupervisorEvaluation, SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION } from "./supervisor-evaluation";
+import { runSupervisorEvaluationTurn } from "./supervisor-evaluator-run.ts";
+import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount } from "./background-tasks/running-index";
@@ -1712,12 +1713,16 @@ export class AgentSessionWrapper {
     this.retrying = false;
     const finishedAt = Date.now();
     this.lastFinishedRun = { outcome: this.lastRunOutcome, finishedAt };
-    // An evaluator's settled run is the end of an inspection, and it may be the close its worker owed:
-    // the worker's wrapper closed while this evaluator was reading it, and closing this wrapper is the
-    // only way to release it without aborting the verdict it just wrote. Asked here, **before**
-    // `suppressCompletionNotifications` below, because an evaluator sets that flag and so never reaches
-    // the completion listeners (`onAgentRunComplete`) that a supervised conversation uses. A Map lookup
-    // keyed by the evaluator's own id, so for every other wrapper this answers nothing.
+    // An evaluator's settled run is the end of an inspection, and it carries both things the evaluator's
+    // lifecycle owes: the **close** its worker may have armed (the worker's wrapper closed while this
+    // evaluator was reading it, and closing this wrapper is the only way to release it without aborting the
+    // verdict it just wrote), and the **report the coordinator's evaluation protocol is armed on** — the
+    // protocol reads the answer on this event, never on `send()`, whose promise resolves at admission in the
+    // middle of the run it started. Asked here, **before** `suppressCompletionNotifications` below, because an
+    // evaluator sets that flag and so never reaches the completion listeners (`onAgentRunComplete`) that a
+    // supervised conversation uses. Both are lookups keyed by the evaluator's own id, so for every other
+    // wrapper they answer nothing.
+    noteSupervisorEvaluatorSettleArms(this.sessionId);
     noteSupervisorEvaluatorRunSettled(this.sessionId);
     try {
       this.onDirectTurnSettled?.(this.lastRunAborted);
@@ -5407,6 +5412,13 @@ function openParentModelRuntime(entries: readonly SessionEntry[]): ModelRuntime 
 }
 
 const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
+/**
+ * How long one phase of an evaluation may take: an inspection already in flight, the admission of the
+ * brief, the inspection itself. Generous because a local model took 2m32s for one real inspection, and
+ * bounded because the coordinator's answer to "the coordinator sent a prompt the evaluator never wrote"
+ * is that it waits for the run — a bound that runs out is no verdict, never a verdict of the coordinator's.
+ */
+const SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
 const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
 
 /**
@@ -5430,14 +5442,79 @@ function supervisorEvaluatorSessions(): Map<string, PersistentSupervisorEvaluato
 }
 
 /**
+ * The settle reports an evaluation protocol is waiting on, keyed by the **evaluator's** session id.
+ *
+ * This is the seam the coordinator's patience is built on. `lib/supervisor-evaluator-run.ts` arms a report
+ * before it sends the brief and reads the answer only when the arm fires, and the report is the wrapper's
+ * own `agent_settled` bookkeeping (`notifyAgentRunComplete`), the same event that releases a deferred
+ * evaluator close. So "the evaluator's run ended" is not a guess from `isRunning()`, and not the promise
+ * `send()` makes — which resolves at admission, in the middle of the run it started.
+ *
+ * A function on `globalThis`, never a module Map: hot reload must not orphan a waiting protocol, and every
+ * arm is taken back by the protocol on every exit path, so the registry cannot grow.
+ */
+const EVALUATOR_SETTLE_ARMS_KEY = "__piWebSupervisorEvaluatorSettleArms";
+/** Safety net only: one protocol per worker is the rule, and an extra arm resolves the oldest. */
+const MAX_SETTLE_ARMS_PER_EVALUATOR = 4;
+
+function evaluatorSettleArms(): Map<string, Set<() => void>> {
+  const globals = globalThis as Record<string, unknown>;
+  const existing = globals[EVALUATOR_SETTLE_ARMS_KEY];
+  if (existing instanceof Map) return existing as Map<string, Set<() => void>>;
+  const created = new Map<string, Set<() => void>>();
+  globals[EVALUATOR_SETTLE_ARMS_KEY] = created;
+  return created;
+}
+
+/** Arm the next settle report of this evaluator's run. */
+function armSupervisorEvaluatorSettle(evaluatorSessionId: string): SupervisorEvaluatorSettle {
+  const arms = evaluatorSettleArms();
+  const state: { resolve: (() => void) | undefined } = { resolve: undefined };
+  const promise = new Promise<void>((resolve) => { state.resolve = resolve; });
+  const drop = () => {
+    const set = arms.get(evaluatorSessionId);
+    if (!set) return;
+    set.delete(notify);
+    if (set.size === 0) arms.delete(evaluatorSessionId);
+  };
+  function notify(): void {
+    const resolve = state.resolve;
+    state.resolve = undefined;
+    drop();
+    resolve?.();
+  }
+  const set = arms.get(evaluatorSessionId) ?? new Set<() => void>();
+  set.add(notify);
+  arms.set(evaluatorSessionId, set);
+  while (set.size > MAX_SETTLE_ARMS_PER_EVALUATOR) {
+    // The oldest arm is a protocol that has been superseded; releasing it lets it read what the transcript
+    // already holds instead of hanging to its bound.
+    const oldest = set.values().next().value as (() => void) | undefined;
+    if (!oldest) break;
+    oldest();
+  }
+  return { promise, cancel: () => { state.resolve = undefined; drop(); } };
+}
+
+/** The evaluator's run settled: release every protocol waiting on it. */
+function noteSupervisorEvaluatorSettleArms(evaluatorSessionId: string): void {
+  const set = evaluatorSettleArms().get(evaluatorSessionId);
+  if (!set || set.size === 0) return;
+  for (const notify of [...set]) notify();
+}
+
+/**
  * The evaluator's decision contract is parsed in `lib/supervisor-evaluation.ts`: the rules are the whole
  * interface between a read-only judge and the coordinator, they are tested there against the shapes models
  * actually print (a fenced object, an object inside prose, no object at all), and they must not substitute
- * boilerplate for an instruction the evaluator really wrote.
+ * boilerplate for an instruction the evaluator really wrote. **When the answer may be read** is the other
+ * half of the interface, and it is `lib/supervisor-evaluator-run.ts`: an evaluator answers with a run, so
+ * the brief goes in as a prompt, the arm is created before the brief, and the transcript is read after the
+ * settle report — never after `send()`, which resolves at admission.
  */
 
 /**
- * Run an independent, disposable evaluator in the worker's project context. Omitting model and
+ * Run an independent, read-only evaluator over the worker's transcript. Omitting model and
  * thinkingLevel deliberately selects the configured defaults; the explicit read-only preset
  * matches the scheduled-task default. The worker's transcript is read from its session JSONL,
  * rather than copied into this prompt.
@@ -5448,16 +5525,12 @@ async function runSupervisorEvaluator(
 ): Promise<SupervisorEvaluationResult> {
   const worker = getLiveRpcSession(workerSessionId);
   if (!worker) {
-    return { kind: "blocked", reason: "The original worker session is no longer available.", instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION };
+    return { kind: "none", reason: "The original worker session is no longer available." };
   }
 
   const workerSessionFile = await resolveSessionPath(workerSessionId) ?? persistRpcSessionFile(workerSessionId);
   if (!workerSessionFile) {
-    return {
-      kind: "blocked",
-      reason: "The worker's session history could not be persisted for read-only inspection.",
-      instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION,
-    };
+    return { kind: "none", reason: "The worker's session history could not be persisted for read-only inspection." };
   }
 
   let evaluator: AgentSessionWrapper | undefined;
@@ -5538,15 +5611,30 @@ async function runSupervisorEvaluator(
       '{"decision":"CONTINUE"} - the worker is not blocked and can finish the original task on its own. Nothing at all is sent to it and nothing is ended, so add nothing beyond an optional one-sentence "note".',
       '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"What you advise next: what the worker could do without the missing input, and the one short question to put to the user."}',
       'On a stalled, locked run (trigger.unboundedCommand is true) that BLOCKED answer is what releases the worker: the coordinator ends the command and sends the worker your "prompt" with the call it ended named. Write "prompt" as the instruction a worker needs the moment its command is gone — above all, do not re-issue that command in the foreground. Add "intervention":"stop_run" to say so explicitly; leaving the field out changes nothing on a locked run, and "intervention":"none" is for a blocker on a run that is not locked.',
-      "Your decision is recorded in the runtime's log and read from your own session. On a blocked marker the coordinator sends the worker nothing — its own last reply already asked the user for what it needs, so write the reason and the advice for the reader. On a stalled run that ends in a coordinator stop, your \"prompt\" is sent to the worker, so write it as an instruction it can act on.",
+      "Your decision is recorded in the runtime's log and read from your own session. The coordinator reads your answer only once your run has ended, and it sends the worker only what you wrote: on a blocked marker nothing goes to the worker (its own last reply already asked the user for what it needs, so write the reason and the advice for the reader), and on a stalled run that ends in a coordinator stop your \"prompt\" is sent to the worker verbatim, so write it as an instruction it can act on. Name no prompt and the worker is sent no advice.",
       "Do not return CONTINUE to be agreeable: CONTINUE means the worker needs nothing from the supervisor. Do not return BLOCKED for an ordinary engineering choice you can make yourself.",
     ].join("\n");
 
-    await Promise.race([
-      evaluator.send({ type: evaluator.isRunning() ? "steer" : "prompt", message: prompt }),
-      timedOut,
-    ]);
-    return parseSupervisorEvaluation(lastAssistantText(evaluator.inner.sessionManager.getEntries() as unknown[]));
+    // The protocol in lib/supervisor-evaluator-run.ts owns the timing: an inspection already in flight is
+    // finished first, the brief goes in as a fresh prompt (never a steer into a running evaluation), and the
+    // answer is read from the entries this turn wrote, after that turn's settle report. `send()` resolves at
+    // admission, so reading the transcript here would read an answer that has not happened yet — which is
+    // exactly how a worker got the coordinator's boilerplate 0.1s after its evaluator session was created.
+    const judge = evaluator;
+    return await runSupervisorEvaluationTurn(
+      {
+        sessionId: judge.sessionId,
+        isRunning: () => judge.isRunning(),
+        entries: () => judge.inner.sessionManager.getEntries() as unknown[],
+        sendPrompt: (message) => judge.send({ type: "prompt", message }),
+      },
+      prompt,
+      {
+        timeoutMs: SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS,
+        runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
+        log: (line) => console.info(line),
+      },
+    );
   } catch (error) {
     // Reap a timed-out startup that resolves later, or a session that never became ready. Its
     // transcript stays on disk: a failed evaluation is evidence the reader can read, and its row is
@@ -5567,10 +5655,12 @@ async function runSupervisorEvaluator(
         }
       }, () => undefined);
     }
+    // A failed evaluation is **no verdict**, not a blocker. As a `blocked` result this ended a locked run
+    // and pushed a boilerplate instruction at a worker whose evaluator had never answered: an absence of
+    // evidence cannot act. The reason goes to the log, and the evaluator's kept session is the evidence.
     return {
-      kind: "blocked",
+      kind: "none",
       reason: `The evaluator could not complete its inspection: ${error instanceof Error ? error.message : String(error)}`,
-      instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION,
     };
   } finally {
     if (timeout) clearTimeout(timeout);
@@ -5673,6 +5763,9 @@ export function noteSupervisorEvaluatorRunSettled(evaluatorSessionId: string): v
 /** Dispose the wrapper and drop every cache that names it. The session **file** is kept on purpose. */
 function closeEvaluatorWrapper(session: AgentSessionWrapper): Promise<void> {
   return (async () => {
+    // A closed evaluator answers nothing, so no protocol may keep waiting on a settle report that can never
+    // arrive: its arm fires now, and it reads the transcript the run left behind.
+    noteSupervisorEvaluatorSettleArms(session.sessionId);
     try { if (session.isAlive()) await session.shutdown(); }
     catch (error) { console.error("[supervisor] evaluator shutdown failed:", error instanceof Error ? error.message : error); }
     finally {

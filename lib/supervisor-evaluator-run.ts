@@ -1,0 +1,163 @@
+import { lastAssistantText } from "./agent-supervisor.ts";
+import { parseSupervisorEvaluation } from "./supervisor-evaluation.ts";
+import type { SupervisorEvaluationResult } from "./agent-supervisor.ts";
+
+/**
+ * The protocol between the coordinator and one evaluator turn.
+ *
+ * It owns exactly one thing, and that thing was the whole bug: **when the coordinator is allowed to read
+ * the evaluator's answer.** The evaluator is a session like any other, so its answer is written by a run.
+ * `send()` resolves when a prompt is *admitted*, not when the run that answers it is over (the wrapper's
+ * own words: "a prompt admitted as a steer settles its promise in the middle of the run that is
+ * streaming"), so a coordinator that reads the transcript after `await send(...)` reads a transcript whose
+ * answer has not happened yet. Measured on a real escalation: the coordinator prompt reached the worker
+ * 0.107 s after the evaluator's session was created, carrying `The evaluator printed no answer.` as its
+ * account of the verdict, and the evaluator's real BLOCKED verdict — with its own prompt — was written two
+ * minutes thirty-two seconds later, never read.
+ *
+ * The rule, in the order the code enforces it:
+ *
+ *  1. **An inspection already in flight is finished first.** The evaluator session is the worker's one
+ *     session, reused for every escalation, and a run in flight is deliberately never aborted
+ *     (`armDeferredEvaluatorClose` in `lib/rpc-manager.ts` — closing a running evaluator aborts its
+ *     verdict). Sending the new brief into that run as a steer, and reading the last assistant message
+ *     afterwards, hands the coordinator the *previous* escalation's verdict — an instruction for a trigger
+ *     that is not the one in front of it. So the brief is a **prompt**, and only a prompt, and only once
+ *     the previous run has settled.
+ *  2. **The answer is read after the settle report, from the entries this turn wrote.** The boundary is the
+ *     transcript's length before the brief: an evaluator session carries its earlier inspections, and a
+ *     verdict for an old trigger is not this escalation's answer.
+ *  3. **A turn that never ends is no verdict.** The settle report is bounded; a bound that runs out is
+ *     `{ kind: "none" }` — the coordinator sends nothing and ends nothing, and says so in the log.
+ *
+ * Kept apart from `lib/rpc-manager.ts` because the whole thing is a sequence of awaits with three exits,
+ * and it is testable against a session whose run ends whenever the test says it does.
+ */
+
+/** The evaluator session, in the only terms this protocol needs. */
+export interface SupervisorEvaluatorSession {
+  readonly sessionId: string;
+  /** Whether the evaluator's own run is in flight. */
+  isRunning: () => boolean;
+  /** The evaluator's transcript, oldest first — its whole session, earlier inspections included. */
+  entries: () => unknown[];
+  /** Start this escalation's inspection as a fresh turn. A prompt, never a steer. */
+  sendPrompt: (brief: string) => void | Promise<unknown>;
+}
+
+/** The next settle report of this evaluator's run. */
+export interface SupervisorEvaluatorSettle {
+  /** Resolves at the settle report of the run the evaluator is in, or of the next one it starts. */
+  promise: Promise<void>;
+  /** Take the arm back. Every exit of the protocol releases it, so the registry never grows. */
+  cancel: () => void;
+}
+
+export interface SupervisorEvaluatorRunDeps {
+  /** Arm the settle report of this evaluator's run. Armed **before** the brief is sent, so a run that ends
+   *  while the prompt is being admitted is not missed. */
+  runSettles: (session: SupervisorEvaluatorSession) => SupervisorEvaluatorSettle;
+  /** How long one phase (a run already in flight, the admission, the inspection) may take. */
+  timeoutMs?: number;
+  log?: (line: string) => void;
+}
+
+/** A local model took 2m32s for one inspection; the bound is generous, and it is a bound. */
+export const DEFAULT_SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
+
+function reason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** A bound a reader will read: seconds above a second, milliseconds below one — never `0s`. */
+function formatBound(timeoutMs: number): string {
+  return timeoutMs < 1_000 ? `${String(timeoutMs)}ms` : `${String(Math.round(timeoutMs / 1_000))}s`;
+}
+
+function withDeadline<T>(work: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${formatBound(timeoutMs)} waiting for ${label}`)), timeoutMs);
+    timer.unref?.();
+  });
+  return Promise.race([work, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/**
+ * Wait for an armed settle report, bounded.
+ *
+ * Returns whether the report arrived. `false` is never a verdict: it is the absence of one, and the caller
+ * turns it into `{ kind: "none" }`.
+ */
+async function awaitSettleReport(
+  arm: SupervisorEvaluatorSettle,
+  timeoutMs: number,
+  label: string,
+  log: (line: string) => void,
+): Promise<boolean> {
+  try {
+    await withDeadline(arm.promise, timeoutMs, label);
+    return true;
+  } catch (error) {
+    log(`[supervisor] the evaluator's run did not settle: ${reason(error)}`);
+    return false;
+  } finally {
+    arm.cancel();
+  }
+}
+
+/**
+ * Run one evaluation and answer with the verdict the evaluator wrote.
+ *
+ * `brief` is the inspection request; the result is what the evaluator's settled run printed, parsed by
+ * `lib/supervisor-evaluation.ts`. Every exit is a verdict the evaluator produced, or `{ kind: "none" }` —
+ * the coordinator is never handed a sentence of the protocol's own invention.
+ */
+export async function runSupervisorEvaluationTurn(
+  session: SupervisorEvaluatorSession,
+  brief: string,
+  deps: SupervisorEvaluatorRunDeps,
+): Promise<SupervisorEvaluationResult> {
+  const log = deps.log ?? (() => undefined);
+  const timeoutMs = deps.timeoutMs && deps.timeoutMs > 0
+    ? deps.timeoutMs
+    : DEFAULT_SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS;
+
+  // 1. A run in flight belongs to an earlier escalation, and its answer is not this one's.
+  if (session.isRunning()) {
+    const arm = deps.runSettles(session);
+    if (!await awaitSettleReport(arm, timeoutMs, "the inspection already in flight", log)) {
+      return { kind: "none", reason: "The evaluator's inspection that was already running never settled, so this escalation got no verdict." };
+    }
+    if (session.isRunning()) {
+      // A run that starts inside its own settle report is a retry of that inspection. It answers the same
+      // worker; this escalation is served by it, and a second brief steered into it is a verdict crossed.
+      return { kind: "none", reason: "The evaluator started an inspection of its own; this escalation is left to that run." };
+    }
+  }
+
+  // 2. The boundary: only text written from here on is this escalation's answer.
+  const boundary = Math.max(0, session.entries().length);
+
+  // 3. The brief as a fresh turn, armed for its settle report first.
+  const arm = deps.runSettles(session);
+  try {
+    await withDeadline(Promise.resolve(session.sendPrompt(brief)), timeoutMs, "the evaluator's inspection to start");
+  } catch (error) {
+    arm.cancel();
+    return { kind: "none", reason: `The evaluator's inspection could not be started: ${reason(error)}` };
+  }
+
+  if (!await awaitSettleReport(arm, timeoutMs, "the inspection to end", log)) {
+    return {
+      kind: "none",
+      reason: `The evaluator's inspection never ended within ${formatBound(timeoutMs)}, so its answer was not read.`,
+    };
+  }
+
+  const all = session.entries();
+  const answer = lastAssistantText(all.slice(Math.min(boundary, all.length)));
+  return parseSupervisorEvaluation(answer);
+}

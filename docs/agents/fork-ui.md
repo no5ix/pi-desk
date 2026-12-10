@@ -1457,15 +1457,52 @@ The decision contract is one JSON object. `{"decision":"CONTINUE"}` (with an opt
 steered, because a supervisor that talks over a healthy conversation is the bug this pins — the
 evaluator's note goes to the runtime's log, and the attempt count stays standing so a worker that keeps
 landing on the blocked marker cannot re-open the evaluator forever. `{"decision":"BLOCKED","reason":…,
-"prompt":…}` is the coordinator's information and **reaches the worker neither**: the confirmed reason and
-the evaluator's advice are written to the runtime's log and read from the evaluator's own kept session, and
-no prompt is built, steered or sent. The injected "you are blocked: do the rest and ask me one question"
-prompt was the report "this coordinator prompt is unnecessary, remove it, don't send it" — the worker's
-blocked reply had already asked the user for exactly that input, so the coordinator read a generic second
-copy of it back at the worker and pushed a conversation whose honest state is *waiting on the user* back
-into work. `parseSupervisorEvaluation` fills a default instruction when the evaluator names none, and
-malformed output stays a blocker in the app's own words — unvalidated text is never logged as the
-evaluator's account. Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs`.
+"prompt":…}` is the coordinator's information on a **blocked** trigger and **reaches the worker neither**:
+the confirmed reason and the evaluator's advice are written to the runtime's log and read from the
+evaluator's own kept session, and no prompt is built, steered or sent. The injected "you are blocked: do
+the rest and ask me one question" prompt was the report "this coordinator prompt is unnecessary, remove
+it, don't send it" — the worker's blocked reply had already asked the user for exactly that input, so the
+coordinator read a generic second copy of it back at the worker and pushed a conversation whose honest
+state is *waiting on the user* back into work.
+
+`parseSupervisorEvaluation` keeps what the evaluator wrote and invents nothing. `prompt` (or
+`instruction` / `advice`, the words a model reaches for when it forgets the brief) is the instruction;
+a BLOCKED verdict that named none carries `instruction: null`; prose with no JSON object at all is kept
+whole as its instruction; and an answer that is not there is `{ kind: "none" }` — **no verdict**, not a
+blocker. There is no default instruction in the contract any more: as a `blocked` result it ended locked
+runs and pushed boilerplate at workers whose evaluator had never answered. Pinned by
+`lib/supervisor-evaluation.test.mjs` and the evaluator cases in `lib/agent-supervisor.test.mjs`.
+
+**The answer belongs to the evaluator's run, so the coordinator reads it at that run's end.** The report
+this pins: "the prompt provided by evaluator is different from the prompt sent by coordinator, and even
+if the evaluator session hasn't ended, the coordinator had sent a prompt". Measured on the pair the reader
+named: the worker received its coordinator prompt at `19:21:54.988Z`, **0.107 s** after the evaluator's
+session was created, and its text ended "The evaluator's read of why the run needed ending: The evaluator
+printed no answer."; the evaluator's real `BLOCKED` verdict, with its own `prompt`, was written at
+`19:24:26.971Z` — two minutes thirty-two seconds later, and never read. The cause is one await: `send()`
+resolves when a prompt is **admitted**, not when the run that answers it is over (the wrapper's own words:
+"a prompt admitted as a steer settles its promise in the middle of the run that is streaming"), and the
+evaluator's session answers with a **run**. So `lib/supervisor-evaluator-run.ts` owns the sequence, and
+three rules are it:
+
+- **An inspection already in flight is finished first.** The evaluator is the worker's one session, and a
+  run in flight is deliberately never aborted (`armDeferredEvaluatorClose` above). Sending the new brief
+  into it as a `steer` and reading the last assistant message afterwards hands the coordinator the
+  **previous** escalation's verdict — an instruction written for a trigger that is not the one in front of
+  it. The brief is a `prompt`, and only a prompt.
+- **The arm exists before the brief goes in.** The protocol arms on the wrapper's `agent_settled`
+  bookkeeping — `noteSupervisorEvaluatorSettleArms`, asked in `notifyAgentRunComplete` beside the owed
+  evaluator close, and in `closeEvaluatorWrapper` so a closed evaluator never leaves a protocol waiting.
+  A run that finishes while the prompt is being admitted is then not missed.
+- **The answer is read from the entries this turn wrote.** The boundary is the transcript's length before
+  the brief: an evaluator session carries its earlier inspections, so a verdict for an old trigger is not
+  this escalation's answer. A bound that runs out, a brief the session refused, a run that ends with no
+  text: all of them are `{ kind: "none" }` — the coordinator sends the worker nothing, ends nothing, and
+  prints the absence in the log.
+
+Pinned by `lib/supervisor-evaluator-run.test.mjs`, whose fake session ends its run only when the test says
+so, and by the source markers at the end of `lib/agent-supervisor.test.mjs` (`sendPrompt: (message) =>
+judge.send({ type: "prompt", message })`, the arm, and no `steer` in the evaluator's path).
 
 **A run held by a command with no bound is ended by the coordinator, and the instruction follows the
 run.** A stalled trigger has a third outcome: a confirmed `BLOCKED` for a run the liveness layer reports as
@@ -1524,24 +1561,36 @@ back, named in the log. Without that split every supervisor kill read as "the ru
 supervision, and left the worker holding the same task with no word about why its command disappeared.
 
 The kill is the half that frees the run; **the prompt is the half that stops the loop**, because a worker
-whose command was ended from under it re-issues the same command — the task has not changed. So
-`buildStallStopContinuation` names the tool, the command text and the newest `toolCallId`, says the stop
-was the supervisor's and not the user's, forbids the foreground re-issue, and names the bounded ways
-(`bg_run`, an explicit `timeout`). That is why the liveness report now carries `command` (truncated to
+whose command was ended from under it re-issues the same command — the task has not changed. **The
+instruction is the evaluator's own text, verbatim, and the coordinator adds no advice of its own.** It used
+to be the other way round: a long fixed template with the evaluator's advice as its tail, so the worker read
+boilerplate first and only boilerplate when the advice was lost. What the coordinator contributes is the
+fact the evaluator cannot see — the tool, the command text and the newest `toolCallId` of the call it ended
+— plus the bounded-re-issue rule **only** where the evaluator's own instruction did not already state it,
+because repeating a rule the worker was just given reads as two authorities. A verdict that named no
+instruction stops the locked run (the lock is the coordinator's own liveness fact) and says so plainly
+("It wrote no instruction of its own, so follow the coordinator's …"); it never puts a sentence of the
+coordinator's in the evaluator's mouth. That is why the liveness report now carries `command` (truncated to
 `MAX_LIVENESS_COMMAND_CHARS`) and `toolCallIds`: "the `bash` call was ended" is not a fact a worker with
 four bash calls can act on. Delivery is at a checkpoint the coordinator already has — the killed run's own
 end report, `noteConversationQuiet`, the extension's frames — with the switch re-read live, and a reader
 who switches the conversation off takes the armed instruction back. Pinned by the stop cases in
 `lib/agent-supervisor.test.mjs`, including "a bounded command is never ended", "the budget refuses the
-second", "a stop the wrapper refuses takes the armed instruction back" and the source markers that keep
-the narrow abort from growing back into the Stop path.
+second", "a stop the wrapper refuses takes the armed instruction back", "an evaluation that produced no
+verdict ends nothing, sends nothing", "the worker is sent the evaluator's words, verbatim" and the source
+markers that keep the narrow abort from growing back into the Stop path.
 
 The evaluator's answer is parsed in `lib/supervisor-evaluation.ts`, out of `lib/rpc-manager.ts`, because it
 is the whole interface between a read-only judge and a coordinator that ends runs, and because a model's
 output is not a format. The rules: take the JSON when it is there (a string-aware brace scan that accepts
 the first object carrying a `decision`, with `instruction` / `advice` accepted as aliases of `prompt`), and
-**take the prose when it is not** - a paragraph is a readable verdict, so it becomes the instruction, and
-only an empty answer falls back to `SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION`. Both halves are measured
+**take the prose when it is not** - a paragraph is a readable verdict, so it becomes the instruction. A
+BLOCKED verdict that named no next step carries `instruction: null`, and an answer that is not there is
+`{ kind: "none" }` - **no verdict**, so nothing is sent and nothing is ended. The contract ships no default
+instruction: coordinator-written advice handed to a worker as the evaluator's is the report "the prompt
+provided by evaluator is different from the prompt sent by coordinator", and the empty answer that used to
+produce it was an evaluator that had not been allowed to finish
+(`lib/supervisor-evaluator-run.ts`, the timing half of the same interface). Both halves are measured
 failures. `indexOf("{")` to `lastIndexOf("}")` died on an evaluator that quotes `{ "timeout": null }` in its
 prose, fences its object, or closes with a sentence, and the worker's prompt then read *"The evaluator's
 read of why this needed intervention: The evaluator returned no valid JSON decision."* while a precise
@@ -1550,8 +1599,9 @@ from that: `buildStallStopContinuation` puts **the evaluator's instruction as th
 coordinator's own words to the fact the evaluator cannot see - which call it ended, named by tool, command
 text and `toolCallId` - adding the bounded-re-issue rule only when the evaluator's instruction did not
 already state it, so the worker is never handed the same rule twice from two authorities. Pinned by
-`lib/supervisor-evaluation.test.mjs` (fenced, quoted-braces, prose-only, empty, unknown decision word) and
-the payload cases in `lib/agent-supervisor.test.mjs`.
+`lib/supervisor-evaluation.test.mjs` (fenced, quoted-braces, prose-only, empty, unknown decision word),
+`lib/supervisor-evaluator-run.test.mjs` (who may read the answer, and when) and the payload cases in
+`lib/agent-supervisor.test.mjs`.
 
 **A check that is owed needs a checkpoint that can reach it, and the SDK's `agent_settled` is not one.**
 The coordinator never re-asks on a timer of its own — that is the point of the owed check — so the

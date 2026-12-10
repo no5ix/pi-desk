@@ -19,9 +19,21 @@ import type { SupervisorEvaluationResult } from "./agent-supervisor.ts";
  * coordinator can act on is never replaced by a generic sentence when the evaluator wrote something.
  */
 
-/** What the coordinator sends when the evaluator named no next step at all. */
-export const SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION =
-  "Do the work that does not depend on the blocker, then ask the user one short question naming exactly what you need from them.";
+/**
+ * The rule that shapes this file, and the reason there is no default instruction in it any more:
+ * **the instruction the worker is sent is the evaluator's own words, and the coordinator invents none.**
+ * A generic paragraph handed to the worker in the evaluator's place is the report "the prompt provided by
+ * the evaluator is different from the prompt sent by the coordinator": the worker obeys text nobody
+ * inspected its transcript for, and the evaluator's real paragraph stays in its own session unread.
+ *
+ * So a verdict is what the evaluator wrote, and **an answer that is not there is not a verdict**: it is
+ * `kind: "none"`, which sends the worker nothing and ends nothing. Measured on a real run: the
+ * coordinator read the evaluator's transcript 0.1s after opening the session, found no answer, reported
+ * `The evaluator printed no answer.` as a *blocker*, ended the worker's command and sent the default
+ * instruction — while the evaluator's real BLOCKED verdict with its own prompt landed two and a half
+ * minutes later, unread. Reading the answer at all is the evaluator's run's job (`lib/supervisor-evaluator-run.ts`);
+ * this file only says what an answer means.
+ */
 
 /** The evaluator's reason is a log line and a sentence in a prompt: a paragraph is long enough, a transcript is not. */
 const MAX_REASON_CHARS = 600;
@@ -107,7 +119,12 @@ function proseAsksToStop(text: string): boolean {
  * the brief asks for) or `instruction` / `advice` (the words a model reaches for when it forgets the
  * brief). Anything else the evaluator wrote is **its prose, kept as its instruction** — an answer in
  * paragraphs is a readable verdict, and the coordinator has no business inventing a generic one over it.
- * Only an empty answer falls back to the default instruction.
+ *
+ * `instruction` is `null` when the evaluator confirmed a blocker and named no next step. That is a verdict
+ * about the run, not an instruction, so the coordinator acts on the verdict (a locked run is still a
+ * locked run) and says in the worker's prompt that the evaluator wrote no advice — it never writes advice
+ * and attributes it to the evaluator. An empty answer is `{ kind: "none" }`: no verdict, nothing sent,
+ * nothing ended.
  *
  * `intervention` is the evaluator's request about the run; the coordinator's own gates decide whether a
  * run is ended, so a prose verdict that plainly describes a locked run asks for the stop in words the
@@ -127,9 +144,15 @@ export function parseSupervisorEvaluation(text: string): SupervisorEvaluationRes
     if (decision === "BLOCKED") {
       const reason = readText(value.reason, MAX_REASON_CHARS)
         || "The evaluator confirmed the worker is blocked, without naming the input it needs.";
-      const instruction = readText(value.prompt ?? value.instruction ?? value.advice, MAX_INSTRUCTION_CHARS)
-        || SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION;
-      return { kind: "blocked", reason, instruction, intervention: readSupervisorIntervention(value.intervention) };
+      // `null`, never a sentence of the coordinator's: an instruction the evaluator did not write is not
+      // sent, and the prompt the coordinator builds says so in its own words.
+      const instruction = readText(value.prompt ?? value.instruction ?? value.advice, MAX_INSTRUCTION_CHARS);
+      return {
+        kind: "blocked",
+        reason,
+        instruction: instruction || null,
+        intervention: readSupervisorIntervention(value.intervention),
+      };
     }
     // A decision word the contract does not know is not a verdict. It used to be reported as a blocker
     // with the default instruction, which is the same loss: the evaluator's own paragraph, discarded.
@@ -142,10 +165,8 @@ export function parseSupervisorEvaluation(text: string): SupervisorEvaluationRes
       intervention: proseAsksToStop(trimmed) ? "stop_run" : "none",
     };
   }
-  return {
-    kind: "blocked",
-    reason: "The evaluator printed no answer.",
-    instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION,
-    intervention: "none",
-  };
+  // No answer is not a blocker. As a `blocked` verdict this ended a locked run and pushed boilerplate at a
+  // worker whose evaluator had written nothing yet — a missing answer is an absence of evidence, so the
+  // coordinator acts on none of it.
+  return { kind: "none", reason: "The evaluator printed no answer." };
 }
