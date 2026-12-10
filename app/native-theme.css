@@ -1943,24 +1943,42 @@
     0 12px 32px rgba(0, 0, 0, 0.08);
   --shadow-popover: 0 16px 44px rgba(0, 0, 0, 0.14),
     0 2px 8px rgba(0, 0, 0, 0.06);
+  /* The rim a floating plate's top edge wears — one `inset` layer listed at the tail of a
+     shadow, never written into a component. On a near-black page a black drop shadow
+     alone leaves a dark plate edge-less: the plate's tone is the page's tone, so nothing
+     says where its top edge is. 7% white at the top is what reads the edge, and it
+     follows the plate's own radius, so it dies out at the corners.
+
+     It is a **layer**, not a colour, and it is declared in every theme: the light value
+     is a transparent inset (a white rim on a light plate is invisible noise), because a
+     `var()` that resolves to nothing makes the whole `box-shadow` declaration invalid at
+     computed-value time — a shadow token that ended in a dark-only `var(--plate-rim)`
+     would drop the banner's elevation in the light theme, not just its rim. A plate asks
+     for the rim by ending its shadow with `var(--plate-rim)`. */
+  --plate-rim: inset 0 1px 0 rgba(255, 255, 255, 0);
   /* One shadow for every notification banner: the app's notice shelf, the chat's own
      shelf (docked and floating) and the update reminder. A banner is a plate that
      floats over the menus and panels it reports on, so it is one layer under
      `--shadow-dialog` and above `--shadow-popover`, and it is three layers of its own —
      the contact edge, the mid lift, the wide ambient falloff — because the light plate
      (`--notice-bg` = `--surface-elevated` + 6% black) is the page's own tone, so a
-     notice separates from the page by its shadow alone. The dark plate carries a 1px
-     inset top highlight: on a #19191a page a black shadow alone leaves a dark plate
-     edge-less, and the rim is what reads its top edge. Never hand-write a shadow on a
-     notice, and never set one inline — the pair used to be `--shadow-composer` for a
-     docked chat toast, a light-only `rgba(15,23,42,…)` for a floating one, and
-     `--shadow-dialog` for the update reminder, so four banners wore four elevations and
-     the floating one painted a blue-slate shadow on a dark page. */
+     notice separates from the page by its shadow alone. The fourth layer is the rim. Never
+     hand-write a shadow on a notice, and never set one inline — the pair used to be
+     `--shadow-composer` for a docked chat toast, a light-only `rgba(15,23,42,…)` for a
+     floating one, and `--shadow-dialog` for the update reminder, so four banners wore four
+     elevations and the floating one painted a blue-slate shadow on a dark page. */
   --shadow-notice: 0 1px 2px rgba(12, 14, 18, 0.10),
     0 8px 18px rgba(12, 14, 18, 0.12),
-    0 28px 62px rgba(12, 14, 18, 0.18);
+    0 28px 62px rgba(12, 14, 18, 0.18),
+    var(--plate-rim);
+  /* Every dialog's elevation, one step over a banner's. It carries the same rim: the
+     settings panel is a plate the page's own colour with `border: 0` (upstream's hairline
+     is gone by request), and the shortcuts, scheduler, project-picker and directory-picker
+     dialogs are the same family of window — a top edge that reads, everywhere, in the dark
+     theme, and nothing in the light one. */
   --shadow-dialog: 0 28px 80px rgba(0, 0, 0, 0.22),
-    0 4px 16px rgba(0, 0, 0, 0.08);
+    0 4px 16px rgba(0, 0, 0, 0.08),
+    var(--plate-rim);
   --ease-native: cubic-bezier(0.2, 0.75, 0.25, 1);
   --ease-sheet: cubic-bezier(0.22, 1, 0.36, 1);
   /* The right panel's header rows all take one height: the file header's. The file
@@ -2280,12 +2298,16 @@ html.dark {
     0 14px 36px rgba(0, 0, 0, 0.3);
   --shadow-popover: 0 18px 48px rgba(0, 0, 0, 0.42),
     0 2px 8px rgba(0, 0, 0, 0.28);
+  /* The rim, where the page's near-black makes it the only thing that reads a plate's
+     top edge. Both the banner and the dialog ask for it. */
+  --plate-rim: inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --shadow-notice: 0 1px 2px rgba(0, 0, 0, 0.55),
     0 8px 18px rgba(0, 0, 0, 0.50),
     0 28px 62px rgba(0, 0, 0, 0.62),
-    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    var(--plate-rim);
   --shadow-dialog: 0 30px 90px rgba(0, 0, 0, 0.58),
-    0 4px 18px rgba(0, 0, 0, 0.36);
+    0 4px 18px rgba(0, 0, 0, 0.36),
+    var(--plate-rim);
 }
 
 /* Selection and focus use the same blue in every platform/theme.

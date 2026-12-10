@@ -933,9 +933,20 @@ shared radius, spacing and semantic colors in both themes. **Every notification 
 wears the one shadow `--shadow-notice`** — the app shelf's `.notice-shelf-item`, the
 chat shelf's docked and floating toasts, `.native-update-reminder` and the offline
 `.app-connection-banner`. The token is declared per theme (`:root` and `html.dark`) as
-three layers — contact, mid lift, wide ambient falloff — and the dark value adds a 1px
-`inset` top highlight, because a black shadow alone leaves a dark plate edge-less on a
-`#19191a` page. Never set `boxShadow` inline on a banner and never hand-write its numbers:
+three layers — contact, mid lift, wide ambient falloff — plus a 1px `inset` top highlight,
+because a black shadow alone leaves a dark plate edge-less on a `#19191a` page.
+
+**The rim is its own token, `--plate-rim`, and `--shadow-dialog` ends with it too** (2026-12,
+by request: the effect existed on the banners and the settings panel had none). The settings
+plate is the largest dark plate in the app and the only dialog with `border: 0`, so the rim
+is what reads its top edge; the shortcuts, scheduler, project- and directory-picker dialogs
+are the same family of window and take it with the token. A plate never writes the rim's
+numbers — it ends its own shadow with `var(--plate-rim)`. The token is declared in **both**
+themes, the light value a transparent inset layer, because a `var()` that resolves to nothing
+makes the whole `box-shadow` declaration invalid at computed-value time: a shadow token
+ending in a dark-only `var(--plate-rim)` would drop a plate's *elevation* in the light theme,
+not just its rim. Pinned by `app/native-theme-plate-rim.test.mjs`.
+Never set `boxShadow` inline on a banner and never hand-write its numbers:
 the inline pair used to pick `--shadow-composer` for a docked chat toast, a light-only
 `rgba(15,23,42,…)` for a floating one and `--shadow-dialog` for the update reminder, so
 four banners floated at four heights and the floating one painted a blue-slate shadow on
