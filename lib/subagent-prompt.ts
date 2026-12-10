@@ -18,18 +18,20 @@ export function buildSubagentPromptPlan(options: {
   inheritedParentContext?: string;
 }): SubagentPromptPlan {
   const chatOnly = options.tools.length === 0 && !options.loadSkills && !options.loadExtensions;
-  const replacePrompt = options.promptMode === "replace";
+  const exactPrompt = chatOnly || options.promptMode === "replace";
   const appendSystemPrompt = [options.profileSystemPrompt];
-  if (options.inheritedParentContext && !chatOnly) {
+  // An exact prompt sends the profile body alone and never reads `appendSystemPrompt`, so
+  // inherited context travels with the task there (#2005).
+  if (options.inheritedParentContext && !exactPrompt) {
     appendSystemPrompt.push(options.inheritedParentContext);
   }
   return {
     chatOnly,
     appendSystemPrompt,
-    delegatedTask: options.inheritedParentContext && chatOnly
+    delegatedTask: options.inheritedParentContext && exactPrompt
       ? `${options.task}\n\n${options.inheritedParentContext}`
       : options.task,
-    ...(chatOnly || replacePrompt ? { exactSystemPrompt: options.profileSystemPrompt } : {}),
+    ...(exactPrompt ? { exactSystemPrompt: options.profileSystemPrompt } : {}),
   };
 }
 
