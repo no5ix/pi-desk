@@ -290,7 +290,11 @@ earlier version of this decision kept both file-only.
 - `codemode.inlineBudget`, the estimated tokens the `codemode` description
   may spend declaring tools (pi's default 3000). One server with many tools
   fills that budget, so it is the setting that decides what an MCP server
-  costs every request.
+  costs every request. *(pi 1.9.0 moved that list out of the tool's
+  description, which is now the same in every conversation, and into the
+  system prompt's `codemode` section, and set the default to 0: a script
+  looks its tools up with `api()`. The budget is the section's, and the
+  switch's meaning is unchanged — see `docs/agents/mcp-settings.md`.)*
 - `codemode.mode`, the **Built-in tools** switch: `on` (pi's default, which
   the switch writes by removing the key) keeps the active built-in and
   extension tools declared while Code mode is on; `only` leaves their
