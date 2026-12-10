@@ -451,7 +451,18 @@ keeps its own ink (it is the same control, not a red alarm), the disc is lit the
 pointer lights it — the hover plate, nothing else — and its **background** fills with red
 and drains away on a breath, with a halo (`composer-plus-breathe`, 1.6s,
 `app/native-theme.css`). No size, transform or border moves, so the row does not twitch
-under a typing finger; reduced motion gets a steady tinted plate. The text area is stretched (`width: auto`),
+under a typing finger; reduced motion gets a steady tinted plate.
+**Inside the `+`'s menu the Compacting row's own glyph breathes hard**
+(`composer-plus-row-icon-breathe`, `data-breathing` on `.composer-plus-row-icon`,
+`iconBreathing` in `components/ComposerPlusMenu.tsx`): the menu is where the reader looks
+when the compaction is the thing they care about, and a 5px drop-shadow read as a static dot.
+The glyph scales to 1.35 on the beat and a wide red disc swells around it (a 7px spread ring,
+a 16px bloom, the ink's own glow at the peak) on the same 1.6s rhythm. The ink stays the row's
+danger red — never a filled red plate behind a red glyph, which erases it — and the breath is a
+`transform` and a `box-shadow` only, so the row's 38px height, the label's baseline and every
+neighbouring row never move, and the halo stays inside the panel's clip (7px around a 14px glyph
+inside a row with 8px padding and 12px of slack above and below). Reduced motion gets the steady
+disc. The text area is stretched (`width: auto`),
 never `width: 100%` — a full width and a horizontal margin together push the text 8px past
 the card's right edge — and stretched, its margins are the card's insets: `margin: 8px 0
 18px calc(var(--composer-send-size) / 2 - 10px)` (the 18px is the room above the control

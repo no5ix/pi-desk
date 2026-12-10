@@ -14809,24 +14809,42 @@ html.native-desktop :is(
   background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 /* The Compacting row's own glyph breathes while a compaction runs — the same 1.6s rhythm
- * as the `+` disc's `composer-plus-breathe`, drawn as a red halo on the glyph so the running
- * compaction reads the same from the disc and from inside the menu. The ink stays the row's
- * danger red; only the halo breathes. */
+ * as the `+` disc's `composer-plus-breathe`. Inside the menu this glyph is the running
+ * compaction, so the breath is LARGE: the glyph grows on the beat (a 1.35 scale) and a wide
+ * red disc swells out around it (a spread ring plus a soft bloom), with the ink's own glow
+ * at the peak. The first version was a 5px drop-shadow at 55% and it read as a static dot —
+ * the ask was a breath the eye catches at the corner of the screen while the menu is open.
+ * The ink stays the row's danger red (the glyph never sits on a filled red plate, or it
+ * disappears into it). Nothing in the row's layout moves: the scale is a transform and the
+ * disc is a box-shadow, so the label's baseline, the row's 38px height and every other row
+ * stay exactly where they are while the glyph breathes, and the halo (7px around a 14px
+ * glyph inside a row with 8px of padding and 12px of slack above and below) stays inside
+ * the panel's clip. */
 .composer-plus-row-icon[data-breathing="true"] {
+  border-radius: 999px;
   animation: composer-plus-row-icon-breathe 1.6s var(--ease-native) infinite;
 }
 @keyframes composer-plus-row-icon-breathe {
   0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 22%, transparent);
     filter: drop-shadow(0 0 0 color-mix(in srgb, var(--danger) 0%, transparent));
   }
   50% {
-    filter: drop-shadow(0 0 5px color-mix(in srgb, var(--danger) 55%, transparent));
+    transform: scale(1.35);
+    box-shadow:
+      0 0 0 7px color-mix(in srgb, var(--danger) 24%, transparent),
+      0 0 16px 3px color-mix(in srgb, var(--danger) 45%, transparent);
+    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--danger) 85%, transparent));
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-plus-row-icon[data-breathing="true"] {
     animation: none;
-    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--danger) 40%, transparent));
+    box-shadow:
+      0 0 0 5px color-mix(in srgb, var(--danger) 18%, transparent),
+      0 0 12px 2px color-mix(in srgb, var(--danger) 30%, transparent);
+    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--danger) 55%, transparent));
   }
 }
 .composer-plus-row:disabled {
