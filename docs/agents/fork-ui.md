@@ -712,22 +712,29 @@ dot stand for?". Two rules, in `lib/task-tracker/plan.ts`:
   `in_progress`, failing that the row after the last completed one. Nothing moves it on the host's
   clock, and no positional field rides the plan at all — `focus` is gone from the model, the wire, and
   the card, and the card's dot is one solid breathing disc on exactly one row.
-- **A plan the run left behind is stated in words.** From `PLAN_STALE_TURNS` turns without a plan
-  call the extension republishes the plan to the widget with a display-only `stale: { turns, asks }`
-  (`TaskPlanStaleness`), and the card paints `.task-progress-stale`: "The plan has not moved for 45
-  turns — the run has been asked 3 times to move it. The checks and the count are the run's own…".
-  The strip borrows the stall's plate in the **info** ink, never its danger stripe: late bookkeeping
-  is not a broken run. `stale` is never appended as a session entry (the durable log is what the agent
-  stated — that session carried 16 plan entries for two plan calls), `createTaskPlan` drops it under
-  the threshold and on junk input, it marks no task and touches the header's fraction nowhere, it
-  counts up beat by beat, and it leaves the moment the run moves its plan.
+- **A plan the run left behind is the current step's two numbers.** From `PLAN_STALE_TURNS` turns
+  without a plan call the extension republishes the plan to the widget with a display-only
+  `stale: { turns, asks }` (`TaskPlanStaleness`), and the active row paints `.task-progress-item-stale`
+  at the end of its own words: `39` on a disc that breathes on the card's 1.6s running beat, then
+  `🗣️ 3` — the times the run was told to move it. The sentence the card used to paint above the rows
+  ("The plan has not moved for 45 turns — the run has been asked 3 times to move it. The checks and
+  the count are the run's own…") is **not painted**: it is the badge's `title` and accessible name,
+  one hover away. The reader's report was that the strip's thirty words hid the two numbers inside
+  them, and a paragraph above the rows described a step it was not attached to. The badge is the
+  card's neutral ink (never the stall's danger stripe — late bookkeeping is not a broken run), the
+  disc grows into a pill for a three-digit count, and only the row the dot marks carries it: a count
+  pinned to a step the run is not on is the positional guess the dot's rule buried. `stale` is never
+  appended as a session entry (the durable log is what the agent stated — that session carried 16
+  plan entries for two plan calls), `createTaskPlan` drops it under the threshold and on junk input,
+  it marks no task and touches the header's fraction nowhere, it counts up beat by beat, and it
+  leaves the moment the run moves its plan.
 - `taskPlanNudgeText` asks the run to move its own plan on a **widening ladder** (`planNudgeDue`:
   turns 6, 18, 36, 60, 90 — `PLAN_NUDGE_TURNS * n(n+1)/2`), at most `PLAN_NUDGE_BUDGET` times a run.
   The old beat (every 6th turn, three asks) spent the whole budget inside the first 18 turns of that
   225-turn run, so nothing asked about the panel for the remaining hour. It is a `context` transform,
   never a transcript write: a run that answers with `advance_task` never sees it again, and a
   reader's transcript
-  gains no note about the card. The nudge is the truth; the strip is what the reader sees while the
+  gains no note about the card. The nudge is the truth; the badge is what the reader sees while the
   run ignores it.
 - The card shows the fresher of the live widget and the persisted tool result by `updatedAt`
   (`freshestTaskPlan`). Presence is not freshness: the widget published at `before_agent_start` is

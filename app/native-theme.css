@@ -17146,9 +17146,9 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
 }
 /* The dot the host moves no longer exists: the card's dot is the row the agent marked, and a plan
-   the run left behind is said in words (`.task-progress-stale`). This card once hollowed the
-   inferred row's dot out — the upcoming rows' `○` in blue — and a reader met nine hollow rings, a
-   hollow breathing dot, and asked "what does a blue hollow dot stand for?". */
+   the run left behind is the current step's two numbers (`.task-progress-item-stale`, below). This
+   card once hollowed the inferred row's dot out — the upcoming rows' `○` in blue — and a reader met
+   nine hollow rings, a hollow breathing dot, and asked "what does a blue hollow dot stand for?". */
 .task-progress-item--completed .task-progress-mark { color: var(--text-success, #299764); }
 .task-progress-item--in_progress .task-progress-mark { color: var(--text-info, #3986bd); }
 .task-progress-item--blocked .task-progress-mark { color: var(--text-danger, #c55); }
@@ -17173,6 +17173,56 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    as a task that was removed. */
 .task-progress-item-title.is-complete {
   color: var(--text-muted, currentColor);
+}
+/* The current step's staleness, at the end of its own words: the turns the plan has sat at this
+   step on a disc that breathes on the card's one running beat (the same 1.6s as the row's dot and
+   the delegated agents' heads), then the asks after it as a speaking head — the times the run was
+   *told* to move it. It replaces the plate of prose the card used to paint above the rows, whose thirty words made
+   the reader hunt for the two numbers they carried; the sentence survives as the badge's `title` and
+   accessible name. A neutral plate in the card's muted ink, never the stall's danger stripe: late
+   bookkeeping is not a broken run. The disc is a pill at 18px and grows for a three-digit count
+   (`39`, `225` — the measured run spent 225 turns), and the whole badge is one `role="img"` whose
+   label reads both numbers, so its parts are `aria-hidden` and a screen reader hears one fact. */
+.task-progress-item-stale {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted, currentColor);
+}
+.task-progress-stale-turns {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-selected);
+  box-shadow: 0 0 0 1px var(--border);
+  color: var(--text-muted, currentColor);
+  font-size: 10px;
+  font-weight: var(--fw-semibold, 600);
+  font-variant-numeric: tabular-nums;
+  animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
+}
+.task-progress-stale-asks {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-dim, var(--text-muted, currentColor));
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+/* The emoji carries its own colour and its own box, so it is sized for legibility (the count's 10px
+   is too small for a face) and taken out of the line's leading, so it rides the row like the count
+   beside it and never pushes the row taller. */
+.task-progress-stale-asks-glyph {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1;
 }
 /* The arrow after the title is the only way into a task's detail, so it is a real button —
    not the row. Its affordance is the glyph alone: under the pointer the chevron brightens and
@@ -17401,8 +17451,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   font-size: var(--fs-micro);
   overflow-wrap: anywhere;
 }
-.task-progress-stall,
-.task-progress-stale {
+.task-progress-stall {
   display: grid;
   gap: 2px;
   margin-top: 10px;
@@ -17412,9 +17461,6 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   color: var(--text-secondary);
   font-size: var(--fs-micro);
 }
-/* A plan the run left behind is late bookkeeping, not a broken run, so it borrows the strip's
-   shape and none of its alarm: the info ink, never the danger stripe. */
-.task-progress-stale { border-left-color: var(--text-info, #3986bd); }
 .task-progress-stall strong { color: var(--text-danger, #c55); }
 .task-progress-section-label {
   display: block;
@@ -17461,6 +17507,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 }
 @media (prefers-reduced-motion: reduce) {
   .task-progress-mark.is-dot::after,
+  .task-progress-stale-turns,
   .task-progress-subagent-dot {
     animation: none;
   }

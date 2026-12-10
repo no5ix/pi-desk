@@ -178,7 +178,7 @@ test("a plan renders its rows and the header fraction; the mark is the state, ne
   }
 });
 
-test("a plan the run left behind is stated in words, and the dot never moves on its own", () => {
+test("a plan the run left behind is the current step's two numbers, and the dot never moves on its own", () => {
   const html = render({
     lines: [JSON.stringify({
       version: 1,
@@ -195,24 +195,40 @@ test("a plan the run left behind is stated in words, and the dot never moves on 
   });
   // The report this replaces: a 10-step run showed a breathing dot on the last row with rows 2 to 9
   // hollow, and the reader's sentence was "it just skips 2-9 and jumps from the 1st step to the
-  // 10th". A dot is never placed on a row the run has not claimed; the card states the one fact the
-  // run's length proves — that its plan has not moved — with the numbers and the asks.
-  assert.match(html, /class="task-progress-stale" role="status"/);
-  assert.match(html, /not moved for 45 turns/);
+  // 10th". A dot is never placed on a row the run has not claimed. The numbers the card proved — the
+  // turns since the plan moved, and the asks spent — are the current step's own, not a paragraph.
+  assert.match(html, /class="task-progress-item-stale" role="img"/);
+  assert.match(html, /aria-label="The plan has not moved for 45 turns/);
   assert.match(html, /asked 3 times to move it/);
+  // The turns ride on the disc, the asks after them on a speaker, and the order is the reader's:
+  // the count, then the times the run was told.
+  assert.match(html, /class="task-progress-stale-turns" aria-hidden="true">45<\/span>/);
+  assert.match(html, /class="task-progress-stale-asks" aria-hidden="true"><span class="task-progress-stale-asks-glyph">🗣️<\/span>3<\/span>/);
+  assert.ok(html.indexOf("task-progress-stale-turns") < html.indexOf("task-progress-stale-asks"));
+  // Exactly one badge, and it sits on the row the dot marks — a count pinned to a step the run is
+  // not on is the positional guess the dot's rule buried.
+  assert.equal(html.match(/task-progress-item-stale/g)?.length, 1, "one staleness badge on the card");
+  const activeRow = html.split('<li class="task-progress-item').find((row) => row.includes("is-active")) ?? "";
+  assert.match(activeRow, /task-progress-item-stale/, "the numbers belong to the active row");
+  // The sentence is the badge's tip, never painted prose above the rows: the reader's report was
+  // that strip's words, and the two numbers inside them were the only part worth reading.
+  assert.doesNotMatch(html, /class="task-progress-stale"/);
+  assert.doesNotMatch(html, /a step is marked only when the run says it is/);
   // The dot sits on the row the agent marked in progress, and on one row only.
   assert.equal(html.match(/task-progress-mark is-dot/g)?.length, 1, "the run's dot is on one row only");
   assert.match(html, /class="task-progress-mark is-dot" role="img" aria-label="In progress"/);
   // No positional guess survives anywhere on the card.
   assert.doesNotMatch(html, /is-inferred|inferred from the run/);
-  // The strip is a note, never a check: the count is still the run's own.
+  // The badge is a note, never a check: the count is still the run's own.
   assert.match(html, /1\/3/);
   const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  assert.match(theme, /\.task-progress-stale \{[^}]*border-left-color: var\(--text-info/, "a neutral plate, not the stall's danger stripe");
+  assert.match(theme, /\.task-progress-stale-turns \{[\s\S]*?animation: task-progress-dot-breathe/, "the disc breathes on the card's running beat");
+  assert.match(theme, /\.task-progress-stale-turns \{[\s\S]*?background: var\(--bg-selected\)/, "a neutral plate, never the stall's danger stripe");
+  assert.doesNotMatch(theme, /\.task-progress-stale \{/, "the paragraph plate is gone");
   assert.doesNotMatch(theme, /is-inferred|task-progress-item-inferred/, "the inferred dot and its caption are gone");
 });
 
-test("a plan the run keeps current carries no staleness strip", () => {
+test("a plan the run keeps current carries no staleness badge", () => {
   const html = render({
     lines: [JSON.stringify({
       version: 1,
@@ -222,7 +238,7 @@ test("a plan the run keeps current carries no staleness strip", () => {
     })],
     onSavePlan: () => {},
   });
-  assert.doesNotMatch(html, /task-progress-stale/);
+  assert.doesNotMatch(html, /task-progress-item-stale/);
   assert.match(html, /class="task-progress-mark is-dot" role="img" aria-label="In progress"/);
 });
 

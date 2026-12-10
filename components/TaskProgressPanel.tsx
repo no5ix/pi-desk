@@ -3,12 +3,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   parseTaskPlanLines,
-  PLAN_STALE_TURNS,
   taskPlanActiveIndex,
   taskPlanProgress,
   type SubagentProgressItem,
   type TaskPlan,
   type TaskPlanItem,
+  type TaskPlanStaleness,
   type TaskStatus,
 } from "@/lib/task-tracker/plan";
 import { initialTaskPlanFold, taskPlanFoldStep } from "@/lib/task-tracker/fold";
@@ -105,17 +105,20 @@ function rowState(task: TaskPlanItem): string {
   return statusLabel(task.status);
 }
 
-/** The card's own sentence about a plan the run left behind, with the numbers the reader would
- *  otherwise guess: how many turns the plan has sat at this row, and how many times the run has
- *  already been asked to move it. It replaces the inferred dot, whose row was a guess about *which*
- *  step was running (a dot on the 10th of 10 rows beside nine hollow ones is the report "it just
- *  skips 2-9"); "the plan has not moved for 45 turns" is a fact, and it is the same fact the run is
- *  asked about. */
-function stalenessCopy(stale: { turns: number; asks: number }): string {
+/** The two numbers the card used to paint as a paragraph above the rows, kept as the active step's
+ *  own. The strip made the reader read thirty words to find `39` and `3`; the numbers belong to the
+ *  step they describe, so they ride at the end of that row's words — the turns on a breathing disc
+ *  (the card's one running beat), the asks after it as a speaking head, the times the run was told.
+ *  The sentence is not painted: it is the badge's pointer tip and its accessible name, so the
+ *  meaning is one hover away and the rows stay the card's only prose.
+ *  It replaces the inferred dot, whose row was a guess about *which* step was running (a dot on the
+ *  10th of 10 rows beside nine hollow ones is the report "it just skips 2-9"); "the plan has not
+ *  moved for 45 turns" is a fact, and it is the same fact the run is asked about. */
+function stalenessTip(stale: TaskPlanStaleness): string {
   const asked = stale.asks === 0
     ? "the run has not been asked to move it yet"
     : `the run has been asked ${stale.asks} time${stale.asks === 1 ? "" : "s"} to move it`;
-  return `The plan has not moved for ${stale.turns} turns — ${asked}. The checks and the count are the run's own: a step is marked only when the run says it is.`;
+  return `The plan has not moved for ${stale.turns} turns — ${asked}. The checks and the count are the run's own.`;
 }
 
 /** One task's row. Its detail text is folded behind the small arrow after the title: a
@@ -123,7 +126,7 @@ function stalenessCopy(stale: { turns: number; asks: number }): string {
  *  arrow opens it — clicking the title does nothing, so a row never expands under a reader
  *  who was reading the row. A finished task keeps its muted ink and loses its strike: the
  *  check says done, and struck text reads as a task that was deleted. */
-function TaskRow({ task, active = false }: { task: TaskPlanItem; active?: boolean }) {
+function TaskRow({ task, active = false, stale }: { task: TaskPlanItem; active?: boolean; stale?: TaskPlanStaleness }) {
   const [open, setOpen] = useState(false);
   const details = task.description?.trim() ?? "";
   const state = rowState(task);
@@ -135,6 +138,23 @@ function TaskRow({ task, active = false }: { task: TaskPlanItem; active?: boolea
       <span className="task-progress-item-copy">
         <span className="task-progress-item-line">
           <span className={`task-progress-item-title${task.status === "completed" ? " is-complete" : ""}`}>{task.title}</span>
+          {/* The current step's staleness, at the end of its own words. Only the row the dot marks
+              carries it: a count pinned to a step the run is not on would restate the very guess the
+              dot's rule buried. */}
+          {active && stale && (
+            <span
+              className="task-progress-item-stale"
+              role="img"
+              aria-label={stalenessTip(stale)}
+              title={stalenessTip(stale)}
+            >
+              <span className="task-progress-stale-turns" aria-hidden="true">{stale.turns}</span>
+              <span className="task-progress-stale-asks" aria-hidden="true">
+                <span className="task-progress-stale-asks-glyph">🗣️</span>
+                {stale.asks}
+              </span>
+            </span>
+          )}
           {details && (
             <button
               type="button"
@@ -547,16 +567,9 @@ export function TaskProgressPanel({
               {/* The plan's own title is the panel's first line: the band says what the card
                   is, the first line says which plan this is. */}
               {displayedPlan && <div className="task-progress-plan-title">{displayedPlan.title}</div>}
-              {/* The plan left behind, in words. A neutral plate (not the stall's danger stripe):
-                  a run that works without moving its plan is late bookkeeping, not a broken run.
-                  It carries the two numbers the reader cannot see anywhere else — the turns since
-                  the plan moved, and the asks spent — and it says plainly that the checks are the
-                  run's own claim, so nobody reads the nine hollow rings as a bug in the card. */}
-              {stale && stale.turns >= PLAN_STALE_TURNS && (
-                <div className="task-progress-stale" role="status">
-                  {stalenessCopy(stale)}
-                </div>
-              )}
+              {/* The plan left behind is the current step's two numbers, not a paragraph: see
+                  `stalenessTip`. The reader cannot see the turns since the plan moved or the asks
+                  spent anywhere else, and they belong to the step the run is standing on. */}
               {/* No "CURRENT" line and no live-activity list: the active task is the row whose
                   dot breathes, and the running tool with its live output is already the
                   conversation's own status line under the composer. Repeating them here made the
@@ -569,6 +582,7 @@ export function TaskProgressPanel({
                       key={task.id}
                       task={task}
                       active={index === activeIndex}
+                      stale={stale}
                     />
                   ))}
                 </ol>
