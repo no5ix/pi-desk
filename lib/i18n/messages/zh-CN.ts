@@ -2238,6 +2238,7 @@ export const zhCNLocale: LocalePlugin = {
     "editor.layers.noFiles": "尚无文件层。在上方选择“文件”添加。",
     "editor.command.save": "保存文件",
     "editor.command.find": "在文件中查找",
+    "editor.command.jsonFormat": "格式化 JSON",
     "editor.setting.tabSize": "制表符宽度",
     "editor.setting.indentSize": "缩进宽度",
     "editor.setting.insertSpaces": "用空格缩进",
