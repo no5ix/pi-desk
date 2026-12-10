@@ -1979,6 +1979,18 @@
   --shadow-dialog: 0 28px 80px rgba(0, 0, 0, 0.22),
     0 4px 16px rgba(0, 0, 0, 0.08),
     var(--plate-rim);
+  /* The conversation find bar (Cmd+F) is a plate that floats over the transcript. In the
+     light theme the page and the panel are the *same* gray (`--bg` == `--bg-panel`), so the
+     bar used to wear the page's tone and the composer's flat per-theme `--shadow-composer`
+     (a bare 36px blur) — it read as a band of the page, not as a plate above it. So the bar
+     takes a deeper fill of its own and a shadow with all three of a plate's layers: the
+     contact edge, the mid lift, the wide ambient falloff, at the numbers a 40px bar shows.
+     Declared per theme, never hand-written on the rule. */
+  --find-plate-bg: color-mix(in srgb, var(--bg-panel) 84%, #000);
+  --find-plate-shadow: 0 1px 2px rgba(0, 0, 0, 0.16),
+    0 6px 16px rgba(0, 0, 0, 0.18),
+    0 20px 48px rgba(0, 0, 0, 0.18),
+    var(--plate-rim);
   --ease-native: cubic-bezier(0.2, 0.75, 0.25, 1);
   --ease-sheet: cubic-bezier(0.22, 1, 0.36, 1);
   /* The right panel's header rows all take one height: the file header's. The file
@@ -2308,6 +2320,12 @@ html.dark {
   --shadow-dialog: 0 30px 90px rgba(0, 0, 0, 0.58),
     0 4px 18px rgba(0, 0, 0, 0.36),
     var(--plate-rim);
+  /* The find bar is read the way the settings dialog is read here: the page's own tone,
+     `border: 0` (upstream's hairline is gone by request), and the dialog's own shadow — the
+     one elevation whose `--plate-rim` names a dark plate's top edge on a near-black page.
+     The composer's shadow left the bar edge-less against the transcript. */
+  --find-plate-bg: var(--bg-panel);
+  --find-plate-shadow: var(--shadow-dialog);
 }
 
 /* Selection and focus use the same blue in every platform/theme.
@@ -16543,9 +16561,12 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    Match colors intentionally keep dark text on an opaque warm surface in both
    themes; active orange distinguishes keyboard navigation from passive matches.
    All other surfaces, focus rings and typography use the shared theme tokens.
-   No border: the bar floats over the transcript on a shallow shadow, the same
-   card treatment as the composer (`--shadow-composer`), so its edge is the
-   shadow's falloff and never a hairline outline. */
+   No border: the bar floats over the transcript, and its edge is the shadow's falloff
+   and never a hairline outline. The plate is the settings dialog's family — `border: 0`
+   and the dialog's elevation in the dark theme, where the rim is the only thing that
+   reads a dark plate — and a deeper fill with a stronger shadow in the light theme,
+   where the page and the panel share one gray. Both are one token pair per theme
+   (`--find-plate-bg` / `--find-plate-shadow`), never numbers on this rule. */
 .conversation-find {
   z-index: 45;
   flex: 0 0 auto;
@@ -16554,8 +16575,8 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   padding: 6px 8px;
   border: 0;
   border-radius: var(--radius-lg);
-  background: var(--bg-panel);
-  box-shadow: var(--shadow-composer);
+  background: var(--find-plate-bg);
+  box-shadow: var(--find-plate-shadow);
   color: var(--text);
   font-size: var(--fs-small);
 }
