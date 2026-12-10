@@ -522,10 +522,6 @@ const RUN_STARTING_COMMANDS = new Set([
   "steer",
   "follow_up",
   "queue_composer",
-  "compact",
-  "fork",
-  "clone",
-  "navigate_tree",
 ]);
 
 /**
@@ -5674,15 +5670,15 @@ async function runSupervisorEvaluator(
       `Escalation trigger: ${JSON.stringify(trigger)}`,
       "",
       "Use your read-only tools to inspect the worker's session JSONL. Identify the original user request, the latest work and decisions, and whether the worker can safely continue. Inspect relevant project files or Git state when necessary. Do not modify files, run commands, change Git state, or communicate with the worker.",
-      'If trigger.kind is "blocked", challenge the worker\'s claim: ordinary engineering choices should be made autonomously using the existing architecture and project conventions. Return BLOCKED only when a genuine human decision, authorization, or unavailable external dependency is required.',
+      'If trigger.kind is "blocked", challenge the worker\'s claim: ordinary engineering choices should be made autonomously using the existing architecture and project conventions. Return CONTINUE when the worker can proceed and include an actionable "prompt" with its next steps. Return BLOCKED only when a genuine human decision, authorization, or unavailable external dependency is required; still include an actionable "prompt" for work that can proceed and the one short question to ask the user.',
       'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. A tool doing useful work needs nothing: that answer is CONTINUE. A long build, test suite or e2e run needs nothing either — its length is not a hang. When the worker does need a new instruction, return BLOCKED and put that instruction in "prompt".',
       'A run is **locked**, not slow, when trigger.unboundedCommand is true: the worker is inside a shell command with no timeout that nothing will ever stop, so no message can reach it and it can only be released from outside. On a locked run a BLOCKED verdict ends that command — the coordinator has the liveness facts and acts on them, so do not expect your prompt to arrive while the run is held. Only your CONTINUE keeps the command running, so answer CONTINUE when the command is doing useful work (a build, a test suite, a watch mode the task asked for) and BLOCKED when the worker is stuck behind it.',
       "Return exactly one JSON object and no Markdown:",
-      '{"decision":"CONTINUE"} - the worker is not blocked and can finish the original task on its own. Nothing at all is sent to it and nothing is ended, so add nothing beyond an optional one-sentence "note".',
+      '{"decision":"CONTINUE","prompt":"The evaluator-generated next instruction for the worker to continue the original task autonomously.","note":"Optional one-sentence explanation."} - on a blocked trigger, the coordinator sends this prompt because the worker has already stopped; on a stalled trigger, the coordinator leaves the running worker alone. Always include "prompt" for a blocked trigger.',
       '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"What you advise next: what the worker could do without the missing input, and the one short question to put to the user."}',
       'Write "reason" in two sentences and under 1,200 characters: it is the runtime\'s log line and one sentence in the worker\'s prompt, and past the coordinator\'s bound it is cut with a […] marker, so the sentences you keep are the ones the worker reads. Write "prompt" as one complete paragraph: it is the payload, and the worker obeys exactly the words that arrive.',
       'On a stalled, locked run (trigger.unboundedCommand is true) that BLOCKED answer is what releases the worker: the coordinator ends the command and sends the worker your "prompt" with the call it ended named. Write "prompt" as the instruction a worker needs the moment its command is gone — above all, do not re-issue that command in the foreground. Add "intervention":"stop_run" to say so explicitly; leaving the field out changes nothing on a locked run, and "intervention":"none" is for a blocker on a run that is not locked.',
-      "Your decision is recorded in the runtime's log and read from your own session. The coordinator reads your answer only once your run has ended, and it sends the worker only what you wrote: on a confirmed blocker the coordinator writes its own row in the worker's conversation **and** gives the worker your \"prompt\" verbatim as its next instruction, so write \"prompt\" as the step the worker can take now plus the one short question to put to the user. Write no \"prompt\" and the worker is sent nothing at all — the coordinator's row reports your verdict to the reader and the worker keeps waiting, so a BLOCKED verdict you intend to leave the worker alone over must name no prompt.",
+      "Your decision is recorded in the runtime's log and read from your own session. The coordinator reads your answer only once your run has ended. For either decision on a blocked trigger, it sends your evaluator-generated \"prompt\" verbatim as the worker's next instruction. On BLOCKED, include what can be done without the missing input and one short question for the user. On CONTINUE, give concrete autonomous next steps. For a stalled trigger, CONTINUE leaves the running worker alone; BLOCKED on a locked run releases it and sends your prompt.",
       "Do not return CONTINUE to be agreeable: CONTINUE means the worker needs nothing from the supervisor. Do not return BLOCKED for an ordinary engineering choice you can make yourself.",
       'Never write that the user asked for a command to be ended. A coordinator stop is the supervisor\'s own act and the worker\'s prompt says so in its first sentence; a "prompt" that says the stop came \"as the user requested\" hands the worker two authorities and a false account of one of them, and it is sent verbatim.',
     ].join("\n");
@@ -6301,9 +6297,9 @@ export async function startRpcSession(
       assistantText: () => lastAssistantText(inner.sessionManager.getEntries() as unknown[]),
       isRunning: () => supervisorWrapper?.isRunning() ?? false,
       send: (prompt) => {
-        void supervisorWrapper?.send({ type: "prompt", message: prompt }).catch((error: unknown) => {
-          console.error("[supervisor] continuation prompt failed:", error instanceof Error ? error.message : String(error));
-        });
+        const wrapper = supervisorWrapper;
+        if (!wrapper || !wrapper.isAlive()) throw new Error("worker wrapper is not available");
+        return wrapper.send({ type: "prompt", message: prompt }).then(() => undefined);
       },
       steer: (prompt) => {
         void supervisorWrapper?.send({ type: "steer", message: prompt }).catch((error: unknown) => {

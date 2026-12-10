@@ -188,7 +188,8 @@ export function parseSupervisorEvaluation(text: string): SupervisorEvaluationRes
       // CONTINUE is the whole answer, and the veto that protects a long command: nothing is built, sent
       // or ended. The evaluator used to have a prompt built out of its note and pushed into a healthy
       // conversation, which is a supervisor talking over a worker that needs nothing.
-      return { kind: "continue", note: readText(value.note, 2_000) };
+      const instruction = readText(value.prompt ?? value.instruction ?? value.advice, MAX_INSTRUCTION_CHARS);
+      return { kind: "continue", note: readText(value.note, 2_000), instruction: instruction || null };
     }
     if (decision === "BLOCKED") {
       const reason = readText(value.reason, MAX_REASON_CHARS)
@@ -203,8 +204,7 @@ export function parseSupervisorEvaluation(text: string): SupervisorEvaluationRes
         intervention: readSupervisorIntervention(value.intervention),
       };
     }
-    // A decision word the contract does not know is not a verdict. It used to be reported as a blocker
-    // with the default instruction, which is the same loss: the evaluator's own paragraph, discarded.
+    return { kind: "none", reason: `The evaluator returned an unknown decision: ${String(value.decision)}.` };
   }
   if (trimmed) {
     return {

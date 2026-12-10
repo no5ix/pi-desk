@@ -10,7 +10,7 @@ const FIELDS: { key: keyof Values; label: string; description: string }[] = [
   { key: "modelNoProgressMs", label: "No progress during a model request", description: "Silence before escalating a model request to the evaluator." },
   { key: "waitingForInputMs", label: "Worker waiting for user input", description: "How long a blocking input request waits before evaluator escalation." },
   { key: "turnFinishedMs", label: "Worker finishes a turn", description: "Delay before checking a finished worker turn." },
-  { key: "blockedWaitMs", label: "Blocked marker: wait for user", description: "How long to give you to resolve [PI_SUPERVISOR_BLOCKED] before opening the evaluator." },
+  { key: "blockedWaitMs", label: "Blocked marker: wait for user", description: "Set a positive delay to enable automatic evaluator assistance after [PI_SUPERVISOR_BLOCKED]. Use 0 to disable automatic assistance." },
 ];
 const MAX_SECONDS = 86400;
 const asSeconds = (value: number) => String(Math.round(value / 1000));
@@ -20,7 +20,7 @@ const draftOf = (values: Values) =>
 export function SupervisorSettingsSection() {
   const [values, setValues] = useState<Values | null>(null);
   const [draft, setDraft] = useState<Record<keyof Values, string>>(draftOf({
-    toolNoProgressMs: 600000, modelNoProgressMs: 300000, waitingForInputMs: 120000, turnFinishedMs: 30000, blockedWaitMs: 300000,
+    toolNoProgressMs: 600000, modelNoProgressMs: 300000, waitingForInputMs: 120000, turnFinishedMs: 30000, blockedWaitMs: 0,
   }));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -98,7 +98,7 @@ export function SupervisorSettingsSection() {
   return (
     <section className="settings-general-section supervisor-settings-section">
       <h3 className="settings-general-heading">Pi Supervisor timeouts</h3>
-      <p className="settings-general-description">Set each threshold in seconds. Use 0 to disable that timeout. Nothing is written until you press Save.</p>
+      <p className="settings-general-description">Set each threshold in seconds. Use 0 to disable that timeout. A positive blocked-marker delay explicitly enables automatic evaluator assistance. Nothing is written until you press Save.</p>
       <div className="settings-option-list">
         {FIELDS.map(({ key, label, description }) => (
           <label className="remote-access-step" key={key}>

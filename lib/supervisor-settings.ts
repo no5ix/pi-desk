@@ -14,7 +14,7 @@ export const DEFAULT_SUPERVISOR_TIMEOUTS: Readonly<SupervisorTimeouts> = Object.
   modelNoProgressMs: 5 * 60_000,
   waitingForInputMs: 2 * 60_000,
   turnFinishedMs: 30_000,
-  blockedWaitMs: 5 * 60_000,
+  blockedWaitMs: 0,
 });
 
 const SETTINGS_KEY = "supervisorTimeouts";

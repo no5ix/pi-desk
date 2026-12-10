@@ -112,8 +112,9 @@ export function supervisorMarker(
   assistantText: string,
 ): "complete" | "blocked" | "skip" | null {
   if (outcome === "aborted") return "skip";
-  if (assistantText.includes(SUPERVISOR_COMPLETE_MARKER)) return "complete";
-  if (assistantText.includes(SUPERVISOR_BLOCKED_MARKER)) return "blocked";
+  const finalLine = assistantText.trim().split(/\r?\n/).at(-1)?.trim();
+  if (finalLine === SUPERVISOR_COMPLETE_MARKER) return "complete";
+  if (finalLine === SUPERVISOR_BLOCKED_MARKER) return "blocked";
   return null;
 }
 
@@ -197,7 +198,7 @@ export interface SupervisorHost {
   /** The conversation's latest assistant text, the thing a check is judged from. */
   assistantText: () => string;
   /** Ask the conversation to continue: the supervisor's own prompt. */
-  send: (prompt: string) => void;
+  send: (prompt: string) => void | Promise<unknown>;
   /** Whether the worker is running. The follow-up check never asks it (a check reaches an idle
    *  conversation only); the coordinator's **stop** does, because a run to end is a run in flight. */
   isRunning: () => boolean;
@@ -257,7 +258,7 @@ export type SupervisorEvaluationTrigger =
 export type SupervisorEvaluationResult =
   /** The worker can finish the original task on its own: the supervisor sends it **nothing**.
    *  `note` is the evaluator's own one-sentence account, for the log. */
-  | { kind: "continue"; note: string }
+  | { kind: "continue"; note: string; instruction: string | null }
   /** A genuine blocker, confirmed by the evaluator: its reason and the instruction it proposed.
    *
    *  `instruction` is the evaluator's own next step, in its words, or `null` when it named none. It is the
@@ -363,6 +364,8 @@ interface SupervisionEntry {
   blockedAt: number | null;
   /** Prevent overlapping evaluator sessions for one worker. */
   evaluatorRunning: boolean;
+  blockedGeneration: number;
+  pendingEvaluations: SupervisorEvaluationTrigger[];
   /**
    * The conversation's wrapper is gone while its evaluator is still reading it, so this entry outlives the
    * wrapper for exactly the length of that evaluation (the protocol in `lib/supervisor-evaluator-run.ts` is
@@ -383,7 +386,7 @@ interface SupervisionEntry {
    * the killed run — the abort the coordinator issued is what makes it — and a *later* aborted run end is
    * the reader's Stop, which takes the instruction back.
    */
-  pendingContinuation: { prompt: string; reason: string; at: number; claimed: boolean } | null;
+  pendingContinuation: { prompt: string; reason: string; at: number; claimed: boolean; sending?: boolean } | null;
 }
 
 interface SupervisionStore {
@@ -409,6 +412,8 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.blockedTimer ??= null;
     existing.blockedAt ??= null;
     existing.evaluatorRunning ??= false;
+    existing.blockedGeneration ??= 0;
+    existing.pendingEvaluations ??= [];
     existing.evaluatorAttempts ??= 0;
     existing.supervisorAborts ??= 0;
     existing.pendingContinuation ??= null;
@@ -418,7 +423,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.closing = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, evaluatorAttempts: 0, supervisorAborts: 0, pendingContinuation: null, closing: false };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, pendingContinuation: null, closing: false };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -521,9 +526,15 @@ function cancelBlockedWait(entry: SupervisionEntry): void {
 
 export function noteSupervisedUserInput(sessionId: string): void {
   const entry = supervisionStore().sessions.get(sessionId);
-  if (!entry || !entry.blockedTimer) return;
+  if (!entry) return;
+  entry.blockedGeneration += 1;
+  const hadBlockedWork = entry.blockedTimer !== null
+    || entry.pendingEvaluations.some((trigger) => trigger.kind === "blocked")
+    || entry.pendingContinuation?.reason === "the evaluator's instruction";
   cancelBlockedWait(entry);
-  console.info(`[supervisor] ${shortSession(sessionId)}: user input received; blocked escalation cancelled.`);
+  entry.pendingEvaluations = entry.pendingEvaluations.filter((trigger) => trigger.kind !== "blocked");
+  if (entry.pendingContinuation?.reason === "the evaluator's instruction") entry.pendingContinuation = null;
+  if (hadBlockedWork) console.info(`[supervisor] ${shortSession(sessionId)}: user response invalidated the blocked escalation and any stale evaluator instruction.`);
 }
 
 /** Nothing is owed and nothing is scheduled for this conversation any more. */
@@ -564,7 +575,7 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
       // with no word about why its command disappeared. Claimed so a *later* aborted run end — the reader
       // pressing Stop on their own — is read as theirs and takes the instruction back.
       entry.pendingContinuation.claimed = true;
-      deliverPendingContinuation(entry, env, "the coordinator ended the run");
+      void deliverPendingContinuation(entry, env, "the coordinator ended the run");
       return;
     }
     finishSupervision(entry, env, "the run was stopped");
@@ -621,7 +632,8 @@ export function noteSupervisedConversationQuiet(sessionId: string, overrides: Su
  * is open. The entry still leaves with the wrapper (`releaseSupervisedSession`).
  */
 export function registerSupervisedHost(host: SupervisorHost): void {
-  supervise(host);
+  const entry = supervise(host);
+  void deliverPendingContinuation(entry, resolveSupervisorEnv(), "the conversation reopened");
 }
 
 /**
@@ -700,30 +712,22 @@ export function releaseSupervisedSession(sessionId: string): boolean {
   const store = supervisionStore();
   const entry = store.sessions.get(sessionId);
   if (!entry) return false;
-  const blockedPending = entry.blockedTimer !== null;
   cancelFollowUp(entry);
-  cancelBlockedWait(entry);
-  if (entry.evaluatorRunning) {
-    // **An evaluation in flight outlives the wrapper it started from.** The reader walking away from the
-    // worker's page releases the wrapper in a five-second grace, and the evaluator takes tens of seconds to
-    // answer. Dropping the entry there was the report "the evaluator's decision is `blocked`, but the
-    // coordinator didn't come out in the worker session": the verdict arrived at a store that no longer
-    // named the conversation, and the coordinator wrote nothing anywhere. So the entry stays for exactly
-    // the length of the evaluation (the protocol is bounded), its timers and its owed check go with the
-    // wrapper, and its last act is the verdict, which `postNotice` writes into the conversation's file.
-    // The entry leaves in the verdict's `finally`, and a wrapper that re-registers takes it back alive.
+  // Leaving the page is not a user response and must not accelerate or cancel the blocked grace period.
+  // Retain the entry so the timer/evaluator can finish against the session file and a reopened wrapper can
+  // reclaim any prompt that could not be delivered while this wrapper was closed.
+  if (entry.blockedTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length) {
     entry.closing = true;
-    finishSupervision(entry, resolveSupervisorEnv(), "the conversation closed while its evaluator was reading it");
     return true;
   }
   store.sessions.delete(sessionId);
-  if (blockedPending) escalateBlockedAtRelease(entry);
   return true;
 }
 
 /** Take back the entry a released conversation left behind for its verdict. */
 function closeClosingEntry(entry: SupervisionEntry): void {
   if (!entry.closing) return;
+  if (entry.pendingContinuation || entry.blockedTimer || entry.evaluatorRunning || entry.pendingEvaluations.length) return;
   entry.closing = false;
   const store = supervisionStore();
   if (store.sessions.get(entry.host.sessionId) === entry) store.sessions.delete(entry.host.sessionId);
@@ -855,13 +859,13 @@ export function buildStallStopContinuation(
  *
  * Returns whether the conversation was given the prompt. `false` keeps it armed for the next checkpoint.
  */
-function deliverPendingContinuation(
+async function deliverPendingContinuation(
   entry: SupervisionEntry,
   env: SupervisorEnv,
   why?: string,
-): boolean {
+): Promise<boolean> {
   const pending = entry.pendingContinuation;
-  if (!pending) return false;
+  if (!pending || pending.sending) return false;
   const host = entry.host;
   if (!env.enabled()) {
     entry.pendingContinuation = null;
@@ -878,10 +882,17 @@ function deliverPendingContinuation(
     if (why) env.log(`[supervisor] ${shortSession(host.sessionId)}: the continuation the coordinator's stop armed cannot be sent after ${why}; it stays armed.`);
     return false;
   }
-  entry.pendingContinuation = null;
-  host.send(pending.prompt);
-  env.log(`[supervisor] ${shortSession(host.sessionId)}: the conversation could take a prompt, and the instruction armed for ${pending.reason} went to the worker.`);
-  return true;
+  pending.sending = true;
+  try {
+    await host.send(pending.prompt);
+    if (entry.pendingContinuation === pending) entry.pendingContinuation = null;
+    env.log(`[supervisor] ${shortSession(host.sessionId)}: the conversation accepted the instruction armed for ${pending.reason}.`);
+    return true;
+  } catch (error) {
+    pending.sending = false;
+    env.log(`[supervisor] ${shortSession(host.sessionId)}: the pending instruction was not accepted and remains queued: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
 }
 
 /**
@@ -944,7 +955,7 @@ async function stopUnboundedRun(
   }
   // The wrapper's own run-end and quiet reports are the checkpoints that deliver the instruction. Tried
   // here as well because a run that was never really in flight can settle before either report arrives.
-  deliverPendingContinuation(entry, env, "the coordinator ended the run");
+  await deliverPendingContinuation(entry, env, "the coordinator ended the run");
 }
 
 /**
@@ -980,7 +991,7 @@ function evaluateSupervision(
   // A continuation armed by the coordinator's stop is what this checkpoint owes first. It is a fact about
   // a run that has already been ended, so it never waits behind the check another run is owed, and it is
   // released by exactly the checkpoints that mean "this conversation can take a prompt".
-  deliverPendingContinuation(entry, env, why);
+  void deliverPendingContinuation(entry, env, why);
   const owed = entry.owed;
   if (!owed) return;
   if (!env.enabled()) return;
@@ -999,12 +1010,7 @@ function evaluateSupervision(
       cancelBlockedWait(entry);
       env.log(`[supervisor] ${shortSession(host.sessionId)} reported verified completion.`);
     } else if (decision.kind === "blocked") {
-      if (entry.evaluatorAttempts > 0) {
-        env.log(`[supervisor] ${shortSession(host.sessionId)} reported blocked again; reusing its evaluator.`);
-        runSupervisorEvaluator(entry, { kind: "blocked" }, env);
-      } else {
-        scheduleBlockedEscalation(entry, env);
-      }
+      scheduleBlockedEscalation(entry, env);
     }
     return;
   }
@@ -1045,28 +1051,31 @@ function evaluateSupervision(
  */
 function scheduleBlockedEscalation(entry: SupervisionEntry, env: SupervisorEnv): void {
   const host = entry.host;
-  if (entry.blockedTimer) {
-    env.log(`[supervisor] ${shortSession(host.sessionId)} reported blocked again inside the open window; the window stands.`);
+  cancelBlockedWait(entry);
+  if (env.blockedWaitMs <= 0) {
+    env.log(`[supervisor] ${shortSession(host.sessionId)} is blocked; automatic evaluator assistance is disabled (blockedWaitMs=0).`);
     return;
   }
+  const generation = ++entry.blockedGeneration;
   entry.blockedAt = env.now();
   env.log(`[supervisor] ${shortSession(host.sessionId)} is blocked; waiting ${Math.round(env.blockedWaitMs / 1000)}s for user input.`);
   entry.blockedTimer = env.schedule(env.blockedWaitMs, () => {
     entry.blockedTimer = null;
+    if (entry.blockedGeneration !== generation) return;
     entry.blockedAt = null;
     if (!env.enabled()) {
-      env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocked window ran out and the installation's switch is off, no evaluator.`);
+      env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the blocked window ran out and the installation's switch is off, no evaluator.`);
       return;
     }
-    if (!supervisorOn(host)) {
-      env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocked window ran out and the switch is off, no evaluator.`);
+    if (!supervisorOn(entry.host)) {
+      env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the blocked window ran out and the switch is off, no evaluator.`);
       return;
     }
-    if (!readAssistantText(host).includes(SUPERVISOR_BLOCKED_MARKER)) {
-      env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocked window ran out, the latest reply no longer carries the blocked marker, no evaluator.`);
+    if (supervisorMarker("done", readAssistantText(entry.host)) !== "blocked") {
+      env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the blocked window ran out, the latest reply no longer carries the blocked marker, no evaluator.`);
       return;
     }
-    env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocked window ran out, opening the evaluator.`);
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the blocked window ran out, opening the evaluator.`);
     runSupervisorEvaluator(entry, { kind: "blocked" }, env);
   });
 }
@@ -1106,19 +1115,14 @@ export function noteSupervisedStall(
  * granted the capability) is a named outcome in the log, never a silent one — "the coordinator came out"
  * has to be answerable from the log alone when the card is not on screen.
  */
-function postCoordinatorNotice(entry: SupervisionEntry, env: SupervisorEnv, notice: SupervisorNoticeInput): void {
+async function postCoordinatorNotice(entry: SupervisionEntry, env: SupervisorEnv, notice: SupervisorNoticeInput): Promise<void> {
   const host = entry.host;
   if (!host.postNotice) {
     env.log(`[supervisor] ${shortSession(host.sessionId)}: this host has no conversation notice, so the verdict stays in the log and in the evaluator's session.`);
     return;
   }
   try {
-    const posted = host.postNotice(notice);
-    if (posted && typeof posted.then === "function") {
-      posted.catch((error: unknown) => {
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: the coordinator's row did not reach the conversation: ${error instanceof Error ? error.message : String(error)}`);
-      });
-    }
+    await host.postNotice(notice);
   } catch (error) {
     env.log(`[supervisor] ${shortSession(host.sessionId)}: the coordinator's row did not reach the conversation: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -1145,9 +1149,13 @@ function runSupervisorEvaluator(
 ): void {
   if (!env.enabled() || !supervisorOn(entry.host)) return;
   if (entry.evaluatorRunning) {
-    // One evaluator per worker. Named, because a blocked worker that gets no evaluator looks identical
-    // to a supervisor that never noticed the marker.
-    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: an evaluator is already running, the ${trigger.kind} escalation waits for it.`);
+    entry.pendingEvaluations ??= [];
+    if (entry.pendingEvaluations.length < 8) {
+      entry.pendingEvaluations.push(trigger);
+      env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: an evaluator is already running; queued the ${trigger.kind} escalation.`);
+    } else {
+      env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: evaluator queue is full; the ${trigger.kind} escalation was refused.`);
+    }
     return;
   }
   if (entry.evaluatorAttempts >= env.maxAttempts()) {
@@ -1157,6 +1165,7 @@ function runSupervisorEvaluator(
   entry.evaluatorAttempts += 1;
   entry.evaluatorRunning = true;
   const host = entry.host;
+  const blockedGeneration = trigger.kind === "blocked" ? entry.blockedGeneration : null;
   env.log(`[supervisor] ${shortSession(host.sessionId)}: starting evaluator (${trigger.kind}).`);
 
   let target: SupervisionEntry = entry;
@@ -1183,6 +1192,10 @@ function runSupervisorEvaluator(
       }
       target = live;
       const targetHost = live.host;
+      if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded.`);
+        return;
+      }
       if (!env.enabled() || !supervisorOn(targetHost)) {
         env.log(`[supervisor] ${shortSession(host.sessionId)}: ${env.enabled() ? "the conversation's switch is off" : "the installation's switch is off"}, so the evaluator's ${trigger.kind} verdict is not acted on.`);
         return;
@@ -1195,11 +1208,26 @@ function runSupervisorEvaluator(
         return;
       }
       if (result.kind === "continue") {
-        // The evaluator's whole answer is "this worker needs nothing". The conversation is neither
-        // blocked nor at fault, so no prompt is built and nothing is steered. The attempt count is
-        // deliberately left standing: a worker that keeps landing on the blocked marker cannot
-        // re-open the evaluator forever.
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator found no blocker${result.note ? `: ${result.note}` : ""}; nothing is sent to the worker.`);
+        if (trigger.kind === "blocked") {
+          const instruction = result.instruction?.trim() || result.note?.trim()
+            || "Continue the original task autonomously. Make reasonable, reversible engineering decisions, document assumptions, and ask the user only if a genuine blocker remains.";
+          const resumed = {
+            kind: "blocked" as const,
+            reason: result.note || "The evaluator found a viable path for the worker to continue autonomously.",
+            instruction,
+          };
+          const delivery: SupervisorNoticeDelivery = canTakePromptNow(targetHost) ? "sent" : "queued";
+          await postCoordinatorNotice(live, env, {
+            trigger: "blocked",
+            reason: resumed.reason,
+            instruction: resumed.instruction,
+            refusedStop: false,
+            delivery,
+          });
+          await deliverEvaluatorInstruction(live, env, resumed);
+          return;
+        }
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator found no blocker${result.note ? `: ${result.note}` : ""}; the stalled run is left alone.`);
         return;
       }
       // A confirmed blocker is the evaluator's read of the conversation, and it stays the coordinator's
@@ -1277,25 +1305,25 @@ function runSupervisorEvaluator(
       const delivery: SupervisorNoticeDelivery = !result.instruction?.trim()
         ? "none"
         : (canTakePromptNow(live.host) ? "sent" : "queued");
-      postCoordinatorNotice(live, env, {
+      await postCoordinatorNotice(live, env, {
         trigger: trigger.kind,
         reason: result.reason,
         instruction: result.instruction,
         refusedStop,
         delivery,
       });
-      deliverEvaluatorInstruction(live, env, result);
+      if (trigger.kind === "blocked" || result.instruction?.trim()) {
+        await deliverEvaluatorInstruction(live, env, result);
+      }
     })
     .catch((error: unknown) => {
       env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator failed: ${error instanceof Error ? error.message : String(error)}`);
     })
     .finally(() => {
-      // The escalation's entry and the entry the verdict was acted on are normally the same object. They
-      // differ when the wrapper was released mid-evaluation and a new one registered: both are cleared, and
-      // the released one leaves the store now that its verdict has landed, so no entry outlives the
-      // evaluation it was kept for.
       entry.evaluatorRunning = false;
       target.evaluatorRunning = false;
+      const next = entry.pendingEvaluations.shift() ?? target.pendingEvaluations.shift();
+      if (next) runSupervisorEvaluator(target, next, env);
       closeClosingEntry(entry);
       closeClosingEntry(target);
     });
@@ -1314,7 +1342,7 @@ export function buildEvaluatorContinuation(
 ): string {
   const instruction = result.instruction?.trim() ?? "";
   return [
-    "Pi Supervisor: an independent read-only evaluator inspected this conversation and confirmed the blocker your last reply reported. Follow what it wrote below; its words are unedited.",
+    "Pi Supervisor: an independent read-only evaluator inspected this conversation and generated the next instruction below. Follow it; the evaluator's words are unedited.",
     "",
     instruction,
     "",
@@ -1348,26 +1376,26 @@ function canTakePromptNow(host: SupervisorHost): boolean {
  * next quiet checkpoint (the run's end report, the prompt's release, a task's frame), not on a timer of the
  * coordinator's own.
  */
-function deliverEvaluatorInstruction(
+async function deliverEvaluatorInstruction(
   entry: SupervisionEntry,
   env: SupervisorEnv,
   result: Extract<SupervisorEvaluationResult, { kind: "blocked" }>,
-): void {
+): Promise<void> {
   const short = shortSession(entry.host.sessionId);
   const instruction = result.instruction?.trim();
   if (!instruction) {
-    env.log(`[supervisor] ${short}: the evaluator confirmed a blocker and wrote no instruction, so the worker is sent nothing: ${result.reason}`);
+    env.log(`[supervisor] ${short}: the evaluator wrote no instruction, so the worker is sent nothing: ${result.reason}`);
     return;
   }
   entry.pendingContinuation = {
     prompt: buildEvaluatorContinuation(result),
-    reason: "the evaluator confirmed the blocker",
+    reason: "the evaluator's instruction",
     at: env.now(),
     // The reader's next Stop is theirs: an aborted run end after this takes the instruction back, exactly as
     // it takes back the instruction armed by the coordinator's stop.
     claimed: true,
   };
-  const sent = deliverPendingContinuation(entry, env, "the evaluator confirmed the blocker");
+  const sent = await deliverPendingContinuation(entry, env, "the evaluator's instruction");
   env.log(`[supervisor] ${short}: the coordinator came out in the conversation and ${sent
     ? "sent the evaluator's instruction to the worker"
     : "armed the evaluator's instruction for the conversation's next quiet moment"}: ${result.reason}`);
