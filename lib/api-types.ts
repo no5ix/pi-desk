@@ -511,9 +511,10 @@ export interface McpCodemodeInfo {
   mode?: McpCodemodeMode;
   modeError?: string;
   /**
-   * `codemode.inlineBudget`: the estimated tokens (characters / 4) the
-   * codemode tool's description may spend on tool declarations. Absent when
-   * the global settings file cannot be read; see `inlineBudgetError`.
+   * `codemode.inlineBudget`: the estimated tokens (characters / 4) the prompt's
+   * `codemode` section may spend on tool declarations; a script looks the rest
+   * up with `api()`. Absent when the global settings file cannot be read; see
+   * `inlineBudgetError`.
    */
   inlineBudget?: McpCodemodeInlineBudget;
   inlineBudgetError?: string;
