@@ -17075,6 +17075,14 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   height: 11px;
   border-radius: 50%;
   background: var(--text-info, #3986bd);
+  /* The row aligns on the baseline, and a box with no text in it has no baseline of its own:
+     flexbox synthesizes one at the box's **bottom edge**, so the 11px disc was centred 5.5px
+     above the title's baseline while the words' visual centre (their x-height) sits ~3px above
+     it — the dot read as riding slightly above the step text, unlike the `✓`/`○` glyphs on the
+     other rows, which sit on the baseline and read centred. Nudging it down by a fifth of the
+     mark's own 12px puts the disc on the words' centre; it stays font-relative so a caption size
+     that moves keeps the pair aligned. The breathe is opacity-only, so nothing fights the shift. */
+  transform: translateY(0.2em);
   animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
 }
 /* The dot the host moves no longer exists: the card's dot is the row the agent marked, and a plan
