@@ -1105,11 +1105,18 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             same 6px `--success` dot and its halo (`file-viewer-live-indicator` inside
             `.is-live`), in place of the sentence "watching the repository" and at the row's
             leading edge, where the header puts its own dot before the file's name
-            (2026-12, by request). The words stay on the dot as its tip and accessible name,
-            on the header's own key. */}
+            (2026-12, by request).
+
+            The words stay on the dot as its **accessible name only**, never as a native
+            `title` (2026-02, by request: "hovering any message on the git view bottom status
+            bar must never pop the small tip — the big tip is enough"). A `title` is the one
+            tip this row cannot control: it is slow, it lands under the pointer over the
+            panel, it clips git's own words mid-word, and for a refusal it paints the sentence
+            the row already prints a second time, beside the app's tip that prints it whole.
+            So the row wears no native tooltip at all — the app's `TopbarTip` is its only tip —
+            and `aria-label` keeps the dot named for a screen reader. */}
         <span
           className="git-status-live file-viewer-live-status is-live"
-          title={t("i18n.liveSync")}
           aria-label={t("i18n.liveSync")}
         >
           <span className="file-viewer-live-indicator" />
@@ -1159,7 +1166,16 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             (2026-12, by request): the triangle, then git's news, and the whole answer — the
             `hint:` lines and all — in the tip a hover or a tap opens. One line in the row,
             because the row is one line; the tip, because the row cannot fit the rest. */}
-        {operationError ? (
+        {/* The banner's refusal and a view's refusal are the row's two warning items, and a
+            refused `git continue` lands in **both**: the banner hands its own words up, and the
+            mutation hook reports the same request to its keyed notice. Printed twice, the row
+            carries two anchors and a hover opens two boxes — the app's tip and the second
+            anchor's tip — over the panel (2026-02, by request: "the small tip is redundant,
+            the big tip is enough"). The row prints a refusal once: the view's notice wins when
+            it says the same thing, because it is the copy that carries the press and git's
+            recovery line, and the banner's copy is kept only when it names a different
+            failure. */}
+        {operationError && !sameNewsAsStatusNotice(operationError, statusNotice) ? (
           <GitStatusWarningItem
             text={gitOperationErrorSummary(operationError)}
             title={t("git.operationErrorTitle")}
@@ -1222,6 +1238,38 @@ function BranchStatusItem({ message }: { message: GitStatusMessage }) {
     );
   }
   return <span className="git-status-item git-status-dim">{message.text}</span>;
+}
+
+/**
+ * Whether the banner's refusal is the news the foot row already wears (2026-02, by request:
+ * "hovering a message on the git view's bottom status bar pops a small tip — redundant, the
+ * big tip is enough").
+ *
+ * A refused `git merge --continue` is reported **twice**. `GitOperationBanner` hands its own
+ * words up through `onOperationError`, and the same request went through the mutation hook,
+ * whose keyed notice the row wears with the dismiss press. The row then holds two warning
+ * items, so it has two anchors, and one hover opens two boxes over the panel: one prints
+ * git's answer, the other prints the same answer with the recovery line — the second box
+ * repeats news the reader is looking at, and a second box over the panel is what the report
+ * calls the small tip.
+ *
+ * The row's own one line is the comparison, because that is the words the reader sees
+ * (`gitOperationErrorSummary` of each side); a notice whose whole text **starts with** the
+ * banner's message is the same refusal with the recovery line added, and counts too. A banner
+ * refusal that names a different failure keeps its place in the row: this silences a
+ * duplicate, never news.
+ */
+function sameNewsAsStatusNotice(
+  operationError: string,
+  statusNotice: { notice: GitStatusNotice } | null,
+): boolean {
+  if (!statusNotice) return false;
+  const { text, fullText } = statusNotice.notice;
+  const rowLine = (text ?? "").trim();
+  if (rowLine && gitOperationErrorSummary(operationError).trim() === rowLine) return true;
+  const banner = operationError.trim();
+  const notice = (fullText ?? text ?? "").trim();
+  return Boolean(banner) && Boolean(notice) && notice.startsWith(banner);
 }
 
 function identityOf(branch: BranchInfo): GitRefIdentity {

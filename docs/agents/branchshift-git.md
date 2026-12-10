@@ -313,6 +313,18 @@ host, the browser does it here.
   (`lib/git/operation-labels.ts`): the first line naming the failure, taken from the word
   `error`/`fatal`/`warning` so git's `Rebasing (1/39)` progress token — which the banner
   says better — is cut, and a `hint:`-only answer falls back to its first non-`hint:` line.
+  **One refusal, one anchor, one tip** (2026-02, by request: a refused `git continue` opened a
+  second, smaller box beside the app's tip, repeating git's words): the same refusal reaches the
+  row from two surfaces — `GitOperationBanner` hands its own words up through `onOperationError`,
+  and the request also passed through the mutation hook's keyed notice — so the banner's copy is
+  printed only when `sameNewsAsStatusNotice` (`components/GitPanel.tsx`) says the row is not
+  already wearing that sentence. The comparison is the row's own one line, plus a notice whose
+  whole text starts with the banner's message (the same refusal with the recovery line added);
+  a banner refusal naming a **different** failure keeps its place. And **the foot row wears no
+  native `title` at all**: the watcher's dot carries `aria-label` and nothing else, because a
+  native tooltip is slow, lands under the pointer, is clipped mid-word by the browser, and for a
+  refusal repaints the sentence the row already prints — the app's portalled `TopbarTip` is the
+  row's only tip. `components/GitPanel.busy-status.test.mjs` pins both rules.
   The refusal belongs to the operation, so it leaves when the operation ends (`operating`
   false clears it) and when the view switches repository. `.git-operation-error` is gone
   from `app/native-theme.css` with the markup; `.git-status-warning > .git-status-item` is
