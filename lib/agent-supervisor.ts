@@ -738,26 +738,6 @@ function closeClosingEntry(entry: SupervisionEntry): void {
  * This is the last checkpoint the escalation has, so it is also the last moment the reader's question can
  * be answered from the log alone.
  */
-function escalateBlockedAtRelease(entry: SupervisionEntry): void {
-  const env = resolveSupervisorEnv();
-  const host = entry.host;
-  const short = shortSession(host.sessionId);
-  if (!env.enabled()) {
-    env.log(`[supervisor] ${short}: the blocked window closed with the conversation and the installation's switch is off, no evaluator.`);
-    return;
-  }
-  if (!supervisorOn(host)) {
-    env.log(`[supervisor] ${short}: the blocked window closed with the conversation and its switch is off, no evaluator.`);
-    return;
-  }
-  if (!readAssistantText(host).includes(SUPERVISOR_BLOCKED_MARKER)) {
-    env.log(`[supervisor] ${short}: the blocked window closed with the conversation, the latest reply no longer carries the blocked marker, no evaluator.`);
-    return;
-  }
-  env.log(`[supervisor] ${short}: the conversation closed with the blocked window open, opening the evaluator.`);
-  runSupervisorEvaluator(entry, { kind: "blocked" }, env);
-}
-
 /** Every supervised conversation: for the debug view and the tests, states and ages only. */
 export function supervisionSnapshot(now = Date.now()): Record<string, { owed: boolean; owedForMs: number | null; scheduled: boolean; supervisorAborts: number; pendingContinuation: boolean }> {
   const out: Record<string, { owed: boolean; owedForMs: number | null; scheduled: boolean; supervisorAborts: number; pendingContinuation: boolean }> = {};
