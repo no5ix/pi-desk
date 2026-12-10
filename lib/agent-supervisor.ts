@@ -329,7 +329,7 @@ const SUPERVISION_ENV_DEFAULTS: SupervisorEnv = {
   maxAborts: () => supervisorMaxAborts(),
   followUpDelayMs: SUPERVISION_FOLLOW_UP_DELAY_MS,
   maxWaitMs: SUPERVISION_MAX_WAIT_MS,
-  blockedWaitMs: 5 * 60_000,
+  blockedWaitMs: 0,
   schedule: (delayMs, run) => {
     const timer = setTimeout(run, delayMs);
     timer.unref?.();
@@ -1224,6 +1224,10 @@ function runSupervisorEvaluator(
             refusedStop: false,
             delivery,
           });
+          if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
+            env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded while the notice was being written.`);
+            return;
+          }
           await deliverEvaluatorInstruction(live, env, resumed);
           return;
         }
@@ -1312,6 +1316,10 @@ function runSupervisorEvaluator(
         refusedStop,
         delivery,
       });
+      if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded while the notice was being written.`);
+        return;
+      }
       if (trigger.kind === "blocked" || result.instruction?.trim()) {
         await deliverEvaluatorInstruction(live, env, result);
       }
