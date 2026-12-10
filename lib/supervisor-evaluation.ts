@@ -35,12 +35,31 @@ import type { SupervisorEvaluationResult } from "./agent-supervisor.ts";
  * this file only says what an answer means.
  */
 
-/** The evaluator's reason is a log line and a sentence in a prompt: a paragraph is long enough, a transcript is not. */
-const MAX_REASON_CHARS = 600;
+/**
+ * The evaluator's reason is a log line and a sentence in a prompt: a paragraph is long enough, a
+ * transcript is not.
+ *
+ * Measured on a real BLOCKED verdict: 637 characters. The old bound was 600, so the coordinator shipped
+ * the worker a sentence that ended `…the worker has no instruc` — an instruction with no end, and no sign
+ * to the reader that the verdict had more to say. The bound therefore sits above what a real verdict
+ * writes, and a cut past it is always marked.
+ */
+const MAX_REASON_CHARS = 1_600;
 /** The instruction is the payload of the worker's prompt, so it is long by design. */
 const MAX_INSTRUCTION_CHARS = 20_000;
 /** Prose the evaluator wrote, kept whole as its instruction. */
 const MAX_PROSE_CHARS = 20_000;
+
+/**
+ * What a cut leaves at its tail.
+ *
+ * A silent `slice` is the bug this marker exists for: the text stopped mid-word and read as the whole
+ * verdict. The evaluator's own session holds everything it wrote, so the reader of a marked sentence is
+ * at least told they are holding less than that.
+ */
+const TRUNCATION_MARKER = " […]";
+/** How much of the window a sentence end must fill before it is worth taking in place of the full text. */
+const MIN_SENTENCE_CUT_RATIO = 0.6;
 
 /** The coordinator understands two words about the run; anything else is "no request". */
 export function readSupervisorIntervention(value: unknown): "stop_run" | "none" {
@@ -48,7 +67,36 @@ export function readSupervisorIntervention(value: unknown): "stop_run" | "none" 
 }
 
 function readText(value: unknown, maxChars: number): string {
-  return typeof value === "string" && value.trim() ? value.trim().slice(0, maxChars) : "";
+  return typeof value === "string" && value.trim() ? boundText(value.trim(), maxChars) : "";
+}
+
+/**
+ * Cut text that outgrows `maxChars` where a reader can tell it was cut.
+ *
+ * The order is the point: a **sentence end** inside the window is the best boundary, because the reader
+ * loses whole clauses and every sentence they do get says something; failing that, a **word end**, so the
+ * last word stays whole; a hard cut only for a single token longer than the window. A cut below
+ * `MIN_SENTENCE_CUT_RATIO` is not taken — throwing away most of the verdict for tidiness is the worse
+ * loss — and every shape carries `TRUNCATION_MARKER`, so a partial answer never reads as a complete one.
+ */
+function boundText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const budget = Math.max(1, maxChars - TRUNCATION_MARKER.length);
+  const window = text.slice(0, budget);
+  for (let index = window.length - 1; index >= 0; index -= 1) {
+    const char = window[index];
+    if (char !== "." && char !== "!" && char !== "?") continue;
+    const next = window[index + 1];
+    if (next !== undefined && !/\s/.test(next)) continue;
+    const end = index + 1;
+    if (end >= Math.floor(budget * MIN_SENTENCE_CUT_RATIO)) return `${window.slice(0, end)}${TRUNCATION_MARKER}`;
+    break;
+  }
+  let cut = budget;
+  for (let index = budget - 1; index >= 0; index -= 1) {
+    if (/\s/.test(window[index] ?? "")) { cut = index; break; }
+  }
+  return `${window.slice(0, cut)}${TRUNCATION_MARKER}`;
 }
 
 /**
@@ -102,7 +150,8 @@ function firstSentence(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   const stop = flat.search(/[.!?](\s|$)/);
   const sentence = stop > 0 ? flat.slice(0, stop + 1) : flat;
-  return sentence.slice(0, MAX_REASON_CHARS);
+  // An answer with no object and one enormous first sentence used to be cut mid-word by a bare `slice`.
+  return boundText(sentence, MAX_REASON_CHARS);
 }
 
 /** A paragraph that asks in the coordinator's own words for the run to be released. */
@@ -161,7 +210,7 @@ export function parseSupervisorEvaluation(text: string): SupervisorEvaluationRes
     return {
       kind: "blocked",
       reason: firstSentence(trimmed),
-      instruction: trimmed.slice(0, MAX_PROSE_CHARS),
+      instruction: boundText(trimmed, MAX_PROSE_CHARS),
       intervention: proseAsksToStop(trimmed) ? "stop_run" : "none",
     };
   }

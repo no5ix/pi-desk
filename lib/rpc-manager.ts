@@ -838,6 +838,17 @@ export class AgentSessionWrapper {
   private readonly livenessToolNoticeMs: number;
   // The one thing that ends a run in the tool/bash phases: a shell command with no bound.
   private readonly livenessUnboundedCommandMs: number;
+  /**
+   * The notice clocks a caller **named**, kept apart from the resolved defaults: `null` means the session
+   * named none and the installation's Settings › Supervisor clock answers for it, a number is that
+   * session's own rule and is never overruled by Settings — including `0`, a named clock meaning "never"
+   * (`decideAgentRunStall` guards every threshold with `> 0`). These are the fields that make the rule in
+   * the constructor true: the supervisor's evaluator names `0` for every clock because a coordinator's
+   * judge is not a conversation to watch, and a Settings value that overruled that made the evaluator's
+   * own 2m32s inspection a "stalled run" with a card on its row.
+   */
+  private readonly livenessNoticeOverride: number | null;
+  private readonly livenessToolNoticeOverride: number | null;
   // The silence the `agent_stalled` notice of this run reported, 0 for none sent.
   private stallNotifiedMs = 0;
   // The liveness layer's `unboundedCommand` fact as of the notice that opened the escalation. The
@@ -1192,6 +1203,22 @@ export class AgentSessionWrapper {
   }
 
   /**
+   * Whether this session is watched at all.
+   *
+   * A caller that named **every** clock as `0` said "do not surveil this conversation", and a named clock
+   * is never overruled by the installation. That is the supervisor's evaluator: a read-only judge whose
+   * own inspection is a long, silent, deliberate run, and a "stalled run" card on its row is the
+   * coordinator watching the coordinator. With the watch off, no timer is armed and no notice, escalation
+   * or stop can come from this layer for this session.
+   */
+  private get livenessWatchOff(): boolean {
+    return this.livenessNoticeOverride === 0
+      && this.livenessToolNoticeOverride === 0
+      && this.livenessAbortMs === 0
+      && this.livenessUnboundedCommandMs === 0;
+  }
+
+  /**
    * One look at a running session (lib/agent-run-liveness.ts).
    *
    * Deliberately narrow. A run in the phases where the wait belongs to something the app
@@ -1223,6 +1250,7 @@ export class AgentSessionWrapper {
    */
   private checkRunLiveness(): void {
     if (!this._alive || this.closing) return;
+    if (this.livenessWatchOff) return;
     if (!this.isRunning()) {
       this.endRunLiveness();
       this.awaitingInputSince = null;
@@ -1230,6 +1258,11 @@ export class AgentSessionWrapper {
       return;
     }
     const timeouts = getSupervisorTimeoutsSync();
+    // A clock the caller named is that session's rule; the installation's number is the default for a
+    // session that named none. Reading them here, and not only in the constructor, is what keeps a
+    // Settings change live for ordinary conversations while a named clock stays named.
+    const noticeMs = this.livenessNoticeOverride ?? timeouts.modelNoProgressMs;
+    const toolNoticeMs = this.livenessToolNoticeOverride ?? timeouts.toolNoProgressMs;
     if (this.isAwaitingInput()) {
       const now = Date.now();
       this.awaitingInputSince ??= now;
@@ -1249,9 +1282,9 @@ export class AgentSessionWrapper {
       now: Date.now(),
       lastProgressAt: this.lastProgressAt,
       thresholds: {
-        noticeMs: timeouts.modelNoProgressMs,
+        noticeMs,
         abortMs: this.livenessAbortMs,
-        toolNoticeMs: timeouts.toolNoProgressMs,
+        toolNoticeMs,
         unboundedCommandMs: this.livenessUnboundedCommandMs,
       },
       unboundedCommand: watch.unboundedCommand,
@@ -1267,7 +1300,7 @@ export class AgentSessionWrapper {
       // close the run, read at the moment the escalation was justified.
       this.stallUnboundedCommand = watch.unboundedCommand === true;
       const threshold = verdict.phase === "tool" || verdict.phase === "bash"
-        ? `tool notice ${Math.round(this.livenessToolNoticeMs / 1000)}s`
+        ? `tool notice ${Math.round(toolNoticeMs / 1000)}s`
         : `abort ${this.livenessAbortMs > 0 ? `at ${Math.round(this.livenessAbortMs / 1000)}s` : "disabled"}`;
       console.warn(
         `[pi-web] session ${this.sessionId}: no SDK progress for ${seconds}s while ${verdict.phase}`
@@ -1279,9 +1312,9 @@ export class AgentSessionWrapper {
         noProgressMs: verdict.noProgressMs,
         at: Date.now(),
         waitingForMcp: flags.waitingForMcp,
-        noticeMs: timeouts.modelNoProgressMs,
+        noticeMs,
         abortMs: this.livenessAbortMs,
-        toolNoticeMs: timeouts.toolNoProgressMs,
+        toolNoticeMs,
         runningTool: watch.runningTool,
         toolCallIds: watch.toolCallIds,
         unboundedCommand: watch.unboundedCommand,
@@ -1315,9 +1348,9 @@ export class AgentSessionWrapper {
         noProgressMs: verdict.noProgressMs,
         at: Date.now(),
         waitingForMcp: flags.waitingForMcp,
-        noticeMs: this.livenessNoticeMs,
+        noticeMs,
         abortMs: this.livenessAbortMs,
-        toolNoticeMs: this.livenessToolNoticeMs,
+        toolNoticeMs,
         runningTool: watch.runningTool,
         toolCallIds: watch.toolCallIds,
         unboundedCommand: true,
@@ -1521,10 +1554,10 @@ export class AgentSessionWrapper {
     // a steer that joins a run, a subagent report) cannot miss one. `unref`ed, so a
     // quitting process never waits for it.
     const supervisorTimeouts = getSupervisorTimeoutsSync();
-    if (this.livenessNoticeMs > 0 || this.livenessAbortMs > 0
-      || supervisorTimeouts.modelNoProgressMs > 0
-      || supervisorTimeouts.toolNoProgressMs > 0
-      || supervisorTimeouts.waitingForInputMs > 0) {
+    if (!this.livenessWatchOff && (this.livenessNoticeMs > 0 || this.livenessAbortMs > 0
+      || (this.livenessNoticeOverride ?? supervisorTimeouts.modelNoProgressMs) > 0
+      || (this.livenessToolNoticeOverride ?? supervisorTimeouts.toolNoProgressMs) > 0
+      || supervisorTimeouts.waitingForInputMs > 0)) {
       this.livenessTimer = setInterval(() => this.checkRunLiveness(), RUN_LIVENESS_TICK_MS);
       this.livenessTimer.unref?.();
     }
@@ -5610,9 +5643,11 @@ async function runSupervisorEvaluator(
       "Return exactly one JSON object and no Markdown:",
       '{"decision":"CONTINUE"} - the worker is not blocked and can finish the original task on its own. Nothing at all is sent to it and nothing is ended, so add nothing beyond an optional one-sentence "note".',
       '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"What you advise next: what the worker could do without the missing input, and the one short question to put to the user."}',
+      'Write "reason" in two sentences and under 1,200 characters: it is the runtime\'s log line and one sentence in the worker\'s prompt, and past the coordinator\'s bound it is cut with a […] marker, so the sentences you keep are the ones the worker reads. Write "prompt" as one complete paragraph: it is the payload, and the worker obeys exactly the words that arrive.',
       'On a stalled, locked run (trigger.unboundedCommand is true) that BLOCKED answer is what releases the worker: the coordinator ends the command and sends the worker your "prompt" with the call it ended named. Write "prompt" as the instruction a worker needs the moment its command is gone — above all, do not re-issue that command in the foreground. Add "intervention":"stop_run" to say so explicitly; leaving the field out changes nothing on a locked run, and "intervention":"none" is for a blocker on a run that is not locked.',
       "Your decision is recorded in the runtime's log and read from your own session. The coordinator reads your answer only once your run has ended, and it sends the worker only what you wrote: on a blocked marker nothing goes to the worker (its own last reply already asked the user for what it needs, so write the reason and the advice for the reader), and on a stalled run that ends in a coordinator stop your \"prompt\" is sent to the worker verbatim, so write it as an instruction it can act on. Name no prompt and the worker is sent no advice.",
       "Do not return CONTINUE to be agreeable: CONTINUE means the worker needs nothing from the supervisor. Do not return BLOCKED for an ordinary engineering choice you can make yourself.",
+      'Never write that the user asked for a command to be ended. A coordinator stop is the supervisor\'s own act and the worker\'s prompt says so in its first sentence; a "prompt" that says the stop came \"as the user requested\" hands the worker two authorities and a false account of one of them, and it is sent verbatim.',
     ].join("\n");
 
     // The protocol in lib/supervisor-evaluator-run.ts owns the timing: an inspection already in flight is

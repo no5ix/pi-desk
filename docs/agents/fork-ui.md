@@ -1603,6 +1603,28 @@ already state it, so the worker is never handed the same rule twice from two aut
 `lib/supervisor-evaluator-run.test.mjs` (who may read the answer, and when) and the payload cases in
 `lib/agent-supervisor.test.mjs`.
 
+**A bound may cut; it may never cut silently.** Every field the parser keeps is bounded
+(`MAX_REASON_CHARS`, `MAX_INSTRUCTION_CHARS`, `MAX_PROSE_CHARS`), and a bare `slice(0, 600)` shipped a worker
+the sentence `…the worker has no instruc` — a real BLOCKED verdict ran 637 characters, so the reason in the
+worker's prompt stopped mid-word with no sign that the evaluator had said more. `boundText` is the rule now:
+cut at a **sentence end** inside the window, failing that at a **word end**, never mid-word, and always leave
+`TRUNCATION_MARKER`, so a partial verdict never reads as a complete one and the evaluator's own session stays
+the place the full read is opened. The bound sits above what a real verdict writes, and the brief names the
+budget to the evaluator so the cut is rare. The brief closes the other contradiction that same run exposed: a
+`"prompt"` writing that the coordinator ended the command "as the user requested" is sent verbatim under a
+first sentence saying "ended by the supervisor, not by the user", so the evaluator is told never to claim the
+user's authority.
+
+**A clock a caller named is never overruled by Settings.** The liveness tick reads the Settings › Supervisor
+clocks live — that is what makes a change take effect on the next beat — but it reads
+`livenessNoticeOverride` / `livenessToolNoticeOverride` first: `null` means the session named none and the
+installation answers for it, a number is that session's rule, and `0` is a named clock meaning "never". The
+supervisor's **evaluator** names `0` for all four clocks, because a read-only judge whose inspection is a
+long, silent, deliberate run is not a conversation to surveil; with every clock named `0`, `livenessWatchOff`
+is true, so no timer is armed and no notice, escalation or stop comes from that layer for it. The override
+fields were assigned in the constructor and read by nothing, which made the evaluator's own 2m32s inspection
+a "stalled run" with a card on its row — the coordinator watching the coordinator.
+
 **A check that is owed needs a checkpoint that can reach it, and the SDK's `agent_settled` is not one.**
 The coordinator never re-asks on a timer of its own — that is the point of the owed check — so the
 conversation's wrapper owns the moments that ask, and it asks at every moment the conversation becomes
