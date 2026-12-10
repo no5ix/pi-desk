@@ -1438,6 +1438,20 @@ birth** — the row is the worker's one evaluator, so its title does not change 
 created it — because its first
 message is the whole inspection brief and a sidebar of those is unreadable.
 
+**A run in flight is never closed with the worker.** Closing a wrapper *is* an abort: `shutdown()` ends
+in `destroy()`, which ends in the SDK's `dispose()` → `agent.abort()`. `releaseSupervisorEvaluator` used
+to close the pair on every path, so the evaluator's transcript stopped at its last tool result and the
+verdict was never written — every evaluator row the reader opened was "interrupted", and the gesture that
+killed it was reading the escalation: opening the evaluator's row leaves the **worker's** page, the page
+reports the release, `RELEASE_GRACE_MS` (5 s) runs out, the worker's `destroy()` runs, and its evaluator
+dies mid-inspection. So `releaseSupervisorEvaluator` drops the pair's record on every path but closes a
+**running** evaluator only when its own run settles: `armDeferredEvaluatorClose` keeps the owed close, and
+`noteSupervisorEvaluatorRunSettled` pays it from `notifyAgentRunComplete` — asked **before** the
+`suppressCompletionNotifications` return, because an evaluator sets that flag and so never reaches
+`onAgentRunComplete`, the listener a supervised conversation uses. The nets are a two-minute bound and the
+wrapper's own idle release; the transcript is kept on disk in every path, because a row that reports a
+finished inspection is the point of the whole feature.
+
 The decision contract is one JSON object. `{"decision":"CONTINUE"}` (with an optional one-sentence
 `note`) means the worker needs nothing, and **nothing is sent to it**: no prompt is built and nothing is
 steered, because a supervisor that talks over a healthy conversation is the bug this pins — the

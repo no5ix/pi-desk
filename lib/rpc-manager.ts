@@ -1706,6 +1706,13 @@ export class AgentSessionWrapper {
     this.retrying = false;
     const finishedAt = Date.now();
     this.lastFinishedRun = { outcome: this.lastRunOutcome, finishedAt };
+    // An evaluator's settled run is the end of an inspection, and it may be the close its worker owed:
+    // the worker's wrapper closed while this evaluator was reading it, and closing this wrapper is the
+    // only way to release it without aborting the verdict it just wrote. Asked here, **before**
+    // `suppressCompletionNotifications` below, because an evaluator sets that flag and so never reaches
+    // the completion listeners (`onAgentRunComplete`) that a supervised conversation uses. A Map lookup
+    // keyed by the evaluator's own id, so for every other wrapper this answers nothing.
+    noteSupervisorEvaluatorRunSettled(this.sessionId);
     try {
       this.onDirectTurnSettled?.(this.lastRunAborted);
     } catch (error) {
@@ -5571,17 +5578,100 @@ async function runSupervisorEvaluator(
  * durable record is kept too — this releases the **wrapper**, not the pair. The next escalation
  * reopens the same transcript, which is what keeps one worker to one evaluator session across an
  * idle timeout and a runtime restart.
+ *
+ * **A run in flight is never closed with the worker.** `shutdown()` ends in `destroy()`, which ends
+ * in the SDK's `dispose()` → `agent.abort()`, so closing an evaluator mid-inspection is an abort, not
+ * a hand-over: its transcript stopped at the last tool result and its verdict was never written, which
+ * is the report "the evaluator session always automatically interrupts". The trigger is the reader
+ * reading the escalation: opening the evaluator's row in the sidebar leaves the *worker's* page, the
+ * page reports the release, the worker's short release grace runs out, the worker's `destroy()` runs
+ * here, and it killed the very evaluation the reader had opened. A finished evaluation is worth having;
+ * the wrapper is closed when its own run settles (`noteSupervisorEvaluatorRunSettled`), and the pair's
+ * record is dropped here either way, so the worker is never left owning an evaluator it will replace.
  */
 function releaseSupervisorEvaluator(workerSessionId: string): void {
   const cached = supervisorEvaluatorSessions().get(workerSessionId);
   if (!cached) return;
   supervisorEvaluatorSessions().delete(workerSessionId);
-  void (async () => {
-    try { if (cached.session.isAlive()) await cached.session.shutdown(); }
+  if (cached.session.isRunning()) {
+    armDeferredEvaluatorClose(cached.session, workerSessionId);
+    console.info(`[supervisor] ${cached.session.sessionId.slice(0, 8)}: its worker closed during an evaluation; the inspection finishes and the evaluator closes when its run settles.`);
+    return;
+  }
+  void closeEvaluatorWrapper(cached.session);
+}
+
+/** An evaluator close the coordinator owes its worker, kept while the evaluator's run is in flight. */
+interface DeferredEvaluatorClose { session: AgentSessionWrapper; workerSessionId: string; at: number; }
+
+/** A hung evaluation must not grow this map; the wrappers it names are reaped by their own idle timers. */
+const MAX_DEFERRED_EVALUATOR_CLOSES = 32;
+/** The bound on the deferral itself: a run that outlives this is closed by the sweep if it has settled. */
+const DEFERRED_EVALUATOR_CLOSE_MS = 2 * 60_000;
+const DEFERRED_EVALUATOR_CLOSES_KEY = "__piWebDeferredSupervisorEvaluatorCloses";
+
+/** A function on `globalThis`, never a module Map: hot reload must not orphan an owed close. */
+function deferredEvaluatorCloses(): Map<string, DeferredEvaluatorClose> {
+  const globals = globalThis as Record<string, unknown>;
+  const existing = globals[DEFERRED_EVALUATOR_CLOSES_KEY];
+  if (existing instanceof Map) return existing as Map<string, DeferredEvaluatorClose>;
+  const created = new Map<string, DeferredEvaluatorClose>();
+  globals[DEFERRED_EVALUATOR_CLOSES_KEY] = created;
+  return created;
+}
+
+/**
+ * Arm the close for an evaluator whose run is still in flight.
+ *
+ * Two ways out, and both are the evaluator's own lifecycle, never the worker's: the settle report
+ * (`noteSupervisorEvaluatorRunSettled`) closes it the moment its verdict is written, and a bounded
+ * timer closes it if the settle report raced this arming. The wrapper's idle release is the net under
+ * both, so a run that never settles costs one loaded session until it does, not an owed close forever.
+ */
+function armDeferredEvaluatorClose(session: AgentSessionWrapper, workerSessionId: string): void {
+  const pending = deferredEvaluatorCloses();
+  pending.set(session.sessionId, { session, workerSessionId, at: Date.now() });
+  while (pending.size > MAX_DEFERRED_EVALUATOR_CLOSES) {
+    const oldest = pending.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    pending.delete(oldest);
+  }
+  const timer = setTimeout(() => {
+    const owed = pending.get(session.sessionId);
+    // Only this wrapper's own close. A newer entry for the same id is a re-armed close for a *newer*
+    // wrapper that reopened the same transcript, and its timer answers for it; taking it back here
+    // would close a wrapper nobody owed a close for.
+    if (!owed || owed.session !== session) return;
+    if (owed.session.isRunning()) return;
+    pending.delete(session.sessionId);
+    void closeEvaluatorWrapper(session);
+  }, DEFERRED_EVALUATOR_CLOSE_MS);
+  timer.unref?.();
+}
+
+/** The worker closed during an evaluation: close the evaluator now that its run has settled. */
+export function noteSupervisorEvaluatorRunSettled(evaluatorSessionId: string): void {
+  const pending = deferredEvaluatorCloses();
+  const owed = pending.get(evaluatorSessionId);
+  if (!owed) return;
+  pending.delete(evaluatorSessionId);
+  if (owed.session.isRunning()) {
+    // A run started inside the settle report (the evaluation's own prompt retried): the next settle owes
+    // the close, and the bounded timer is the net under that.
+    armDeferredEvaluatorClose(owed.session, owed.workerSessionId);
+    return;
+  }
+  void closeEvaluatorWrapper(owed.session);
+}
+
+/** Dispose the wrapper and drop every cache that names it. The session **file** is kept on purpose. */
+function closeEvaluatorWrapper(session: AgentSessionWrapper): Promise<void> {
+  return (async () => {
+    try { if (session.isAlive()) await session.shutdown(); }
     catch (error) { console.error("[supervisor] evaluator shutdown failed:", error instanceof Error ? error.message : error); }
     finally {
-      invalidateSessionPathCache(cached.session.sessionId);
-      if (cached.session.sessionFile) invalidateSessionManagerCache(cached.session.sessionFile);
+      invalidateSessionPathCache(session.sessionId);
+      if (session.sessionFile) invalidateSessionManagerCache(session.sessionFile);
       invalidateSessionListCache();
     }
   })();

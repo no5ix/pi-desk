@@ -584,6 +584,16 @@ Each one undid a real regression; the linked note has the reasoning.
   it" — it restated that reply to the worker and pushed a conversation waiting on the user back into work.
   Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs`.
   ([fork-ui](docs/agents/fork-ui.md))
+- **An evaluator's run is never closed with its worker.** A wrapper's `shutdown()` ends in the SDK's
+  `dispose()` → `agent.abort()`, so closing a **running** evaluator is an abort, not a hand-over: every
+  evaluator row ended "interrupted" at its last tool result with no verdict, and the gesture that ended it
+  was opening the row — the page leaves the worker, its 5 s release grace runs out, the worker's `destroy()`
+  calls `releaseSupervisorEvaluator`, and that killed the evaluation the reader had just opened. The pair's
+  record is dropped on every path, and a running evaluator is closed by its own settled run
+  (`noteSupervisorEvaluatorRunSettled`, asked in `notifyAgentRunComplete` **before** the
+  `suppressCompletionNotifications` return — an evaluator sets that flag, so it never reaches
+  `onAgentRunComplete`), with a bounded timer and its own idle release behind it.
+  ([fork-ui](docs/agents/fork-ui.md))
 - **A `lib/*.ts` module in a test's import chain imports its siblings with the `.ts` extension.**
   Extensionless specifiers resolve in the app (Turbopack) and in the Pi runtime (`runtime/resolve-hook.mjs`),
   and **not** under the test command `node --experimental-strip-types --test`, where the whole test file
