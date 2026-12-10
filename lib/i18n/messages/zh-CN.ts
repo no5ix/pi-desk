@@ -2161,6 +2161,8 @@ export const zhCNLocale: LocalePlugin = {
     "editor.startFailed": "编辑器未能启动：{message}",
     "editor.startFailed.unknown": "它的模块未能加载。",
     "editor.startFailed.staleModules": "此页面正在运行上一次编译产出的编辑器模块，编辑器的组件无法构建。",
+    // 同样的失败，但应用自己的重新加载次数已用尽：刷新已不再是修复手段，行里只说明剩下的做法。
+    "editor.startFailed.staleModules.spent": "页面已经重新加载，运行的仍是上一次编译产出的编辑器模块。请重启开发服务器，或清理其构建目录，再重新加载此页面。",
     "editor.startFailed.reload": "重新加载",
     "editor.startFailed.retry": "重试",
     "editor.close": "关闭编辑器设置",

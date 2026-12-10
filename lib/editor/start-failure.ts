@@ -88,6 +88,25 @@ export function classifyEditorStartFailure(error: unknown): EditorStartFailure {
 export const STALE_RELOAD_MAX = 2;
 /** How long a self-reload counts against the budget. Older ones are forgotten. */
 export const STALE_RELOAD_WINDOW_MS = 10 * 60 * 1000;
+/**
+ * How close together two self-reloads have to be to belong to one automatic chain.
+ *
+ * The budget exists to stop the app reloading a page forever, and it does that well:
+ * the reloads the app takes land one after another in a couple of seconds, so the
+ * second one spends the budget and the row arrives. The same counter read the plain
+ * way also locked the *reader* out — the report this is the answer to is "I pressed
+ * Reload, and I refreshed the whole page, and the row is still there": every manual
+ * refresh met a record left by a chain that ended ten minutes ago, so the fresh page
+ * the reader asked for was refused its own repair before it tried anything.
+ *
+ * So the budget counts the chain, not the calendar. Reloads inside
+ * {@link STALE_RELOAD_CHAIN_MS} of each other are the app chasing one broken compile
+ * and stay bounded at {@link STALE_RELOAD_MAX}; a page that arrives later than that is
+ * a human gesture — Reload clicked, the browser's refresh pressed, a tab reopened —
+ * and it starts a chain of its own. Loop safety is unchanged: an automatic chain is
+ * still capped at two, and nothing reloads a page that is sitting quietly.
+ */
+export const STALE_RELOAD_CHAIN_MS = 30 * 1000;
 
 /** What the record holds: the times of the reloads this caused. */
 export interface StaleReloadRecord {
@@ -119,6 +138,14 @@ export function recentStaleReloads(record: unknown, now: number): number[] {
 }
 
 /**
+ * The reloads in the current chain: the ones close enough to `now` to be the same
+ * automatic repair, as opposed to a page the reader reloaded by hand.
+ */
+export function currentStaleReloadChain(at: readonly number[], now: number): number[] {
+  return at.filter((value) => now - value < STALE_RELOAD_CHAIN_MS);
+}
+
+/**
  * Reload the page when the budget allows it.
  *
  * @returns `true` when it reloaded (the caller says nothing: the page is going away),
@@ -132,18 +159,41 @@ export function reloadForStaleEditorModules(env: StaleReloadEnv): boolean {
   } catch {
     record = null;
   }
-  const at = recentStaleReloads(record, now);
-  if (at.length >= STALE_RELOAD_MAX) return false;
+  // The chain, not the whole record: a page the reader reloaded by hand gets the
+  // repair the automatic path has, and the stamps of a chain that ended a while ago
+  // are dropped rather than carried into the next one.
+  const chain = currentStaleReloadChain(recentStaleReloads(record, now), now);
+  if (chain.length >= STALE_RELOAD_MAX) return false;
   try {
     // Written before the reload: the reload is what starts the next page, so a record
     // written after it would never be read.
-    env.write({ at: [...at, now] });
+    env.write({ at: [...chain, now] });
   } catch {
     // Private mode, a full quota: the reload still happens, and the next page starts
     // from a fresh budget — bounded by the row the failure leaves behind.
   }
   env.reload();
   return true;
+}
+
+/**
+ * Wipe the budget: the reader's own gesture is the request for a fresh compile.
+ *
+ * The row's Reload is the reader asking the server to rebuild the page, so the page it
+ * produces must not inherit the exhausted chain that produced the row — that is the
+ * state where clicking Reload, and refreshing the whole page, change nothing. Clearing
+ * the record hands the new page its own two automatic repairs; the bound survives
+ * because the app's own reloads all land inside {@link STALE_RELOAD_CHAIN_MS}.
+ *
+ * Storage is best-effort here as it is in the budget: a write that throws costs the
+ * budget, never the reload.
+ */
+export function resetStaleReloadBudget(write: (record: StaleReloadRecord) => void): void {
+  try {
+    write({ at: [] });
+  } catch {
+    // Storage broken: the reload goes ahead, and the chain is bounded by the row.
+  }
 }
 
 /**

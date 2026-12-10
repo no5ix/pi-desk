@@ -2167,6 +2167,9 @@ export const enLocale: LocalePlugin = {
     "editor.startFailed": "The editor did not start: {message}",
     "editor.startFailed.unknown": "its modules did not load.",
     "editor.startFailed.staleModules": "this page is running the editor modules of an older compile, so the editor's own parts cannot be built.",
+    // The same failure with the app's own reloads already spent: a refresh is no longer
+    // the repair, so the row says what is left instead of promising the gesture again.
+    "editor.startFailed.staleModules.spent": "this page was reloaded and is running the editor modules of an older compile still. Restart the dev server, or clear its build directory, then reload this page.",
     "editor.startFailed.reload": "Reload",
     "editor.startFailed.retry": "Try again",
     "editor.close": "Close editor settings",

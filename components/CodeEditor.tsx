@@ -33,7 +33,7 @@ import { installCancellationGate } from "@/lib/cancellation-gate";
 import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
 import { documentValueNeedsApply, documentValueSyncOf } from "@/lib/editor/document-sync";
 import { perf } from "@/lib/perf-marks";
-import { classifyEditorStartFailure, installStaleEditorGate, reloadForStaleEditorModules, STALE_EDITOR_ERROR_EVENT, type EditorStartFailure, type StaleEditorGateDetail } from "@/lib/editor/start-failure";
+import { classifyEditorStartFailure, installStaleEditorGate, reloadForStaleEditorModules, resetStaleReloadBudget, STALE_EDITOR_ERROR_EVENT, type EditorStartFailure, type StaleEditorGateDetail } from "@/lib/editor/start-failure";
 import { APP_PREF_KEYS, getPrefJson, setPrefJson } from "@/lib/app-prefs";
 import {
   applyMarkdownSaveHooks,
@@ -747,6 +747,16 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
   const onGitBlameRef = useRef(onGitBlame);
   onGitBlameRef.current = onGitBlame;
   const [failed, setFailed] = useState<EditorStartFailure | null>(null);
+  /**
+   * Whether the app has already spent its own reloads on this page.
+   *
+   * The row's sentence differs by it. Before the budget is spent the news is "this
+   * page's modules are the older compile's, and a reload rebuilds them", and the app is
+   * taking that reload itself. After it, the same sentence is a promise the page has
+   * already broken twice: the reader has to be told the repair is no longer a refresh
+   * of this page (`lib/editor/start-failure.ts`).
+   */
+  const [reloadSpent, setReloadSpent] = useState(false);
   const [ready, setReady] = useState(false);
   /**
    * Bumped by the row's `Try again`: the one gesture that re-runs the start in this
@@ -768,20 +778,21 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
    */
   function reportStartFailure(error: unknown): void {
     const failure = classifyEditorStartFailure(error);
-    // The news is painted first, then the repair is attempted: a reload the browser
-    // refuses, or one that takes a moment, must not leave the reader with the empty box
-    // this whole row exists to explain.
+    setReloadSpent(false);
     setFailed(failure);
     if (failure.reason === "stale-modules") {
       // The one repair a stale graph has, taken on the reader's behalf and bounded per
       // browser by `lib/editor/start-failure.ts`. A page that has spent its budget
       // reloads nothing and keeps the row above, which is the whole UI at that point.
-      reloadForStaleEditorModules({
+      const repaired = reloadForStaleEditorModules({
         now: () => Date.now(),
         read: () => getPrefJson<unknown>(APP_PREF_KEYS.editorStaleReload),
         write: (record) => setPrefJson(APP_PREF_KEYS.editorStaleReload, record),
         reload: () => window.location.reload(),
       });
+      // Spent: the page in front of the reader is the third fresh compile that failed,
+      // so the row stops promising a refresh and names what is left.
+      if (!repaired) setReloadSpent(true);
     }
   }
   /**
@@ -1110,6 +1121,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           recordViewState();
         }),
       ];
+      setReloadSpent(false);
       setReady(true);
       setFailed(null);
     })().catch((error) => {
@@ -1626,7 +1638,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           <span>
             {t("editor.startFailed", {
               message: failed.reason === "stale-modules"
-                ? t("editor.startFailed.staleModules")
+                ? (reloadSpent
+                  ? t("editor.startFailed.staleModules.spent")
+                  : t("editor.startFailed.staleModules"))
                 : (failed.detail || t("editor.startFailed.unknown")),
             })}
           </span>
@@ -1634,7 +1648,16 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
             <button
               type="button"
               className="native-button native-button-primary"
-              onClick={() => window.location.reload()}
+              onClick={() => {
+                // The reader is asking the server for a fresh compile, so the page this
+                // gesture produces must start with its own repair budget. Inheriting the
+                // chain that produced this row is the dead end the reader meets here:
+                // Reload clicked, whole page refreshed, the same row — every reload met a
+                // spent record and gave the fresh page nothing to try. Clear the chain,
+                // then reload (`lib/editor/start-failure.ts`).
+                resetStaleReloadBudget((record) => setPrefJson(APP_PREF_KEYS.editorStaleReload, record));
+                window.location.reload();
+              }}
             >
               {t("editor.startFailed.reload")}
             </button>

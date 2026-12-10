@@ -2161,6 +2161,8 @@ export const zhTWLocale: LocalePlugin = {
     "editor.startFailed": "編輯器未能啟動：{message}",
     "editor.startFailed.unknown": "它的模組未能載入。",
     "editor.startFailed.staleModules": "此頁面正在執行上一次編譯產出的編輯器模組，編輯器的元件無法建構。",
+    // 同樣的失敗，但應用自己的重新載入次數已用盡：重新整理已不再是修復手段，列裡只說明剩下的做法。
+    "editor.startFailed.staleModules.spent": "頁面已經重新載入，執行的仍是上一次編譯產出的編輯器模組。請重啟開發伺服器，或清理其建置目錄，再重新載入此頁面。",
     "editor.startFailed.reload": "重新載入",
     "editor.startFailed.retry": "重試",
     "editor.close": "關閉編輯器設定",

@@ -23762,7 +23762,14 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    can act on. The row rides at the host's bottom edge, carries the sentence in the
    panel's ink, and — for the one case a reader can fix — the button that reloads the
    page, because a page whose modules no longer match the dev server's rebuilds them
-   on a reload and on nothing else (`lib/editor/start-failure.ts`). */
+   on a reload and on nothing else (`lib/editor/start-failure.ts`).
+   The plate is a notice, so it wears the notice's elevation — `--shadow-notice`, the
+   three-layer lift every other banner in the app carries, whose dark-theme inset top
+   highlight is what reads this plate's edge over the dark editor — and it carries no
+   border. A hairline around a plate that already floats draws a second edge over the
+   first, and it was the border plus `--shadow-control` (a control's 1px contact
+   shadow, an order of magnitude too small for a card) that made the row read as a
+   flat strip laid on the editor rather than news floating above it. */
 .code-editor-failed {
   position: absolute;
   left: 12px;
@@ -23773,13 +23780,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-md);
   background: var(--bg-panel);
   color: var(--text);
   font-size: var(--fs-small);
   line-height: 1.45;
-  box-shadow: var(--shadow-control);
+  box-shadow: var(--shadow-notice);
 }
 
 /* The Edit panel's selection is the app's tint in both themes, whatever the theme sheet
