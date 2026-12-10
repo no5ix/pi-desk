@@ -26,6 +26,7 @@ const {
 
 const source = (await readFile(new URL("./ModelsConfig.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const cssSource = (await readFile(new URL("../app/settings.css", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+const providerIconSource = (await readFile(new URL("./ProviderIcon.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
 test("uses shared sidebar sizing for providers and matching indented model rows", () => {
   const sidebar = source.slice(source.indexOf("<ConfigSidebar>"), source.indexOf("</ConfigSidebar>"));
@@ -419,6 +420,17 @@ test("the paste box appears only for a sign-in that asks for a value", () => {
   // The box carries the provider's own prompt, and the link stays above it.
   assert.match(oauthCard, /message=\{piText\(loginState\.message!\)\}/);
   assert.match(oauthCard, /hint=\{loginState\.phase === "auth" \? loginPageLink\(loginState\.url\) : undefined\}/);
+});
+
+test("the Google AI Ultra plan is offered as Google's own brand", () => {
+  // pi 1.9.0 registers `google-ai-ultra` as an OAuth provider of Google's own; the
+  // panel lists whatever the runtime offers, so pi-desk's side of the support is
+  // the brand: Google's glyph in colour, like the other Google providers, with the
+  // sign-in's label coming from pi ("Sign in with Google (AI Ultra)") and never
+  // from a pi-desk list of provider ids.
+  assert.match(providerIconSource, /"google-ai-ultra": \{ symbol: "google", color: true \}/);
+  assert.match(providerIconSource, /\bgoogle: \{ symbol: "google", color: true \}/);
+  assert.ok(!source.includes("google-ai-ultra"), "the provider list comes from the runtime, not from pi-desk ids");
 });
 
 test("pi's sign-in lines are shown in the user's locale", () => {
