@@ -1196,6 +1196,10 @@ function runSupervisorEvaluator(
             refusedStop: false,
             delivery,
           });
+          if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
+            env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded while the notice was being written.`);
+            return;
+          }
           await deliverEvaluatorInstruction(live, env, resumed);
           return;
         }
@@ -1287,7 +1291,11 @@ function runSupervisorEvaluator(
         refusedStop,
         delivery,
       });
-      if (trigger.kind === "blocked" || result.instruction?.trim()) {
+      if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded while the notice was being written.`);
+        return;
+      }
+      if (trigger.kind === "blocked" || deliveryResult.instruction?.trim()) {
         await deliverEvaluatorInstruction(live, env, deliveryResult);
       }
     })
