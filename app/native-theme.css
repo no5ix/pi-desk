@@ -23885,6 +23885,20 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 .code-editor-monaco .monaco-editor .find-widget {
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);
+  /* Monaco's own `transform 200ms linear`, restated so the shadow below can ride
+     the same slide (a `transition` shorthand replaces the whole list). */
+  transition: transform 200ms linear, box-shadow 200ms linear;
+}
+
+/* Esc closes the widget by taking away `.visible`, and Monaco's only hide is the
+   slide: `translateY(calc(-100% - 10px))` — the source comments that 10px as
+   "shadow", the exact room its own `0 0 8px 2px` shadow needs to clear the
+   editor's clipped top edge. `--shadow-popover` is a 44px blur, far wider than
+   that gap, so the box slid out and its shadow stayed painted as a smudge over
+   the editor's first lines. The shadow leaves with the box, on the slide's
+   200ms; opening keeps it (the transition answers `none` → popover too). */
+.code-editor-monaco .monaco-editor .find-widget:not(.visible) {
+  box-shadow: none;
 }
 
 /* The card's two fields are wells, not framed inputs. `⌘F` puts the caret in the Find
